@@ -6,6 +6,7 @@ import {
   publiclyRoutable,
   servesHttp,
 } from "@/features/services/lib/service-type";
+import { proFeaturesPlan } from "@/features/workspaces/types";
 
 /** A section of a service's Settings page, named by its anchor id. */
 export type ServiceSettingsSectionId =
@@ -80,6 +81,18 @@ export function hasRegistryCredentialRow(
     !isStaticSiteType(service.type) &&
     isDockerBuild(service)
   );
+}
+
+/**
+ * Whether a workspace on `plan` has Render's Log Stream section on a service's
+ * Settings (Pro and up, w6/267), before bex-api's eligibility is read: the
+ * pending frame draws it, and the page keeps its place while the read is in
+ * flight, so the sections below it do not move when it answers (w1/m1125).
+ * bex-api's `ownerLogStreamEligability` agrees, since a drop override's
+ * minimum plan is Pro. An unknown plan has none, as before the read.
+ */
+export function logStreamPlan(plan: string | null | undefined): boolean {
+  return plan != null && plan !== "" && proFeaturesPlan(plan);
 }
 
 /**

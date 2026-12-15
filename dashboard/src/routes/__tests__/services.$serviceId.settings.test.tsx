@@ -51,9 +51,27 @@ vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
   return mockAllowedResourceActions("app");
 });
 
+// The workspace's plan: Hobby unless a test moves it (w1/m1125).
+const workspacePlan = vi.hoisted(() => ({ plan: "hobby" as string }));
 vi.mock("@/features/workspaces/context/hooks", async () => {
   const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
-  return mockWorkspaceContext();
+  const base = mockWorkspaceContext().useWorkspace();
+  // One value per plan, so a render sees the same context object each time.
+  const byPlan = new Map<string, object>();
+  return {
+    useWorkspace: () => {
+      const { plan } = workspacePlan;
+      if (!byPlan.has(plan)) {
+        const currentWorkspace = { ...base.currentWorkspace, plan };
+        byPlan.set(plan, {
+          ...base,
+          currentWorkspace,
+          workspaces: [currentWorkspace],
+        });
+      }
+      return byPlan.get(plan);
+    },
+  };
 });
 vi.mock("@apollo/client/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@apollo/client/react")>();
@@ -556,6 +574,7 @@ async function loadAtHash(hash: string, service: ServiceView) {
 }
 
 beforeEach(() => {
+  workspacePlan.plan = "hobby";
   linkedSourceState.source = null;
   serverState.service = null;
   serverState.loading = false;
@@ -714,6 +733,135 @@ describe("settings skeleton parity", () => {
     ]);
     expect(document.getElementById("deploy-hook")).toBeNull();
   });
+});
+
+// w1/m1125, production pin e65ee82b85b8: in a Scale workspace the frame left
+// out Log Stream, which sits mid-page, and drew Networking's below-Scale view,
+// so every section below them moved when the page drew.
+describe("plan-dependent sections in the frame and the loading page", () => {
+  const frameRegions = (service: ServiceView) => {
+    const { container, unmount } = render(
+      <ServiceSettingsSkeleton service={service} />,
+    );
+    const regions = [
+      ...container.querySelectorAll<HTMLElement>(
+        "[data-skeleton-frame] > div > [data-skeleton-region]",
+      ),
+    ].map((region) => region.dataset.skeletonRegion);
+    return { container, regions, unmount };
+  };
+
+  it.each([
+    ["hobby", false],
+    ["pro", true],
+    ["scale", true],
+  ] as const)(
+    "on %s, Log Stream's place is the same in the frame and in the page reading eligibility",
+    async (plan, shown) => {
+      workspacePlan.plan = plan;
+      logStreamState.loading = true;
+      const service = svc({ url: "https://app.onbex.co" });
+      serverState.service = service;
+      const page = renderSettings();
+      const hrefs = await sectionHrefs();
+      expect(hrefs.includes("#service-log-stream")).toBe(shown);
+      if (shown) {
+        // Not a "None" that may be wrong: the frame's card until it is read.
+        const section = document.getElementById("service-log-stream");
+        expect(section?.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+        expect(screen.queryByTestId("service-logstream-endpoint")).toBeNull();
+      }
+      page.unmount();
+
+      expect(frameRegions(service).regions).toEqual(
+        hrefs.map((href) => href?.slice(1)),
+      );
+    },
+  );
+
+  it("draws Scale's rule editor with a row per rule, as the page lists them", async () => {
+    workspacePlan.plan = "scale";
+    const service = svc({
+      url: "https://app.onbex.co",
+      ipAllowListEntries: [
+        { cidrBlock: "0.0.0.0/0", description: "everywhere" },
+        { cidrBlock: "203.0.113.0/24", description: "office" },
+      ],
+    });
+    serverState.service = service;
+    const page = renderSettings();
+    await sectionHrefs();
+    const networking = document.getElementById("networking") as HTMLElement;
+    expect(
+      within(networking).getAllByRole("textbox", {
+        name: /^CIDR block for rule/,
+      }),
+    ).toHaveLength(2);
+    page.unmount();
+
+    const { container } = frameRegions(service);
+    const frame = container.querySelector(
+      '[data-skeleton-region="networking"]',
+    ) as HTMLElement;
+    expect(
+      frame.querySelector('[data-preview="ip-rules-editor"]'),
+    ).not.toBeNull();
+    expect(
+      frame.querySelector('[data-preview="ip-rule-rows"]')?.children,
+    ).toHaveLength(2);
+    expect(
+      frame.querySelector('[data-preview="ip-rules-clear-only"]'),
+    ).toBeNull();
+  });
+
+  it.each([
+    [
+      "the open line",
+      [{ cidrBlock: "0.0.0.0/0", description: "everywhere" }],
+      "Open to all source IPs",
+    ],
+    ["the blocked line", [], "No rules: all inbound traffic"],
+    [
+      "its rules",
+      [{ cidrBlock: "203.0.113.0/24", description: "office" }],
+      "203.0.113.0/24",
+    ],
+  ] as const)(
+    "draws the clear-only view below Scale with %s, as the page does",
+    async (_, rules, text) => {
+      workspacePlan.plan = "pro";
+      const service = svc({
+        url: "https://app.onbex.co",
+        ipAllowListEntries: [...rules],
+      });
+      serverState.service = service;
+      const page = renderSettings();
+      await sectionHrefs();
+      const networking = document.getElementById("networking") as HTMLElement;
+      expect(networking).toHaveTextContent(text);
+      expect(
+        within(networking).queryByRole("textbox", {
+          name: /^CIDR block for rule/,
+        }),
+      ).toBeNull();
+      page.unmount();
+
+      const { container } = frameRegions(service);
+      const frame = container.querySelector(
+        '[data-skeleton-region="networking"]',
+      ) as HTMLElement;
+      const view = frame.querySelector('[data-preview="ip-rules-clear-only"]');
+      expect(view).not.toBeNull();
+      expect(
+        frame.querySelector('[data-preview="ip-rules-editor"]'),
+      ).toBeNull();
+      // Its copy is reserved, invisible, at the ready line's wrap.
+      expect(view?.querySelector(".invisible")).toHaveTextContent(
+        "Inbound IP rules for web services and static sites require the Scale plan",
+      );
+      expect(view).toHaveTextContent(text);
+    },
+  );
 });
 
 describe("ServiceSettingsPage", () => {

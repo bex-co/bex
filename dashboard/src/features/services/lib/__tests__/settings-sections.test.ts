@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hasRegistryCredentialRow,
+  logStreamPlan,
   serviceSettingsSections,
 } from "@/features/services/lib/settings-sections";
 
@@ -142,5 +143,21 @@ describe("hasRegistryCredentialRow", () => {
         ...overrides,
       }),
     ).toBe(want);
+  });
+});
+
+// Before bex-api's eligibility is read, the plan decides Log Stream's place
+// (w1/m1125): Pro and up, as a drop override's minimum plan is Pro.
+describe("logStreamPlan", () => {
+  it.each([
+    ["hobby", false],
+    ["pro", true],
+    ["scale", true],
+    ["enterprise", true],
+    ["", false],
+    [null, false],
+    [undefined, false],
+  ] as const)("on %s is %s", (plan, want) => {
+    expect(logStreamPlan(plan)).toBe(want);
   });
 });

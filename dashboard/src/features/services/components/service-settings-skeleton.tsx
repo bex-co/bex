@@ -25,6 +25,14 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
+import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
+import { Input } from "@/common/components/ui/input";
+import {
+  ALLOW_ALL_ENTRIES,
+  isAllowAllRule,
+  toIPAllowListDrafts,
+  type IPAllowListEntryDraft,
+} from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   TOUCH_TARGET_HEIGHT,
@@ -74,6 +82,8 @@ import {
   settingsSourceDescription,
   settingsSourceTitleKey,
 } from "@/features/services/lib/settings-source";
+import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
+import { inboundIpRulesPlan } from "@/features/workspaces/types";
 
 /** What a service's Settings skeleton reads from the parent route's service. */
 export type SettingsSkeletonService = SettingsSectionsService & {
@@ -81,6 +91,11 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   dataCenter?: DataCenterRef | null;
   /** Its environment, whose inbound IP rules its Networking card lists. */
   environmentId?: string | null;
+  /** Its own inbound IP rules, a row each in its Networking card. */
+  ipAllowListEntries?: ReadonlyArray<{
+    cidrBlock: string;
+    description: string | null;
+  } | null> | null;
   plan?: string | null;
   runningPlan?: string | null;
   cacheProfile?: string | null;
@@ -1080,10 +1095,12 @@ function DomainsCardSkeleton({
 }
 
 /**
- * The Networking card (`ServiceNetworkingPanel`) for Render's default
- * allow-all rule below Scale, structurally: its title and description, the
- * levels of rules that also apply (the workspace's and, in an environment,
- * the environment's, w4/m710), then the clear-only hint and the open line.
+ * The Networking card (`ServiceNetworkingPanel`), structurally: its title and
+ * description, the levels of rules that also apply (the workspace's and, in an
+ * environment, the environment's, w4/m710), then the service's own rules as
+ * the workspace's plan shows them (w1/m1125): from Scale the editor, a row per
+ * rule and the add row; below Scale the clear-only view. Before the service is
+ * known, its rules are Render's default for a new one, the allow-all rule.
  */
 function ServiceNetworkingCardSkeleton({
   service,
@@ -1091,6 +1108,9 @@ function ServiceNetworkingCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
+  const plan = useKnownWorkspacePlan();
+  const rules =
+    toIPAllowListDrafts(service.ipAllowListEntries) ?? ALLOW_ALL_ENTRIES;
   return (
     <Card>
       <CardHeadingSkeleton
@@ -1106,16 +1126,108 @@ function ServiceNetworkingCardSkeleton({
               : "services.typeWeb",
           )}
         />
-        <section className="space-y-2">
-          <p className="relative w-fit text-xs">
-            <ReservedText>{t("services.networkingScalePlanOnly")}</ReservedText>
-          </p>
-          <span className="relative text-sm">
-            <ReservedText>{t("services.networkingOpen")}</ReservedText>
-          </span>
-        </section>
+        {plan != null && !inboundIpRulesPlan(plan) ? (
+          <ClearOnlyRulesSkeleton rules={rules} />
+        ) : (
+          <RulesEditorSkeleton rules={rules.length} />
+        )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * `IPAllowListEditor` on Scale and up: the hint, a row per rule (or the
+ * blocked line for none), and the add row with Add and Save. The inputs are
+ * real disabled ones and the buttons reserved at their ready boxes, so they
+ * take the touch height the ready ones do.
+ */
+function RulesEditorSkeleton({ rules }: { rules: number }) {
+  const { t } = useTranslations();
+  return (
+    <section className="space-y-2" data-preview="ip-rules-editor">
+      <p className="relative w-fit text-xs">
+        <ReservedText>{t("services.networkingHint")}</ReservedText>
+      </p>
+      {rules === 0 ? (
+        <span className="relative text-sm">
+          <ReservedText>{t("services.networkingBlocked")}</ReservedText>
+        </span>
+      ) : (
+        <div className="space-y-2" data-preview="ip-rule-rows">
+          {Array.from({ length: rules }, (_, index) => (
+            <RuleRowSkeleton key={index} touch />
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <div className="relative w-full max-w-xs">
+          <Input disabled placeholder="203.0.113.0/24" />
+        </div>
+        <Input
+          disabled
+          placeholder={t("services.networkingEntryDescription")}
+          className="max-w-xs"
+        />
+        <ReservedButton variant="outline" size="sm" data-touch-spacer="">
+          <Plus />
+          {t("services.networkingAdd")}
+        </ReservedButton>
+        <ReservedButton variant="default" size="sm" data-touch-spacer="">
+          {t("services.networkingSave")}
+        </ReservedButton>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * `IPAllowListEditor`'s clear-only view below Scale: the plan notice, then the
+ * open line while the rules allow all, else what is still enforced (its rules,
+ * or the blocked line) with the button that opens it again.
+ */
+function ClearOnlyRulesSkeleton({ rules }: { rules: IPAllowListEntryDraft[] }) {
+  const { t } = useTranslations();
+  const allowAll = (
+    <ReservedButton variant="outline" size="sm" data-touch-spacer="">
+      <Plus />
+      {t("services.networkingClearAll")}
+    </ReservedButton>
+  );
+  return (
+    <section className="space-y-2" data-preview="ip-rules-clear-only">
+      <p className="relative w-fit text-xs">
+        <ReservedText>{t("services.networkingScalePlanOnly")}</ReservedText>
+      </p>
+      {isAllowAllRule(rules) ? (
+        <span className="relative text-sm">
+          <ReservedText>{t("services.networkingOpen")}</ReservedText>
+        </span>
+      ) : rules.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="relative text-sm">
+            <ReservedText>{t("services.networkingBlocked")}</ReservedText>
+          </span>
+          {allowAll}
+        </div>
+      ) : (
+        <>
+          <ul className="space-y-1 font-mono text-sm">
+            {rules.map((rule) => (
+              <li key={rule.cidrBlock} className="relative w-fit">
+                <ReservedText>
+                  {rule.cidrBlock}
+                  {rule.description ? (
+                    <span className="font-sans"> · {rule.description}</span>
+                  ) : null}
+                </ReservedText>
+              </li>
+            ))}
+          </ul>
+          {allowAll}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -1214,19 +1326,75 @@ function HealthChecksCardSkeleton() {
   );
 }
 
+/**
+ * `LogStreamSection`'s card: the heading with its Learn more link, the
+ * Destination label and help, the box with the endpoint and token and its
+ * menu button, and the line naming where the setting comes from. Before the
+ * workspace's streams are read, they are drawn as a service with no stream of
+ * its own and no default: "None" twice, "Using default" (w1/m1125).
+ */
 function LogStreamCardSkeleton() {
   const { t } = useTranslations();
   return (
     <Card>
-      <CardHeadingSkeleton
-        title={t("observability.serviceTitle")}
-        description={t("observability.serviceDescription")}
-      />
+      <CardHeader>
+        <CardTitle className="relative w-fit">
+          <ReservedText>{t("observability.serviceTitle")}</ReservedText>
+        </CardTitle>
+        <CardDescription className="relative w-fit">
+          <ReservedText>
+            {t("observability.serviceDescription")}{" "}
+            {t("observability.learnMore")}
+          </ReservedText>
+        </CardDescription>
+      </CardHeader>
       <CardContent>
-        <EditableFieldRowSkeleton
-          label={t("observability.serviceDestinationLabel")}
-          hint={t("observability.serviceDestinationHelp")}
-        />
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <div>
+            <p className="relative w-fit text-sm font-medium">
+              <ReservedText>
+                {t("observability.serviceDestinationLabel")}
+              </ReservedText>
+            </p>
+            <p className="relative w-fit text-sm">
+              <ReservedText>
+                {t("observability.serviceDestinationHelp")}
+              </ReservedText>
+            </p>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-start justify-between gap-3 rounded-md border p-3">
+              <div className="grid min-w-0 flex-1 gap-3 text-sm sm:grid-cols-2">
+                <div className="min-w-0">
+                  <p className="relative w-fit text-xs">
+                    <ReservedText>
+                      {t("observability.serviceEndpointLabel")}
+                    </ReservedText>
+                  </p>
+                  <p className="relative w-fit font-mono">
+                    <ReservedText>{t("observability.tokenNone")}</ReservedText>
+                  </p>
+                </div>
+                <div>
+                  <p className="relative w-fit text-xs">
+                    <ReservedText>
+                      {t("observability.fieldTokenShort")}
+                    </ReservedText>
+                  </p>
+                  <p className="relative w-fit">
+                    <ReservedText>{t("observability.tokenNone")}</ReservedText>
+                  </p>
+                </div>
+              </div>
+              <Skeleton className={cn("size-8 shrink-0", TOUCH_TARGET_SIZE)} />
+            </div>
+            <span className="relative text-sm">
+              <ReservedText>
+                {t("observability.serviceUsingDefault")}
+              </ReservedText>
+            </span>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );

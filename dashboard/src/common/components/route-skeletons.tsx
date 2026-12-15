@@ -316,7 +316,11 @@ import {
   servesRequestLogs,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
-import { serviceSettingsSections } from "@/features/services/lib/settings-sections";
+import {
+  logStreamPlan,
+  serviceSettingsSections,
+} from "@/features/services/lib/settings-sections";
+import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
 import { FreePlanNote } from "@/common/components/free-plan-note";
 
 /**
@@ -4061,7 +4065,9 @@ export { SettingsSectionSkeleton };
  * serviceSettingsSections, the list the page renders and its navigation links,
  * so the three cannot drift apart (w5/m124). service is the parent route's
  * service when it has loaded; otherwise the common shape of the route's base
- * stands in (staticSite).
+ * stands in (staticSite). The workspace's plan, as the shell knows it, decides
+ * the Log Stream section as the page does while it reads eligibility
+ * (w1/m1125).
  */
 export function ServiceSettingsSkeleton({
   service,
@@ -4070,10 +4076,13 @@ export function ServiceSettingsSkeleton({
   service?: SettingsSkeletonService;
   staticSite?: boolean;
 }) {
+  const plan = useKnownWorkspacePlan();
   const shape =
     service ??
     (staticSite ? REPRESENTATIVE_STATIC_SITE : REPRESENTATIVE_SERVICE);
-  const sections = serviceSettingsSections(shape);
+  const sections = serviceSettingsSections(shape, {
+    logStream: logStreamPlan(plan),
+  });
 
   return (
     <PendingFrame

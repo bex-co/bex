@@ -1,6 +1,5 @@
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { workspaceShape } from "@/features/workspaces/lib/selection";
+import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
 import { inboundIpRulesPlan } from "@/features/workspaces/types";
 
 /**
@@ -20,19 +19,10 @@ export function useNetworkAccessSkeletonState(): {
   belowScale: boolean;
   canManage: boolean;
 } {
-  const {
-    currentWorkspace,
-    persistedWorkspaceShape = null,
-    workspaces,
-  } = useWorkspace();
+  const plan = useKnownWorkspacePlan();
   const capabilities = useCapabilities();
-  const shape = currentWorkspace
-    ? workspaceShape(currentWorkspace, workspaces)
-    : workspaces.length === 0
-      ? persistedWorkspaceShape
-      : null;
   return {
-    belowScale: shape != null && !inboundIpRulesPlan(shape.plan),
+    belowScale: plan != null && !inboundIpRulesPlan(plan),
     canManage: capabilities.loading ? true : capabilities.canManage,
   };
 }

@@ -62,6 +62,7 @@ import {
 import {
   hasRegistryCredentialRow,
   hasRuntimeRow,
+  logStreamPlan,
   serviceSettingsSections,
   SETTINGS_ROW_ANCHORS,
   type ServiceSettingsSectionId,
@@ -81,6 +82,7 @@ import {
   SECTION_NAVIGATION_TARGET_CLASS,
 } from "@/common/components/section-navigation";
 import { cn } from "@/common/lib/utils/utils";
+import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-workspace-plan";
 
 export const Route = createFileRoute("/services/$serviceId/settings")({
   head: serviceTabHead("services.navSettings", "/services/$serviceId"),
@@ -118,13 +120,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   });
   const { pending, run } = useServiceLifecycle({ refetch });
   const { t } = useTranslations();
-  // Render's Log Stream section is for a Pro or Scale workspace; the plan
-  // comes from bex-api, so the section list waits for it.
+  // Render's Log Stream section is for a Pro or Scale workspace. bex-api's
+  // eligibility decides once read; until then the workspace's plan holds the
+  // section's place, as the pending frame drew it, so the sections below it
+  // do not move when the read answers (w1/m1125).
   const logStreams = useLogStreams();
+  const plan = useKnownWorkspacePlan();
   const sections = serviceSettingsSections(service ?? undefined, {
-    logStream:
-      !logStreams.loading &&
-      (logStreams.eligibility.canDrop || logStreams.eligibility.canRedirect),
+    logStream: logStreams.loading
+      ? logStreamPlan(plan)
+      : logStreams.eligibility.canDrop || logStreams.eligibility.canRedirect,
   });
   const { source: linkedSource, loading: linkedSourceLoading } = useBuildSource(
     service?.buildSourceId ?? null,
@@ -481,6 +486,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         );
       case "service-log-stream":
         if (!service) return null;
+        // Its destination is not known until the read answers: the frame's
+        // card, not a "None" that may be wrong.
+        if (logStreams.loading) {
+          return (
+            <SettingsSectionSkeleton
+              section="service-log-stream"
+              service={service}
+            />
+          );
+        }
         return (
           <LogStreamSection
             resourceId={serviceId}
