@@ -23,7 +23,7 @@ import {
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-turn-skills",
   () => ({
-    useAgentSessionTurnSkills: () => [],
+    useAgentSessionTurnSkills: () => new Map(),
   }),
 );
 vi.mock(
@@ -86,49 +86,6 @@ function Harness({
   );
 }
 
-// Fake milliseconds the clock advances per chunk the transport hands over.
-//
-// `useChat`'s `experimental_throttle` (throttleit) renders synchronously each
-// time `Date.now()` has moved 50ms, and the replay runs entirely in
-// microtasks. On the wall clock the number of full-transcript renders is
-// therefore "wall time / 50ms": a loaded host renders the ever-growing log
-// many more times, each render costs more, and the test ran 7+ minutes at load
-// ~60 (w2/077). Driving `Date.now()` from stream progress makes the render
-// count a function of the chunk sequence alone. 1ms/chunk ≈ one render per 50
-// chunks, about what an idle host does on the wall clock. The clock must still
-// advance per chunk: the pre-fix useStreamDuration only queued its per-chunk
-// update when the elapsed value changed, and that update is the #185 shape.
-const MS_PER_CHUNK = 1;
-
-/** makeFixtureFetch, but each chunk pulled advances the mocked `Date.now()`. */
-function makeClockedFixtureFetch(
-  chunks: UIMessageChunk[],
-  tick: () => void,
-): typeof globalThis.fetch {
-  return (async () => {
-    const encoder = new TextEncoder();
-    let i = 0;
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (i < chunks.length) {
-          tick();
-          controller.enqueue(encoder.encode(encodeChunk(chunks[i++])));
-          return;
-        }
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
-      },
-    });
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "content-type": "text/event-stream",
-        "x-vercel-ai-ui-message-stream": "v1",
-      },
-    });
-  }) as typeof globalThis.fetch;
-}
-
 describe("long replay (ags-dbf8nggkbcjs73a5r3u0)", () => {
   it("fixture is the full chunk burst", () => {
     expect(RAW).toHaveLength(5602);
@@ -145,15 +102,13 @@ describe("long replay (ags-dbf8nggkbcjs73a5r3u0)", () => {
     ).toBe(299);
   });
 
-  it("replays every block through the real useChat without React #185", async () => {
+  it("replays every block through the transport without React #185", async () => {
     const errors: string[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
       errors.push(args.map(String).join(" "));
     });
-    let clock = Date.now();
-    const clockSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
     // Settles once the replay leaves the busy statuses: "ready" after a clean
-    // finish, or a withdrawn (null) handle when useChat errored — which is
+    // finish, or a withdrawn (null) handle on stream error — which is
     // what #185 does mid-replay. Awaited instead of a `waitFor(getByText)`
     // whose MutationObserver re-queried (and pretty-printed on every miss)
     // the whole growing transcript after each throttled commit.
@@ -171,9 +126,7 @@ describe("long replay (ags-dbf8nggkbcjs73a5r3u0)", () => {
           transport={createAgentSessionTransport({
             sessionId: "ags-dbf8nggkbcjs73a5r3u0",
             mintTicket,
-            fetch: makeClockedFixtureFetch(REPLAY, () => {
-              clock += MS_PER_CHUNK;
-            }),
+            fetch: makeFixtureFetch(REPLAY, { terminal: true }),
           })}
         />,
       );
@@ -219,13 +172,9 @@ describe("long replay (ags-dbf8nggkbcjs73a5r3u0)", () => {
       expect(screen.queryByLabelText("Agent status")).not.toBeInTheDocument();
       expect(screen.queryByText(/partially loaded/)).not.toBeInTheDocument();
     } finally {
-      clockSpy.mockRestore();
       spy.mockRestore();
     }
-    // Generous on purpose: the work is now fixed (~5s idle, dominated by
-    // useChat deep-cloning the growing message per chunk), so this only has to
-    // cover a host starved for CPU, not a load-dependent render count.
-  }, 180_000);
+  }, 30_000);
 });
 
 describe("terminal replay loading state (t001)", () => {

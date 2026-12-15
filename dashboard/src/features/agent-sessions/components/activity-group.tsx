@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   ChevronDown,
   Clock,
@@ -57,7 +57,7 @@ const KIND_LABEL_KEYS: Record<ToolKind, string> = {
   tool: "agentSessions.activityTools",
 };
 
-export function ActivityGroup({
+export const ActivityGroup = memo(function ActivityGroup({
   sessionId,
   steps,
   sourceTimesMs = [],
@@ -179,7 +179,7 @@ export function ActivityGroup({
       )}
     </div>
   );
-}
+});
 
 // The first non-empty, non-fence line of an error (outputs often open with a
 // ``` fence).
@@ -192,7 +192,7 @@ function firstLine(text: string): string {
   );
 }
 
-function ActivityStepView({
+const ActivityStepView = memo(function ActivityStepView({
   step,
   interrupted,
   streaming,
@@ -307,7 +307,7 @@ function ActivityStepView({
       </div>
     );
   }
-}
+});
 
 // The server stores a long tool output head+tail-capped with a
 // `[bex: N chars clipped]` marker (w10/m16 t003); say so beside the output,

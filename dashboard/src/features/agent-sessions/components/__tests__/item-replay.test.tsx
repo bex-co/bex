@@ -14,7 +14,7 @@ import {
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-turn-skills",
   () => ({
-    useAgentSessionTurnSkills: () => [],
+    useAgentSessionTurnSkills: () => new Map(),
   }),
 );
 vi.mock(
@@ -29,7 +29,7 @@ vi.mock(
 // text/reasoning as start + ONE delta + end, a tool as tool-input-available
 // plus its outcome chunk, a partial tool (the stream ended inside it, the
 // harvest never completed it) as tool-input-available alone. This drives that
-// exact shape through the real useChat + transport.
+// exact shape through the real stream parser and store.
 
 const mintTicket = async () => ({ ticket: "fixture-ticket" });
 

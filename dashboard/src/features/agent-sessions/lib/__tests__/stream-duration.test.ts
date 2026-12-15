@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import {
-  keepLastReplay,
-  partSignature,
-} from "@/features/agent-sessions/lib/collapse-doubled-parts";
-import {
   elapsedMsFromSource,
   formatApproxDuration,
   formatElapsedDuration,
@@ -12,7 +8,6 @@ import {
   MAX_ELAPSED_MS,
   useStreamDuration,
 } from "@/features/agent-sessions/lib/stream-duration";
-import { sourceTimestampsMs } from "@/features/agent-sessions/lib/acp-parts";
 
 const T0 = Date.parse("2026-08-19T00:00:00.000Z");
 const T40 = Date.parse("2026-08-19T00:00:40.000Z");
@@ -56,24 +51,6 @@ describe("formatStreamDuration", () => {
     expect(formatStreamDuration({ ms: 12_000, approximate: true })).toBe(
       "~12s",
     );
-  });
-});
-
-describe("reconnect dedupe", () => {
-  it("does not double-count source times after a doubled replay", () => {
-    const part = {
-      type: "dynamic-tool" as const,
-      toolName: "search",
-      text: "",
-      callProviderMetadata: { bex: { at: "2026-08-19T00:00:00.000Z" } },
-      resultProviderMetadata: { bex: { at: "2026-08-19T00:00:40.000Z" } },
-    };
-    // Four identical replays fold to one copy (they share a content signature),
-    // so the source timestamps are counted once — the invariant this guards.
-    const deduped = keepLastReplay([part, part, part, part], partSignature);
-    expect(deduped).toHaveLength(1);
-    const times = deduped.flatMap((p) => sourceTimestampsMs(p));
-    expect(elapsedMsFromSource(times, true, T40)).toBe(40_000);
   });
 });
 

@@ -150,3 +150,59 @@ describe("MarkdownRenderer", () => {
     expect(screen.getByTestId("external-link-icon")).toBeInTheDocument();
   });
 });
+
+const parse = vi.hoisted(() => vi.fn());
+vi.mock("react-markdown", async (importOriginal) => {
+  const { default: Markdown } =
+    await importOriginal<typeof import("react-markdown")>();
+  return {
+    default: (props: React.ComponentProps<typeof Markdown>) => {
+      parse(props.children);
+      return <Markdown {...props} />;
+    },
+  };
+});
+
+describe("streaming Markdown", () => {
+  it("reparses just the trailing paragraph after complete prose and a fenced block", () => {
+    const prefix =
+      "First paragraph.\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n";
+    const { rerender } = render(
+      <MarkdownRenderer streaming content={prefix + "Next"} />,
+    );
+    expect(screen.getByTestId("code-block")).toHaveTextContent(
+      "const a = 1; const b = 2;",
+    );
+    parse.mockClear();
+    rerender(
+      <MarkdownRenderer streaming content={prefix + "Next paragraph"} />,
+    );
+    expect(parse.mock.calls).toEqual([["Next paragraph"]]);
+    rerender(<MarkdownRenderer content={prefix + "Next paragraph"} />);
+    expect(parse).toHaveBeenLastCalledWith(prefix + "Next paragraph");
+  });
+
+  it.each([
+    "| A | B |\n| - | - |\n| 1 | 2 |\n\nAfter",
+    "Before\n\n- First\n\n  - Nested\n\n- More",
+    "Paragraph[^n]\n\n[^n]: Footnote",
+    "[example][ref]\n\n[ref]: https://example.com",
+    "Text\n\n<details>\n\nA detail\n\n</details>",
+    "Text\n\n~~~js\nconsole.log(1)\n\nconsole.log(2)\n~~~",
+    "Text\n\n````ts\n```\n\ninside",
+    " \tfirst\n\n \tsecond",
+    'Text\n\n<script>bad()</script>\n\n<img src="/ok" onerror="bad()">',
+    "Text\n\n[unsafe](javascript:bad)",
+  ])("matches the settled sanitized markup for %s", (content) => {
+    const { container, rerender } = render(
+      <MarkdownRenderer streaming content={content} />,
+    );
+    const markup = () => container.innerHTML.replace(/>\n</g, "><");
+    const streaming = markup();
+    expect(
+      container.querySelector("script,[onerror],a[href^='javascript:']"),
+    ).toBeNull();
+    rerender(<MarkdownRenderer content={content} />);
+    expect(markup()).toBe(streaming);
+  });
+});

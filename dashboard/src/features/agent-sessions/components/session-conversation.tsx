@@ -20,12 +20,12 @@ import type { AgentSessionPhase } from "@/features/agent-sessions/types";
 export type { ConversationChatHandle };
 
 // The client-only entry point for the conversation column. The AI SDK
-// (`ai` + `@ai-sdk/react`) and the ticket-minting transport live entirely in
+// stream parser and the ticket-minting transport live entirely in
 // `session-conversation-impl`, which this wrapper loads via a dynamic import in
 // an effect — the web-shell-terminal precedent. Nothing here pulls the
 // transport into the SSR bundle: on the server (and the first client render)
 // this renders only a lightweight placeholder, so `yarn build`'s SSR pass never
-// evaluates `useChat` or constructs a transport.
+// constructs a transport.
 
 export interface SessionConversationProps {
   sessionId: string;
@@ -33,11 +33,7 @@ export interface SessionConversationProps {
   phase: AgentSessionPhase;
   /** "Attach target changed" signal — re-attaches in place; see the impl prop. */
   attachSignal?: string;
-  /**
-   * Lifts the live-steering handle up to the detail page (t004). Passed straight
-   * through to the client-only impl so the steering composer can send a live
-   * turn through this column's own `useChat` instance.
-   */
+  /** Report stream health to the detail page. */
   onChatStateChange?: (handle: ConversationChatHandle | null) => void;
   onConversationStateChange?: (state: ConversationState) => void;
   /** Inline transcript footer (draft-PR card + failure callout) — see impl. */

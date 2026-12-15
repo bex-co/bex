@@ -1,6 +1,3 @@
-import { z } from "zod";
-import type { UIMessage } from "ai";
-
 // Classifies the driver's typed `data-acp-*` parts and the AI SDK tool parts
 // into the Devin-shaped transcript groups the conversation column renders. The
 // driver (`lego/agent-image/driver/src/acp-map.ts`) maps each ACP `session/update`
@@ -12,14 +9,6 @@ import type { UIMessage } from "ai";
 // so the browser switches on the part TYPE, not a discriminator inside an opaque
 // payload. Any other transient `data-acp-*` part (available-commands, info) is
 // ephemeral and renders nothing.
-
-/**
- * The schema handed to `useChat`'s `dataPartSchemas` for each `data-acp-*` key.
- * Deliberately permissive: the verbatim-forward contract (ADR047 D3) means the
- * browser must render whatever the driver emitted, never reject it — validation
- * happens structurally in `classifyAcpPart`, not by dropping parts.
- */
-export const acpDataSchema = z.unknown();
 
 /** ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`) on a driver-emitted part. */
 const ISO_UTC = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,9})?Z$/;
@@ -36,7 +25,7 @@ export function isUtcTimestamp(value: unknown): value is string {
   return utcMs(value) !== undefined;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -49,7 +38,7 @@ function bexAt(meta: unknown, field: "at" | "endAt"): unknown {
 /**
  * Distinct parsed source instants from a typed UI-message part. Looks at the
  * canonical top-level `at`, then `providerMetadata.bex.{at,endAt}` (text/
- * reasoning after useChat assembly) and the tool call/result metadata twins.
+ * reasoning on completion) and the tool call/result metadata twins.
  * Duplicate echoes of the same instant collapse; invalid or missing optional
  * timing is skipped — never treated as transcript corruption.
  */
@@ -83,7 +72,7 @@ export type AcpGroup =
   | { kind: "diff"; path?: string; oldText?: string; newText?: string }
   | { kind: "terminal"; terminalId?: string; output?: string };
 
-function str(value: unknown): string | undefined {
+export function str(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
@@ -151,14 +140,11 @@ export function classifyAcpPart(
  */
 export function hasFullOutput(part: Record<string, unknown>): boolean {
   const flag = asRecord(
-    asRecord(part.resultProviderMetadata)?.["bex-transcript"],
+    asRecord(part.resultProviderMetadata ?? part.providerMetadata)?.[
+      "bex-transcript"
+    ],
   );
   return flag?.fullOutput === true || asRecord(part.data)?.fullOutput === true;
-}
-
-/** True for the AI SDK tool parts (static `tool-<name>` or `dynamic-tool`). */
-export function isToolPart(part: { type: string }): boolean {
-  return part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }
 
 export interface ToolPartInfo {
@@ -172,8 +158,7 @@ export interface ToolPartInfo {
 }
 
 /**
- * Extracts the renderable fields from a tool UI part without depending on the
- * exact `ToolUIPart`/`DynamicToolUIPart` union (the driver uses a dynamic tool).
+ * Both tool input chunks and assembled tool parts carry a name and input.
  */
 export function toolPartInfo(part: Record<string, unknown>): ToolPartInfo {
   const type = str(part.type) ?? "tool";
@@ -183,7 +168,13 @@ export function toolPartInfo(part: Record<string, unknown>): ToolPartInfo {
   return {
     name,
     title: nonEmpty(str(part.title)),
-    state: str(part.state) ?? "input-available",
+    state:
+      str(part.state) ??
+      (type === "tool-input-start"
+        ? "input-streaming"
+        : type === "tool-input-error"
+          ? "output-error"
+          : "input-available"),
     input: part.input,
     output: part.output,
     errorText: str(part.errorText),
@@ -260,15 +251,3 @@ export function clippedChars(text: unknown): number {
   for (const match of text.matchAll(CLIPPED_MARKER)) total += Number(match[1]);
   return total;
 }
-
-/** The concrete UI message type the column renders (default parts + the typed
- * `data-acp-*` data parts the driver emits). */
-export type AgentUIMessage = UIMessage<
-  unknown,
-  {
-    "acp-plan": unknown;
-    "acp-diff": unknown;
-    "acp-terminal": unknown;
-    "user-prompt": unknown;
-  }
->;

@@ -2,10 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionConversationImpl } from "@/features/agent-sessions/components/session-conversation-impl";
-import {
-  keepLastReplay,
-  partSignature,
-} from "@/features/agent-sessions/lib/collapse-doubled-parts";
 import type { ConversationChatHandle } from "@/features/agent-sessions/components/session-conversation-impl";
 import type { ConversationState } from "@/features/agent-sessions/lib/conversation-state";
 import { createAgentSessionTransport } from "@/features/agent-sessions/lib/transport";
@@ -25,7 +21,7 @@ import type { UIMessageChunk } from "ai";
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-turn-skills",
   () => ({
-    useAgentSessionTurnSkills: () => [],
+    useAgentSessionTurnSkills: () => new Map(),
   }),
 );
 
@@ -556,7 +552,7 @@ describe("SessionConversationImpl", () => {
     await waitFor(() => expect(streams.opened).toHaveLength(1));
     rerender(column("2:sbx-1:false"));
     expect(streams.opened[0].signal.aborted).toBe(true);
-    // Let the ended stream settle its `useChat` request.
+    // Let the ended stream settle its resume request.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
@@ -761,7 +757,7 @@ describe("SessionConversationImpl", () => {
     expect(container.textContent).not.toContain('"ok"');
   });
 
-  it("lifts the live-steering handle via onChatStateChange", async () => {
+  it("reports stream status via onChatStateChange", async () => {
     const onChatStateChange = vi.fn();
     const transport = createAgentSessionTransport({
       sessionId: "as-handle",
@@ -783,7 +779,6 @@ describe("SessionConversationImpl", () => {
       -1,
     )?.[0] as ConversationChatHandle | null;
     expect(handle).not.toBeNull();
-    expect(typeof handle?.sendMessage).toBe("function");
     expect(typeof handle?.status).toBe("string");
   });
 
@@ -826,7 +821,7 @@ describe("SessionConversationImpl", () => {
   });
 
   it("reports a session switched in place as connecting until its own replay settles", async () => {
-    // A new session id gives `useChat` a fresh, error-free chat. Until that
+    // A new session id gets a fresh stream store. Until that
     // chat's replay settles it must read as connecting — never as a healthy
     // "live" stream the steering composer could post into.
     const states: ConversationState[] = [];
@@ -939,56 +934,6 @@ describe("SessionConversationImpl", () => {
     expect(
       screen.queryByText("The conversation stream is unavailable right now."),
     ).not.toBeInTheDocument();
-  });
-});
-
-describe("keepLastReplay (realistic ACP transcript)", () => {
-  const P = (type: string, extra: Record<string, unknown> = {}) => ({
-    type,
-    ...extra,
-  });
-  // The transcript a single replay produces.
-  const transcript = () => [
-    P("text", { id: "a", text: "Hello" }),
-    P("data-acp", { data: { type: "plan", entries: [] } }),
-    P("tool-run", { toolName: "acp_agent" }),
-    P("text", { id: "b", text: "Done" }),
-  ];
-  const dedupe = (parts: ReturnType<typeof transcript>) =>
-    keepLastReplay(parts, partSignature);
-
-  it("collapses an exact doubled transcript to a single copy", () => {
-    // A dev double-mount appends the replay twice into one message; the second
-    // copy has FRESH per-part ids, so this must dedupe id-agnostically.
-    const doubled = [
-      ...transcript(),
-      P("text", { id: "a2", text: "Hello" }),
-      P("data-acp", { data: { type: "plan", entries: [] } }),
-      P("tool-run", { toolName: "acp_agent" }),
-      P("text", { id: "b2", text: "Done" }),
-    ];
-    const result = dedupe(doubled);
-    expect(result).toHaveLength(4);
-    expect(result.map((p) => (p as { text?: string }).text)).toEqual([
-      "Hello",
-      undefined,
-      undefined,
-      "Done",
-    ]);
-  });
-
-  it("leaves a genuine (non-mirrored) transcript untouched", () => {
-    const real = [
-      ...transcript(),
-      P("text", { id: "c", text: "A follow-up turn" }),
-      P("tool-run", { toolName: "other_tool" }),
-    ];
-    expect(dedupe(real)).toHaveLength(real.length);
-  });
-
-  it("leaves an odd-length or short parts list untouched", () => {
-    expect(dedupe(transcript().slice(0, 3))).toHaveLength(3);
-    expect(dedupe([P("text", { text: "hi" })])).toHaveLength(1);
   });
 });
 

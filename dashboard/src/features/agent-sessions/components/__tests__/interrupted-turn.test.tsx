@@ -21,7 +21,7 @@ import { agentSessionView, RETAINED_UNTIL } from "@/test/mocks/agent-session";
 
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-turn-skills",
-  () => ({ useAgentSessionTurnSkills: () => [] }),
+  () => ({ useAgentSessionTurnSkills: () => new Map() }),
 );
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-turn-origins",

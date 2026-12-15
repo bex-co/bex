@@ -137,7 +137,7 @@ export function SessionChatColumn({
       });
   const conversation = attachable ? (
     <SessionConversation
-      // Keyed ONLY on the session id (not turns/sandbox), so the `useChat`
+      // Keyed ONLY on the session id (not turns/sandbox), so the transcript store
       // instance is stable across the session's lifecycle — no remount on a
       // follow-up/sandbox-swap/settle. Those transitions ride `attachSignal`
       // instead, driving an in-place re-attach (see the impl prop).

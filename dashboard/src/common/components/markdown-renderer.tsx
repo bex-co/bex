@@ -9,10 +9,11 @@ import rehypeSanitize, {
 import { CodeBlock } from "@/common/components/code-block";
 import { classifyHref } from "@/common/lib/external-url";
 import { ExternalLink } from "lucide-react";
-import type { Components } from "react-markdown";
+import type { Components, Options } from "react-markdown";
 
 interface MarkdownRendererProps {
   content: string;
+  streaming?: boolean;
   className?: string;
 }
 
@@ -242,24 +243,81 @@ const components: Components = {
   },
 };
 
-// Memoized on its props (content + className): rich Markdown parsing is the
-// dominant per-block cost when a long transcript re-renders during streaming, so
-// a block whose text has not changed must not re-parse (scan finding #9).
+const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
+const REHYPE_PLUGINS: Options["rehypePlugins"] = [
+  rehypeRaw,
+  [rehypeSanitize, markdownSanitizeSchema],
+];
+
+// Blank lines separate top-level paragraphs and tables, but can belong to
+// a fence, list, blockquote or raw HTML. Definitions and footnotes can also
+// change earlier blocks. Leave ambiguous documents to the full parser.
+function streamingBlocks(content: string): string[] {
+  if (!/\n[ \t\r]*\n/.test(content)) return [content];
+  const parts: string[] = [];
+  let start = 0;
+  let offset = 0;
+  let fence: string | undefined;
+  for (const raw of content.split("\n")) {
+    const line = raw.replace(/[ \t\r]+$/, "");
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker)
+        fence = undefined;
+    } else if (marker) {
+      if (
+        marker.startsWith("`") &&
+        line.trimStart().slice(marker.length).includes("`")
+      )
+        return [content];
+      fence = marker;
+    } else if (
+      /<|\]:|^\s*(?:>|(?:[-+*]|\d+[.)])(?:\s|$))|^(?: {4}| {0,3}\t)/.test(line)
+    ) {
+      return [content];
+    } else if (!line && offset > start && offset < content.length) {
+      const part = content.slice(start, offset);
+      if (/[^ \t\r\n]/.test(part)) parts.push(part);
+      start = offset + raw.length + 1;
+    }
+    offset += raw.length + 1;
+  }
+  parts.push(content.slice(start));
+  return parts;
+}
+
+const MarkdownChunk = memo(function MarkdownChunk({
+  content,
+}: {
+  content: string;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      components={components}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+});
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   className,
+  streaming = false,
 }: MarkdownRendererProps) {
   return (
     <div
       className={`prose prose-sm dark:prose-invert max-w-full overflow-x-auto break-words ${className ?? ""}`}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema]]}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
+      {streaming ? (
+        streamingBlocks(content).map((part, index) => (
+          <MarkdownChunk key={index} content={part} />
+        ))
+      ) : (
+        <MarkdownChunk content={content} />
+      )}
     </div>
   );
 });

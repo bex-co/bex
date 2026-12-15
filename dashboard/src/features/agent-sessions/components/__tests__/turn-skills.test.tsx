@@ -30,7 +30,7 @@ describe("TurnSkills (ADR099 D4)", () => {
 });
 
 function Probe({ turn }: { turn: number | null }) {
-  const skills = useAgentSessionTurnSkills("ags-1", turn);
+  const skills = useAgentSessionTurnSkills("ags-1", turn).get(turn ?? 0) ?? [];
   return <span data-testid="probe">{skills.map((s) => s.name).join(",")}</span>;
 }
 

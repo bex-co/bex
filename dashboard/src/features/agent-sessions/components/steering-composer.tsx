@@ -44,7 +44,7 @@ import type { ConversationState } from "@/features/agent-sessions/lib/conversati
 export interface SteeringComposerProps {
   session: AgentSessionView;
   /**
-   * The live conversation's `useChat` handle, lifted from the column. The
+   * The live conversation's status, lifted from the column. The
    * composer no longer sends through it: a message to a session whose turn
    * runs is queued (ADR047 D12), and public live injection stays unavailable
    * (D9). Kept as the seam for a future transactional live-turn protocol.
@@ -56,7 +56,7 @@ export interface SteeringComposerProps {
   /**
    * Optimistic echo for a send that starts a turn (w2/m64): called with the
    * prompt the instant it is submitted so the detail page can show the message
-   * immediately (the idle path has no `useChat` optimism of its own), and with
+   * immediately, and with
    * `null` to take it back if the steer is rejected, or if the server queued
    * the message instead (a queued message shows as a chip, not as a turn). A
    * send the composer expects to queue never calls it.

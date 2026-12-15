@@ -2,7 +2,7 @@ import { DefaultChatTransport, type UIMessage, type UIMessageChunk } from "ai";
 import { config } from "@/config/config";
 
 // The chat transport for the agent-session conversation column (ADR047 D9 +
-// w3/m43). It points `useChat` at the same-origin stream endpoint
+// w3/m43). It connects the column to the same-origin stream endpoint
 // `api.bex.co/v1/agent-sessions/{id}/stream` — GET replays the durable
 // transcript then live-tails (terminal sessions: replay + `[DONE]`), POST
 // submits a live prompt turn — and authenticates every connection with a

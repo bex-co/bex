@@ -1,26 +1,36 @@
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@apollo/client/react";
 import { AgentSessionTurnSkillsDocument } from "@/graphql/definitions";
-import type { AgentSessionSkill } from "@/graphql/schema-types";
 
-/**
- * The workspace skills one turn invoked (ADR099 D4), for the transcript's
- * pills. Every turn of a session reads the same small query (no parts), so
- * Apollo shares one request; a newly mounted turn refreshes it so the turn a
- * steer just added finds its skills.
- */
+// One subscription for the whole column. Refresh for a new durable turn,
+// never because scrolling mounted a previously visible prompt again.
 export function useAgentSessionTurnSkills(
   sessionId: string,
   turn: number | null,
-): Pick<AgentSessionSkill, "name" | "arguments">[] {
-  const { data } = useQuery(AgentSessionTurnSkillsDocument, {
+) {
+  const { data, refetch } = useQuery(AgentSessionTurnSkillsDocument, {
     variables: { id: sessionId },
-    skip: !sessionId || turn == null,
+    skip: !sessionId || turn === null,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
-  if (turn == null) return [];
-  return (
-    data?.agentSessionTranscript.turns.find((t) => t.turn === turn)?.skills ??
-    []
+  const previous = useRef(turn);
+  useEffect(() => {
+    if (
+      previous.current !== null &&
+      turn !== null &&
+      turn !== previous.current
+    ) {
+      void refetch();
+    }
+    previous.current = turn;
+  }, [refetch, turn]);
+
+  return useMemo(
+    () =>
+      new Map(
+        data?.agentSessionTranscript.turns.map((t) => [t.turn, t.skills]),
+      ),
+    [data],
   );
 }

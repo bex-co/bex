@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { MarkdownRenderer } from "@/common/components/markdown-renderer";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -13,7 +14,7 @@ import {
 // The agent's chain-of-thought, rendered with the vendored AI Elements
 // `Reasoning` disclosure. Collapsed by default so a long transcript stays
 // scannable; the "Thought for <Ns>" label prefers persisted source timestamps.
-export function ReasoningBlock({
+export const ReasoningBlock = memo(function ReasoningBlock({
   text,
   streaming,
   sourceTimesMs,
@@ -36,8 +37,8 @@ export function ReasoningBlock({
     <Reasoning {...props}>
       <ReasoningTrigger>{summary}</ReasoningTrigger>
       <ReasoningContent>
-        <MarkdownRenderer content={text} />
+        <MarkdownRenderer content={text} streaming={streaming} />
       </ReasoningContent>
     </Reasoning>
   );
-}
+});

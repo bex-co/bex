@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SteeringComposer } from "@/features/agent-sessions/components/steering-composer";
 import { SteeringComposerSkeleton } from "@/features/agent-sessions/components/steering-composer-skeleton";
-import type { ConversationChatHandle } from "@/features/agent-sessions/components/session-conversation";
 import type {
   AgentSessionPhase,
   AgentSessionView,
@@ -114,7 +113,7 @@ function view(phase: AgentSessionPhase): AgentSessionView {
   return agentSessionView({ phase, task: "t" });
 }
 
-function chatHandle(status: string): ConversationChatHandle {
+function chatHandle(status: string) {
   return { status, sendMessage: vi.fn().mockResolvedValue(undefined) };
 }
 

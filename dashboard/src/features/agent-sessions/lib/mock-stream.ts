@@ -4,7 +4,7 @@
 // SSE `data:` frames terminated by `[DONE]`); these fixtures reproduce the
 // exact chunk shapes the driver emits (typed `data-acp-plan|diff|terminal` parts
 // interleaved with text/reasoning/tool UI parts). A fixture `fetch` swapped into
-// the transport drives `useChat` with no network.
+// the transport drives the transcript store with no network.
 
 import type { UIMessageChunk } from "ai";
 

@@ -63,10 +63,8 @@ export function useStreamDuration(
       };
       if (settled) frozenRef.current = true;
     }
-    // Only a changed whole-second label re-renders. Each streamed chunk is a
-    // synchronous `useChat` store update; a state update queued from this
-    // passive effect on every chunk stays pending behind the burst and trips
-    // React's nested-update limit (#185, w10/m16 t001) on a long replay.
+    // Only a changed whole-second label needs a render. Updating on every
+    // burst of events used to trip the nested-update limit on long replays.
     const prev = publishedRef.current;
     if (prev.ms === next.ms && prev.approximate === next.approximate) return;
     publishedRef.current = next;
