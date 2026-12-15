@@ -20,10 +20,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	rbacv1 "k8s.io/api/rbac/v1"
 )
 
 // RBAC coverage: every out-of-tree API the controllers reach for must be
@@ -72,31 +74,68 @@ var _ = Describe("RBAC covers every dynamically-addressed API (w7/m77)", func() 
 		return out
 	}
 
+	// grantedResources maps apiGroup -> resource for each ClusterRole rule keep
+	// accepts.
+	grantedResources := func(keep func(rbacv1.PolicyRule) bool) map[string]map[string]bool {
+		out := map[string]map[string]bool{}
+		for _, cr := range parseClusterRoles(roleFile) {
+			for _, rule := range cr.Rules {
+				if !keep(rule) {
+					continue
+				}
+				for _, group := range rule.APIGroups {
+					if out[group] == nil {
+						out[group] = map[string]bool{}
+					}
+					for _, res := range rule.Resources {
+						out[group][res] = true
+					}
+				}
+			}
+		}
+		return out
+	}
+
 	It("grants every GroupVersionKind the controllers address dynamically", func() {
 		gvks := declaredGVKs()
 		// Anti-tautology: an empty scan would make every assertion below vacuous.
 		Expect(gvks).NotTo(BeEmpty(), "the source scan found no GVK declarations — the regex has drifted")
 		Expect(gvks).To(HaveKey("objectstores"), "the scan must see the ObjectStore this guard was written for")
 
-		granted := map[string]map[string]bool{} // apiGroup -> resource -> true
-		for _, cr := range parseClusterRoles(roleFile) {
-			for _, rule := range cr.Rules {
-				for _, group := range rule.APIGroups {
-					if granted[group] == nil {
-						granted[group] = map[string]bool{}
-					}
-					for _, res := range rule.Resources {
-						granted[group][res] = true
-					}
-				}
-			}
-		}
+		granted := grantedResources(func(rbacv1.PolicyRule) bool { return true })
 
 		for resource, group := range gvks {
 			Expect(granted[group]).To(SatisfyAny(HaveKey(resource), HaveKey("*")),
 				"the operator ClusterRole grants nothing for %q in API group %q, but a controller addresses that kind "+
 					"through the dynamic client. Add a +kubebuilder:rbac marker and re-run `make manifests` — "+
 					"envtest runs without RBAC, so no other test can catch this.", resource, group)
+		}
+	})
+
+	// The manager's client reads these kinds from its cache (w22/m1132), and a
+	// cached read of a kind the ClusterRole may not list and watch waits for an
+	// informer that never syncs, holding its reconcile for good.
+	It("caches only the dynamically addressed kinds the ClusterRole may list and watch", func() {
+		gvks := declaredGVKs()
+		Expect(gvks).To(HaveKey("middlewares"), "the scan must see the Middleware")
+		listWatch := grantedResources(func(rule rbacv1.PolicyRule) bool {
+			return len(rule.ResourceNames) == 0 && (slices.Contains(rule.Verbs, "*") ||
+				(slices.Contains(rule.Verbs, "list") && slices.Contains(rule.Verbs, "watch")))
+		})
+		uncached := map[string]bool{}
+		for _, gvk := range uncachedUnstructuredKinds {
+			uncached[strings.ToLower(gvk.Kind)+"s"] = true
+		}
+		Expect(uncached).To(HaveKey("objectstores"), "the ObjectStore, which the ClusterRole may not list, stays uncached")
+
+		for resource, group := range gvks {
+			if uncached[resource] {
+				continue
+			}
+			Expect(listWatch[group]).To(SatisfyAny(HaveKey(resource), HaveKey("*")),
+				"the manager's client reads %q in API group %q from its informer cache, but the operator ClusterRole "+
+					"may not list and watch it cluster-wide, so the informer never syncs and the read waits forever. "+
+					"Grant list and watch, or add the kind to uncachedUnstructuredKinds.", resource, group)
 		}
 	})
 })

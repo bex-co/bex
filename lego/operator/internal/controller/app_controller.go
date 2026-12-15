@@ -3462,15 +3462,6 @@ func (r *AppReconciler) convergeSharedChildren(ctx context.Context, app *appv1al
 	if err := r.reconcileDiscoveryService(ctx, app); err != nil {
 		return &stepFailure{reason: "ServiceFailed", err: err}
 	}
-	// A command can be removed while the App is suspended or while its type is
-	// changing, both of which bypass reconcilePreDeploy. Converge the
-	// cross-namespace execution policy here as well so the old grant is removed
-	// on that first ordinary reconcile.
-	if !hasPreDeployStep(app) {
-		if err := r.reconcileExecutionNetworkPolicy(ctx, app); err != nil {
-			return &stepFailure{reason: "NetworkPolicyFailed", err: err}
-		}
-	}
 	// The isolation boundary is operational, not part of a release: converge
 	// it on every pass, held and prior-release passes included (w4/m185).
 	if err := deleteProtectedAppNetworkPolicy(ctx, r.Client, app); err != nil {
@@ -5587,7 +5578,7 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 			o.SetLabels(labels)
 			return controllerutil.SetControllerReference(app, o, r.Scheme)
 		})
-		return err
+		return lostCreateRace(err)
 	}
 	switch {
 	case !r.HTTPSRedirect:
@@ -8729,9 +8720,6 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	// and never started again (legacyHookStep).
 	carried := legacyHookStep(app)
 	if (command == "" && !carried) || canceledOverServed(app) {
-		if err := r.reconcileExecutionNetworkPolicy(ctx, app); err != nil {
-			return ctrl.Result{}, true, err
-		}
 		return ctrl.Result{}, false, nil
 	}
 	gen := releaseGeneration(app)
@@ -8834,9 +8822,6 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 		return notStarted(err)
 	}
 	pullSecrets := r.withLinkedSourcePullSecret(ctx, app, image, r.imagePullSecrets(app, image))
-	if err := r.reconcileExecutionNetworkPolicy(ctx, app); err != nil {
-		return notStarted(err)
-	}
 	// The step starts as the release's instances will.
 	selected, launch, err := r.selectedLaunch(ctx, app)
 	if err != nil {
@@ -9452,9 +9437,9 @@ func (r *AppReconciler) convergeServingRoute(ctx context.Context, app *appv1alph
 	if err != nil {
 		return nil, false, &stepFailure{reason: "MaintenanceRoutingFailed", err: err}
 	}
-	// A poll skips the rewrite while the route already matches: the middleware
-	// reconcile reads uncached, and a poll comes back every few seconds. Domain,
-	// allow-list and middleware edits converge on the next pass that is not a poll.
+	// A poll skips the rewrite while the route already matches, since a poll
+	// comes back every few seconds. Domain, allow-list and middleware edits
+	// converge on the next pass that is not a poll.
 	if plan.poll && !scaled {
 		routed, err := r.ingressRoutes(ctx, app, hosts, ingressSvc, ingressPort)
 		if err != nil {
@@ -9557,29 +9542,6 @@ func syncTemplateLabel(tpl *corev1.PodTemplateSpec, key, want string) bool {
 	}
 	tpl.Labels[key] = want
 	return true
-}
-
-// reconcileExecutionNetworkPolicy removes the legacy per-App execution-egress
-// exception from the build namespace. Pre-deploy Jobs run in the App's OWN
-// namespace now (ADR043 D8 co-location — see reconcilePreDeploy), where the
-// workspace default-deny already admits same-namespace traffic, so the
-// cross-namespace grant is never created anymore; what remains is sweeping the
-// stale object a pre-co-location operator left behind. Owner-gated like the
-// finalizer's delete (round 12, finding 1): the shared build namespace can hold
-// a same-named App's policy, which a bare Delete would tear down cross-workspace.
-// No-op when there is no separate build namespace. The build namespace's own
-// baseline policies are static (deploy/gitops/base/build-boundary.yaml) and
-// untouched by this.
-func (r *AppReconciler) reconcileExecutionNetworkPolicy(ctx context.Context, app *appv1alpha1.App) error {
-	buildNS := r.buildNamespace(app.Namespace)
-	if buildNS == app.Namespace {
-		return nil
-	}
-	owned := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID),
-		Workspace: app.Labels[labelWorkspace], Namespace: app.Namespace}
-	_, err := deleteOwnedObject(ctx, r.buildPlaneClient(), buildNS,
-		build.JobName(app.Name, "execution-egress"), &networkingv1.NetworkPolicy{}, owned)
-	return client.IgnoreNotFound(err)
 }
 
 // SetupWithManager sets up the controller with the Manager.

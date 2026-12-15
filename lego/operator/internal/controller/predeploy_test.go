@@ -28,12 +28,26 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// networkPolicyGets records the key of every NetworkPolicy read through it.
+type networkPolicyGets struct {
+	client.Client
+	keys []types.NamespacedName
+}
+
+func (c *networkPolicyGets) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*networkingv1.NetworkPolicy); ok {
+		c.keys = append(c.keys, key)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
 
 // The pre-deploy gate (w1/m33): spec.preDeployCommand runs as a Job against the
 // new revision's image and the rollout waits on it. envtest has no kubelet, so
@@ -248,7 +262,47 @@ var _ = Describe("Pre-deploy gate (kubernetes runtime)", func() {
 				Expect(k8sClient.Delete(ctx, app)).To(Succeed())
 				reconcile1(nn) // release the finalizer
 			}
-			_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: jobNN.Name, Namespace: "default"}})
+			// Background: the default orphan propagation leaves a finalizer that
+			// only the garbage collector, absent in envtest, removes, and the next
+			// spec here would meet this Job as another App lifetime's.
+			_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: jobNN.Name, Namespace: "default"}},
+				client.PropagationPolicy(metav1.DeletePropagationBackground))
+		})
+
+		It("reads no execution-egress policy from the build namespace on any pass (w22/m1132)", func() {
+			// The per-App execution-egress grant left the build namespace with
+			// the pre-deploy Job (ADR043 D8). Every pass then still swept for it,
+			// and on production that was 1.46 GETs a second, every one a 404.
+			r.BuildNamespace = "bex-build"
+			reads := &networkPolicyGets{Client: k8sClient}
+			r.BuildClient = reads
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec: appv1alpha1.AppSpec{
+					Image: "traefik/whoami", Port: 3000,
+					PreDeployCommand: "echo migrating",
+				},
+			}
+			Expect(k8sClient.Create(ctx, app)).To(Succeed())
+
+			By("gating a release on its pre-deploy Job, rolling it, and passing again")
+			reconcile1(nn) // finalizer
+			reconcile1(nn) // pre-deploy gate
+			completeJob(jobNN)
+			reconcile1(nn) // rollout
+			reconcile1(nn) // steady pass
+			Expect(getApp(nn).Status.PreDeploy.Status).To(Equal(appv1alpha1.PreDeploySucceeded))
+
+			By("removing the command, so the next release has no pre-deploy step")
+			app = getApp(nn)
+			app.Spec.PreDeployCommand = ""
+			Expect(k8sClient.Update(ctx, app)).To(Succeed())
+			reconcile1(nn)
+			reconcile1(nn)
+
+			Expect(reads.keys).NotTo(ContainElement(types.NamespacedName{
+				Name: build.JobName(name, "execution-egress"), Namespace: "bex-build",
+			}))
 		})
 
 		It("still runs the Job in the App's own namespace (ADR043 D8)", func() {

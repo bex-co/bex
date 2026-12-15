@@ -1,16 +1,16 @@
 # w22 · m1132 — The operator stops reading Traefik middlewares, and a build-namespace NetworkPolicy that no longer exists, from the API server on every App pass
 
-**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** todo
+**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** todo (t001, t002, t004, t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Unstructured reads come from the manager's cache, with `ObjectStore` and every kind the operator may not list left uncached | 1h15 | — |
-| [t002](t002.md) | The legacy build-namespace execution-egress sweep stops reading a policy no App has | 30m | — |
+| [t001](done/t001.md) | Unstructured reads come from the manager's cache, with `ObjectStore` and every kind the operator may not list left uncached — **DONE** | 1h15 | — |
+| [t002](done/t002.md) | The legacy build-namespace execution-egress sweep stops reading a policy no App has — **DONE** | 30m | — |
 | [t003](t003.md) | Production before and after: the operator's reads by resource, its 404s and its memory | 30m | t001, t002 |
-| [t004](t004.md) | Simplify | 15m | t003 |
-| [t005](t005.md) | Test coverage | 40m | t003 |
+| [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 40m | t003 |
 | [t006](t006.md) | Closeout | 10m | t005 |
 
 Total: **6 tasks, ~3h20m**.
@@ -20,6 +20,13 @@ Total: **6 tasks, ~3h20m**.
 1. A test with a cached client: `deleteOptionalObject` for an absent Middleware and `upsertOwned` for a present one send no GET to the API server. A Database reconcile still reads its barman `ObjectStore` directly and completes without permission to list ObjectStores.
 2. A test: an App pass sends no read for the build namespace's execution-egress NetworkPolicy when the App has none.
 3. On production, over 24 hours after the pin that carries t001 and t002, on the API server the operator is connected to: the operator's middleware GETs and LISTs together are under 0.1 per second (before: 5.1 GETs and 0.73 LISTs a second), its GETs answered 404 are at most 0.5 per second (before: 4.46), and its resident memory stays under 200 MiB (limit 256 MiB; before 128 to 132 MiB). The remaining reads by resource are in this README, tenant Secrets listed and unchanged.
+
+## Implementation (2026-12-15)
+
+- **t001:** the operator's manager builds its client from `ManagerClientOptions()` (`lego/operator/internal/controller/manager_client.go`), so its unstructured Gets and Lists read the informer cache. Middleware, Certificate, Challenge, Backup, ScheduledBackup and Pooler get informers the first time they are read; the CNPG Cluster, Database, Publication and Subscription reuse the ones the Database controller's `Owns` already runs. Barman's `ObjectStore`, which the ClusterRole may get but not list, stays direct (`uncachedUnstructuredKinds`), and a test fails any new kind that is neither listable nor named there. A `CreateOrUpdate` that meets `AlreadyExists` after a stale cached read now returns a Conflict, which every failure path retries without recording. The kind table is in [t001](done/t001.md).
+- **t002:** the per-pass sweep for the build namespace's `bld-<app>-execution-egress` NetworkPolicy is removed; the App finalizer still deletes an owned one. Production and the shared local cluster hold none. Why removal and not once per App is in [t002](done/t002.md).
+- **What t003 should see:** the middleware GETs and LISTs leave the API server, and so do the build-namespace NetworkPolicy 404s and the Certificate reads. The 404s left are mostly tenant Secrets, which stay uncached by design. The new informers hold about 540 objects, so memory should stay well under the 200 MiB bar.
+- **A fresh before, operator side** (`rest_client_requests_total` read twice through a port-forward, 2026-12-15T04:30:24Z to 04:35:22Z, pin `8332ebf9be91`, which has none of this milestone): 22.7 GETs answered 200 and 7.96 answered 404 a second, 1.6 PUTs, resident memory 114 to 120 MiB. The 404 rate is up from 4.46 when the milestone was filed, so t003 splits the after sample by resource before it judges point 3.
 
 ## Source + Goal linkage
 

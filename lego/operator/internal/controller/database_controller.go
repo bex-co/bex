@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -942,15 +943,12 @@ func deleteOptionalObject(ctx context.Context, c client.Client, o *unstructured.
 	// is a per-reconcile, per-owner API round trip that deletes nothing — three
 	// of them per App, for the Traefik middlewares alone.
 	//
-	// Be precise about what this buys HERE: the signature is unstructured, and
-	// controller-runtime does not serve unstructured reads from the cache
-	// (cluster.go hardcodes CacheOptions{Unstructured: false} unless the manager
-	// overrides it, and cmd/manager does not). So the request count is unchanged
-	// — a 404 GET replaces a 404 DELETE. What changes is which path it takes:
-	// off the API server's mutating flow and out of the write audit stream. The
-	// round trip only truly disappears where the kind IS cached, which is the
-	// typed callers' case (deleteStaleChildren, the KeyValue backup CronJob),
-	// not this one.
+	// Through the manager's client the check is a cache read, unstructured
+	// included (ManagerClientOptions, w22/m1132), so an absent object costs no
+	// request at all. A cache that has not yet seen an object created moments
+	// ago skips its delete until a later pass. uncachedUnstructuredKinds and an
+	// uncached client still pay a 404 GET, which at least stays off the API
+	// server's mutating flow and out of the write audit stream.
 	//
 	// Spelled out rather than delegated to deleteAndWait because only this path
 	// must also treat NoMatch (the CRD absent) as "nothing to delete". Callers
@@ -1077,9 +1075,9 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // this grant the read fails closed and EVERY backup-enabled Database created in
 // a tenant namespace lands in phase Failed with BackupStoreUnavailable — which
 // is what production did until w7/m77/t007's rehearsal reproduced it.
-// Least privilege (w7/m7): no list/watch, because unstructured reads bypass the
-// informer cache and go direct. The finalizer only deletes the named tenant
-// store, which is shared by every Database in the namespace.
+// Least privilege (w7/m7): no list/watch, because the manager's client reads
+// ObjectStores direct (uncachedUnstructuredKinds). The finalizer only deletes
+// the named tenant store, which is shared by every Database in the namespace.
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,verbs=get;create;update;patch
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,resourceNames=bex-tenant-postgres,verbs=delete
 // +kubebuilder:rbac:groups=traefik.io,resources=ingressroutetcps;middlewaretcps,verbs=get;list;watch;create;update;patch;delete
@@ -1110,7 +1108,28 @@ func upsertOwnedObject(ctx context.Context, c client.Client, scheme *runtime.Sch
 		}
 		return controllerutil.SetControllerReference(owner, o, scheme)
 	})
-	return err
+	return lostCreateRace(err)
+}
+
+// lostCreateRace returns the AlreadyExists a CreateOrUpdate meets as the
+// Conflict it is. CreateOrUpdate creates only after its read found nothing, so
+// AlreadyExists means that read was behind: an informer cache that has not yet
+// seen an object an earlier pass created (ManagerClientOptions, w22/m1132), or
+// another writer that got there first. Either way the next pass reads the
+// object and updates it. Every failure path already retries a Conflict without
+// recording it (AppReconciler.fail, transientAPIError), where AlreadyExists
+// would fail an App's open deploy over a cache a few milliseconds behind.
+func lostCreateRace(err error) error {
+	if !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	var resource schema.GroupResource
+	var name string
+	if status, ok := errors.AsType[*apierrors.StatusError](err); ok && status.ErrStatus.Details != nil {
+		details := status.ErrStatus.Details
+		resource, name = schema.GroupResource{Group: details.Group, Resource: details.Kind}, details.Name
+	}
+	return apierrors.NewConflict(resource, name, err)
 }
 
 // stampFinalizer adds the finalizer so deletion goes through the reconciler's
@@ -1602,9 +1621,9 @@ const cnpgScheduledBackupLabel = "cnpg.io/scheduledBackupName"
 // being installed at all, as in envtest) leaves the previous value alone rather
 // than failing a reconcile whose real work — the running database — succeeded.
 //
-// Gated on backupEnabled because this List is one uncached API round trip per
-// reconcile (controller-runtime does not serve unstructured reads from the
-// cache), and a plan with no backups configured has no Backup objects to find.
+// Gated on backupEnabled because a plan with no backups configured has no
+// Backup objects to find. The List reads the manager's cache
+// (ManagerClientOptions), so it costs the API server nothing per reconcile.
 func (r *DatabaseReconciler) stampLastBackupStatus(ctx context.Context, db *appv1alpha1.Database, backupEnabled bool) {
 	if !backupEnabled {
 		db.Status.ActiveBackup = nil

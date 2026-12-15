@@ -74,8 +74,9 @@ import (
 //     CNPG defaults and asserts zero subsequent writes. Unit request-count
 //     tests cover the other shared unstructured projections and ObjectStore.
 //     These test ownership preservation, not upstream admission validation.
-//   - reconcileExecutionNetworkPolicy now only deletes a legacy policy; it
-//     no longer has the per-pass spec projection originally noted in w7/032.
+//   - The build namespace's per-App execution-egress policy, whose per-pass
+//     projection w7/032 noted, is no longer written or read by a pass
+//     (w22/m1132); only the App finalizer deletes an owned one.
 //   - Objects no shape below reaches (kpack, build Jobs, the static publish
 //     path) are Create-once rather than CreateOrUpdate-per-pass, so they cannot
 //     churn the way this invariant tests for.
