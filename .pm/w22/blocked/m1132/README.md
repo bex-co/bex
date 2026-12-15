@@ -1,6 +1,6 @@
 # w22 · m1132 — The operator stops reading Traefik middlewares, and a build-namespace NetworkPolicy that no longer exists, from the API server on every App pass
 
-**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`; t003 waits for production's pin to carry it, then measures for 24 hours)
+**Worker:** worker22 **Goal:** the operator serves its unstructured reads from the informer cache wherever its ClusterRole may list the kind, and stops sweeping for a legacy object production no longer has, so most of its 404s and middleware reads leave the API server. **Status:** blocked (t001, t002, t004, t005 done in `434f98c80f`, which the operator has run on production since 2026-12-15T16:41Z; t003's start sample was read at 21:39Z, and its end sample waits until 2026-12-16T21:39Z)
 
 ## Tasks (in order)
 
@@ -44,3 +44,32 @@ Total: **6 tasks, ~3h20m**.
 - **Why now:** after [m1129](../../done/m1129/README.md), the operator is the largest remaining avoidable load on the API servers, and the fix follows a pattern the repository already uses in `lego/operator/cmd/drain-guard/main.go` and `lego/operator/cmd/node-fence/main.go`. Sequence it after m1129 so each change's effect is measured on its own.
 - **Render parity omitted:** an operator-internal read path. No REST, GraphQL, MCP or dashboard field, semantic or error shape changes.
 - **Out of scope by design:** tenant Secrets stay uncached ([ADR043](../../../../docs/ADR043-tenant-namespace-isolation.md) D8.2, `lego/operator/internal/controller/secret_cache.go`): the operator's ClusterRole cannot list Secrets cluster-wide, on purpose. They are about half the operator's reads.
+
+## Unblock record (2026-12-15T21:39Z)
+
+- **Finding (verified on production, affects t003):** pin `6891292baf61` (commit `196bbabe0e`) carries `434f98c80f`, and so did the pin before it, `e65ee82b85b8` (10:00Z). The operator's one pod has run `bex-operator@sha256:3cd3a891…` since 16:41:22Z with no restart, and GHCR serves that digest as the image tagged with `6891292baf61`'s full SHA, so the running image carries t001 and t002. The pin gate is clear.
+- **t003 started; the 24 hours remain:** the start sample below was read at 21:38:55–58Z. Twenty-four hours of counters cannot be read before 2026-12-16T21:39Z, so the milestone stays parked with `date gate: 2026-12-16T21:39Z`.
+- **The operator's API server.** The operator's requests to `10.96.0.1:443` reach the API server started 2026-12-11T09:02:14Z. In the seven minutes after the start sample, that server answered 0.394 GETs a second with 404 and the operator counted 0.398; the other two servers answered 0.069 and 0.014.
+- **Start sample, operator side** (`rest_client_requests_total` and `process_resident_memory_bytes` through a port-forward at 21:38:55Z; the process started 16:41:21Z): GET answered 200 `217291`, GET answered 404 `9078`, PUT answered 200 `16527`; resident memory 128.1 MiB.
+- **Start sample, API servers.** These are cumulative `apiserver_request_total` counters, read with `kubectl get --raw /metrics` through the load balancer until all three `process_start_time_seconds` values were seen. There is one row per server, named by its process start time; the operator's is the last. If a server shows another start time at the end, it restarted and its row no longer holds.
+
+  | server started | read at | total | GET 200 | GET 404 | secrets GET 200 | secrets GET 404 | middlewares GET | middlewares LIST | networkpolicies GET 404 | certificates GET 200 | certificates GET 404 | objectstores GET | clusters GET |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 2026-12-11T08:55:17Z | 21:38:58Z | 33715338 | 14617639 | 270742 | 816073 | 12135 | 302595 | 43534 | 88730 | 6612 | 7121 | 73575 | 274370 |
+  | 2026-12-11T08:58:57Z | 21:38:55Z | 20949594 | 9590058 | 488023 | 1077120 | 33752 | 530440 | 75994 | 152477 | 12961 | 11028 | 58334 | 428951 |
+  | 2026-12-11T09:02:14Z | 21:38:57Z | 26405038 | 12108154 | 990327 | 2453108 | 56307 | 1092669 | 156538 | 316359 | 29481 | 24206 | 91249 | 348460 |
+
+  - `total` sums every series. `GET 200` and `GET 404` sum every GET series with that code, subresources and non-resource paths included.
+  - The other columns sum one resource's series with no subresource, every code where none is named: core `secrets`, `traefik.io` `middlewares`, `networking.k8s.io` `networkpolicies`, `cert-manager.io` `certificates`, `barmancloud.cnpg.io` `objectstores` and `postgresql.cnpg.io` `clusters`.
+
+- **Early reads (these do not satisfy point 3, which needs 24 hours):**
+  - Since the pod started (4.96 hours to the start sample), the operator sent 12.17 GETs answered 200, 0.508 answered 404 and 0.926 PUTs a second. Before (04:30Z, pin `8332ebf9be91`): 22.7, 7.96 and 1.6.
+  - In the seven minutes after the start sample (to 21:45:55Z), it sent 11.25 GETs answered 200, 0.398 answered 404 and 0.854 PUTs a second.
+  - Its API server took no middleware GET and one middleware LIST in those seven minutes (0.002 a second; before, 5.1 and 0.73). None of the three servers took a NetworkPolicy GET (before, 1.46 a second, all 404).
+  - The 404s left on its server are tenant Secrets (0.295 a second) and Certificates (0.100), which the Key Value controller reads through `APIReader` on purpose. Secrets took 9.90 GETs answered 200 a second there, against about 9.5 when the milestone was filed; they stay uncached by design.
+  - Memory: the pod's working set stayed between 110.3 and 131.7 MiB since it started (Prometheus, `container_memory_working_set_bytes`), and the operator reported 123.4 to 128.5 MiB resident in seven reads from 21:38Z to 21:46Z.
+- **Next (t003, then t006):**
+  - At or after 2026-12-16T21:39Z, read the operator's `rest_client_requests_total` and resident memory again. A new pin restarts the pod and its counters: then read the rate since the new process start, and name the image it runs.
+  - Read `kubectl get --raw /metrics` until all three start times are seen, and diff each row against the start sample. Find the operator's server again by matching its 404s, since a new pod may connect to another one.
+  - Read the working set's maximum over the 24 hours from Prometheus, across every operator pod in the window.
+  - Write definition of done point 3's table here, with the remaining reads by resource and tenant Secrets beside the 9.5 a second they were. File each read still over the bar, then t006.
