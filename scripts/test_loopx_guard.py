@@ -72,6 +72,7 @@ class GuardFixture(unittest.TestCase):
         (root / "README.md").write_text(f"# {workstream}\n")
         for name in milestones:
             (root / name).mkdir()
+            (root / name / "README.md").write_text("milestone\n")
         for name in notes:
             (root / name).write_text("note\n")
 
@@ -175,7 +176,7 @@ class GuardTest(GuardFixture):
         self.assertEqual(self.marks(), [B])
 
     def drain_w2(self) -> None:
-        (self.repo / ".pm" / "w2" / "m53").rmdir()
+        (self.repo / ".pm" / "w2" / "m53" / "README.md").unlink()
         (self.repo / ".pm" / "w2" / "089.md").unlink()
 
     def write_listener(self, workstream: str, **state) -> None:
@@ -255,7 +256,7 @@ class GuardTest(GuardFixture):
         self.run_guard("start", "w2", session=A)
         for _ in range(20):
             self.stop(A)
-        (self.repo / ".pm" / "w2" / "m53").rmdir()  # one item shipped
+        (self.repo / ".pm" / "w2" / "m53" / "README.md").unlink()  # one item shipped
         for _ in range(20):
             self.assertEqual(self.stop(A)["decision"], "block")
 
@@ -320,7 +321,7 @@ class DependencyTest(GuardFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        (self.repo / ".pm" / "w2" / "m53").rmdir()
+        (self.repo / ".pm" / "w2" / "m53" / "README.md").unlink()
         (self.repo / ".pm" / "w2" / "089.md").unlink()
         self.task("w2/m60/t001.md", depends_on=["w5/m9/t003"])
         self.task("w2/m60/t002.md", depends_on=["w2/m60/t001"])
@@ -431,8 +432,8 @@ class DependencyTest(GuardFixture):
         self.board("w2", milestones=["m100", "m9"], notes=["1014.md", "089.md"])
         self.run_guard("start", "w2", session=A)
         self.assertIn("the next pick is w2/m9", self.stop(A)["reason"])
-        (self.repo / ".pm" / "w2" / "m9").rmdir()
-        (self.repo / ".pm" / "w2" / "m100").rmdir()
+        (self.repo / ".pm" / "w2" / "m9" / "README.md").unlink()
+        (self.repo / ".pm" / "w2" / "m100" / "README.md").unlink()
         self.assertIn("the next pick is w2/089.md", self.stop(A)["reason"])
 
 
@@ -690,6 +691,25 @@ class RemoteTest(RemoteFixture):
         self.assertEqual(self.outcome("001.md")["where"], "done")
         self.assertEqual(self.outcome("008")["where"], "open")
         self.assertEqual(self.outcome("m9")["where"], "absent")
+
+    def test_empty_milestone_directories_do_not_reopen_a_shipped_item(self) -> None:
+        self.write(".pm/w2/done/m4/README.md", "closed\n")
+        self.push("closed milestone")
+        self.pull()
+        for name in ("m4", "m4-slug"):
+            with self.subTest(name=name):
+                leftover = self.repo / ".pm" / "w2" / name / "done"
+                leftover.mkdir(parents=True)
+                result = self.outcome("m4")
+                self.assertEqual((result["where"], result["open_here"], result["ok"]), ("done", False, True))
+                self.assertEqual(json.loads(self.run_guard("board", "w2").stdout)["ready"], [])
+
+                # A single file, even outside the task naming scheme, needs triage.
+                evidence = leftover / "evidence.txt"
+                evidence.touch()
+                self.assertTrue(self.outcome("m4")["open_here"])
+                self.assertEqual(json.loads(self.run_guard("board", "w2").stdout)["ready"], [name])
+                evidence.unlink()
 
     def test_outcome_reports_unpushed_and_dirty_checkouts(self) -> None:
         self.write(".pm/w2/m4/README.md", "open\n")

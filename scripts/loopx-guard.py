@@ -368,13 +368,14 @@ class Tree:
             base = project_dir()
             for dirpath, dirnames, filenames in os.walk(base / ".pm"):
                 rel = pathlib.Path(dirpath).relative_to(base).as_posix()
-                for name in dirnames:  # an empty directory is still an item
-                    self._add(f"{rel}/{name}", True)
+                # Infer directories from files just as ls-tree does. A move
+                # can leave empty milestone directories in the checkout.
                 for name in filenames:
-                    self._add(f"{rel}/{name}", False)
-                # Nothing read from the working tree looks inside `done/`, and
-                # it holds nine files in ten: list it, do not walk it.
-                dirnames[:] = [name for name in dirnames if name != "done"]
+                    self._add(f"{rel}/{name}")
+                # Skip each workstream's archive. An open milestone's own
+                # done/ may hold its only remaining file before closeout.
+                if rel.count("/") == 1 and "done" in dirnames:
+                    dirnames.remove("done")
             return
         listed = git("ls-tree", "-r", "-z", "--name-only", ref, "--", ".pm/")
         if listed.returncode != 0:
@@ -382,11 +383,11 @@ class Tree:
             return
         for path in listed.stdout.split("\0"):
             if path:
-                self._add(path, False)
+                self._add(path)
 
-    def _add(self, path: str, is_dir: bool) -> None:
-        if not is_dir:
-            self.files.add(path)
+    def _add(self, path: str) -> None:
+        self.files.add(path)
+        is_dir = False
         parent, _, name = path.rpartition("/")
         while parent:
             siblings = self.kids.setdefault(parent, {})
@@ -537,6 +538,10 @@ def board(tree: Tree, workstream: str) -> dict:
     return {"milestones": ready, "notes": notes, "waiting": waiting}
 
 
+def contains_file(directory: pathlib.Path) -> bool:
+    return directory.is_dir() and any(path.is_file() for path in directory.rglob("*"))
+
+
 def actionable(workstream: str) -> tuple[list[str], list[str]]:
     """Ready milestones and open inbox notes in the working tree, in pick order."""
     try:
@@ -547,7 +552,7 @@ def actionable(workstream: str) -> tuple[list[str], list[str]]:
         root = project_dir() / ".pm" / workstream
         if not root.is_dir():
             return [], []
-        return classify([(p.name, p.is_dir()) for p in root.iterdir()])
+        return classify([(p.name, p.is_dir()) for p in root.iterdir() if p.is_file() or contains_file(p)])
 
 
 def digest(line: str) -> str:
@@ -686,7 +691,11 @@ def listener_alive(state: dict) -> bool:
 def item_open_locally(workstream: str, item: str) -> bool:
     root = project_dir() / ".pm" / workstream
     stem = item.removesuffix(".md")
-    return (root / stem).is_dir() or (root / f"{stem}.md").is_file() or any(root.glob(f"{stem}-*"))
+    return (
+        (root / f"{stem}.md").is_file()
+        or contains_file(root / stem)
+        or any(path.is_file() or contains_file(path) for path in root.glob(f"{stem}-*"))
+    )
 
 
 def nothing_unpushed() -> bool:
