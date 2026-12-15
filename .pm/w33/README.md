@@ -12,7 +12,7 @@
 
 - [x] **m895** — [Match Render’s outbound bandwidth chart](done/m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09 — **DONE 2026-12-09**. GraphQL reports MB, and the three chart surfaces share completed UTC-hour points.
 
-- [ ] **m896** — [Show Postgres replica apply lag beside replay lag](blocked/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **BLOCKED (w6/m871 owner to verify distinct production replay metrics for two read replicas)**. t001–t006 done; t007 checks the new collector and both views on production.
+- [x] **m896** — [Show Postgres replica apply lag beside replay lag](done/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **DONE 2026-12-14**. The w6/m871 production check showed four lag series on the primary and two on the selected replica.
 
 - [ ] **m867** — [Compress native build caches with zstd](blocked/m867/README.md) (6 tasks) ← promoted from [w33/017](done/017.md) 2026-12-09 — **BLOCKED (product owner to accept the measured 26–31% export improvement or scope the next archive-solve optimization to reach roughly 50%)**. t001–t005 done, including live zstd format and warm restore.
 
