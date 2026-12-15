@@ -1,6 +1,6 @@
 # w22 · m1174 — A build's image push starts when the image export ends, not after the layer-cache export
 
-**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001, t002, t005, t006 done in `9e3d0fb1c7`; t003 waits for production's pin to carry it, then checks two fixture builds and 7 days of builds)
+**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001, t002, t005, t006 done in `9e3d0fb1c7`; production has run it since 2026-12-15T10:05Z and t003's fixture builds hold definition of done 2; its 7-day reading for point 3 waits until 2026-12-22T10:18Z)
 
 ## Tasks (in order)
 
@@ -38,6 +38,42 @@ Total: **7 tasks, ~8h35m**.
   - a failing `RUN` ended BuildKit with 90 and the push with 92, and the push printed nothing.
 - **For t003.** On a fixture build's pod, the push's termination message says how many whole seconds it waited for the image (`waited N`), and BuildKit's container ends after the push, once the cache is exported. `bex_build_push_seconds` no longer counts that wait. A native build's `bex_build_export_seconds{part="cache"}` is still reported, now once BuildKit ends; its `part="total"` now includes the push, so it does not compare with the before figures. DoD 3 compares command end → `Build successful` from the same sources as the before figures. Expect `bex_build_run_seconds` to fall, while the build Job's own duration rises by about min(push, cache-save).
 - **Not run:** t002's `dev-N` check. `scripts/dev-env.sh` serves w1–w10, so w22 has no `dev-N`, and the shared local cluster's bex operator is not this checkout's. t003 checks DoD 2 on production.
+
+## Unblock record (2026-12-15, `/loopx w22`): production runs `9e3d0fb1c7`, and definition of done 2 holds
+
+- **Affected:** t003 (step 1 done, step 2 waits), then t004 and t007. **Source:** verified evidence, no user decision.
+- **The pin gate holds.** Pin `6891292baf61` (commit `196bbabe0e`) carries `9e3d0fb1c7`, and so did the pin before it, `e65ee82b85b8` (commit `02e4a6c9e7`, 10:00Z).
+- **When it first ran.**
+  - Pin `e65ee82b85b8` moved the operator to `bex-operator@sha256:f2672a87…`, built at 09:37Z by deploy run 49507234541 from a checkout carrying `9e3d0fb1c7`. Its pod was ready at 2026-12-15T10:05:15Z, and the old pod was gone by 10:06Z.
+  - Pin `6891292baf61` replaced it with `sha256:3cd3a891…` at 16:40:41Z, with no gap.
+  - kube-state-metrics: the last build pod with BuildKit among its init containers was created at 08:48:33Z, and the first with BuildKit beside its push at 10:17:09Z.
+  - Production sets `BEX_REGISTRY_NS` and no `BEX_TENANT_SIGNING_KEY_SECRET`, so every build takes the path beside the push (`buildkitBesidePush`). All 17 builds from 10:05Z to 22:35Z did, the 4 below included: 16 succeeded, 1 was superseded, none failed.
+- **Definition of done 2 holds.** The QA user worked in `bex-canary` with a key minted for the run (`qa-20261215-w22-m1174`, revoked). It created two free web services, built each one cold, then redeployed each to restore the cache:
+  - `qa-20261215-w22-m1174-docker` (`srv-dcgrn80c8pis73drmhlg`, disposable): bex's `examples/hello-go`, Docker.
+  - `qa-20261215-w22-m1174-node` (`srv-dcgrp1oc8pis73drmi00`, disposable): `render-examples/express-hello-world`, `node`.
+  - Every build pod ran `buildkit`, `push` and `cache-save` as regular containers.
+  - Every time in the table is from the node's clock: BuildKit's and the push's log timestamps, the mtimes of `/output/image.tar` and `/output/bex-image-ready`, and the moment a `skopeo` process appeared in the push container. A read-only `kubectl exec` loop read the last three.
+  - The cache export ends at `bex-cache-ready` where the loop caught it. Elsewhere it ends at BuildKit's `finishedAt` and the end of cache-save's `waited`, which agree to the second.
+
+| build | image archive written | push starts (after) | verdict line | cache export ends (verdict ahead by) |
+| --- | --- | --- | --- | --- |
+| Dockerfile, cold (miss) | 22:15:38.781 (`#12 DONE 1.1s` at .785) | `Pushing image to registry...` 22:15:38.938 (0.16 s) | `Upload succeeded` 22:15:41.627 | ≈22:15:51 (≈9 s) |
+| Dockerfile, warm (hit, `RUN go build` `CACHED`) | 22:24:00.234 | `Pushing image to registry...` 22:24:00.365, `skopeo` .428 (0.13 s) | `Upload succeeded` 22:24:01.449 | ≈22:24:36 (≈34 s) |
+| native, cold (miss) | 22:20:23.289 | `skopeo` 22:20:23.659 (0.37 s) | `Build successful` 22:21:17.424 | `bex-cache-ready` 22:21:41.313 (23.9 s) |
+| native, warm (layer and `$XDG_CACHE_HOME` hits) | 22:25:42.613 | `skopeo` 22:25:42.766 (0.15 s) | `Build successful` 22:25:51.684 | ≈22:26:20 (≈28 s) |
+
+- **The deploys did not wait for the cache.**
+  - The cold Dockerfile deploy logged `==> Deploying...` at 22:15:46.35 and the app listened at 22:15:51.20. The cold native deploy logged `==> Deploying...` at 22:21:19.36 and went live at 22:21:37.44, 4 s before `bex-cache-ready`.
+  - The two redeploys went live at 22:24:13 and 22:26:07, before BuildKit ended at 22:24:36 and 22:26:20.
+  - cache-save then stored 366 MB and 970 MB of layer cache, and the warm builds restored them as hits.
+- **For t004.** A Dockerfile build logs no `Build successful`: its verdict is `Upload succeeded`, after `Pushing image to registry...` and right after BuildKit's image export. The cache's solve no longer shows in the log. A native build reads `==> Uploading build...`, then `==> Uploaded in 77.8s. Compression took 10.6s` and `==> Build successful 🎉`. A cold native push itself took 54 s (`waited 139` of the push's 193 s), so most of `Uploaded in` is the upload, not the wait.
+- **Fixtures:** both free, $0 at list price. The Docker service lived 22:13:52–22:27:40 (14 min) and the node service 22:17:43–22:27:40 (10 min). Each `DELETE` answered 204 and then `GET` 404. `bex-canary` lists only `hello-go`, no build pod or Job of theirs is left, and the QA session is logged out.
+- **Before figures for definition of done 3, read from Loki and Prometheus now.** Loki keeps 720h, so the before window can still be read until about 2027-01-07. Over the 7 days to 2026-12-15T10:05Z:
+  - Native builds (153): `==> Uploading build...` → `Build successful` took p50 64.6 s, p90 114.6 s, mean 74.0 s. This equals `Uploaded in` plus `Compression took`, which included the cache export until this change.
+  - Dockerfile builds: 42 of the 135 could be read. The push has printed `Pushing image to registry...` and `Upload succeeded` only since 2026-12-11. For those 42, the first `#N exporting to` line → `Upload succeeded` took p50 63.7 s, p90 272.0 s, mean 101.1 s.
+  - Layer cache restores: 78 hits and 197 misses (`bex_build_cache_phase_seconds_count{phase="cache-restore",kind="layer"}`).
+  - So far after the change (10:05Z–22:35Z, the 4 fixture builds included): Dockerfile n=13, p50 3.8 s, p90 135.9 s; native n=4, p50 60.7 s. The layer cache had 5 hits and 10 misses, and all 15 saves stored a cache, none skipped. These are too few builds to compare yet.
+- **Remaining gate:** `date gate: 2026-12-22T10:18Z`, 7 days after the first build on the new path. **Next:** t003 step 2 reads the 7 days from 2026-12-15T10:17Z the same way, by the same lines and the same metric, against the before figures above, for definition of done 3. Then t004, then t007.
 
 ## Source + Goal linkage
 
