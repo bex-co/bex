@@ -140,3 +140,12 @@ Read 2026-12-14 for `w7/109` from Render's dashboard bundle (`dashboard.render.c
 - **Place.** Inside the e-mail form, below the Email and Password fields and directly above "Create Account". It is in the form even when the user arrives from a provider and only has to confirm the e-mail.
 - **Type.** Render's `type-body-01` (14 px on a 20 px line) in its secondary text colour.
 - **What bex does.** The sign-up card shows the line above "Sign up" on both of Kratos's steps (e-mail and name, then the password). The links go to bex.co's Terms of Service and Privacy Policy in the reader's language, and the line is translated into all eight dashboard languages. The period sits outside the link. The card's loading skeleton keeps room for the line.
+
+## Sign-up CAPTCHA (w7/110)
+
+Read 2026-12-14 for `w7/110` from Render's dashboard bundle (`dashboard.render.com/assets/index-CyDLP_q0.js`, the `/register` page, and `fullPageParts-BubNBXXw.js` for the newer sign-up flow's message). bex's record of the gap is [ADR018 § Sign-up bot check](../ADR018/identity-workspaces-account.md).
+
+- **What runs.** An invisible hCaptcha (`@hcaptcha/react-hcaptcha` with `size: invisible`) on "Create an account". When the form is submitted, the page runs the challenge and adds its answer to the `signUp` mutation as `hcaptchaToken`. The page preconnects to `js.hcaptcha.com` and `newassets.hcaptcha.com`. The sign-in page loads no captcha.
+- **When the challenge fails.** The form is not sent. Above "Create Account", the page shows "There was a problem with the CAPTCHA. Please try again." The newer sign-up flow shows the same words in a critical banner.
+- **The notice.** At the foot of the page, below "Already have an account? Sign in": "This site is protected by hCaptcha. Its Privacy Policy and Terms of Service apply." "hCaptcha." links to `www.hCaptcha.com`, "Privacy Policy" to `www.hcaptcha.com/privacy` and "Terms of Service" to `www.hcaptcha.com/terms`, each in a new tab.
+- **What bex does.** Nothing yet: bex has no captcha. Open-source Kratos v26.2.0 offers none. Its captcha is part of the Ory Enterprise License and supports Cloudflare Turnstile. The gap is a divergence awaiting the user's sign-off (`#AUTH-UPSTREAM`), and bex's per-client "Too many attempts" budget on sign-up ([w7/m1091](../../.pm/w7/done/m1091/README.md)) is what it has instead.
