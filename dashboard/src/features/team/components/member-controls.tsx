@@ -1,5 +1,8 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
+import { Search } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
+import { Button } from "@/common/components/ui/button";
+import { Input } from "@/common/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -77,6 +80,69 @@ export function MemberIdentity({
         </Badge>
       ) : null}
       {children}
+    </div>
+  );
+}
+
+/**
+ * Render's "Search members" field over a member table (its DataTable filter's
+ * search input), searching as you type. A loading frame passes no `onChange`
+ * and gets the same field, disabled and out of the tab order.
+ */
+export function MemberSearchField({
+  value,
+  onChange,
+  ref,
+}: {
+  value?: string;
+  onChange?: (value: string) => void;
+  ref?: Ref<HTMLInputElement>;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="relative max-w-sm">
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        ref={ref}
+        type="search"
+        {...(onChange
+          ? {
+              value,
+              onChange: (event) => onChange(event.target.value),
+              "aria-label": t("team.searchLabel"),
+            }
+          : { disabled: true, tabIndex: -1 })}
+        placeholder={t("team.searchPlaceholder")}
+        className="pl-8"
+      />
+    </div>
+  );
+}
+
+/**
+ * Render's empty search over a member table: "No matching results", then
+ * the link that leaves it (Reset search, or the Team page's Invite <email>).
+ */
+export function MemberSearchNoMatches({
+  actionLabel,
+  onAction,
+}: {
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div
+      className="flex flex-wrap items-center justify-center gap-2 rounded-md border px-4 py-6 text-sm text-muted-foreground"
+      role="status"
+    >
+      <Search aria-hidden="true" className="size-4" />
+      <span className="font-medium text-foreground">
+        {t("team.noMatchesTitle")}
+      </span>
+      <Button variant="link" className="h-auto p-0" onClick={onAction}>
+        {actionLabel}
+      </Button>
     </div>
   );
 }

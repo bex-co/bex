@@ -12,11 +12,13 @@ const ruTeam: Record<string, TranslationEntry> = {
   },
   "team.searchLabel": {
     message: "Поиск участников",
-    description: "Accessible label for the accepted-member search field",
+    description:
+      "Accessible label for the member search field over the Team and org Members tables",
   },
   "team.searchPlaceholder": {
     message: "Поиск участников",
-    description: "Placeholder for the accepted-member search field",
+    description:
+      "Placeholder for the member search field over the Team and org Members tables (Render's words)",
   },
   "team.emptyTitle": {
     message: "Участников пока нет",
@@ -30,7 +32,7 @@ const ruTeam: Record<string, TranslationEntry> = {
   "team.noMatchesTitle": {
     message: "Нет подходящих результатов",
     description:
-      "Team table: the search matches no member or invite (Render's words)",
+      "Team or org Members table: the search matches no row (Render's words)",
   },
   "team.colMember": {
     message: "Email участника",
@@ -434,7 +436,7 @@ const ruTeam: Record<string, TranslationEntry> = {
   "team.resetSearch": {
     message: "Сбросить поиск",
     description:
-      "Link clearing a Team search that matched nothing (Render's words)",
+      "Link clearing a Team or org Members search that matched nothing (Render's words)",
   },
   "team.inviteSearched": {
     message: "Пригласить {email}",

@@ -16,10 +16,15 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { TabsContent } from "@/common/components/ui/tabs";
-import { PanelTableHeader } from "@/common/components/panel-states";
+import { Badge } from "@/common/components/ui/badge";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { nextSortState } from "@/features/projects/lib/resource-sort";
 import { UserAvatar } from "@/features/avatars/components/avatar";
-import { MemberIdentity } from "@/features/team/components/member-controls";
+import {
+  MemberIdentity,
+  MemberSearchField,
+  MemberSearchNoMatches,
+} from "@/features/team/components/member-controls";
 import {
   useOrganizationMembers,
   type OrganizationMember,
@@ -40,13 +45,19 @@ import {
   OrganizationMembersCardHeader,
   OrganizationMembersFailed,
   OrganizationMembersForbidden,
+  OrganizationMembersTableHeader,
   OrganizationMembersTabs,
   type OrganizationMembersTab,
 } from "@/features/organizations/components/organization-members-frame";
 import { OrganizationMembersTableFrame } from "@/features/organizations/components/organization-route-skeletons";
 import {
-  MEMBER_COLUMN_KEYS,
-  ORGANIZATION_ROLE_LABEL_KEYS,
+  DEFAULT_MEMBER_SORT,
+  memberIdentity,
+  searchMembers,
+  sortMembers,
+} from "@/features/organizations/lib/member-sort";
+import {
+  organizationRoleBadgeKey,
   toOrganizationRole,
   type OrganizationRole,
   type OrganizationWorkspace,
@@ -62,31 +73,34 @@ interface MemberRowControls {
   remove: () => Promise<string | null>;
 }
 
+/**
+ * A Members tab row, as Render's: the email (the link to the member's
+ * details) with a muted "(you)" on your own row and an Owner or Guest badge,
+ * then how many of the org's workspaces the member is in.
+ */
 function MemberRow({
   member,
   busy,
-  workspaceName,
   controls,
   onViewDetails,
 }: {
   member: OrganizationMember;
   busy: boolean;
-  workspaceName: (id: string) => string | undefined;
   /** An Owner's controls, on anyone's row but their own. */
   controls: MemberRowControls | null;
   onViewDetails: (opener: HTMLElement | null) => void;
 }) {
   const { t } = useTranslations();
-  const identity = member.email || member.userId;
   const role = toOrganizationRole(member.role);
-  const guestWorkspace = member.workspaces[0];
+  const badge = organizationRoleBadgeKey(role);
 
   return (
     <TableRow className={MEMBER_ROW_CLASS}>
       <TableCell className="w-full max-w-0">
         <MemberIdentity
-          identity={identity}
+          identity={memberIdentity(member)}
           isSelf={member.isSelf}
+          selfMarker="suffix"
           avatar={
             <UserAvatar
               email={member.email}
@@ -98,21 +112,16 @@ function MemberRow({
             href: `#${member.userId}`,
             open: onViewDetails,
           }}
-        />
+        >
+          {badge ? (
+            <Badge variant="secondary" className="shrink-0">
+              {t(badge)}
+            </Badge>
+          ) : null}
+        </MemberIdentity>
       </TableCell>
-      <TableCell>
-        <span className="whitespace-nowrap text-sm">
-          {role ? t(ORGANIZATION_ROLE_LABEL_KEYS[role]) : member.role}
-        </span>
-        {role === "GUEST" ? (
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {guestWorkspace
-              ? t("organizations.guestWorkspace", {
-                  workspace: workspaceName(guestWorkspace) ?? guestWorkspace,
-                })
-              : t("organizations.guestNoWorkspace")}
-          </span>
-        ) : null}
+      <TableCell className="whitespace-nowrap text-sm tabular-nums">
+        {member.workspaces.length}
       </TableCell>
       <TableCell className="text-right">
         <MemberRowMenu
@@ -151,7 +160,7 @@ function MemberRowMenu({
   const { t } = useTranslations();
   const [asked, setAsked] = useState<"promote" | "remove" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const identity = member.email || member.userId;
+  const identity = memberIdentity(member);
   const dialog = (kind: "promote" | "remove") => ({
     open: asked === kind,
     onOpenChange: (open: boolean) => setAsked(open ? kind : null),
@@ -233,13 +242,13 @@ function MemberRowMenu({
 
 /**
  * Org → Members (w7/m464), as Render's Members page (w10/m1108): Members and
- * Pending invites tabs. Owners, Members and Guests with their org role, a
- * Guest with the one workspace they belong to; an Owner invites (as Owner or
- * Member), changes anyone else's org role from the row menu, removes people
- * from the org, and cancels pending invites, each listed with its expiry. A
- * Guest is refused the list. Each row's menu, and its email (w1/160), open the
- * member's details (w1/m657): their workspaces and, for an Owner, their login
- * methods and 2FA.
+ * Pending invites tabs. The Members tab is Render's table (w10/075): searched
+ * on the email, sorted by Member email or Workspaces, an Owner and a Guest
+ * badged beside the email. An Owner invites, changes anyone else's org role
+ * from the row menu, removes people from the org, and cancels pending
+ * invites, each listed with its expiry. A Guest is refused the list. Each
+ * row's menu, and its email (w1/160), open the member's details (w1/m657):
+ * their workspaces and, for an Owner, their login methods and 2FA.
  */
 export function OrganizationMembersCard({
   organizationId,
@@ -248,6 +257,7 @@ export function OrganizationMembersCard({
   allowedLoginMethods,
   workspaceName,
   workspace,
+  viewerWorkspaces,
 }: {
   organizationId: string;
   /** The org's name, which the invite dialog's title names. */
@@ -257,6 +267,9 @@ export function OrganizationMembersCard({
   allowedLoginMethods: readonly string[];
   workspaceName: (id: string) => string | undefined;
   workspace: (id: string) => OrganizationWorkspace | undefined;
+  /** How many of the org's workspaces the caller is in, which their own
+   *  row's frame shows while the list loads. */
+  viewerWorkspaces: number;
 }) {
   const { t } = useTranslations();
   const isOwner = role === "OWNER";
@@ -267,8 +280,12 @@ export function OrganizationMembersCard({
     opener: HTMLElement | null;
   } | null>(null);
   const [tab, setTab] = useState<OrganizationMembersTab>("members");
+  const [search, setSearch] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
+  const [sort, setSort] = useState(DEFAULT_MEMBER_SORT);
   const { members, invites, loading, forbidden, failed } =
     useOrganizationMembers(organizationId, isOwner);
+  const shown = sortMembers(searchMembers(members, search), sort);
   const { changeRole, remove, cancelInvite, busy } =
     useOrganizationMemberActions(organizationId, workspaceName);
   // Render's page goes back to Members when the last invite goes.
@@ -285,7 +302,7 @@ export function OrganizationMembersCard({
     // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF): Render's org Members menu
     // offers Promote and Demote on every row but your own.
     if (!isOwner || member.isSelf) return null;
-    const identity = member.email || member.userId;
+    const identity = memberIdentity(member);
     return {
       promoteGuests,
       workspace,
@@ -317,31 +334,54 @@ export function OrganizationMembersCard({
         ) : failed ? (
           <OrganizationMembersFailed />
         ) : loading ? (
-          <OrganizationMembersTableFrame role={role} />
+          <OrganizationMembersTableFrame
+            role={role}
+            workspaces={viewerWorkspaces}
+          />
         ) : (
           <OrganizationMembersTabs
             value={tab}
             onValueChange={setTab}
             invitesDisabled={invites.length === 0}
           >
-            <TabsContent value="members">
-              <Table>
-                <PanelTableHeader
-                  columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}
+            <TabsContent value="members" className="space-y-6">
+              <MemberSearchField
+                ref={searchField}
+                value={search}
+                onChange={setSearch}
+              />
+              {shown.length > 0 ? (
+                <Table>
+                  <OrganizationMembersTableHeader
+                    sort={sort}
+                    onSort={(key) =>
+                      setSort((current) => nextSortState(current, key))
+                    }
+                  />
+                  <TableBody>
+                    {shown.map((member) => (
+                      <MemberRow
+                        key={member.userId}
+                        member={member}
+                        busy={busy === member.userId}
+                        controls={controlsFor(member)}
+                        onViewDetails={(opener) =>
+                          setDetails({ member, opener })
+                        }
+                      />
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : members.length > 0 ? (
+                // Render's Reset search clears the field and returns to it.
+                <MemberSearchNoMatches
+                  actionLabel={t("team.resetSearch")}
+                  onAction={() => {
+                    setSearch("");
+                    searchField.current?.focus();
+                  }}
                 />
-                <TableBody>
-                  {members.map((member) => (
-                    <MemberRow
-                      key={member.userId}
-                      member={member}
-                      busy={busy === member.userId}
-                      workspaceName={workspaceName}
-                      controls={controlsFor(member)}
-                      onViewDetails={(opener) => setDetails({ member, opener })}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
+              ) : null}
             </TabsContent>
             <TabsContent value="invites">
               <OrganizationInvitesTable

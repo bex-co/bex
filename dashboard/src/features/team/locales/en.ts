@@ -12,11 +12,13 @@ const enTeam: Record<string, TranslationEntry> = {
   },
   "team.searchLabel": {
     message: "Search members",
-    description: "Accessible label for the accepted-member search field",
+    description:
+      "Accessible label for the member search field over the Team and org Members tables",
   },
   "team.searchPlaceholder": {
     message: "Search members",
-    description: "Placeholder for the accepted-member search field",
+    description:
+      "Placeholder for the member search field over the Team and org Members tables (Render's words)",
   },
   "team.emptyTitle": {
     message: "No members yet",
@@ -29,7 +31,7 @@ const enTeam: Record<string, TranslationEntry> = {
   "team.noMatchesTitle": {
     message: "No matching results",
     description:
-      "Team table: the search matches no member or invite (Render's words)",
+      "Team or org Members table: the search matches no row (Render's words)",
   },
   "team.colMember": {
     message: "Member email",
@@ -422,7 +424,7 @@ const enTeam: Record<string, TranslationEntry> = {
   "team.resetSearch": {
     message: "Reset search",
     description:
-      "Link clearing a Team search that matched nothing (Render's words)",
+      "Link clearing a Team or org Members search that matched nothing (Render's words)",
   },
   "team.inviteSearched": {
     message: "Invite {email}",

@@ -216,21 +216,15 @@ const ruOrganizations: Record<string, TranslationEntry> = {
       "Все, кто состоит в организации, и их роль в ней. Роли в рабочих пространствах задаются в каждом пространстве.",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "Участник",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "Email участника",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "Роль",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "Рабочее пространство: {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "Пока не в рабочем пространстве",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "Рабочие пространства",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "Удалить этого участника?",

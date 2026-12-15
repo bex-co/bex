@@ -215,21 +215,15 @@ const deOrganizations: Record<string, TranslationEntry> = {
       "Alle Personen der Organisation mit ihrer Rolle darin. Workspace-Rollen legst du im jeweiligen Workspace fest.",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "Mitglied",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "E-Mail des Mitglieds",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "Rolle",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "Im Workspace {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "Noch in keinem Workspace",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "Workspaces",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "Dieses Mitglied entfernen?",

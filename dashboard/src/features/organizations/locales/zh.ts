@@ -210,21 +210,15 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     message: "组织中的每个人及其组织角色。工作区角色在各个工作区中设置。",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "成员",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "成员邮箱",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "角色",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "工作区：{workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "尚未加入任何工作区",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "工作区",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "要移除此成员吗？",

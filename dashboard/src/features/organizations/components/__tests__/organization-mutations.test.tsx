@@ -276,6 +276,7 @@ describe("OrganizationMembersCard (Owner)", () => {
           allowedLoginMethods={[]}
           workspaceName={(id) => (id === "tea-web" ? "acme-web" : undefined)}
           workspace={() => undefined}
+          viewerWorkspaces={1}
         />
       </script.wrapper>,
     );

@@ -12,11 +12,13 @@ const koTeam: Record<string, TranslationEntry> = {
   },
   "team.searchLabel": {
     message: "멤버 검색",
-    description: "Accessible label for the accepted-member search field",
+    description:
+      "Accessible label for the member search field over the Team and org Members tables",
   },
   "team.searchPlaceholder": {
     message: "멤버 검색",
-    description: "Placeholder for the accepted-member search field",
+    description:
+      "Placeholder for the member search field over the Team and org Members tables (Render's words)",
   },
   "team.emptyTitle": {
     message: "아직 멤버가 없습니다",
@@ -29,7 +31,7 @@ const koTeam: Record<string, TranslationEntry> = {
   "team.noMatchesTitle": {
     message: "일치하는 결과 없음",
     description:
-      "Team table: the search matches no member or invite (Render's words)",
+      "Team or org Members table: the search matches no row (Render's words)",
   },
   "team.colMember": {
     message: "멤버 이메일",
@@ -416,7 +418,7 @@ const koTeam: Record<string, TranslationEntry> = {
   "team.resetSearch": {
     message: "검색 초기화",
     description:
-      "Link clearing a Team search that matched nothing (Render's words)",
+      "Link clearing a Team or org Members search that matched nothing (Render's words)",
   },
   "team.inviteSearched": {
     message: "{email} 초대",

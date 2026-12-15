@@ -216,21 +216,15 @@ const esOrganizations: Record<string, TranslationEntry> = {
       "Todas las personas de la organización y su rol en ella. Los roles de cada espacio de trabajo se definen en ese espacio.",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "Miembro",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "Correo del miembro",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "Rol",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "Espacio de trabajo: {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "Aún sin espacio de trabajo",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "Espacios de trabajo",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "¿Quitar a este miembro?",

@@ -214,21 +214,15 @@ const jaOrganizations: Record<string, TranslationEntry> = {
       "組織に属するすべての人と、その組織ロールです。ワークスペースのロールは各ワークスペースで設定します。",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "メンバー",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "メンバーのメール",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "ロール",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "ワークスペース: {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "まだワークスペースに所属していません",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "ワークスペース",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "このメンバーを削除しますか？",

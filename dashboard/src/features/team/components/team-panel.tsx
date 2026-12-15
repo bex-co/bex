@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Search, Users } from "lucide-react";
+import { AlertTriangle, Users } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -14,8 +14,6 @@ import {
   TableBody,
   TableRow,
 } from "@/common/components/ui/table";
-import { Button } from "@/common/components/ui/button";
-import { Input } from "@/common/components/ui/input";
 import {
   PanelCenteredState,
   TableActionsHead,
@@ -35,6 +33,10 @@ import { useRemoveMember } from "@/features/team/hooks/use-remove-member";
 import { useResendInvite } from "@/features/team/hooks/use-resend-invite";
 import { useLeaveWorkspace } from "@/features/team/hooks/use-leave-workspace";
 import { TeamRowView } from "@/features/team/components/team-row";
+import {
+  MemberSearchField,
+  MemberSearchNoMatches,
+} from "@/features/team/components/member-controls";
 import {
   LastAdminDialog,
   RoleChangeDialog,
@@ -270,17 +272,7 @@ export function TeamPanel() {
           <TeamMembersSkeleton canManage={canManage} />
         ) : (
           <>
-            <div className="relative max-w-sm">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                value={search}
-                onChange={(event) => searchFor(event.target.value)}
-                aria-label={t("team.searchLabel")}
-                placeholder={t("team.searchPlaceholder")}
-                className="pl-8"
-              />
-            </div>
+            <MemberSearchField value={search} onChange={searchFor} />
 
             {rows.length === 0 ? (
               <PanelCenteredState
@@ -289,28 +281,18 @@ export function TeamPanel() {
                 body={t("team.emptyBody")}
               />
             ) : shown.length === 0 ? (
-              // Render's empty search: "No matching results", then Invite
-              // <email> when the search is an address, else Reset search.
-              <div
-                className="flex flex-wrap items-center justify-center gap-2 rounded-md border px-4 py-6 text-sm text-muted-foreground"
-                role="status"
-              >
-                <Search aria-hidden="true" className="size-4" />
-                <span className="font-medium text-foreground">
-                  {t("team.noMatchesTitle")}
-                </span>
-                <Button
-                  variant="link"
-                  className="h-auto p-0"
-                  onClick={() =>
-                    searchedEmail ? openInvite([searchedEmail]) : searchFor("")
-                  }
-                >
-                  {searchedEmail
+              // Render's empty search: Invite <email> when the search is an
+              // address, else Reset search.
+              <MemberSearchNoMatches
+                actionLabel={
+                  searchedEmail
                     ? t("team.inviteSearched", { email: searchedEmail })
-                    : t("team.resetSearch")}
-                </Button>
-              </div>
+                    : t("team.resetSearch")
+                }
+                onAction={() =>
+                  searchedEmail ? openInvite([searchedEmail]) : searchFor("")
+                }
+              />
             ) : (
               <div className="space-y-4">
                 <Table>

@@ -64,6 +64,14 @@ export function findOrganization<T extends { id: string }>(
     : undefined;
 }
 
+/** How many of the org's workspaces the caller is in: their own row's
+ *  Workspaces count on the Members tab, known before the list loads. */
+export function viewerWorkspaceCount(
+  workspaces: readonly Pick<OrganizationWorkspace, "viewerIsMember">[],
+): number {
+  return workspaces.filter((workspace) => workspace.viewerIsMember).length;
+}
+
 export const ORGANIZATION_ROLE_LABEL_KEYS: Record<OrganizationRole, string> = {
   OWNER: "organizations.roleOwner",
   MEMBER: "organizations.roleMember",
@@ -75,10 +83,22 @@ export const WORKSPACE_COLUMN_KEYS = [
   "organizations.colWorkspace",
   "organizations.colPrivacy",
 ] as const;
-export const MEMBER_COLUMN_KEYS = [
-  "organizations.colMember",
-  "organizations.colRole",
+/** The Members tab's columns, Render's (w10/075): each one's label and the
+ *  key it sorts by. */
+export const MEMBER_COLUMNS = [
+  { label: "organizations.colMemberEmail", sort: "email" },
+  { label: "organizations.colWorkspaces", sort: "workspaces" },
 ] as const;
+
+/** The badge Render draws beside a member's email: Owner or Guest; a Member
+ *  has none. */
+export function organizationRoleBadgeKey(
+  role: OrganizationRole | null,
+): string | undefined {
+  return role && role !== "MEMBER"
+    ? ORGANIZATION_ROLE_LABEL_KEYS[role]
+    : undefined;
+}
 
 /** The org's three pages, in the order its navigation lists them. */
 export const ORGANIZATION_SECTIONS = [

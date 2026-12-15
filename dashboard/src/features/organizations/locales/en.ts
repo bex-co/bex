@@ -215,21 +215,15 @@ const enOrganizations: Record<string, TranslationEntry> = {
       "Everyone in the organization and their organization role. Workspace roles are set in each workspace.",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "Member",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "Member email",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "Role",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "Workspace: {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "Not in a workspace yet",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "Workspaces",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "Remove this member?",

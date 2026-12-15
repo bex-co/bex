@@ -15,7 +15,6 @@ import {
 } from "@/common/components/ui/table";
 import {
   PanelCenteredState,
-  PanelTableFrame,
   PanelTableHeader,
 } from "@/common/components/panel-states";
 import {
@@ -34,6 +33,7 @@ import { WorkspacePrivacyOption } from "@/features/workspaces/components/workspa
 import { AuditLogExportFrame } from "@/features/audit/components/audit-log-panel-skeleton";
 import { useCachedOrganization } from "@/features/organizations/hooks/use-cached-organization";
 import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
+import { MemberSearchField } from "@/features/team/components/member-controls";
 import { OrganizationPageHeader } from "@/features/organizations/components/organization-page-header";
 import {
   OrganizationWorkspacesCardHeader,
@@ -47,8 +47,10 @@ import {
   MEMBER_ROW_CLASS,
   OrganizationMembersCardHeader,
   OrganizationMembersForbidden,
+  OrganizationMembersTableHeader,
   OrganizationMembersTabs,
 } from "@/features/organizations/components/organization-members-frame";
+import { DEFAULT_MEMBER_SORT } from "@/features/organizations/lib/member-sort";
 import {
   NAME_ROW_CLASS,
   OrganizationApiKeysFrame,
@@ -70,10 +72,10 @@ import {
   twoFactorChoiceOf,
 } from "@/features/organizations/lib/organization-login-methods";
 import {
-  MEMBER_COLUMN_KEYS,
-  ORGANIZATION_ROLE_LABEL_KEYS,
+  organizationRoleBadgeKey,
   WORKSPACE_COLUMN_KEYS,
   toOrganizationRole,
+  viewerWorkspaceCount,
   type Organization,
   type OrganizationRole,
   type OrganizationSection,
@@ -186,56 +188,74 @@ export function OrganizationWorkspacesCardSkeleton({
 }
 
 /**
- * The member table while it loads, under the Members and Pending invites
- * tabs (Members chosen): its header and the one row every org's
- * list holds for the caller, their own (the avatar and the caller's email
- * from the session in the box of the link that opens their details, the
- * "You" badge, the caller's `role` as text, Member while it is not known,
- * and the row menu's box: its View details is the only item, since nobody
- * changes their own role or removes themselves). The email and the role are
- * the ready row's own words, so the row wraps as it will at phone width
- * (w1/185).
+ * The Members tab while it loads, under the Members and Pending invites tabs
+ * (Members chosen): the search field, the sortable header and the one row
+ * every org's list holds for the caller, their own: the avatar and the
+ * caller's email from the session in the box of the link that opens their
+ * details, "(you)", an Owner's badge, how many of the org's workspaces the
+ * caller is in (`workspaces`, the cached org's own count), and the row menu's
+ * box: its View details is the only item, since nobody changes their own role
+ * or removes themselves. The email and the count are the ready row's own
+ * words, so the row wraps as it will at phone width (w1/185).
  */
 export function OrganizationMembersTableFrame({
   role,
+  workspaces,
 }: {
   role: OrganizationRole | null;
+  workspaces: number;
 }) {
   const { t } = useTranslations();
   const { email } = useOwnIdentity();
+  const badge = organizationRoleBadgeKey(role);
   return (
     <OrganizationMembersTabs value="members" invitesDisabled>
-      <PanelTableFrame columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}>
-        <TableRow className={MEMBER_ROW_CLASS}>
-          <TableCell className="w-full max-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {/* The box of the ready row's link: its avatar and email. */}
-              <div
-                data-slot="member-details-link"
-                className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
-              >
-                <Skeleton className="size-5 shrink-0 rounded-full" />
-                <span className="relative min-w-0 break-words">
-                  <ReservedText>{email}</ReservedText>
+      {/* The ready tab's own search field and sortable header, inert. */}
+      <div inert className="space-y-6">
+        <MemberSearchField />
+        <Table>
+          <OrganizationMembersTableHeader
+            sort={DEFAULT_MEMBER_SORT}
+            onSort={() => {}}
+          />
+          <TableBody>
+            <TableRow className={MEMBER_ROW_CLASS}>
+              <TableCell className="w-full max-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {/* The box of the ready row's link: its avatar and email. */}
+                  <div
+                    data-slot="member-details-link"
+                    className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
+                  >
+                    <Skeleton className="size-5 shrink-0 rounded-full" />
+                    <span className="relative min-w-0 break-words">
+                      <ReservedText>{email}</ReservedText>
+                    </span>
+                  </div>
+                  <span className="relative shrink-0">
+                    <ReservedText>{t("team.youSuffix")}</ReservedText>
+                  </span>
+                  {badge ? (
+                    <ReservedBadge variant="secondary">
+                      {t(badge)}
+                    </ReservedBadge>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-sm tabular-nums">
+                <span className="relative">
+                  <ReservedText>{String(workspaces)}</ReservedText>
                 </span>
-              </div>
-              <ReservedBadge variant="secondary">{t("team.you")}</ReservedBadge>
-            </div>
-          </TableCell>
-          <TableCell>
-            <span className="relative whitespace-nowrap text-sm">
-              <ReservedText>
-                {t(ORGANIZATION_ROLE_LABEL_KEYS[role ?? "MEMBER"])}
-              </ReservedText>
-            </span>
-          </TableCell>
-          <TableCell className="text-right">
-            <ReservedButton variant="ghost" size="icon">
-              <MoreHorizontal />
-            </ReservedButton>
-          </TableCell>
-        </TableRow>
-      </PanelTableFrame>
+              </TableCell>
+              <TableCell className="text-right">
+                <ReservedButton variant="ghost" size="icon">
+                  <MoreHorizontal />
+                </ReservedButton>
+              </TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
     </OrganizationMembersTabs>
   );
 }
@@ -247,7 +267,7 @@ export function OrganizationMembersCardSkeleton({
   organizationId: string;
 }) {
   const { t } = useTranslations();
-  const { role } = useSkeletonOrganization(organizationId);
+  const { role, workspaces } = useSkeletonOrganization(organizationId);
   return (
     <Card aria-hidden="true" data-testid="organization-members-skeleton">
       <OrganizationMembersCardHeader
@@ -266,7 +286,10 @@ export function OrganizationMembersCardSkeleton({
             <OrganizationMembersForbidden />
           </div>
         ) : (
-          <OrganizationMembersTableFrame role={role} />
+          <OrganizationMembersTableFrame
+            role={role}
+            workspaces={viewerWorkspaceCount(workspaces)}
+          />
         )}
       </CardContent>
     </Card>

@@ -242,52 +242,174 @@ async function menuItems(
 
 const names = (items: HTMLElement[]) => items.map((item) => item.textContent);
 
+/** A cell's words, without an avatar's monogram letter. */
+function words(cell: HTMLElement) {
+  const copy = cell.cloneNode(true) as HTMLElement;
+  copy
+    .querySelectorAll("[data-slot=monogram]")
+    .forEach((node) => node.remove());
+  return copy.textContent;
+}
+
+/** The Members table's rows as their email and Workspaces cells' words. */
+function cells(panel: HTMLElement) {
+  return within(panel)
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => within(r).getAllByRole("cell").slice(0, 2).map(words));
+}
+
+/** The badges on a row, in order. */
+const badges = (found: HTMLElement) =>
+  [...found.querySelectorAll("[data-slot=badge]")].map(
+    (badge) => badge.textContent,
+  );
+
 describe("OrganizationMembersPage (w7/m464)", () => {
-  it("shows an Owner every role, a Guest's workspace, and Render's menu on everyone but themselves", async () => {
+  // w10/075: Render's Members tab has no Role column. It badges an Owner and
+  // a Guest beside the email, says "(you)" on your own row, and counts each
+  // member's workspaces.
+  it("shows each member's email with Render's badges and workspace count, and Render's menu on everyone but themselves", async () => {
     membersState = members({ members: PEOPLE("OWNER"), invites: [INVITE] });
     await renderPage("OWNER");
     expect(membersHook).toHaveBeenCalledWith("org-1", true);
 
-    const user = userEvent.setup();
+    const table = screen.getByRole("tabpanel", { name: "Members" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent),
+    ).toEqual(["Member email", "Workspaces", "Actions"]);
+    // Each row: the email with its badge (or "(you)"), then the count.
+    expect(cells(table)).toEqual([
+      ["ada@example.comOwner", "1"],
+      ["bob@example.com", "2"],
+      ["gus@example.comGuest", "1"],
+      ["me@example.com(you)Owner", "1"],
+    ]);
+    // "(you)" is text, not a badge; a Member has no badge.
     const self = row("me@example.com");
-    expect(within(self).getByText("You")).toBeInTheDocument();
-    expect(within(self).getByText("Owner")).toBeInTheDocument();
+    expect(within(self).queryByText("You")).toBeNull();
+    expect(badges(self)).toEqual(["Owner"]);
+    expect(badges(row("bob@example.com"))).toEqual([]);
+    expect(badges(row("gus@example.com"))).toEqual(["Guest"]);
     // No role select anywhere: roles change from the row menu.
     expect(screen.queryByRole("combobox")).toBeNull();
+
+    const user = userEvent.setup();
     // Their own row's menu only opens their details.
     expect(names(await menuItems(user, "me@example.com"))).toEqual([
       "View details",
     ]);
     await user.keyboard("{Escape}");
-
-    for (const [email, role, items] of [
+    for (const [email, items] of [
       [
         "ada@example.com",
-        "Owner",
         ["View details", "Demote from owner", "Remove member"],
       ],
       [
         "bob@example.com",
-        "Member",
         ["View details", "Promote to owner", "Make guest", "Remove member"],
       ],
       [
         "gus@example.com",
-        "Guest",
         ["View details", "Promote to owner", "Make member", "Remove member"],
       ],
     ] as const) {
-      expect(within(row(email)).getByText(role)).toBeInTheDocument();
       expect(names(await menuItems(user, email))).toEqual(items);
       await user.keyboard("{Escape}");
     }
-    // A Guest's one workspace, by name; nobody else's list is shown.
-    expect(
-      within(row("gus@example.com")).getByText("Workspace: acme-web"),
-    ).toBeInTheDocument();
-    expect(within(row("bob@example.com")).queryByText(/Workspace:/)).toBeNull();
 
     expect(screen.getByRole("button", { name: "Invite" })).toBeInTheDocument();
+  });
+
+  it("searches the members on their email, with Render's empty search and Reset search", async () => {
+    membersState = members({ members: PEOPLE("OWNER") });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    const table = () => screen.getByRole("tabpanel", { name: "Members" });
+    const search = screen.getByRole("searchbox", { name: "Search members" });
+    expect(search).toHaveAttribute("placeholder", "Search members");
+
+    await user.type(search, "  BOB");
+    expect(cells(table())).toEqual([["bob@example.com", "2"]]);
+    await user.clear(search);
+    // A Guest's workspace name is not their email: nothing matches it.
+    await user.type(search, "acme-web");
+    expect(within(table()).queryByRole("table")).toBeNull();
+    const empty = within(table()).getByRole("status");
+    expect(empty).toHaveTextContent("No matching results");
+
+    await user.click(
+      within(empty).getByRole("button", { name: "Reset search" }),
+    );
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(cells(table())).toHaveLength(4);
+  });
+
+  it("sorts by Member email first, and by either column either way round", async () => {
+    membersState = members({
+      members: [
+        ...PEOPLE("OWNER"),
+        member("sub-amy", "amy@example.com", "MEMBER", [
+          "tea-hq",
+          "tea-web",
+          "tea-ml",
+        ]),
+      ],
+    });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    const table = () => screen.getByRole("tabpanel", { name: "Members" });
+    const emails = () => cells(table()).map(([email]) => email);
+    const head = (name: string) =>
+      within(table()).getByRole("columnheader", { name });
+
+    expect(head("Member email")).toHaveAttribute("aria-sort", "ascending");
+    expect(head("Workspaces")).toHaveAttribute("aria-sort", "none");
+    expect(emails()).toEqual([
+      "ada@example.comOwner",
+      "amy@example.com",
+      "bob@example.com",
+      "gus@example.comGuest",
+      "me@example.com(you)Owner",
+    ]);
+
+    await user.click(
+      within(table()).getByRole("button", { name: "Member email" }),
+    );
+    expect(head("Member email")).toHaveAttribute("aria-sort", "descending");
+    expect(emails()).toEqual([
+      "me@example.com(you)Owner",
+      "gus@example.comGuest",
+      "bob@example.com",
+      "amy@example.com",
+      "ada@example.comOwner",
+    ]);
+
+    // Workspaces sorts by the count, fewest first, ties by email.
+    await user.click(
+      within(table()).getByRole("button", { name: "Workspaces" }),
+    );
+    expect(head("Workspaces")).toHaveAttribute("aria-sort", "ascending");
+    expect(cells(table())).toEqual([
+      ["ada@example.comOwner", "1"],
+      ["gus@example.comGuest", "1"],
+      ["me@example.com(you)Owner", "1"],
+      ["bob@example.com", "2"],
+      ["amy@example.com", "3"],
+    ]);
+    await user.click(
+      within(table()).getByRole("button", { name: "Workspaces" }),
+    );
+    expect(cells(table())).toEqual([
+      ["amy@example.com", "3"],
+      ["bob@example.com", "2"],
+      ["ada@example.comOwner", "1"],
+      ["gus@example.comGuest", "1"],
+      ["me@example.com(you)Owner", "1"],
+    ]);
   });
 
   // Render's Members page: Members and Pending invites tabs, the latter
@@ -597,7 +719,7 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     ).toBe(true);
   });
 
-  it("shows a Member the roles read-only, without invites or controls", async () => {
+  it("shows a Member the list read-only, without invites or controls", async () => {
     membersState = members({ members: PEOPLE("MEMBER") });
     await renderPage("MEMBER");
     expect(membersHook).toHaveBeenCalledWith("org-1", false);
@@ -613,12 +735,11 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     ).toEqual(["View details"]);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("button", { name: "Invite" })).toBeNull();
-    expect(
-      within(row("ada@example.com")).getByText("Owner"),
-    ).toBeInTheDocument();
-    expect(
-      within(row("gus@example.com")).getByText("Guest"),
-    ).toBeInTheDocument();
+    expect(badges(row("ada@example.com"))).toEqual(["Owner"]);
+    expect(badges(row("gus@example.com"))).toEqual(["Guest"]);
+    // A Member's own row says "(you)" and carries no badge.
+    expect(row("me@example.com")).toHaveTextContent("me@example.com(you)");
+    expect(badges(row("me@example.com"))).toEqual([]);
   });
 
   it("tells a Guest that only Owners and Members see the members", async () => {
@@ -658,10 +779,17 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     "previews the ready page for an %s known from the %s",
     async (role, knownFrom) => {
       const session = sessionFor("me@example.com");
+      // The caller is in the org's workspaces the org says they are in,
+      // whose count their row's frame shows.
+      const own = organization(role)
+        .workspaces.filter((workspace) => workspace.viewerIsMember)
+        .map((workspace) => workspace.id);
       membersState =
         role === "GUEST"
           ? members({ forbidden: true })
-          : members({ members: [PEOPLE(role)[0]] });
+          : members({
+              members: [member("sub-me", "me@example.com", role, own, true)],
+            });
       const ready = await renderPage(role, session);
       const readyStructure = pageStructure(ready.container);
       const readyText = ready.container.querySelector(
@@ -705,7 +833,8 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     expect(frame).toHaveLength(1);
     expect(frame[0]).toMatchObject({
       detailsWords: email,
-      secondColumn: "Owner",
+      secondColumn: "1",
+      badges: 1,
     });
 
     membersState = members({
@@ -732,7 +861,8 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     expect(pageStructure(pending.container).rows).toEqual([
       expect.objectContaining({
         detailsWords: "member@example.com",
-        secondColumn: "Member",
+        secondColumn: "0",
+        badges: 0,
       }),
     ]);
   });

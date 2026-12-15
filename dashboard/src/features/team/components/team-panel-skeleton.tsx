@@ -1,4 +1,4 @@
-import { MoreHorizontal, Search, UserPlus } from "lucide-react";
+import { MoreHorizontal, UserPlus } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -15,13 +15,13 @@ import {
   TableCell,
 } from "@/common/components/ui/table";
 import { Button } from "@/common/components/ui/button";
-import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { TableActionsHead } from "@/common/components/panel-states";
 import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
+import { MemberSearchField } from "@/features/team/components/member-controls";
 import { isRole, type Role } from "@/features/team/types";
 
 /** The caller's own role, as their row names it, from the capabilities'
@@ -46,16 +46,7 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
   const own = useOwnIdentity();
   return (
     <div className="space-y-6" aria-hidden data-testid="team-members-skeleton">
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          type="search"
-          disabled
-          tabIndex={-1}
-          placeholder={t("team.searchPlaceholder")}
-          className="pl-8"
-        />
-      </div>
+      <MemberSearchField />
       <Table>
         <TableHeader>
           <TableRow>

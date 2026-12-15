@@ -12,11 +12,13 @@ const zhTeam: Record<string, TranslationEntry> = {
   },
   "team.searchLabel": {
     message: "搜索成员",
-    description: "Accessible label for the accepted-member search field",
+    description:
+      "Accessible label for the member search field over the Team and org Members tables",
   },
   "team.searchPlaceholder": {
     message: "搜索成员",
-    description: "Placeholder for the accepted-member search field",
+    description:
+      "Placeholder for the member search field over the Team and org Members tables (Render's words)",
   },
   "team.emptyTitle": {
     message: "暂无成员",
@@ -29,7 +31,7 @@ const zhTeam: Record<string, TranslationEntry> = {
   "team.noMatchesTitle": {
     message: "没有匹配的结果",
     description:
-      "Team table: the search matches no member or invite (Render's words)",
+      "Team or org Members table: the search matches no row (Render's words)",
   },
   "team.colMember": {
     message: "成员邮箱",
@@ -405,7 +407,7 @@ const zhTeam: Record<string, TranslationEntry> = {
   "team.resetSearch": {
     message: "重置搜索",
     description:
-      "Link clearing a Team search that matched nothing (Render's words)",
+      "Link clearing a Team or org Members search that matched nothing (Render's words)",
   },
   "team.inviteSearched": {
     message: "邀请 {email}",

@@ -213,21 +213,15 @@ const koOrganizations: Record<string, TranslationEntry> = {
       "조직의 모든 사람과 그들의 조직 역할입니다. 워크스페이스 역할은 각 워크스페이스에서 설정합니다.",
     description: "Org Members page: the member list card description",
   },
-  "organizations.colMember": {
-    message: "멤버",
-    description: "Org member table column: the person",
+  "organizations.colMemberEmail": {
+    message: "멤버 이메일",
+    description:
+      "Org Members table column: the member's email (Render's words)",
   },
-  "organizations.colRole": {
-    message: "역할",
-    description: "Org member table column: the org role",
-  },
-  "organizations.guestWorkspace": {
-    message: "워크스페이스: {workspace}",
-    description: "Org member table: the one workspace a Guest belongs to",
-  },
-  "organizations.guestNoWorkspace": {
-    message: "아직 워크스페이스에 속하지 않음",
-    description: "Org member table: a Guest who belongs to no workspace",
+  "organizations.colWorkspaces": {
+    message: "워크스페이스",
+    description:
+      "Org Members table column: how many of the org's workspaces the member is in (Render's words)",
   },
   "organizations.removeTitle": {
     message: "이 멤버를 제거할까요?",
