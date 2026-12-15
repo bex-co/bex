@@ -1,6 +1,6 @@
 # w22 · m1199 — CloudNativePG's Cluster reconcile reads its RoleBinding and primary Lease before creating them, so its passes stop sending failed creates
 
-**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../done/m1129/README.md) counts, failovers included. **Status:** todo (t001 done)
+**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../done/m1129/README.md) counts, failovers included. **Status:** todo (t001, t003 done)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Patch 0004: the Cluster reconcile reads its RoleBinding and primary Lease from the manager's cache and creates only on NotFound, keeping the Lease's adoption; tests fail against 1.30.1's create-first calls — **DONE** | 1h30m | — |
 | [t002](t002.md) | Publish build `bex.5`, qualify it as a candidate on kind on both architectures, show on a local cluster that a switchover sends neither failed create, and pin it | 1h | t001 |
-| [t003](t003.md) | Offer the change upstream: a branch on `bex-co/cloudnative-pg` against upstream `main`, with the user's DCO-signed issue and pull request filed as their own note in w21/123's shape | 30m | t001 |
+| [t003](done/t003.md) | Offer the change upstream: a branch on `bex-co/cloudnative-pg` against upstream `main`, with the user's DCO-signed issue and pull request filed as their own note in w21/123's shape — **DONE** | 30m | t001 |
 | [t004](t004.md) | Production: every instance moves to `bex.5`'s manager with no PostgreSQL restart. Over an hour that includes a failover, rolebindings and leases `POST`→`409` each stay under 0.01 a second | 45m | t002 |
 | [t005](t005.md) | Simplify | 15m | t003, t004 |
 | [t006](t006.md) | Test coverage | 30m | t003, t004 |
