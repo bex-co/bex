@@ -14,6 +14,7 @@ import {
 import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
 import { DashboardSidebar } from "../dashboard-sidebar";
 import {
+  AGENT_SESSIONS_RAIL,
   contextualRailKind,
   createPreloadableRail,
   preloadContextualRail,
@@ -143,21 +144,49 @@ function buildSidebarRouter(routePath: string, initialHref: string) {
   });
 }
 
+vi.mock("../agent-sessions-nav-section", () => ({
+  AgentSessionsNavSection: () => <nav>Session history</nav>,
+}));
+
+describe("agent sessions rail", () => {
+  it.each(["/agents", "/agents/ags-1"])(
+    "preloads %s before the first render",
+    async (pathname) => {
+      const preload = vi.spyOn(AGENT_SESSIONS_RAIL, "preload");
+      try {
+        await preloadContextualRailForMatches(pathname, [{ params: {} }]);
+        expect(preload).toHaveBeenCalledOnce();
+        const html = renderToString(
+          <Suspense fallback={<div>Blank</div>}>
+            <AGENT_SESSIONS_RAIL.Component />
+          </Suspense>,
+        );
+        expect(html).toContain("Session history");
+        expect(html).not.toContain("Blank");
+        await preloadContextualRailForMatches("/agents-other", []);
+        expect(preload).toHaveBeenCalledOnce();
+      } finally {
+        preload.mockRestore();
+      }
+    },
+  );
+});
+
 describe("contextualRailKind (w3/170)", () => {
   it("maps every contextual rail route and excludes environment create paths", () => {
     expect(contextualRailKind("/", {})).toBeNull();
     expect(
       contextualRailKind("/services/srv-1/deploys", { serviceId: "srv-1" }),
     ).toBe("service");
-    expect(
-      contextualRailKind("/static/srv-2", { serviceId: "srv-2" }),
-    ).toBe("service");
+    expect(contextualRailKind("/static/srv-2", { serviceId: "srv-2" })).toBe(
+      "service",
+    );
     expect(
       contextualRailKind("/databases/dpg-1/logs", { databaseId: "dpg-1" }),
     ).toBe("database");
-    expect(
-      contextualRailKind("/keyvalue/red-1", { keyValueId: "red-1" }),
-    ).toBe("keyValue");
+    expect(contextualRailKind("/keyvalue/red-1", { keyValueId: "red-1" })).toBe(
+      "keyValue",
+    );
     expect(
       contextualRailKind("/project/prj-1/settings", { projectId: "prj-1" }),
     ).toBe("project");

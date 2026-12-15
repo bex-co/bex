@@ -76,13 +76,35 @@ async function head(path, required = SECURITY_HEADERS) {
   return res;
 }
 
-function builtFile(extension) {
-  const name = readdirSync(`${OUTPUT}public/${ASSETS}`).find((file) =>
-    file.endsWith(extension),
+function builtFile(extension, prefix = "") {
+  const name = readdirSync(`${OUTPUT}public/${ASSETS}`).find(
+    (file) => file.startsWith(prefix) && file.endsWith(extension),
   );
-  assert.ok(name, `the build has no ${extension} asset`);
+  assert.ok(name, `the build has no ${prefix}*${extension} asset`);
   return `/${ASSETS}/${name}`;
 }
+
+test("agent UI chunks stay split and the server excludes the editor and stream", () => {
+  const serverFiles = readdirSync(`${OUTPUT}server/_ssr`);
+  for (const name of [
+    "inline-mention-editor",
+    "session-conversation-impl",
+    "agent-sessions-nav-section",
+  ]) {
+    const file = builtFile(".js", name + "-");
+    if (name === "session-conversation-impl") {
+      const code = readFileSync(`${OUTPUT}public${file}`, "utf8");
+      assert.doesNotMatch(code, /\$Zod|ZodUnknown|ZodError/);
+    }
+    if (name !== "agent-sessions-nav-section") {
+      assert.equal(
+        serverFiles.some((f) => f.startsWith(name + "-")),
+        false,
+        name,
+      );
+    }
+  }
+});
 
 test("a built chunk and stylesheet are immutable", async () => {
   for (const [path, type] of [

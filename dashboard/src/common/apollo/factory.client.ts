@@ -19,13 +19,13 @@ import { reportLoginRefusal } from "@/features/workspaces/lib/workspace-login-bl
 
 let clientInstance: ReturnType<typeof createApolloCsrClientImpl> | null = null;
 
-/**
- * Reads whose resolver waits on Stripe: billing readiness (about 0.4 s) and
- * billing info (a Customer read). A batch answers only when its slowest
- * member does, so each goes alone, whoever asks for it, and never holds the
- * shell's chrome or the page's content (w22/m1090).
- */
-const STRIPE_READS = new Set(["BillingReadiness", "WorkspaceBillingInfo"]);
+// The server resolves a batch serially. An external request to Stripe or
+// GitHub must not hold the rest of the page behind its network latency.
+const EXTERNAL_API_READS = new Set([
+  "BillingReadiness",
+  "WorkspaceBillingInfo",
+  "Repos",
+]);
 
 /**
  * Why BatchHttpLink (not GraphQL aliases) for w4/m100 t002: bex-api admits
@@ -48,14 +48,13 @@ function createTerminatingLink() {
     // (`unbatched`): a create page's plan catalog or Git connection, which
     // the page's loading frame draws from while the environments load
     // (w1/182, w1/189), or a Metrics page's request, latency and bandwidth
-    // chart (useMetrics, w22/m1176). A Stripe read always goes alone
-    // (STRIPE_READS).
+    // chart (useMetrics, w22/m1176).
     (operation) => {
       const context = operation.getContext();
       return (
         !!context.fetchOptions?.signal ||
         context.unbatched === true ||
-        STRIPE_READS.has(operation.operationName ?? "")
+        EXTERNAL_API_READS.has(operation.operationName ?? "")
       );
     },
     new HttpLink(options),

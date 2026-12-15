@@ -395,21 +395,25 @@ describe("NewSessionComposer", () => {
     expect(send).toBeEnabled();
   });
 
-  it("starts a chat-only session when no repo is mentioned", async () => {
-    const user = userEvent.setup();
-    render(<NewSessionComposer />);
-    await typeTask(user);
+  it.each([false, true])(
+    "starts chat-only without a repo mention (repos loading %s)",
+    async (loading) => {
+      reposState.loading = loading;
+      const user = userEvent.setup();
+      render(<NewSessionComposer />);
+      await typeTask(user);
 
-    await user.click(screen.getByRole("button", { name: "Start session" }));
+      await user.click(screen.getByRole("button", { name: "Start session" }));
 
-    // Repo-less sessions are allowed (chat-only): create fires with an empty
-    // repo and no derived branch — the agent just runs the prompt and delivers
-    // no PR — then navigates like any other session.
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ repo: "", branch: "" }),
-    );
-  });
+      // Repo-less sessions are allowed (chat-only): create fires with an empty
+      // repo and no derived branch — the agent just runs the prompt and delivers
+      // no PR — then navigates like any other session.
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ repo: "", branch: "" }),
+      );
+    },
+  );
 
   it("opens the toolbar mention after text without requiring manual whitespace", async () => {
     const user = userEvent.setup();

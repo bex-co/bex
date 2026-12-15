@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ReposDocument,
+  AgentEnvironmentDocument,
+  AgentSessionCapabilitiesDocument,
+  AgentSessionsDocument,
   BillingReadinessDocument,
   DatabaseInstanceTypesDocument,
   ProjectsDocument,
@@ -18,6 +22,10 @@ afterEach(() => {
 });
 
 const answers: Record<string, unknown> = {
+  Repos: { repos: [] },
+  AgentSessionCapabilities: { agentSessionCapabilities: null },
+  AgentEnvironment: { agentEnvironment: null },
+  AgentSessions: { agentSessions: [] },
   Projects: { projects: [] },
   DatabaseInstanceTypes: { databaseInstanceTypes: [] },
   BillingReadiness: { workspaceBillingReadiness: null },
@@ -85,6 +93,23 @@ describe("the browser client's batching", () => {
     expect(requests).toHaveLength(2);
     expect(requests).toEqual(
       expect.arrayContaining([["DatabaseInstanceTypes"], ["Projects"]]),
+    );
+  });
+
+  it("keeps GitHub repo inventory out of the composer and sidebar batch", async () => {
+    const variables = { ownerId: "tea-1" };
+    const requests = await requestsFor((client) => [
+      client.query({ query: ReposDocument, variables }),
+      client.query({ query: AgentSessionCapabilitiesDocument, variables }),
+      client.query({ query: AgentEnvironmentDocument, variables }),
+      client.query({ query: AgentSessionsDocument, variables }),
+    ]);
+    expect(requests).toHaveLength(2);
+    expect(requests).toEqual(
+      expect.arrayContaining([
+        ["Repos"],
+        ["AgentSessionCapabilities", "AgentEnvironment", "AgentSessions"],
+      ]),
     );
   });
 

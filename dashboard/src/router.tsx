@@ -10,6 +10,7 @@ import { parseSearchWithExactText } from "@/common/lib/search-params/exact-text"
 import { installPreloadErrorReload } from "@/common/lib/preload-error-reload";
 import { installRouterTelemetry } from "@/common/lib/telemetry-router";
 import { installPageScrollReset } from "@/common/lib/scroll-reset";
+import { preloadAgentPage } from "@/features/agent-sessions/lib/client-chunks";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
 export type { RouterContext } from "@/common/types/router-context";
@@ -61,7 +62,10 @@ export function getRouter() {
       // before mounting an unrelated page. A document redirect keeps the new
       // route's SSR markup consistent; ordinary hydration stays untouched.
       // Later client navigations use the root beforeLoad redirect.
-      const matches = router.matchRoutes(window.location.pathname);
+      const matches = router.matchRoutes(
+        window.location.pathname,
+        parseSearchWithExactText(window.location.search),
+      );
       const invitation = pendingInvitationDestination({
         authenticated: true,
         eligible: matches.some((match) => match.staticData?.chrome),
@@ -73,6 +77,7 @@ export function getRouter() {
         // Stop hydration of the old document while the new one loads.
         await new Promise<void>(() => {});
       }
+      preloadAgentPage(matches);
       // Resolve the matched contextual rail before React hydrates so the
       // server-rendered sidebar stays mounted instead of flashing its Suspense
       // fallback while the rail's chunk downloads (w3/170).

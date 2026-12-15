@@ -8,6 +8,10 @@ import {
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
+import {
+  agentSessionsPageMode,
+  mentionEditorChunk,
+} from "@/features/agent-sessions/lib/client-chunks";
 import { AgentSessionsDocument } from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -54,6 +58,11 @@ export const Route = createFileRoute("/agents")({
     prState: search.prState,
   }),
   loader: ({ context, cause, deps }) => {
+    if (
+      typeof window !== "undefined" &&
+      agentSessionsPageMode(deps) === "composer"
+    )
+      void mentionEditorChunk.preload();
     const ownerId = context.workspaceId;
     if (ownerId == null) return;
     return prefetchInParallel([
@@ -114,17 +123,6 @@ function AgentSessionsPage() {
 function AgentSessionsPendingPage() {
   const search = Route.useSearch();
   return <AgentsPageSkeleton mode={agentSessionsPageMode(search)} />;
-}
-
-function agentSessionsPageMode({
-  archived,
-  phase,
-  tag,
-  prState,
-}: AgentSessionListSearch): "composer" | "list" {
-  return archived != null || phase != null || tag != null || prState != null
-    ? "list"
-    : "composer";
 }
 
 export function AgentSessionsPageContent({

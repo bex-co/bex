@@ -1,4 +1,6 @@
 import { createElement, lazy, type ComponentType } from "react";
+import { createPreloadable } from "@/common/lib/preloadable";
+import { isNavItemActive } from "./nav-active";
 import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
 import type { ResourceSidebarBack } from "./resource-sidebar";
 
@@ -41,39 +43,25 @@ export interface PreloadableRail<P extends object> {
 export function createPreloadableRail<P extends object>(
   load: () => Promise<ComponentType<P>>,
 ): PreloadableRail<P> {
-  let loaded: ComponentType<P> | null = null;
-  let promise: Promise<{ default: ComponentType<P> }> | null = null;
-
-  const ensurePromise = () => {
-    if (!promise) {
-      promise = load()
-        .then((comp) => {
-          loaded = comp;
-          return { default: comp };
-        })
-        .catch((err) => {
-          promise = null;
-          throw err;
-        });
-    }
-    return promise;
-  };
-
-  const Lazy = lazy(ensurePromise);
+  const rail = createPreloadable(load);
+  const Lazy = lazy(async () => ({ default: await rail.preload() }));
 
   function PreloadableRailComponent(props: P) {
-    if (loaded) {
-      return createElement(loaded, props);
-    }
-    return createElement(Lazy, props);
+    return createElement(rail.read() ?? Lazy, props);
   }
 
   return {
     Component: PreloadableRailComponent,
-    preload: () =>
-      loaded ? Promise.resolve() : ensurePromise().then(() => undefined),
+    preload: async () => {
+      await rail.preload();
+    },
   };
 }
+
+// The sessions list augments the global nav, so it has no replacement kind.
+export const AGENT_SESSIONS_RAIL = createPreloadableRail(() =>
+  import("./agent-sessions-nav-section").then((m) => m.AgentSessionsNavSection),
+);
 
 // Contextual rails are route-scoped; keep them out of the always-mounted chrome
 // chunk until the matching pathname/param is active (vercel bundle-dynamic /
@@ -136,8 +124,10 @@ export function preloadContextualRail(
   params: ContextualRailParams,
 ): Promise<void> {
   const kind = contextualRailKind(pathname, params);
-  if (!kind) return Promise.resolve();
-  return CONTEXTUAL_RAILS[kind].preload();
+  if (kind) return CONTEXTUAL_RAILS[kind].preload();
+  if (isNavItemActive(pathname, "/agents"))
+    return AGENT_SESSIONS_RAIL.preload();
+  return Promise.resolve();
 }
 
 export function preloadContextualRailForMatches(

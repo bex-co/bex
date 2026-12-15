@@ -266,6 +266,7 @@ describe("durable resume", () => {
           "d: p:1",
           ":39\r",
           '\ndata: {"type":"text-end","id":"t"}\r\n\r\n',
+          'data: {"type":"text-end","id":"t","eventID":"t:2"}\n\n',
           'id: p:1:9007199254740992\ndata: {"type":"finish"}\n\n',
           'id: t:2\ndata: {"type":"start"}\n',
         ];
@@ -290,7 +291,7 @@ describe("durable resume", () => {
           },
         }),
       );
-      expect(ids).toEqual(["t:1", "p:1:39", undefined]);
+      expect(ids).toEqual(["t:1", "p:1:39", undefined, undefined]);
       expect(transport.endedWithoutDone).toBe(true);
     }
     expect(cursors).toEqual([null, "p:1:39", null]);

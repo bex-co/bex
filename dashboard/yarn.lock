@@ -6826,7 +6826,6 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "dashboard@workspace:."
   dependencies:
-    "@ai-sdk/provider-utils": "npm:4.0.41"
     "@apollo/client": "npm:^4.3.0"
     "@eslint/js": "npm:^10.0.1"
     "@floating-ui/dom": "npm:^1.8.0"

@@ -46,6 +46,7 @@ import {
   type AgentSessionArchivedFilter,
   type AgentSessionPhase,
 } from "@/features/agent-sessions/types";
+import { conversationChunk } from "@/features/agent-sessions/lib/client-chunks";
 import { AgentSessionDocument } from "@/graphql/definitions";
 
 interface AgentSessionDetailSearch {
@@ -88,6 +89,7 @@ export const Route = createFileRoute("/agents_/$agentSessionId")({
   // cache, but the router's own dehydrated payload has no business carrying a
   // second copy of a prompt that runs to 100k chars.
   loader: async ({ context, params, cause }) => {
+    if (typeof window !== "undefined") void conversationChunk.preload();
     let failed = false;
     let ownerId: string | null = null;
     // The header offers its Terminal once its workspace's capabilities say

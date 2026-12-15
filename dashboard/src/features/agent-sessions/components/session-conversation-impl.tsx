@@ -207,11 +207,19 @@ export function SessionConversationImpl({
       return;
     }
     let active = true;
-    void resumeStream().then(() => {
+    const resume = () => {
       if (!active) return;
-      setSettled({ store, attachSignal });
-      countCut();
-    });
+      void resumeStream().then(() => {
+        if (!active) return;
+        setSettled({ store, attachSignal });
+        countCut();
+      });
+    };
+    // StrictMode replays the mount effect before the next microtask. Only
+    // the surviving effect should consume the single-use attach ticket.
+    // Replacements must still cancel the old stream synchronously.
+    if (previous?.store === store) resume();
+    else queueMicrotask(resume);
     return () => {
       active = false;
     };

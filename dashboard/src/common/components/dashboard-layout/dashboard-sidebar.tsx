@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo } from "react";
+import { Suspense, useCallback, useMemo } from "react";
 import { useParams, useRouterState } from "@tanstack/react-router";
 import {
   Sidebar,
@@ -14,6 +14,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { useRouterNavAvailable } from "./use-router-nav-available";
 import { ResourceSidebar } from "./resource-sidebar";
 import {
+  AGENT_SESSIONS_RAIL,
   BACK_TO_BLUEPRINTS,
   CONTEXTUAL_RAILS,
   contextualRailKind,
@@ -23,11 +24,7 @@ import {
 // Contextual rails are route-scoped; keep them out of the always-mounted chrome
 // chunk until the matching pathname/param is active (vercel bundle-dynamic /
 // bundle-conditional).
-const AgentSessionsNavSection = lazy(() =>
-  import("./agent-sessions-nav-section").then((m) => ({
-    default: m.AgentSessionsNavSection,
-  })),
-);
+const AgentSessionsNavSection = AGENT_SESSIONS_RAIL.Component;
 const ProjectSidebar = CONTEXTUAL_RAILS.project.Component;
 const ServiceSidebar = CONTEXTUAL_RAILS.service.Component;
 const DatabaseSidebar = CONTEXTUAL_RAILS.database.Component;

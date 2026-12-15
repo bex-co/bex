@@ -1,11 +1,9 @@
-import { parseJSON } from "@ai-sdk/provider-utils";
-import { EventSourceParserStream } from "eventsource-parser/stream";
+import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
 import {
-  DefaultChatTransport,
-  uiMessageChunkSchema,
-  type UIMessage,
-  type UIMessageChunk,
-} from "ai";
+  EventSourceParserStream,
+  type EventSourceMessage,
+} from "eventsource-parser/stream";
+import { parseTranscriptChunk } from "./transcript-chunk";
 import { config } from "@/config/config";
 
 // The chat transport for the agent-session conversation column (ADR047 D9 +
@@ -74,12 +72,13 @@ export function agentSessionStreamUrl(sessionId: string): string {
   return `${config.agentStreamBaseUrl}/v1/agent-sessions/${encodeURIComponent(sessionId)}/stream`;
 }
 
-/**
- * The session's stream transport: `DefaultChatTransport` for the POST send,
- * with a reconnect GET that ends the one it replaces (see the file comment).
- */
-export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
-  readonly #ticketHeaders: () => Promise<Record<string, string>>;
+type StreamTransport = ChatTransport<UIMessage>;
+
+/** The conversation only needs the SDK's wire protocol and types. */
+export class AgentSessionTransport implements StreamTransport {
+  readonly #api: string;
+  readonly #fetch: typeof globalThis.fetch;
+  readonly #mint: AgentSessionTransportOptions["mintTicket"];
   #live: AbortController | undefined;
   #cut = false;
   #done = false;
@@ -91,20 +90,30 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
   }
 
   constructor(options: AgentSessionTransportOptions) {
-    const ticketHeaders = async (): Promise<Record<string, string>> => {
-      const minted = await options.mintTicket();
-      return { [AGENT_TICKET_HEADER]: minted.ticket };
-    };
-    super({
-      api: options.api ?? agentSessionStreamUrl(options.sessionId),
-      // The ticket is the whole credential; the gateway ignores cookies on this
-      // path, and sending them cross-subdomain would only add ambient authority.
+    this.#api = options.api ?? agentSessionStreamUrl(options.sessionId);
+    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.#mint = options.mintTicket;
+  }
+
+  async sendMessages(options: Parameters<StreamTransport["sendMessages"]>[0]) {
+    const { chatId, messages, trigger, messageId, abortSignal, body } = options;
+    const headers = new Headers(options.headers);
+    headers.set("Content-Type", "application/json");
+    headers.set(AGENT_TICKET_HEADER, (await this.#mint()).ticket);
+    const response = await this.#fetch(this.#api, {
+      method: "POST",
       credentials: "omit",
-      fetch: options.fetch,
-      // Resolved per request — a fresh ticket for every POST send.
-      headers: ticketHeaders,
+      signal: abortSignal,
+      headers,
+      body: JSON.stringify({
+        ...body,
+        id: chatId,
+        messages,
+        trigger,
+        messageId,
+      }),
     });
-    this.#ticketHeaders = ticketHeaders;
+    return this.#read(response);
   }
 
   /**
@@ -112,10 +121,10 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
    * stream this transport opened before. One replaced before it connected
    * resolves to `null`, the SDK's "nothing to resume", never to an error.
    */
-  override async reconnectToStream(
-    options: Parameters<
-      DefaultChatTransport<UIMessage>["reconnectToStream"]
-    >[0] & { resumeFrom?: string | null },
+  async reconnectToStream(
+    options: Parameters<StreamTransport["reconnectToStream"]>[0] & {
+      resumeFrom?: string | null;
+    },
   ): Promise<ReadableStream<TranscriptChunk> | null> {
     this.close();
     this.#cut = false;
@@ -128,56 +137,62 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
     const live = new AbortController();
     this.#live = live;
     try {
-      const response = await (this.fetch ?? globalThis.fetch)(this.api, {
+      const response = await this.#fetch(this.#api, {
         method: "GET",
         headers: {
-          ...(await this.#ticketHeaders()),
+          [AGENT_TICKET_HEADER]: (await this.#mint()).ticket,
           ...(cursor && { "Last-Event-ID": cursor }),
         },
         credentials: "omit",
         signal: live.signal,
       });
       if (response.status === 204) return null;
-      if (!response.ok) throw new Error(await response.text());
-      if (!response.body) throw new Error("The response body is empty.");
-      // Use the SDK's parser and schema, retaining the two SSE fields its
-      // default transport discards (event ID and the terminal sentinel).
-      let done = false;
-      let partial = false;
-      return response.body
-        .pipeThrough(new TextDecoderStream())
-        .pipeThrough(
-          new EventSourceParserStream({
-            onComment: (value) => {
-              if (value === "replay-partial") partial = true;
-            },
-          }),
-        )
-        .pipeThrough(
-          new TransformStream({
-            transform: async ({ id, data }, controller) => {
-              done = data === "[DONE]";
-              if (done) return;
-              const parsed = await parseJSON({
-                text: data,
-                schema: uiMessageChunkSchema,
-              });
-              const eventID = validCursor(id) ? id : undefined;
-              if (this.#live === live && (eventID || parsed.type === "start"))
-                this.#lastEventID = eventID;
-              controller.enqueue(eventID ? { ...parsed, eventID } : parsed);
-            },
-            flush: () => {
-              if (this.#live !== live) return;
-              this.#cut = !done;
-              this.#done = done && !partial;
-            },
-          }),
-        );
+      return await this.#read(response, live);
     } catch (err) {
       if (live.signal.aborted) return null;
       throw err;
     }
+  }
+
+  // Only a reconnect can advance the replay cursor or mark a stream cut.
+  async #read(response: Response, live?: AbortController) {
+    if (!response.ok) throw new Error(await response.text());
+    if (!response.body) throw new Error("The response body is empty.");
+    let done = false;
+    let partial = false;
+    return response.body
+      .pipeThrough(new TextDecoderStream())
+      .pipeThrough(
+        new EventSourceParserStream({
+          onComment: (value) => {
+            if (value === "replay-partial") partial = true;
+          },
+        }),
+      )
+      .pipeThrough(
+        new TransformStream<EventSourceMessage, TranscriptChunk>({
+          transform: ({ id, data }, controller) => {
+            done = data === "[DONE]";
+            if (done) return;
+            const parsed: TranscriptChunk = parseTranscriptChunk(data);
+            // The SSE id is the only source of durable replay boundaries.
+            if ("eventID" in parsed) delete parsed.eventID;
+            const eventID = live && validCursor(id) ? id : undefined;
+            if (
+              live &&
+              this.#live === live &&
+              (eventID || parsed.type === "start")
+            )
+              this.#lastEventID = eventID;
+            controller.enqueue(eventID ? { ...parsed, eventID } : parsed);
+          },
+          flush: () => {
+            if (!live || this.#live !== live) return;
+            this.#cut = !done;
+            this.#done = done && !partial;
+          },
+        }),
+      );
   }
 
   /**
