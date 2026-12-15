@@ -431,6 +431,32 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 
 4. **[295](295.md)** — ADR018 records each server setting that differs from Render's capture (~1h). Best after 293, 294 and m1152 t004.
 5. **[296](blocked/296.md)** — a read-only capture of every configuration-file setting on Render's reference database (~45m). Waits for the user's `render login`.
 
+## Approved queue (priority order, 2026-12-14, Render's REST contract of 2026-12-14)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 and filed with `/pm them to w6`, checked against `origin/main` `be28fe5bea`. The aspect is the behaviour that Render's live OpenAPI of 2026-12-14 (round 14) changes. [m1153](m1153/README.md) t001 had assumed the re-pin was the four ports operations and a moved `$ref`.
+
+- **Checked:**
+  - `render-schema-drift.sh` against `origin/main`'s pins: 4 operations added and 22 changed. With every `$ref` resolved, eight are only moved references.
+  - Render's live dashboard bundle (504 chunks): `errors-DhYZqaaG.js` lists `default_sandbox_group_not_allowed_in_environment`, `invalid_port`, `sandbox_ingress_not_found` and `port_routing_unavailable`; nothing reads `queuedServices`.
+  - The clients Render ships: CLI v2.44.0, the Terraform provider and `render-oss/sdk` `main`.
+- **Already matched, not filed:**
+  - Deleting a non-empty environment or a project's last environment answers 409 (w22/044).
+  - The env-group list's `{envGroup, cursor}` envelope, which bex answers and Render's live API answers ([w22/096](../w22/blocked/096.md)); m1153 t001 records that the spec now agrees.
+  - A create's `exposedPorts` (w22/m939).
+- **No duplicates:** `python3 scripts/pm-search.py` finds nothing for `queuedServices`, `default_sandbox_group_not_allowed`, `invalid_port` or `sandbox_ingress_not_found`.
+- **Not filed:** Render's other `errorCode` values bex never sends are owned or do not apply:
+  - `cursor_origin_*` is w1/149;
+  - `build_source_region_mismatch` was signed off by w10/m1020;
+  - `multiple_regions` has no case in one data center (ADR128);
+  - `preauth_*` names no documented operation;
+  - `snapshot_plan_mismatch`, `snapshot_mount_mismatch` and `sandbox_group_suspended` predate this round.
+
+1. **[297](297.md)** — a Build Source build's response lists `queuedServices` on REST, GraphQL and MCP (~1h). Independent.
+2. **[298](298.md)** — sandbox port refusals answer Render's three codes (~45m). Lands before m1153 t002, which extends the same error writer.
+3. **[299](299.md)** — the default sandbox group never sits in an environment, and only a group created outside one becomes the default (~1h). Independent.
+4. **[300](300.md)** — `GET /v1/metrics/bandwidth-sources` answers Render's time-series shape (~1h). Independent.
+5. **[m1153](m1153/README.md) t001, amended** — re-pins round 14 after 297–300, answers the disk snapshot list with 200, retires the PostgreSQL 19 allowlist entry and updates w22/096 (40m → 1h15m).
+
 ## Milestones
 
 - [ ] **m1093** — **BLOCKED (t004 needs w5/m1056 on `origin/main` first: its t003 rewrites the same Credentials section, and its verified change waits in stash `loopx/w5/m1056` in another clone for a quiet push window or the user's ruling, `/unblock w5`. Then t004 builds Render's Create Credential dialog on it, and t005 walks the four dialogs in `bex-canary` once production runs t001–t004. t001–t003 are done)** — [Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does](blocked/m1093/README.md) (8 tasks, ~4h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 1; t004 depends on w5/m1056/t003
@@ -441,7 +467,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 
 - [ ] **m1098** — **BLOCKED (pin must carry `dac1eea36d`: then t004 walks New Postgres, the Datadog API Key switch's add and remove, and Customize Recovery at 1440 px and 390 px in `bex-canary` with a disposable paid Postgres and a placeholder key, files what differs, deletes the databases, and t007 closes. t001–t003, t005 and t006 are done)** — [The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do](blocked/m1098/README.md) (7 tasks, ~4h25m) ← same proposal, item 3; t001 and t002 depend on w6/m1097/t002, t003 on w6/m1097/t004
 - [ ] **m1099** — [A Postgres's, a read replica's and a Key Value's Info page carries the Log Stream override, as Render's do](m1099/README.md) (8 tasks, ~4h55m) ← same proposal, item 2
 - [ ] **m1100** — [The log explorer and the Metrics pages point to log and metrics streams where Render's do](m1100/README.md) (8 tasks, ~5h10m) ← same proposal, item 4
-- [ ] **m1153** — [Render's SDKs at Python 1.15.0 and TypeScript 1.16.0 drive bex unmodified: sandbox errors carry the request id, Retry-After and RateLimit, and a new sandbox answers `connectHost`](m1153/README.md) (9 tasks, ~5h05m) ← `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (Render's official clients at their 2026-12-14 releases), verified and filed by the user, item 1
+- [ ] **m1153** — [Render's SDKs at Python 1.15.0 and TypeScript 1.16.0 drive bex unmodified: sandbox errors carry the request id, Retry-After and RateLimit, and a new sandbox answers `connectHost`](m1153/README.md) (9 tasks, ~5h40m) ← `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (Render's official clients at their 2026-12-14 releases), verified and filed by the user, item 1; t001 depends on w6/297–300 (amended 2026-12-14: OpenAPI round 14)
 - [ ] **m1154** — [bex's MCP create tools take Render's `rootDir` and `healthCheckPath`, at render-mcp-server `3e2c98c`](m1154/README.md) (9 tasks, ~3h35m) ← same proposal, item 2
 - [ ] **m1155** — [`bex` and the unmodified Render CLI v2.44.0 run `blueprints list|create|plan|approve|update` against bex](m1155/README.md) (8 tasks, ~4h) ← same proposal, item 3
 - [ ] **m1152** — [A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart](m1152/README.md) (10 tasks, ~5h10m) ← `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (PostgreSQL server settings), filed by `/pm them to w6`, item 2
@@ -516,6 +542,10 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [ ] **294** — [A new PostgreSQL 13–17 database is created with data checksums, as Render's are](294.md) (~1h) ← same proposal, item 3
 - [ ] **295** — [ADR018 records each Postgres server setting that differs from Render's capture: fixed, owned or awaiting sign-off](295.md) (~1h) ← same proposal, item 4; best after w6/293, w6/294 and w6/m1152/t004
 - [ ] **296** — **BLOCKED (needs the user: a credential for the reference Render account, `! render login` in the session or a Render API key for it in `.env`; the CLI login w6/200 used expired 2026-12-06. Then a worker runs the read-only `pg_settings`, reserved-connections and locale queries and files each difference)** — [Capture every setting Render's configuration file sets on its reference database, read-only, with w8-routine/448's locale queries](blocked/296.md) (~45m with the credential) ← same proposal, item 5; supersedes w8-routine/448
+- [ ] **297** — [A Build Source build's response lists `queuedServices`, the services whose deploy waits behind one in progress, as Render's does](297.md) (~1h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (Render's REST contract of 2026-12-14), filed by `/pm them to w6`, item 1
+- [ ] **298** — [Sandbox port refusals answer Render's `invalid_port`, `sandbox_ingress_not_found` and `port_routing_unavailable`](298.md) (~45m) ← same proposal, item 2; before w6/m1153/t002
+- [ ] **299** — [The workspace's default sandbox group never sits in an environment, and only a group created outside one becomes the default](299.md) (~1h) ← same proposal, item 3
+- [ ] **300** — [`GET /v1/metrics/bandwidth-sources` answers Render's 2026-12-14 time-series shape](300.md) (~1h) ← same proposal, item 4
 
 - [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **272** — **BLOCKED (needs the user: a Datadog trial API key, or a Loggly token, as `DATADOG_API_KEY` or `LOGGLY_TOKEN` in `.env`; checked 2026-12-12, neither is in `.env` or the environment; nothing else is left to do)** — [Live Datadog log stream check, waiting on a trial key](blocked/272.md) (~45m; also covers the Postgres agent's metrics, w6/m1097 t007) ← found by [w6/m1005](done/m1005/README.md) t004 2026-12-12
