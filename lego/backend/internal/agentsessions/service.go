@@ -2535,7 +2535,7 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 			"agent session has not started a sandbox yet", map[string]any{"phase": record.Phase})
 	}
 	// round-5 finding 13: a live-turn ticket must be gated on the same lifecycle
-	// and billing state as Create/Steer. A terminal or canceling session keeps its
+	// state as Create/Steer. A terminal or canceling session keeps its
 	// sandbox reachable through the ADR054 editor grace window, so a nonempty
 	// SandboxID alone would let a developer run un-metered, off-lifecycle model
 	// turns on a "finished" session. Read tickets (transcript replay of a terminal
@@ -2548,13 +2548,15 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 			return View{}, core.NewConflictError("AGENT_SESSION_NOT_LIVE",
 				"agent session is not accepting live turns", map[string]any{"phase": record.Phase})
 		}
-		if err := s.RequireBillingMutation(ctx, record.WorkspaceID); err != nil {
-			return View{}, err
-		}
 		// w5/m71: the gateway POST path cannot transactionally persist a prompt
 		// with the control-plane lifecycle and turn counter. Refuse it rather than
 		// accept work that disappears on refresh; follow-ups use Steer after the
-		// current turn settles.
+		// current turn settles. The refusal is unconditional — no turn ticket is
+		// ever minted here — so it answers on its own merits without consulting
+		// the billing mutation gate a mintable request would meet, as Create's
+		// ceiling refusals do (#501): an enforced workspace hears to steer, not
+		// the billing refusal. The lifecycle checks above already keep a
+		// finished session's retained sandbox from running off-lifecycle turns.
 		return View{}, core.NewConflictError("AGENT_SESSION_LIVE_TURN_UNAVAILABLE",
 			"wait for the current turn to finish, then steer the session", map[string]any{"phase": record.Phase})
 	}
