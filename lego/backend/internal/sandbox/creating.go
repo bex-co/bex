@@ -402,25 +402,39 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 // sandbox whose create answered and that OpenSandbox does not list yet: its
 // record's view, creating. ok is false for any other sandbox, which the
 // caller answers as before.
-func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error) (box Sandbox, ok bool, _ error) {
-	if !validOpenSandboxID(id) || s.Records == nil || !errors.Is(err, core.ErrNotFound) {
-		return Sandbox{}, false, nil
-	}
-	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return Sandbox{}, false, nil
-	}
+func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error) (Sandbox, bool, error) {
+	record, err := s.recordAfterMiss(ctx, ws, id, err)
 	if err != nil {
 		return Sandbox{}, false, err
 	}
-	if r.CreatingUntil == nil || r.TerminatedAt != nil {
+	return s.creatingView(ctx, ws, record)
+}
+
+// recordAfterMiss checks the durable state only when the live lookup missed.
+func (s *Service) recordAfterMiss(ctx context.Context, ws, id string, err error) (*store.SandboxRecord, error) {
+	if !validOpenSandboxID(id) || s.Records == nil || !errors.Is(err, core.ErrNotFound) {
+		return nil, nil
+	}
+	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Service) creatingView(ctx context.Context, ws string, r *store.SandboxRecord) (Sandbox, bool, error) {
+	if r == nil || r.CreatingUntil == nil || r.TerminatedAt != nil {
 		return Sandbox{}, false, nil
 	}
 	allowed, err := s.ownerCheck(ctx, ws)(r.Owner)
 	if err != nil || !allowed {
 		return Sandbox{}, false, err
 	}
-	if box, err = s.recordView(r); err != nil {
+	box, err := s.recordView(*r)
+	if err != nil {
 		return Sandbox{}, false, err
 	}
 	box.Status = StatusCreating

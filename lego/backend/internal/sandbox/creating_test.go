@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -887,5 +888,35 @@ func TestExecutionsResolveUnlistedCreatingSandboxAcrossSurfaces(t *testing.T) {
 		t.Fatal("StopExecution with agents:read only succeeded, want api_key_permission_denied")
 	} else {
 		deniedForAgentsManage(t, err)
+	}
+}
+
+// Finish the create after the live lookup missed it, just before the
+// fallback reads its record. Settlement can itself read that record.
+type settleBeforeRecordRead struct {
+	RecordStore
+	released atomic.Bool
+	settle   func()
+}
+
+func (r *settleBeforeRecordRead) GetSandboxRecord(ctx context.Context, ws, id string) (store.SandboxRecord, error) {
+	if !r.released.Swap(true) {
+		r.settle()
+	}
+	return r.RecordStore.GetSandboxRecord(ctx, ws, id)
+}
+
+func TestSandboxReadAcrossCreateSettlement(t *testing.T) {
+	f := newCreatingFixture(t)
+	g := f.createGroup(t, "settling")
+	f.hold(t, 0, "")
+	f.svc.Records = &settleBeforeRecordRead{RecordStore: f.st, settle: f.run}
+	code, sb, body, _ := f.createBody(t, g.ID, "")
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	code, got, body := f.getSandbox(t, "id-a", sb.ID)
+	if code != http.StatusOK || got.ID != sb.ID || got.Status != StatusRunning {
+		t.Fatalf("GET during settlement = %d %s, want the running sandbox", code, body)
 	}
 }

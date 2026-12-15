@@ -2154,9 +2154,20 @@ func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osS
 	ws := s.WorkspaceOrDefault(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
-		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || creating {
+		record, readErr := s.recordAfterMiss(ctx, ws, id, err)
+		if readErr != nil {
+			return Sandbox{}, nil, readErr
+		}
+		if box, creating, cerr := s.creatingView(ctx, ws, record); cerr != nil || creating {
 			return box, nil, cerr
 		}
+		// Creation can settle between the live lookup and the record read.
+		// Try the same live lookup once more for a settled, active record.
+		if record != nil && record.CreatingUntil == nil && record.TerminatedAt == nil {
+			raw, err = s.ownedSandbox(ctx, key, ws, id)
+		}
+	}
+	if err != nil {
 		box, err := s.orEnded(ctx, ws, id, err)
 		return box, nil, err
 	}
