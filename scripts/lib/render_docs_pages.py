@@ -43,6 +43,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
+
 USER_AGENT = "Mozilla/5.0 (compatible; bex-render-docs-drift)"
 MAX_BYTES = 4 * 1024 * 1024
 WORKERS = 8
@@ -53,7 +56,6 @@ INDEX_LINK = re.compile(r"\[([^\]]*)\]\(https://render\.com/docs/([A-Za-z0-9][A-
 ROW_LINK = re.compile(r"\]\(https://render\.com/docs/([A-Za-z0-9][A-Za-z0-9/_-]*)\)")
 ROW_HASH = re.compile(r"`([0-9a-f]{%d})`" % HASH_LENGTH)
 DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a")
-BOARD_ITEM = re.compile(r"\bw\d+(?:-[a-z0-9]+)*/(?:m\d+|\d{3})\b")
 # A pointer that is empty or only a placeholder word says nothing.
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 # What a re-render changes without Render changing the page: the index banner

@@ -46,17 +46,18 @@ fetch() { # fetch <url> <dest>
 fetch "$feed_url" "$work/feed.xml"
 fetch "$page_url" "$work/page.html"
 
-python3 -I - "$work/feed.xml" "$work/page.html" "$table" "$feed_url" "$page_url" <<'PY'
+python3 -I - "$work/feed.xml" "$work/page.html" "$table" "$feed_url" "$page_url" "$repo_root/scripts/lib" <<'PY'
 import html
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-feed_path, page_path, table_path, feed_url, page_url = sys.argv[1:6]
+feed_path, page_path, table_path, feed_url, page_url, lib = sys.argv[1:7]
+sys.path.insert(0, lib)
+from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
 ATOM = "{http://www.w3.org/2005/Atom}"
 ENTRY_URL = re.compile(r"https://render\.com/changelog/[a-z0-9][a-z0-9-]*")
 DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a")
-BOARD_ITEM = re.compile(r"\bw\d+(?:-[a-z0-9]+)*/(?:m\d+|\d{3})\b")
 # A pointer that is empty or only a placeholder word says nothing.
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 

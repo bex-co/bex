@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import re
 import sys
 import time
@@ -75,6 +76,9 @@ from typing import NamedTuple
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parity_ledger_owners import POINTER as BOARD_ITEM  # noqa: E402
 
 USER_AGENT = "Mozilla/5.0 (compatible; dashboard-ops-inventory)"
 MAX_BYTES = 32 * 1024 * 1024
@@ -108,7 +112,6 @@ FLAG = re.compile(r"[a-z0-9][a-z0-9_-]*[a-z0-9]")
 # keeps the name but no longer evaluates flags fails instead of passing empty.
 FLAG_CHUNKS = (("featureflags", "featureFlags"), ("frontendFlag", "allFrontendFlags"))
 LEDGER_DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a", "flagged")
-BOARD_ITEM = re.compile(r"\bw\d+(?:-[a-z0-9]+)*/(?:m\d+|\d{3})\b")
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 
 
