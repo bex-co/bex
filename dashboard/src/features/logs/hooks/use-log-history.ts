@@ -57,6 +57,21 @@ function list(value: string): string[] | undefined {
   return value ? [value] : undefined;
 }
 
+/** Labels are lists on the wire. A missing text predicate has no mode. */
+export function logSearchVariables(
+  text: string,
+  level: string,
+  instance: string,
+  textMode?: LogTextMode,
+) {
+  return {
+    text: text || undefined,
+    textMode: text ? textMode : undefined,
+    level: list(level),
+    instance: list(instance),
+  };
+}
+
 /**
  * Reads one App's historical logs from bex-api's `logs(resource, type, text,
  * level, instance, statusCode, method, path, limit)` query, in Render's
@@ -98,10 +113,12 @@ export function useLogHistory(
       ...(projectID ? { project: projectID, filterDocument } : { resource }),
       sandbox: list(sandbox ?? ""),
       type: filters.type === LOG_TYPE_ALL ? undefined : filters.type,
-      text: filters.text || undefined,
-      textMode: filters.text ? textMode : undefined,
-      level: list(filters.level),
-      instance: list(filters.instance),
+      ...logSearchVariables(
+        filters.text,
+        filters.level,
+        filters.instance,
+        textMode,
+      ),
       statusCode: list(filters.statusCode),
       method: list(filters.method),
       path: list(filters.path),

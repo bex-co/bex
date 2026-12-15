@@ -13,7 +13,7 @@ import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { serverRendered } from "@/test/hydration";
 import type { UseDeployLogsResult } from "../../hooks/use-deploy-logs";
-import type { LogLine } from "@/features/logs/types";
+import type { LogFilters, LogLine } from "@/features/logs/types";
 import { needsAnsiParse, parseAnsi } from "@/features/logs/lib/ansi";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 import {
@@ -43,11 +43,13 @@ const logState: UseDeployLogsResult = {
   loadOlder: () => undefined,
 };
 
+// The hook returns the rows for the submitted query, including empty pages.
+let searchResult: (filters: LogFilters) => LogLine[];
 const useDeployLogsMock = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/use-deploy-logs", () => ({
   useDeployLogs: (...args: unknown[]) => {
     useDeployLogsMock(...args);
-    return logState;
+    return { ...logState, lines: searchResult(args[8] as LogFilters) };
   },
 }));
 
@@ -57,6 +59,7 @@ setupVirtualGeometry();
 
 beforeEach(() => {
   useDeployLogsMock.mockClear();
+  searchResult = () => logState.lines;
   logState.lines = [];
   logState.inLogBucket = ownType;
   logState.loading = false;
@@ -86,7 +89,7 @@ function line(message: string, type: string): LogLine {
 }
 
 const PARTIAL =
-  "Only part of this time range is loaded. Load older to search earlier lines.";
+  "Only part of this time range is loaded. Load older to continue.";
 
 describe("DeployLogPanel", () => {
   // w21/m324: the deploy's own page scopes its build and pre-deploy lines to
@@ -186,8 +189,6 @@ describe("DeployLogPanel", () => {
     expect(logState.loadOlder).toHaveBeenCalledTimes(1);
   });
 
-  // w4/261: the panel filters loaded lines locally, so a capped source page
-  // says nothing about how many lines match.
   it("says only part of the range is loaded, not how many lines match (w4/261)", async () => {
     logState.lines = [
       line("==> step 9", "build"),
@@ -205,15 +206,16 @@ describe("DeployLogPanel", () => {
     const view = render(<DeployLogPanel {...props} />);
     const user = userEvent.setup();
 
+    searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
     await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
-    expect(await screen.findByText("No matching logs")).toBeInTheDocument();
-    const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent(PARTIAL);
-    expect(notice).not.toHaveTextContent(/match/i);
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(/keep searching/),
+    );
+    expect(screen.queryByText("No matching logs")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Load older" }));
     expect(logState.loadOlder).toHaveBeenCalledTimes(1);
 
-    // Every leg complete: the notice goes, the empty result stays.
+    // Only a complete search can report a miss.
     logState.hasMore = false;
     view.rerender(<DeployLogPanel {...props} />);
     expect(screen.queryByText(PARTIAL)).toBeNull();
@@ -321,6 +323,7 @@ describe("DeployLogPanel", () => {
       />,
     );
     const user = userEvent.setup();
+    searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
     await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
 
     expect(await screen.findByText("No matching logs")).toBeInTheDocument();
@@ -329,6 +332,7 @@ describe("DeployLogPanel", () => {
     ).toBeInTheDocument();
 
     logState.lines = [];
+    await user.clear(screen.getByPlaceholderText("Search logs"));
     view.rerender(
       <DeployLogPanel
         resource="web"
@@ -450,6 +454,10 @@ describe("DeployLogPanel", () => {
       />,
     );
     const user = userEvent.setup();
+    searchResult = ({ text }) =>
+      text === term
+        ? want.map((message) => line(message, "app"))
+        : logState.lines;
     await user.type(screen.getByPlaceholderText("Search logs"), term);
     await waitFor(() => {
       for (const message of all.filter((m) => !want.includes(m))) {
@@ -498,6 +506,8 @@ describe("DeployLogPanel", () => {
     );
     const user = userEvent.setup();
 
+    searchResult = ({ text }) =>
+      text === "feed-reserve" ? logState.lines.slice(0, 1) : logState.lines;
     await user.type(screen.getByPlaceholderText("Search logs"), "feed-reserve");
 
     await waitFor(() => {
@@ -567,6 +577,8 @@ describe("DeployLogPanel", () => {
     );
 
     const user = userEvent.setup();
+    searchResult = ({ text }) =>
+      text === "==> Deploying" ? logState.lines.slice(0, 1) : logState.lines;
     await user.type(
       screen.getByPlaceholderText("Search logs"),
       "==> Deploying",
@@ -629,6 +641,8 @@ describe("DeployLogPanel", () => {
     expect(instance).toHaveTextContent("[bv612]");
     expect(instance).toHaveAttribute("title", selectedInstance);
 
+    searchResult = ({ instance }) =>
+      instance === selectedInstance ? [logState.lines[0]] : logState.lines;
     await user.click(instance);
     expect(screen.getByText("selected instance")).toBeInTheDocument();
     expect(screen.queryByText("other instance")).not.toBeInTheDocument();
@@ -820,6 +834,8 @@ describe("DeployLogPanel search box (w4/825)", () => {
     render(panel());
 
     await user.click(search());
+    searchResult = ({ level }) =>
+      level === "error" ? [logState.lines[1]] : logState.lines;
     await user.keyboard("level:error{Enter}");
     expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
     expect(screen.getByText("connection refused")).toBeInTheDocument();
@@ -840,6 +856,8 @@ describe("DeployLogPanel search box (w4/825)", () => {
       { ...leveled("one", "app", "info"), instance: "srv-web-bv612" },
       { ...leveled("two", "app", "unknown"), instance: "srv-web-r9x2p" },
     ];
+    searchResult = ({ instance }) =>
+      instance === "srv-web-r9x2p" ? logState.lines.slice(1) : logState.lines;
     render(panel());
     const values = () =>
       within(screen.getByRole("listbox", { name: "Common filter values" }))
@@ -888,6 +906,10 @@ describe("DeployLogPanel search box (w4/825)", () => {
       { ...leveled("two", "app", "info"), instance: "srv-web-r9x2p" },
       { ...leveled("three", "app", "info"), instance: "srv-web-r9x2p" },
     ];
+    searchResult = ({ instance }) =>
+      instance === (keys.startsWith("instance:{") ? "srv-web-r9x2p" : "r9x2p")
+        ? logState.lines.slice(1)
+        : logState.lines;
     render(panel());
 
     if (keys === "paste") {
@@ -912,6 +934,10 @@ describe("DeployLogPanel search box (w4/825)", () => {
       leveled("database unreachable", "app", "error"),
     ];
     render(panel());
+    searchResult = ({ text, level }) =>
+      text === "boot" && level === "error"
+        ? [logState.lines[0]]
+        : logState.lines;
     fireEvent.change(search(), { target: { value: "level:error boot" } });
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
 
@@ -948,6 +974,10 @@ describe("DeployLogPanel search box (w4/825)", () => {
     const all = ["npm WARN added 12 packages", "Step 2/9 : RUN", "added later"];
     logState.lines = all.map((message) => line(message, "build"));
     render(panel());
+    searchResult = ({ text }) =>
+      text === term
+        ? want.map((message) => line(message, "build"))
+        : logState.lines;
     fireEvent.change(search(), { target: { value: term } });
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
 
@@ -1136,6 +1166,8 @@ describe("DeployLogPanel without instance IDs (w35/m935)", () => {
       screen.queryByRole("option", { name: /^instance:/ }),
     ).not.toBeInTheDocument();
 
+    searchResult = ({ text }) =>
+      text === "instance:bv612" ? [logState.lines[1]] : logState.lines;
     fireEvent.change(search, { target: { value: "instance:bv612" } });
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
     expect(search).toHaveValue("instance:bv612");

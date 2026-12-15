@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BuildLogPanel } from "../build-log-panel";
 import type { UseBuildLogsResult } from "../../hooks/use-build-logs";
-import type { LogLine } from "@/features/logs/types";
+import type { LogFilters, LogLine } from "@/features/logs/types";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 
 const logState: UseBuildLogsResult = {
@@ -16,8 +16,12 @@ const logState: UseBuildLogsResult = {
   loadingOlder: false,
   loadOlder: () => undefined,
 };
+let searchResult: (filters: LogFilters) => LogLine[];
 vi.mock("../../hooks/use-build-logs", () => ({
-  useBuildLogs: () => logState,
+  useBuildLogs: ({ filters }: { filters: LogFilters }) => ({
+    ...logState,
+    lines: searchResult(filters),
+  }),
 }));
 
 // The virtualized LogLineList mounts no rows without jsdom layout geometry.
@@ -25,6 +29,7 @@ setupVirtualGeometry();
 
 beforeEach(() => {
   logState.lines = [];
+  searchResult = () => logState.lines;
 });
 
 // A build line carries Render's `level: info` since w4/833.
@@ -96,6 +101,8 @@ describe("BuildLogPanel search box (w4/834)", () => {
     const all = ["npm WARN added 12 packages", "Step 2/9 : RUN", "added later"];
     logState.lines = all.map((message) => line(message));
     render(panel());
+    searchResult = ({ text }) =>
+      text === term ? want.map((message) => line(message)) : logState.lines;
     await typeAndPause(term);
 
     expectShown(all, want);
@@ -108,6 +115,8 @@ describe("BuildLogPanel search box (w4/834)", () => {
     render(panel());
 
     await user.click(search());
+    searchResult = ({ level }) =>
+      level === "error" ? [logState.lines[1]] : logState.lines;
     await user.keyboard("level:error{Enter}");
     expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
     expectShown(all, [all[1]]);
@@ -147,6 +156,10 @@ describe("BuildLogPanel search box (w4/834)", () => {
     logState.lines = [line(all[0]), line(all[1], "error"), line(all[2])];
     render(panel());
 
+    searchResult = ({ level, text }) =>
+      level === "error" && text === "boot"
+        ? [logState.lines[1]]
+        : logState.lines;
     await typeAndPause("level:error boot");
     expect(search()).toHaveValue("boot");
     expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
@@ -155,6 +168,8 @@ describe("BuildLogPanel search box (w4/834)", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Remove level filter" }),
     );
+    searchResult = ({ text }) =>
+      text === "instance:abc" ? [logState.lines[2]] : logState.lines;
     await typeAndPause("instance:abc");
     expect(search()).toHaveValue("instance:abc");
     expect(
@@ -166,10 +181,12 @@ describe("BuildLogPanel search box (w4/834)", () => {
   it("tells a search that matched nothing from a build with no logs", async () => {
     logState.lines = [line("go build ./...")];
     const view = render(panel());
+    searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
     await typeAndPause("nowhere");
     expect(screen.getByText("No matching logs")).toBeInTheDocument();
 
     logState.lines = [];
+    await typeAndPause("");
     view.rerender(panel());
     expect(screen.getByText("No build logs yet")).toBeInTheDocument();
     expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();

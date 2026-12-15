@@ -176,3 +176,18 @@ func TestLiveSubscribableRejectsProducerlessTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestPreDeploySearchHonorsLevelAndDisplayText(t *testing.T) {
+	svc := newService(map[string][]string{
+		"migrate": {"2026-07-14T00:00:01Z build \x1b[32m418\x1b[0m", "2026-07-14T00:00:02Z done"},
+	}, sampleApp("web"), preDeployPod("web", "migrate"))
+	for level, want := range map[string]int{"info": 1, "error": 0, "/^inf/": 1, "warn*": 0} {
+		got, err := svc.QueryLogs(context.Background(), LogQuery{
+			App: "web", Types: []string{LogTypePreDeploy}, Level: []string{level},
+			Search: []string{"/build [[:digit:]]+/"}, TextMode: TextModeDisplay,
+		})
+		if err != nil || len(got) != want {
+			t.Errorf("level %q: got %v, %v, want %d lines", level, got, err, want)
+		}
+	}
+}

@@ -373,12 +373,6 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "Nur ein Teil dieses Zeitraums ist geladen. Lade ältere Einträge, um frühere Zeilen zu durchsuchen.",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "Dieses Deployment wurde abgebrochen, bevor der Pre-Deploy-Schritt beendet war, und die Abschlusszeit des Schritts wurde nicht aufgezeichnet, daher liegt seine spätere Ausgabe möglicherweise außerhalb dieses Fensters. Wähle in den Log-Optionen einen größeren Zeitraum, um sie zu sehen.",

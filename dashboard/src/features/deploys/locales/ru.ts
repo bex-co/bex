@@ -382,12 +382,6 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "Загружена только часть этого периода. Загрузите более ранние записи, чтобы искать по ранним строкам.",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "Этот деплой был отменён до завершения шага предварительного деплоя, а время завершения шага не записано, поэтому его более поздний вывод может выходить за пределы этого окна. Выберите более широкий период в разделе «Параметры логов», чтобы увидеть его.",

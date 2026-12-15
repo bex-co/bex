@@ -1,44 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@apollo/client/react";
-import { skipPollWhenHidden } from "@/common/lib/polling";
-import { LogsDocument } from "@/graphql/definitions";
+import { useCallback, useMemo } from "react";
+import {
+  useBuildLogWindow,
+  useBuildLogTail,
+  useBuildLogPolling,
+} from "@/features/logs/hooks/use-build-log-window";
+import {
+  EMPTY_LOG_FILTERS,
+  LOG_TYPE_BUILD,
+  LOG_TYPE_APP,
+  type LogLine,
+  type LogFilters,
+} from "@/features/logs/types";
 import {
   compareLogTimestamps,
   mergeLogLines,
   toLogLines,
 } from "@/features/logs/lib/map";
-import {
-  useLiveLogs,
-  type EventSourceFactory,
-  type LiveStatus,
+import type {
+  EventSourceFactory,
+  LiveStatus,
 } from "@/features/logs/hooks/use-live-logs";
-import { useOlderLogPages } from "@/features/logs/hooks/use-older-log-pages";
-import { LOG_TYPE_BUILD } from "@/features/logs/types";
-import type { LogLine } from "@/features/logs/types";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
-
-// bex-api caps a single logs() page at 100 rows (Render's paging range,
-// internal/logs/service.go) — same limit the Logs-tab history hook uses.
-const LOGS_LIMIT = 100;
-
-// Poll cadence while the deploy is still open (no endTime yet) — for
-// predeploy/app lines. Build lines are streamed live via SSE (w3/m14), so
-// the build GraphQL leg only polls on completion to pick up any store-flushed
-// lines once the deploy finishes.
-const POLL_INTERVAL_MS = 5000;
-
-// How long the windowed queries keep polling after the deploy closes its
-// window (finishedAt set). Loki ingests a build pod's lines seconds behind the
-// pod writing them, and a build that fails the moment it speaks closes the
-// window immediately — stopping on the very first closed-window fetch can
-// permanently miss those lines until a manual reload.
-const SETTLE_MS = 15000;
-
-// Reopen delay for the build SSE tail after a server-terminated subscription.
-// The tail can terminate transiently — subscribing the instant a deploy opens
-// can race the build Job's pod into existence — so while the deploy is still
-// build_in_progress a dead tail retries instead of staying silent.
-const BUILD_RETRY_MS = 5000;
 
 /** The deploy viewer's type buckets; Application is everything but build. */
 type LogBucket = "build" | "app";
@@ -72,63 +54,6 @@ export interface UseDeployLogsResult {
   loadingOlder: boolean;
   /** Fetch the next older page of every leg that has more. */
   loadOlder: () => void;
-}
-
-interface LogsWindow {
-  resource: string;
-  startTime: string | undefined;
-  endTime: string | undefined;
-  limit: number;
-  /** Scopes a build or predeploy leg to one deploy (w21/m324). */
-  deployId?: string;
-}
-
-// One windowed logs() query for a single type — the shared shape build/
-// predeploy/app below all issue, so the three calls differ only in `type` and
-// `skip`. Still three separate hook calls (GraphQL's `type` arg is single-
-// valued and `predeploy` must be requested alone, internal/logs/service.go's
-// validate()) — this just removes the per-call options boilerplate.
-//
-// Each leg pages backwards on its own (w4/m136): a long build overflows the
-// 100-row page while its app leg may not, so each keeps its own cursor and the
-// merge below interleaves whatever each has loaded.
-function useTypedDeployLogs(
-  type: string,
-  window: LogsWindow,
-  poll: boolean,
-  skip?: boolean,
-) {
-  const variables = useMemo(() => ({ ...window, type }), [window, type]);
-  const query = useQuery(LogsDocument, {
-    variables,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: poll ? POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-    skip,
-  });
-  const pages = useOlderLogPages(variables, query.data?.logs);
-  return { ...query, pages };
-}
-
-// True while the windowed queries should still poll: always for an open window,
-// and for SETTLE_MS after a closed one first renders — the ingest-lag grace.
-function useWindowPolling(endTime: string | undefined): boolean {
-  const [settled, setSettled] = useState(false);
-  // Reset during render when the window identity changes (endTime cleared by a
-  // range switch, or set by the deploy finishing) — the same sanctioned
-  // adjust-state-on-prop-change pattern as use-live-logs' subKey reset.
-  const [prevEnd, setPrevEnd] = useState(endTime);
-  if (prevEnd !== endTime) {
-    setPrevEnd(endTime);
-    setSettled(false);
-  }
-  useEffect(() => {
-    if (!endTime) return;
-    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [endTime]);
-  return !endTime || !settled;
 }
 
 /**
@@ -168,9 +93,10 @@ export function useDeployLogs(
   createEventSource?: EventSourceFactory,
   deployId?: string,
   buildEndTime?: string,
+  filters: LogFilters = EMPTY_LOG_FILTERS,
 ): UseDeployLogsResult {
   const window = useMemo(
-    () => ({ resource, startTime, endTime, limit: LOGS_LIMIT }),
+    () => ({ resource, startTime, endTime }),
     [resource, startTime, endTime],
   );
   const deployWindow = useMemo(
@@ -190,28 +116,39 @@ export function useDeployLogs(
   // a windowless logs query would read the wrong range. A `?r=` range supplies
   // `startTime` directly, so a ranged panel queries immediately.
   const hasWindow = startTime !== undefined;
-  const poll = useWindowPolling(endTime);
-  const build = useTypedDeployLogs("build", buildWindow, poll, !hasWindow);
-  const predeploy = useTypedDeployLogs(
+  const skipBuild = !hasWindow || filters.type === LOG_TYPE_APP;
+  const skipApp = !hasWindow || filters.type === LOG_TYPE_BUILD;
+  const poll = useBuildLogPolling(endTime);
+  const build = useBuildLogWindow(
+    LOG_TYPE_BUILD,
+    buildWindow,
+    filters,
+    poll,
+    skipBuild,
+  );
+  const predeploy = useBuildLogWindow(
     "predeploy",
     deployWindow,
+    filters,
     poll,
-    !hasPreDeploy || !hasWindow,
+    !hasPreDeploy || skipApp,
   );
-  const app = useTypedDeployLogs("app", window, poll, !hasWindow);
-  const liveBuild = useLiveLogs({
+  const app = useBuildLogWindow(LOG_TYPE_APP, window, filters, poll, skipApp);
+  // For a service the public build ID is its deploy ID (build_filter.go).
+  const liveBuild = useBuildLogTail(
     resource,
-    enabled: followBuild,
-    type: LOG_TYPE_BUILD,
-    text: "",
-    instance: "",
-    retryDelayMs: BUILD_RETRY_MS,
+    deployId,
+    startTime,
+    followBuild && !skipBuild,
+    filters,
     createEventSource,
-  });
+  );
 
   // Build-log history lives only in the durable store; the live SSE tail reads
   // the build pod's stdout, so a store-less deployment still streams it.
-  const buildStoreUnavailable = isLogStoreUnavailable(build.error);
+  const buildStoreUnavailable = [build, predeploy, app].some((r) =>
+    isLogStoreUnavailable(r.error),
+  );
   const queryError = [build.error, predeploy.error, app.error].find(
     (candidate) => candidate && !isLogStoreUnavailable(candidate),
   );

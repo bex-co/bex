@@ -40,8 +40,7 @@ import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
 const DEPLOY_WINDOW = "deploy";
 
 // Render's deploy-page type selector (w1/029): All logs / Application logs /
-// Build logs — a client-side filter over the already-merged lines, so the
-// three windowed queries stay untouched. "app" covers app + pre-deploy lines
+// Build logs — only these sources participate in loading and paging. "app" covers app + pre-deploy lines
 // (Render's Application bucket has no separate pre-deploy entry).
 type LogTypeChoice = "all" | DeployLogType;
 
@@ -110,11 +109,8 @@ export interface DeployLogPanelProps {
  * client-side filter over the merged lines (w1/029); a deploy with one type
  * (a static site's Build logs, a prebuilt image's Application logs) shows it
  * with no selector, as Render's does (w4/826). Its search is Render's
- * box (w4/825): Add a filter, the `level:` and `instance:` chips and the
- * text, with Render's wildcards and regular expressions, filter the merged
- * lines in the browser as bex-api filters a Logs tab's read (the windowed
- * queries take none of them, since each change would refetch three type
- * queries); follow-to-bottom comes from the reused LogLineList.
+ * box (w4/825). The server applies the search to each source before
+ * paging. The type selector keeps each row in its original buckets.
  *
  * w9/003 adds Render's viewer affordances: an options menu (the `?r=` time
  * range the URL owns, plus wrap/timestamp display toggles) and a maximize
@@ -154,6 +150,18 @@ export function DeployLogPanel({
   const { maximized } = explorer;
   const download = useDownloadLogs(downloadTarget);
 
+  // Render's deploy explorer offers `level:` and `instance:` under All and
+  // Application logs and `level:` alone under Build logs (`DeployContainer`,
+  // w4/825); a cron job's deploy pane (`CronJobDeployContainer`,
+  // `shouldDisplayInstanceId: false`, w35/m935) offers `level:` alone.
+  const fields = useMemo(
+    () =>
+      searchFields(false, {
+        instances: displayInstanceId && typeChoice !== "build",
+      }),
+    [displayInstanceId, typeChoice],
+  );
+  const search = useLogLineSearch(fields);
   const {
     lines,
     inLogBucket,
@@ -174,6 +182,7 @@ export function DeployLogPanel({
     // A picked range asks for the service's logs across deploys.
     range ? undefined : deployId,
     buildEndTime,
+    { ...search.filters, type: typeChoice },
   );
 
   const shown = useMemo(
@@ -183,20 +192,6 @@ export function DeployLogPanel({
         : lines.filter((l) => inLogBucket(l, typeChoice)),
     [lines, inLogBucket, typeChoice],
   );
-  // Render's deploy explorer offers `level:` and `instance:` under All and
-  // Application logs and `level:` alone under Build logs (`DeployContainer`,
-  // w4/825); a cron job's deploy pane (`CronJobDeployContainer`,
-  // `shouldDisplayInstanceId: false`, w35/m935) offers `level:` alone.
-  const fields = useMemo(
-    () =>
-      searchFields(false, {
-        instances: displayInstanceId && typeChoice !== "build",
-      }),
-    [displayInstanceId, typeChoice],
-  );
-  const search = useLogLineSearch(shown, fields);
-  const { filtered } = search;
-
   // Only a type the user picked narrows the log; a one-type deploy's is
   // the whole of it.
   const narrowed = search.narrowed || (typeMenu && typeChoice !== "all");
@@ -204,12 +199,12 @@ export function DeployLogPanel({
   let body;
   if (error) {
     body = <LogEmptyState reason="failed" error={error} />;
-  } else if ((loading || startTime === undefined) && lines.length === 0) {
+  } else if ((loading || startTime === undefined) && shown.length === 0) {
     // `startTime === undefined` = still awaiting the deploy's window (the panel
     // mounts in parallel with the header query, w9/m62 t002); show the same
     // loading affordance rather than a premature "no logs" empty state.
     body = <LogPanelSkeleton fillViewport="flush" />;
-  } else if (buildStoreUnavailable && lines.length === 0) {
+  } else if (buildStoreUnavailable && shown.length === 0) {
     body = (
       <EmptyState
         iconName="DatabaseZap"
@@ -217,12 +212,14 @@ export function DeployLogPanel({
         description={t("deploys.buildLogsStoreUnavailableBody")}
       />
     );
-  } else if (filtered.length === 0) {
-    // The panel shows its own truncation notice, so no pages are passed.
+  } else if (shown.length === 0 && (hasMore || (limitedWindow && !range))) {
+    // The notice below offers the next step. This search is incomplete.
+    body = null;
+  } else if (shown.length === 0) {
     body = (
       <LogEmptyState
         reason="empty"
-        filtered={narrowed && lines.length > 0}
+        filtered={narrowed}
         emptyTitle={t("logs.emptyTitle")}
         emptyBody={t("logs.emptyBody")}
       />
@@ -230,7 +227,7 @@ export function DeployLogPanel({
   } else {
     body = (
       <LogLineList
-        lines={filtered}
+        lines={shown}
         displayInstanceId={displayInstanceId}
         onInstanceFilter={search.setInstance}
         wrap={wrap}
@@ -295,7 +292,7 @@ export function DeployLogPanel({
           </DropdownMenu>
         ) : null}
         <LogSearchBox
-          {...search.box}
+          {...search.box(shown)}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server
           // HTML is wiped by hydration (w4/m219).
@@ -315,7 +312,7 @@ export function DeployLogPanel({
         <div className={DEPLOY_LOG_TOOLBAR_END_CLASS}>
           <LogOptionsMenu
             explorer={explorer}
-            canCopy={filtered.length > 0}
+            canCopy={shown.length > 0}
             download={download}
             triggerClassName="size-9"
           >
@@ -365,7 +362,7 @@ export function DeployLogPanel({
           />
         </div>
       </div>
-      {buildStoreUnavailable && lines.length > 0 ? (
+      {buildStoreUnavailable && shown.length > 0 ? (
         <div
           role="status"
           className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground"
@@ -398,11 +395,11 @@ export function DeployLogPanel({
           )}
         </div>
       ) : null}
-      {hasMore && lines.length > 0 ? (
+      {hasMore ? (
         <LogTruncationNotice
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
-          message={t("deploys.logPartiallyLoaded")}
+          partial={shown.length === 0}
         />
       ) : null}
       {body}

@@ -368,12 +368,6 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "この期間の一部のみ読み込まれています。さらに前の行を検索するには、古いログを読み込んでください。",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "このデプロイはプレデプロイのステップが完了する前にキャンセルされ、ステップの完了時刻が記録されなかったため、その後の出力がこの範囲外になる場合があります。ログのオプションでより広い範囲を選択すると確認できます。",

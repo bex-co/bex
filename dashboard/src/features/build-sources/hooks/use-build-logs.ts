@@ -1,40 +1,25 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@apollo/client/react";
-import { skipPollWhenHidden } from "@/common/lib/polling";
-import { LogsDocument } from "@/graphql/definitions";
+import { useMemo } from "react";
+import {
+  useBuildLogWindow,
+  useBuildLogTail,
+  useBuildLogPolling,
+} from "@/features/logs/hooks/use-build-log-window";
+import {
+  EMPTY_LOG_FILTERS,
+  LOG_TYPE_BUILD,
+  type LogLine,
+  type LogFilters,
+} from "@/features/logs/types";
 import {
   compareLogTimestamps,
   mergeLogLines,
   toLogLines,
 } from "@/features/logs/lib/map";
-import {
-  useLiveLogs,
-  type EventSourceFactory,
-  type LiveStatus,
+import type {
+  EventSourceFactory,
+  LiveStatus,
 } from "@/features/logs/hooks/use-live-logs";
-import { useOlderLogPages } from "@/features/logs/hooks/use-older-log-pages";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
-import { LOG_TYPE_BUILD, type LogLine } from "@/features/logs/types";
-
-const LOGS_LIMIT = 100;
-const POLL_INTERVAL_MS = 5000;
-const SETTLE_MS = 15000;
-const BUILD_RETRY_MS = 5000;
-
-function useBuildLogWindowPolling(endTime: string | undefined): boolean {
-  const [settled, setSettled] = useState(false);
-  const [prevEnd, setPrevEnd] = useState(endTime);
-  if (prevEnd !== endTime) {
-    setPrevEnd(endTime);
-    setSettled(false);
-  }
-  useEffect(() => {
-    if (!endTime) return;
-    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [endTime]);
-  return !endTime || !settled;
-}
 
 export interface UseBuildLogsResult {
   lines: LogLine[];
@@ -61,6 +46,7 @@ export function useBuildLogs({
   endTime,
   followBuild,
   enabled = true,
+  filters = EMPTY_LOG_FILTERS,
   createEventSource,
 }: {
   buildSourceId: string;
@@ -69,42 +55,37 @@ export function useBuildLogs({
   endTime: string | undefined;
   followBuild: boolean;
   enabled?: boolean;
+  filters?: LogFilters;
   createEventSource?: EventSourceFactory;
 }): UseBuildLogsResult {
   const variables = useMemo(
     () => ({
       resource: buildSourceId,
-      type: LOG_TYPE_BUILD,
       build: [buildId],
       startTime,
       endTime,
-      limit: LOGS_LIMIT,
     }),
     [buildSourceId, buildId, startTime, endTime],
   );
 
   const hasWindow = enabled && startTime !== undefined;
-  const poll = useBuildLogWindowPolling(endTime);
-  const query = useQuery(LogsDocument, {
+  const poll = useBuildLogPolling(endTime);
+  const query = useBuildLogWindow(
+    LOG_TYPE_BUILD,
     variables,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: hasWindow && poll ? POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-    skip: !hasWindow,
-  });
-
-  const pages = useOlderLogPages(variables, query.data?.logs);
-  const liveBuild = useLiveLogs({
-    resource: buildSourceId,
-    build: buildId,
-    enabled: enabled && followBuild,
-    type: LOG_TYPE_BUILD,
-    text: "",
-    instance: "",
-    retryDelayMs: BUILD_RETRY_MS,
+    filters,
+    poll,
+    !hasWindow,
+  );
+  const { pages } = query;
+  const liveBuild = useBuildLogTail(
+    buildSourceId,
+    buildId,
+    startTime,
+    hasWindow && followBuild,
+    filters,
     createEventSource,
-  });
+  );
 
   const buildStoreUnavailable = isLogStoreUnavailable(query.error);
   const queryError =

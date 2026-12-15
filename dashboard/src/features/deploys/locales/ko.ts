@@ -368,12 +368,6 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "이 시간 범위의 일부만 불러왔습니다. 이전 줄을 검색하려면 이전 로그를 더 불러오세요.",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "이 배포는 사전 배포 단계가 끝나기 전에 취소되었고 해당 단계의 완료 시간이 기록되지 않아, 이후 출력이 이 범위 밖에 있을 수 있습니다. 로그 옵션에서 더 넓은 범위를 선택하세요.",

@@ -57,7 +57,7 @@ export function subscribeUrl(opts: {
   /** A project view's scope (w3/m505): sent instead of `resource`; bex-api
    *  resolves the view's resources and follows them all. */
   project?: ProjectLogScope;
-  /** Scope a build-log tail to one Build Source build (`bld-…`, w2/m611). */
+  /** One service build (`dep-…`) or Build Source build (`bld-…`). */
   build?: string;
   /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
   sandbox?: string;
@@ -108,7 +108,7 @@ export function subscribeUrl(opts: {
   // range show lines hours older than it. The browser EventSource's own
   // invisible reconnects still resume PAST this via Last-Event-ID (w6/m93); the
   // server takes the later of the two bounds, so the window is a floor, not a
-  // re-read. Empty for a caller with no window (the deploy page's build tail).
+  // re-read. Empty for a caller with no window.
   if (startTime) params.set("startTime", startTime);
   return `${config.apiBaseUrl}/v1/logs/subscribe?${params.toString()}`;
 }
@@ -134,7 +134,7 @@ export interface UseLiveLogsOptions {
   resource: string;
   /** Tail a project view (w3/m505) instead of `resource`. */
   project?: ProjectLogScope;
-  /** Scope a build-log tail to one Build Source build (`bld-…`, w2/m611). */
+  /** One service build (`dep-…`) or Build Source build (`bld-…`). */
   build?: string;
   /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
   sandbox?: string;
@@ -152,7 +152,7 @@ export interface UseLiveLogsOptions {
   /** Replica filter — the one structured filter the tail honors (a pod name). */
   instance: string;
   /** Structured request filters, sent on the subscription for the store poll
-   *  producer to honor (w4/m237). Omitted sends none (build tail). */
+   *  producer and the line level for pod tails. */
   requestFilters?: RequestLogFilters;
   /**
    * Extra reader identity beyond the stream's own filters — e.g. the viewer's
@@ -168,7 +168,7 @@ export interface UseLiveLogsOptions {
    * identity: the window slides with wall-clock time, and rebinding the stream
    * on every slide would reopen it constantly. It is read via a ref when a
    * (re)subscribe actually happens (a filter change), so a mere slide is ignored
-   * and an established tail keeps streaming. Omitted (build tail) => no bound.
+   * and an established tail keeps streaming. Omitted => no bound.
    */
   startTime?: string;
   /** Ring-buffer cap on retained live lines; oldest drop first. */
@@ -255,7 +255,22 @@ export function useLiveLogs({
     host: filterHost,
   } = requestFilters;
   const scopeKey = project ? JSON.stringify(project) : resource;
-  const subKey = `${currentWorkspaceId}|${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${filterLevel}|${filterMethod}|${filterStatusCode}|${filterPath}|${filterHost}`;
+  const subKey = JSON.stringify([
+    currentWorkspaceId,
+    scopeKey,
+    build,
+    sandbox,
+    type,
+    text,
+    textMode,
+    instance,
+    readerKey,
+    filterLevel,
+    filterMethod,
+    filterStatusCode,
+    filterPath,
+    filterHost,
+  ]);
   const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
     key: subKey,
     lines: [],

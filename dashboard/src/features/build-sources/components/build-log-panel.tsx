@@ -49,7 +49,7 @@ export interface BuildLogPanelProps {
  * (`resource=bds-…`) and build (`build=[bld-…]`, `w2/m611`, `w2/m614/t004`).
  * Its search is Render's box, as a deploy's log is (w4/834): Add a filter,
  * the `level:` chip and the text, with Render's wildcards and regular
- * expressions, filter the build's lines in the browser.
+ * expressions, filter history and the live feed on the server.
  */
 export function BuildLogPanel({
   buildSourceId,
@@ -70,6 +70,7 @@ export function BuildLogPanel({
   const { maximized } = explorer;
   const download = useDownloadLogs(downloadTarget);
 
+  const search = useLogLineSearch(SEARCH_FIELDS);
   const {
     lines,
     loading,
@@ -86,13 +87,8 @@ export function BuildLogPanel({
     endTime,
     followBuild,
     createEventSource,
+    filters: search.filters,
   });
-
-  const {
-    box: searchBox,
-    filtered,
-    narrowed,
-  } = useLogLineSearch(lines, SEARCH_FIELDS);
 
   let body;
   if (error) {
@@ -107,11 +103,13 @@ export function BuildLogPanel({
         description={t("deploys.buildLogsStoreUnavailableBody")}
       />
     );
-  } else if (filtered.length === 0) {
+  } else if (lines.length === 0 && hasMore) {
+    body = null;
+  } else if (lines.length === 0) {
     body = (
       <LogEmptyState
         reason="empty"
-        filtered={narrowed && lines.length > 0}
+        filtered={search.narrowed}
         emptyTitle={t("buildSources.buildLogsEmptyTitle")}
         emptyBody={t("buildSources.buildLogsEmptyBody")}
       />
@@ -119,7 +117,7 @@ export function BuildLogPanel({
   } else {
     body = (
       <LogLineList
-        lines={filtered}
+        lines={lines}
         wrap={wrap}
         showTimestamps={showTimestamps}
         order={explorer.order}
@@ -150,7 +148,7 @@ export function BuildLogPanel({
       ) : null}
       <div className={DEPLOY_LOG_TOOLBAR_CLASS}>
         <LogSearchBox
-          {...searchBox}
+          {...search.box(lines)}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server
           // HTML is wiped by hydration (w4/m219).
@@ -168,7 +166,7 @@ export function BuildLogPanel({
         <div className={DEPLOY_LOG_TOOLBAR_END_CLASS}>
           <LogOptionsMenu
             explorer={explorer}
-            canCopy={filtered.length > 0}
+            canCopy={lines.length > 0}
             download={download}
             triggerClassName="size-9"
           >
@@ -206,11 +204,11 @@ export function BuildLogPanel({
         </div>
       ) : null}
 
-      {hasMore && lines.length > 0 ? (
+      {hasMore ? (
         <LogTruncationNotice
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
-          message={t("deploys.logPartiallyLoaded")}
+          partial={lines.length === 0}
         />
       ) : null}
 

@@ -8,7 +8,7 @@ import {
   type LogsQuery,
   type LogsQueryVariables,
 } from "@/graphql/definitions";
-import { dedupeLogLines, toLogLines } from "../lib/map";
+import { compareLogTimestamps, dedupeLogLines, toLogLines } from "../lib/map";
 import type { LogLine } from "../types";
 
 type LogEnvelope = LogsQuery["logs"];
@@ -82,7 +82,16 @@ export function useOlderLogPages(
     setState({
       ...state,
       first: head,
-      error: undefined,
+      // Once the cursor is locked, a newer poll can push matches out of
+      // the first page and leave a gap above the pending continuation.
+      // Sliding readers already retain their head in useLogHistory.
+      older:
+        state.pagedBack &&
+        !options?.readerKey &&
+        state.first?.logs !== head.logs
+          ? dedupeLogLines([...state.older, ...toLogLines(state.first?.logs)])
+          : state.older,
+      error: state.pagedBack ? state.error : undefined,
       ...(!state.pagedBack
         ? {
             cursor: {
@@ -128,6 +137,7 @@ export function useOlderLogPages(
       expiredCursor
     )
       return;
+    const cursor = state.cursor;
     // Lock the continuation before starting: a head response arriving while
     // this page is pending must not rewind it.
     setState((previous) =>
@@ -146,7 +156,7 @@ export function useOlderLogPages(
               : state.cursor.startTime,
           endTime: state.cursor.endTime,
         },
-        fetchPolicy: "network-only",
+        fetchPolicy: "no-cache",
         errorPolicy: "all",
       })
       .then((result) => {
@@ -154,11 +164,16 @@ export function useOlderLogPages(
         setState((previous) => {
           if (previous.key !== key || previous.generation !== state.generation)
             return previous;
-          if (!env) {
+          // These readers page backwards. A repeated or later cursor would
+          // fetch the same page on every scroll. Keep the retry at this edge.
+          const stalled =
+            env?.hasMore &&
+            compareLogTimestamps(env.nextEndTime, cursor.endTime) >= 0;
+          if (!env || stalled) {
             return {
               ...previous,
               loadingOlder: false,
-              error: result.error,
+              error: result.error ?? new Error(),
               ...(logReadAccessDenied(result.error)
                 ? { older: [], hasMore: false, cursor: null }
                 : {}),

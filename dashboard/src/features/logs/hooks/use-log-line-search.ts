@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { logLineMatcher } from "../lib/log-line-match";
 import { parseSearchOperators } from "../lib/log-search-operators";
 import {
   APP_LOG_LEVELS,
+  hasLogSearch,
   EMPTY_LOG_FILTERS,
   type LogLine,
   type StructuredFilterKey,
@@ -31,22 +31,9 @@ function knownValues(
   };
 }
 
-/**
- * Render's search box over lines a panel has already read: a deploy's merged
- * log (w4/825) and a Build Source build's (w4/834). `fields` are the ones Add
- * a filter offers; the `level:` and `instance:` chips and the text filter
- * `lines` in the browser by the rules bex-api's read applies
- * (`logLineMatcher`). A typed or pasted `level:error` (or `instance:…` where
- * `fields` offers it) becomes its chip after the 300 ms pause a Logs tab's
- * search takes, and only the remaining words search (w4/538).
- *
- * `box` spreads onto `LogSearchBox`; `filtered` is the lines that pass, and
- * `narrowed` whether anything filters them.
- */
-export function useLogLineSearch(
-  lines: LogLine[],
-  fields: readonly StructuredFilterKey[],
-) {
+/** Keep the committed query independent of the rows it returns. Only the
+ * suggestions need those rows, and only while a chip is being edited. */
+export function useLogLineSearch(fields: readonly StructuredFilterKey[]) {
   // `text` is the box's as typed; `committedText` is what filters.
   const [text, setText] = useState("");
   const [committedText, setCommittedText] = useState("");
@@ -68,37 +55,26 @@ export function useLogLineSearch(
     }, 300);
   };
 
-  const matches = useMemo(
-    () => logLineMatcher({ text: committedText, level, instance }),
+  const filters = useMemo(
+    () => ({ ...EMPTY_LOG_FILTERS, text: committedText, level, instance }),
     [committedText, level, instance],
   );
-  const filtered = useMemo(
-    () => (matches ? lines.filter(matches) : lines),
-    [lines, matches],
-  );
-  // Common filter values, read from the lines only while a chip is typed.
   const [valueField, setValueField] = useState<StructuredFilterKey | null>(
     null,
   );
-  const values = useMemo(
-    () => (valueField ? knownValues(lines) : undefined),
-    [valueField, lines],
-  );
-
   return {
-    filtered,
-    narrowed: matches !== null,
-    /** Makes a clicked line's instance its `instance:` chip. */
+    filters,
+    narrowed: hasLogSearch(filters),
     setInstance,
-    box: {
+    box: (lines: LogLine[]) => ({
       text,
       onTextChange,
-      filters: { ...EMPTY_LOG_FILTERS, level, instance },
+      filters,
       onFilterChange: (key: StructuredFilterKey, value: string) =>
         key === "instance" ? setInstance(value) : setLevel(value),
       fields,
-      values,
+      values: valueField ? knownValues(lines) : undefined,
       onEditField: setValueField,
-    },
+    }),
   };
 }

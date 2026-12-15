@@ -378,12 +378,6 @@ const esDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "Solo se ha cargado una parte de este intervalo de tiempo. Carga los más antiguos para buscar en líneas anteriores.",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "Este despliegue se canceló antes de que terminara su paso de pre-despliegue y no se registró la hora de finalización del paso, por lo que su salida posterior puede quedar fuera de esta ventana. Elige un intervalo más amplio en Opciones de log para verla.",

@@ -49,9 +49,27 @@ function stubLegs(legs: Record<string, unknown[]>) {
       },
     ]),
   );
+  const matching = new Map(
+    [...data].map(([type, d]) => [
+      type,
+      {
+        logs: {
+          ...d.logs,
+          logs: d.logs.logs.filter(
+            (row) => (row as { message: string }).message === MARKER,
+          ),
+        },
+      },
+    ]),
+  );
   mockUseQuery.mockImplementation(
-    (_doc: unknown, opts?: { variables?: { type?: string } }) => ({
-      data: data.get(opts?.variables?.type ?? ""),
+    (
+      _doc: unknown,
+      opts?: { variables?: { type?: string; text?: string } },
+    ) => ({
+      data: (opts?.variables?.text === MARKER ? matching : data).get(
+        opts?.variables?.type ?? "",
+      ),
       loading: false,
       error: undefined,
     }),
@@ -69,16 +87,20 @@ async function choose(name: string) {
   await user.click(screen.getByRole("menuitemradio", { name }));
 }
 
-function renderPanel() {
-  render(
+function panel() {
+  return (
     <DeployLogPanel
       resource="srv-db0ruak48ccs739jikeg"
       startTime="2026-10-04T02:54:00Z"
       endTime="2026-10-04T02:56:00Z"
       hasPreDeploy
       followBuild={false}
-    />,
+    />
   );
+}
+
+function renderPanel() {
+  return render(panel());
 }
 
 const SEARCH_PLACEHOLDER = /search/i;
@@ -117,6 +139,25 @@ describe("DeployLogPanel source buckets over the real merge", () => {
       expect(count("GET /qa-r83")).toBe(0);
     },
   );
+
+  it("keeps one matching durable copy when the pre-deploy pod disappears", async () => {
+    stubLegs({
+      build: [twin("build")],
+      predeploy: [twin("predeploy")],
+      app: [appOnly],
+    });
+    const view = renderPanel();
+    await userEvent.type(
+      screen.getByPlaceholderText(SEARCH_PLACEHOLDER),
+      MARKER,
+    );
+    await waitFor(() => expect(count("GET /qa-r83")).toBe(0));
+    expect(count(MARKER)).toBe(1);
+    stubLegs({ build: [twin("build")], predeploy: [], app: [appOnly] });
+    view.rerender(panel());
+    expect(count(MARKER)).toBe(1);
+    expect(count("GET /qa-r83")).toBe(0);
+  });
 
   it("finds the pre-deploy line by search inside Application logs", async () => {
     stubLegs({

@@ -378,12 +378,6 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy detail page: a background refresh of an already loaded deploy failed; the page keeps the last good details and offers a retry",
   },
-  "deploys.logPartiallyLoaded": {
-    message:
-      "Apenas parte deste intervalo de tempo foi carregada. Carregue as mais antigas para pesquisar linhas anteriores.",
-    description:
-      "Deploy log viewer banner while older history remains unloaded. The panel's search and type/instance filters run over loaded lines only, so it must not claim a number of matches",
-  },
   "deploys.logStepEndMissing": {
     message:
       "Este deploy foi cancelado antes de a etapa de pré-deploy terminar, e o horário de conclusão da etapa não foi registrado, então a saída posterior pode ficar fora desta janela. Escolha um intervalo maior em Opções de log para vê-la.",

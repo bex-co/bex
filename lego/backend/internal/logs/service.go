@@ -3308,7 +3308,7 @@ func datastoreLogEntry(service, pod, container, kind, line string) (LogEntry, bo
 }
 
 // collectPreDeployLogs reads the pre-deploy step's Job-pod logs (w1/m33) for an
-// App, oldest-first and capped at q.Limit, applying the same text/time filters
+// App, oldest-first and capped at q.Limit, applying the same text/time/level filters
 // the app pod-log path does. appNS is the App CR's own namespace — the Job is
 // co-located with the App (ADR043 D8), so its pods live there, NOT in the build
 // namespace. Live-only: a Job pod that has been TTL-reaped is simply gone (an
@@ -3317,6 +3317,14 @@ func datastoreLogEntry(service, pod, container, kind, line string) (LogEntry, bo
 func (s *Service) collectPreDeployLogs(ctx context.Context, appNS, resource string, q LogQuery) ([]LogEntry, error) {
 	if s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
+	}
+	if err := q.compileLevelFilter(); err != nil {
+		return nil, err
+	}
+	// The pod writes only buildLineLevel. Platform narration comes from
+	// durable build history, so no other level can match this source.
+	if q.levelFilter != nil && q.levelFilter.MatchString(buildLineLevel) == q.negates(LabelLevel) {
+		return nil, nil
 	}
 	pods, err := s.PreDeployPods(ctx, q.App, appNS)
 	if err != nil {

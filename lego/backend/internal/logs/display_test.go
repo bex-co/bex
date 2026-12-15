@@ -94,6 +94,8 @@ func TestDisplayModeAcrossAdaptersKeepsRawBytesAndRawDefault(t *testing.T) {
 		"2026-07-05T00:00:01Z " + ansiSample,
 		"2026-07-05T00:00:02Z secret\rSHOWN",
 		"2026-07-05T00:00:03Z plain control",
+		"2026-07-05T00:00:04Z early build \x1b[32m418\x1b[0m",
+		"2026-07-05T00:00:05Z ΟΣ İSTANBUL",
 	}}, sampleApp("web"), podFor("web", "web-1"))
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -152,6 +154,12 @@ func TestDisplayModeAcrossAdaptersKeepsRawBytesAndRawDefault(t *testing.T) {
 		{"red", TextModeDisplay, []string{ansiSample}},
 		{"secret", "", []string{"secret\rSHOWN"}},
 		{"secret", TextModeDisplay, []string{}},
+		{"/build [[:digit:]]+/", "", []string{}},
+		{"/build [[:digit:]]+/", TextModeDisplay, []string{"early build \x1b[32m418\x1b[0m"}},
+		// Go folds a final capital sigma to σ and dotted İ to one letter.
+		{"οσ istanbul", TextModeDisplay, []string{"ΟΣ İSTANBUL"}},
+		{"ος*i", TextModeDisplay, []string{}},
+		{"οσ*i", TextModeDisplay, []string{"ΟΣ İSTANBUL"}},
 		{"SHOWNt", TextModeDisplay, []string{"secret\rSHOWN"}},
 	} {
 		t.Run(tc.mode+"/"+tc.term, func(t *testing.T) {

@@ -120,7 +120,10 @@ function serverLink(server: Server) {
               nextEndTime: null,
               logs: server.lines
                 .filter(
-                  (l) => types.includes(l.type) && within(l.timestamp, vars),
+                  (l) =>
+                    types.includes(l.type) &&
+                    within(l.timestamp, vars) &&
+                    (!vars.text || l.message.includes(String(vars.text))),
                 )
                 .map((l) => ({
                   __typename: "LogEntry",
@@ -271,6 +274,14 @@ describe("DeployDetailPage — canceled deploy's continued pre-deploy step", () 
     expect(screen.getByTestId("deploy-header")).toHaveAttribute(
       "data-finished",
       "2026-10-11T04:09:01.5668Z",
+    );
+    expect(server.logRequests).toContainEqual(
+      expect.objectContaining({
+        type: "build",
+        deployId: server.deploy.id,
+        text: "qa-a147-cancel-complete",
+        textMode: "display",
+      }),
     );
     // No leg ever read the known-truncated cancellation bound.
     const ends = new Set(server.logRequests.map((v) => v.endTime));
