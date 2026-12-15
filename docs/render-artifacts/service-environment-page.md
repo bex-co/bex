@@ -180,7 +180,7 @@ The schema is `envVars: array().of(...)`: every row is checked, a saved row too,
 
 ## External URL warning (read 2026-12-03, w1/m699)
 
-Read from Render's public dashboard bundle as served on 2026-12-03 (453 chunks), chunk `VariablesActionButtons`: the check `Xt`, the component `Zt` (`displayName` `ExternalUrlWarning`) and the helpers beside them. [w1/154](../../.pm/w1/blocked/154.md) read the same code on 2026-11-26. The chunk imports neither flag chunk, so no flag gates it, and render.com/docs does not describe it: [postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting) and [key-value](https://render.com/docs/key-value) only say to use the internal URL wherever possible.
+Read from Render's public dashboard bundle as served on 2026-12-03 (453 chunks), chunk `VariablesActionButtons`: the check `Xt`, the component `Zt` (`displayName` `ExternalUrlWarning`) and the helpers beside them. [w1/154](../../.pm/w1/done/154.md) read the same code on 2026-11-26. The chunk imports neither flag chunk, so no flag gates it, and render.com/docs does not describe it: [postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting) and [key-value](https://render.com/docs/key-value) only say to use the internal URL wherever possible.
 
 ### Render's rule
 
@@ -251,7 +251,7 @@ Read from Render's public dashboard bundle as served on 2026-12-05: the form hoo
 
 ## Save choices (read 2026-12-03, w1/m700)
 
-Read from Render's public dashboard bundle as served on 2026-12-03 (entry `index-cUtRrPdm.js`, 453 chunks), chunk `VariablesActionButtons`: `xt` builds the choices, `St` picks the main one, `Mt` draws the split button, `Ot` and `kt` say whether a resource may deploy on save, and `Dt` maps a choice to the `deployMode` the save sends. The environment group's editor is in chunk `EditableEnvGroup`, and the save mutations (`updateServiceEnvVars`, `updateArtifactSourceEnvVars`) in the entry chunk. Neither chunk imports a flag chunk, so no flag gates the choices. A build source's page is behind the frontend flag `artifact_reuse`, the staged rollout of Build Sources that Render announced on 2026-11-10 ([dashboard-operations.md § Frontend flags](dashboard-operations.md#frontend-flags)); bex shows Build Sources to every workspace. render.com/docs lists only the three choices of a web service. [w1/m700](../../.pm/w1/blocked/m700/README.md) filed the rules on 2026-11-26; this read found them unchanged.
+Read from Render's public dashboard bundle as served on 2026-12-03 (entry `index-cUtRrPdm.js`, 453 chunks), chunk `VariablesActionButtons`: `xt` builds the choices, `St` picks the main one, `Mt` draws the split button, `Ot` and `kt` say whether a resource may deploy on save, and `Dt` maps a choice to the `deployMode` the save sends. The environment group's editor is in chunk `EditableEnvGroup`, and the save mutations (`updateServiceEnvVars`, `updateArtifactSourceEnvVars`) in the entry chunk. Neither chunk imports a flag chunk, so no flag gates the choices. A build source's page is behind the frontend flag `artifact_reuse`, the staged rollout of Build Sources that Render announced on 2026-11-10 ([dashboard-operations.md § Frontend flags](dashboard-operations.md#frontend-flags)); bex shows Build Sources to every workspace. render.com/docs lists only the three choices of a web service. [w1/m700](../../.pm/w1/m700/README.md) filed the rules on 2026-11-26; this read found them unchanged.
 
 ### Render's rule
 

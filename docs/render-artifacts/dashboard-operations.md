@@ -286,7 +286,7 @@ Grouped by product area, then sorted by name.
 
 ### Environment variables, secret files and environment groups
 
-Render's External URL warning in the same editor ("This variable references an External URL", with Use Internal URL and Review fix) sends no GraphQL operation, so no row carries it. bex has it since [w1/m699](../../.pm/w1/blocked/m699/README.md): [service-environment-page.md § External URL warning](service-environment-page.md#external-url-warning-read-2026-12-03-w1m699).
+Render's External URL warning in the same editor ("This variable references an External URL", with Use Internal URL and Review fix) sends no GraphQL operation, so no row carries it. bex has it since [w1/m699](../../.pm/w1/m699/README.md): [service-environment-page.md § External URL warning](service-environment-page.md#external-url-warning-read-2026-12-03-w1m699).
 
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
@@ -312,7 +312,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `serviceEnvVarKeys` | query | matched | ADR018 § Environment & config: Env vars (list · get · replace · set · delete) |
 | `serviceEnvVars` | query | matched | ADR018 § Environment & config: Env vars (list · get · replace · set · delete) |
 | `servicesForEnvGroup` | query | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
-| `servicesForOwnerToLinkSearch` | query | gap | `w1/154` (the Datastore URL item in a service's Add variable menu, behind no flag: it adds a Postgres or Key Value URL as `DATABASE_URL` or `REDIS_URL`, internal in the same region and external otherwise. Parked on the user's decision to lift DO_NOT_DO's Link-database line or keep it with a new reason) |
+| `servicesForOwnerToLinkSearch` | query | gap | `w4/m1190` (the Datastore URL item in a service's Add variable menu, behind no flag: it adds a Postgres or Key Value URL as `DATABASE_URL` or `REDIS_URL`, internal in the same region and external otherwise. The user lifted DO_NOT_DO's Link-database line on 2026-12-14, from `w1/154`) |
 | `updateEnvGroup` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
 | `updateEnvGroupName` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
 | `updateEnvGroupVars` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
