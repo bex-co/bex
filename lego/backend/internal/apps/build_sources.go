@@ -322,6 +322,11 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err := resourcemeta.CheckRequestedRegion(create.Region); err != nil {
 		return BuildSourceView{}, err
 	}
+	// The carrier's create checks these too, but only after this first
+	// billing check. Report invalid Git environment variables here.
+	if err := checkSpecEnv(create.Env); err != nil {
+		return BuildSourceView{}, err
+	}
 	if err := s.RequireBillingMutation(ctx, targetTenantID); err != nil {
 		return BuildSourceView{}, err
 	}
