@@ -1687,6 +1687,9 @@ describe("ServiceDetailHeader", () => {
       within(notice).getByRole("link", { name: "View Service Logs" }),
     ).toHaveAttribute("href", "/services/app/logs");
     expect(
+      within(notice).getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+    expect(
       within(notice).queryByRole("button", { name: "Resume service" }),
     ).toBeNull();
 

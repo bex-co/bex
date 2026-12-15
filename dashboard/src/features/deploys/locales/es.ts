@@ -865,7 +865,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "bex no pudo aplicar esta versión debido a un error de la plataforma, no a un problema con tu código o configuración. Contacta con soporte con la referencia {ref}",
+      "bex no pudo aplicar esta versión debido a un error de la plataforma, no a un problema con tu código o configuración. {support} con la referencia {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

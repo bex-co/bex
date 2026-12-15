@@ -74,3 +74,35 @@ describe("EnvGroupMetadata owner", () => {
     expect(screen.getByText("tea-other")).toBeInTheDocument();
   });
 });
+
+// w2/m1124: an environment group that needs recovery says to contact support
+// as a link, and keeps the plain sentence for its hover title.
+describe("EnvGroupMetadata availability", () => {
+  it("links support when recovery is needed", () => {
+    const repair = {
+      ...group("tea-known"),
+      availability: "repair_required",
+    } as unknown as EnvGroupView;
+    render(<EnvGroupMetadata group={repair} />);
+    const value = screen.getByText(/Recovery needed/);
+    expect(value).toHaveTextContent(
+      "Recovery needed — contact support if this persists",
+    );
+    expect(value).toHaveAttribute(
+      "title",
+      "Recovery needed — contact support if this persists",
+    );
+    expect(
+      screen.getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+  });
+
+  it("has no link while the group is only busy", () => {
+    const busy = {
+      ...group("tea-known"),
+      availability: "busy",
+    } as unknown as EnvGroupView;
+    render(<EnvGroupMetadata group={busy} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});

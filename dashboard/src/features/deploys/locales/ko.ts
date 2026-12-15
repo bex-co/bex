@@ -831,7 +831,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "코드나 설정의 문제가 아니라 플랫폼 오류 때문에 bex가 이 릴리스를 적용하지 못했습니다. 참조 번호 {ref}와 함께 지원팀에 문의하세요",
+      "코드나 설정의 문제가 아니라 플랫폼 오류 때문에 bex가 이 릴리스를 적용하지 못했습니다. 참조 번호 {ref}와 함께 {support}하세요",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

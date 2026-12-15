@@ -720,7 +720,7 @@ const en: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.errorUnknown": {
     message:
-      "bex couldn't tell why this sandbox errored. Try again, or contact support with the sandbox ID.",
+      "bex couldn't tell why this sandbox errored. Try again, or {support} with the sandbox ID.",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

@@ -1625,7 +1625,7 @@ const esAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "Este espacio de trabajo ha usado {used} de su límite mensual de {cap}, el máximo al que se puede establecer, por lo que no se pueden iniciar sesiones nuevas. El límite se restablece el día 1 (UTC); contacta con soporte si necesitas un límite mayor.",
+      "Este espacio de trabajo ha usado {used} de su límite mensual de {cap}, el máximo al que se puede establecer, por lo que no se pueden iniciar sesiones nuevas. El límite se restablece el día 1 (UTC); {support} si necesitas un límite mayor.",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

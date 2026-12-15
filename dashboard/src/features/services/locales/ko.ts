@@ -710,7 +710,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "24시간 동안 서비스에서 여러 번 실패가 보고되어 사용량 요금 청구를 멈추기 위해 서비스를 자동으로 일시 중지했습니다. 서비스 로그를 확인해 문제를 진단하세요. 문제를 해결한 뒤 서비스를 재개하고 수동 배포에서 {link}을(를) 사용할 수 있습니다. 궁금한 점이 있으면 지원팀에 문의하세요.",
+      "24시간 동안 서비스에서 여러 번 실패가 보고되어 사용량 요금 청구를 멈추기 위해 서비스를 자동으로 일시 중지했습니다. 서비스 로그를 확인해 문제를 진단하세요. 문제를 해결한 뒤 서비스를 재개하고 수동 배포에서 {link}을(를) 사용할 수 있습니다. 궁금한 점이 있으면 {support}하세요.",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2336,14 +2336,9 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "DNS 변경 사항이 {propagate} 데 24시간 이상 걸릴 수 있습니다. 문제가 계속되면 {support}.",
+      "DNS 변경 사항이 {propagate} 데 24시간 이상 걸릴 수 있습니다. 문제가 계속되면 {support}하세요.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
-  },
-  "services.domainSupportLink": {
-    message: "지원팀에 문의하세요",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
   },
   "services.domainPropagateLink": {
     message: "전파되는",
@@ -2392,7 +2387,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "확인이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}.",
+      "확인이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}하세요.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2404,7 +2399,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "TLS 인증서 발급이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}.",
+      "TLS 인증서 발급이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}하세요.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2699,7 +2694,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "지금은 워크스페이스에 추가 커스텀 도메인 요금을 청구할 수 없습니다. 결제 설정을 확인하거나, 문제가 계속되면 지원팀에 문의하세요.",
+      "지금은 워크스페이스에 추가 커스텀 도메인 요금을 청구할 수 없습니다. 결제 설정을 확인하거나, 문제가 계속되면 {support}하세요.",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5648,9 +5643,9 @@ const koServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "1TB보다 큰 크기는 지원팀에 문의하세요.",
+    message: "1TB보다 큰 크기는 {support}하세요.",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} GB",
@@ -5744,7 +5739,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "디스크의 일부를 읽을 수 없어 스냅샷이 생성되지 않았으며 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 다시 발생하면 지원팀에 문의하세요.",
+      "디스크의 일부를 읽을 수 없어 스냅샷이 생성되지 않았으며 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 다시 발생하면 {support}하세요.",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5754,12 +5749,12 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "스냅샷 작업이 올바르게 시작되지 않아 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 지원팀에 문의하세요.",
+      "스냅샷 작업이 올바르게 시작되지 않아 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. {support}하세요.",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "마지막 스냅샷 시도가 실패하여 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 다시 발생하면 지원팀에 문의하세요.",
+      "마지막 스냅샷 시도가 실패하여 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 다시 발생하면 {support}하세요.",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5768,7 +5763,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "{dueBy}까지 생성되어야 할 야간 스냅샷이 아직 생성되지 않아 이 디스크의 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 계속되면 지원팀에 문의하세요.",
+      "{dueBy}까지 생성되어야 할 야간 스냅샷이 아직 생성되지 않아 이 디스크의 최근 변경 사항이 백업되지 않았습니다. 기존 스냅샷에는 영향이 없습니다. 계속되면 {support}하세요.",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5779,7 +5774,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex가 이 디스크의 야간 스냅샷을 예약하지 못해 새 변경 사항이 백업되지 않고 있습니다. 기존 스냅샷에는 영향이 없습니다. 지원팀에 문의하세요.",
+      "bex가 이 디스크의 야간 스냅샷을 예약하지 못해 새 변경 사항이 백업되지 않고 있습니다. 기존 스냅샷에는 영향이 없습니다. {support}하세요.",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },

@@ -1,6 +1,7 @@
 import { CreditCard, ExternalLink, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
+import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { safeHttpHref } from "@/common/lib/external-url";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -90,10 +91,13 @@ function LifecycleAlert({
       <TriangleAlert aria-hidden="true" />
       <AlertDescription>
         <p>
-          {t(key, {
-            deadline: state.graceDeadline || t("usage.billingNoDeadline"),
-            reason: state.reason || state.status,
-          })}
+          {withSupport((values) =>
+            t(key, {
+              ...values,
+              deadline: state.graceDeadline || t("usage.billingNoDeadline"),
+              reason: state.reason || state.status,
+            }),
+          )}
         </p>
         <OverdueActions readiness={readiness} update={update} />
       </AlertDescription>

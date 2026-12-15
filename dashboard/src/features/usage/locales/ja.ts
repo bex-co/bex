@@ -375,7 +375,7 @@ const jaUsage: Record<string, TranslationEntry> = {
   },
   "usage.billingLifecycleUnknown": {
     message:
-      "請求の状態は {reason} です。請求ポータルを使用するか、サポートにお問い合わせください。",
+      "請求の状態は {reason} です。請求ポータルを使用するか、{support}ください。",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1052,7 +1052,8 @@ const jaUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "ダウンロード",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "CSV でダウンロード",

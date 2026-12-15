@@ -791,9 +791,20 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "Off by default. On a Pro workspace or higher, a database with at least 10 GB of storage can publish its changes to subscribers inside or outside bex. To enable it, contact support with this database's ID, the credential subscribers connect as, the schemas they read, and whether to publish all tables. Then create publications with CREATE PUBLICATION … FOR TABLE as this database's user, and connect subscribers to the external URL, never the pooled one. It can also subscribe to another database inside or outside bex: ask the same way, naming the credential that creates subscriptions, then run CREATE SUBSCRIPTION once the tables exist (on PostgreSQL 15 and older, support creates the subscription for you).",
+      "Off by default. On a Pro workspace or higher, a database with at least 10 GB of storage can publish its changes to subscribers inside or outside bex. To enable it, {support} with this database's ID, the credential subscribers connect as, the schemas they read, and whether to publish all tables. Then create publications with CREATE PUBLICATION … FOR TABLE as this database's user, and connect subscribers to the external URL, never the pooled one. It can also subscribe to another database inside or outside bex: ask the same way, naming the credential that creates subscriptions, then run CREATE SUBSCRIPTION once the tables exist (on PostgreSQL 15 and older, support creates the subscription for you).",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "Enable logical replication for {id}",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "Please enable logical replication on this database.\n\nDatabase ID: {id}\nPublisher, subscriber or both:\nRole that subscribers connect as (or that creates subscriptions):\nSchemas that subscribers read:\nPublish all tables? (yes or no; if no, which):\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "Password",
@@ -1826,7 +1837,7 @@ const enDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message: "contact support to create a custom compute plan",
+    message: "{support} to create a custom compute plan",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

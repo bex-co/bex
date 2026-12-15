@@ -371,6 +371,23 @@ describe("SandboxDrawer (w1/m658)", () => {
     expect(within(dialog).getByText("ada@example.com")).toBeInTheDocument();
   });
 
+  // w2/m1124: an errored sandbox with no known reason says to contact support
+  // with the sandbox ID, the words "contact support" a link.
+  it("links support from an errored sandbox's unknown reason", () => {
+    state.details = {
+      ...(state.details as object),
+      sandbox: { ...SANDBOX, status: "error", errorReason: "UNKNOWN" },
+    };
+    renderDrawer("details");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Try again, or contact support with the sandbox ID.",
+    );
+    expect(
+      within(dialog).getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+  });
+
   it("says a running sandbox has no snapshots yet", () => {
     renderDrawer("snapshots");
     expect(

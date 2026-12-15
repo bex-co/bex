@@ -1625,7 +1625,7 @@ const ptAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "Este workspace usou {used} do limite mensal de {cap}, o máximo que ele pode ter, então não é possível iniciar novas sessões. O limite é redefinido no dia 1º (UTC); entre em contato com o suporte se precisar de um limite maior.",
+      "Este workspace usou {used} do limite mensal de {cap}, o máximo que ele pode ter, então não é possível iniciar novas sessões. O limite é redefinido no dia 1º (UTC); {support} se precisar de um limite maior.",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

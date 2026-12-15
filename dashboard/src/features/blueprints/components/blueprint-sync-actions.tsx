@@ -9,6 +9,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import type { en } from "@/i18n";
+import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -87,13 +88,7 @@ function InlineCode({ children }: { children: ReactNode }) {
   );
 }
 
-function ResourceName({
-  name,
-  href,
-}: {
-  name: string;
-  href: string | null;
-}) {
+function ResourceName({ name, href }: { name: string; href: string | null }) {
   if (href) {
     return (
       <Link
@@ -234,7 +229,9 @@ function renderFieldUpdateSentence(
     if (to) {
       return renderSlots(
         t,
-        from ? "blueprints.syncActionUpdateDisk" : "blueprints.syncActionAddDisk",
+        from
+          ? "blueprints.syncActionUpdateDisk"
+          : "blueprints.syncActionAddDisk",
         {
           resource: resourceNode,
           value: <InlineCode>{to}</InlineCode>,
@@ -531,7 +528,9 @@ export function BlueprintSyncActions({
           {t("blueprints.syncNotFullySynced")}
         </p>
         <p className="text-muted-foreground">
-          {t("blueprints.syncNotFullySyncedBody")}
+          {withSupport((values) =>
+            t("blueprints.syncNotFullySyncedBody", values),
+          )}
         </p>
       </div>
     );

@@ -180,7 +180,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "Recovery needed — contact support if this persists",
+    message: "Recovery needed — {support} if this persists",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

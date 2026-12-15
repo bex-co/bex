@@ -796,9 +796,20 @@ const deDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "Standardmäßig aus. Ab einem Pro-Workspace kann eine Datenbank mit mindestens 10 GB Speicher ihre Änderungen an Subscriber innerhalb oder außerhalb von bex veröffentlichen. Zum Aktivieren wende dich an den Support und nenne die ID dieser Datenbank, die Zugangsdaten, mit denen sich Subscriber verbinden, die Schemas, die sie lesen, und ob alle Tabellen veröffentlicht werden sollen. Erstelle danach Publikationen mit CREATE PUBLICATION … FOR TABLE als Benutzer dieser Datenbank und verbinde Subscriber mit der externen URL, nie mit der Pooler-URL. Sie kann auch eine andere Datenbank innerhalb oder außerhalb von bex abonnieren: Frag auf dieselbe Weise an, nenne die Zugangsdaten, die Subscriptions anlegen, und führe CREATE SUBSCRIPTION aus, sobald die Tabellen existieren (bei PostgreSQL 15 und älter legt der Support die Subscription für dich an).",
+      "Standardmäßig aus. Ab einem Pro-Workspace kann eine Datenbank mit mindestens 10 GB Speicher ihre Änderungen an Subscriber innerhalb oder außerhalb von bex veröffentlichen. Zum Aktivieren {support} und nenne die ID dieser Datenbank, die Zugangsdaten, mit denen sich Subscriber verbinden, die Schemas, die sie lesen, und ob alle Tabellen veröffentlicht werden sollen. Erstelle danach Publikationen mit CREATE PUBLICATION … FOR TABLE als Benutzer dieser Datenbank und verbinde Subscriber mit der externen URL, nie mit der Pooler-URL. Sie kann auch eine andere Datenbank innerhalb oder außerhalb von bex abonnieren: Frag auf dieselbe Weise an, nenne die Zugangsdaten, die Subscriptions anlegen, und führe CREATE SUBSCRIPTION aus, sobald die Tabellen existieren (bei PostgreSQL 15 und älter legt der Support die Subscription für dich an).",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "Logical Replication für {id} aktivieren",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "Bitte aktiviere Logical Replication für diese Datenbank.\n\nDatenbank-ID: {id}\nPublisher, Subscriber oder beides:\nRolle, mit der sich Subscriber verbinden (oder die Subscriptions anlegt):\nSchemas, die Subscriber lesen:\nAlle Tabellen veröffentlichen? (ja oder nein; wenn nein, welche):\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "Passwort",
@@ -1841,8 +1852,7 @@ const deDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message:
-      "wende dich an den Support, um einen individuellen Compute-Plan zu erstellen",
+    message: "{support}, um einen individuellen Compute-Plan zu erstellen",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

@@ -850,7 +850,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "bex konnte diesen Release wegen eines Plattformfehlers nicht anwenden, nicht wegen deines Codes oder deiner Einstellungen. Wende dich mit der Referenz {ref} an den Support",
+      "bex konnte diesen Release wegen eines Plattformfehlers nicht anwenden, nicht wegen deines Codes oder deiner Einstellungen. {support} mit der Referenz {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

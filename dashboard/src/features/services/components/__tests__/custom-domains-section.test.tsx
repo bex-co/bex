@@ -7,6 +7,7 @@ import {
   beforeEach,
   beforeAll,
 } from "vitest";
+import { SUPPORT_CONTACT_URL } from "@/common/lib/support";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n, { switchLanguage } from "@/i18n/init";
@@ -24,7 +25,6 @@ import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceView } from "@/features/workspaces/types";
 import {
   CUSTOM_DOMAINS_DOCS_URL,
-  CUSTOM_DOMAINS_SUPPORT_URL,
   DOMAIN_DOCS_PAIRING_ANCHOR,
 } from "@/features/services/components/custom-domain-allowance";
 
@@ -1328,7 +1328,7 @@ describe("CustomDomainsSection", () => {
         `${CUSTOM_DOMAINS_DOCS_URL}#speeding-up-domain-verification`,
       ],
       ["Read the docs", CUSTOM_DOMAINS_DOCS_URL],
-      ["contact support", CUSTOM_DOMAINS_SUPPORT_URL],
+      ["contact support", SUPPORT_CONTACT_URL],
     ]) {
       expect(within(dialog).getByRole("link", { name })).toHaveAttribute(
         "href",
@@ -1642,7 +1642,7 @@ describe("CustomDomainsSection", () => {
       name: "contact support",
     });
     if (lines[0].includes("contact support")) {
-      expect(support).toHaveAttribute("href", CUSTOM_DOMAINS_SUPPORT_URL);
+      expect(support).toHaveAttribute("href", SUPPORT_CONTACT_URL);
     } else expect(support).toBeNull();
   });
 
@@ -2542,6 +2542,27 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     expect(
       within(popover).getByRole("link", { name: "Learn more" }),
     ).toBeInTheDocument();
+  });
+
+  // w2/m1124: a billing manager told to contact support gets the link.
+  it("links support from a billing manager's refused-add popover", async () => {
+    owner({
+      refusal: CustomDomainCreateEligibilityReason.BillingBlocked,
+      limitReached: priced,
+    });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace();
+    await user.click(
+      screen.getByRole("button", { name: /^Add Custom Domain/ }),
+    );
+    const popover = await screen.findByRole("dialog", { name: "Acme" });
+    expect(
+      within(popover).getByText(/Check your billing settings, or/),
+    ).toHaveTextContent("or contact support if this persists.");
+    expect(
+      within(popover).getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", SUPPORT_CONTACT_URL);
   });
 
   it("replaces the Add button with the refusal and the Billing link below the limit", () => {

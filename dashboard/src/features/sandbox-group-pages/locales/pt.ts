@@ -761,7 +761,7 @@ const pt: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.errorUnknown": {
     message:
-      "O bex não conseguiu identificar por que este sandbox apresentou erro. Tente novamente ou entre em contato com o suporte informando o ID do sandbox.",
+      "O bex não conseguiu identificar por que este sandbox apresentou erro. Tente novamente ou {support} informando o ID do sandbox.",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

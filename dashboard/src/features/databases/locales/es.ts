@@ -794,9 +794,20 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "Desactivada de forma predeterminada. En un workspace Pro o superior, una base de datos con al menos 10 GB de almacenamiento puede publicar sus cambios a suscriptores dentro o fuera de bex. Para activarla, contacta con soporte indicando el ID de esta base de datos, la credencial con la que se conectan los suscriptores, los esquemas que leen y si se publican todas las tablas. Después crea publicaciones con CREATE PUBLICATION … FOR TABLE como usuario de esta base de datos y conecta los suscriptores a la URL externa, nunca a la del pooler. También puede suscribirse a otra base de datos dentro o fuera de bex: solicítalo de la misma forma indicando la credencial que crea las suscripciones y ejecuta CREATE SUBSCRIPTION cuando existan las tablas (en PostgreSQL 15 y anteriores, soporte crea la suscripción por ti).",
+      "Desactivada de forma predeterminada. En un workspace Pro o superior, una base de datos con al menos 10 GB de almacenamiento puede publicar sus cambios a suscriptores dentro o fuera de bex. Para activarla, {support} indicando el ID de esta base de datos, la credencial con la que se conectan los suscriptores, los esquemas que leen y si se publican todas las tablas. Después crea publicaciones con CREATE PUBLICATION … FOR TABLE como usuario de esta base de datos y conecta los suscriptores a la URL externa, nunca a la del pooler. También puede suscribirse a otra base de datos dentro o fuera de bex: solicítalo de la misma forma indicando la credencial que crea las suscripciones y ejecuta CREATE SUBSCRIPTION cuando existan las tablas (en PostgreSQL 15 y anteriores, soporte crea la suscripción por ti).",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "Activar la replicación lógica para {id}",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "Por favor, activa la replicación lógica en esta base de datos.\n\nID de la base de datos: {id}\nPublicador, suscriptor o ambos:\nRol con el que se conectan los suscriptores (o que crea las suscripciones):\nEsquemas que leen los suscriptores:\n¿Publicar todas las tablas? (sí o no; si no, cuáles):\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "Contraseña",
@@ -1855,8 +1866,7 @@ const esDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message:
-      "contactar con soporte para crear un plan de cómputo personalizado",
+    message: "{support} para crear un plan de cómputo personalizado",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

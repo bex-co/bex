@@ -86,7 +86,7 @@ export function ConnectionInfoPanel({
             </Button>
           </PermissionTooltip>
         )}
-        <LogicalReplicationNote />
+        <LogicalReplicationNote databaseId={id} />
       </CardContent>
     </Card>
   );

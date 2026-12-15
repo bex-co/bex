@@ -186,7 +186,7 @@ const esEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "Se necesita recuperación: contacta con soporte si persiste",
+    message: "Se necesita recuperación: {support} si persiste",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

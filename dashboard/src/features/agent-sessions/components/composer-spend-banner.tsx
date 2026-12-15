@@ -5,6 +5,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
+import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { ComposerSpendGate } from "@/features/agent-environment/lib/spend";
@@ -100,7 +101,14 @@ export function ComposerSpendBanner({ gate }: { gate: ComposerSpendGate }) {
             {t(`agentSessions.spendReachedTitle.${cause}`)}
           </AlertTitle>
           <AlertDescription>
-            <p>{t(`agentSessions.spendReachedBody.${body}`, params)}</p>
+            <p>
+              {withSupport((values) =>
+                t(`agentSessions.spendReachedBody.${body}`, {
+                  ...values,
+                  ...params,
+                }),
+              )}
+            </p>
             {canRaiseCap && canManage ? (
               <Link
                 to="/workspace/settings"

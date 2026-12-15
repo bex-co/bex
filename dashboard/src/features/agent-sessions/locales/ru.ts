@@ -1682,7 +1682,7 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "Это рабочее пространство израсходовало {used} из месячного лимита {cap} — максимально возможного, поэтому новые сессии запустить нельзя. Лимит сбросится 1-го числа (UTC); если вам нужен более высокий лимит, обратитесь в поддержку.",
+      "Это рабочее пространство израсходовало {used} из месячного лимита {cap} — максимально возможного, поэтому новые сессии запустить нельзя. Лимит сбросится 1-го числа (UTC); если вам нужен более высокий лимит, {support}.",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

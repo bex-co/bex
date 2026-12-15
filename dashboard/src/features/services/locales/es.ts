@@ -716,7 +716,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "Como tu servicio registró varios fallos en un periodo de 24 horas, lo suspendimos automáticamente para pausar la facturación de su uso. Consulta los logs de tu servicio para diagnosticar el problema. Una vez resuelto, puedes reanudar el servicio y usar Despliegue manual para {link}. Si tienes preguntas, contacta con soporte.",
+      "Como tu servicio registró varios fallos en un periodo de 24 horas, lo suspendimos automáticamente para pausar la facturación de su uso. Consulta los logs de tu servicio para diagnosticar el problema. Una vez resuelto, puedes reanudar el servicio y usar Despliegue manual para {link}. Si tienes preguntas, {support}.",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2379,14 +2379,9 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "Los cambios de DNS pueden tardar 24 horas o más en {propagate}. {support} si el problema persiste.",
+      "Los cambios de DNS pueden tardar 24 horas o más en {propagate}. Si el problema persiste, {support}.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
-  },
-  "services.domainSupportLink": {
-    message: "Contacta con soporte",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
   },
   "services.domainPropagateLink": {
     message: "propagarse",
@@ -2436,7 +2431,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "{support} antes de quitar este dominio si su verificación está tardando más de lo esperado.",
+      "Por favor, {support} antes de quitar este dominio si su verificación está tardando más de lo esperado.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2448,7 +2443,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "{support} antes de quitar este dominio si su certificado TLS está tardando más de lo esperado.",
+      "Por favor, {support} antes de quitar este dominio si su certificado TLS está tardando más de lo esperado.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2753,7 +2748,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "Ahora mismo no se pueden facturar más dominios personalizados a tu workspace. Revisa tu configuración de facturación o contacta con soporte si el problema persiste.",
+      "Ahora mismo no se pueden facturar más dominios personalizados a tu workspace. Revisa tu configuración de facturación o {support} si el problema persiste.",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5758,9 +5753,9 @@ const esServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "Para tamaños superiores a 1 TB, contacta con soporte.",
+    message: "Para tamaños superiores a 1 TB, {support}.",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} GB",
@@ -5854,7 +5849,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "No se pudo leer una parte de este disco, por lo que no se tomó el snapshot y los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si vuelve a ocurrir, contacta con soporte.",
+      "No se pudo leer una parte de este disco, por lo que no se tomó el snapshot y los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si vuelve a ocurrir, {support}.",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5864,12 +5859,12 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "El trabajo de snapshot no pudo iniciarse correctamente, por lo que los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Contacta con soporte.",
+      "El trabajo de snapshot no pudo iniciarse correctamente, por lo que los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. {support}.",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "El último intento de snapshot falló, por lo que los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si vuelve a ocurrir, contacta con soporte.",
+      "El último intento de snapshot falló, por lo que los cambios recientes no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si vuelve a ocurrir, {support}.",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5878,7 +5873,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "El snapshot nocturno previsto para {dueBy} no se ha tomado, por lo que los cambios recientes en este disco no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si esto continúa, contacta con soporte.",
+      "El snapshot nocturno previsto para {dueBy} no se ha tomado, por lo que los cambios recientes en este disco no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Si esto continúa, {support}.",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5889,7 +5884,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex no pudo programar los snapshots nocturnos de este disco, por lo que los cambios nuevos no tienen copia de seguridad. Los snapshots existentes no se ven afectados. Contacta con soporte.",
+      "bex no pudo programar los snapshots nocturnos de este disco, por lo que los cambios nuevos no tienen copia de seguridad. Los snapshots existentes no se ven afectados. {support}.",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },

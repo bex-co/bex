@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 
+import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
 import { CreateField, CreateTextField } from "@/common/components/create-form";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -114,10 +115,13 @@ export function CreateDiskFields({
                 role="alert"
                 className="text-destructive text-sm"
               >
-                {t(sizeError, {
-                  min: String(DISK_MIN_SIZE_GB),
-                  max: String(DISK_MAX_SIZE_GB),
-                })}
+                {withSupport((values) =>
+                  t(sizeError, {
+                    ...values,
+                    min: String(DISK_MIN_SIZE_GB),
+                    max: String(DISK_MAX_SIZE_GB),
+                  }),
+                )}
               </p>
             ) : null}
           </CreateField>

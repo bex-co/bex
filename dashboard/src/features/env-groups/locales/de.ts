@@ -182,8 +182,7 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message:
-      "Wiederherstellung nötig – wende dich an den Support, falls dies bestehen bleibt",
+    message: "Wiederherstellung nötig – {support}, falls dies bestehen bleibt",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

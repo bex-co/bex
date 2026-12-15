@@ -1147,7 +1147,7 @@ const ptBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "Se continuar vendo este erro, entre em contato com o suporte.",
+    message: "Se continuar vendo este erro, {support}.",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

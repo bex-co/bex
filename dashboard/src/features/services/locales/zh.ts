@@ -696,7 +696,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "由于你的服务在 24 小时内多次报告失败，我们已自动将其暂停，以停止对其用量计费。请查看服务日志来诊断问题。解决后，你可以恢复服务，并通过手动部署{link}。如有任何疑问，请联系支持团队。",
+      "由于你的服务在 24 小时内多次报告失败，我们已自动将其暂停，以停止对其用量计费。请查看服务日志来诊断问题。解决后，你可以恢复服务，并通过手动部署{link}。如有任何疑问，请{support}。",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2300,11 +2300,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
   },
-  "services.domainSupportLink": {
-    message: "联系支持团队",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
-  },
   "services.domainPropagateLink": {
     message: "生效",
     description:
@@ -2645,7 +2640,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "目前无法为你的工作区计费更多自定义域名。请检查计费设置；如果问题持续，请联系支持团队。",
+      "目前无法为你的工作区计费更多自定义域名。请检查计费设置；如果问题持续，请{support}。",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5523,9 +5518,9 @@ const zhServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "如需大于 1 TB 的容量，请联系支持团队。",
+    message: "如需大于 1 TB 的容量，请{support}。",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} GB",
@@ -5618,7 +5613,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "此磁盘的部分内容无法读取，因此未生成快照，最近的更改未被备份。已有快照不受影响。如果再次发生，请联系支持。",
+      "此磁盘的部分内容无法读取，因此未生成快照，最近的更改未被备份。已有快照不受影响。如果再次发生，请{support}。",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5628,12 +5623,12 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "快照任务无法正确启动，最近的更改未被备份。已有快照不受影响。请联系支持。",
+      "快照任务无法正确启动，最近的更改未被备份。已有快照不受影响。请{support}。",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "上一次快照尝试失败，最近的更改未被备份。已有快照不受影响。如果再次发生，请联系支持。",
+      "上一次快照尝试失败，最近的更改未被备份。已有快照不受影响。如果再次发生，请{support}。",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5642,7 +5637,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "预计在 {dueBy} 之前生成的夜间快照尚未生成，此磁盘最近的更改未被备份。已有快照不受影响。如果持续出现，请联系支持。",
+      "预计在 {dueBy} 之前生成的夜间快照尚未生成，此磁盘最近的更改未被备份。已有快照不受影响。如果持续出现，请{support}。",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5653,7 +5648,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex 无法为此磁盘安排夜间快照，新的更改未被备份。已有快照不受影响。请联系支持。",
+      "bex 无法为此磁盘安排夜间快照，新的更改未被备份。已有快照不受影响。请{support}。",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },

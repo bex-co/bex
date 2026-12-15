@@ -174,7 +174,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "복구가 필요합니다 — 계속되면 지원팀에 문의하세요",
+    message: "복구가 필요합니다 — 계속되면 {support}하세요",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

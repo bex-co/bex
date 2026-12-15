@@ -20,6 +20,7 @@ import { LocalDate, LocalDateTime } from "@/common/components/local-time";
 import { formatBytes } from "@/common/lib/format/format-bytes";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -595,7 +596,7 @@ function DetailsTab({ sandbox }: { sandbox: SandboxDetail }) {
       {sandbox.errorReason ? (
         // bex reports UNKNOWN alone: it does not record why a sandbox errored.
         <DetailRow label={t("sandboxGroupPages.detailError")}>
-          {t("sandboxGroupPages.errorUnknown")}
+          {withSupport((values) => t("sandboxGroupPages.errorUnknown", values))}
         </DetailRow>
       ) : null}
     </dl>

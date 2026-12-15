@@ -1283,6 +1283,16 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "Screen-reader note after an address chip whose address is malformed",
   },
+  "common.contactSupport": {
+    message: "サポートにお問い合わせ",
+    description:
+      "Link text for {support} inside a sentence: opens bex's support contact, as Render links its own on every 'contact support' line (w2/m1124)",
+  },
+  "common.contactSupportSentence": {
+    message: "サポートにお問い合わせ",
+    description:
+      "Link text for {support} where a message opens a sentence with it (w2/m1124); the same words as common.contactSupport in a language without case",
+  },
 };
 
 export default jaCommon;

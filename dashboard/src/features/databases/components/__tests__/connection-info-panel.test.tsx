@@ -73,6 +73,34 @@ describe("ConnectionInfoPanel", () => {
     expect(screen.getAllByText("Logical replication")).toHaveLength(2);
   });
 
+  // w2/m1124 (w34-routine/002): "contact support" writes to bex's support with
+  // Render's four inputs already asked for, the database's id in the subject.
+  it("opens a mail to support that asks for logical replication's four inputs", () => {
+    render(<ConnectionInfoPanel id="dpg-abc123" poolerEnabled={false} />);
+    const href = screen
+      .getByRole("link", { name: "contact support" })
+      .getAttribute("href")!;
+    expect(href.startsWith("mailto:support@bex.co?subject=")).toBe(true);
+    const query = new URL(href).searchParams;
+    expect(query.get("subject")).toBe(
+      "Enable logical replication for dpg-abc123",
+    );
+    const body = query.get("body")!;
+    expect(body).toContain("Database ID: dpg-abc123");
+    expect(body).toMatch(/Publisher, subscriber or both:/);
+    expect(body).toMatch(/Role that subscribers connect as/);
+    expect(body).toMatch(/Schemas that subscribers read:/);
+    expect(body).toMatch(/Publish all tables\?/);
+    expect(body.split("\n").length).toBeGreaterThan(5);
+  });
+
+  it("links plain support from the route-pending preview, which has no database id", () => {
+    render(<DatastoreConnectionsPreview kind="postgres" />);
+    expect(
+      screen.getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+  });
+
   it("calls reveal on click", async () => {
     const user = userEvent.setup();
     render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);

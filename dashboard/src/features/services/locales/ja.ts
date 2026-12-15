@@ -712,7 +712,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "24 時間のうちにサービスで複数回の障害が報告されたため、利用料金の請求を止めるためにサービスを自動的に一時停止しました。サービスのログを確認して問題を診断してください。解決したら、サービスを再開し、手動デプロイで{link}を実行できます。ご不明な点はサポートにお問い合わせください。",
+      "24 時間のうちにサービスで複数回の障害が報告されたため、利用料金の請求を止めるためにサービスを自動的に一時停止しました。サービスのログを確認して問題を診断してください。解決したら、サービスを再開し、手動デプロイで{link}を実行できます。ご不明な点は{support}ください。",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2352,11 +2352,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
   },
-  "services.domainSupportLink": {
-    message: "サポートにお問い合わせ",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
-  },
   "services.domainPropagateLink": {
     message: "反映される",
     description:
@@ -2711,7 +2706,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "現在、ワークスペースに追加のカスタムドメインを請求できません。請求設定を確認するか、問題が続く場合はサポートにお問い合わせください。",
+      "現在、ワークスペースに追加のカスタムドメインを請求できません。請求設定を確認するか、問題が続く場合は{support}ください。",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5678,9 +5673,9 @@ const jaServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "1 TB を超えるサイズについては、サポートにお問い合わせください。",
+    message: "1 TB を超えるサイズについては、{support}ください。",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} GB",
@@ -5774,7 +5769,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "このディスクの一部を読み取れなかったため、スナップショットは作成されず、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。再度発生する場合は、サポートにお問い合わせください。",
+      "このディスクの一部を読み取れなかったため、スナップショットは作成されず、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。再度発生する場合は、{support}ください。",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5784,12 +5779,12 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "スナップショットのジョブを正しく開始できなかったため、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。サポートにお問い合わせください。",
+      "スナップショットのジョブを正しく開始できなかったため、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。{support}ください。",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "前回のスナップショットの試行に失敗したため、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。再度発生する場合は、サポートにお問い合わせください。",
+      "前回のスナップショットの試行に失敗したため、最近の変更はバックアップされていません。既存のスナップショットには影響ありません。再度発生する場合は、{support}ください。",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5798,7 +5793,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "{dueBy} までに作成されるはずの夜間スナップショットが作成されていないため、このディスクの最近の変更はバックアップされていません。既存のスナップショットには影響ありません。解消しない場合は、サポートにお問い合わせください。",
+      "{dueBy} までに作成されるはずの夜間スナップショットが作成されていないため、このディスクの最近の変更はバックアップされていません。既存のスナップショットには影響ありません。解消しない場合は、{support}ください。",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5809,7 +5804,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex がこのディスクの夜間スナップショットをスケジュールできなかったため、新しい変更はバックアップされていません。既存のスナップショットには影響ありません。サポートにお問い合わせください。",
+      "bex がこのディスクの夜間スナップショットをスケジュールできなかったため、新しい変更はバックアップされていません。既存のスナップショットには影響ありません。{support}ください。",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },

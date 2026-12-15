@@ -1176,7 +1176,7 @@ const ruBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "Если ошибка повторяется, обратитесь в поддержку.",
+    message: "Если ошибка повторяется, {support}.",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

@@ -782,9 +782,20 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "기본적으로 꺼져 있습니다. Pro 이상 워크스페이스에서는 스토리지가 10GB 이상인 데이터베이스가 bex 안팎의 구독자에게 변경 사항을 게시할 수 있습니다. 사용하려면 이 데이터베이스의 ID, 구독자가 연결할 자격 증명, 읽을 스키마, 모든 테이블을 게시할지 여부를 지원팀에 알려 주세요. 그런 다음 이 데이터베이스의 사용자로 CREATE PUBLICATION … FOR TABLE로 게시를 만들고, 구독자는 풀링 URL이 아닌 외부 URL에 연결하세요. bex 안팎의 다른 데이터베이스를 구독할 수도 있습니다. 같은 방법으로 구독을 만들 자격 증명을 알려 요청하고, 테이블을 만든 뒤 CREATE SUBSCRIPTION을 실행하세요(PostgreSQL 15 이하에서는 지원팀이 구독을 만들어 드립니다).",
+      "기본적으로 꺼져 있습니다. Pro 이상 워크스페이스에서는 스토리지가 10GB 이상인 데이터베이스가 bex 안팎의 구독자에게 변경 사항을 게시할 수 있습니다. 사용하려면 {support}하여 이 데이터베이스의 ID, 구독자가 연결할 자격 증명, 읽을 스키마, 모든 테이블을 게시할지 여부를 알려 주세요. 그런 다음 이 데이터베이스의 사용자로 CREATE PUBLICATION … FOR TABLE로 게시를 만들고, 구독자는 풀링 URL이 아닌 외부 URL에 연결하세요. bex 안팎의 다른 데이터베이스를 구독할 수도 있습니다. 같은 방법으로 구독을 만들 자격 증명을 알려 요청하고, 테이블을 만든 뒤 CREATE SUBSCRIPTION을 실행하세요(PostgreSQL 15 이하에서는 지원팀이 구독을 만들어 드립니다).",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "{id}의 논리적 복제 활성화",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "이 데이터베이스에서 논리적 복제를 활성화해 주세요.\n\n데이터베이스 ID: {id}\n게시자, 구독자 또는 둘 다:\n구독자가 연결할 역할(또는 구독을 만들 역할):\n구독자가 읽을 스키마:\n모든 테이블을 게시할까요? (예 또는 아니요, 아니요라면 어떤 테이블):\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "비밀번호",
@@ -1790,7 +1801,7 @@ const koDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message: "지원팀에 문의해 맞춤 컴퓨팅 플랜을 만드세요",
+    message: "{support}해 맞춤 컴퓨팅 플랜을 만드세요",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

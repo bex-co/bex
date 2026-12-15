@@ -875,7 +875,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "bex не смог применить этот релиз из-за ошибки платформы, а не из-за вашего кода или настроек. Обратитесь в поддержку, указав ссылку {ref}",
+      "bex не смог применить этот релиз из-за ошибки платформы, а не из-за вашего кода или настроек. {support}, указав ссылку {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

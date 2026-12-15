@@ -1471,7 +1471,7 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "此工作区本月已使用 {used}，达到 {cap} 的上限，且上限已是可设置的最大值，无法启动新会话。上限将在每月 1 日（UTC）重置；如需更高限额，请联系支持团队。",
+      "此工作区本月已使用 {used}，达到 {cap} 的上限，且上限已是可设置的最大值，无法启动新会话。上限将在每月 1 日（UTC）重置；如需更高限额，请{support}。",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

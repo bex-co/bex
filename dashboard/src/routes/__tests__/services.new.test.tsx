@@ -3205,8 +3205,11 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
     // Past Render's 1 TB cap the field sends the user to support (w4/732).
     await user.type(size, "1001");
     expect(
-      screen.getByText("For sizes larger than 1 TB, please contact support."),
-    ).toBeInTheDocument();
+      screen.getByText(/For sizes larger than 1 TB, please/),
+    ).toHaveTextContent("For sizes larger than 1 TB, please contact support.");
+    expect(
+      screen.getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
     expect(size).toHaveAttribute("max", "1000");
     expect(deploy()).toBeDisabled();
     // The bar's reason takes the user to the field holding Deploy.

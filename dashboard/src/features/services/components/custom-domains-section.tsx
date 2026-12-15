@@ -1,5 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { SupportLink } from "@/common/components/support-link";
+import { withSupport } from "@/common/lib/with-support";
 import {
   Plus,
   Check,
@@ -88,7 +90,6 @@ import {
   AddDomainRefused,
   AdditionalCharges,
   CUSTOM_DOMAINS_DOCS_URL,
-  CUSTOM_DOMAINS_SUPPORT_URL,
   DOMAIN_DOCS_CAA_ANCHOR,
   DOMAIN_DOCS_PAIRING_ANCHOR,
   DOMAIN_DOCS_DNS_ANCHOR,
@@ -641,10 +642,9 @@ function RemoveDomainDialog({
     await onRemove();
     close();
   }
-  const support = { support: <SupportLink /> };
   const body = !domain.dnsVerified
     ? [
-        withNodes(support, (values) =>
+        withSupport((values) =>
           t("services.domainRemoveVerifyingSupport", values),
         ),
         t("services.domainRemoveVerifyingDelay"),
@@ -654,7 +654,7 @@ function RemoveDomainDialog({
       ]
     : !domain.certificateVerified
       ? [
-          withNodes(support, (values) =>
+          withSupport((values) =>
             t("services.domainRemoveIssuingSupport", values),
           ),
           t("services.domainRemoveIssuingDelay"),
@@ -1146,19 +1146,6 @@ function DnsTroubleshooting() {
         )}
       </p>
     </>
-  );
-}
-
-/** Render's "contact support" link: its support, here bex's contact. */
-function SupportLink() {
-  const { t } = useTranslations();
-  return (
-    <a
-      href={CUSTOM_DOMAINS_SUPPORT_URL}
-      className="font-medium underline underline-offset-2"
-    >
-      {t("services.domainSupportLink")}
-    </a>
   );
 }
 

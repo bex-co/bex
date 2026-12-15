@@ -835,7 +835,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "コードや設定の問題ではなく、プラットフォームのエラーにより、bex はこのリリースを適用できませんでした。参照番号 {ref} を添えてサポートにお問い合わせください",
+      "コードや設定の問題ではなく、プラットフォームのエラーにより、bex はこのリリースを適用できませんでした。参照番号 {ref} を添えて{support}ください",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

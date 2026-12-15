@@ -767,9 +767,20 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "默认关闭。在 Pro 及以上的工作区中，存储至少 10 GB 的数据库可以向 bex 内外的订阅端发布变更。如需开启，请联系支持团队，并提供此数据库的 ID、订阅端连接所用的凭据、订阅端读取的 schema，以及是否发布所有表。之后以此数据库的用户身份用 CREATE PUBLICATION … FOR TABLE 创建发布，并让订阅端连接外部 URL，而不是连接池 URL。它也可以订阅 bex 内外的另一个数据库：以同样方式申请，并提供创建订阅所用的凭据，在表建好之后运行 CREATE SUBSCRIPTION（PostgreSQL 15 及更早版本由支持团队代为创建订阅）。",
+      "默认关闭。在 Pro 及以上的工作区中，存储至少 10 GB 的数据库可以向 bex 内外的订阅端发布变更。如需开启，请{support}，并提供此数据库的 ID、订阅端连接所用的凭据、订阅端读取的 schema，以及是否发布所有表。之后以此数据库的用户身份用 CREATE PUBLICATION … FOR TABLE 创建发布，并让订阅端连接外部 URL，而不是连接池 URL。它也可以订阅 bex 内外的另一个数据库：以同样方式申请，并提供创建订阅所用的凭据，在表建好之后运行 CREATE SUBSCRIPTION（PostgreSQL 15 及更早版本由支持团队代为创建订阅）。",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "为 {id} 启用逻辑复制",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "请为此数据库启用逻辑复制。\n\n数据库 ID：{id}\n发布端、订阅端，或两者：\n订阅端连接所用的角色（或创建订阅的角色）：\n订阅端读取的 schema：\n是否发布所有表？（是或否；如果否，请列出哪些表）：\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "密码",
@@ -1753,7 +1764,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message: "联系支持团队创建自定义计算套餐",
+    message: "{support}创建自定义计算套餐",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

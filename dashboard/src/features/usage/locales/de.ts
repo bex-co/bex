@@ -380,7 +380,7 @@ const deUsage: Record<string, TranslationEntry> = {
   },
   "usage.billingLifecycleUnknown": {
     message:
-      "Der Abrechnungsstatus ist {reason}. Nutze das Abrechnungsportal oder wende dich an den Support.",
+      "Der Abrechnungsstatus ist {reason}. Nutze das Abrechnungsportal oder {support}.",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1062,7 +1062,8 @@ const deUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "Herunterladen",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "Als CSV herunterladen",

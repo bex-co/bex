@@ -1,6 +1,7 @@
 import { Fragment, useId, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { CircleHelp, Plus } from "lucide-react";
+import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
 import {
   Popover,
@@ -32,10 +33,6 @@ import {
 
 export const CUSTOM_DOMAINS_DOCS_URL =
   "https://bex.co/docs/platform/custom-domains";
-
-/** bex's support contact, where Render's DNS details and removal dialogs
- *  link "contact support" (w4/848). */
-export const CUSTOM_DOMAINS_SUPPORT_URL = "mailto:hello@bex.co";
 
 /** The sections of the docs page Render's DNS details link, by its anchors. */
 export const DOMAIN_DOCS_DNS_ANCHOR = "2-configure-dns-with-your-provider";
@@ -364,7 +361,11 @@ function AddDomainPaywall({
         </Button>
       }
     >
-      <p>{t(canManageBilling ? copy.admin : copy.member)}</p>
+      <p>
+        {withSupport((values) =>
+          t(canManageBilling ? copy.admin : copy.member, values),
+        )}
+      </p>
       <PaywallButtons>
         {canManageBilling ? (
           <Button asChild size="sm">

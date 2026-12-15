@@ -365,7 +365,7 @@ const zhUsage: Record<string, TranslationEntry> = {
     description: "Visible rated-but-free comp state",
   },
   "usage.billingLifecycleUnknown": {
-    message: "账单状态为 {reason}。请使用账单门户或联系支持。",
+    message: "账单状态为 {reason}。请使用账单门户或{support}。",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1029,7 +1029,8 @@ const zhUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "下载",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "下载 CSV",

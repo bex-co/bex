@@ -670,8 +670,7 @@ const zh: Record<string, TranslationEntry> = {
     description: "Detail label",
   },
   "sandboxGroupPages.errorUnknown": {
-    message:
-      "bex 无法确定此沙箱出错的原因。请重试，或带上沙箱 ID 联系支持团队。",
+    message: "bex 无法确定此沙箱出错的原因。请重试，或带上沙箱 ID {support}。",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

@@ -1474,7 +1474,7 @@ const koAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "사용량: {used} / 월 한도: {cap}(설정 가능한 최대값). 새 세션을 시작할 수 없습니다. 한도는 매월 1일(UTC)에 초기화되며, 더 높은 한도가 필요하면 지원팀에 문의하세요.",
+      "사용량: {used} / 월 한도: {cap}(설정 가능한 최대값). 새 세션을 시작할 수 없습니다. 한도는 매월 1일(UTC)에 초기화되며, 더 높은 한도가 필요하면 {support}하세요.",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

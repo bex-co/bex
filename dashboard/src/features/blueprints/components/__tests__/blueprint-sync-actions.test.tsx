@@ -463,3 +463,23 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     ]);
   });
 });
+
+// w2/m1124: a failed sync with nothing to show says to contact support, as a link.
+describe("BlueprintSyncActions failed sync with no actions", () => {
+  it("links support beside the critical line", () => {
+    render(
+      <BlueprintSyncActions
+        state="error"
+        actionsRecorded
+        hasErrors={false}
+        actions={[]}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "If you continue to see this error, contact support.",
+    );
+    expect(
+      screen.getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+  });
+});

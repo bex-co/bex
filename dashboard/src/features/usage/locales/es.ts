@@ -379,7 +379,7 @@ const esUsage: Record<string, TranslationEntry> = {
   },
   "usage.billingLifecycleUnknown": {
     message:
-      "El estado de facturación es {reason}. Usa el portal de facturación o contacta con soporte.",
+      "El estado de facturación es {reason}. Usa el portal de facturación o {support}.",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1066,7 +1066,8 @@ const esUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "Descargar",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "Descargar como CSV",

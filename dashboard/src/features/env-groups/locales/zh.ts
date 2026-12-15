@@ -174,7 +174,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "需要恢复 — 若持续请联系支持",
+    message: "需要恢复 — 若持续请{support}",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

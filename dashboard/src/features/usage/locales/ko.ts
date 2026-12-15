@@ -371,7 +371,7 @@ const koUsage: Record<string, TranslationEntry> = {
     description: "Visible rated-but-free comp state",
   },
   "usage.billingLifecycleUnknown": {
-    message: "결제 상태: {reason}. 결제 포털을 이용하거나 지원팀에 문의하세요.",
+    message: "결제 상태: {reason}. 결제 포털을 이용하거나 {support}하세요.",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1044,7 +1044,8 @@ const koUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "다운로드",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "CSV로 다운로드",

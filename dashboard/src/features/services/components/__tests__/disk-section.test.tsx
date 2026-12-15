@@ -339,6 +339,11 @@ describe("DiskSection", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "For sizes larger than 1 TB, please contact support.",
     );
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "contact support",
+      }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
     expect(size).toHaveAttribute("aria-invalid", "true");
     await user.click(
       screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
@@ -380,6 +385,11 @@ describe("DiskSection", () => {
       "For sizes larger than 1 TB, please contact support.",
     );
     expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "contact support",
+      }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+    expect(
       screen.getByRole("button", { name: /increase size/i }),
     ).toBeDisabled();
 
@@ -411,6 +421,11 @@ describe("DiskSection", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "For sizes larger than 1 TB, please contact support.",
     );
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "contact support",
+      }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
     expect(
       screen.getByRole("button", { name: /increase size/i }),
     ).toBeDisabled();
@@ -727,9 +742,9 @@ describe("DiskSection", () => {
 
     // Render's Size label ("Size 10 GB") shown once, never duplicated beside a
     // metrics-derived "Capacity 10 GB".
-    expect(
-      screen.getByText("Disk Usage").parentElement,
-    ).toHaveTextContent("Size 10 GB");
+    expect(screen.getByText("Disk Usage").parentElement).toHaveTextContent(
+      "Size 10 GB",
+    );
     expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
 
     const diskCall = mockUseDatastoreMetrics.mock.calls.find(
@@ -939,6 +954,9 @@ describe("DiskSection", () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/no recent snapshot/i);
       expect(alert).toHaveTextContent(formatDateTime(due) ?? "");
+      expect(
+        within(alert).getByRole("link", { name: "contact support" }),
+      ).toHaveAttribute("href", "mailto:support@bex.co");
       expect(screen.queryByText(/no snapshots yet/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/next nightly run/i)).not.toBeInTheDocument();
     });
@@ -962,6 +980,18 @@ describe("DiskSection", () => {
         const alert = screen.getByRole("alert");
         expect(alert).toHaveTextContent(/last snapshot failed/i);
         expect(alert).toHaveTextContent(copy);
+        // Every stage but the storage upload, which the next run retries,
+        // says to contact support, as a link (w2/m1124); "config" opens its
+        // sentence with it.
+        if (stage !== "upload") {
+          expect(
+            within(alert).getByRole("link", {
+              name: stage === "config" ? "Contact support" : "contact support",
+            }),
+          ).toHaveAttribute("href", "mailto:support@bex.co");
+        } else {
+          expect(within(alert).queryByRole("link")).toBeNull();
+        }
         expect(screen.queryByText(/no snapshots yet/i)).not.toBeInTheDocument();
         unmount();
       }
@@ -985,6 +1015,11 @@ describe("DiskSection", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         /snapshots aren't running/i,
       );
+      expect(
+        within(screen.getByRole("alert")).getByRole("link", {
+          name: "Contact support",
+        }),
+      ).toHaveAttribute("href", "mailto:support@bex.co");
       expect(
         screen.getByRole("button", { name: /restore/i }),
       ).toBeInTheDocument();
@@ -1394,28 +1429,45 @@ describe("DiskSection", () => {
       "shows an in-progress banner and disables Restore buttons while %s",
       (state, title) => {
         mockUseDisk.mockReturnValue(attached);
-        mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+        mockUseDiskSnapshots.mockReturnValue({
+          ...noSnapshots,
+          snapshots: [snapshot],
+        });
         mockRestoreStatus.mockReturnValue({
           state,
-          reason: state === "pending" ? "DiskRestorePending" : "DiskRestoreRunning",
+          reason:
+            state === "pending" ? "DiskRestorePending" : "DiskRestoreRunning",
           message: "",
           requestedAt: "2026-12-07T10:00:00Z",
           completedAt: null,
         });
 
-        render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+        render(
+          <DiskSection
+            serviceId="srv-1"
+            plan="starter"
+            serviceType="web_service"
+          />,
+        );
 
         const alert = screen.getByRole("alert");
         expect(alert).toHaveAttribute("data-disk-restore-state", state);
         expect(alert).toHaveTextContent(title);
-        expect(alert).toHaveTextContent(/service is stopped while the snapshot is restored/i);
-        expect(screen.getByRole("button", { name: /^restore$/i })).toBeDisabled();
+        expect(alert).toHaveTextContent(
+          /service is stopped while the snapshot is restored/i,
+        );
+        expect(
+          screen.getByRole("button", { name: /^restore$/i }),
+        ).toBeDisabled();
       },
     );
 
     it("shows a destructive 0-replica recovery banner on failed restore and keeps Restore enabled for retry", () => {
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
       mockRestoreStatus.mockReturnValue({
         state: "failed",
         reason: "DiskRestoreFailed",
@@ -1424,7 +1476,13 @@ describe("DiskSection", () => {
         completedAt: "2026-12-07T10:02:00Z",
       });
 
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       const alert = screen.getByRole("alert");
       expect(alert).toHaveAttribute("data-disk-restore-state", "failed");
@@ -1436,7 +1494,10 @@ describe("DiskSection", () => {
     it("shows a completion banner with timestamp after succeeded restore and keeps Restore enabled", () => {
       const completedAt = "2026-12-07T10:05:00Z";
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
       mockRestoreStatus.mockReturnValue({
         state: "succeeded",
         reason: "DiskRestored",
@@ -1445,7 +1506,13 @@ describe("DiskSection", () => {
         completedAt,
       });
 
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       const alert = screen.getByRole("alert");
       expect(alert).toHaveAttribute("data-disk-restore-state", "succeeded");

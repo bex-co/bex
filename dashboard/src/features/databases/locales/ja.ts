@@ -790,9 +790,20 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "デフォルトでは無効です。Pro 以上のワークスペースでは、ストレージが 10 GB 以上のデータベースが、bex の内外のサブスクライバーに変更を公開できます。有効にするには、このデータベースの ID、サブスクライバーが接続に使う認証情報、読み取るスキーマ、すべてのテーブルを公開するかどうかを添えてサポートに連絡してください。その後、このデータベースのユーザーとして CREATE PUBLICATION … FOR TABLE でパブリケーションを作成し、サブスクライバーはプール URL ではなく外部 URL に接続してください。 bex の内外にある別のデータベースをサブスクライブすることもできます。同じ方法で、サブスクリプションを作成する認証情報を添えて依頼し、テーブルを作成してから CREATE SUBSCRIPTION を実行してください（PostgreSQL 15 以前では、サポートがサブスクリプションを作成します）。",
+      "デフォルトでは無効です。Pro 以上のワークスペースでは、ストレージが 10 GB 以上のデータベースが、bex の内外のサブスクライバーに変更を公開できます。有効にするには、このデータベースの ID、サブスクライバーが接続に使う認証情報、読み取るスキーマ、すべてのテーブルを公開するかどうかを添えて{support}ください。その後、このデータベースのユーザーとして CREATE PUBLICATION … FOR TABLE でパブリケーションを作成し、サブスクライバーはプール URL ではなく外部 URL に接続してください。 bex の内外にある別のデータベースをサブスクライブすることもできます。同じ方法で、サブスクリプションを作成する認証情報を添えて依頼し、テーブルを作成してから CREATE SUBSCRIPTION を実行してください（PostgreSQL 15 以前では、サポートがサブスクリプションを作成します）。",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "{id} のロジカルレプリケーションを有効にする",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "このデータベースでロジカルレプリケーションを有効にしてください。\n\nデータベース ID: {id}\nパブリッシャー、サブスクライバー、または両方:\nサブスクライバーが接続に使うロール（またはサブスクリプションを作成するロール）:\nサブスクライバーが読み取るスキーマ:\nすべてのテーブルを公開しますか？（はい／いいえ。いいえの場合は対象のテーブル）:\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "パスワード",
@@ -1799,7 +1810,7 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message: "サポートに連絡してカスタムのコンピュートプランを作成する",
+    message: "{support}のうえ、カスタムのコンピュートプランを作成する",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

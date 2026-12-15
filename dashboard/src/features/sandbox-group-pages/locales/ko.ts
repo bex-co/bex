@@ -677,7 +677,7 @@ const ko: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.errorUnknown": {
     message:
-      "bex가 이 샌드박스에서 오류가 발생한 원인을 확인하지 못했습니다. 다시 시도하거나 샌드박스 ID와 함께 지원팀에 문의하세요.",
+      "bex가 이 샌드박스에서 오류가 발생한 원인을 확인하지 못했습니다. 다시 시도하거나 샌드박스 ID와 함께 {support}하세요.",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

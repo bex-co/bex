@@ -379,7 +379,7 @@ const ruUsage: Record<string, TranslationEntry> = {
   },
   "usage.billingLifecycleUnknown": {
     message:
-      "Состояние оплаты: {reason}. Воспользуйтесь порталом оплаты или обратитесь в поддержку.",
+      "Состояние оплаты: {reason}. Воспользуйтесь порталом оплаты или {support}.",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1066,7 +1066,8 @@ const ruUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "Скачать",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "Скачать CSV",

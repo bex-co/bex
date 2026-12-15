@@ -91,6 +91,7 @@ function wordSentence(
   t: Translate,
   code: string,
   params: Record<string, string>,
+  support: string,
 ): string | null {
   const key = `deploys.reason.${code}`;
   if (!(key in en)) return null;
@@ -101,7 +102,7 @@ function wordSentence(
       return [name, word in en ? t(word as keyof typeof en) : value];
     }),
   );
-  return t(key as keyof typeof en, worded);
+  return t(key as keyof typeof en, { ...worded, support });
 }
 
 /**
@@ -110,17 +111,20 @@ function wordSentence(
  * (w5/m356) reads part by part, each worded or in its own English, then any
  * remainder as bex-api wrote it, where the sentence places it: at its end for
  * a stall's hint, first for a running service's unavailable image (w4/m671).
+ * `support` is what a {support} placeholder reads as: the plain words, or a
+ * stand-in a caller splits on to draw the link (platform_error, w2/m1124).
  */
 export function deployReasonText(
   t: Translate,
   text: string,
   template: DeployReasonTemplate | null | undefined,
+  support: string = t("common.contactSupportSentence"),
 ): string {
   if (!template) return text;
   const tail = template.parts.length > 0 || template.remainder !== "";
   const worded = tail
     ? template.parts
-        .map((p) => wordSentence(t, p.code, p.params) ?? p.text)
+        .map((p) => wordSentence(t, p.code, p.params, support) ?? p.text)
         .join("") + template.remainder
     : "";
   const params = Object.fromEntries(
@@ -129,5 +133,5 @@ export function deployReasonText(
       tail && (name === "hint" || name === "cause") ? worded : value,
     ]),
   );
-  return wordSentence(t, template.code, params) ?? text;
+  return wordSentence(t, template.code, params, support) ?? text;
 }

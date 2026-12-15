@@ -137,3 +137,17 @@ describe("BillingStatusAlerts overdue actions (w6/m626)", () => {
     ).toBeEnabled();
   });
 });
+
+// w2/m1124: a billing state the dashboard has no words for sends the reader to
+// the portal or to support, as a link.
+describe("BillingStatusAlerts unknown lifecycle state", () => {
+  it("links support", () => {
+    renderAlert(readinessIn("suspended_for_review", null));
+    expect(screen.getByTestId("billing-lifecycle-alert")).toHaveTextContent(
+      "Billing state is payment_failed. Use the billing portal or contact support.",
+    );
+    expect(
+      screen.getByRole("link", { name: "contact support" }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
+  });
+});

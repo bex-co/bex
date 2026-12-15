@@ -417,6 +417,12 @@ describe("a Postgres database's almost-full warning (w3/m656)", () => {
       /or contact support to create a custom compute plan\.$/,
     );
     expect(screen.queryByRole("link", { name: /storage|plan/ })).toBeNull();
+    // The words "contact support" are the link (w2/m1124).
+    expect(
+      within(screen.getByRole("alert")).getByRole("link", {
+        name: "contact support",
+      }),
+    ).toHaveAttribute("href", "mailto:support@bex.co");
   });
 });
 

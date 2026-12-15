@@ -1061,7 +1061,7 @@ const zhBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "如果此错误持续出现，请联系支持团队。",
+    message: "如果此错误持续出现，请{support}。",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

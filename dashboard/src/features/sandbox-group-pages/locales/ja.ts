@@ -691,7 +691,7 @@ const ja: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.errorUnknown": {
     message:
-      "bex はこのサンドボックスでエラーが発生した原因を特定できませんでした。もう一度お試しいただくか、サンドボックス ID を添えてサポートにお問い合わせください。",
+      "bex はこのサンドボックスでエラーが発生した原因を特定できませんでした。もう一度お試しいただくか、サンドボックス ID を添えて{support}ください。",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

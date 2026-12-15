@@ -1067,7 +1067,7 @@ const jaBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "このエラーが続く場合は、サポートにお問い合わせください。",
+    message: "このエラーが続く場合は、{support}ください。",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

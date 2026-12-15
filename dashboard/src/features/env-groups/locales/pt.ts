@@ -186,7 +186,7 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "Recuperação necessária — contate o suporte se isso persistir",
+    message: "Recuperação necessária — {support} se isso persistir",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

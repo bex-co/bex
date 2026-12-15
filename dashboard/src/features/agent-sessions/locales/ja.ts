@@ -1482,7 +1482,7 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "このワークスペースは、設定できる最大値である月間上限 {cap} のうち {used} を使用したため、新しいセッションを開始できません。上限は毎月 1 日（UTC）にリセットされます。より高い上限が必要な場合は、サポートにお問い合わせください。",
+      "このワークスペースは、設定できる最大値である月間上限 {cap} のうち {used} を使用したため、新しいセッションを開始できません。上限は毎月 1 日（UTC）にリセットされます。より高い上限が必要な場合は、{support}ください。",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

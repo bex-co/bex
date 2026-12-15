@@ -1067,7 +1067,7 @@ const koBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "이 오류가 계속 표시되면 지원팀에 문의하세요.",
+    message: "이 오류가 계속 표시되면 {support}하세요.",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

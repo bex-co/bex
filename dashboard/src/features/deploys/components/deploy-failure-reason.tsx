@@ -1,3 +1,5 @@
+import { SupportLink } from "@/common/components/support-link";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -31,6 +33,14 @@ export function DeployFailureReason({
   const { t } = useTranslations();
   if (!reason) return null;
   const text = deployReasonText(t, reason, template);
+  // The platform error's "Contact support with reference …" links support
+  // (w2/m1124); the hover title keeps its plain words.
+  const words =
+    template?.code === "platform_error"
+      ? withNodes({ support: <SupportLink sentence /> }, (values) =>
+          deployReasonText(t, reason, template, values.support),
+        )
+      : text;
   return (
     <p
       className={cn(
@@ -41,7 +51,7 @@ export function DeployFailureReason({
       )}
       title={truncate ? text : undefined}
     >
-      {text}
+      {words}
     </p>
   );
 }

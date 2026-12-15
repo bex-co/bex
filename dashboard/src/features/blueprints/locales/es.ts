@@ -1147,7 +1147,7 @@ const esBlueprints: Record<string, TranslationEntry> = {
       "A failed sync's page with no actions and no errors, Render's critical line (w3/m678)",
   },
   "blueprints.syncNotFullySyncedBody": {
-    message: "Si sigues viendo este error, contacta con soporte.",
+    message: "Si sigues viendo este error, {support}.",
     description:
       "Under blueprints.syncNotFullySynced: what to do if it keeps happening (w3/m678)",
   },

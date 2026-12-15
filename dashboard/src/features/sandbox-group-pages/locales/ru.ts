@@ -806,7 +806,7 @@ const ru: Record<string, TranslationEntry> = {
   },
   "sandboxGroupPages.errorUnknown": {
     message:
-      "bex не удалось определить, почему в этой песочнице произошла ошибка. Попробуйте ещё раз или обратитесь в поддержку, указав ID песочницы.",
+      "bex не удалось определить, почему в этой песочнице произошла ошибка. Попробуйте ещё раз или {support}, указав ID песочницы.",
     description: "An errored sandbox with no known reason",
   },
   "sandboxGroupPages.snapshotCapturing": {

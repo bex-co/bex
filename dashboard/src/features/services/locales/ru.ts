@@ -716,7 +716,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "Ваш сервис несколько раз сообщил о сбоях за 24 часа, поэтому мы автоматически приостановили его, чтобы остановить списание платы за использование. Изучите логи сервиса, чтобы диагностировать проблему. Устранив её, вы можете возобновить сервис и с помощью ручного деплоя выполнить «{link}». Если у вас есть вопросы, обратитесь в поддержку.",
+      "Ваш сервис несколько раз сообщил о сбоях за 24 часа, поэтому мы автоматически приостановили его, чтобы остановить списание платы за использование. Изучите логи сервиса, чтобы диагностировать проблему. Устранив её, вы можете возобновить сервис и с помощью ручного деплоя выполнить «{link}». Если у вас есть вопросы, {support}.",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2384,11 +2384,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
   },
-  "services.domainSupportLink": {
-    message: "обратитесь в поддержку",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
-  },
   "services.domainPropagateLink": {
     message: "распространяться",
     description:
@@ -2760,7 +2755,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "Сейчас вашему воркспейсу нельзя выставить счёт за дополнительные пользовательские домены. Проверьте настройки оплаты или обратитесь в поддержку, если проблема сохраняется.",
+      "Сейчас вашему воркспейсу нельзя выставить счёт за дополнительные пользовательские домены. Проверьте настройки оплаты или {support}, если проблема сохраняется.",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5748,9 +5743,9 @@ const ruServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "Для размера больше 1 ТБ обратитесь в поддержку.",
+    message: "Для размера больше 1 ТБ {support}.",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} ГБ",
@@ -5844,7 +5839,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "Часть этого диска не удалось прочитать, поэтому снимок не создан и последние изменения не защищены резервной копией. Существующие снимки не затронуты. Если ошибка повторится, обратитесь в поддержку.",
+      "Часть этого диска не удалось прочитать, поэтому снимок не создан и последние изменения не защищены резервной копией. Существующие снимки не затронуты. Если ошибка повторится, {support}.",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5854,12 +5849,12 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "Задача создания снимка не смогла корректно запуститься, поэтому последние изменения не защищены резервной копией. Существующие снимки не затронуты. Обратитесь в поддержку.",
+      "Задача создания снимка не смогла корректно запуститься, поэтому последние изменения не защищены резервной копией. Существующие снимки не затронуты. {support}.",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "Последняя попытка создать снимок не удалась, поэтому последние изменения не защищены резервной копией. Существующие снимки не затронуты. Если ошибка повторится, обратитесь в поддержку.",
+      "Последняя попытка создать снимок не удалась, поэтому последние изменения не защищены резервной копией. Существующие снимки не затронуты. Если ошибка повторится, {support}.",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5868,7 +5863,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "Ночной снимок, ожидавшийся к {dueBy}, не создан, поэтому последние изменения этого диска не защищены резервной копией. Существующие снимки не затронуты. Если проблема не исчезнет, обратитесь в поддержку.",
+      "Ночной снимок, ожидавшийся к {dueBy}, не создан, поэтому последние изменения этого диска не защищены резервной копией. Существующие снимки не затронуты. Если проблема не исчезнет, {support}.",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5879,7 +5874,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex не удалось запланировать ночные снимки этого диска, поэтому новые изменения не защищены резервной копией. Существующие снимки не затронуты. Обратитесь в поддержку.",
+      "bex не удалось запланировать ночные снимки этого диска, поэтому новые изменения не защищены резервной копией. Существующие снимки не затронуты. {support}.",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },

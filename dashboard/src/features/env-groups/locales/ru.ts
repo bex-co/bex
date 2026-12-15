@@ -190,8 +190,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message:
-      "Требуется восстановление — если проблема сохранится, обратитесь в поддержку",
+    message: "Требуется восстановление — если проблема сохранится, {support}",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

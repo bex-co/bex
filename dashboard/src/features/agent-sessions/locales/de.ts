@@ -1574,7 +1574,7 @@ const deAgentSessions: Record<string, TranslationEntry> = {
   },
   "agentSessions.spendReachedBody.capMax": {
     message:
-      "Dieser Workspace hat {used} seines monatlichen Limits von {cap} verbraucht, dem Höchstwert, auf den es sich setzen lässt, daher können keine neuen Sitzungen starten. Das Limit wird am 1. (UTC) zurückgesetzt; wende dich an den Support, wenn du ein höheres Limit brauchst.",
+      "Dieser Workspace hat {used} seines monatlichen Limits von {cap} verbraucht, dem Höchstwert, auf den es sich setzen lässt, daher können keine neuen Sitzungen starten. Das Limit wird am 1. (UTC) zurückgesetzt; {support}, wenn du ein höheres Limit brauchst.",
     description:
       "Composer refusal body: the workspace's own cap binds at its maximum, so no admin can raise it",
   },

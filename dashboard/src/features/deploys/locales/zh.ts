@@ -816,7 +816,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "由于平台错误，bex 无法应用此次发布；这不是你的代码或设置的问题。请联系支持团队并提供参考编号 {ref}",
+      "由于平台错误，bex 无法应用此次发布；这不是你的代码或设置的问题。请{support}并提供参考编号 {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

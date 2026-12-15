@@ -371,8 +371,7 @@ const enUsage: Record<string, TranslationEntry> = {
     description: "Visible rated-but-free comp state",
   },
   "usage.billingLifecycleUnknown": {
-    message:
-      "Billing state is {reason}. Use the billing portal or contact support.",
+    message: "Billing state is {reason}. Use the billing portal or {support}.",
     description: "Forward-compatible unknown billing lifecycle state",
   },
   "usage.billingNoDeadline": {
@@ -1046,7 +1045,8 @@ const enUsage: Record<string, TranslationEntry> = {
   },
   "usage.invoiceDownloadButton": {
     message: "Download",
-    description: "Download dropdown trigger on the invoice and usage view pages",
+    description:
+      "Download dropdown trigger on the invoice and usage view pages",
   },
   "usage.invoiceDownloadCsv": {
     message: "Download as CSV",

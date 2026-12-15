@@ -14,6 +14,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@/common/components/ui/alert";
+import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -411,10 +412,13 @@ function AddDiskForm({
             role="alert"
             className="text-sm text-destructive"
           >
-            {t(sizeProblem, {
-              min: String(DISK_MIN_SIZE_GB),
-              max: String(DISK_MAX_SIZE_GB),
-            })}
+            {withSupport((values) =>
+              t(sizeProblem, {
+                ...values,
+                min: String(DISK_MIN_SIZE_GB),
+                max: String(DISK_MAX_SIZE_GB),
+              }),
+            )}
           </p>
         ) : null}
       </div>
@@ -528,7 +532,7 @@ function AttachedDisk({
             role="alert"
             className="mt-2 text-sm text-destructive"
           >
-            {t("services.diskSizeAboveMax")}
+            {withSupport((values) => t("services.diskSizeAboveMax", values))}
           </p>
         ) : null}
         {canCreate ? (
@@ -777,7 +781,11 @@ function SnapshotsCard({
                   {t("services.diskSnapshotsFailedTitle")}
                 </AlertTitle>
                 <AlertDescription>
-                  {t(DISK_SNAPSHOT_FAILURE_BODY[warning.stage])}
+                  {withSupport(
+                    (values) =>
+                      t(DISK_SNAPSHOT_FAILURE_BODY[warning.stage], values),
+                    { sentence: warning.stage === "config" },
+                  )}
                 </AlertDescription>
               </>
             ) : warning.state === "unavailable" ? (
@@ -786,7 +794,11 @@ function SnapshotsCard({
                   {t("services.diskSnapshotsNotRunningTitle")}
                 </AlertTitle>
                 <AlertDescription>
-                  {t("services.diskSnapshotsNotRunningBody")}
+                  {withSupport(
+                    (values) =>
+                      t("services.diskSnapshotsNotRunningBody", values),
+                    { sentence: true },
+                  )}
                 </AlertDescription>
               </>
             ) : (
@@ -795,9 +807,12 @@ function SnapshotsCard({
                   {t("services.diskSnapshotsOverdueTitle")}
                 </AlertTitle>
                 <AlertDescription>
-                  {t("services.diskSnapshotsOverdueBody", {
-                    dueBy: dueBy ?? "",
-                  })}
+                  {withSupport((values) =>
+                    t("services.diskSnapshotsOverdueBody", {
+                      ...values,
+                      dueBy: dueBy ?? "",
+                    }),
+                  )}
                 </AlertDescription>
               </>
             )}
@@ -875,7 +890,9 @@ function SnapshotsCard({
                         if (!restoreReason && !restoreActive)
                           setPending(snapshot.snapshotKey);
                       }}
-                      disabled={mutations.busy || !!restoreReason || restoreActive}
+                      disabled={
+                        mutations.busy || !!restoreReason || restoreActive
+                      }
                     >
                       {t("services.diskRestoreAction")}
                     </Button>

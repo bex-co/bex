@@ -790,9 +790,20 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.connLogicalReplicationBody": {
     message:
-      "По умолчанию выключена. В рабочем пространстве Pro и выше база данных с хранилищем не меньше 10 ГБ может публиковать изменения для подписчиков внутри bex и за его пределами. Чтобы включить её, обратитесь в поддержку и укажите ID этой базы данных, учётные данные, с которыми подключаются подписчики, схемы, которые они читают, и нужно ли публиковать все таблицы. Затем создавайте публикации командой CREATE PUBLICATION … FOR TABLE от имени пользователя этой базы данных и подключайте подписчиков к внешнему URL, а не к URL пулера. Она также может подписаться на другую базу данных внутри bex или за его пределами: запросите это так же, указав учётные данные, которые создают подписки, и выполните CREATE SUBSCRIPTION, когда таблицы будут созданы (в PostgreSQL 15 и более ранних версиях подписку создаёт поддержка).",
+      "По умолчанию выключена. В рабочем пространстве Pro и выше база данных с хранилищем не меньше 10 ГБ может публиковать изменения для подписчиков внутри bex и за его пределами. Чтобы включить её, {support} и укажите ID этой базы данных, учётные данные, с которыми подключаются подписчики, схемы, которые они читают, и нужно ли публиковать все таблицы. Затем создавайте публикации командой CREATE PUBLICATION … FOR TABLE от имени пользователя этой базы данных и подключайте подписчиков к внешнему URL, а не к URL пулера. Она также может подписаться на другую базу данных внутри bex или за его пределами: запросите это так же, указав учётные данные, которые создают подписки, и выполните CREATE SUBSCRIPTION, когда таблицы будут созданы (в PostgreSQL 15 и более ранних версиях подписку создаёт поддержка).",
     description:
       "Logical-replication note on the Connections card: off by default, enabled on request (Render's rules)",
+  },
+  "databases.logicalReplicationRequestSubject": {
+    message: "Включить логическую репликацию для {id}",
+    description:
+      "Subject of the mail to bex's support that the logical-replication note's link opens; {id} is the database's dpg- id (w2/m1124)",
+  },
+  "databases.logicalReplicationRequestBody": {
+    message:
+      "Пожалуйста, включите логическую репликацию для этой базы данных.\n\nID базы данных: {id}\nИздатель, подписчик или оба:\nРоль, с которой подключаются подписчики (или которая создаёт подписки):\nСхемы, которые читают подписчики:\nПубликовать все таблицы? (да или нет; если нет, какие):\n",
+    description:
+      "Body of that mail: the four inputs Render's support asks for when a logical-replication request is made, as blanks to fill; {id} is the database's dpg- id (w2/m1124)",
   },
   "databases.connPassword": {
     message: "Пароль",
@@ -1868,8 +1879,7 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "The almost-full warning's ending for a plan whose storage is fixed: a link to the Plan page's plan picker (Render's copy)",
   },
   "databases.storageAlmostFullSupport": {
-    message:
-      "обратиться в поддержку, чтобы создать индивидуальный тариф вычислений",
+    message: "{support}, чтобы создать индивидуальный тариф вычислений",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },

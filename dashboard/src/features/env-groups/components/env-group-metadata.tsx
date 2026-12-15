@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withSupport } from "@/common/lib/with-support";
 import { LocalDateTime } from "@/common/components/local-time";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import type { EnvGroupView } from "@/features/env-groups/types";
@@ -30,7 +32,9 @@ export function EnvGroupMetadata({
   // in the tooltip and is the fallback if the workspace is not in the list
   // (w4/514).
   const ownerName = workspaces.find((w) => w.id === group.ownerId)?.name;
-  const ownerPending = Boolean(group.ownerId && !ownerName && workspacesLoading);
+  const ownerPending = Boolean(
+    group.ownerId && !ownerName && workspacesLoading,
+  );
   return (
     <dl className={cn("grid gap-3 text-sm sm:grid-cols-4", className)}>
       <MetadataItem
@@ -66,7 +70,16 @@ export function EnvGroupMetadata({
           value={
             group.availability === "busy"
               ? t("envGroups.availabilityBusy")
-              : t("envGroups.availabilityRepairRequired")
+              : t("envGroups.availabilityRepairRequired", {
+                  support: t("common.contactSupport"),
+                })
+          }
+          node={
+            group.availability === "busy"
+              ? undefined
+              : withSupport((values) =>
+                  t("envGroups.availabilityRepairRequired", values),
+                )
           }
         />
       ) : null}
@@ -81,9 +94,12 @@ function MetadataItem({
   status,
   pending = false,
   title,
+  node,
 }: {
   label: string;
   value: string | null;
+  /** The value's words with a link in them; `value` stays its plain text. */
+  node?: ReactNode;
   timestamp?: boolean;
   status?: EnvironmentLookupStatus;
   pending?: boolean;
@@ -116,7 +132,7 @@ function MetadataItem({
           ) : timestamp && value ? (
             <LocalDateTime value={value} fallback={value} />
           ) : (
-            (value ?? "—")
+            (node ?? value ?? "—")
           )}
         </dd>
       )}

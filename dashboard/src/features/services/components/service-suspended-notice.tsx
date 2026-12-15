@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { CircleAlert, PauseCircle } from "lucide-react";
+import { SupportLink } from "@/common/components/support-link";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton.tsx";
 import {
@@ -8,10 +9,7 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  aroundPlaceholder,
-  PLACEHOLDER_SENTINEL,
-} from "@/common/lib/i18n-placeholder";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import { INLINE_NOTICE_CLASS } from "@/features/services/lib/inline-notice";
 import { ResumeServiceButton } from "@/features/services/components/resume-service-button";
@@ -102,13 +100,29 @@ const STACKED_ACTIONS_CLASS = "flex flex-wrap gap-2 pt-1";
 const CLEAR_CACHE_DOCS_URL =
   "https://bex.co/docs/platform/how-deploys-work#build-cache";
 
-/** The crash-loop message's words around its link, and the link's. */
-function useCrashLoopMessage() {
+/** The crash-loop message with its two links: bex's build-cache docs and
+ *  support (w2/m1124). */
+function useCrashLoopMessage({ linked }: { linked: boolean }) {
   const { t } = useTranslations();
-  const [before, after] = aroundPlaceholder(
-    t("services.suspendedNoticeCrashLoopBody", { link: PLACEHOLDER_SENTINEL }),
+  const label = t("services.deployMenuClearCache");
+  return withNodes(
+    {
+      link: linked ? (
+        <a
+          href={CLEAR_CACHE_DOCS_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-foreground font-medium underline underline-offset-4 hover:text-primary"
+        >
+          {label}
+        </a>
+      ) : (
+        <span className="font-medium">{label}</span>
+      ),
+      support: <SupportLink />,
+    },
+    (values) => t("services.suspendedNoticeCrashLoopBody", values),
   );
-  return { before, after, link: t("services.deployMenuClearCache") };
 }
 
 /** "Resume Web Service": Render's crash-loop banner names the type. */
@@ -152,7 +166,7 @@ export function ServiceSuspendedNotice({
 }) {
   const { t } = useTranslations();
   const { currentWorkspace } = useWorkspace();
-  const crashLoop = useCrashLoopMessage();
+  const crashLoop = useCrashLoopMessage({ linked: true });
   const resumeType = useResumeTypeLabel(service.type);
   const kind = suspendedNoticeKind(service, currentWorkspace?.plan);
 
@@ -189,20 +203,7 @@ export function ServiceSuspendedNotice({
   let message: ReactNode = t(STACKED[kind].body);
   let actions: ReactNode = null;
   if (kind === "crashLoop") {
-    message = (
-      <>
-        {crashLoop.before}
-        <a
-          href={CLEAR_CACHE_DOCS_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="text-foreground font-medium underline underline-offset-4 hover:text-primary"
-        >
-          {crashLoop.link}
-        </a>
-        {crashLoop.after}
-      </>
-    );
+    message = crashLoop;
     actions = (
       <>
         <Button asChild size="sm" variant="outline">
@@ -283,7 +284,7 @@ export function ServiceSuspendedNoticeSkeleton({
   type?: string | null;
 }) {
   const { t } = useTranslations();
-  const crashLoop = useCrashLoopMessage();
+  const crashLoop = useCrashLoopMessage({ linked: false });
   const resumeType = useResumeTypeLabel(type);
 
   if (!isStacked(kind)) {
@@ -324,15 +325,7 @@ export function ServiceSuspendedNoticeSkeleton({
         </p>
         <p className="text-muted-foreground relative">
           <ReservedText>
-            {kind === "crashLoop" ? (
-              <>
-                {crashLoop.before}
-                <span className="font-medium">{crashLoop.link}</span>
-                {crashLoop.after}
-              </>
-            ) : (
-              t(STACKED[kind].body)
-            )}
+            {kind === "crashLoop" ? crashLoop : t(STACKED[kind].body)}
           </ReservedText>
         </p>
         {actions.length > 0 ? (

@@ -862,7 +862,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.platform_error": {
     message:
-      "O bex não pôde aplicar esta release por um erro da plataforma, não por um problema no seu código ou nas suas configurações. Entre em contato com o suporte informando a referência {ref}",
+      "O bex não pôde aplicar esta release por um erro da plataforma, não por um problema no seu código ou nas suas configurações. {support} informando a referência {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },

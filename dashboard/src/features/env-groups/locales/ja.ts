@@ -176,7 +176,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Busy environment-group availability message",
   },
   "envGroups.availabilityRepairRequired": {
-    message: "復旧が必要です。問題が続く場合はサポートにお問い合わせください",
+    message: "復旧が必要です。問題が続く場合は{support}ください",
     description: "Repair-required environment-group availability message",
   },
   "envGroups.unavailableTitle": {

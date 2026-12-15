@@ -108,6 +108,52 @@ describe("DeployFailureReason", () => {
       expect(el.className).not.toContain("truncate");
     });
 
+    // w2/m1124: the platform error names a support reference and links support.
+    it("links support on a platform error, the reference beside it", async () => {
+      const template = {
+        code: "platform_error",
+        params: { ref: "ref-123" },
+        parts: [],
+        remainder: "",
+      };
+      const { container } = render(
+        <DeployFailureReason
+          reason="bex could not apply this release. Contact support with reference ref-123"
+          template={template}
+          truncate
+        />,
+      );
+      expect(container.firstChild).toHaveTextContent(
+        "bex could not apply this release because of a platform error, not a problem with your code or settings. Contact support with reference ref-123",
+      );
+      expect(
+        screen.getByRole("link", { name: "Contact support" }),
+      ).toHaveAttribute("href", "mailto:support@bex.co");
+      // The hover title keeps the plain words.
+      expect(container.firstChild).toHaveAttribute(
+        "title",
+        expect.stringMatching(/Contact support with reference ref-123$/),
+      );
+    });
+
+    it("links support in zh too", async () => {
+      await i18n.changeLanguage("zh");
+      render(
+        <DeployFailureReason
+          reason="x"
+          template={{
+            code: "platform_error",
+            params: { ref: "ref-123" },
+            parts: [],
+            remainder: "",
+          }}
+        />,
+      );
+      expect(
+        screen.getByRole("link", { name: "联系支持团队" }),
+      ).toHaveAttribute("href", "mailto:support@bex.co");
+    });
+
     it("keeps bex-api's sentence for a template it does not know", async () => {
       await i18n.changeLanguage("zh");
       render(

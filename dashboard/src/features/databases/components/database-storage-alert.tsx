@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { OctagonAlert, TriangleAlert } from "lucide-react";
+import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   PLACEHOLDER_SENTINEL,
@@ -76,7 +77,11 @@ function useStorageAction(database: DatabaseDetailView) {
     database,
     instanceTypes.find((it) => it.id === database.plan),
   );
-  if (action === "support") return t("databases.storageAlmostFullSupport");
+  if (action === "support") {
+    return withSupport((values) =>
+      t("databases.storageAlmostFullSupport", values),
+    );
+  }
   return (
     <Link
       to="/databases/$databaseId/plan"

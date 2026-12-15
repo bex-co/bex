@@ -709,7 +709,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.suspendedNoticeCrashLoopBody": {
     message:
-      "After your service reported multiple failures over a 24-hour period, we automatically suspended it to pause billing for its usage. Consult your service's logs for help diagnosing the issue. After resolving, you can resume the service and use Manual Deploy to {link}. If you have any questions, please contact support.",
+      "After your service reported multiple failures over a 24-hour period, we automatically suspended it to pause billing for its usage. Consult your service's logs for help diagnosing the issue. After resolving, you can resume the service and use Manual Deploy to {link}. If you have any questions, please {support}.",
     description:
       "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
   },
@@ -2352,11 +2352,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
   },
-  "services.domainSupportLink": {
-    message: "contact support",
-    description:
-      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
-  },
   "services.domainPropagateLink": {
     message: "propagate",
     description:
@@ -2716,7 +2711,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.domainRefusedBillingAdmin": {
     message:
-      "Your workspace can't be billed for more custom domains right now. Check your billing settings, or contact support if this persists.",
+      "Your workspace can't be billed for more custom domains right now. Check your billing settings, or {support} if this persists.",
     description:
       "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
   },
@@ -5664,9 +5659,9 @@ const enServices: Record<string, TranslationEntry> = {
       "Create form: the disk size is not a whole number in bex-api's range",
   },
   "services.diskSizeAboveMax": {
-    message: "For sizes larger than 1 TB, please contact support.",
+    message: "For sizes larger than 1 TB, please {support}.",
     description:
-      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words; bex has no support address to link)",
+      "Disk size above Render's 1 TB cap, on the create form and the Disk page (Render's words); {support} links bex's support contact (w2/m1124)",
   },
   "services.diskSizeChip": {
     message: "{size} GB",
@@ -5760,7 +5755,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedReadBody": {
     message:
-      "Part of this disk couldn't be read, so no snapshot was taken and recent changes aren't backed up. Existing snapshots are unaffected. If it happens again, contact support.",
+      "Part of this disk couldn't be read, so no snapshot was taken and recent changes aren't backed up. Existing snapshots are unaffected. If it happens again, {support}.",
     description: "Failed snapshot: the volume could not be read",
   },
   "services.diskSnapshotsFailedUploadBody": {
@@ -5770,12 +5765,12 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsFailedConfigBody": {
     message:
-      "The snapshot job couldn't start correctly, so recent changes aren't backed up. Existing snapshots are unaffected. Contact support.",
+      "The snapshot job couldn't start correctly, so recent changes aren't backed up. Existing snapshots are unaffected. {support}.",
     description: "Failed snapshot: the job was misconfigured",
   },
   "services.diskSnapshotsFailedOtherBody": {
     message:
-      "The last snapshot attempt failed, so recent changes aren't backed up. Existing snapshots are unaffected. If it happens again, contact support.",
+      "The last snapshot attempt failed, so recent changes aren't backed up. Existing snapshots are unaffected. If it happens again, {support}.",
     description: "Failed snapshot: an unrecognized stage",
   },
   "services.diskSnapshotsOverdueTitle": {
@@ -5784,7 +5779,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsOverdueBody": {
     message:
-      "The nightly snapshot expected by {dueBy} hasn't been taken, so recent changes to this disk aren't backed up. Existing snapshots are unaffected. If this persists, contact support.",
+      "The nightly snapshot expected by {dueBy} hasn't been taken, so recent changes to this disk aren't backed up. Existing snapshots are unaffected. If this persists, {support}.",
     description:
       "Explains an overdue nightly snapshot; {dueBy} is a local date/time",
   },
@@ -5795,7 +5790,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsNotRunningBody": {
     message:
-      "bex couldn't schedule this disk's nightly snapshots, so new changes aren't being backed up. Existing snapshots are unaffected. Contact support.",
+      "bex couldn't schedule this disk's nightly snapshots, so new changes aren't being backed up. Existing snapshots are unaffected. {support}.",
     description:
       "Explains that nightly snapshots cannot be scheduled and whom to contact",
   },
