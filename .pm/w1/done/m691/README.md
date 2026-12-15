@@ -49,7 +49,7 @@ Total: **10 tasks, about 6h15m**.
   - w4/501, which gave the picker its accessible name.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the Shell chooses, shows and remembers an instance as Render's does, and Render's own deep links to an instance work on bex.
-- **Why now:** Render's links to an instance land on a page that does not exist. [w1/m692](../../m692/README.md) (reconnect) builds on this milestone's not-available rule.
+- **Why now:** Render's links to an instance land on a page that does not exist. [w1/m692](../m692/README.md) (reconnect) builds on this milestone's not-available rule.
 - **Render parity task:** included (t007). The dashboard Shell page and its `ssh` command change. REST, GraphQL and MCP do not.
 
 ## What changed from the plan (2026-11-30 to 2026-12-02)
