@@ -130,6 +130,11 @@ def owners(text: str, board: Board) -> list[tuple[str, str]]:
     return [(item, board.state(item)) for item in pointers(text)]
 
 
+def describe(named: list[tuple[str, str]]) -> str:
+    """What `owners` found, for a failure message: `w4/m1 done, w4/002 open` or `no board item`."""
+    return ", ".join(f"{item} {state}" for item, state in named) or "no board item"
+
+
 @dataclasses.dataclass
 class Adr018Row:
     name: str
@@ -244,8 +249,7 @@ def judge(disposition: str, pointer: str, board: Board, adr018: Adr018) -> Verdi
     named = owners(pointer, board)
     if any(state in LIVE for _, state in named):
         return Verdict(True, [])
-    described = ", ".join(f"{item} {state}" for item, state in named) or "no board item"
-    reasons = [f"owners: {described}"]
+    reasons = [f"owners: {describe(named)}"]
     if disposition == "gap":
         reasons.append("a gap needs an open or blocked owner")
         return Verdict(False, reasons)

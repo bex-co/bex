@@ -10,9 +10,10 @@ name: references (docs links, .pm board)
 # self-tests scripts/pm-roll-closed.py, which moves a workstream README's closed
 # lines into done/closed-K.md before the markdown size guard warns. It also runs
 # scripts/stale-key-name-validate.sh, which keeps the retired production SSH key
-# name out of runbooks, skills and open notes (w21/089), and
+# name out of runbooks, skills and open notes (w21/089),
 # scripts/render-ledger-owners.py, which keeps each gap or partial row of the
-# three Render ledgers pointing at live work.
+# three Render ledgers pointing at live work, and scripts/adr018-owners.py,
+# which does the same for each unsigned divergence and ◐/✖ row in ADR018.
 #
 # It is its own workflow because prettier ignores `.pm/**` while a milestone
 # closeout moves files there and breaks inbound links. A push to main and a
@@ -77,6 +78,15 @@ jobs:
         run: |
           python3 -B -m unittest scripts/test_parity_ledger_owners.py -v
           bash scripts/render-ledger-owners.test.sh
+      # An `**Unsigned divergence:**` paragraph in docs/ADR018/*.md names an
+      # open or parked board item, or a DO_NOT_DO.md / #AUTH- anchor; no other
+      # spelling of an open divergence stands; and a ◐ or ✖ row names a live
+      # owner, an anchor or a dated sign-off. A .pm-only change that closes a
+      # paragraph's last owner fails here, naming the line to re-point.
+      - name: ADR018 divergences name live owners
+        run: python3 -B scripts/adr018-owners.py
+      - name: ADR018 owners self-test
+        run: bash scripts/adr018-owners.test.sh
       - name: Production SSH key name is current
         run: bash scripts/stale-key-name-validate.sh
       - name: Key name gate self-test
