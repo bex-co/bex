@@ -1,0 +1,29 @@
+# w37 · m1133 — Instrument `static-server` with Prometheus performance telemetry, alerts, and Grafana panels
+
+**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [Add private-registry Prometheus `/metrics` listener on `:9090` in `cmd/staticserver` and `internal/staticserver`](t001.md) | 1h | — |
+| t002 | [Expose `:9090` on `static-server` pods and add per-pod `bex-static-server` scrape job in `prometheus.yaml`](t002.md) | 45m | w37/m1133/t001 |
+| t003 | [Add `StaticServerOriginHighErrorRate` and `StaticServerShedding` alerts, rule tests, Grafana panels, and ADR010 notes](t003.md) | 45m | w37/m1133/t002 |
+| t004 | [Simplify](t004.md) | 15m | w37/m1133/t003 |
+| t005 | [Test coverage](t005.md) | 30m | w37/m1133/t003 |
+| t006 | [Closeout](t006.md) | 10m | w37/m1133/t004, w37/m1133/t005 |
+
+## Definition of done
+
+- `bex-static-server` serves Prometheus exposition on `:9090` only (in both configured and local degraded modes), while `:8080/metrics` still routes to tenant sites (`w4/m162`), using a private `prometheus.NewRegistry()` with closed label sets (never host, site, path, or object key) pre-initialized to `0`.
+- Both buffered (`S3Origin.Get`) and streamed (`S3Origin.opener` / `stream.go`) Wasabi fetches, cache hit/miss/eviction/bytes/entries, compression duration & busy fallbacks, and shedding across all four gates (`reason` label separating per-client caps from shared replica-wide caps) are instrumented.
+- `config/staticserver/deployment.yaml` keeps `readinessProbe: tcpSocket: 8080` unchanged and `config/staticserver/service.yaml` stays `:8080`-only; `deploy/gitops/base/prometheus.yaml` scrapes Ready `static-server` pods on `metrics` (`:9090`) with `bex_static_server_.*` keep-list.
+- `StaticServerOriginHighErrorRate` (excluding `not_found`, client `context.Canceled`, suspended 503, shed 503, and external rewrites) and `StaticServerShedding` (shared/replica-wide shed reasons) pass `promtool test rules`, Grafana panels render in `deploy/gitops/base/values/grafana.values.yaml`, and `scripts/obs-coverage-check.sh`, `scripts/obs-scrape-keep-check.sh`, `python3 scripts/test_platform_metrics.py`, `scripts/gitops-validate.sh`, and `go test ./cmd/staticserver/... ./internal/staticserver/...` all pass.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm` static-hosting performance diagnosis (`0f1c35c17efe`, verified 2026-12-14); supersedes the Oct 2026 size-budget deferral in [w3-routine/m175/t003](../../w3-routine/blocked/m175/done/t003.md) now that `w3-routine/m177` extracted alerting rules into a ConfigMap (`prometheus.yaml` has ~711 KiB prod / ~684 KiB local headroom per `test_platform_metrics.py`).
+- **Goal linkage:** [ADR008](../../../docs/ADR008-vision.md) (keep origin-vs-edge SLIs honest as traffic grows) and [ADR088](../../../docs/ADR088-platform-observability-ui.md).
+- **Expected outcome:** Static hosting gains per-pod visibility matching `bex-objectgw` and `bex-s3gw`, enabling honest before/after production measurement of `w37/m1134`–`w37/m1137` and alerting on Wasabi origin faults or shared-capacity shedding.
+- **Why now:** `bex-static-server` is the only high-traffic public gateway without internal `:9090` telemetry; shipping metrics first prevents flying blind through the cache, hot-path, and manifest optimizations.
+- **Render parity:** Omitted — internal Prometheus telemetry, scrape config, alerts, and operator Grafana panels with no REST, GraphQL, MCP, or dashboard surface change; tenant HTTP behavior is unchanged.
