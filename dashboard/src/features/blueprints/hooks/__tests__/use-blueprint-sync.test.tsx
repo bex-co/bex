@@ -111,7 +111,13 @@ afterEach(() => {
 // bound to this sync's id. Real client and hooks; only the network is
 // scripted.
 describe("useBlueprintSync", () => {
-  it("keeps service keys with the original sync action", async () => {
+  it("keeps service keys and a cleared maintenance page with the original sync action", async () => {
+    const maintenance = {
+      path: "maintenanceMode",
+      from: "disabled",
+      to: "enabled",
+      maintenanceUriChange: { from: "https://status.example.com/old", to: "" },
+    };
     const envChanges = {
       addedGroups: ["shared"],
       created: ["ADDED", null, "TOKEN"],
@@ -124,7 +130,7 @@ describe("useBlueprintSync", () => {
         {
           ...sync("created").actions[0],
           operation: "update",
-          changedFields: [{ path: "envVars", envChanges }],
+          changedFields: [{ path: "envVars", envChanges }, maintenance],
         },
       ],
     });
@@ -145,6 +151,7 @@ describe("useBlueprintSync", () => {
                 released: [],
               },
             },
+            maintenance,
           ],
         },
       },

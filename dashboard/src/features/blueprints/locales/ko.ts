@@ -1228,6 +1228,11 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
+  "blueprints.syncActionDefaultMaintenancePage": {
+    message: "{resource}에 기본 유지 관리 페이지 사용",
+    description:
+      "Blueprint sync action shown when a service returns to the default maintenance page",
+  },
   "blueprints.syncActionUpdateMaintenanceUri": {
     message: "{resource}의 유지 관리 모드 URI를 {value}(으)로 업데이트",
     description:

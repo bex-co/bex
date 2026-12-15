@@ -241,6 +241,7 @@ function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
           path: c.path ?? "",
           from: c.from || null,
           to: c.to || null,
+          maintenanceUriChange: c.maintenanceUriChange ?? null,
           envChanges: c.envChanges
             ? {
                 addedGroups: strings(c.envChanges.addedGroups) ?? [],

@@ -1284,6 +1284,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
+  "blueprints.syncActionDefaultMaintenancePage": {
+    message: "Use the default maintenance page for {resource}",
+    description:
+      "Blueprint sync action shown when a service returns to the default maintenance page",
+  },
   "blueprints.syncActionUpdateMaintenanceUri": {
     message: "Update maintenance mode URI on {resource} to {value}",
     description:

@@ -113,11 +113,19 @@ const (
 // allowlist of non-secret fields (blueprint_plan_values.go): plan output must
 // remain safe for `value`, generated env vars, secret files, and credentials.
 type BlueprintFieldChange struct {
-	Path           string                   `json:"path"`
-	From           string                   `json:"from,omitempty"`
-	To             string                   `json:"to,omitempty"`
-	ReplicaChanges *BlueprintReplicaChanges `json:"replicaChanges,omitempty"`
-	EnvChanges     *BlueprintEnvChanges     `json:"envChanges,omitempty"`
+	Path                 string                         `json:"path"`
+	From                 string                         `json:"from,omitempty"`
+	To                   string                         `json:"to,omitempty"`
+	ReplicaChanges       *BlueprintReplicaChanges       `json:"replicaChanges,omitempty"`
+	EnvChanges           *BlueprintEnvChanges           `json:"envChanges,omitempty"`
+	MaintenanceURIChange *BlueprintMaintenanceURIChange `json:"maintenanceUriChange,omitempty"`
+}
+
+// BlueprintMaintenanceURIChange accompanies a simultaneous toggle. An
+// empty URI denotes the default page, including when removing a custom one.
+type BlueprintMaintenanceURIChange struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // BlueprintEnvChanges records a service update at plan time. Only names

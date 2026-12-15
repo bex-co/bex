@@ -1283,6 +1283,11 @@ const deBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
+  "blueprints.syncActionDefaultMaintenancePage": {
+    message: "Standardwartungsseite für {resource} verwenden",
+    description:
+      "Blueprint sync action shown when a service returns to the default maintenance page",
+  },
   "blueprints.syncActionUpdateMaintenanceUri": {
     message: "Wartungsmodus-URI für {resource} auf {value} aktualisieren",
     description:

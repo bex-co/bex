@@ -217,6 +217,42 @@ describe("BlueprintPlanSummary operations", () => {
     expect(item.textContent?.match(/TOKEN/g)).toHaveLength(1);
   });
 
+  it("shows the maintenance toggle and page under one path before approval", () => {
+    render(
+      <BlueprintPlanSummary
+        pricing={null}
+        plan={{
+          ...plan,
+          actions: [
+            action("update", "api", {
+              kind: "service",
+              serviceType: "web_service",
+              changedFields: [
+                {
+                  path: "maintenanceMode",
+                  from: "disabled",
+                  to: "enabled",
+                  maintenanceUriChange: {
+                    from: "",
+                    to: "https://status.example.com/new",
+                  },
+                },
+              ],
+            }),
+          ],
+        }}
+      />,
+    );
+    const item = screen.getByRole("listitem");
+    expect(item.textContent?.match(/maintenanceMode/g)).toHaveLength(1);
+    expect(item).toHaveTextContent(
+      "Enable maintenance mode on web service api",
+    );
+    expect(item).toHaveTextContent(
+      "Update maintenance mode URI on web service api to https://status.example.com/new",
+    );
+  });
+
   it("lists replica removals before additions alongside the changed fields", () => {
     render(
       <BlueprintPlanSummary

@@ -1101,6 +1101,12 @@ export type BlueprintEstimatedPricing = {
   variable: Maybe<Array<Maybe<BlueprintVariableCost>>>;
 };
 
+export type BlueprintMaintenanceUriChange = {
+  __typename: 'BlueprintMaintenanceURIChange';
+  from: Scalars['String']['output'];
+  to: Scalars['String']['output'];
+};
+
 export type BlueprintManualEnvVar = {
   __typename: 'BlueprintManualEnvVar';
   key: Maybe<Scalars['String']['output']>;
@@ -1145,6 +1151,7 @@ export type BlueprintPlanFieldChange = {
   __typename: 'BlueprintPlanFieldChange';
   envChanges: Maybe<BlueprintEnvChanges>;
   from: Maybe<Scalars['String']['output']>;
+  maintenanceUriChange: Maybe<BlueprintMaintenanceUriChange>;
   path: Maybe<Scalars['String']['output']>;
   replicaChanges: Maybe<BlueprintReplicaChanges>;
   to: Maybe<Scalars['String']['output']>;

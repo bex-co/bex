@@ -178,6 +178,23 @@ export const SYNC_FIELD_LABEL_KEY: Record<string, TranslationKey> = {
   networkIsolation: "blueprints.syncFieldNetworkIsolation",
 };
 
+// Older plans and single edits use the field's display value. An empty
+// URI means the default page, while an absent URI means no page change.
+export function maintenanceModeChanges(field: BlueprintFieldChange): {
+  enabled?: boolean;
+  uri?: string;
+} | null {
+  if (field.path !== "maintenanceMode") return null;
+  if (field.to?.startsWith("uri:")) return { uri: field.to.slice(4) };
+  if (field.to === "enabled" || field.to === "disabled") {
+    return {
+      enabled: field.to === "enabled",
+      uri: field.maintenanceUriChange?.to,
+    };
+  }
+  return null;
+}
+
 export type ServiceEnvChange =
   | { kind: "addedGroups" | "created" | "updated" | "released"; name: string }
   | { kind: "partial" };

@@ -1348,14 +1348,23 @@ var blueprintEnvChangesGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var blueprintMaintenanceURIChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "BlueprintMaintenanceURIChange",
+	Fields: graphql.Fields{
+		"from": gqlutil.ReqStrField(func(c *BlueprintMaintenanceURIChange) any { return c.From }),
+		"to":   gqlutil.ReqStrField(func(c *BlueprintMaintenanceURIChange) any { return c.To }),
+	},
+})
+
 var blueprintPlanFieldChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintPlanFieldChange",
 	Fields: graphql.Fields{
-		"path":           gqlutil.StrField(func(c BlueprintFieldChange) any { return c.Path }),
-		"from":           gqlutil.StrField(func(c BlueprintFieldChange) any { return c.From }),
-		"to":             gqlutil.StrField(func(c BlueprintFieldChange) any { return c.To }),
-		"envChanges":     gqlutil.Typed(blueprintEnvChangesGQLType, func(c BlueprintFieldChange) any { return c.EnvChanges }),
-		"replicaChanges": gqlutil.Typed(blueprintReplicaChangesGQLType, func(c BlueprintFieldChange) any { return c.ReplicaChanges }),
+		"path":                 gqlutil.StrField(func(c BlueprintFieldChange) any { return c.Path }),
+		"from":                 gqlutil.StrField(func(c BlueprintFieldChange) any { return c.From }),
+		"to":                   gqlutil.StrField(func(c BlueprintFieldChange) any { return c.To }),
+		"envChanges":           gqlutil.Typed(blueprintEnvChangesGQLType, func(c BlueprintFieldChange) any { return c.EnvChanges }),
+		"maintenanceUriChange": gqlutil.Typed(blueprintMaintenanceURIChangeGQLType, func(c BlueprintFieldChange) any { return c.MaintenanceURIChange }),
+		"replicaChanges":       gqlutil.Typed(blueprintReplicaChangesGQLType, func(c BlueprintFieldChange) any { return c.ReplicaChanges }),
 	},
 })
 

@@ -1006,6 +1006,11 @@ type BlueprintEstimatedPricing {
   variable: [BlueprintVariableCost]
 }
 
+type BlueprintMaintenanceURIChange {
+  from: String!
+  to: String!
+}
+
 type BlueprintManualEnvVar {
   key: String
   serviceName: String
@@ -1046,6 +1051,7 @@ type BlueprintPlanAction {
 type BlueprintPlanFieldChange {
   envChanges: BlueprintEnvChanges
   from: String
+  maintenanceUriChange: BlueprintMaintenanceURIChange
   path: String
   replicaChanges: BlueprintReplicaChanges
   to: String

@@ -132,18 +132,29 @@ func joinServiceDomains(spec appv1alpha1.AppSpec) string {
 	return strings.Join(domains, ", ")
 }
 
-func maintenanceEnabledLabel(m *appv1alpha1.MaintenanceModeSpec) string {
-	if m != nil && m.Enabled {
-		return "enabled"
-	}
-	return "disabled"
+func effectiveMaintenanceMode(m *appv1alpha1.MaintenanceModeSpec) MaintenanceModeView {
+	mode := maintenanceModeView(m)
+	mode.URI = strings.TrimSpace(mode.URI)
+	return mode
 }
 
-func maintenanceURI(m *appv1alpha1.MaintenanceModeSpec) string {
-	if m == nil {
-		return ""
+// Keep the single-edit display values understood by older clients. When
+// both settings change, the toggle retains its slot and the page travels
+// alongside it on the same field.
+func enrichMaintenanceChange(change *BlueprintFieldChange, from, to MaintenanceModeView) {
+	if from.Enabled != to.Enabled {
+		change.From, change.To = "disabled", "enabled"
+		if from.Enabled {
+			change.From, change.To = "enabled", "disabled"
+		}
 	}
-	return strings.TrimSpace(m.URI)
+	if from.URI != to.URI {
+		if from.Enabled == to.Enabled {
+			change.From, change.To = "uri:"+from.URI, "uri:"+to.URI
+		} else {
+			change.MaintenanceURIChange = &BlueprintMaintenanceURIChange{From: from.URI, To: to.URI}
+		}
+	}
 }
 
 // serviceFieldDisplayValues returns safe non-secret (from, to) display strings
@@ -193,16 +204,6 @@ func serviceFieldDisplayValues(path string, served, probe appv1alpha1.AppSpec, c
 		return renderAutoDeployTrigger(served), renderAutoDeployTrigger(probe)
 	case "renderSubdomainPolicy":
 		return effectiveSubdomainPolicy(served.SubdomainPolicy), effectiveSubdomainPolicy(probe.SubdomainPolicy)
-	case "maintenanceMode":
-		fromEnabled, toEnabled := maintenanceEnabledLabel(served.MaintenanceMode), maintenanceEnabledLabel(probe.MaintenanceMode)
-		if fromEnabled != toEnabled {
-			return fromEnabled, toEnabled
-		}
-		fromURI, toURI := maintenanceURI(served.MaintenanceMode), maintenanceURI(probe.MaintenanceMode)
-		if fromURI != toURI {
-			return "uri:" + fromURI, "uri:" + toURI
-		}
-		return "", ""
 	case "disk":
 		return diskMountPath(served.Disk), diskMountPath(probe.Disk)
 	case "scaling":
@@ -224,6 +225,10 @@ func serviceFieldDisplayValues(path string, served, probe appv1alpha1.AppSpec, c
 
 func enrichServiceFieldChanges(changes []BlueprintFieldChange, served, probe appv1alpha1.AppSpec, currentBuildSource, desiredBuildSource, regCredName string) {
 	for i := range changes {
+		if changes[i].Path == "maintenanceMode" {
+			enrichMaintenanceChange(&changes[i], effectiveMaintenanceMode(served.MaintenanceMode), effectiveMaintenanceMode(probe.MaintenanceMode))
+			continue
+		}
 		changes[i].From, changes[i].To = serviceFieldDisplayValues(changes[i].Path, served, probe, currentBuildSource, desiredBuildSource, regCredName)
 	}
 }

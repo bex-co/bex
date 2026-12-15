@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -346,6 +347,81 @@ services:
 	if detached.ServiceType != appv1alpha1.TypeBackgroundWorker {
 		t.Errorf("detach serviceType = %q, want background_worker", detached.ServiceType)
 	}
+}
+
+const initialMaintenancePlan = imageService + "    maintenanceMode: {enabled: false, uri: https://status.example.com/old}\n"
+
+func TestBlueprintMaintenanceModeChangesDefault(t *testing.T) {
+	svc, _ := newService(nil)
+	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: imageService}); err != nil {
+		t.Fatal(err)
+	}
+	web, _ := webPlan(context.Background(), t, svc, imageService+"    maintenanceMode: {enabled: false}\n")
+	if web.Operation != BlueprintPlanNoop || len(web.ChangedFields) != 0 {
+		t.Fatalf("unchanged default: %+v", web)
+	}
+}
+
+func TestBlueprintMaintenanceModeChanges(t *testing.T) {
+	svc, _ := newService(nil)
+	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: initialMaintenancePlan}); err != nil {
+		t.Fatal(err)
+	}
+	const old = "https://status.example.com/old"
+	const next = "https://status.example.com/new"
+	for _, surface := range blueprintValidationSurfaces(t, svc) {
+		for _, tc := range []struct {
+			name, mode, from, to string
+			page                 *BlueprintMaintenanceURIChange
+		}{
+			{"toggle", "enabled: true, uri: " + old, "disabled", "enabled", nil},
+			{"page", "enabled: false, uri: " + next, "uri:" + old, "uri:" + next, nil},
+			{"both", "enabled: true, uri: " + next, "disabled", "enabled", &BlueprintMaintenanceURIChange{From: old, To: next}},
+			{"clear", "enabled: false", "uri:" + old, "uri:", nil},
+			{"toggle and clear", "enabled: true", "disabled", "enabled", &BlueprintMaintenanceURIChange{From: old}},
+			{"same", "enabled: false, uri: " + old, "", "", nil},
+		} {
+			t.Run(surface.name+"/"+tc.name, func(t *testing.T) {
+				out := surface.validate(t, imageService+"    maintenanceMode: {"+tc.mode+"}\n")
+				if out["valid"] != true {
+					t.Fatalf("invalid plan: %+v", out)
+				}
+				actions := decodeRawPlanActions(t, out["plan"])
+				if len(actions) != 1 {
+					t.Fatalf("want one service action: %+v", actions)
+				}
+				if tc.to == "" {
+					if actions[0].Operation != BlueprintPlanNoop || len(actions[0].ChangedFields) != 0 {
+						t.Fatalf("unchanged: %+v", actions)
+					}
+					return
+				}
+				checkMaintenanceUpdate(t, actions, BlueprintFieldChange{Path: "maintenanceMode", From: tc.from, To: tc.to, MaintenanceURIChange: tc.page})
+			})
+		}
+	}
+}
+
+func checkMaintenanceUpdate(t *testing.T, actions []BlueprintPlanAction, want BlueprintFieldChange) {
+	t.Helper()
+	if len(actions) != 1 || actions[0].Name != "web" || actions[0].Operation != BlueprintPlanUpdate || !reflect.DeepEqual(actions[0].ChangedFields, []BlueprintFieldChange{want}) {
+		t.Fatalf("actions = %+v, want one maintenance update %+v", actions, want)
+	}
+}
+
+func TestBlueprintMaintenanceModeSurvivesApprovalPG(t *testing.T) {
+	svc, _, _, ctx, owner := newRecreatePGService(t)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: initialMaintenancePlan}
+	bp, err := svc.CreateBlueprint(ctx, owner, CreateBlueprintRequest{Repo: "https://github.com/acme/maintenance-" + owner, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: imageService + "    maintenanceMode: {enabled: true}\n"}
+	check := func(actions []BlueprintPlanAction) {
+		t.Helper()
+		checkMaintenanceUpdate(t, actions, BlueprintFieldChange{Path: "maintenanceMode", From: "disabled", To: "enabled", MaintenanceURIChange: &BlueprintMaintenanceURIChange{From: "https://status.example.com/old"}})
+	}
+	checkSingleBlueprintActionThroughApproval(t, ctx, svc, bp.ID, owner, check)
 }
 
 func TestBlueprintSyncDetailBackwardsCompatPreT002PlanActions(t *testing.T) {

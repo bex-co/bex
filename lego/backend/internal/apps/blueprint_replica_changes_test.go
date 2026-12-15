@@ -119,24 +119,11 @@ func TestBlueprintReplicaChangesSurviveApprovalPG(t *testing.T) {
 				t.Fatalf("replica changes = %+v, want %+v", got, tc.changes)
 			}
 		}
-		id := planBlueprintRESTAndMCP(t, ctx, svc, bp.ID, owner, checkActions)
-		read := func(state string) {
-			t.Helper()
-			detail := blueprintChangesGraphQL(t, ctx, svc, bp.ID, id)
-			checkActions(detail.Actions)
-			if len(detail.ActionStates) != 1 || detail.ActionStates[0].State != state {
-				t.Fatalf("states = %+v, want one %s", detail.ActionStates, state)
-			}
-		}
-		read(store.BlueprintSyncStateCreated)
-		if _, err := svc.ApproveBlueprint(ctx, bp.ID, owner, id, nil); err != nil {
-			t.Fatal(err)
-		}
+		checkSingleBlueprintActionThroughApproval(t, ctx, svc, bp.ID, owner, checkActions)
 		var dbs appv1alpha1.DatabaseList
 		if err := svc.Client.List(ctx, &dbs); err != nil || len(dbs.Items) != 1 || !slices.Equal(dbs.Items[0].Spec.ReadReplicas, tc.live) {
 			t.Fatalf("database replicas after %s: %v (count %d)", tc.replicas, err, len(dbs.Items))
 		}
-		read(store.BlueprintSyncStateSuccess)
 	}
 }
 
@@ -193,7 +180,10 @@ func blueprintChangesGraphQL(t *testing.T, ctx context.Context, svc *Service, bp
 	t.Helper()
 	schema := blueprintSchema(t, svc)
 	out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{blueprintSync(id:%q,syncId:%q){
-    actions{operation kind name resourceId serviceType message changedFields{path replicaChanges{removed added} envChanges{addedGroups created updated released partial}}}
+    actions{operation kind name resourceId serviceType message changedFields{
+      path from to maintenanceUriChange{from to}
+      replicaChanges{removed added} envChanges{addedGroups created updated released partial}
+    }}
     actionStates{state}
    }}`, bpID, id)})
 	if len(out.Errors) > 0 {
@@ -208,4 +198,22 @@ func blueprintChangesGraphQL(t *testing.T, ctx context.Context, svc *Service, bp
 		t.Fatal(err)
 	}
 	return detail
+}
+
+func checkSingleBlueprintActionThroughApproval(t *testing.T, ctx context.Context, svc *Service, bpID, owner string, checkActions func([]BlueprintPlanAction)) {
+	t.Helper()
+	id := planBlueprintRESTAndMCP(t, ctx, svc, bpID, owner, checkActions)
+	read := func(state string) {
+		t.Helper()
+		detail := blueprintChangesGraphQL(t, ctx, svc, bpID, id)
+		checkActions(detail.Actions)
+		if len(detail.ActionStates) != 1 || detail.ActionStates[0].State != state {
+			t.Fatalf("states = %+v, want one %s", detail.ActionStates, state)
+		}
+	}
+	read(store.BlueprintSyncStateCreated)
+	if _, err := svc.ApproveBlueprint(ctx, bpID, owner, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	read(store.BlueprintSyncStateSuccess)
 }

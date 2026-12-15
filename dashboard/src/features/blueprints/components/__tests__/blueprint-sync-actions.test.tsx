@@ -309,6 +309,92 @@ describe("BlueprintSyncActions (w3/m719)", () => {
   });
 
   it.each([
+    ["enabled", "Enable maintenance mode on web service api"],
+    [
+      "uri:https://status.example.com/new",
+      "Update maintenance mode URI on web service api to https://status.example.com/new",
+    ],
+    ["uri:", "Use the default maintenance page for web service api"],
+  ])(
+    "shows a single maintenance change for %s in a stored plan",
+    (to, expected) => {
+      render(
+        <BlueprintSyncActions
+          state="success"
+          actionsRecorded
+          hasErrors={false}
+          actions={[
+            makeAction(
+              {
+                operation: "update",
+                serviceType: "web_service",
+                changedFields: [{ path: "maintenanceMode", to }],
+              },
+              "success",
+            ),
+            makeAction(
+              { operation: "noop", serviceType: "web_service" },
+              "success",
+            ),
+          ]}
+        />,
+      );
+      expect(screen.getByRole("listitem").textContent).toBe(expected);
+    },
+  );
+
+  it.each([
+    [
+      "https://status.example.com/new",
+      "Update maintenance mode URI on web service api to https://status.example.com/new",
+    ],
+    ["", "Use the default maintenance page for web service api"],
+  ])(
+    "keeps both maintenance edits under one service state and error (page %s)",
+    (to, page) => {
+      const message = "Service update failed";
+      render(
+        <BlueprintSyncActions
+          state="error"
+          actionsRecorded
+          hasErrors
+          actions={[
+            makeAction(
+              {
+                operation: "update",
+                serviceType: "web_service",
+                resourceId: "srv-api",
+                changedFields: [
+                  {
+                    path: "maintenanceMode",
+                    from: "enabled",
+                    to: "disabled",
+                    maintenanceUriChange: {
+                      from: "https://status.example.com/old",
+                      to,
+                    },
+                  },
+                ],
+              },
+              "error",
+              message,
+            ),
+          ]}
+        />,
+      );
+      const item = screen.getByRole("listitem");
+      expect(item).toHaveTextContent(
+        "Disable maintenance mode on web service api",
+      );
+      expect(item).toHaveTextContent(page);
+      expect(item).not.toHaveTextContent("https://status.example.com/old");
+      expect(screen.getByRole("img", { name: "Error" })).toBeInTheDocument();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.getAllByRole("link", { name: "api" })).toHaveLength(2);
+    },
+  );
+
+  it.each([
     ["created", "Awaiting approval"],
     ["success", "Success"],
     ["error", "Error"],

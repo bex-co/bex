@@ -25,6 +25,7 @@ import {
   findBlueprintResource,
   type ServiceEnvChange,
   formatPaidPlanLabel,
+  maintenanceModeChanges,
   resolveBuildSourceHref,
   type SyncActionDisplayRow,
 } from "@/features/blueprints/lib/sync-action-format";
@@ -113,6 +114,22 @@ const TOGGLE_SETTING_KEY: Record<string, TranslationKey> = {
   renderSubdomainPolicy: "blueprints.syncSettingSubdomain",
 };
 
+function renderToggle(
+  t: TranslateFn,
+  setting: TranslationKey,
+  enabled: boolean,
+  resource: ReactNode,
+) {
+  return renderSlots(
+    t,
+    enabled
+      ? "blueprints.syncActionEnableSetting"
+      : "blueprints.syncActionDisableSetting",
+    { resource },
+    { setting: t(setting) },
+  );
+}
+
 /**
  * Render's `<type> <Link|strong>` resource fragment (`qR`–`$R`):
  * e.g. `web service api`, `database app-db`, `Key Value cache`,
@@ -173,15 +190,16 @@ function renderServiceEnvSentence(
   });
 }
 
-// The plan summary normally shows action.message. For a detailed
-// environment update, render its separate changes and any image
-// replacement from the fields so no key appears twice.
-export function ServiceEnvLines({
+// Maintenance edits share the sync page's sentences. When variable names
+// replace the planner message, preserve its image replacement as well.
+export function ServiceChangeLines({
   action,
   changes,
+  maintenance,
 }: {
   action: BlueprintPlanAction;
   changes: readonly ServiceEnvChange[];
+  maintenance?: BlueprintFieldChange;
 }) {
   const { t } = useTranslations();
   const { typeKey, displayName, href } = describeActionResource(action);
@@ -192,9 +210,11 @@ export function ServiceEnvLines({
       href={href}
     />
   );
-  const image = action.changedFields?.find(
-    (field) => field.path === "image" && field.from && field.to,
-  );
+  const image =
+    changes.length > 0 &&
+    action.changedFields?.find(
+      (field) => field.path === "image" && field.from && field.to,
+    );
   return (
     <>
       {changes.map((change, index) => (
@@ -202,6 +222,8 @@ export function ServiceEnvLines({
           {renderServiceEnvSentence(change, service, t)}
         </span>
       ))}
+      {maintenance &&
+        renderFieldUpdateSentence(action, maintenance, service, href, null, t)}
       {image && (
         <span className="block">
           {renderFieldUpdateSentence(action, image, service, href, null, t)}
@@ -305,50 +327,43 @@ function renderFieldUpdateSentence(
   }
 
   if (Object.hasOwn(TOGGLE_SETTING_KEY, normalizedPath)) {
-    const setting = t(TOGGLE_SETTING_KEY[normalizedPath]);
+    const setting = TOGGLE_SETTING_KEY[normalizedPath];
     if (to === "true" || to === "enabled") {
-      return renderSlots(
-        t,
-        "blueprints.syncActionEnableSetting",
-        { resource: resourceNode },
-        { setting },
-      );
+      return renderToggle(t, setting, true, resourceNode);
     }
     if (to === "false" || to === "disabled") {
-      return renderSlots(
-        t,
-        "blueprints.syncActionDisableSetting",
-        { resource: resourceNode },
-        { setting },
-      );
+      return renderToggle(t, setting, false, resourceNode);
     }
   }
 
-  if (normalizedPath === "maintenanceMode") {
-    const setting = t("blueprints.syncSettingMaintenanceMode");
-    if (to === "enabled") {
-      return renderSlots(
-        t,
-        "blueprints.syncActionEnableSetting",
-        { resource: resourceNode },
-        { setting },
-      );
-    }
-    if (to === "disabled") {
-      return renderSlots(
-        t,
-        "blueprints.syncActionDisableSetting",
-        { resource: resourceNode },
-        { setting },
-      );
-    }
-    if (to.startsWith("uri:")) {
-      const uri = to.slice(4);
-      return renderSlots(t, "blueprints.syncActionUpdateMaintenanceUri", {
-        resource: resourceNode,
-        value: <InlineCode>{uri || t("blueprints.syncEmptyValue")}</InlineCode>,
-      });
-    }
+  const maintenance = maintenanceModeChanges(field);
+  if (maintenance) {
+    return (
+      <>
+        {maintenance.enabled !== undefined && (
+          <span className="block">
+            {renderToggle(
+              t,
+              "blueprints.syncSettingMaintenanceMode",
+              maintenance.enabled,
+              resourceNode,
+            )}
+          </span>
+        )}
+        {maintenance.uri !== undefined && (
+          <span className="block">
+            {maintenance.uri
+              ? renderSlots(t, "blueprints.syncActionUpdateMaintenanceUri", {
+                  resource: resourceNode,
+                  value: <InlineCode>{maintenance.uri}</InlineCode>,
+                })
+              : renderSlots(t, "blueprints.syncActionDefaultMaintenancePage", {
+                  resource: resourceNode,
+                })}
+          </span>
+        )}
+      </>
+    );
   }
 
   if (normalizedPath === "disk") {

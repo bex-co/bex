@@ -339,11 +339,10 @@ var blueprintServiceFieldAppliers = []struct {
 		dst.SubdomainPolicy = want.SubdomainPolicy
 	}},
 	{names: []string{"maintenanceMode"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {
-		if want.MaintenanceMode == nil {
-			dst.MaintenanceMode = nil
-			return
+		// Explicitly disabling the default page is a no-op on an unset service.
+		if effectiveMaintenanceMode(dst.MaintenanceMode) != effectiveMaintenanceMode(want.MaintenanceMode) {
+			dst.MaintenanceMode = want.MaintenanceMode.DeepCopy()
 		}
-		dst.MaintenanceMode = want.MaintenanceMode.DeepCopy()
 	}},
 	{names: []string{"preDeployCommand"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) { dst.PreDeployCommand = want.PreDeployCommand }},
 	// A declared hook owns the hook field only. The command slot is owned by

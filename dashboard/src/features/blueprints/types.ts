@@ -130,6 +130,7 @@ export interface BlueprintFieldChange {
     partial: boolean;
   } | null;
   replicaChanges?: { removed: string[]; added: string[] } | null;
+  maintenanceUriChange?: { from: string; to: string } | null;
 }
 
 export interface BlueprintPlanAction {

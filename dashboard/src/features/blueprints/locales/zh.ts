@@ -1221,6 +1221,11 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
+  "blueprints.syncActionDefaultMaintenancePage": {
+    message: "为 {resource} 使用默认维护页面",
+    description:
+      "Blueprint sync action shown when a service returns to the default maintenance page",
+  },
   "blueprints.syncActionUpdateMaintenanceUri": {
     message: "将 {resource} 的维护模式 URI 更新为 {value}",
     description:
