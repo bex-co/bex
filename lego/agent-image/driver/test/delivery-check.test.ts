@@ -19,13 +19,15 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { readGitFacts, undeliveredFacts } from "../src/delivery-check.js";
-import { ensureRepo } from "../src/git-setup.js";
+import { ensureRepo, hasCommit } from "../src/git-setup.js";
 import { runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import {
   childEnv,
   git,
+  httpRemote,
   promptsSent,
+  pushToRemote,
   seedBareRemote,
   tempConfig,
   type TestConfig,
@@ -331,14 +333,28 @@ test("work merged by merge_pull_request counts as delivered after GitHub deletes
   git(remote, ["update-ref", "-d", `refs/heads/${branch}`]);
   await writeFile(
     config.prRecordPath,
-    JSON.stringify({ url: "https://github.com/acme/widgets/pull/7", number: 7, headSha: head }),
+    JSON.stringify({
+      url: "https://github.com/acme/widgets/pull/7",
+      number: 7,
+      headSha: head,
+    }),
   );
   const unmerged = await readGitFacts(config);
-  assert.equal(unmerged.unpushedCommits, 1, "without the merge record the commit reads as unpushed");
+  assert.equal(
+    unmerged.unpushedCommits,
+    1,
+    "without the merge record the commit reads as unpushed",
+  );
 
   await writeFile(
     config.prRecordPath,
-    JSON.stringify({ url: "https://github.com/acme/widgets/pull/7", number: 7, headSha: head, merged: true, mergeSha: "f".repeat(40) }),
+    JSON.stringify({
+      url: "https://github.com/acme/widgets/pull/7",
+      number: 7,
+      headSha: head,
+      merged: true,
+      mergeSha: "f".repeat(40),
+    }),
   );
   const facts = await readGitFacts(config);
   assert.equal(facts.remoteHead, "");
@@ -350,4 +366,31 @@ test("work merged by merge_pull_request counts as delivered after GitHub deletes
   git(config.cwd, ["add", "later.txt"]);
   git(config.cwd, ["commit", "-m", "after the merge"]);
   assert.equal((await readGitFacts(config)).unpushedCommits, 1);
+});
+
+// w22/m1172: the session's checkout is a blobless clone, where git would
+// fetch a commit it lacks, with all of its history, to answer whether it has
+// it. A base branch that moved during the turn is the common case.
+test("the delivery check of a blobless clone reads origin's heads and fetches nothing", async (t) => {
+  const { root, remote, server, cwd, repoUrl } = await httpRemote(t);
+  const config = await tempConfig({
+    deliver: true,
+    branch,
+    baseBranch: "main",
+  });
+  config.cwd = cwd;
+  config.repoUrl = repoUrl;
+  await ensureRepo(config);
+  await writeFile(path.join(cwd, "fix.txt"), "the agent's fix\n");
+  git(cwd, ["add", "fix.txt"]);
+  git(cwd, ["commit", "-q", "-m", "agent fix"]);
+  const moved = await pushToRemote(root, remote, "main", {
+    "other.txt": "a change during the turn\n",
+  });
+  server.requests.length = 0;
+  const facts = await readGitFacts(config);
+  assert.equal(facts.unpushedCommits, 1);
+  // One ls-remote for the session branch and one for the base.
+  assert.equal(server.connections(), 2, server.requests.join(", "));
+  assert.equal(await hasCommit(cwd, moved), false);
 });

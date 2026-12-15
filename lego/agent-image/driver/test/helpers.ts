@@ -21,6 +21,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,6 +141,142 @@ export async function seedBareRemote(root: string): Promise<string> {
   git(seed, ["commit", "-m", "seed"]);
   git(seed, ["push", remote, "main"]);
   return remote;
+}
+
+// GitHttpServer serves the bare repositories under a directory over Git's
+// smart HTTP protocol, through `git http-backend`, the way the session Git
+// proxy relays GitHub's. requests lists what it answered, one line per HTTP
+// request, each a credential mint on the proxy: `GET info/refs` opens every
+// Git command's conversation with the remote, so counting those counts the
+// commands.
+export interface GitHttpServer {
+  url(repository: string): string;
+  requests: string[];
+  connections(): number;
+  close(): Promise<void>;
+}
+
+export async function serveGitOverHttp(root: string): Promise<GitHttpServer> {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://git.test");
+    requests.push(
+      `${req.method} ${url.pathname.split("/").slice(2).join("/")}`,
+    );
+    const header = (name: string) => {
+      const value = req.headers[name];
+      return typeof value === "string" ? value : "";
+    };
+    const backend = spawn("git", ["http-backend"], {
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_PROJECT_ROOT: root,
+        GIT_HTTP_EXPORT_ALL: "1",
+        // http-backend accepts pushes from an authenticated user only.
+        REMOTE_USER: "agent",
+        REQUEST_METHOD: req.method ?? "GET",
+        PATH_INFO: decodeURIComponent(url.pathname),
+        QUERY_STRING: url.search.slice(1),
+        CONTENT_TYPE: header("content-type"),
+        HTTP_CONTENT_ENCODING: header("content-encoding"),
+        GIT_PROTOCOL: header("git-protocol"),
+      },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    // A client that hangs up mid-request must not leave the backend waiting
+    // for the rest of its body, and a backend that exits early must not
+    // crash the test on the write.
+    res.on("close", () => backend.kill());
+    backend.stdin.on("error", () => undefined);
+    req.pipe(backend.stdin);
+    // A CGI response: header lines, a blank line, then the body.
+    let head = Buffer.alloc(0);
+    let started = false;
+    backend.stdout.on("data", (chunk: Buffer) => {
+      if (started) {
+        res.write(chunk);
+        return;
+      }
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      let status = 200;
+      for (const line of head.subarray(0, end).toString().split("\r\n")) {
+        const at = line.indexOf(":");
+        const name = line.slice(0, at).trim();
+        const value = line.slice(at + 1).trim();
+        if (name.toLowerCase() === "status")
+          status = Number(value.split(" ")[0]);
+        else res.setHeader(name, value);
+      }
+      res.writeHead(status);
+      started = true;
+      res.write(head.subarray(end + 4));
+    });
+    backend.stdout.on("end", () => res.end());
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: (repository) => `http://127.0.0.1:${port}/${repository}`,
+    requests,
+    connections: () =>
+      requests.filter((request) => request === "GET info/refs").length,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+// An origin served over smart HTTP, as the session Git proxy serves GitHub's,
+// that answers filtered fetches the way GitHub does. Its main branch has two
+// versions of app.txt, so a blobless clone lacks the older one. The
+// server runs in this process: a Git command that talks to it must not block
+// the event loop, so run those asynchronously (git-setup.ts's git), never
+// through git below.
+export async function httpRemote(t: { after(fn: () => unknown): void }) {
+  const root = await mkdtemp(path.join(tmpdir(), "bex-agent-git-http-"));
+  const repos = path.join(root, "repos");
+  await mkdir(repos);
+  const remote = await seedBareRemote(repos);
+  git(remote, ["config", "uploadpack.allowFilter", "true"]);
+  git(remote, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+  for (const version of ["two", "three"]) {
+    await pushToRemote(root, remote, "main", { "app.txt": `${version}\n` });
+  }
+  const server = await serveGitOverHttp(repos);
+  t.after(() => server.close());
+  const cwd = path.join(root, "workspace");
+  await mkdir(cwd);
+  return { root, remote, server, cwd, repoUrl: server.url("remote.git") };
+}
+
+// pushToRemote commits files onto a branch of the bare remote, from a clone
+// of its own, and returns the commit.
+export async function pushToRemote(
+  root: string,
+  remote: string,
+  branch: string,
+  files: Record<string, string>,
+): Promise<string> {
+  const clone = await mkdtemp(path.join(root, "push-"));
+  git(clone, ["clone", "-q", remote, "."]);
+  git(clone, ["config", "user.email", "dev@bex.co"]);
+  git(clone, ["config", "user.name", "dev"]);
+  git(clone, ["checkout", "-q", "-B", branch]);
+  for (const [name, contents] of Object.entries(files)) {
+    await writeFile(path.join(clone, name), contents);
+  }
+  git(clone, ["add", "-A"]);
+  git(clone, ["commit", "-q", "-m", `update ${Object.keys(files).join(", ")}`]);
+  git(clone, ["push", "-q", "origin", `HEAD:refs/heads/${branch}`]);
+  return git(clone, ["rev-parse", "HEAD"]);
 }
 
 // promptsSent reads the prompt texts the fixture agent logged, in order.

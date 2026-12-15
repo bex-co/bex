@@ -27,6 +27,7 @@ import {
   git,
   hasCommit,
   remoteOid,
+  trackedOid,
   type DeliveryBaseline,
 } from "./git-setup.js";
 import { toolName } from "./mcp-bex.js";
@@ -127,12 +128,7 @@ async function baseHeads(
   if (!baseBranch) return [];
   const [live, tracked] = await Promise.all([
     hasCommit(cwd, liveHead),
-    git(cwd, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      `refs/remotes/origin/${baseBranch}^{commit}`,
-    ]).catch(() => ""),
+    trackedOid(cwd, baseBranch),
   ]);
   return [live ? liveHead : "", tracked].filter(Boolean);
 }
@@ -161,18 +157,14 @@ export async function readGitFacts(
         return false;
       },
     ),
-    remoteOid(cwd, config.repoUrl, config.branch, { retry: false }).catch(
-      (error) => {
-        console.warn(
-          `delivery check: remote branch probe failed: ${describeError(error)}`,
-        );
-        return "";
-      },
-    ),
+    remoteOid(cwd, config.repoUrl, config.branch).catch((error) => {
+      console.warn(
+        `delivery check: remote branch probe failed: ${describeError(error)}`,
+      );
+      return "";
+    }),
     baseBranch
-      ? remoteOid(cwd, config.repoUrl, baseBranch, { retry: false }).catch(
-          () => "",
-        )
+      ? remoteOid(cwd, config.repoUrl, baseBranch).catch(() => "")
       : "",
     readPrRecord(config.prRecordPath),
   ]);

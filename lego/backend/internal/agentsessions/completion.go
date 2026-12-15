@@ -52,6 +52,11 @@ type statusReport struct {
 	// repository, a setup failure and an older driver's failed turn carry
 	// none, which is unknown rather than clean (w10/m491).
 	HasGit bool `json:"-"`
+	// Boot is the sandbox's boot by phase, in seconds, on the turn the
+	// sandbox was started for (the driver's boot.ts, w22/m1172). Kept raw:
+	// observeBoot reads only the phases it knows, so a malformed value never
+	// costs the turn its settle.
+	Boot json.RawMessage `json:"boot"`
 }
 
 // UnmarshalJSON decodes a status and notes whether it carried Git facts.
@@ -772,7 +777,7 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 		if report.Code == FailureCodeSetupFailed {
 			code = FailureCodeSetupFailed
 		}
-		c.fail(ctx, record, reason, code)
+		c.fail(ctx, record, report, reason, code)
 	}
 }
 
@@ -816,7 +821,7 @@ func (c *Completer) complete(ctx context.Context, record store.AgentSession, rep
 		return // retry next tick; the sandbox stays until the row is finalized
 	}
 	if missing {
-		c.failMissingOutput(ctx, record)
+		c.failMissingOutput(ctx, record, report)
 		return
 	}
 	c.settleCompleted(ctx, record, report, turnOutcomeCompleted)
@@ -894,6 +899,7 @@ func (c *Completer) settleCompleted(ctx context.Context, record store.AgentSessi
 		return // retry next tick; the sandbox stays until the row is finalized
 	}
 	c.Metrics.observeTerminalTurn(outcome, fact)
+	c.Metrics.observeBoot(report.Boot)
 	log.Printf("agent-session completer: %s session=%s pr=%s head=%s dirty=%t unpushed=%d undelivered=%t", outcome, record.ID, final.PRURL, final.HeadSHA, report.Git.Dirty, report.Git.UnpushedCommits, note != "")
 	// The save pauses the sandbox and ends it, and the next turn continues
 	// from the image. It runs behind the settle, so Stop shows at once. Without
@@ -947,8 +953,8 @@ func (c *Completer) structuredOutputMissing(ctx context.Context, record store.Ag
 // failMissingOutput ends a turn that required a structured result and has none.
 // A pull request the agent opened stays on the session: the row keeps its PR
 // fields and the code says why the turn failed, not that the work was lost.
-func (c *Completer) failMissingOutput(ctx context.Context, record store.AgentSession) {
-	c.fail(ctx, record, structuredOutputMissingReason, FailureCodeStructuredOutputMissing)
+func (c *Completer) failMissingOutput(ctx context.Context, record store.AgentSession, report statusReport) {
+	c.fail(ctx, record, report, structuredOutputMissingReason, FailureCodeStructuredOutputMissing)
 }
 
 // Bounds on the driver-supplied delivery reasons: the sandbox is untrusted, so
@@ -974,7 +980,9 @@ func deliveryNote(git statusGit) string {
 	return strings.Join(reasons, " ")
 }
 
-func (c *Completer) fail(ctx context.Context, record store.AgentSession, reason, code string) {
+// fail settles a failed turn with the reason and code bex-api decided, from
+// the status its driver reported.
+func (c *Completer) fail(ctx context.Context, record store.AgentSession, report statusReport, reason, code string) {
 	final, fact, ok := c.finalizeFailure(ctx, record, reason)
 	if !ok {
 		return
@@ -985,6 +993,7 @@ func (c *Completer) fail(ctx context.Context, record store.AgentSession, reason,
 		}
 	}
 	c.Metrics.observeTerminalTurn(turnOutcomeFailed, fact)
+	c.Metrics.observeBoot(report.Boot)
 	log.Printf("agent-session completer: failed session=%s code=%q reason=%q", record.ID, code, reason)
 	c.teardown(ctx, final)
 }

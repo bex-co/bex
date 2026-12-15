@@ -17,6 +17,7 @@ limitations under the License.
 package agentsessions
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -61,7 +62,20 @@ type CompletionMetrics struct {
 	// sandbox runtime did not serve the last one (w3/m405). The dispatch's
 	// provisionLatency sample still covers all of its creates, once.
 	createRepeats prometheus.Counter
+	// bootSeconds is how long each phase of a sandbox's boot took, from the
+	// driver starting to the agent being handed its prompt, as the driver
+	// reported it with the turn the sandbox was started for (w22/m1172).
+	bootSeconds *prometheus.HistogramVec
 }
+
+// bootPhases are the phases of a sandbox's boot, in order (the driver's
+// boot.ts). The status file is the sandbox's own word: any other phase it
+// names is refused, so the label stays bounded.
+var bootPhases = []string{"clone", "checkout", "setup", "first_model_request"}
+
+// maxBootPhaseSeconds bounds a believed phase: no phase outlasts the
+// sandbox's 24 h lifetime.
+const maxBootPhaseSeconds = 24 * 60 * 60
 
 // waitOutcome is how a dispatch's wait for a sandbox machine ended.
 type waitOutcome string
@@ -181,9 +195,41 @@ func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {
 			Name: "bex_agent_session_sandbox_create_repeats_total",
 			Help: "Agent-session sandbox creates sent again because the sandbox runtime did not serve the previous one.",
 		}),
+		bootSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "bex_agent_session_boot_seconds",
+			Help: "Agent-session sandbox boot by phase, as its driver reported it with the turn the sandbox was started for: clone (the driver starting, then the first clone), checkout, setup (Python, attachments, skills and the repository's setup steps) and first_model_request (the agent starting, until it is handed its prompt). Each phase runs from the end of the one before, so a phase that did not happen has no sample and its time is in the next one's: checkout includes the driver starting when the checkout was already there.",
+			// From a checkout or an agent start (about 1 s) through a large
+			// repository's full clone (about 60 s) to a slow setup step.
+			Buckets: []float64{1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300},
+		}, []string{"phase"}),
 	}
-	reg.MustRegister(m.statusReads, m.convergences, m.turnOutcomes, m.turnDuration, m.provisionLatency, m.retentions, m.sandboxWaiting, m.sandboxWait, m.createRepeats)
+	reg.MustRegister(m.statusReads, m.convergences, m.turnOutcomes, m.turnDuration, m.provisionLatency, m.retentions, m.sandboxWaiting, m.sandboxWait, m.createRepeats, m.bootSeconds)
+	// Every phase's series exists from the start, so the first boot a new
+	// bex-api pod settles is counted by increase() too.
+	for _, phase := range bootPhases {
+		m.bootSeconds.WithLabelValues(phase)
+	}
 	return m
+}
+
+// observeBoot records the phases of a sandbox's boot from its driver's
+// report: each known phase with a believable time once, and nothing else.
+// Called once per settled turn, after its terminal CAS; a turn the sandbox
+// was not started for reports none.
+func (m *CompletionMetrics) observeBoot(raw json.RawMessage) {
+	if m == nil || len(raw) == 0 {
+		return
+	}
+	var reported map[string]any
+	if err := json.Unmarshal(raw, &reported); err != nil {
+		return
+	}
+	for _, phase := range bootPhases {
+		seconds, ok := reported[phase].(float64)
+		if ok && seconds >= 0 && seconds <= maxBootPhaseSeconds {
+			m.bootSeconds.WithLabelValues(phase).Observe(seconds)
+		}
+	}
 }
 
 // waitBegan and waitOver count a dispatch into and out of the sessions

@@ -656,6 +656,23 @@ m81 measured turn duration from `agent_sessions.updated_at`, which pin/archive a
 
 Prometheus scrape/process resets still apply — this is operational telemetry, not a durable exactly-once ledger. Precise first-token tracing remains deferred.
 
+### w22/m1172 — a session clones without file contents, and its boot is timed by phase (2026-12-15)
+
+Over the 7 days to 2026-12-15, a sandbox's agent made its first model request 64.4 s (p50) after the sandbox ran, almost all of it a full `git clone` of an 857 MiB pack, paid again on every turn.
+
+- **Clone.** The driver's first clone is `git clone --filter=blob:none` through the session Git proxy: every commit and tree, and only the files of the commit it checks out. Git fetches any other file contents from origin when something first reads them. A remote that answers that it does not support the filter gets a full clone in the same attempt. A snapshot build ([ADR111](ADR111-agent-repo-environment-snapshots.md) D1) still clones in full, since its image is the checkout.
+- **Delivery baseline.** A fresh clone's baseline comes from the refs it just fetched, so the dispatch makes no request beyond the clone's own. A checkout that was already there (a snapshot image, a stopped turn's disk) reads the base and session branches in one `ls-remote` and fetches the commits it lacks in one fetch from `origin`, which keeps a blobless clone's filter.
+- **No fetch to answer a question.** In a blobless clone, git would fetch a commit it lacks, with its whole history, before answering whether it has it. The driver's own probe (`hasCommit`, used by the delivery check whenever the base moved during a turn) is `git rev-list --no-walk --missing=allow-any`, which never fetches.
+- **Cost.** Each on-demand fetch is two proxied requests and two credential mints. Measured on this repository with the agent image's git 2.39.5: `git show`, `git diff HEAD~5` and `git log -p -3` make one fetch each, `git log -p -5 -- <file>` three, and a rebase onto a base 30 commits newer none. `git blame` of a file with about 50 revisions makes 47. If mints per turn rise, the fallback is `--filter=blob:limit=100k`: 183 MiB against 108 MiB for blobless and 822 MiB in full on this repository, about 3 s more on 2 CPUs, and every source file's history local.
+- **`bex_agent_session_boot_seconds{phase}`.** The driver times its boot in consecutive phases:
+
+  - `clone`: the driver starting, then the clone.
+  - `checkout`: the baseline, the session branch and its Git config.
+  - `setup`: the session's Python, attachments, skills and the repository's setup steps.
+  - `first_model_request`: the agent starting, until it is handed the prompt it sends as its first model request.
+
+  The status of the turn the sandbox was started for carries the phases that ended as `boot`. bex-api observes them once, after that turn's terminal CAS, refuses a phase it does not know and a value outside 0 to 24 h, and creates every phase's series at startup. A phase that did not happen has no sample: a checkout that was already there has no clone, and a turn whose agent never got its prompt has no `first_model_request`.
+
 ## Alternatives considered
 
 - **Per-request ("premium requests") billing** — rejected; retired by its inventor effective 2026-06-01 (four stale premium-request claims were refuted 0-3/1-2 in verification; any source describing multipliers as current is outdated).

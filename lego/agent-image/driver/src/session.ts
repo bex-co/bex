@@ -46,6 +46,7 @@ import { TurnLogSink } from "./turn-log.js";
 import { TurnBound } from "./turn-bound.js";
 import { activityIntervalMs, watchActivity } from "./activity.js";
 import { SecretRedactor } from "./redact.js";
+import type { BootTimer } from "./boot.js";
 
 interface RunTurnOptions {
   prompt?: string;
@@ -57,6 +58,10 @@ interface RunTurnOptions {
   interruptPollMs?: number;
   // How often the agent's commands' CPU time is sampled; tests shorten it.
   activityIntervalMs?: number;
+  // The sandbox's boot (boot.ts), given to the turn the sandbox was started
+  // for: the turn ends its setup and first_model_request phases, and its
+  // status carries them for bex-api.
+  boot?: BootTimer;
 }
 
 interface StatusRecord {
@@ -147,13 +152,23 @@ function cleanupFailure(original: unknown, cleanup: unknown): Error {
 export async function markTurnFailed(
   config: AgentDriverConfig,
   error: unknown,
+  boot?: BootTimer,
 ): Promise<void> {
   await writeStatus(config.statusPath, {
     state: "failed",
     error: new SecretRedactor(config.secretValues).redactString(
       describeError(error),
     ),
+    ...bootReport(boot),
   });
+}
+
+// bootReport is a status's `boot`: the phases of the sandbox's boot that
+// ended (boot.ts), on the turn the sandbox was started for only.
+function bootReport(boot: BootTimer | undefined): {
+  boot?: BootTimer["phases"];
+} {
+  return boot ? { boot: boot.phases } : {};
 }
 
 // markEditorReady records that an editor's sandbox (BEX_AGENT_EDITOR, ADR054
@@ -222,6 +237,7 @@ export async function runHeadlessTurn(
   const closeHub = options.closeHub ?? true;
   const onPart = options.onPart;
   const turn = options.turn ?? config.turn;
+  const boot = options.boot;
   // Secret values are scrubbed before the choke point and from the failure
   // verdict (ADR098 D6), so no subscriber or status reader ever sees one.
   const redactor = new SecretRedactor(config.secretValues);
@@ -354,6 +370,7 @@ export async function runHeadlessTurn(
       sessionId: provider?.sessionId ?? null,
       ...(provider ? { resume: provider.resume } : {}),
       ...(git ? { git } : {}),
+      ...bootReport(boot),
     };
     await writeStatus(config.statusPath, status);
     return { ...status, usage: promptResponse?.usage ?? {} } as TurnResult;
@@ -380,6 +397,7 @@ export async function runHeadlessTurn(
             ...args: Parameters<SessionProvider["prompt"]>
           ): ReturnType<SessionProvider["prompt"]> => {
             bound.progress();
+            boot?.end("first_model_request");
             try {
               return await provider!.prompt(...args);
             } finally {
@@ -415,6 +433,7 @@ export async function runHeadlessTurn(
               });
               repoSetupDone.add(config);
             }
+            boot?.end("setup");
             provider = await createSessionProvider(config, agentEnv, {
               onUpdate: (update) => {
                 bound.update(update);
@@ -529,6 +548,7 @@ export async function runHeadlessTurn(
       ...(resumedFrom ? { resumedFrom } : {}),
       ...(delivery ? { git: delivery } : {}),
       ...(output ? { output } : {}),
+      ...bootReport(boot),
     };
     await writeStatus(config.statusPath, status);
     return { ...status, usage: promptResponse?.usage ?? {} } as TurnResult;
@@ -561,6 +581,7 @@ export async function runHeadlessTurn(
       error: redactor.redactString(describeError(terminalError)),
       ...(error instanceof RepoSetupError ? { code: error.code } : {}),
       ...(git ? { git } : {}),
+      ...bootReport(boot),
     });
     throw terminalError;
   } finally {

@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import { BootTimer } from "./boot.js";
 import { agentEnvironment } from "./credentials.js";
 import { runBuild } from "./build.js";
 import { driverMode, loadBuildConfig, loadConfig } from "./config.js";
@@ -40,6 +41,9 @@ import { UIMessageStreamHub } from "./stream-hub.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  // The sandbox's boot, timed by phase: setup ends the clone and the
+  // checkout, and the turn the sandbox was started for ends the rest.
+  const boot = new BootTimer();
   // Parsed into config; the agent and its tools have no use for the raw value.
   delete process.env.BEX_REPO_ENVIRONMENT;
   // Before the agent's environment is built and any tenant process runs, so
@@ -71,7 +75,7 @@ async function main(): Promise<void> {
         console.error(`gh cleanup failed: ${describeError(error)}`);
       });
     if (config.deliver)
-      config.setupBaked = (await ensureRepo(config)).setupBaked;
+      config.setupBaked = (await ensureRepo(config, boot)).setupBaked;
     // The session's Python (w4/m544), from its environment and the branch
     // just checked out, before a setup step or terminal runs Python. A
     // sandbox booted from a snapshot selects again: its branch can differ
@@ -99,6 +103,7 @@ async function main(): Promise<void> {
     prompt: string,
     onPart: (part: Record<string, unknown>, frame?: string) => void,
     closeHub: boolean,
+    boot?: BootTimer,
   ) => {
     if (terminalized) throw new Error("agent session is terminalizing");
     const controller = new AbortController();
@@ -111,6 +116,7 @@ async function main(): Promise<void> {
       closeHub,
       onPart,
       abortSignal: controller.signal,
+      boot,
     });
     activeTurn = turn;
     void turn
@@ -180,7 +186,7 @@ async function main(): Promise<void> {
     // the same checkout, transcript, credentials, and Git branch.
     listener.setTurnInFlight(true);
     initialTurnOwned = true;
-    await controlledTurn(config.prompt, () => undefined, true);
+    await controlledTurn(config.prompt, () => undefined, true, boot);
     listener.setTurnInFlight(false);
     if (config.exitAfterTurn) await shutdown();
   } catch (error) {
@@ -193,7 +199,7 @@ async function main(): Promise<void> {
     // runHeadlessTurn has already persisted that single verdict.
     if (!initialTurnOwned) {
       try {
-        await markTurnFailed(config, error);
+        await markTurnFailed(config, error, boot);
       } catch {
         /* status best-effort; do not mask the original error */
       }

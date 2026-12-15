@@ -1,17 +1,17 @@
 # w22 · m1172 — An agent session's sandbox clones without file contents, so its first model request comes about 40 s sooner
 
-**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** todo
+**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** in progress (t001, t002, t003, t005, t006 done; t004 waits for production's pin to carry them, then measures for 7 days)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The driver clones with `--filter=blob:none`, falling back to a full clone when the remote refuses a filter | 2h | — |
-| [t002](t002.md) | The delivery baseline comes from the clone's own refs instead of 2–3 `ls-remote` calls | 1h | t001 |
-| [t003](t003.md) | `bex_agent_session_boot_seconds{phase}` times the clone, the checkout, setup and the first model request | 1h | — |
+| [t001](done/t001.md) | The driver clones with `--filter=blob:none`, falling back to a full clone when the remote refuses a filter — **DONE** | 2h | — |
+| [t002](done/t002.md) | The delivery baseline comes from the clone's own refs instead of 2–3 `ls-remote` calls — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | `bex_agent_session_boot_seconds{phase}` times the clone, the checkout, setup and the first model request — **DONE** | 1h | — |
 | [t004](t004.md) | Production before and after: time to the first model request, and git credential mints per turn | 45m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~5h50m**.
@@ -21,6 +21,30 @@ Total: **7 tasks, ~5h50m**.
 1. Driver tests: the first clone passes `--filter=blob:none` and falls back to a full clone when the remote refuses it, and a fresh clone's dispatch runs no `ls-remote`.
 2. On production, over the 7 days after the pin and the agent image that carry t001 to t003: sandbox running → first model request has a p50 of at most 30 s and a p90 of at most 40 s on the larger repository sessions use (before: 66 s and 71.2 s), and prompt accepted → first model request has a p50 of at most 35 s (before: 69 s).
 3. Over the same 7 days, git credential mints per turn are no higher than before (about 31), and `bex_agent_session_boot_seconds` has a sample for every phase of every turn.
+
+## Progress (2026-12-15)
+
+- **t001, t002, t003, t005, t006 done.**
+  - The first clone is `git clone --filter=blob:none`; a remote that answers `filter '…' not supported` gets a full clone in the same attempt (`cloneWithRetry`).
+  - A fresh clone's baseline comes from its own refs: a dispatch makes exactly the requests a bare `git clone --filter=blob:none` makes, where it made two more `ls-remote` calls (four requests) before.
+  - A checkout that was already there reads both branches in one `ls-remote` and fetches what it lacks in one fetch from `origin`.
+  - `hasCommit` is `git rev-list --no-walk --missing=allow-any`, which never fetches. Found while doing t001: in a blobless clone the old `cat-file -e` fetched a missing commit with its whole history, and the delivery check asks about the live base head after every turn, so every turn whose base moved would have downloaded the repository's history again.
+  - The driver times `clone`, `checkout`, `setup` and `first_model_request` in consecutive phases. `first_model_request` ends when the agent is handed the prompt, which the driver can see; the agent sends its model request right after. The status of the turn each sandbox was started for carries them as `boot` (a later turn in the same sandbox has no boot, and a checkout that was already there has no `clone`, so definition of done point 3 counts `clone` against fresh clones), and bex-api exports `bex_agent_session_boot_seconds{phase}` after the turn's terminal CAS, with every series created at startup. [ADR047 § w22/m1172](../../../docs/ADR047-cloud-coding-agent-sessions.md#w22m1172--a-session-clones-without-file-contents-and-its-boot-is-timed-by-phase-2026-12-15) records the design.
+- **t005 and t006.** `/simplify` shared the commit-push test helper and the origin/<branch> read with the delivery check, ran the clone's local reads together, and passes the boot timer explicitly. Tests cover the blobless clone and a remote that refuses the filter, a dispatch's requests, a later turn's clone of an existing session branch, an unnamed and a missing base branch, a checkout that was already there (one `ls-remote`, one fetch), the agent's commit, rebase onto a moved base and push over smart HTTP, a delivery check that fetches nothing, the boot phases of a dispatching, a later and a failed turn, and bex-api's histogram (series at zero before the first boot, unknown phases and impossible values refused, a failed turn's ended phases observed once). Each failed with its change put back.
+- **t001 step 2, measured on this repository** (889 MiB pack, served over smart HTTP and with the agent image's git 2.39.5):
+
+  | | full clone | blobless |
+  | --- | --- | --- |
+  | clone, 2 CPUs, local server | 20.7 s, 822 MiB | 9.5 s, 108 MiB |
+  | the dispatch's requests (clone and baseline) | 7 | 6 |
+  | `status`, `log --oneline`, `diff origin/main...HEAD`, commit, worktree `grep` | 0 | 0 |
+  | `show HEAD~1`, `diff HEAD~5`, `log -p -3` | 0 | 1 fetch each |
+  | `log -p -5 -- <file>` | 0 | 3 fetches |
+  | `blame` of a file with about 50 revisions | 0 | 47 fetches |
+  | `rebase` onto a base 30 commits newer | 0 | 0 |
+
+  Each fetch is two requests and two credential mints. The driver's own `ensureRepo` against `https://github.com/bex-co/bex.git` from a laptop: 27.9 s and 122 MiB, and GitHub served the on-demand fetches. `--filter=blob:limit=100k` is the fallback if t004 finds more mints per turn: 183 MiB and 12.3 s on the same 2 CPUs, with every file under 100 KiB local.
+- **Not run:** t001's `dev-N` check that a session clones, commits and opens a pull request from a blobless clone. `dev-10` has no GitHub App credentials staged (`.agent/github-app.env`), and its throwaway identity cannot mint the installation token a clone through the proxy needs. Driver tests over smart HTTP cover the clone, a commit, a rebase onto a base that moved and the push; t004 checks on production that sessions still open pull requests.
 
 ## Source + Goal linkage
 

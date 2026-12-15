@@ -25,6 +25,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readdir, rm } from "node:fs/promises";
+import type { BootTimer } from "./boot.js";
 import { withGitAuthRetry } from "./git-auth-retry.js";
 
 const run = promisify(execFile);
@@ -107,66 +108,59 @@ async function validBranch(cwd: string, branch: string): Promise<void> {
   await git(cwd, ["check-ref-format", "--branch", branch]);
 }
 
-async function remoteBaseBranch(
-  cwd: string,
-  repoUrl: string,
-  fallback: string,
-): Promise<string> {
-  if (fallback) {
-    await validBranch(cwd, fallback);
-    return fallback;
-  }
-  const advertised = await gitRemote(cwd, [
-    "ls-remote",
-    "--symref",
-    repoUrl,
-    "HEAD",
-  ]);
-  const match = advertised.match(/^ref: refs\/heads\/(.+)\tHEAD$/m);
-  const branch = match?.[1] || "main";
-  await validBranch(cwd, branch);
-  return branch;
-}
+const objectIDPattern = /^[0-9a-f]{40,64}$/;
 
-// remoteOid reads a branch head from the session Git proxy. Setup retries the
-// startup authorization race; the post-turn delivery check probes once.
+// remoteOid reads a branch head from the session Git proxy, once: the
+// post-turn delivery check's probe.
 export async function remoteOid(
   cwd: string,
   repoUrl: string,
   branch: string,
-  { retry = true }: { retry?: boolean } = {},
 ): Promise<string> {
-  const args = ["ls-remote", "--refs", repoUrl, `refs/heads/${branch}`];
-  const output = retry ? await gitRemote(cwd, args) : await git(cwd, args);
+  const output = await git(cwd, [
+    "ls-remote",
+    "--refs",
+    repoUrl,
+    `refs/heads/${branch}`,
+  ]);
   if (!output) return "";
-  const oid = output.split(/\s+/, 1)[0];
-  if (!/^[0-9a-f]{40,64}$/.test(oid))
+  return objectID(output.split(/\s+/, 1)[0]);
+}
+
+function objectID(oid: string): string {
+  if (!objectIDPattern.test(oid))
     throw new Error("Git remote returned an invalid object ID");
   return oid;
 }
 
 // hasCommit reports whether oid names a commit present in the local object
-// database.
+// database. It never fetches: asked about a commit it lacks, git in a
+// blobless clone would fetch it from origin, with all of its history, before
+// answering.
 export async function hasCommit(cwd: string, oid: string): Promise<boolean> {
-  if (!oid) return false;
+  if (!objectIDPattern.test(oid)) return false;
   try {
-    await git(cwd, ["cat-file", "-e", `${oid}^{commit}`]);
-    return true;
+    const listed = await git(cwd, [
+      "rev-list",
+      "--no-walk",
+      "--missing=allow-any",
+      oid,
+    ]);
+    return listed === oid;
   } catch {
     return false;
   }
 }
 
-async function fetchOid(
-  cwd: string,
-  repoUrl: string,
-  oid: string,
-): Promise<void> {
-  if (await hasCommit(cwd, oid)) return;
-  await gitRemote(cwd, ["fetch", "--no-tags", repoUrl, oid]);
-  if (!(await hasCommit(cwd, oid))) {
-    throw new Error(`Git remote did not provide commit ${oid}`);
-  }
+// trackedOid is the commit this checkout's origin/<branch> names, "" when it
+// has none.
+export async function trackedOid(cwd: string, branch: string): Promise<string> {
+  return git(cwd, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `refs/remotes/origin/${branch}^{commit}`,
+  ]).catch(() => "");
 }
 
 // gitRemote retries ls-remote/fetch against the session git proxy. A pre-cloned
@@ -176,27 +170,107 @@ async function gitRemote(cwd: string, args: string[]): Promise<string> {
   return withGitAuthRetry(() => git(cwd, args));
 }
 
-async function captureDeliveryBaseline(
+function missingBase(baseBranch: string): Error {
+  return new Error(`remote base branch ${baseBranch} does not exist`);
+}
+
+// clonedBaseline reads the delivery baseline from the refs a fresh clone
+// just fetched: origin's branches as of seconds ago, so it makes no request
+// of its own, where each one is a credential mint on the proxy.
+async function clonedBaseline(
   config: RepoSetupConfig,
 ): Promise<DeliveryBaseline> {
-  const baseBranch = await remoteBaseBranch(
-    config.cwd,
-    config.repoUrl,
-    config.baseBranch,
-  );
-  await validBranch(config.cwd, config.branch);
-  const baseOid = await remoteOid(config.cwd, config.repoUrl, baseBranch);
-  if (!baseOid)
-    throw new Error(`remote base branch ${baseBranch} does not exist`);
-  const remoteBranchOid = await remoteOid(
-    config.cwd,
-    config.repoUrl,
-    config.branch,
-  );
-  await fetchOid(config.cwd, config.repoUrl, baseOid);
-  if (remoteBranchOid)
-    await fetchOid(config.cwd, config.repoUrl, remoteBranchOid);
+  const { cwd } = config;
+  let baseBranch = config.baseBranch;
+  if (!baseBranch) {
+    // The clone points refs/remotes/origin/HEAD at origin's default branch.
+    const head = await git(cwd, [
+      "symbolic-ref",
+      "--quiet",
+      "refs/remotes/origin/HEAD",
+    ]).catch(() => "");
+    baseBranch = head.match(/^refs\/remotes\/origin\/(.+)$/)?.[1] || "main";
+  }
+  const [, baseOid, remoteBranchOid] = await Promise.all([
+    validBranch(cwd, baseBranch),
+    trackedOid(cwd, baseBranch),
+    trackedOid(cwd, config.branch),
+  ]);
+  if (!baseOid) throw missingBase(baseBranch);
   return { baseBranch, baseOid, remoteBranchOid };
+}
+
+// remoteBaseline reads the delivery baseline for a checkout that was already
+// there (a snapshot build's image, a stopped turn's disk, a restarted
+// driver), whose refs are as old as the checkout: one ls-remote reads the
+// base branch (from origin's HEAD when none is named) and the session
+// branch, and one fetch brings in the commits the checkout lacks.
+async function remoteBaseline(
+  config: RepoSetupConfig,
+): Promise<DeliveryBaseline> {
+  const { cwd, repoUrl, branch } = config;
+  if (config.baseBranch) await validBranch(cwd, config.baseBranch);
+  const branchRef = `refs/heads/${branch}`;
+  const listed = await gitRemote(cwd, [
+    "ls-remote",
+    ...(config.baseBranch
+      ? [repoUrl, `refs/heads/${config.baseBranch}`]
+      : ["--symref", repoUrl, "HEAD"]),
+    branchRef,
+  ]);
+  const oids = new Map<string, string>();
+  let headBranch = "";
+  for (const line of listed.split("\n")) {
+    const [left, name] = line.split("\t");
+    const symref = left?.match(/^ref: refs\/heads\/(.+)$/);
+    if (symref && name === "HEAD") headBranch = symref[1];
+    else if (name) oids.set(name, objectID(left));
+  }
+  const baseBranch = config.baseBranch || headBranch || "main";
+  if (!config.baseBranch) await validBranch(cwd, baseBranch);
+  // origin's HEAD, when it names the default branch, has its commit.
+  const baseOid = config.baseBranch
+    ? oids.get(`refs/heads/${baseBranch}`)
+    : headBranch && oids.get("HEAD");
+  if (!baseOid) throw missingBase(baseBranch);
+  const remoteBranchOid = oids.get(branchRef) ?? "";
+  const lacking = async (oids: string[]) => {
+    const present = await Promise.all(oids.map((oid) => hasCommit(cwd, oid)));
+    return oids.filter((_, i) => !present[i]);
+  };
+  const missing = await lacking([
+    ...new Set([baseOid, remoteBranchOid].filter(Boolean)),
+  ]);
+  if (missing.length > 0) {
+    // From origin, which setup just pointed at repoUrl, so that a blobless
+    // clone's own filter applies.
+    await gitRemote(cwd, ["fetch", "--no-tags", "origin", ...missing]);
+    const [still] = await lacking(missing);
+    if (still) throw new Error(`Git remote did not provide commit ${still}`);
+  }
+  return { baseBranch, baseOid, remoteBranchOid };
+}
+
+// The first clone fetches commits and trees but no file contents:
+// the checkout then downloads only the files of the commit it checks out, and
+// git fetches any other file contents from origin when something first reads
+// them (`git log -p`, `git blame`, checking out another commit). Unlike a
+// shallow clone it keeps every commit, so the merge base with the base branch
+// is there for the pull request.
+export const sessionCloneFilter = "blob:none";
+
+// filterRefused reports a clone that failed because the remote does not serve
+// the filter: upload-pack answers `filter '<spec>' not supported`, or that
+// filtering was not negotiated. A remote that never advertised filtering is
+// not one: git warns and clones in full by itself.
+function filterRefused(error: unknown): boolean {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  return (
+    typeof stderr === "string" &&
+    /\bfilter\b[^\n]*\bnot supported\b|filtering capability not negotiated/i.test(
+      stderr,
+    )
+  );
 }
 
 // cloneWithRetry clones the session repo, retrying a transient authorization
@@ -208,18 +282,48 @@ async function captureDeliveryBaseline(
 // until the id is persisted a few seconds later. Retrying with backoff turns that
 // startup race into a brief delay instead of a failed session; each retry cleans
 // any partial clone so `git clone .` sees an empty directory.
+//
+// With a filter, a remote that refuses it gets a full clone in the same
+// attempt, and so does every retry after it.
 export async function cloneWithRetry(
   cwd: string,
   repoUrl: string,
   {
     flags = [],
+    filter = "",
     ...retry
-  }: { flags?: string[]; attempts?: number; delayMs?: number } = {},
+  }: {
+    flags?: string[];
+    filter?: string;
+    attempts?: number;
+    delayMs?: number;
+  } = {},
 ): Promise<void> {
-  await withGitAuthRetry(() => git(cwd, ["clone", ...flags, repoUrl, "."]), {
-    ...retry,
-    onRetry: () => cleanDirectory(cwd),
-  });
+  let filtered = filter !== "";
+  const clone = () =>
+    git(cwd, [
+      "clone",
+      ...(filtered ? [`--filter=${filter}`] : []),
+      ...flags,
+      repoUrl,
+      ".",
+    ]);
+  await withGitAuthRetry(
+    async () => {
+      try {
+        await clone();
+      } catch (error) {
+        if (!filtered || !filterRefused(error)) throw error;
+        console.warn(
+          `the Git remote refused --filter=${filter}; cloning in full`,
+        );
+        filtered = false;
+        await cleanDirectory(cwd);
+        await clone();
+      }
+    },
+    { ...retry, onRetry: () => cleanDirectory(cwd) },
+  );
 }
 
 // cleanDirectory empties a directory (removing a failed clone's partial state)
@@ -239,16 +343,21 @@ async function cleanDirectory(cwd: string): Promise<void> {
 // Pod-bound gateway smart-HTTP proxy; no GitHub credential enters this process
 // or .git/config. Repo-local identity, push.default=current and the branch
 // upstream make a plain `git commit` + `git push` by the agent land on the
-// bound branch.
+// bound branch. boot, when given, times the clone and the checkout
+// (boot.ts).
 export async function ensureRepo(
   config: RepoSetupConfig,
+  boot?: BootTimer,
 ): Promise<EnsureRepoResult> {
   if (!config.repoUrl) {
     throw new Error("BEX_AGENT_REPO_URL is required for delivery");
   }
   const existing = await isGitRepo(config.cwd);
   if (!existing) {
-    await cloneWithRetry(config.cwd, config.repoUrl);
+    await cloneWithRetry(config.cwd, config.repoUrl, {
+      filter: sessionCloneFilter,
+    });
+    boot?.end("clone");
   }
   // A snapshot build's image (ADR111 D4) holds the default branch as the
   // build left it. The session starts from the latest code instead, as
@@ -261,8 +370,12 @@ export async function ensureRepo(
     (await currentBranch(config.cwd)) !== config.branch;
   // A pre-cloned workspace is tenant-controlled state. Reset origin to
   // the control-plane supplied proxy before reading any remote identity.
-  await git(config.cwd, ["remote", "set-url", "origin", config.repoUrl]);
-  const baseline = await captureDeliveryBaseline(config);
+  if (existing)
+    await git(config.cwd, ["remote", "set-url", "origin", config.repoUrl]);
+  await validBranch(config.cwd, config.branch);
+  const baseline = existing
+    ? await remoteBaseline(config)
+    : await clonedBaseline(config);
   if (existing && !fromImage) {
     // Preserve existing commits and working-tree edits, but put them on the
     // session ref; the agent delivers them on its next turn.
@@ -289,6 +402,7 @@ export async function ensureRepo(
   }
   await configureAgentGit(config);
   config.deliveryBaseline = baseline;
+  boot?.end("checkout");
   return { baseline, setupBaked: existing && Boolean(config.prebuilt) };
 }
 

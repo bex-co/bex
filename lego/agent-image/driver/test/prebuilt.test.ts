@@ -31,6 +31,7 @@ import { UIMessageStreamHub } from "../src/stream-hub.js";
 import {
   childEnv,
   git,
+  pushToRemote,
   seedBareRemote,
   tempConfig,
   type TestConfig,
@@ -48,38 +49,15 @@ const environment: RepoEnvironment = {
   checks: [{ name: "test", run: "npm test" }],
 };
 
-// pushCommit commits files onto the remote's main branch.
-async function pushCommit(
-  root: string,
-  remote: string,
-  files: Record<string, string>,
-  message: string,
-): Promise<string> {
-  const clone = await mkdtemp(path.join(root, "push-"));
-  git(clone, ["clone", "-q", remote, "."]);
-  git(clone, ["config", "user.email", "dev@bex.co"]);
-  git(clone, ["config", "user.name", "dev"]);
-  for (const [name, contents] of Object.entries(files)) {
-    await writeFile(path.join(clone, name), contents);
-  }
-  git(clone, ["add", "-A"]);
-  git(clone, ["commit", "-q", "-m", message]);
-  git(clone, ["push", "-q", "origin", "main"]);
-  return git(clone, ["rev-parse", "HEAD"]);
-}
-
 // snapshotImage builds the environment into a workspace the way a build
 // sandbox does, then moves the remote's main past it: the session must start
 // from the newer commit.
 async function snapshotImage() {
   const image = await tempConfig();
   const remote = await seedBareRemote(image.root);
-  await pushCommit(
-    image.root,
-    remote,
-    { ".gitignore": "node_modules/\n.setup-runs\n" },
-    "ignore deps",
-  );
+  await pushToRemote(image.root, remote, "main", {
+    ".gitignore": "node_modules/\n.setup-runs\n",
+  });
   const built = await runBuild(
     {
       cwd: image.cwd,
@@ -95,12 +73,9 @@ async function snapshotImage() {
     { env: { PATH: process.env.PATH ?? "" }, cloneRetry: { attempts: 1 } },
   );
   assert.equal(built.state, "succeeded");
-  const latest = await pushCommit(
-    image.root,
-    remote,
-    { "README.md": "latest\n" },
-    "the latest code",
-  );
+  const latest = await pushToRemote(image.root, remote, "main", {
+    "README.md": "latest\n",
+  });
   return { workspace: image.cwd, remote, latest, built };
 }
 
