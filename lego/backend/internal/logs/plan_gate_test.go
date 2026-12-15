@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/gorilla/websocket"
 )
@@ -210,6 +211,57 @@ func TestRequestLogsValidateAndScopeBeforePlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
+		})
+	}
+}
+
+// A project Request Logs view over the resource cap meets the cap refusal
+// before the plan gate, as a REST/MCP scoped read does (resolveLogScope
+// refuses the cap inside ResolveScope, before its own gate): the two
+// sibling paths must not disagree on an over-cap Hobby read. The gate
+// itself is not waived for any in-cap view, an empty scope included
+// (ADR010; the #518 closing): a Hobby project with no web service still
+// answers PLAN_FEATURE_REQUIRED, not an empty page.
+func TestProjectRequestLogsCapRefusalRunsBeforePlanGate(t *testing.T) {
+	webServices := func(n int) []savedsearch.Resource {
+		out := make([]savedsearch.Resource, n)
+		for i := range out {
+			out[i] = savedsearch.Resource{ID: fmt.Sprintf("srv-%03d", i), Name: "s", Type: "web_service"}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		resources []savedsearch.Resource // nil: the fixture project
+		wantCode  string
+		wantPlanN int
+	}{
+		{"over the cap on Hobby meets the cap, not the plan", webServices(maxLogResources + 1), savedsearch.TooManyResourcesCode, 0},
+		{"in-cap on Hobby still meets the plan gate", nil, core.PlanFeatureRequiredCode, 1},
+		{"empty scope on Hobby still meets the plan gate", []savedsearch.Resource{{ID: projectCron, Name: "nightly-report", Type: "cron_job"}}, core.PlanFeatureRequiredCode, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, project := projectFixture()
+			if tc.resources != nil {
+				project.set(tc.resources...)
+			}
+			planN := 0
+			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) {
+				planN++
+				return "hobby", nil
+			})
+			v, err := newProjectView("prj-observed", "", nil, &LogQuery{Types: []string{LogTypeRequest}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = svc.resolveProjectView(context.Background(), v, nil)
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != tc.wantCode {
+				t.Fatalf("err = %v, want coded %s", err, tc.wantCode)
+			}
+			if planN != tc.wantPlanN {
+				t.Fatalf("plan source consulted %d times, want %d", planN, tc.wantPlanN)
+			}
 		})
 	}
 }

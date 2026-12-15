@@ -143,8 +143,9 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 // logs the caller may read. A caller without log access to the workspace
 // reads an empty scope, decided by one quiet probe so the denial is not
 // audited once per resource; a resource that then refuses or is gone is
-// dropped. Neither is ever named. A scope above maxLogResources is refused,
-// and Request Logs answers the workspace plan's request-log rule first.
+// dropped. Neither is ever named. A scope above maxLogResources is refused
+// first, as resolveLogScope refuses it, and a Request Logs view then answers
+// the workspace plan's request-log rule whatever the scope holds.
 //
 // A resource in followed is one a live tail already follows: its follower
 // re-checks its access on its own watchdog, so a re-resolution keeps it
@@ -167,6 +168,14 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 }
 
 func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []savedsearch.Resource, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
+	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
+	if len(scoped) > maxLogResources {
+		return "", nil, core.NewBadRequestError(
+			savedsearch.TooManyResourcesCode,
+			fmt.Sprintf("this view reads %d resources, and one project log query reads at most %d; provide resource or narrow it with an Environment, Resource or Resource Type filter", len(scoped), maxLogResources),
+			map[string]any{"resources": len(scoped), "maxResources": maxLogResources},
+		)
+	}
 	if v.viewType == savedsearch.TypeRequestLogs {
 		wp, err := s.workspacePlanOf(ctx, workspace)
 		if err != nil {
@@ -175,14 +184,6 @@ func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []
 		if wp.ok && !core.PlanAllows(wp.plan, core.FeatureRequestLogs) {
 			return "", nil, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
 		}
-	}
-	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
-	if len(scoped) > maxLogResources {
-		return "", nil, core.NewBadRequestError(
-			savedsearch.TooManyResourcesCode,
-			fmt.Sprintf("this view reads %d resources, and one project log query reads at most %d; provide resource or narrow it with an Environment, Resource or Resource Type filter", len(scoped), maxLogResources),
-			map[string]any{"resources": len(scoped), "maxResources": maxLogResources},
-		)
 	}
 	readable, err := s.filterReadableLogResources(ctx, workspace, scoped, followed)
 	if err != nil {
