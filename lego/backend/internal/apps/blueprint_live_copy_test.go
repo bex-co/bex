@@ -219,6 +219,55 @@ services:
 	}
 }
 
+// An excluded platform variable an existing service sets itself is that
+// service's own setting, so an out-of-file copy takes it like any live
+// value; excluded only while no source sets it (the refusal above). Adding
+// the source to the file must not be what makes the copy work.
+func TestBlueprintCopiesAnExcludedPlatformVariableSetOutsideTheFile(t *testing.T) {
+	const consumer = `
+services:
+  - name: consumer
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPIED_CPU
+        fromService: {type: pserv, name: shared-api, envVarKey: RENDER_CPU_COUNT}
+`
+	declared := sharedSourceManifest + `  - name: consumer
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPIED_CPU
+        fromService: {type: pserv, name: shared-api, envVarKey: RENDER_CPU_COUNT}
+`
+	for _, tc := range []struct{ name, manifest string }{
+		{"existing service", consumer},
+		{"declared sibling", declared},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, sec := newCopyEnvService()
+			ctx := context.Background()
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: sharedSourceManifest}); err != nil {
+				t.Fatalf("source: %v", err)
+			}
+			if _, err := sec.SetEnvVar(ctx, "shared-api", "RENDER_CPU_COUNT", secrets.EnvVarWrite{Value: "2"}); err != nil {
+				t.Fatal(err)
+			}
+			if v, err := svc.ValidateBlueprint(ctx, "", tc.manifest, ""); err != nil || !v.Valid {
+				t.Fatalf("validation = %+v, %v; want valid", v, err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: tc.manifest}); err != nil {
+				t.Fatalf("consumer: %v", err)
+			}
+			if got := storeValue(t, sec, "consumer", "COPIED_CPU"); got != "2" {
+				t.Fatalf("consumer COPIED_CPU = %q, want the source's own 2", got)
+			}
+		})
+	}
+}
+
 type keyGrantsFunc func(ctx context.Context, clientID string) (core.KeyGrant, error)
 
 func (f keyGrantsFunc) APIKeyGrant(ctx context.Context, clientID string) (core.KeyGrant, error) {

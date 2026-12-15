@@ -3867,7 +3867,16 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	if renderenv.IsPlatformName(ref.EnvVarKey) {
 		if _, defined := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; !defined && !idx.serviceGenerated[ref.Name][ref.EnvVarKey] {
 			if renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
-				return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
+				// The file gives the sibling no value, but one it runs
+				// with — set in its store or a linked group outside the
+				// file — is its own setting and copies live, as below;
+				// only a variable no source sets is refused as excluded,
+				// by liveCopyProblems at apply time.
+				if err := addStoreCopy(svc, r, generatedCopy{live: true}); err != nil {
+					return err
+				}
+				recordDep()
+				return nil
 			}
 			if !platformVarForType(ref.EnvVarKey, idx.serviceTypes[ref.Name]) {
 				return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, which a %s does not have", ref.Name, ref.EnvVarKey, idx.serviceTypes[ref.Name]))
@@ -3947,7 +3956,11 @@ func classifyExistingCopy(svc *parsedService, r envRef) error {
 	ref := r.FromService
 	if renderenv.IsPlatformName(ref.EnvVarKey) {
 		if renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
-			return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
+			// As for a declared sibling: an explicit setting on the
+			// existing service or its groups is its own value and copies
+			// live; only a variable no source sets is refused as
+			// excluded, by liveCopyProblems at apply time.
+			return addStoreCopy(svc, r, generatedCopy{live: true})
 		}
 		svc.hostRefs = append(svc.hostRefs, hostRef{
 			key: r.Key, target: ref.Name, property: platformEnvRefProperty + ref.EnvVarKey,
