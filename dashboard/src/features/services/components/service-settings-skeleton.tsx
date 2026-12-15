@@ -52,10 +52,6 @@ import {
   EDGE_CACHE_PROFILE_COPY,
   edgeCachePlanState,
 } from "@/features/services/lib/edge-cache-state";
-import {
-  DEFAULT_SERVICE_PORT,
-  settingsPort,
-} from "@/features/services/lib/port";
 import { formatRepoLabel } from "@/features/services/lib/repo";
 import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import {
@@ -69,7 +65,6 @@ import {
   isStaticSiteType,
   publiclyRoutable,
   runsBuildCommand,
-  supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
   hasRegistryCredentialRow,
@@ -107,11 +102,6 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   autoDeploy?: boolean | null;
   autoDeployTrigger?: string | null;
   schedule?: string | null;
-  hasDisk?: boolean;
-  imagePorts?: boolean;
-  portDetected?: boolean;
-  port?: number | null;
-  configuredPort?: number | null;
   url?: string | null;
   renderSubdomainPolicy?: string | null;
   maintenanceMode?: { enabled: boolean } | null;
@@ -328,8 +318,6 @@ function GeneralCardSkeleton({
   const cron = isCronType(service.type);
   const showDataCenter = Boolean(service.dataCenter);
   const showInstanceType = !staticSite && !cron;
-  const showMaxShutdown = supportsMaxShutdownDelay(service);
-  const hasDisk = Boolean(service.hasDisk);
 
   return (
     <Card>
@@ -371,24 +359,6 @@ function GeneralCardSkeleton({
               </div>
               {service.plan === "free" ? <FreeUsageNoticeSkeleton /> : null}
             </div>
-          ) : null}
-          {showMaxShutdown ? (
-            <EditableFieldRowSkeleton
-              label={t("services.settingsMaxShutdownDelay")}
-              hint={
-                hasDisk ? (
-                  <>
-                    {t("services.maxShutdownDelayDiskReason")}{" "}
-                    <span className="font-medium">
-                      {t("services.maxShutdownDelayDiskLink")}
-                    </span>
-                  </>
-                ) : (
-                  t("services.settingsMaxShutdownDelayHint")
-                )
-              }
-              disabled={hasDisk}
-            />
           ) : null}
         </div>
       </CardContent>
@@ -1276,38 +1246,6 @@ function NotificationsCardSkeleton({
   );
 }
 
-function PortCardSkeleton({ service }: { service: SettingsSkeletonService }) {
-  const { t } = useTranslations();
-  const port = settingsPort(service);
-  const imagePorts = service.imagePorts === true;
-  const detected = !imagePorts && service.portDetected === true && port != null;
-  const hint = imagePorts
-    ? t("services.settingsPortImageHint")
-    : detected
-      ? t("services.settingsPortDetectedHint", {
-          port: String(port),
-          defaultPort: String(DEFAULT_SERVICE_PORT),
-        })
-      : t("services.settingsPortHint", {
-          defaultPort: String(DEFAULT_SERVICE_PORT),
-        });
-
-  return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t("services.settingsPortTitle")}
-        description={t("services.settingsPortDescription")}
-      />
-      <CardContent>
-        <EditableFieldRowSkeleton
-          label={t("services.settingsPort")}
-          hint={hint}
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
 function HealthChecksCardSkeleton() {
   const { t } = useTranslations();
   return (
@@ -1662,8 +1600,6 @@ export function SettingsSectionSkeleton({
       return <ServiceNetworkingCardSkeleton service={service} />;
     case "notifications":
       return <NotificationsCardSkeleton service={service} />;
-    case "port":
-      return <PortCardSkeleton service={service} />;
     case "health-checks":
       return <HealthChecksCardSkeleton />;
     case "edge-caching":

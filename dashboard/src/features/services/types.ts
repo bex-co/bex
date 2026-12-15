@@ -285,12 +285,6 @@ export interface ServiceView {
    */
   port?: number | null;
   /**
-   * The port the Settings row shows (w4/433): an image-port service's
-   * configured primary, which `port` publishes only once promoted. Null when
-   * not selected.
-   */
-  configuredPort?: number | null;
-  /**
    * Every TCP port the service's stable hostname serves (Render's
    * `serviceDetails.openPorts`, w6/m148). null for the types without a network
    * address (and when not selected); `[port]` for a configured-port service;
@@ -301,30 +295,8 @@ export interface ServiceView {
    */
   openPorts?: ServerPortView[] | null;
   /**
-   * The service's ports come from its image (an image-port private service, or
-   * a web service created without a port, w4/m243 t010). Optional: the list
-   * query does not select it.
-   */
-  imagePorts?: boolean;
-  /**
-   * An image-port service whose port is set (bex-api's configured modes), so
-   * Settings can clear it (w4/m323). Optional: not every query selects it.
-   */
-  portConfigured?: boolean;
-  /**
-   * `configuredPort` is the listener bex detected, not a saved port: the
-   * service names no port and sets no PORT, which stays 10000 (w8/338).
-   * Optional: not every query selects it.
-   */
-  portDetected?: boolean;
-  /**
-   * Seconds Kubernetes waits after SIGTERM before SIGKILL (1-300; default 30).
-   * Only web/private/background-worker services expose this setting.
-   */
-  maxShutdownDelaySeconds: number | null;
-  /**
-   * The service has a persistent disk, so it keeps the 30-second shutdown
-   * delay (w6/m548). Optional: only the by-id read selects the disk.
+   * The service has a persistent disk, which rules out scaling past one
+   * instance. Optional: only the by-id read selects the disk.
    */
   hasDisk?: boolean;
   /**

@@ -1,19 +1,19 @@
 # w1 · m1128 — The dashboard sets a service's port only through `PORT`, and Settings has no Max shutdown delay row, as on Render
 
-**Worker:** worker1 **Goal:** neither Settings nor the create flow has a port control, the port is set through the `PORT` variable or found by detection as on Render, and Settings has no Max shutdown delay row while the API and Blueprint keep the field. **Status:** todo
+**Worker:** worker1 **Goal:** neither Settings nor the create flow has a port control, the port is set through the `PORT` variable or found by detection as on Render, and Settings has no Max shutdown delay row while the API and Blueprint keep the field. **Status:** todo (t001–t003 and t005–t008 done; t004's production walk and t009 remain)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Settings drops the Port section; every hint that sent users there names `PORT` | 1h | — |
-| [t002](t002.md) | The create flow drops its Port field | 45m | — |
-| [t003](t003.md) | Settings drops the Max shutdown delay row; REST, GraphQL, MCP and Blueprint keep the field | 30m | — |
+| [t001](done/t001.md) | Settings drops the Port section; every hint that sent users there names `PORT` — **DONE** | 1h | — |
+| [t002](done/t002.md) | The create flow drops its Port field — **DONE** | 45m | — |
+| [t003](done/t003.md) | Settings drops the Max shutdown delay row; REST, GraphQL, MCP and Blueprint keep the field — **DONE** | 30m | — |
 | [t004](t004.md) | Index, loading frames and eight locales | 30m | t001, t002, t003 |
-| [t005](t005.md) | ADR018 says the dashboard sets the port through `PORT`, and records the API's explicit port as a bex extension awaiting sign-off | 30m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t005](done/t005.md) | ADR018 says the dashboard sets the port through `PORT`, and records the API's explicit port as a bex extension awaiting sign-off — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 4h30m**.

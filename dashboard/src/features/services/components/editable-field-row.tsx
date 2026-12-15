@@ -89,10 +89,6 @@ export interface EditableFieldRowProps {
    * Free plan. Text input only.
    */
   gated?: ReactNode;
-  type?: "text" | "number";
-  min?: number;
-  max?: number;
-  step?: number;
   /** Present ⇒ render a disabled Select instead of an Input (the select variant). */
   options?: readonly EditableFieldSelectOption[];
   /**
@@ -156,7 +152,7 @@ export const READ_MODE_CLASS =
  *
  * One component, three variants: pass `options` for the select variant (the
  * Notifications and Auto-Deploy rows), `comboboxOptions` for the searchable
- * combobox variant (the Branch row, w5/m54), otherwise a text/number input.
+ * combobox variant (the Branch row, w5/m54), otherwise a text input.
  */
 
 export function EditableFieldRow({
@@ -171,10 +167,6 @@ export function EditableFieldRow({
   disabled: disabledProp = false,
   disabledReason,
   gated,
-  type = "text",
-  min,
-  max,
-  step,
   options,
   comboboxOptions,
   valuePrefix,
@@ -433,10 +425,7 @@ export function EditableFieldRow({
           <GatedControl message={gated}>
             <Input
               ref={inputRef}
-              type={type}
-              min={min}
-              max={max}
-              step={step}
+              type="text"
               value={shown}
               disabled={disabled || !editing || busy}
               aria-label={label}

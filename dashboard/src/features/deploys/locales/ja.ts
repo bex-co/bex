@@ -937,7 +937,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはイメージが宣言した TCP ポート ({ports}) から選ばれたプライマリポートです。サーバーをそのいずれかのポートで 0.0.0.0 にバインドするか、サービスのポートをサーバーがリッスンしているポートに設定してください。",
+      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはイメージが宣言した TCP ポート ({ports}) から選ばれたプライマリポートです。サーバーをそのいずれかのポートで 0.0.0.0 にバインドするか、環境変数 PORT をサーバーがリッスンしているポートに設定してください。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -949,7 +949,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスの環境変数 PORT で設定されており、イメージは他の TCP ポートを宣言していません。サーバーをポート {port} で 0.0.0.0 にバインドするか、サービスのポートをサーバーがリッスンしているポートに変更してください。",
+      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスの環境変数 PORT で設定されており、イメージは他の TCP ポートを宣言していません。サーバーをポート {port} で 0.0.0.0 にバインドするか、環境変数 PORT をサーバーがリッスンしているポートに設定してください。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -966,7 +966,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスに設定されたポートで、イメージは他の TCP ポートを宣言していません。サーバーをポート {port} で 0.0.0.0 にバインドするか、サービスのポートをサーバーがリッスンしているポートに変更してください。",
+      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスに設定されたポートで、イメージは他の TCP ポートを宣言していません。サーバーをポート {port} で 0.0.0.0 にバインドするか、環境変数 PORT をサーバーがリッスンしているポートに設定してください。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -978,7 +978,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスに設定されたポートで、イメージは TCP ポート ({ports}) を宣言しています。設定でサービスのポートをサーバーがリッスンしているポートに変更するか、削除してイメージのポートを使用してください。",
+      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスに設定されたポートで、イメージは TCP ポート ({ports}) を宣言しています。環境変数 PORT をサーバーがリッスンしているポートに設定してください。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1006,7 +1006,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " プロセスはポート {port} ではなく、ポート {ports} でリッスンしています。サービスのポート（または PORT 変数）を、HTTP を提供するポートに設定してください。",
+      " プロセスはポート {port} ではなく、ポート {ports} でリッスンしています。環境変数 PORT を、HTTP を提供するポートに設定してください。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

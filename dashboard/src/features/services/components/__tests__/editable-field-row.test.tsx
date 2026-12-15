@@ -492,32 +492,6 @@ describe("EditableFieldRow", () => {
       expect(onSave).not.toHaveBeenCalled();
     });
 
-    it("Escape on a number field focuses Edit, and Enter reopens it", async () => {
-      const user = userEvent.setup();
-      render(
-        <EditableFieldRow
-          label="Port"
-          value="8846"
-          editLabel="Edit port"
-          type="number"
-          onSave={ok()}
-        />,
-      );
-
-      screen.getByRole("button", { name: "Edit port" }).focus();
-      await user.keyboard("{Enter}");
-      const input = screen.getByRole("spinbutton", { name: "Port" });
-      await user.clear(input);
-      await user.type(input, "8847");
-      await user.keyboard("{Escape}");
-
-      expect(input).toHaveValue(8846);
-      expect(screen.getByRole("button", { name: "Edit port" })).toHaveFocus();
-      await user.keyboard("{Enter}");
-      expect(input).toBeEnabled();
-      expect(input).toHaveFocus();
-    });
-
     it("keyboard activation of Cancel focuses Edit", async () => {
       const user = userEvent.setup();
       render(
@@ -727,7 +701,6 @@ describe("EditableFieldRow", () => {
   // in a real browser). Read mode keeps its single line.
   it.each([
     ["text input", "textbox", { value: "docs-site" }],
-    ["number input", "spinbutton", { value: "30", type: "number" as const }],
     [
       "combobox",
       "combobox",

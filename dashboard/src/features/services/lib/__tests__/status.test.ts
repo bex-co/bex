@@ -96,9 +96,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     renderSubdomainPolicy: null,
     healthCheckPath: null,
     port: 3000,
-    configuredPort: 3000,
-    portConfigured: false,
-    maxShutdownDelaySeconds: null,
     preDeployCommand: null,
     publishPath: null,
     routes: [],
@@ -171,12 +168,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     renderSubdomainPolicy: null,
     healthCheckPath: null,
     port: 3000,
-    configuredPort: 3000,
-    portConfigured: false,
-    portDetected: false,
     openPorts: null,
-    imagePorts: false,
-    maxShutdownDelaySeconds: null,
     preDeployCommand: null,
     schedule: null,
     command: null,
@@ -380,10 +372,8 @@ describe("toServiceView", () => {
       // The list node does not select the port, so the mapper reports null
       // rather than inventing the platform default (w4/m121/t003).
       port: null,
-      configuredPort: null,
       // Nor the open ports: null (unknown), never [] (discovery pending).
       openPorts: null,
-      maxShutdownDelaySeconds: null,
       preDeployCommand: null,
       publishPath: null,
       routes: [],
@@ -706,17 +696,6 @@ describe("toServiceView", () => {
         }),
       ).openPorts,
     ).toEqual([{ port: 9000, protocol: "TCP" }]);
-  });
-
-  // w8/338: Settings tells a detected port from a saved one.
-  it("carries a detected port's flag only from the detail query", () => {
-    const detected = toServiceView(
-      server({ port: 80, configuredPort: 80, portDetected: true }),
-    );
-    expect(detected.portDetected).toBe(true);
-    expect(detected.configuredPort).toBe(80);
-    expect(toServiceView(server()).portDetected).toBe(false);
-    expect(toServiceView(node()).portDetected).toBeUndefined();
   });
 
   it("leaves slug null for a list node (not selected by the services query)", () => {

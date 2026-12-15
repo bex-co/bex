@@ -343,12 +343,16 @@ var deployReasonTemplates = map[string]string{
 // registry provider's status page" (render.com/docs/deploying-an-image).
 const registryUnavailableRemedy = "Wait and deploy again, or check the registry provider's status page"
 
-// The parts' shared wording.
+// The parts' shared wording. A fix that moves the port names the PORT
+// environment variable, the one way Render's dashboard sets a service's port
+// ("You can override this value by setting the environment variable",
+// render.com/docs/web-services): bex's dashboard has no port setting either
+// (w1/m1128).
 const (
 	hintNothingAccepted = " Nothing accepted a TCP connection on port {port}, "
 	hintSetByEnv        = "set by the service's PORT environment variable; "
 	hintSetByConfigured = "set by the service's configured port; "
-	hintNoOtherPort     = "the image declares no other TCP port. Bind the server to 0.0.0.0 on port {port}, or change the service's port to the one it listens on."
+	hintNoOtherPort     = "the image declares no other TCP port. Bind the server to 0.0.0.0 on port {port}, or set the PORT environment variable to the port it listens on."
 	hintDeclaresPorts   = "the image declares TCP ports ({ports})."
 	hintDeclaredPrimary = "the primary port selected from the image's declared TCP ports ({ports})."
 	hintNoOpenPort      = " No open port was detected on the instance: the server must bind host 0.0.0.0 on "
@@ -363,17 +367,17 @@ const (
 // parameter.
 var deployReasonPartTemplates = map[string]string{
 	DeployReasonHintImageDefaultPort:       hintNothingAccepted + "the default because the image declares no TCP ports. The server must bind host 0.0.0.0 on the port in PORT ({port}).",
-	DeployReasonHintImageDeclaredPorts:     hintNothingAccepted + hintDeclaredPrimary + " Bind the server to 0.0.0.0 on one of those ports, or set the service's port to the one it listens on.",
+	DeployReasonHintImageDeclaredPorts:     hintNothingAccepted + hintDeclaredPrimary + " Bind the server to 0.0.0.0 on one of those ports, or set the PORT environment variable to the port it listens on.",
 	DeployReasonHintWebImageDeclaredPorts:  hintNothingAccepted + hintDeclaredPrimary + " The server must bind host 0.0.0.0 on the port in PORT ({env}), or on one of the image's declared ports.",
 	DeployReasonHintEnvPortOnly:            hintNothingAccepted + hintSetByEnv + hintNoOtherPort,
 	DeployReasonHintConfiguredPortOnly:     hintNothingAccepted + hintSetByConfigured + hintNoOtherPort,
 	DeployReasonHintEnvPortDeclared:        hintNothingAccepted + hintSetByEnv + hintDeclaresPorts + " Change the PORT environment variable to the port it listens on, or remove it to use the image's port.",
-	DeployReasonHintConfiguredPortDeclared: hintNothingAccepted + hintSetByConfigured + hintDeclaresPorts + " Change the service's port in Settings to the one it listens on, or remove it to use the image's port.",
+	DeployReasonHintConfiguredPortDeclared: hintNothingAccepted + hintSetByConfigured + hintDeclaresPorts + " Set the PORT environment variable to the port it listens on.",
 	DeployReasonHintBackgroundWorker:       " If the service does not need to receive traffic on any port, create a background worker instead.",
 	DeployReasonHintNoHTTPDiscovered:       " No port answered HTTP during startup discovery.",
 	DeployReasonHintListening:              " The process is listening on port {port}.",
 	DeployReasonHintListeningAdopted:       " The process is listening on port {port}, which the service now uses.",
-	DeployReasonHintListeningPorts:         " The process is listening on ports {ports}, not on port {port}; set the service's port (or its PORT variable) to the one that serves HTTP.",
+	DeployReasonHintListeningPorts:         " The process is listening on ports {ports}, not on port {port}; set the PORT environment variable to the one that serves HTTP.",
 	DeployReasonHintListeningPrimary:       " The process is listening on port {port}, which the service now uses as its primary port.",
 	DeployReasonHintNoOpenPort:             hintNoOpenPort + "the port in PORT ({port}).",
 	DeployReasonHintNoOpenPortBefore:       hintNoOpenPort + "the port in PORT ({port}); it listened on port {previous} before.",

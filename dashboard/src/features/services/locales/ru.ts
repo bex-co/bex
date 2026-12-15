@@ -1812,42 +1812,10 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Изменить",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsMaxShutdownDelay": {
+  "services.eventsTriggerPropertyMaxShutdownDelay": {
     message: "Макс. задержка остановки",
-    description: "Settings row label for the graceful SIGTERM window",
-  },
-  "services.settingsMaxShutdownDelayHint": {
-    message:
-      "Ждать от 1 до 300 секунд после SIGTERM, прежде чем принудительно остановить процесс (по умолчанию 30).",
-    description: "Settings row help for the shutdown-delay range",
-  },
-  "services.maxShutdownDelayDiskReason": {
-    message:
-      "Задержку остановки нельзя изменить для сервиса с постоянным диском.",
     description:
-      "Settings hint replacing the range on a service with a disk (Render's rule, render.com/docs/disks); a link to the Disk tab follows",
-  },
-  "services.maxShutdownDelayDiskLink": {
-    message: "Открыть диск",
-    description:
-      "Link after maxShutdownDelayDiskReason to the service's Disk tab",
-  },
-  "services.maxShutdownDelayEdit": {
-    message: "Изменить макс. задержку остановки",
-    description: "Accessible label for the shutdown-delay edit button",
-  },
-  "services.maxShutdownDelaySuccess": {
-    message: "Макс. задержка остановки обновлена. Запущен новый деплой.",
-    description: "Toast after setMaxShutdownDelay succeeds",
-  },
-  "services.maxShutdownDelayRangeError": {
-    message: "Введите целое число секунд от {min} до {max}.",
-    description:
-      "Inline validation message for a max shutdown delay outside 1–300 or not a whole number (w4/494)",
-  },
-  "services.maxShutdownDelayError": {
-    message: "Не удалось обновить макс. задержку остановки.",
-    description: "Toast after setMaxShutdownDelay fails",
+      "A deploy's trigger: the service's Max shutdown delay property, which a change through the API or render.yaml updated (Render's dashboard has no shutdown delay setting, w1/m1128)",
   },
   "services.settingsHealthChecksTitle": {
     message: "Проверки работоспособности",
@@ -1884,58 +1852,10 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Не удалось обновить путь проверки работоспособности.",
     description: "Toast after setHealthCheckPath fails",
   },
-  "services.settingsPortTitle": {
+  "services.eventsTriggerPropertyPort": {
     message: "Порт",
-    description: "Settings tab: Port section card title",
-  },
-  "services.settingsPortDescription": {
-    message:
-      "Порт, который слушает ваш контейнер. bex направляет на него трафик и передаёт его как $PORT.",
-    description: "Settings tab: Port section card description",
-  },
-  "services.settingsPort": {
-    message: "Порт",
-    description: "Settings tab: service port row label",
-  },
-  "services.settingsPortHint": {
-    message:
-      "Порт, который слушает ваш контейнер (по умолчанию {port}). bex направляет на него трафик и передаёт его как $PORT. Переменная окружения PORT у сервиса переопределяет его, как и на Render. Сохранение запускает новый деплой и перезапускает инстансы.",
-    description: "Settings tab: service port row hint text",
-  },
-  "services.settingsPortDetected": {
-    message: "Обнаружен: {port}",
     description:
-      "Settings tab: port placeholder for a service whose serving port bex detected from the listener its process binds, while it names no port of its own (w8/338)",
-  },
-  "services.settingsPortDetectedHint": {
-    message:
-      "bex обнаружил, что ваш сервис слушает порт {port}, и направляет на него трафик. $PORT остаётся {defaultPort}, как и на Render. Введите порт, чтобы задать его явно: bex будет направлять на него трафик и передавать его как $PORT. Сохранение запускает новый деплой и перезапускает инстансы.",
-    description:
-      "Settings tab: service port row hint for a service serving on a detected port; PORT stays the default (w8/177, w8/267, w8/338)",
-  },
-  "services.settingsPortImageHint": {
-    message:
-      "Этот сервис берёт порты из инструкций EXPOSE своего образа. Порт, заданный здесь, выбирает основной слушатель — порт, на который bex направляет трафик, проверяет его работоспособность и передаёт как $PORT, — а остальные объявленные в образе TCP-порты остаются опубликованными. Очистите поле, чтобы снова использовать порт образа. Сохранение запускает новый деплой и перезапускает инстансы.",
-    description:
-      "Settings tab: service port row hint for an image-port service (a Docker-built or prebuilt-image web or private service) whose ports come from its image's EXPOSE instructions; a blank port returns it to the image's (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.settingsPortEdit": {
-    message: "Изменить порт",
-    description:
-      "Settings tab: accessible label for the service port edit-pencil button",
-  },
-  "services.portRangeError": {
-    message: "Введите порт от {min} до {max}.",
-    description:
-      "Validation message for a port outside the range the container can bind",
-  },
-  "services.portSuccess": {
-    message: "Порт обновлён. Выкатывается новый деплой.",
-    description: "Toast after setPort succeeds",
-  },
-  "services.portError": {
-    message: "Не удалось обновить порт.",
-    description: "Toast after setPort fails",
+      "A deploy's trigger: the service's Port property, which a change through the API updated (Render's dashboard has no port setting, w1/m1128)",
   },
   "services.settingsNotificationsTitle": {
     message: "Уведомления",
@@ -3991,11 +3911,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Settings: empty Health Check Path phrase in its confirmation title",
   },
-  "services.maxShutdownDelayConfirmTitle": {
-    message: "Изменить макс. задержку остановки на {value} с?",
-    description:
-      "Settings: Max shutdown delay change confirmation title (w4/616)",
-  },
   "services.preDeployConfirmTitle": {
     message: "Сменить команду перед деплоем на {value}?",
     description:
@@ -5013,12 +4928,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "docker.io/library/nginx:latest",
     description: "Create-wizard Existing Image tab input placeholder",
   },
-  "services.createImagePortHint": {
-    message:
-      "bex использует порт, объявленный в образе (EXPOSE). Укажите порт ниже, только если образ слушает порт, который не объявлен.",
-    description:
-      "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
-  },
   "services.imageCheckFullName": {
     message: "Укажите полное имя образа.",
     description:
@@ -5108,31 +5017,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Проверяем образ…",
     description:
       "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
-  },
-  "services.createFieldPort": {
-    message: "Порт",
-    description: "Create wizard: service port field label",
-  },
-  "services.createFieldPortFromImage": {
-    message: "Из образа",
-    description:
-      "Create wizard: port placeholder for an image-port service (a Docker-built or prebuilt-image web or private service), whose ports come from its image (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.createFieldPortImageHint": {
-    message: "Если оставить пустым, $PORT станет портом, объявленным в образе.",
-    description:
-      "Create wizard: port hint for an image-port private service (Docker-built or prebuilt image), whose primary is also its $PORT — blank takes the image's declared ports (w6/m148, w4/m323, w4/615)",
-  },
-  "services.createFieldPortImageHintWeb": {
-    message:
-      "Оставьте пустым, чтобы направлять трафик на порт, объявленный в образе; переменная $PORT остаётся 10000, пока вы не зададите порт.",
-    description:
-      "Create wizard: port hint for an image-port web service (Docker-built or prebuilt image) — the selected port gets the traffic, while $PORT stays Render's 10000 unless set (w4/m243, w4/615)",
-  },
-  "services.createFieldPortHint": {
-    message:
-      "Контейнер должен слушать порт {port}; bex направляет туда трафик и задаёт его как $PORT.",
-    description: "Create wizard: service port field hint",
   },
   "services.createRegistryCredentialLabel": {
     message: "Учётные данные реестра",
@@ -8085,11 +7969,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Укажите команды сборки и запуска, чтобы продолжить.",
     description:
       "Create-wizard action bar: Deploy is held until the native runtime's build and start commands are filled",
-  },
-  "services.createBlockedPort": {
-    message: "Укажите корректный порт, чтобы продолжить.",
-    description:
-      "Create-wizard action bar: Deploy is held while the port is out of range",
   },
   "services.createBlockedDisk": {
     message:

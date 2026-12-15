@@ -54,11 +54,6 @@ import { RUNTIME_DEFS, type GitRuntime } from "@/features/services/lib/runtime";
 import { ServiceSourcePicker } from "@/features/services/components/service-source-picker";
 import { CreateSourceSummary } from "@/features/services/components/create-source-summary";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
-import {
-  DEFAULT_SERVICE_PORT,
-  MAX_SERVICE_PORT,
-  MIN_SERVICE_PORT,
-} from "@/features/services/lib/port";
 import { CreateEnvVarEditor } from "@/features/services/components/create-env-var-editor";
 import { useBlankEnvRowCheck } from "@/features/services/hooks/use-blank-env-row-check";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
@@ -71,8 +66,6 @@ import {
   createFormErrors,
   isSubmittable,
   nativeCommandsMissing,
-  portDraft,
-  portIsValid,
   secretFilesInvalid,
   sourceChosen,
 } from "@/features/services/lib/create-service-input";
@@ -191,10 +184,6 @@ export function NewServicePage({
   const scheduleDescription = shape.isCronType
     ? describeCronRun(form.schedule, i18n.language)
     : null;
-  // Only a port-binding type reads the field, so a stale draft under a worker
-  // never shows an error (or blocks Submit) for a value nothing will send.
-  const portError = shape.showPort && !portIsValid(form, shape);
-  const port = portDraft(form, shape);
   const publishPathMissing = form.publishPath.trim() === "";
   const showNameError = name.name.length > 0 && !name.nameValid;
   const showNameTaken = name.nameValid && (name.nameTaken || nameConflict);
@@ -269,22 +258,17 @@ export function NewServicePage({
                       reason: t("services.createBlockedPublishPath"),
                       fieldId: "svc-publish-path",
                     }
-                  : portError
+                  : fieldErrors.diskMountPath || fieldErrors.diskSize
                     ? {
-                        reason: t("services.createBlockedPort"),
-                        fieldId: "svc-port",
+                        reason: t("services.createBlockedDisk"),
+                        fieldId: fieldErrors.diskMountPath
+                          ? "svc-disk-mount-path"
+                          : "svc-disk-size",
                       }
-                    : fieldErrors.diskMountPath || fieldErrors.diskSize
-                      ? {
-                          reason: t("services.createBlockedDisk"),
-                          fieldId: fieldErrors.diskMountPath
-                            ? "svc-disk-mount-path"
-                            : "svc-disk-size",
-                        }
-                      : // Waiting on the catalog is no fault of the user's.
-                        shape.showPlan && form.plan === "" && catalog.loading
-                        ? { reason: t("common.createBlockedLoadingPlans") }
-                        : { reason: t("common.createBlockedFields") };
+                    : // Waiting on the catalog is no fault of the user's.
+                      shape.showPlan && form.plan === "" && catalog.loading
+                      ? { reason: t("common.createBlockedLoadingPlans") }
+                      : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
     if (!canSubmit || !envKeys.admits()) return;
@@ -399,8 +383,6 @@ export function NewServicePage({
                         registryCredentialId: form.registryCredentialId,
                         onRegistryCredentialChange: (registryCredentialId) =>
                           set({ registryCredentialId }),
-                        // The Port row below explains the image's port.
-                        showPortHint: false,
                         check: { state: imageCheck, messages: "create" },
                       }
                 }
@@ -665,46 +647,6 @@ export function NewServicePage({
                   error={
                     fieldErrors.publishPath
                       ? t(fieldErrors.publishPath)
-                      : undefined
-                  }
-                />
-              ) : null}
-
-              {/* Port (w4/m121/t003): the container port bex routes to and
-                  injects as $PORT — bex's own row, kept in the main flow
-                  beside the start command because a wrong port fails the
-                  deploy. Only the port-binding types (web/private) get it:
-                  `shape.showPort` also gates the image tab's $PORT hint, so
-                  a worker, a cron job and a static site submit no `port`. */}
-              {shape.showPort ? (
-                <CreateTextField
-                  id="svc-port"
-                  label={t("services.createFieldPort")}
-                  optional
-                  value={port}
-                  onChange={(port) => set({ port })}
-                  placeholder={
-                    shape.imagePorts
-                      ? t("services.createFieldPortFromImage")
-                      : String(DEFAULT_SERVICE_PORT)
-                  }
-                  description={
-                    shape.imagePorts
-                      ? t(
-                          form.serviceType === "web_service"
-                            ? "services.createFieldPortImageHintWeb"
-                            : "services.createFieldPortImageHint",
-                        )
-                      : t("services.createFieldPortHint", {
-                          port: port.trim() || String(DEFAULT_SERVICE_PORT),
-                        })
-                  }
-                  error={
-                    portError
-                      ? t("services.portRangeError", {
-                          min: String(MIN_SERVICE_PORT),
-                          max: String(MAX_SERVICE_PORT),
-                        })
                       : undefined
                   }
                 />

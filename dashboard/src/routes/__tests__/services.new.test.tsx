@@ -1574,7 +1574,7 @@ describe("NewServicePage", () => {
     });
 
     // w4/182: a mistyped or legacy ?type= opens the plain web wizard — the Web
-    // heading and its Port field — never a typeless hybrid.
+    // heading and its Free plan — never a typeless hybrid.
     it.each(["worker", "bogus123"])(
       "opens the default web wizard for an unknown ?type=%s",
       async (type) => {
@@ -1587,7 +1587,9 @@ describe("NewServicePage", () => {
           }),
         ).toBeInTheDocument();
         await pickRepo(user);
-        expect(screen.getByLabelText(/^Port/)).toBeInTheDocument();
+        expect(
+          screen.getByRole("radio", { name: /Free/i }),
+        ).toBeInTheDocument();
       },
     );
 
@@ -1766,13 +1768,10 @@ describe("NewServicePage", () => {
     });
   });
 
-  // w6/m43 t001: the Existing Image tab's "$PORT" hint rendered for every
-  // service type, contradicting the "no public URL" note for a worker/cron.
-  // The image's port is now explained once, by the Port row — which only the
-  // port-binding types have — not repeated under the image field.
+  // w1/m1128: Render's create form has no port field, and its Existing Image
+  // tab says nothing about a port: the image's declared port, PORT or the one
+  // bex detects serves it. No type gets a port row or a $PORT hint.
   describe("Existing Image port copy", () => {
-    const IMAGE_PORT = /the port the image declares/i;
-
     async function enterImage(type: ServiceType) {
       const user = userEvent.setup();
       const { router } = renderPage();
@@ -1785,109 +1784,53 @@ describe("NewServicePage", () => {
       );
     }
 
-    it.each(["web_service", "private_service"] as const)(
-      "explains the image's port once, on the Port row, for a %s",
-      async (type) => {
-        await enterImage(type);
-        expect(screen.getAllByText(IMAGE_PORT)).toHaveLength(1);
-        expect(screen.getByLabelText(/^Port/)).toHaveAccessibleDescription(
-          IMAGE_PORT,
-        );
-      },
-    );
-
-    it.each(["background_worker", "cron_job"] as const)(
-      "says nothing about a port for a %s, which binds none",
-      async (type) => {
-        await enterImage(type);
-        expect(screen.queryByLabelText(/^Port/)).not.toBeInTheDocument();
-        expect(screen.queryByText(IMAGE_PORT)).not.toBeInTheDocument();
-      },
-    );
-
-    // w4/615: a web service's $PORT stays Render's 10000 whatever port the
-    // image declares; a private service's primary is still its $PORT.
-    it("words the port field's hint for a web service's 10000 $PORT", async () => {
-      await enterImage("web_service");
+    it.each([
+      "web_service",
+      "private_service",
+      "background_worker",
+      "cron_job",
+    ] as const)("says nothing about a port for a %s", async (type) => {
+      await enterImage(type);
+      expect(screen.queryByLabelText(/^Port/)).not.toBeInTheDocument();
       expect(
-        screen.getByText(
-          /the \$PORT variable stays 10000 unless you set a port/,
-        ),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/becomes \$PORT/)).not.toBeInTheDocument();
-    });
-
-    it("keeps a private service's declared primary as its $PORT", async () => {
-      await enterImage("private_service");
-      expect(screen.getByText(/becomes \$PORT/)).toBeInTheDocument();
-      expect(
-        screen.queryByText(/\$PORT variable stays 10000/),
+        screen.queryByText(/the port the image declares/i),
       ).not.toBeInTheDocument();
+      expect(screen.queryByText(/\$PORT/)).not.toBeInTheDocument();
     });
   });
 
-  // w4/m121/t003: the wizard sent no port at all, so an existing image that
-  // binds anything but 3000 (nginx:alpine binds :80) came up unroutable — the
-  // live 2026-09-21 pass got a 503 from a service created exactly this way.
+  // w1/m1128: Render's create form has no port field. A service serves on
+  // PORT (10000 unless set in the form's environment), its image's declared
+  // port or the one bex detects, so the form asks for none and sends none.
   describe("service port", () => {
-    it.each(["web_service", "private_service"] as const)(
-      "defaults the port to 10000 for %s, the types that bind one",
-      async (type) => {
-        const user = userEvent.setup();
-        const { router } = renderPage();
-        await pickRepo(user);
-        await chooseType(router, type);
-
-        expect(screen.getByLabelText("Port")).toHaveValue("10000");
-        expect(
-          screen.getByText(/container must listen on port 10000/i),
-        ).toBeInTheDocument();
-      },
-    );
-
-    it.each(["background_worker", "cron_job", "static_site"] as const)(
-      "renders no port field for %s, which binds none",
-      async (type) => {
-        const user = userEvent.setup();
-        const { router } = renderPage();
-        await pickRepo(user);
-        await chooseType(router, type);
-
-        expect(screen.queryByLabelText("Port")).not.toBeInTheDocument();
-      },
-    );
-
-    it("sends the edited port on create", async () => {
+    it.each([
+      "web_service",
+      "private_service",
+      "background_worker",
+      "cron_job",
+      "static_site",
+    ] as const)("renders no port field for a %s", async (type) => {
       const user = userEvent.setup();
-      renderPage();
-      await user.click(
-        await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
-      );
-      const port = screen.getByLabelText("Port");
-      await user.clear(port);
-      await user.type(port, "8080");
-      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      const { router } = renderPage();
+      await pickRepo(user);
+      await chooseType(router, type);
 
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ port: 8080 }),
-      );
+      expect(screen.queryByLabelText(/^Port/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/container must listen on port/i),
+      ).not.toBeInTheDocument();
     });
 
-    it("blocks submit on a port outside 1-65535", async () => {
+    it("creates a web service without a port", async () => {
       const user = userEvent.setup();
       renderPage();
       await user.click(
         await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
       );
-      const port = screen.getByLabelText("Port");
-      await user.clear(port);
-      await user.type(port, "70000");
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
 
-      expect(
-        screen.getByText("Enter a port between 1 and 65535."),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
-      expect(create).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][0]).not.toHaveProperty("port");
     });
 
     // w5/m149: Render lets a service set PORT, so the wizard accepts it.
@@ -2663,13 +2606,13 @@ describe("NewServicePage with a failed plan catalog (w4/m218)", () => {
   });
 });
 
-it("keeps the service form, Port included, inside the hydration fieldset (w4/m219)", async () => {
+it("keeps the service form, Start Command included, inside the hydration fieldset (w4/m219)", async () => {
   const user = userEvent.setup();
   renderPage("/?type=web_service");
   await pickRepo(user);
   const fieldset = (await screen.findByLabelText("Name")).closest("fieldset");
   expect(fieldset).not.toBeNull();
-  expect(fieldset).toContainElement(screen.getByLabelText(/^Port/));
+  expect(fieldset).toContainElement(screen.getByLabelText("Start Command"));
 });
 
 describe("NewServicePage Build Source tab (w2/m612 t003)", () => {

@@ -209,11 +209,6 @@ vi.mock("@/features/services/hooks/use-scale-service", () => ({
 
 // Health Check Path row (w5/m21) calls setHealthCheckPath via Apollo; mock it
 // so section-presence assertions don't need an Apollo client.
-const setPort = vi.fn(async () => true);
-vi.mock("@/features/services/hooks/use-port", () => ({
-  usePort: () => ({ setPort, busy: false }),
-}));
-
 vi.mock("@/features/services/hooks/use-health-check-path", () => ({
   useHealthCheckPath: () => ({
     setHealthCheckPath: vi.fn(async () => true),
@@ -277,13 +272,6 @@ vi.mock(
     useOwnerNotificationSettings: () => ({ settings: null, loading: true }),
   }),
 );
-
-vi.mock("@/features/services/hooks/use-max-shutdown-delay", () => ({
-  useMaxShutdownDelay: () => ({
-    setMaxShutdownDelay: vi.fn(async () => true),
-    busy: false,
-  }),
-}));
 
 vi.mock("@/features/services/hooks/use-display-name", () => ({
   useDisplayName: () => ({
@@ -474,7 +462,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     command: null,
     runs: [],
     healthCheckPath: null,
-    maxShutdownDelaySeconds: 30,
     registryCredentialId: null,
     slug: null,
     internalAddress: null,
@@ -616,7 +603,6 @@ describe("settings skeleton parity", () => {
         "networking",
         "edge-caching",
         "notifications",
-        "port",
         "health-checks",
         "maintenance",
         ...END,
@@ -631,14 +617,13 @@ describe("settings skeleton parity", () => {
         "networking",
         "edge-caching",
         "notifications",
-        "port",
         "health-checks",
         "maintenance",
         ...END,
       ],
     ],
-    ["private_service", "repo", [...R, "notifications", "port", ...END]],
-    ["private_service", "image", [...W, "notifications", "port", ...END]],
+    ["private_service", "repo", [...R, "notifications", ...END]],
+    ["private_service", "image", [...W, "notifications", ...END]],
     ["background_worker", "repo", [...R, "notifications", ...END]],
     ["background_worker", "image", [...W, "notifications", ...END]],
     [
@@ -883,9 +868,6 @@ describe("ServiceSettingsPage", () => {
       "#networking",
       "#edge-caching",
       "#notifications",
-      // The port section sits beside Health Checks, the other routing-adjacent
-      // setting, for the two types that bind a port (w4/m121/t003).
-      "#port",
       "#health-checks",
       "#maintenance",
       "#delete-or-suspend",
@@ -1214,79 +1196,6 @@ describe("ServiceSettingsPage", () => {
     }
   });
 
-  // w4/m121/t003: the port control is here for the two types that bind one —
-  // and nowhere for the three that don't, whose setPort bex-api refuses
-  // outright.
-  describe("service port", () => {
-    it.each(["web_service", "private_service"])(
-      "offers a port control to a %s",
-      async (type) => {
-        serverState.service = svc({ type, port: 8080 });
-        renderSettings();
-
-        expect(
-          await screen.findByRole("spinbutton", { name: "Port" }),
-        ).toHaveValue(8080);
-        expect(await sectionHrefs()).toContain("#port");
-      },
-    );
-
-    it.each(["background_worker", "cron_job", "static_site"])(
-      "renders no port control for a %s, which binds none",
-      async (type) => {
-        serverState.service = svc({
-          type,
-          url: null,
-          repo: null,
-          port: null,
-          schedule: type === "cron_job" ? "*/15 * * * *" : null,
-        });
-        renderSettings();
-
-        // Wait for the resolved page rather than asserting on a blank frame.
-        await screen.findByText("Service Name");
-        expect(await sectionHrefs()).not.toContain("#port");
-        expect(document.getElementById("port")).toBeNull();
-        expect(
-          screen.queryByRole("spinbutton", { name: "Port" }),
-        ).not.toBeInTheDocument();
-      },
-    );
-
-    // w6/m148: the page tells the row when a private service's ports come
-    // from its image (bex-api's imagePorts). w3/m273: a configured service
-    // that binds more ports lists them too, but keeps the configured copy.
-    it.each([
-      ["whose image adds ports", 8123, [8123, 9000, 9009], true],
-      ["whose image is not read yet", null, [], true],
-      ["with one configured port", 8080, [8080], false],
-      [
-        "with a configured port and runtime listeners",
-        5432,
-        [5432, 9187],
-        false,
-      ],
-    ] as const)(
-      "picks the port hint for a private service %s",
-      async (_name, port, open, imageHint) => {
-        serverState.service = svc({
-          type: "private_service",
-          url: null,
-          port,
-          openPorts: open.map((p) => ({ port: p, protocol: "TCP" })),
-          imagePorts: imageHint,
-        });
-        renderSettings();
-
-        await screen.findByRole("spinbutton", { name: "Port" });
-        expect(
-          screen.queryByText(/other declared TCP ports stay published/) !==
-            null,
-        ).toBe(imageHint);
-      },
-    );
-  });
-
   it("shows the mutable Service Name while making the immutable id explicit", async () => {
     serverState.service = svc({
       id: "stable-service-id",
@@ -1316,7 +1225,6 @@ describe("ServiceSettingsPage", () => {
     // Manual instance count lives on the Scaling tab beside autoscaling
     // (w7/m43 — Render's placement; supersedes the w5/m16 Settings stepper).
     expect(screen.queryByText("Instance count")).not.toBeInTheDocument();
-    expect(screen.getByText("Max shutdown delay")).toBeInTheDocument();
     expect(
       screen.getByText("Deploy Hook", { selector: ":not(a)" }),
     ).toBeInTheDocument();
@@ -1521,7 +1429,7 @@ describe("ServiceSettingsPage", () => {
     [
       "web_service",
       {},
-      ["#notifications", "#service-log-stream", "#port", "#health-checks"],
+      ["#notifications", "#service-log-stream", "#health-checks"],
     ],
     [
       "cron_job",
@@ -1722,46 +1630,15 @@ describe("ServiceSettingsPage", () => {
     expect(screen.getByText("Platform Subdomain")).toBeInTheDocument();
   });
 
-  it("shows Max shutdown delay for a background_worker", async () => {
+  it("shows no instance count and no Maintenance Mode for a background_worker", async () => {
     serverState.service = svc({ type: "background_worker" });
     renderSettings();
 
-    await screen.findByText("Max shutdown delay");
+    await screen.findByText("Service Name");
     expect(screen.queryByText("Instance count")).not.toBeInTheDocument();
-    expect(screen.getByText("Max shutdown delay")).toBeInTheDocument();
     expect(
       screen.queryByText("Maintenance Mode", { selector: ":not(a)" }),
     ).not.toBeInTheDocument();
-  });
-
-  // w6/m548: a service with a disk keeps the default shutdown delay, as on
-  // Render, and the row links to the Disk tab.
-  it("shows Max shutdown delay read-only at 30 for a service with a disk", async () => {
-    serverState.service = svc({
-      type: "web_service",
-      hasDisk: true,
-      maxShutdownDelaySeconds: 30,
-    });
-    const { unmount } = renderSettings();
-
-    const input = await screen.findByRole("spinbutton", {
-      name: "Max shutdown delay",
-    });
-    expect(input).toHaveValue(30);
-    expect(
-      screen.queryByRole("button", { name: "Edit max shutdown delay" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "View disk" })).toHaveAttribute(
-      "href",
-      "/services/app/disk",
-    );
-    unmount();
-
-    serverState.service = svc({ type: "web_service", hasDisk: false });
-    renderSettings();
-    expect(
-      await screen.findByRole("button", { name: "Edit max shutdown delay" }),
-    ).toBeInTheDocument();
   });
 
   it("shows a Deploy section (schedule + command), hides Custom Domains and instance count for a cron job", async () => {
@@ -2476,7 +2353,6 @@ describe("Settings → General has no idle window (w1/m1124)", () => {
 
     await screen.findByText("Compute Plan");
     const general = document.getElementById("general") as HTMLElement;
-    expect(within(general).getByText("Max shutdown delay")).toBeVisible();
     expect(within(general).queryByText(/idle timeout/i)).toBeNull();
     expect(within(general).queryByText(/sleep/i)).toBeNull();
     expect(within(general).queryAllByRole("combobox")).toEqual([]);
@@ -2530,6 +2406,76 @@ describe("Settings → General has no idle window (w1/m1124)", () => {
       documents
         .filter(([, document]) =>
           /\b(idleTTLSeconds|setIdleTimeout)\b/.test(
+            print(document as DocumentNode),
+          ),
+        )
+        .map(([name]) => name),
+    ).toEqual([]);
+  });
+});
+
+// w1/m1128: Render's Settings have no port field and no shutdown delay
+// control. A service's port is its PORT variable, the port its image declares
+// or the one bex detects, and its shutdown delay is set through the API or
+// render.yaml. Neither the page nor its loading frame offers either, for any
+// type, and no operation the dashboard sends sets them.
+describe("Settings has no Port section and no Max shutdown delay row (w1/m1128)", () => {
+  it.each([
+    ["a repo-backed web service", { type: "web_service", port: 8080 }],
+    ["an image-backed web service", { type: "web_service", port: 80 }],
+    ["a web service with a disk", { type: "web_service", hasDisk: true }],
+    [
+      "a private service",
+      {
+        type: "private_service",
+        url: null,
+        port: 5432,
+        openPorts: [{ port: 5432, protocol: "TCP" }],
+      },
+    ],
+    ["a background worker", { type: "background_worker", url: null }],
+    ["a cron job", { type: "cron_job", url: null, schedule: "*/15 * * * *" }],
+    ["a static site", { type: "static_site" }],
+  ] satisfies [string, Partial<ServiceView>][])(
+    "offers neither on %s's page or frame",
+    async (name, over) => {
+      const service = svc({
+        ...over,
+        repo: name.includes("repo") ? "https://github.com/acme/app" : null,
+      });
+      serverState.service = service;
+      const page = renderSettings();
+
+      await screen.findByText("Service Name");
+      expect(await sectionHrefs()).not.toContain("#port");
+      expect(document.getElementById("port")).toBeNull();
+      expect(screen.queryByRole("spinbutton", { name: "Port" })).toBeNull();
+      expect(screen.queryByText("Max shutdown delay")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Edit max shutdown delay" }),
+      ).toBeNull();
+      page.unmount();
+
+      const { container } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      expect(
+        container.querySelector('[data-skeleton-region="port"]'),
+      ).toBeNull();
+      expect(container).not.toHaveTextContent("Max shutdown delay");
+      expect(container).not.toHaveTextContent(/\$PORT/);
+    },
+  );
+
+  it("sends no operation that sets a port or a shutdown delay", () => {
+    const documents = Object.entries(definitions).filter(([name]) =>
+      name.endsWith("Document"),
+    );
+    expect(documents.map(([name]) => name)).toContain("CreateServiceDocument");
+    expect(
+      documents
+        .filter(([, document]) =>
+          /\b(setPort|setMaxShutdownDelay)\b|\$port\b/.test(
             print(document as DocumentNode),
           ),
         )

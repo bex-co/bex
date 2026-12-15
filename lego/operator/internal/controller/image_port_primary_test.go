@@ -185,7 +185,10 @@ func TestImagePortStallHintNamesAConfiguredPrimary(t *testing.T) {
 		{"discovery is unchanged", web(appv1alpha1.PortModeWebImageV1, 0, 80), 80,
 			[]string{"selected from the image's declared TCP ports (80)"}, []string{"configured"}},
 		{"explicit port the image does not declare", web(appv1alpha1.PortModeWebImageConfiguredV1, 0, 80, 10000), 10000,
-			[]string{"port 10000, set by the service's configured port", "declares TCP ports (80)", "Settings"}, []string{"80, 10000", "Bind the server"}},
+			// w1/m1128: the dashboard sets a port only through PORT, as Render's
+			// does, so the fix names the variable and no Settings row.
+			[]string{"port 10000, set by the service's configured port", "declares TCP ports (80)", "Set the PORT environment variable"},
+			[]string{"80, 10000", "Bind the server", "Settings"}},
 		// w4/m323: the variable wins over any port setting, so the advice is
 		// to change or remove the variable, not the setting. On a web service
 		// it is Render's PORT fix, and the image's ports are not Render's
@@ -315,8 +318,8 @@ func TestImagePortStallHintNamesTheWebServicesPORT(t *testing.T) {
 		{"web image resolved before w4/615", app(appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1, 3000, 0, 3000), 3000,
 			[]string{"the port in PORT (3000)"}, []string{"10000"}},
 		{"private image", app(appv1alpha1.TypePrivateService, appv1alpha1.PortModeImageV1, 8123, 0, 8123, 9000), 8123,
-			[]string{"declared TCP ports (8123, 9000). Bind the server to 0.0.0.0 on one of those ports, or set the service's port"},
-			[]string{"PORT"}},
+			[]string{"declared TCP ports (8123, 9000). Bind the server to 0.0.0.0 on one of those ports, or set the PORT environment variable to the port it listens on."},
+			[]string{"service's port", "Settings", "port in PORT"}},
 	} {
 		hint := imagePortStallHint(tc.app, tc.port)
 		for _, want := range tc.want {

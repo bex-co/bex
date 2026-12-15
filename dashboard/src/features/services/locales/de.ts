@@ -1818,43 +1818,10 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Ändern",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsMaxShutdownDelay": {
+  "services.eventsTriggerPropertyMaxShutdownDelay": {
     message: "Max. Shutdown-Verzögerung",
-    description: "Settings row label for the graceful SIGTERM window",
-  },
-  "services.settingsMaxShutdownDelayHint": {
-    message:
-      "Warte 1–300 Sekunden nach SIGTERM, bevor der Prozess zwangsweise beendet wird (Standard 30).",
-    description: "Settings row help for the shutdown-delay range",
-  },
-  "services.maxShutdownDelayDiskReason": {
-    message:
-      "Die Shutdown-Verzögerung eines Service mit persistenter Disk kann nicht geändert werden.",
     description:
-      "Settings hint replacing the range on a service with a disk (Render's rule, render.com/docs/disks); a link to the Disk tab follows",
-  },
-  "services.maxShutdownDelayDiskLink": {
-    message: "Disk anzeigen",
-    description:
-      "Link after maxShutdownDelayDiskReason to the service's Disk tab",
-  },
-  "services.maxShutdownDelayEdit": {
-    message: "Max. Shutdown-Verzögerung bearbeiten",
-    description: "Accessible label for the shutdown-delay edit button",
-  },
-  "services.maxShutdownDelaySuccess": {
-    message:
-      "Max. Shutdown-Verzögerung aktualisiert. Ein neues Deployment wurde gestartet.",
-    description: "Toast after setMaxShutdownDelay succeeds",
-  },
-  "services.maxShutdownDelayRangeError": {
-    message: "Gib eine ganze Zahl von Sekunden zwischen {min} und {max} ein.",
-    description:
-      "Inline validation message for a max shutdown delay outside 1–300 or not a whole number (w4/494)",
-  },
-  "services.maxShutdownDelayError": {
-    message: "Die max. Shutdown-Verzögerung konnte nicht aktualisiert werden.",
-    description: "Toast after setMaxShutdownDelay fails",
+      "A deploy's trigger: the service's Max shutdown delay property, which a change through the API or render.yaml updated (Render's dashboard has no shutdown delay setting, w1/m1128)",
   },
   "services.settingsHealthChecksTitle": {
     message: "Health Checks",
@@ -1892,58 +1859,10 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Der Health-Check-Pfad konnte nicht aktualisiert werden.",
     description: "Toast after setHealthCheckPath fails",
   },
-  "services.settingsPortTitle": {
+  "services.eventsTriggerPropertyPort": {
     message: "Port",
-    description: "Settings tab: Port section card title",
-  },
-  "services.settingsPortDescription": {
-    message:
-      "Der Port, auf dem dein Container lauscht. bex leitet Traffic dorthin und übergibt ihn als $PORT.",
-    description: "Settings tab: Port section card description",
-  },
-  "services.settingsPort": {
-    message: "Port",
-    description: "Settings tab: service port row label",
-  },
-  "services.settingsPortHint": {
-    message:
-      "Der Port, auf dem dein Container lauscht (Standard {port}). bex leitet Traffic dorthin und übergibt ihn als $PORT. Eine Umgebungsvariable PORT am Service überschreibt ihn, wie bei Render. Durch das Speichern wird ein neues Deployment gestartet und die Instanzen werden neu gestartet.",
-    description: "Settings tab: service port row hint text",
-  },
-  "services.settingsPortDetected": {
-    message: "Erkannt: {port}",
     description:
-      "Settings tab: port placeholder for a service whose serving port bex detected from the listener its process binds, while it names no port of its own (w8/338)",
-  },
-  "services.settingsPortDetectedHint": {
-    message:
-      "bex hat erkannt, dass dein Service auf Port {port} lauscht, und leitet Traffic dorthin. $PORT bleibt {defaultPort}, wie bei Render. Gib einen Port ein, um ihn stattdessen festzulegen: bex leitet dann Traffic dorthin und übergibt ihn als $PORT. Durch das Speichern wird ein neues Deployment gestartet und die Instanzen werden neu gestartet.",
-    description:
-      "Settings tab: service port row hint for a service serving on a detected port; PORT stays the default (w8/177, w8/267, w8/338)",
-  },
-  "services.settingsPortImageHint": {
-    message:
-      "Dieser Service übernimmt seine Ports aus den EXPOSE-Anweisungen seines Images. Ein hier festgelegter Port bestimmt den primären Listener — den Port, an den bex Traffic leitet, den es per Health Check prüft und als $PORT übergibt —, während die übrigen im Image deklarierten TCP-Ports veröffentlicht bleiben. Leere das Feld, um wieder den Port des Images zu verwenden. Durch das Speichern wird ein neues Deployment gestartet und die Instanzen werden neu gestartet.",
-    description:
-      "Settings tab: service port row hint for an image-port service (a Docker-built or prebuilt-image web or private service) whose ports come from its image's EXPOSE instructions; a blank port returns it to the image's (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.settingsPortEdit": {
-    message: "Port bearbeiten",
-    description:
-      "Settings tab: accessible label for the service port edit-pencil button",
-  },
-  "services.portRangeError": {
-    message: "Gib einen Port zwischen {min} und {max} ein.",
-    description:
-      "Validation message for a port outside the range the container can bind",
-  },
-  "services.portSuccess": {
-    message: "Port aktualisiert. Ein neues Deployment wird ausgerollt.",
-    description: "Toast after setPort succeeds",
-  },
-  "services.portError": {
-    message: "Der Port konnte nicht aktualisiert werden.",
-    description: "Toast after setPort fails",
+      "A deploy's trigger: the service's Port property, which a change through the API updated (Render's dashboard has no port setting, w1/m1128)",
   },
   "services.settingsNotificationsTitle": {
     message: "Benachrichtigungen",
@@ -3998,11 +3917,6 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Settings: empty Health Check Path phrase in its confirmation title",
   },
-  "services.maxShutdownDelayConfirmTitle": {
-    message: "Max. Shutdown-Verzögerung auf {value} Sekunden ändern?",
-    description:
-      "Settings: Max shutdown delay change confirmation title (w4/616)",
-  },
   "services.preDeployConfirmTitle": {
     message: "Pre-Deploy-Befehl auf {value} ändern?",
     description:
@@ -5019,12 +4933,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "docker.io/library/nginx:latest",
     description: "Create-wizard Existing Image tab input placeholder",
   },
-  "services.createImagePortHint": {
-    message:
-      "bex verwendet den Port, den das Image deklariert (EXPOSE). Lege den Port unten nur fest, wenn das Image auf einem Port lauscht, den es nicht deklariert.",
-    description:
-      "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
-  },
   "services.imageCheckFullName": {
     message: "Bitte gib den vollständigen Namen des Images an.",
     description:
@@ -5117,31 +5025,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Das Image wird geprüft …",
     description:
       "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
-  },
-  "services.createFieldPort": {
-    message: "Port",
-    description: "Create wizard: service port field label",
-  },
-  "services.createFieldPortFromImage": {
-    message: "Aus dem Image",
-    description:
-      "Create wizard: port placeholder for an image-port service (a Docker-built or prebuilt-image web or private service), whose ports come from its image (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.createFieldPortImageHint": {
-    message: "Leer lassen, dann wird der im Image deklarierte Port zu $PORT.",
-    description:
-      "Create wizard: port hint for an image-port private service (Docker-built or prebuilt image), whose primary is also its $PORT — blank takes the image's declared ports (w6/m148, w4/m323, w4/615)",
-  },
-  "services.createFieldPortImageHintWeb": {
-    message:
-      "Leer lassen, um den Traffic an den im Image deklarierten Port zu leiten; die Variable $PORT bleibt 10000, sofern Sie keinen Port setzen.",
-    description:
-      "Create wizard: port hint for an image-port web service (Docker-built or prebuilt image) — the selected port gets the traffic, while $PORT stays Render's 10000 unless set (w4/m243, w4/615)",
-  },
-  "services.createFieldPortHint": {
-    message:
-      "Ihr Container muss auf Port {port} lauschen; bex leitet den Traffic dorthin und setzt ihn als $PORT.",
-    description: "Create wizard: service port field hint",
   },
   "services.createRegistryCredentialLabel": {
     message: "Registry-Zugangsdaten",
@@ -8051,11 +7934,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Geben Sie Build- und Startbefehl ein, um fortzufahren.",
     description:
       "Create-wizard action bar: Deploy is held until the native runtime's build and start commands are filled",
-  },
-  "services.createBlockedPort": {
-    message: "Geben Sie einen gültigen Port ein, um fortzufahren.",
-    description:
-      "Create-wizard action bar: Deploy is held while the port is out of range",
   },
   "services.createBlockedDisk": {
     message:

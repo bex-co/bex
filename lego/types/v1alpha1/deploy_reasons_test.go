@@ -192,3 +192,30 @@ func TestASuspendCancelReadsRendersSentenceAndTheOldOneStillParses(t *testing.T)
 		t.Errorf("an extended sentence parsed as %q", code)
 	}
 }
+
+// w1/m1128: as on Render, the dashboard sets a service's port only through
+// its PORT variable, so no reason or hint may send the reader to a port
+// setting: every fix that moves the port names PORT.
+func TestNoReasonSendsTheReaderToAPortSetting(t *testing.T) {
+	retired := []string{"in Settings", "service's port to", "service's port in", "service port to"}
+	for _, templates := range []map[string]string{deployReasonTemplates, deployReasonPartTemplates} {
+		for code, tmpl := range templates {
+			for _, phrase := range retired {
+				if strings.Contains(tmpl, phrase) {
+					t.Errorf("%s: %q names a port setting (%q); name the PORT environment variable instead", code, tmpl, phrase)
+				}
+			}
+		}
+	}
+	for _, code := range []string{
+		DeployReasonHintImageDeclaredPorts,
+		DeployReasonHintEnvPortOnly,
+		DeployReasonHintConfiguredPortOnly,
+		DeployReasonHintConfiguredPortDeclared,
+		DeployReasonHintListeningPorts,
+	} {
+		if !strings.Contains(deployReasonPartTemplates[code], "PORT environment variable") {
+			t.Errorf("%s: %q does not name the PORT environment variable", code, deployReasonPartTemplates[code])
+		}
+	}
+}

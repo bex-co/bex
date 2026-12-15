@@ -247,18 +247,9 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     healthCheckPath:
       "healthCheckPath" in s ? (s.healthCheckPath ?? null) : null,
     // 0 is the backend's "this type binds no port" reading, not a real port —
-    // project it to null so the Settings control never shows a bogus 0.
+    // project it to null so no address ever shows a bogus 0.
     port: "port" in s ? s.port || null : null,
-    configuredPort: "configuredPort" in s ? s.configuredPort || null : null,
     openPorts: "openPorts" in s ? toOpenPorts(s.openPorts) : null,
-    imagePorts: "imagePorts" in s ? s.imagePorts === true : undefined,
-    portConfigured:
-      "portConfigured" in s ? s.portConfigured === true : undefined,
-    portDetected: "portDetected" in s ? s.portDetected === true : undefined,
-    maxShutdownDelaySeconds:
-      "maxShutdownDelaySeconds" in s
-        ? (s.maxShutdownDelaySeconds ?? null)
-        : null,
     hasDisk: "disk" in s ? s.disk != null : undefined,
     diskSizeGB: "disk" in s ? (s.disk?.sizeGB ?? null) : undefined,
     preDeployCommand:

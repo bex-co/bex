@@ -2,34 +2,6 @@ import { isPrivateService } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
 
 /**
- * The container port bex routes to and injects as `$PORT` (w4/m121).
- *
- * `DEFAULT_SERVICE_PORT` mirrors `appv1alpha1.DefaultPort`, which is what
- * `normalizeCreateDefaults` picks when a create carries no port — so the wizard
- * pre-filling it changes nothing about what gets created, it only makes the
- * value visible and editable before submit.
- *
- * The range is the backend's 1-65535. Ports below 1024 are bindable, as on
- * Render: every pod lets an unprivileged process bind them (w6/m149).
- */
-export const DEFAULT_SERVICE_PORT = 10000;
-export const MIN_SERVICE_PORT = 1;
-export const MAX_SERVICE_PORT = 65535;
-
-/**
- * Parse a port draft, returning null for anything that is not a whole number in
- * range. The caller turns null into its own inline message; the server stays
- * the authority (it refuses out-of-range with "port must be 1-65535").
- */
-export function parsePort(draft: string): number | null {
-  const trimmed = draft.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const value = Number(trimmed);
-  if (value < MIN_SERVICE_PORT || value > MAX_SERVICE_PORT) return null;
-  return value;
-}
-
-/**
  * How a service's open ports read beside its Service Address (w6/m148):
  *
  * - `none` — nothing to add: not a private service, the ports were not read, or
@@ -87,16 +59,4 @@ export function internalAddressPorts(
       http: port === s.port,
       protocol,
     }));
-}
-
-/**
- * The port the Settings row shows: the saved one. bex-api's `port` moves to a
- * configured image port only once the deploy promotes it, so reading `port`
- * snapped the field back to the old value after Save (w4/433).
- */
-export function settingsPort(s: {
-  port?: number | null;
-  configuredPort?: number | null;
-}): number | null | undefined {
-  return s.configuredPort ?? s.port;
 }

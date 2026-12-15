@@ -123,7 +123,6 @@ function renderField({
         onChange,
         registryCredentialId: credentialId,
         onRegistryCredentialChange: vi.fn(),
-        showPortHint: false,
         serverError,
         check: { state, messages },
       }}
@@ -460,7 +459,6 @@ describe("the image field's check", () => {
           onChange: vi.fn(),
           registryCredentialId: "",
           onRegistryCredentialChange: vi.fn(),
-          showPortHint: false,
         }}
       />,
     );
@@ -505,7 +503,6 @@ describe("the image field's rewrite of a URL or docker pull command", () => {
           onChange: setValue,
           registryCredentialId: "",
           onRegistryCredentialChange: vi.fn(),
-          showPortHint: false,
           check: messages ? { state, messages } : undefined,
         }}
       />

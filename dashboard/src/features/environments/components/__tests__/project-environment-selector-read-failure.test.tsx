@@ -179,7 +179,6 @@ const DRAFT: NewServiceForm = {
   buildFilterPaths: [],
   buildFilterIgnored: [],
   plan: "free",
-  port: "3000",
   autoDeploy: true,
   schedule: "",
   command: "",

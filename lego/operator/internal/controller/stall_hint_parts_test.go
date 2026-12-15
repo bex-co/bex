@@ -108,7 +108,7 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 		"image declares ports": {
 			got: imagePortStallHint(private, 8123),
 			want: " Nothing accepted a TCP connection on port 8123, the primary port selected from the image's declared TCP ports (8123, 9000, 9009)." +
-				" Bind the server to 0.0.0.0 on one of those ports, or set the service's port to the one it listens on." + workerHint,
+				" Bind the server to 0.0.0.0 on one of those ports, or set the PORT environment variable to the port it listens on." + workerHint,
 			codes: []string{appv1alpha1.DeployReasonHintImageDeclaredPorts, appv1alpha1.DeployReasonHintBackgroundWorker},
 		},
 		// w8-routine/431: a web service is also told the PORT it was given;
@@ -138,13 +138,13 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 		"PORT and no other declared port": {
 			got: imagePortStallHint(privatePORT(9999), 9999),
 			want: " Nothing accepted a TCP connection on port 9999, set by the service's PORT environment variable; the image declares no other TCP port." +
-				" Bind the server to 0.0.0.0 on port 9999, or change the service's port to the one it listens on." + workerHint,
+				" Bind the server to 0.0.0.0 on port 9999, or set the PORT environment variable to the port it listens on." + workerHint,
 			codes: []string{appv1alpha1.DeployReasonHintEnvPortOnly, appv1alpha1.DeployReasonHintBackgroundWorker},
 		},
 		"configured port and no other declared port": {
 			got: imagePortStallHint(web(appv1alpha1.PortModeWebImageConfiguredV1, 0, false, 10000), 10000),
 			want: " Nothing accepted a TCP connection on port 10000, set by the service's configured port; the image declares no other TCP port." +
-				" Bind the server to 0.0.0.0 on port 10000, or change the service's port to the one it listens on." + workerHint,
+				" Bind the server to 0.0.0.0 on port 10000, or set the PORT environment variable to the port it listens on." + workerHint,
 			codes: []string{appv1alpha1.DeployReasonHintConfiguredPortOnly, appv1alpha1.DeployReasonHintBackgroundWorker},
 		},
 		"PORT beside declared ports": {
@@ -156,7 +156,7 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 		"configured port beside declared ports": {
 			got: imagePortStallHint(web(appv1alpha1.PortModeWebImageConfiguredV1, 0, false, 80, 10000), 10000),
 			want: " Nothing accepted a TCP connection on port 10000, set by the service's configured port; the image declares TCP ports (80)." +
-				" Change the service's port in Settings to the one it listens on, or remove it to use the image's port." + workerHint,
+				" Set the PORT environment variable to the port it listens on." + workerHint,
 			codes: []string{appv1alpha1.DeployReasonHintConfiguredPortDeclared, appv1alpha1.DeployReasonHintBackgroundWorker},
 		},
 		"discovery found no HTTP": {
@@ -179,7 +179,7 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 		"a lone listener adopted": {got: lone[1], want: " The process is listening on port " + strconv.Itoa(listener) + ", which the service now uses.", codes: []string{appv1alpha1.DeployReasonHintListeningAdopted}},
 		"several listeners": {
 			got:   several[0],
-			want:  " The process is listening on ports " + strconv.Itoa(low) + ", " + strconv.Itoa(high) + ", not on port 10000; set the service's port (or its PORT variable) to the one that serves HTTP.",
+			want:  " The process is listening on ports " + strconv.Itoa(low) + ", " + strconv.Itoa(high) + ", not on port 10000; set the PORT environment variable to the one that serves HTTP.",
 			codes: []string{appv1alpha1.DeployReasonHintListeningPorts},
 		},
 		"a private listener": {got: privateLone[0], want: " The process is listening on port 8080.", codes: []string{appv1alpha1.DeployReasonHintListening}},

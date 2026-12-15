@@ -1786,42 +1786,10 @@ const koServices: Record<string, TranslationEntry> = {
     message: "업데이트",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsMaxShutdownDelay": {
+  "services.eventsTriggerPropertyMaxShutdownDelay": {
     message: "최대 종료 지연 시간",
-    description: "Settings row label for the graceful SIGTERM window",
-  },
-  "services.settingsMaxShutdownDelayHint": {
-    message:
-      "SIGTERM 이후 프로세스를 강제 종료하기 전에 1~300초 동안 기다립니다(기본값 30).",
-    description: "Settings row help for the shutdown-delay range",
-  },
-  "services.maxShutdownDelayDiskReason": {
-    message: "영구 디스크가 있는 서비스는 종료 지연 시간을 변경할 수 없습니다.",
     description:
-      "Settings hint replacing the range on a service with a disk (Render's rule, render.com/docs/disks); a link to the Disk tab follows",
-  },
-  "services.maxShutdownDelayDiskLink": {
-    message: "디스크 보기",
-    description:
-      "Link after maxShutdownDelayDiskReason to the service's Disk tab",
-  },
-  "services.maxShutdownDelayEdit": {
-    message: "최대 종료 지연 시간 편집",
-    description: "Accessible label for the shutdown-delay edit button",
-  },
-  "services.maxShutdownDelaySuccess": {
-    message:
-      "최대 종료 지연 시간을 업데이트했습니다. 새 배포가 시작되었습니다.",
-    description: "Toast after setMaxShutdownDelay succeeds",
-  },
-  "services.maxShutdownDelayRangeError": {
-    message: "{min}에서 {max} 사이의 정수(초)를 입력하세요.",
-    description:
-      "Inline validation message for a max shutdown delay outside 1–300 or not a whole number (w4/494)",
-  },
-  "services.maxShutdownDelayError": {
-    message: "최대 종료 지연 시간을 업데이트하지 못했습니다.",
-    description: "Toast after setMaxShutdownDelay fails",
+      "A deploy's trigger: the service's Max shutdown delay property, which a change through the API or render.yaml updated (Render's dashboard has no shutdown delay setting, w1/m1128)",
   },
   "services.settingsHealthChecksTitle": {
     message: "헬스 체크",
@@ -1858,58 +1826,10 @@ const koServices: Record<string, TranslationEntry> = {
     message: "헬스 체크 경로를 업데이트하지 못했습니다.",
     description: "Toast after setHealthCheckPath fails",
   },
-  "services.settingsPortTitle": {
+  "services.eventsTriggerPropertyPort": {
     message: "포트",
-    description: "Settings tab: Port section card title",
-  },
-  "services.settingsPortDescription": {
-    message:
-      "컨테이너가 수신 대기하는 포트입니다. bex가 이 포트로 트래픽을 라우팅하고 $PORT로 주입합니다.",
-    description: "Settings tab: Port section card description",
-  },
-  "services.settingsPort": {
-    message: "포트",
-    description: "Settings tab: service port row label",
-  },
-  "services.settingsPortHint": {
-    message:
-      "컨테이너가 수신 대기하는 포트입니다(기본값 {port}). bex가 이 포트로 트래픽을 라우팅하고 $PORT로 주입합니다. Render와 마찬가지로 서비스의 PORT 환경 변수가 이 값을 재정의합니다. 저장하면 새 배포가 시작되고 인스턴스가 다시 시작됩니다.",
-    description: "Settings tab: service port row hint text",
-  },
-  "services.settingsPortDetected": {
-    message: "감지됨: {port}",
     description:
-      "Settings tab: port placeholder for a service whose serving port bex detected from the listener its process binds, while it names no port of its own (w8/338)",
-  },
-  "services.settingsPortDetectedHint": {
-    message:
-      "bex가 서비스가 포트 {port}에서 수신 대기하는 것을 감지하여 이 포트로 트래픽을 라우팅합니다. Render와 마찬가지로 $PORT는 {defaultPort}(으)로 유지됩니다. 포트를 입력하면 그 포트를 설정할 수 있으며, bex가 그 포트로 트래픽을 라우팅하고 $PORT로 주입합니다. 저장하면 새 배포가 시작되고 인스턴스가 다시 시작됩니다.",
-    description:
-      "Settings tab: service port row hint for a service serving on a detected port; PORT stays the default (w8/177, w8/267, w8/338)",
-  },
-  "services.settingsPortImageHint": {
-    message:
-      "이 서비스는 이미지의 EXPOSE 명령에서 포트를 가져옵니다. 여기서 포트를 지정하면 기본 리스너(bex가 트래픽을 라우팅하고, 헬스 체크를 수행하고, $PORT로 주입하는 포트)가 선택되며, 이미지에 선언된 나머지 TCP 포트는 계속 게시됩니다. 비우면 다시 이미지의 포트를 사용합니다. 저장하면 새 배포가 시작되고 인스턴스가 다시 시작됩니다.",
-    description:
-      "Settings tab: service port row hint for an image-port service (a Docker-built or prebuilt-image web or private service) whose ports come from its image's EXPOSE instructions; a blank port returns it to the image's (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.settingsPortEdit": {
-    message: "포트 편집",
-    description:
-      "Settings tab: accessible label for the service port edit-pencil button",
-  },
-  "services.portRangeError": {
-    message: "{min}에서 {max} 사이의 포트를 입력하세요.",
-    description:
-      "Validation message for a port outside the range the container can bind",
-  },
-  "services.portSuccess": {
-    message: "포트를 업데이트했습니다. 새 배포가 진행 중입니다.",
-    description: "Toast after setPort succeeds",
-  },
-  "services.portError": {
-    message: "포트를 업데이트하지 못했습니다.",
-    description: "Toast after setPort fails",
+      "A deploy's trigger: the service's Port property, which a change through the API updated (Render's dashboard has no port setting, w1/m1128)",
   },
   "services.settingsNotificationsTitle": {
     message: "알림",
@@ -3926,11 +3846,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Settings: empty Health Check Path phrase in its confirmation title",
   },
-  "services.maxShutdownDelayConfirmTitle": {
-    message: "최대 종료 지연 시간을 {value}초로 변경하시겠습니까?",
-    description:
-      "Settings: Max shutdown delay change confirmation title (w4/616)",
-  },
   "services.preDeployConfirmTitle": {
     message: "사전 배포 명령을 변경하시겠습니까? 새 명령: {value}",
     description:
@@ -4931,12 +4846,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "docker.io/library/nginx:latest",
     description: "Create-wizard Existing Image tab input placeholder",
   },
-  "services.createImagePortHint": {
-    message:
-      "bex는 이미지가 선언한 포트(EXPOSE)를 사용합니다. 이미지가 선언하지 않은 포트에서 수신 대기하는 경우에만 아래에 포트를 설정하세요.",
-    description:
-      "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
-  },
   "services.imageCheckFullName": {
     message: "이미지의 전체 이름을 입력하세요.",
     description:
@@ -5025,31 +4934,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "이미지 확인 중…",
     description:
       "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
-  },
-  "services.createFieldPort": {
-    message: "포트",
-    description: "Create wizard: service port field label",
-  },
-  "services.createFieldPortFromImage": {
-    message: "이미지에서 가져오기",
-    description:
-      "Create wizard: port placeholder for an image-port service (a Docker-built or prebuilt-image web or private service), whose ports come from its image (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.createFieldPortImageHint": {
-    message: "비워 두면 이미지가 선언한 포트가 $PORT가 됩니다.",
-    description:
-      "Create wizard: port hint for an image-port private service (Docker-built or prebuilt image), whose primary is also its $PORT — blank takes the image's declared ports (w6/m148, w4/m323, w4/615)",
-  },
-  "services.createFieldPortImageHintWeb": {
-    message:
-      "비워 두면 이미지가 선언한 포트로 트래픽을 보냅니다. 포트를 설정하지 않으면 $PORT 변수는 10000으로 유지됩니다.",
-    description:
-      "Create wizard: port hint for an image-port web service (Docker-built or prebuilt image) — the selected port gets the traffic, while $PORT stays Render's 10000 unless set (w4/m243, w4/615)",
-  },
-  "services.createFieldPortHint": {
-    message:
-      "컨테이너는 포트 {port}에서 수신해야 합니다. bex가 이 포트로 트래픽을 보내고 $PORT로 설정합니다.",
-    description: "Create wizard: service port field hint",
   },
   "services.createRegistryCredentialLabel": {
     message: "레지스트리 자격 증명",
@@ -7895,11 +7779,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "계속하려면 빌드 명령과 시작 명령을 입력하세요.",
     description:
       "Create-wizard action bar: Deploy is held until the native runtime's build and start commands are filled",
-  },
-  "services.createBlockedPort": {
-    message: "계속하려면 올바른 포트를 입력하세요.",
-    description:
-      "Create-wizard action bar: Deploy is held while the port is out of range",
   },
   "services.createBlockedDisk": {
     message: "계속하려면 올바른 디스크 마운트 경로와 크기를 입력하세요.",

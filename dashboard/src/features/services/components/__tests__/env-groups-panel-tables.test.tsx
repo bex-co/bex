@@ -150,7 +150,6 @@ function makeClient() {
                   renderSubdomainPolicy: null,
                   port: 10000,
                   healthCheckPath: "",
-                  maxShutdownDelaySeconds: null,
                   preDeployCommand: "",
                   schedule: "",
                   command: "",

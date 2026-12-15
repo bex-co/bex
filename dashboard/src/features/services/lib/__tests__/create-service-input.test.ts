@@ -30,7 +30,6 @@ function form(overrides: Partial<NewServiceForm> = {}): NewServiceForm {
     buildFilterPaths: [],
     buildFilterIgnored: [],
     plan: "starter",
-    port: "3000",
     autoDeploy: true,
     schedule: "",
     command: "",
@@ -459,56 +458,13 @@ describe("isSubmittable", () => {
       isSubmittable(form({ secretFiles: [{ name: "../esc", content: "x" }] })),
     ).toBe(false);
   });
-  // w4/m121/t003. The payload is the last gate on the portless types: they must
-  // never carry a port, which bex-api refuses for them anyway.
-  it("sends the port only for the types that bind one", () => {
-    expect(
-      buildCreateServiceInput(
-        form({ serviceType: "web_service", port: "8080" }),
-      ).port,
-    ).toBe(8080);
-    expect(
-      buildCreateServiceInput(
-        form({ serviceType: "private_service", port: "8080" }),
-      ).port,
-    ).toBe(8080);
-    for (const serviceType of [
-      "background_worker",
-      "cron_job",
-      "static_site",
-    ] as const) {
-      expect(
-        buildCreateServiceInput(form({ serviceType, port: "8080" })).port,
-      ).toBeUndefined();
-    }
-  });
-
-  // w6/m148 (w6/083): a Git-built Docker private service publishes the ports
-  // its image declares. An unedited or cleared port sends nothing, so bex-api
-  // reads the image instead of pinning the primary to 3000. Every other
-  // port-binding shape keeps the pre-filled 3000 (w4/m121/t003).
-  it("leaves an image-port private service's port to its image unless one is typed", () => {
-    const dockerPrivate = {
-      serviceType: "private_service",
-      runtime: "docker",
-    } as const;
-    for (const port of [null, "", "  "]) {
-      const draft = form({ ...dockerPrivate, port });
-      expect(isSubmittable(draft)).toBe(true);
-      expect(buildCreateServiceInput(draft).port).toBeUndefined();
-    }
-    expect(
-      buildCreateServiceInput(form({ ...dockerPrivate, port: "8123" })).port,
-    ).toBe(8123);
-    expect(isSubmittable(form({ ...dockerPrivate, port: "abc" }))).toBe(false);
-  });
-
-  // w4/m243 t010: a Docker-built or prebuilt-image web service takes its port
-  // from the image too, as bex-api's create stamps it; a typed port is still
-  // sent (the configured variant). w4/m323: so does a prebuilt-image private
-  // service, as bex-api has since w6/095; sending the pre-filled 10000 pinned
-  // it to a port whoami never binds, and its first deploy never went live.
+  // w1/m1128: Render's create form has no port field. The service serves on
+  // PORT (10000 unless the user sets the variable in the form's environment),
+  // its image's declared port or the one bex detects, so no type and no
+  // source sends a port, and nothing about one can hold Deploy.
   it.each([
+    ["a native web service", { serviceType: "web_service" }],
+    ["a native private service", { serviceType: "private_service" }],
     [
       "a Git Docker web service",
       { serviceType: "web_service", runtime: "docker" },
@@ -529,46 +485,19 @@ describe("isSubmittable", () => {
         image: "docker.io/traefik/whoami:v1.10.1",
       },
     ],
-  ] as const)(
-    "leaves %s's port to its image unless one is typed",
-    (_name, overrides) => {
-      for (const port of [null, "", "  "]) {
-        const draft = form({ ...overrides, port });
-        expect(isSubmittable(draft)).toBe(true);
-        expect(buildCreateServiceInput(draft)).not.toHaveProperty(
-          "port",
-          expect.anything(),
-        );
-        expect(buildCreateServiceInput(draft).port).toBeUndefined();
-      }
-      expect(
-        buildCreateServiceInput(form({ ...overrides, port: "8080" })).port,
-      ).toBe(8080);
-    },
-  );
-
-  it.each([
-    ["a native web service", { serviceType: "web_service" }],
-    ["a native private service", { serviceType: "private_service" }],
-  ] as const)("still sends the pre-filled 10000 for %s", (_name, overrides) => {
-    const draft = form({ ...overrides, port: null });
+    ["a background worker", { serviceType: "background_worker" }],
+  ] as const)("sends no port for %s", (_name, overrides) => {
+    const draft = form(overrides);
     expect(isSubmittable(draft)).toBe(true);
-    expect(buildCreateServiceInput(draft).port).toBe(10000);
-    expect(isSubmittable(form({ ...overrides, port: "" }))).toBe(false);
+    expect(buildCreateServiceInput(draft)).not.toHaveProperty("port");
   });
 
-  it("refuses a port outside 1-65535, and accepts one below 1024 (w6/m149)", () => {
-    expect(isSubmittable(form({ port: "80" }))).toBe(true);
-    expect(isSubmittable(form({ port: "0" }))).toBe(false);
-    expect(isSubmittable(form({ port: "70000" }))).toBe(false);
-    expect(isSubmittable(form({ port: "" }))).toBe(false);
-    expect(isSubmittable(form({ port: "8080" }))).toBe(true);
-    // A portless type never reads the field, so a stale draft can't block it.
-    expect(
-      isSubmittable(
-        form({ serviceType: "background_worker", port: "nonsense" }),
-      ),
-    ).toBe(true);
+  it("sends a PORT typed into the environment as a variable", () => {
+    const input = buildCreateServiceInput(
+      form({ envVars: [{ key: "PORT", value: "8080" }] }),
+    );
+    expect(input).not.toHaveProperty("port");
+    expect(input.envVars).toEqual([{ key: "PORT", value: "8080" }]);
   });
 });
 
@@ -1061,13 +990,12 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     expect(isSubmittable({ ...f, buildSourceStartCommand: "  " })).toBe(false);
   });
 
-  it("emits dockerCommand (never startCommand) for Docker/image Build Sources and allows blank port/command", () => {
+  it("emits dockerCommand (never startCommand) for Docker/image Build Sources and allows a blank command", () => {
     const dockerForm = form({
       tab: "build-source",
       buildSourceId: dockerGitSource.id,
       selectedBuildSource: dockerGitSource,
       buildSourceDockerCommand: "./serve --port 8080",
-      port: null,
     });
     expect(isSubmittable(dockerForm)).toBe(true);
     const dockerIn = buildCreateServiceInput(dockerForm);
@@ -1077,14 +1005,13 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     });
     expect(dockerIn).not.toHaveProperty("region");
     expect(dockerIn.startCommand).toBeUndefined();
-    expect(dockerIn.port).toBeUndefined();
+    expect(dockerIn).not.toHaveProperty("port");
 
     const imgForm = form({
       tab: "build-source",
       buildSourceId: imageSource.id,
       selectedBuildSource: imageSource,
       buildSourceDockerCommand: "",
-      port: null,
     });
     expect(isSubmittable(imgForm)).toBe(true);
     const imgIn = buildCreateServiceInput(imgForm);

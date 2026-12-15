@@ -161,9 +161,6 @@ query Server($id: String!) {
     # `<slug>:<port>` suffix of internalAddress), Render's default 10000 until
     # its image is read (w9/104).
     port
-    # configuredPort is the port the Settings row shows: an image-port service's
-    # configured primary, which port publishes only once promoted (w4/433).
-    configuredPort
     # openPorts is every TCP port the stable hostname serves (Render's
     # serviceDetails.openPorts, w6/m148): null for types without a network
     # address, [port] for a configured-port service, the image's declared TCP
@@ -173,24 +170,12 @@ query Server($id: String!) {
       port
       protocol
     }
-    # imagePorts: the ports come from the service's image (an image-port
-    # private service, or a web service created without a port, w4/m243 t010).
-    imagePorts
-    # portConfigured: an image-port service's port is set (a configured mode),
-    # so Settings can clear it to use the image's port (w4/m323).
-    portConfigured
-    # portDetected: configuredPort is the listener bex detected, not a saved
-    # port; PORT stays 10000 (w8/338).
-    portDetected
     # healthCheckPath is the HTTP path the ReadinessProbe pings (w1/m23/t001);
     # empty means the default "/". Only applies to web_service/private_service.
     healthCheckPath
-    # Graceful window after SIGTERM before SIGKILL. Render/Kubernetes default 30;
-    # only web/private/background-worker services expose it.
-    maxShutdownDelaySeconds
-    # The attached persistent disk, null without one: a service with a disk
-    # keeps the default shutdown delay, so Settings shows that row read-only
-    # (w6/m548), and its Metrics page draws Disk Usage with the size (w6/m870).
+    # The attached persistent disk, null without one: the Compute page reads
+    # whether there is one, and the Metrics page draws Disk Usage with the size
+    # (w6/m870).
     disk {
       mountPath
       sizeGB

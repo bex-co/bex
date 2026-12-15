@@ -917,7 +917,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      "端口 {port} 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（{ports}）中选出的主端口。请让服务器在其中一个端口上绑定 0.0.0.0，或把服务的端口设为它实际监听的端口。",
+      "端口 {port} 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（{ports}）中选出的主端口。请让服务器在其中一个端口上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -929,7 +929,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      "端口 {port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定；镜像未声明其他 TCP 端口。请让服务器在端口 {port} 上绑定 0.0.0.0，或把服务的端口改为它实际监听的端口。",
+      "端口 {port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定；镜像未声明其他 TCP 端口。请让服务器在端口 {port} 上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -946,7 +946,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      "端口 {port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像未声明其他 TCP 端口。请让服务器在端口 {port} 上绑定 0.0.0.0，或把服务的端口改为它实际监听的端口。",
+      "端口 {port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像未声明其他 TCP 端口。请让服务器在端口 {port} 上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -958,7 +958,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      "端口 {port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像声明了 TCP 端口（{ports}）。请在设置中把服务的端口改为它实际监听的端口，或删除该设置以使用镜像的端口。",
+      "端口 {port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像声明了 TCP 端口（{ports}）。请把 PORT 环境变量设为它实际监听的端口。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -984,7 +984,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      "进程正在端口 {ports} 上监听，而不是端口 {port}；请把服务的端口（或其 PORT 变量）设为提供 HTTP 服务的那个端口。",
+      "进程正在端口 {ports} 上监听，而不是端口 {port}；请把 PORT 环境变量设为提供 HTTP 服务的那个端口。",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

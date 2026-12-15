@@ -903,7 +903,6 @@ function SourceEditDialog({
                     onChange: setImageValue,
                     registryCredentialId: credentialId,
                     onRegistryCredentialChange: setCredentialId,
-                    showPortHint: false,
                     serverError:
                       refusedImage !== null && refusedImage === image.trim()
                         ? imageError

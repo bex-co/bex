@@ -136,26 +136,14 @@ export function isPrivateService(s: Pick<ServiceView, "type">): boolean {
 }
 
 /**
- * True when this type binds an HTTP port of its own, so port/URL vocabulary
- * applies to it. This deliberately includes private services; public routing
- * and auto-sleep have narrower predicates.
- *
- * Takes the raw wire value, like `deriveServiceType`, so callers holding an
- * untyped `ServiceView.type` need no cast.
- */
-export function servesHttp(type: string): boolean {
-  return type === "web_service" || type === "private_service";
-}
-
-/**
  * True when this type is served at a public host — so custom domains and the
  * platform `.onbex.co` subdomain are things it can actually have. Mirrors the
  * CRD contract's `AppSpec.PubliclyRoutable` (`lego/types/v1alpha1`), which is
- * what decides whether the operator builds an Ingress at all. Note this is
- * narrower than `servesHttp`: a private_service serves HTTP, but only inside
- * the platform network.
+ * what decides whether the operator builds an Ingress at all. A
+ * private_service serves HTTP, but only inside the platform network.
  *
- * Takes the raw wire value, like `servesHttp` and `deriveServiceType`.
+ * Takes the raw wire value, like `deriveServiceType`, so callers holding an
+ * untyped `ServiceView.type` need no cast.
  */
 export function publiclyRoutable(type: string): boolean {
   return (
@@ -183,13 +171,6 @@ export function servesRequestLogs(type: string): boolean {
  */
 export function displaysLogInstanceId(type: string): boolean {
   return !isCronType(type);
-}
-
-/** True when the service owns a long-running pod with a SIGTERM grace window. */
-export function supportsMaxShutdownDelay(
-  s: Pick<ServiceView, "type">,
-): boolean {
-  return servesHttp(s.type) || s.type === "background_worker";
 }
 
 /**

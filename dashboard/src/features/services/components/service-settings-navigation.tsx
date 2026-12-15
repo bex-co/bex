@@ -8,7 +8,6 @@ import {
   HeartPulse,
   Network,
   Package,
-  Plug,
   Rocket,
   Settings2,
   TriangleAlert,
@@ -64,10 +63,6 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
   notifications: {
     labelKey: "services.settingsNotificationsTitle",
     icon: Bell,
-  },
-  port: {
-    labelKey: "services.settingsPortTitle",
-    icon: Plug,
   },
   "health-checks": {
     labelKey: "services.settingsHealthChecksTitle",

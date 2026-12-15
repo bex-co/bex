@@ -445,7 +445,6 @@ export function CreateBuildSourcePage({
                     registryCredentialId: form.imageRegistryCredentialId,
                     onRegistryCredentialChange: (imageRegistryCredentialId) =>
                       patch({ imageRegistryCredentialId }),
-                    showPortHint: false,
                   }}
                 />
               )}

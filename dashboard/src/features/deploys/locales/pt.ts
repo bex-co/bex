@@ -962,7 +962,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " Nada aceitou uma conexão TCP na porta {port}, a porta principal escolhida entre as portas TCP declaradas pela imagem ({ports}). Faça o servidor escutar 0.0.0.0 em uma dessas portas, ou defina a porta do serviço como aquela em que ele escuta.",
+      " Nada aceitou uma conexão TCP na porta {port}, a porta principal escolhida entre as portas TCP declaradas pela imagem ({ports}). Faça o servidor escutar 0.0.0.0 em uma dessas portas, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -974,7 +974,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " Nada aceitou uma conexão TCP na porta {port}, definida pela variável de ambiente PORT do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta {port}, ou altere a porta do serviço para aquela em que ele escuta.",
+      " Nada aceitou uma conexão TCP na porta {port}, definida pela variável de ambiente PORT do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta {port}, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -991,7 +991,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " Nada aceitou uma conexão TCP na porta {port}, definida pela porta configurada do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta {port}, ou altere a porta do serviço para aquela em que ele escuta.",
+      " Nada aceitou uma conexão TCP na porta {port}, definida pela porta configurada do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta {port}, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1003,7 +1003,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " Nada aceitou uma conexão TCP na porta {port}, definida pela porta configurada do serviço; a imagem declara portas TCP ({ports}). Altere a porta do serviço em Configurações para aquela em que ele escuta, ou remova-a para usar a porta da imagem.",
+      " Nada aceitou uma conexão TCP na porta {port}, definida pela porta configurada do serviço; a imagem declara portas TCP ({ports}). Defina a variável de ambiente PORT como a porta em que ele escuta.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1032,7 +1032,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " O processo está escutando nas portas {ports}, e não na porta {port}; defina a porta do serviço (ou sua variável PORT) como a que atende HTTP.",
+      " O processo está escutando nas portas {ports}, e não na porta {port}; defina a variável de ambiente PORT como a que atende HTTP.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

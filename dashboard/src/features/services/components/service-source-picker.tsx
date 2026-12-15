@@ -220,8 +220,6 @@ export type ImageSourceOption = {
   onChange: (image: string) => void;
   registryCredentialId: string;
   onRegistryCredentialChange: (id: string) => void;
-  /** Show the `$PORT` hint — only the port-binding types ever get one. */
-  showPortHint: boolean;
   /** A server refusal of this image, shown under the field (w4/406). */
   serverError?: string | null;
   /**
@@ -805,11 +803,6 @@ export function ServiceSourcePicker({
                     </p>
                   ) : null}
                 </div>
-                {image.showPortHint ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t("services.createImagePortHint")}
-                  </p>
-                ) : null}
               </div>
               <RegistryCredentialSelect
                 id={`${idPrefix}-registry-credential-image`}

@@ -132,7 +132,6 @@ function serverData(id: string) {
     renderSubdomainPolicy: null,
     port: 8080,
     healthCheckPath: "",
-    maxShutdownDelaySeconds: null,
     preDeployCommand: "",
     schedule: "",
     command: "",

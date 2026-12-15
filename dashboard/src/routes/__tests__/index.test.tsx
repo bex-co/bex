@@ -285,7 +285,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     notifyOnFail: null,
     notificationsToSend: null,
     healthCheckPath: null,
-    maxShutdownDelaySeconds: null,
     preDeployCommand: null,
     renderSubdomainPolicy: null,
     publishPath: null,

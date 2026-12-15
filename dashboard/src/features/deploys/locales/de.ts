@@ -952,7 +952,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; das ist der primäre Port, der aus den deklarierten TCP-Ports des Images ({ports}) gewählt wurde. Binde den Server an 0.0.0.0 auf einem dieser Ports oder setze den Port des Services auf den, auf dem er lauscht.",
+      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; das ist der primäre Port, der aus den deklarierten TCP-Ports des Images ({ports}) gewählt wurde. Binde den Server an 0.0.0.0 auf einem dieser Ports oder setze die Umgebungsvariable PORT auf den Port, auf dem er lauscht.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -964,7 +964,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch die Umgebungsvariable PORT des Services gesetzt, und das Image deklariert keinen anderen TCP-Port. Binde den Server an 0.0.0.0 auf Port {port} oder ändere den Port des Services auf den, auf dem er lauscht.",
+      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch die Umgebungsvariable PORT des Services gesetzt, und das Image deklariert keinen anderen TCP-Port. Binde den Server an 0.0.0.0 auf Port {port} oder setze die Umgebungsvariable PORT auf den Port, auf dem er lauscht.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -981,7 +981,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch den konfigurierten Port des Services gesetzt, und das Image deklariert keinen anderen TCP-Port. Binde den Server an 0.0.0.0 auf Port {port} oder ändere den Port des Services auf den, auf dem er lauscht.",
+      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch den konfigurierten Port des Services gesetzt, und das Image deklariert keinen anderen TCP-Port. Binde den Server an 0.0.0.0 auf Port {port} oder setze die Umgebungsvariable PORT auf den Port, auf dem er lauscht.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -993,7 +993,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch den konfigurierten Port des Services gesetzt, und das Image deklariert TCP-Ports ({ports}). Ändere den Port des Services in den Einstellungen auf den, auf dem er lauscht, oder entferne ihn, um den Port des Images zu verwenden.",
+      " Auf Port {port} hat nichts eine TCP-Verbindung angenommen; er wurde durch den konfigurierten Port des Services gesetzt, und das Image deklariert TCP-Ports ({ports}). Setze die Umgebungsvariable PORT auf den Port, auf dem er lauscht.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1022,7 +1022,7 @@ const deDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " Der Prozess lauscht auf den Ports {ports}, nicht auf Port {port}; setze den Port des Services (oder seine Variable PORT) auf den, der HTTP bedient.",
+      " Der Prozess lauscht auf den Ports {ports}, nicht auf Port {port}; setze die Umgebungsvariable PORT auf den, der HTTP bedient.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

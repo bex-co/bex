@@ -39,11 +39,9 @@ import { DeleteOrSuspendSection } from "@/features/services/components/delete-or
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { StaticSiteSection } from "@/features/services/components/static-site-section";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
-import { ServicePortRow } from "@/features/services/components/service-port-row";
 import { ServiceNotificationsRow } from "@/features/services/components/service-notifications-row";
 import { DisplayNameRow } from "@/features/services/components/display-name-row";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
-import { MaxShutdownDelayRow } from "@/features/services/components/max-shutdown-delay-row";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
 import { MaintenanceModeSection } from "@/features/services/components/maintenance-mode-section";
 import { EdgeCachingSection } from "@/features/services/components/edge-caching-section";
@@ -57,7 +55,6 @@ import {
   isDockerBuild,
   isStaticSite,
   runsBuildCommand,
-  supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
   hasRegistryCredentialRow,
@@ -69,7 +66,6 @@ import {
   type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
 import { isImageSettingsSource } from "@/features/services/lib/settings-source";
-import { settingsPort } from "@/features/services/lib/port";
 import { hasServed, toServiceView } from "@/features/services/lib/status";
 import {
   ServiceSettingsSkeleton,
@@ -218,18 +214,11 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                   )}
                   {/* No Idle timeout row: as on Render, a Free web service
                   spins down after a fixed 15 minutes without traffic, which
-                  is not a setting (w1/m1124). Manual instance count lives on
-                  the Scaling tab beside autoscaling (w7/m43 — Render's
+                  is not a setting (w1/m1124). No Max shutdown delay row
+                  either: Render sets it only through its API and
+                  render.yaml (w1/m1128). Manual instance count lives on the
+                  Scaling tab beside autoscaling (w7/m43 — Render's
                   placement). */}
-                  {service && supportsMaxShutdownDelay(service) && (
-                    <MaxShutdownDelayRow
-                      serviceId={serviceId}
-                      maxShutdownDelaySeconds={service.maxShutdownDelaySeconds}
-                      hasDisk={service.hasDisk}
-                      onChanged={() => void refetch()}
-                      live={hasServed(service)}
-                    />
-                  )}
                 </div>
               )}
             </CardContent>
@@ -415,30 +404,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                 ownerId={ownerId}
                 notificationsToSend={service?.notificationsToSend}
                 cron={cron}
-              />
-            </CardContent>
-          </Card>
-        );
-      case "port":
-        // The container port bex routes to and injects as $PORT (w4/m121/t003).
-        return (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("services.settingsPortTitle")}</CardTitle>
-              <CardDescription>
-                {t("services.settingsPortDescription")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ServicePortRow
-                serviceId={serviceId}
-                port={service ? settingsPort(service) : undefined}
-                // bex-api's imagePorts, not the open-port count: a configured
-                // private service also lists the listeners it binds (w3/m273)
-                // and must keep the configured-port copy.
-                imagePorts={service?.imagePorts === true}
-                portConfigured={service?.portConfigured === true}
-                portDetected={service?.portDetected === true}
               />
             </CardContent>
           </Card>

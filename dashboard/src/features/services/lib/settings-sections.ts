@@ -4,7 +4,6 @@ import {
   isStaticSiteType,
   isWebServiceType,
   publiclyRoutable,
-  servesHttp,
 } from "@/features/services/lib/service-type";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 
@@ -21,7 +20,6 @@ export type ServiceSettingsSectionId =
   | "edge-caching"
   | "notifications"
   | "service-log-stream"
-  | "port"
   | "health-checks"
   | "maintenance"
   | "delete-or-suspend";
@@ -155,9 +153,6 @@ export function serviceSettingsSections(
   // and Scale, w6/267), on every type but a static site: the plan arrives
   // with a query of its own, so the caller says whether it holds.
   if (logStream && !staticSite) sections.push("service-log-stream");
-  // web_service and private_service bind the port bex routes to; it sits
-  // beside Health Checks until w1/m1128 removes it.
-  if (servesHttp(type)) sections.push("port");
   if (web) sections.push("health-checks", "maintenance");
   // Delete then Suspend (or Resume), at the bottom as on Render.
   sections.push("delete-or-suspend");

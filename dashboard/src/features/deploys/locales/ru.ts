@@ -975,7 +975,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " Ничто не приняло TCP-подключение на порту {port}, основном порту, выбранном из объявленных образом TCP-портов ({ports}). Привяжите сервер к 0.0.0.0 на одном из этих портов или укажите в сервисе порт, который он слушает.",
+      " Ничто не приняло TCP-подключение на порту {port}, основном порту, выбранном из объявленных образом TCP-портов ({ports}). Привяжите сервер к 0.0.0.0 на одном из этих портов или задайте переменной окружения PORT порт, который он слушает.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -987,7 +987,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " Ничто не приняло TCP-подключение на порту {port}, заданном переменной окружения PORT сервиса; образ не объявляет других TCP-портов. Привяжите сервер к 0.0.0.0 на порту {port} или измените порт сервиса на тот, который он слушает.",
+      " Ничто не приняло TCP-подключение на порту {port}, заданном переменной окружения PORT сервиса; образ не объявляет других TCP-портов. Привяжите сервер к 0.0.0.0 на порту {port} или задайте переменной окружения PORT порт, который он слушает.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1004,7 +1004,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " Ничто не приняло TCP-подключение на порту {port}, заданном в настройках порта сервиса; образ не объявляет других TCP-портов. Привяжите сервер к 0.0.0.0 на порту {port} или измените порт сервиса на тот, который он слушает.",
+      " Ничто не приняло TCP-подключение на порту {port}, заданном в настройках порта сервиса; образ не объявляет других TCP-портов. Привяжите сервер к 0.0.0.0 на порту {port} или задайте переменной окружения PORT порт, который он слушает.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1016,7 +1016,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " Ничто не приняло TCP-подключение на порту {port}, заданном в настройках порта сервиса; образ объявляет TCP-порты ({ports}). Измените порт сервиса в настройках на тот, который он слушает, или удалите его, чтобы использовать порт образа.",
+      " Ничто не приняло TCP-подключение на порту {port}, заданном в настройках порта сервиса; образ объявляет TCP-порты ({ports}). Задайте переменной окружения PORT порт, который он слушает.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1044,7 +1044,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " Процесс слушает порты {ports}, а не порт {port}; задайте порт сервиса (или переменную PORT) равным тому, который обслуживает HTTP.",
+      " Процесс слушает порты {ports}, а не порт {port}; задайте переменной окружения PORT тот порт, который обслуживает HTTP.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

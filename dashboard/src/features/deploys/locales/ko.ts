@@ -931,7 +931,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " 이미지에 선언된 TCP 포트({ports}) 중 주 포트로 선택된 {port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버를 해당 포트 중 하나의 0.0.0.0에 바인딩하거나, 서비스 포트를 서버가 수신 대기하는 포트로 설정하세요.",
+      " 이미지에 선언된 TCP 포트({ports}) 중 주 포트로 선택된 {port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버를 해당 포트 중 하나의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -943,7 +943,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " 서비스의 PORT 환경 변수로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 {port} 포트의 0.0.0.0에 바인딩하거나, 서비스 포트를 서버가 수신 대기하는 포트로 변경하세요.",
+      " 서비스의 PORT 환경 변수로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 {port} 포트의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -960,7 +960,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " 서비스에 구성된 포트로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 {port} 포트의 0.0.0.0에 바인딩하거나, 서비스 포트를 서버가 수신 대기하는 포트로 변경하세요.",
+      " 서비스에 구성된 포트로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 {port} 포트의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -972,7 +972,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " 서비스에 구성된 포트로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 TCP 포트({ports})를 선언하고 있습니다. 설정에서 서비스 포트를 서버가 수신 대기하는 포트로 변경하거나, 제거하여 이미지의 포트를 사용하세요.",
+      " 서비스에 구성된 포트로 설정된 {port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 TCP 포트({ports})를 선언하고 있습니다. PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1000,7 +1000,7 @@ const koDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " 프로세스가 {port} 포트가 아니라 {ports} 포트에서 수신 대기 중입니다. 서비스 포트(또는 PORT 변수)를 HTTP를 처리하는 포트로 설정하세요.",
+      " 프로세스가 {port} 포트가 아니라 {ports} 포트에서 수신 대기 중입니다. PORT 환경 변수를 HTTP를 처리하는 포트로 설정하세요.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

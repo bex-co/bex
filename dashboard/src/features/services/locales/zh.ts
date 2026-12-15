@@ -1755,40 +1755,10 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "更新",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsMaxShutdownDelay": {
+  "services.eventsTriggerPropertyMaxShutdownDelay": {
     message: "最大关闭延迟",
-    description: "Settings row label for the graceful SIGTERM window",
-  },
-  "services.settingsMaxShutdownDelayHint": {
-    message: "收到 SIGTERM 后等待 1–300 秒再强制停止进程（默认 30 秒）。",
-    description: "Settings row help for the shutdown-delay range",
-  },
-  "services.maxShutdownDelayDiskReason": {
-    message: "挂载了持久磁盘的服务无法更改关闭延迟。",
     description:
-      "Settings hint replacing the range on a service with a disk (Render's rule, render.com/docs/disks); a link to the Disk tab follows",
-  },
-  "services.maxShutdownDelayDiskLink": {
-    message: "查看磁盘",
-    description:
-      "Link after maxShutdownDelayDiskReason to the service's Disk tab",
-  },
-  "services.maxShutdownDelayEdit": {
-    message: "编辑最大关闭延迟",
-    description: "Accessible label for the shutdown-delay edit button",
-  },
-  "services.maxShutdownDelaySuccess": {
-    message: "最大关闭延迟已更新，新的部署已开始。",
-    description: "Toast after setMaxShutdownDelay succeeds",
-  },
-  "services.maxShutdownDelayRangeError": {
-    message: "请输入 {min} 到 {max} 之间的整数秒数。",
-    description:
-      "Inline validation message for a max shutdown delay outside 1–300 or not a whole number (w4/494)",
-  },
-  "services.maxShutdownDelayError": {
-    message: "无法更新最大关闭延迟。",
-    description: "Toast after setMaxShutdownDelay fails",
+      "A deploy's trigger: the service's Max shutdown delay property, which a change through the API or render.yaml updated (Render's dashboard has no shutdown delay setting, w1/m1128)",
   },
   "services.settingsHealthChecksTitle": {
     message: "健康检查",
@@ -1824,57 +1794,10 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "无法更新健康检查路径。",
     description: "Toast after setHealthCheckPath fails",
   },
-  "services.settingsPortTitle": {
+  "services.eventsTriggerPropertyPort": {
     message: "端口",
-    description: "Settings tab: Port section card title",
-  },
-  "services.settingsPortDescription": {
-    message: "容器监听的端口。bex 将流量路由到该端口，并以 $PORT 注入。",
-    description: "Settings tab: Port section card description",
-  },
-  "services.settingsPort": {
-    message: "端口",
-    description: "Settings tab: service port row label",
-  },
-  "services.settingsPortHint": {
-    message:
-      "容器监听的端口（默认 {port}）。bex 将流量路由到该端口并以 $PORT 注入。服务上的 PORT 环境变量会覆盖此设置，与 Render 一致。保存会触发一次新的部署并重启实例。",
-    description: "Settings tab: service port row hint text",
-  },
-  "services.settingsPortDetected": {
-    message: "检测到：{port}",
     description:
-      "Settings tab: port placeholder for a service whose serving port bex detected from the listener its process binds, while it names no port of its own (w8/338)",
-  },
-  "services.settingsPortDetectedHint": {
-    message:
-      "bex 检测到服务在端口 {port} 上监听，并将流量路由到该端口。$PORT 保持为 {defaultPort}，与 Render 一致。输入一个端口即可改为指定该端口：bex 会将流量路由到它并以 $PORT 注入。保存会触发一次新的部署并重启实例。",
-    description:
-      "Settings tab: service port row hint for a service serving on a detected port; PORT stays the default (w8/177, w8/267, w8/338)",
-  },
-  "services.settingsPortImageHint": {
-    message:
-      "该服务的端口来自其镜像的 EXPOSE 声明。在此设置端口即选择主监听端口——bex 路由、健康检查并以 $PORT 注入的端口——镜像声明的其他 TCP 端口仍保持发布。清空即重新使用镜像的端口。保存会触发一次新的部署并重启实例。",
-    description:
-      "Settings tab: service port row hint for an image-port service (a Docker-built or prebuilt-image web or private service) whose ports come from its image's EXPOSE instructions; a blank port returns it to the image's (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.settingsPortEdit": {
-    message: "编辑端口",
-    description:
-      "Settings tab: accessible label for the service port edit-pencil button",
-  },
-  "services.portRangeError": {
-    message: "请输入 {min} 到 {max} 之间的端口。",
-    description:
-      "Validation message for a port outside the range the container can bind",
-  },
-  "services.portSuccess": {
-    message: "端口已更新，正在进行新的部署。",
-    description: "Toast after setPort succeeds",
-  },
-  "services.portError": {
-    message: "无法更新端口。",
-    description: "Toast after setPort fails",
+      "A deploy's trigger: the service's Port property, which a change through the API updated (Render's dashboard has no port setting, w1/m1128)",
   },
   "services.settingsNotificationsTitle": {
     message: "通知",
@@ -3842,11 +3765,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Settings: empty Health Check Path phrase in its confirmation title",
   },
-  "services.maxShutdownDelayConfirmTitle": {
-    message: "将最大关闭延迟更改为 {value} 秒？",
-    description:
-      "Settings: Max shutdown delay change confirmation title (w4/616)",
-  },
   "services.preDeployConfirmTitle": {
     message: "将预部署命令更改为 {value}？",
     description:
@@ -4817,12 +4735,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "docker.io/library/nginx:latest",
     description: "Create-wizard Existing Image tab input placeholder",
   },
-  "services.createImagePortHint": {
-    message:
-      "bex 会使用镜像声明（EXPOSE）的端口。仅当镜像监听的端口未声明时，才需要在下方设置端口。",
-    description:
-      "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
-  },
   "services.imageCheckFullName": {
     message: "请提供镜像的完整名称。",
     description:
@@ -4909,31 +4821,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "正在检查镜像…",
     description:
       "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
-  },
-  "services.createFieldPort": {
-    message: "端口",
-    description: "Create wizard: service port field label",
-  },
-  "services.createFieldPortFromImage": {
-    message: "从镜像读取",
-    description:
-      "Create wizard: port placeholder for an image-port service (a Docker-built or prebuilt-image web or private service), whose ports come from its image (w6/m148, w4/m243, w4/m323)",
-  },
-  "services.createFieldPortImageHint": {
-    message: "留空则镜像声明的端口会成为 $PORT。",
-    description:
-      "Create wizard: port hint for an image-port private service (Docker-built or prebuilt image), whose primary is also its $PORT — blank takes the image's declared ports (w6/m148, w4/m323, w4/615)",
-  },
-  "services.createFieldPortImageHintWeb": {
-    message:
-      "留空则将流量路由到镜像声明的端口；除非你设置端口，$PORT 变量始终为 10000。",
-    description:
-      "Create wizard: port hint for an image-port web service (Docker-built or prebuilt image) — the selected port gets the traffic, while $PORT stays Render's 10000 unless set (w4/m243, w4/615)",
-  },
-  "services.createFieldPortHint": {
-    message:
-      "容器必须监听端口 {port}；bex 会将流量路由到该端口并将其设为 $PORT。",
-    description: "Create wizard: service port field hint",
   },
   "services.createRegistryCredentialLabel": {
     message: "镜像仓库凭据",
@@ -7744,11 +7631,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "请输入构建命令和启动命令后继续。",
     description:
       "Create-wizard action bar: Deploy is held until the native runtime's build and start commands are filled",
-  },
-  "services.createBlockedPort": {
-    message: "请输入有效的端口后继续。",
-    description:
-      "Create-wizard action bar: Deploy is held while the port is out of range",
   },
   "services.createBlockedDisk": {
     message: "请输入有效的磁盘挂载路径和大小后继续。",

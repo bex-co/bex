@@ -966,7 +966,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_image_declared_ports": {
     message:
-      " Nada aceptó una conexión TCP en el puerto {port}, el puerto principal elegido entre los puertos TCP declarados por la imagen ({ports}). Enlaza el servidor a 0.0.0.0 en uno de esos puertos o define el puerto del servicio con aquel en el que escucha.",
+      " Nada aceptó una conexión TCP en el puerto {port}, el puerto principal elegido entre los puertos TCP declarados por la imagen ({ports}). Enlaza el servidor a 0.0.0.0 en uno de esos puertos o define la variable de entorno PORT con el puerto en el que escucha.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -978,7 +978,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_env_port_only": {
     message:
-      " Nada aceptó una conexión TCP en el puerto {port}, definido por la variable de entorno PORT del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto {port} o cambia el puerto del servicio por aquel en el que escucha.",
+      " Nada aceptó una conexión TCP en el puerto {port}, definido por la variable de entorno PORT del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto {port} o define la variable de entorno PORT con el puerto en el que escucha.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_env_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -995,7 +995,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_only": {
     message:
-      " Nada aceptó una conexión TCP en el puerto {port}, definido por el puerto configurado del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto {port} o cambia el puerto del servicio por aquel en el que escucha.",
+      " Nada aceptó una conexión TCP en el puerto {port}, definido por el puerto configurado del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto {port} o define la variable de entorno PORT con el puerto en el que escucha.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_only, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1007,7 +1007,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_configured_port_declared": {
     message:
-      " Nada aceptó una conexión TCP en el puerto {port}, definido por el puerto configurado del servicio; la imagen declara puertos TCP ({ports}). Cambia el puerto del servicio en Configuración por aquel en el que escucha o elimínalo para usar el puerto de la imagen.",
+      " Nada aceptó una conexión TCP en el puerto {port}, definido por el puerto configurado del servicio; la imagen declara puertos TCP ({ports}). Define la variable de entorno PORT con el puerto en el que escucha.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_configured_port_declared, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
@@ -1036,7 +1036,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.hint_listening_ports": {
     message:
-      " El proceso está escuchando en los puertos {ports}, no en el puerto {port}; define el puerto del servicio (o su variable PORT) con el que sirve HTTP.",
+      " El proceso está escuchando en los puertos {ports}, no en el puerto {port}; define la variable de entorno PORT con el que sirve HTTP.",
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_listening_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },

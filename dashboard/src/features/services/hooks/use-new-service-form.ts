@@ -45,7 +45,6 @@ interface PlainFields {
   rootDir: string;
   dockerContext: string;
   planOverride: string | null;
-  port: string | null;
   autoDeploy: boolean;
   schedule: string;
   command: string;
@@ -92,7 +91,6 @@ export function useNewServiceForm(search: NewServiceSearch) {
     rootDir: "",
     dockerContext: "",
     planOverride: null,
-    port: null,
     autoDeploy: true,
     // Pre-fill a valid default when the wizard opens on a cron job (New → Cron
     // Job deep-links ?type=cron_job), matching Render's cron form. Harmless for

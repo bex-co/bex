@@ -373,7 +373,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     unmount();
   });
 
-  it.each([[<ServiceSettingsSkeleton key="service" />, 11]])(
+  it.each([[<ServiceSettingsSkeleton key="service" />, 10]])(
     "keeps long-page section navigation at narrow and wide breakpoints",
     (component, count) => {
       const { container, unmount } = render(component);
@@ -2146,7 +2146,8 @@ describe("service settings structural card skeletons (w3/175)", () => {
     }
   });
 
-  it("reserves General rows for each service shape: Data center, Compute Plan and Max Shutdown Delay", () => {
+  // w1/m1128: General has no Max shutdown delay row, as Render's has none.
+  it("reserves General rows for each service shape: Data center and Compute Plan", () => {
     const paidWeb = settingsCard(
       { ...web, id: "srv-1234567890abcdefghij", dataCenter: FSN1 },
       "general",
@@ -2155,13 +2156,13 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(paidWeb?.textContent).toContain("Data center");
     expect(paidWeb?.textContent).not.toContain("Region");
     expect(paidWeb?.textContent).toContain("Compute Plan");
-    expect(paidWeb?.textContent).toContain("Max shutdown delay");
+    expect(paidWeb?.textContent).not.toContain("Max shutdown delay");
 
     const freeWeb = settingsCard({ ...web, plan: "free" }, "general");
     // No data center known yet: no row to reserve.
     expect(freeWeb?.textContent).not.toContain("Data center");
     expect(freeWeb?.textContent).toContain("Compute Plan");
-    expect(freeWeb?.textContent).toContain("Max shutdown delay");
+    expect(freeWeb?.textContent).not.toContain("Max shutdown delay");
 
     const cron = settingsCard(
       { type: "cron_job", ...imageSource, dataCenter: FSN1 },
@@ -2374,7 +2375,6 @@ describe("service settings structural card skeletons (w3/175)", () => {
       "domains",
       "edge-caching",
       "notifications",
-      "port",
       "health-checks",
       "maintenance",
       "delete-or-suspend",

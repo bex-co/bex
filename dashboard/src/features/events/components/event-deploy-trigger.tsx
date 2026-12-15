@@ -54,9 +54,9 @@ const propertyLabels = new Map<string, MessageKey>([
   ["Command", "services.deployCommandLabel"],
   ["Pre-Deploy Command", "services.preDeployLabel"],
   ["Publish Directory", "services.createFieldPublishPath"],
-  ["Port", "services.settingsPort"],
+  ["Port", "services.eventsTriggerPropertyPort"],
   ["Health Check Path", "services.settingsHealthCheckPath"],
-  ["Max shutdown delay", "services.settingsMaxShutdownDelay"],
+  ["Max shutdown delay", "services.eventsTriggerPropertyMaxShutdownDelay"],
   ["Disk", "services.navDisk"],
 ]);
 

@@ -25,11 +25,7 @@ import {
   type EnvValueError,
 } from "@/features/services/lib/environment-draft";
 import type { ServiceType } from "@/features/services/lib/create-context";
-import {
-  isWebServiceType,
-  servesHttp,
-} from "@/features/services/lib/service-type";
-import { DEFAULT_SERVICE_PORT, parsePort } from "@/features/services/lib/port";
+import { isWebServiceType } from "@/features/services/lib/service-type";
 import type { GitRuntime } from "@/features/services/lib/runtime";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
 import type { BuildSourceOption } from "@/features/services/hooks/use-build-sources";
@@ -72,12 +68,6 @@ export interface NewServiceForm {
   buildFilterPaths: string[];
   buildFilterIgnored: string[];
   plan: string;
-  /**
-   * Draft container port, as typed (w4/m121/t003); `null` until edited, which
-   * shows the shape's default ({@link portDraft}). Only read for `showPort`
-   * types.
-   */
-  port: string | null;
   autoDeploy: boolean;
   schedule: string;
   command: string;
@@ -127,20 +117,6 @@ export interface BuildShape {
   usesRegistryCredential: boolean;
   showPlan: boolean;
   /**
-   * The type binds a port (`servesHttp`): web_service and private_service.
-   * Gates BOTH the image tab's `$PORT` hint and the create form's port field
-   * (w4/m121/t003) — one predicate, so a worker/cron/static site can never
-   * render a port control or submit a `port`.
-   */
-  showPort: boolean;
-  /**
-   * A service whose image supplies its ports (a Docker build, prebuilt image,
-   * or Docker/image Build Source): its port is optional, blank by default, and
-   * only picks the primary when set. bex-api applies the same rule to a create
-   * with no port.
-   */
-  imagePorts: boolean;
-  /**
    * Render's Health Check Path: a web service of any source. Private services
    * get Render's TCP check, and the other types have none (bex-api refuses a
    * path for them, `errHealthCheckPathNotApplicable`).
@@ -166,25 +142,6 @@ export interface BuildShape {
    * section); bex-api refuses one there too (`validateCreateDisk`).
    */
   showDisk: boolean;
-}
-
-/**
- * Whether a create with no port takes its ports from the image: bex-api stamps
- * an image-port mode for a web or private service built by Docker or deployed
- * from a prebuilt image (w4/m243, w6/m148, w6/095). A native runtime keeps the
- * configured port. The form must not send a port where none was chosen, or the
- * service is pinned to the default the image never binds (w4/m323).
- */
-function imagePortShape(
-  serviceType: NewServiceForm["serviceType"],
-  isDockerBuild: boolean,
-  isImageSource: boolean,
-  isContainerBuildSource: boolean,
-): boolean {
-  return (
-    (serviceType === "web_service" || serviceType === "private_service") &&
-    (isDockerBuild || isImageSource || isContainerBuildSource)
-  );
 }
 
 export function buildShape(form: NewServiceForm): BuildShape {
@@ -220,33 +177,11 @@ export function buildShape(form: NewServiceForm): BuildShape {
     isStaticBuild: isGitSource && isStaticType,
     usesRegistryCredential: isImageSource || isDockerBuild,
     showPlan: !isStaticType,
-    showPort: servesHttp(form.serviceType),
-    imagePorts: imagePortShape(
-      form.serviceType,
-      isDockerBuild,
-      isImageSource,
-      isContainerBuildSource,
-    ),
     showHealthCheckPath: isWebServiceType(form.serviceType),
     showPreDeployCommand,
     preDeployPaidOnly: showPreDeployCommand && form.plan === "free",
     showDisk: diskAllowed(form.serviceType, form.plan),
   };
-}
-
-/**
- * The port field's value: what the user typed, else the shape's default — the
- * platform's 3000, pre-filled so it is visible before submit (w4/m121/t003),
- * or blank for an image-port service, whose ports come from its image.
- */
-export function portDraft(form: NewServiceForm, shape: BuildShape): string {
-  return form.port ?? (shape.imagePorts ? "" : String(DEFAULT_SERVICE_PORT));
-}
-
-/** Blank is valid only where the image supplies the ports; else 1-65535. */
-export function portIsValid(form: NewServiceForm, shape: BuildShape): boolean {
-  const draft = portDraft(form, shape);
-  return (shape.imagePorts && draft.trim() === "") || parsePort(draft) !== null;
 }
 
 /** Blank means "leave it to the platform default", never an empty string. */
@@ -429,10 +364,6 @@ export function isSubmittable(form: NewServiceForm): boolean {
     !form.envVars.some((row) => row.key === "" && row.value !== "") &&
     repeatedRows(form.envVars, (row) => row.key).size === 0 &&
     !secretFilesInvalid(form) &&
-    // A port the backend would refuse never leaves the browser: the form blocks
-    // Submit (w4/m121/t003). Types that bind no port never read the field at
-    // all.
-    (!shape.showPort || portIsValid(form, shape)) &&
     (shape.isStaticType || form.plan !== "") &&
     // bex-api refuses a static site without a publish directory, and the
     // builder trims a blank one away, so blank never reaches Submit (w4/332).
@@ -532,12 +463,6 @@ export function buildCreateServiceInput(
         ? optionalCommand(form.command)
         : undefined,
     publishPath: shape.isStaticType ? set(form.publishPath) : undefined,
-    // The wizard used to send no port at all, so an image binding anything but
-    // 3000 (nginx:alpine binds :80) came up unroutable and answered 503
-    // (.pm/w4/m121 Evidence 1). Only the port-binding types send one.
-    port: shape.showPort
-      ? (parsePort(portDraft(form, shape)) ?? undefined)
-      : undefined,
     healthCheckPath: shape.showHealthCheckPath
       ? set(form.healthCheckPath)
       : undefined,

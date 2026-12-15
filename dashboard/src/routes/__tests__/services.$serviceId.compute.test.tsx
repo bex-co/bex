@@ -154,7 +154,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     command: null,
     runs: [],
     healthCheckPath: null,
-    maxShutdownDelaySeconds: 30,
     registryCredentialId: null,
     slug: null,
     internalAddress: null,
