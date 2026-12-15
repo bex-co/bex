@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/secrets"
 )
 
 // Render's templates copy a sibling's platform variables with
@@ -248,5 +249,35 @@ services:
 	// Named with no value, as every generated variable (w4/m741).
 	if !strings.Contains(outCustom.Manifest, "key: RENDER_API_URL") || strings.Contains(outCustom.Manifest, "https://custom.example/v1") {
 		t.Fatalf("custom-svc export must name user-set RENDER_API_URL without its value:\n%s", outCustom.Manifest)
+	}
+}
+
+// A stored override is readable as a self-reference, too. Its presence
+// must not bypass the sensitive-value check on the live copy.
+func TestBlueprintLiveWebConcurrencySelfReference(t *testing.T) {
+	svc, sec := newCopyEnvService()
+	ctx := context.Background()
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sec.SetEnvVar(ctx, "api", "WEB_CONCURRENCY", secrets.EnvVarWrite{Value: "4", ValueSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	req := DeployRequest{Manifest: recreateManifest + `    envVars:
+      - {key: COPIED, fromService: {name: api, type: web, envVarKey: WEB_CONCURRENCY}}
+`}
+	svc.Authz = denySensitiveAuthz{}
+	if _, err := svc.DeployStack(ctx, req); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("restricted copy: %v", err)
+	}
+	svc.Authz = nil
+	if _, err := sec.GetEnvVar(ctx, "api", "COPIED"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("copy after refusal: %v", err)
+	}
+	if _, err := svc.DeployStack(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := storeValue(t, sec, "api", "COPIED"); got != "4" {
+		t.Fatalf("self-reference = %q", got)
 	}
 }

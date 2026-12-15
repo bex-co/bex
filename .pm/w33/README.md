@@ -103,7 +103,7 @@
 
 - [x] **034** — [Preserve external service references when replicating a Blueprint](done/034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14 — **DONE 2026-12-15**. Blueprint copies suffix only references to the declared resource kind. External services and Key Value stores retain their names.
 
-- [ ] **035** — [Copy an explicitly configured `WEB_CONCURRENCY` consistently](035.md) (~35m) ← transferred from [w34-routine/405](../w34-routine/done/405.md), w33 Blueprint environment brainstorm, item 5, 2026-12-14
+- [x] **035** — [Copy an explicitly configured `WEB_CONCURRENCY` consistently](done/035.md) (~35m) ← transferred from [w34-routine/405](../w34-routine/done/405.md), w33 Blueprint environment brainstorm, item 5, 2026-12-14 — **DONE 2026-12-15**. Blueprints copy a configured WEB_CONCURRENCY from a service or linked group whether or not the file declares the source. The platform default stays excluded.
 
 - [ ] **037** — [Show the Maintenance Mode toggle and custom page together in a Blueprint sync](037.md) (~50m) ← Blueprint sync review, item 4, 2026-12-14
 

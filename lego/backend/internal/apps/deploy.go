@@ -3892,27 +3892,11 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		recordDep()
 		return nil
 	}
-	// WEB_CONCURRENCY, the fifth excluded name, is not a platform name: a
-	// target that sets it copies its own value like any variable, and a copy
-	// of the platform's default is refused like the other four (w6/212).
+	// A service can have its own value outside the file, including an
+	// explicit WEB_CONCURRENCY. Check the store and linked groups before
+	// rejecting an absent default. A seed also defers to a stored value.
 	v, known := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]
-	if !known && renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
-		return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
-	}
-	// A variable the file gives the sibling no value for may still be one it
-	// runs with: a linked group's (a group's generated value, or a group the
-	// file does not declare), or one set on the existing service outside the
-	// file. The apply copies the value the sibling runs with, as Render's
-	// does; liveCopyProblems refuses, before any write, a variable the
-	// sibling has nowhere (w4/m742).
-	if !known {
-		if err := addStoreCopy(svc, r, generatedCopy{live: true}); err != nil {
-			return err
-		}
-		recordDep()
-		return nil
-	}
-	if v.seed {
+	if !known || v.seed {
 		if err := addStoreCopy(svc, r, generatedCopy{live: true}); err != nil {
 			return err
 		}

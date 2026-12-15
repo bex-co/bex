@@ -510,3 +510,92 @@ func TestBlueprintManualEnvCopiesUseOnlyLiveValuesOnUpdate(t *testing.T) {
 		}
 	}
 }
+
+// The same live source remains available when a Blueprint starts managing
+// the service without repeating its settings. Exercise the real readers and
+// group links, including a service override of the group.
+func TestBlueprintLiveWebConcurrency(t *testing.T) {
+	for _, tc := range []struct {
+		name, own, want string
+		linked          bool
+	}{
+		{"unset", "", "", false},
+		{"unset with linked groups", "", "", true},
+		{"service", "4", "4", false},
+		{"linked groups", "", "3", true},
+		{"service overrides groups", "4", "4", true},
+	} {
+		for _, declared := range []bool{false, true} {
+			t.Run(tc.name+"/declared="+strconv.FormatBool(declared), func(t *testing.T) {
+				ctx := ownershipCtx()
+				svc, sec := disconnectEnvService(t)
+				svc.EnvSeeder, svc.EnvNames, svc.EnvCopier = sec, sec, secrets.NewEnvCopier(sec)
+				wireTestEnvGroups(svc)
+				seed := recreateManifest
+				if tc.linked {
+					seed += `    envVars:
+      - fromGroup: first
+      - fromGroup: second
+envVarGroups:
+  - name: first
+    envVars: [{key: WEB_CONCURRENCY, value: "2"}]
+  - name: second
+    envVars: [{key: WEB_CONCURRENCY, value: "3"}]
+`
+					if tc.want == "" {
+						seed = strings.ReplaceAll(seed, "WEB_CONCURRENCY", "OTHER")
+					}
+				}
+				if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: connOwner, Manifest: seed}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.own != "" {
+					if _, err := sec.SetEnvVar(ctx, "api", "WEB_CONCURRENCY", secrets.EnvVarWrite{Value: tc.own, ValueSet: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				manifest := excludedRefManifest("api", "WEB_CONCURRENCY", "")
+				if !declared {
+					manifest, _, _ = strings.Cut(manifest, "  - {name: api,")
+				}
+				direct, surfaces := validationSurfaces(t, svc)(t, manifest)
+				surfaces["direct"] = direct
+				for name, v := range surfaces {
+					if tc.want != "" {
+						if !v.Valid || len(v.Errors) > 0 {
+							t.Errorf("%s refused configured value: %+v", name, v)
+						}
+					} else if v.Valid || len(v.Errors) != 1 || v.Errors[0].Line != 8 || v.Errors[0].Path != "services[0].envVars[1]" || !strings.Contains(v.Errors[0].Error, "WEB_CONCURRENCY") {
+						t.Errorf("%s: expected refusal at the copy: %+v", name, v)
+					}
+				}
+				svc.GitFetcher = fakeBlueprintFetcher{contents: manifest}
+				plan, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "live", OwnerID: connOwner, Source: RenderBlueprintSource{Repo: "https://github.com/acme/live"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.want == "" {
+					if plan.PlanningOutcome != PlanningFailed || len(plan.Notices) != 1 || ptrValue(plan.Notices[0].Path) != "services[0].envVars[1]" {
+						t.Fatalf("expected a located refusal, got %s: %+v", plan.PlanningOutcome, plan.Notices)
+					}
+					if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: connOwner, Manifest: manifest}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "WEB_CONCURRENCY") {
+						t.Fatalf("default copied: %v", err)
+					}
+					if _, err := svc.Get(ctx, "caller"); !errors.Is(err, core.ErrNotFound) {
+						t.Fatalf("consumer exists after refusal: %v", err)
+					}
+					return
+				}
+				if plan.PlanningOutcome != PlanningPlanned || plan.Sync == nil {
+					t.Fatalf("want a plan: %+v", plan.Notices)
+				}
+				if _, err := svc.ApproveBlueprint(ctx, plan.Blueprint.ID, connOwner, plan.Sync.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+				if copied, err := sec.GetEnvVar(ctx, "caller", "COPIED"); err != nil || copied.Value != tc.want {
+					t.Fatalf("COPIED = %q, %v, want %q", copied.Value, err, tc.want)
+				}
+			})
+		}
+	}
+}

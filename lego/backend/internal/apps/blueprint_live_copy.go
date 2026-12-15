@@ -32,6 +32,7 @@ import (
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/renderenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -89,11 +90,18 @@ func (s *Service) liveCopyProblems(ctx context.Context, st parsedStack, apps map
 				return nil, err
 			}
 			if !read.found && !read.unknown {
-				refuse(envRefError(consumer.req.Name, c.key, fmt.Errorf("fromService.envVarKey references env %q on service %q, which has no such variable", c.sourceKey, c.source)))
+				refuse(missingLiveCopyError(consumer.req.Name, c))
 			}
 		}
 	}
 	return problems, nil
+}
+
+func missingLiveCopyError(consumer string, c generatedCopy) error {
+	if renderenv.ExcludedFromBlueprintReferences(c.sourceKey) {
+		return excludedRefError(consumer, c.key, c.source, c.sourceKey)
+	}
+	return envRefError(consumer, c.key, fmt.Errorf("fromService.envVarKey references env %q on service %q, which has no such variable", c.sourceKey, c.source))
 }
 
 // copiesLive reports whether a service copies what a source runs with.
@@ -133,7 +141,7 @@ func (s *Service) liveCopyValues(ctx context.Context, st parsedStack, consumer s
 			return nil, err
 		}
 		if !read.found || read.pending {
-			return nil, envRefError(consumer, c.key, fmt.Errorf("fromService.envVarKey references env %q on service %q, which has no such variable", c.sourceKey, c.source))
+			return nil, missingLiveCopyError(consumer, c)
 		}
 		if values == nil {
 			values = map[string]string{}
@@ -159,7 +167,9 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 	app := apps[c.source]
 	if app != nil {
 		if s.EnvCopier == nil {
-			out.unknown = true
+			// With no store configured, only an explicit seed or group
+			// below can make an excluded default a copyable setting.
+			out.unknown = !renderenv.ExcludedFromBlueprintReferences(c.sourceKey)
 		} else {
 			err := s.RequireKeyGrant(ctx, core.KeyServicesEnv)
 			var values map[string]string
