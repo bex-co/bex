@@ -1,6 +1,6 @@
 # w6 · m1098 — The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do
 
-**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** todo (t001–t003, t005 and t006 done; t004's production walk waits for the pin)
+**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** blocked (t001–t003, t005 and t006 done; t004's production walk waits for production to run `dac1eea36d`)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 3, verified and filed by the user at `origin/main` `2fce26c595`. It is the dashboard half of [m1097](../blocked/m1097/README.md), whose README carries the Render API contract.
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 3, verified and filed by the user at `origin/main` `2fce26c595`. It is the dashboard half of [m1097](../m1097/README.md), whose README carries the Render API contract.
   - **Render's dashboard bundle** (entry `index-CyDLP_q0.js`, read 2026-12-13):
     - `NewDatabase-*.js` has `datadogAPIKey` and `datadogSite` fields, also used by its recovery form. Their help texts are "The API key to use for sending metrics to Datadog. Setting this will enable Datadog monitoring." and "The region key to use for sending metrics to Datadog."
     - `VariablesActionButtons-*.js` has a "Datadog API Key" row with a toggle labelled "Configured" or "Not configured".
@@ -38,7 +38,7 @@
     - `dashboard/src/features/databases/components/customize-recovery.tsx:50` says "Render's Datadog key is not offered: bex has no Datadog integration."
     - `dashboard/src/features/databases/pages/new-database-page.tsx:56` lists Datadog among the "deferred axes".
     - No database page reads or sets a Datadog key.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md).
 - **Expected outcome:** a customer finds Datadog monitoring where Render's docs send them, and is warned of the restart before it happens.
 - **Why now:** it follows m1097's API directly. Without it, the feature is reachable only through the API and CLI, while Render's docs describe the dashboard flow.
 - **Render parity task included (t004):** the milestone changes the dashboard. It consumes m1097's GraphQL and changes no API.
