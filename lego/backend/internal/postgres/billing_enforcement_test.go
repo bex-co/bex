@@ -377,3 +377,154 @@ func TestInvalidPostgresPatchMeetsNoBillingGate(t *testing.T) {
 		}
 	})
 }
+
+// TestInvalidVersionPatchMeetsNoBillingGate: the I/O-free version-target
+// prefix checkVersionUpgradeTarget — unknown-target rules aside (patch
+// validation already refuses an unknown major), a downgrade, a suspended
+// database, a retarget during a running upgrade, an unobserved current
+// version, and a target outside the in-place floor/ceiling — is a pure
+// function of the fetched database and the patch, like the patch admission
+// above. It answers before the billing gates on both the PATCH and the
+// SetVersion surfaces (SetVersion delegates to checkUpdate), so an invalid
+// version change is its own refusal under enforcement, never the 409
+// billing refusal, and never consults the gate. The version checks that
+// need a lookup (the upgrade-backup requirement, extensions, logical
+// slots) stay behind the gates with validateVersionUpgrade. A valid
+// upgrade still meets the gate exactly once.
+func TestInvalidVersionPatchMeetsNoBillingGate(t *testing.T) {
+	const enforcedWS = "tea-delinquent"
+
+	strp := func(v string) *string { return &v }
+
+	makeDB := func(name, specVersion, currentVersion string, mutate func(*appv1alpha1.Database)) *appv1alpha1.Database {
+		db := &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "default",
+				Labels:    map[string]string{core.LabelTenant: enforcedWS},
+			},
+			Spec:   appv1alpha1.DatabaseSpec{Name: name, Plan: "basic-256mb", Version: specVersion},
+			Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: currentVersion},
+		}
+		if mutate != nil {
+			mutate(db)
+		}
+		return db
+	}
+
+	invalid := []struct {
+		name     string
+		db       *appv1alpha1.Database
+		patch    PostgresPatch
+		viaSet   bool
+		target   string
+		wantCode string
+	}{
+		{
+			name:     "downgrade",
+			db:       makeDB("dpg-ver-down", "16", "16", nil),
+			patch:    PostgresPatch{Version: strp("15")},
+			wantCode: "POSTGRES_VERSION_NOT_NEWER",
+		},
+		{
+			name:     "below the in-place floor",
+			db:       makeDB("dpg-ver-floor", "14", "14", nil),
+			patch:    PostgresPatch{Version: strp("15")},
+			wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED",
+		},
+		{
+			name:     "above the in-place ceiling",
+			db:       makeDB("dpg-ver-ceil", "18", "18", nil),
+			patch:    PostgresPatch{Version: strp("19")},
+			wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED",
+		},
+		{
+			name: "suspended database",
+			db: makeDB("dpg-ver-susp", "16", "16", func(db *appv1alpha1.Database) {
+				db.Spec.Suspended = true
+			}),
+			patch:    PostgresPatch{Version: strp("17")},
+			wantCode: "POSTGRES_SUSPENDED",
+		},
+		{
+			name:     "retarget during a running upgrade",
+			db:       makeDB("dpg-ver-pend", "17", "16", nil),
+			patch:    PostgresPatch{Version: strp("18")},
+			wantCode: "POSTGRES_UPGRADE_IN_PROGRESS",
+		},
+		{
+			name:     "unobserved current version",
+			db:       makeDB("dpg-ver-unobs", "16", "", nil),
+			patch:    PostgresPatch{Version: strp("17")},
+			wantCode: "POSTGRES_VERSION_NOT_OBSERVED",
+		},
+		{
+			name:     "downgrade via SetVersion",
+			db:       makeDB("dpg-ver-set", "16", "16", nil),
+			viaSet:   true,
+			target:   "15",
+			wantCode: "POSTGRES_VERSION_NOT_NEWER",
+		},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(tc.db)
+			gate := &countingBillingGate{enforced: map[string]bool{enforcedWS: true}}
+			svc.Billing = gate
+			var err error
+			if tc.viaSet {
+				_, err = svc.SetVersion(context.Background(), tc.db.Name, tc.target)
+			} else {
+				_, err = svc.UpdatePostgres(context.Background(), tc.db.Name, tc.patch)
+			}
+			if err == nil {
+				t.Fatalf("%s under enforcement succeeded, want %s", tc.name, tc.wantCode)
+			}
+			if errors.Is(err, core.ErrBillingEnforced) {
+				t.Fatalf("%s under enforcement = %v, want the version refusal %s", tc.name, err, tc.wantCode)
+			}
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != tc.wantCode {
+				t.Fatalf("%s under enforcement = %v, want coded %s", tc.name, err, tc.wantCode)
+			}
+			if gate.calls != 0 {
+				t.Fatalf("%s consulted the billing gate %d times, want 0", tc.name, gate.calls)
+			}
+		})
+	}
+
+	t.Run("valid version patches still meet the gate exactly once", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			db     *appv1alpha1.Database
+			patch  PostgresPatch
+			viaSet bool
+			target string
+		}{
+			"upgrade via PATCH": {
+				db:    makeDB("dpg-ver-ok", "16", "16", nil),
+				patch: PostgresPatch{Version: strp("17")},
+			},
+			"upgrade via SetVersion": {
+				db:     makeDB("dpg-ver-okset", "16", "16", nil),
+				viaSet: true,
+				target: "17",
+			},
+		} {
+			svc, _ := newService(tc.db)
+			gate := &countingBillingGate{enforced: map[string]bool{enforcedWS: true}}
+			svc.Billing = gate
+			var err error
+			if tc.viaSet {
+				_, err = svc.SetVersion(context.Background(), tc.db.Name, tc.target)
+			} else {
+				_, err = svc.UpdatePostgres(context.Background(), tc.db.Name, tc.patch)
+			}
+			if !errors.Is(err, core.ErrBillingEnforced) {
+				t.Fatalf("%s under enforcement = %v, want ErrBillingEnforced", name, err)
+			}
+			if gate.calls != 1 {
+				t.Fatalf("%s consulted the billing gate %d times, want 1", name, gate.calls)
+			}
+		}
+	})
+}

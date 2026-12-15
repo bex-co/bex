@@ -34,6 +34,13 @@ func TestSetVersionRunsTheUpdateChecks(t *testing.T) {
 
 	ledger := databaseForProtection("dpg-ledger", "ledger", false)
 	ledger.Labels[core.LabelTenant] = "tea-a"
+	// A valid upgrade: the observed current version names the spec version,
+	// so the version target's pure prefix passes and the dunning gate is
+	// the refusal under test (an unobserved fixture would now answer
+	// POSTGRES_VERSION_NOT_OBSERVED before the gate, as every invalid
+	// version target does).
+	ledger.Spec.Version = "16"
+	ledger.Status.CurrentVersion = "16"
 	enforced, _ := newService(ledger)
 	enforced.Billing = &refusingBillingGate{}
 	if _, err := enforced.SetVersion(context.Background(), ledger.Name, "17"); !errors.Is(err, core.ErrBillingEnforced) {
