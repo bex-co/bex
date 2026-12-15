@@ -1,18 +1,18 @@
 # w4 · m1188 — The three Render-source ledgers cannot outlive their owners: a gap or partial row names live work, and a check refuses one that does not
 
-**Worker:** worker4 **Goal:** every `gap` or `partial` row in `docs/render-artifacts/docs-pages.md`, `render-changelog.md` and `dashboard-operations.md` points at an open or parked board item, or at an ADR018 row that records the divergence, and CI fails a change that leaves one pointing only at done or missing work **Status:** todo
+**Worker:** worker4 **Goal:** every `gap` or `partial` row in `docs/render-artifacts/docs-pages.md`, `render-changelog.md` and `dashboard-operations.md` points at an open or parked board item, or at an ADR018 row that records the divergence, and CI fails a change that leaves one pointing only at done or missing work **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `scripts/lib/parity_ledger_owners.py`: resolve a row's board pointers against `.pm` and judge it | 45m | — |
-| [t002](t002.md) | `scripts/render-ledger-owners.py` checks all three ledgers offline, in CI, with fixtures | 30m | t001 |
-| [t003](t003.md) | Re-judge docs-pages' 23 rows that point only at done or no work | 1h15m | t002 |
-| [t004](t004.md) | Re-judge the changelog's 3 rows and dashboard-operations' 1 row | 30m | t002 |
-| [t005](t005.md) | Simplify | 15m | t003, t004 |
-| [t006](t006.md) | Test coverage | 30m | t003, t004 |
-| [t007](t007.md) | Closeout | 15m | t005, t006 |
+| [t001](done/t001.md) | `scripts/lib/parity_ledger_owners.py`: resolve a row's board pointers against `.pm` and judge it — **DONE** | 45m | — |
+| [t002](done/t002.md) | `scripts/render-ledger-owners.py` checks all three ledgers offline, in CI, with fixtures — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | Re-judge docs-pages' 23 rows that point only at done or no work — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | Re-judge the changelog's 3 rows and dashboard-operations' 1 row — **DONE** | 30m | t002 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t003, t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t003, t004 |
+| [t007](done/t007.md) | Closeout — **DONE** | 15m | t005, t006 |
 
 7 tasks, 240m (4h).
 
@@ -33,3 +33,13 @@
 - **Expected outcome:** a reader of the ledgers chases no work that already shipped, and a new `gap` row without an owner, or an owner closed under a row still marked `gap`, fails CI with the row named.
 - **Why now:** two brainstorms on 2026-12-14 spent their research chasing rows whose owners had shipped; about one row in five is stale, and every closed milestone adds more.
 - **Render parity task:** omitted. The milestone changes docs and a CI script, with no REST, GraphQL, MCP or dashboard surface.
+
+## Results (2026-12-14)
+
+Closed as already met: every task shipped in `acd89c4eac` (on `origin/main`), before this milestone was committed; it was filed as w4/m1179 and renumbered to m1188 on landing (`8f90164e98`), since w10 took m1179–m1181 first.
+
+- DoD 1: `python3 scripts/render-ledger-owners.py` exits 0 on `main` (115 `gap`/`partial` rows across the three ledgers) and runs, with its self-tests, in `.github/workflows/references.yml` on every push and pull request. It runs there rather than in `scripts.yml`, whose sparse checkout skips `.pm`.
+- DoD 2: it exits 1 with a `::error` line naming the ledger, the row and each pointer's state; `scripts/test_parity_ledger_owners.py` (27 cases) and `scripts/render-ledger-owners.test.sh` (12 cases) pin each case, including the path forms `wN/blocked/…` and `wN/done/…`, ranges (`w4/724–726`), a promoted note, an ADR018 row that records the divergence and a dead one, and a `.pm`-only close of a row's last owner. Each library rule was mutated and every mutation failed a test. The whole board resolves in about 0.1 s.
+- DoD 3: 30 rows were re-judged against their owners' definitions of done (the 27 counted here, and `disks`, `regions` and `session`, which the check also reported): 17 read `matched` with the evidence, and 13 stay `partial` naming open or parked owners. `deploy-yc-qm` is owned by w2/m322, because QM snapshots its base image with `kind: runtime`. One gap with no owner was filed as [w4/852](../../852.md). A `—` cell does not count as a recorded divergence, because it also marks a surface Render lacks too. Row hashes are unchanged.
+- DoD 4: `bash scripts/docs-links-validate.sh` passes.
+- Simplify (t005): the three drift parsers now share the library's `POINTER` pattern, so their shape checks accept the path forms too.
