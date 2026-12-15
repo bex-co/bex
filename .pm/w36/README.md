@@ -4,6 +4,8 @@
 
 ## Milestones
 
+- [ ] **m1122** — [Use non-blocking shared advisory locks for env-group reads and service links](m1122/README.md) (5 tasks, ~2h15m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 1), independently verified at `c6e56ff350`
+- [ ] **m1123** — [Prevent `bex-test-*` container/volume leaks and add safe local cache GC to protect PGDATA disk space](m1123/README.md) (5 tasks, ~2h25m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 5, rescoped to exclude `suite_cache_dir` pruning already owned by `w37/m1120/t002`), independently verified at `c6e56ff350`
 - [ ] **m1045** — **BLOCKED (`t001`–`t005` are implemented and verified by `make lint` (0 issues), `BEX_TEST_REQUIRE_DEPS=1 go test -race`, revert-and-fail proof, and 19 consecutive full passing `bash scripts/ship-gates.sh origin/main` runs on 2026-12-13, but every push raced concurrent commits on `origin/main` during the 11–17 minute real-DB backend gate window: needs `origin/main` to stay quiet for one pre-push gate run, or a user ruling on pushing after a clean rebase once the gate was green on the same change — same gate as `w5/m1055`, `w5/m928`, and `w34-routine/105`; `/unblock w36`. The verified 9-file code + ADR018 change is kept in git stash `loopx/w36/m1045` (`78e1a0a868`) in `/home/tp/projects/bex-w36`: run `git stash apply 78e1a0a868`, close out `blocked/m1045` to `done/m1045`, gate and push)** — [Honor explicit time bounds on sandbox and one-off job log streams](blocked/m1045/README.md) (6 tasks, ~2h40m) ← sandbox logs brainstorm item 3, verified at `d535540db8` on 2026-12-12. Starts after w36/009.
 - [ ] **m1046** — [Keep the first lines of a sandbox that joins a busy log stream](m1046/README.md) (6 tasks, ~2h50m) ← sandbox logs brainstorm item 4, verified at `d535540db8` on 2026-12-12. Starts after w36/008 and w36/m1045.
 - [x] **m1047** — **DONE 2026-12-13** — [Filter logs by sandbox ID across multiple sandbox groups](done/m1047/README.md) (7 tasks, ~3h05m) ← sandbox logs brainstorm item 5, verified at `d535540db8` on 2026-12-12. Starts after w36/009.
@@ -35,6 +37,8 @@
 
 ## Inbox
 
+- [ ] **012** — [Deflake `TestAppTailDropsAnInstancesExcessAsHistoryDoes` by reusing `sinceStream` and requiring non-nil `read` in `settledTail`](012.md) (~20m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 6), independently verified & reproduced 3/5 under `-race` at `c6e56ff350`
+- [ ] **013** — [Deflake debounced commit-lookup tests in `manual-deploy-button.test.tsx` with frozen fake timers](013.md) (~25m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 7), independently verified at `c6e56ff350`
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
