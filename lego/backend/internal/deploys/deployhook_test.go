@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -147,6 +149,7 @@ func TestDeployHookDigestBackfillIndexesExistingTokens(t *testing.T) {
 	}
 	a := sampleApp("web", "srv-1")
 	a.Annotations = map[string]string{DeployHookTokenAnnotation: token}
+	was := a.DeepCopy()
 	svc, cl := newService(newFakeStore(), a)
 
 	if _, err := svc.appForDeployHookToken(context.Background(), token); !errors.Is(err, core.ErrNotFound) {
@@ -165,6 +168,15 @@ func TestDeployHookDigestBackfillIndexesExistingTokens(t *testing.T) {
 	}
 	if got.Labels[DeployHookTokenDigestLabel] != deployHookTokenDigest(token) {
 		t.Fatalf("backfilled digest label = %q", got.Labels[DeployHookTokenDigestLabel])
+	}
+	// The operator reconciles every service kind before and after exactly
+	// this write and rolls none (lego/operator's
+	// TestEveryAppBackfillIsReconciledBeforeAndAfter): the backfill writes
+	// nothing else on an App (w10/m1180).
+	labels := maps.Clone(got.Labels)
+	delete(labels, DeployHookTokenDigestLabel)
+	if !maps.Equal(labels, was.Labels) || !maps.Equal(got.Annotations, was.Annotations) || !equality.Semantic.DeepEqual(got.Spec, was.Spec) {
+		t.Errorf("the backfill wrote more than the index label: %+v -> %+v", was.ObjectMeta, got.ObjectMeta)
 	}
 }
 

@@ -378,8 +378,11 @@ func appPodLabels(app *appv1alpha1.App, verifyImage bool) map[string]string {
 		labels[labelEnvironment] = env
 	}
 	// The App's region rides along as metadata (w4/m712; no policy selects
-	// it since w10/m1020); like the environment, it reaches running pods in
-	// place.
+	// it since w10/m1020). Like the environment, it reaches running pods in
+	// place (relabelAppPods), and an existing Deployment's template takes
+	// either only when it rolls for another reason (holdIsolationLabel): a
+	// region stamp or an environment move rolls no pod, even when the stored
+	// template lags values adopted lazily (keepStoredTemplate, w10/m1180).
 	return appPolicyLabels(app, withRegion(labels, app))
 }
 
@@ -886,8 +889,9 @@ func applyDeploymentSpec(dep *appsv1.Deployment, app *appv1alpha1.App, p deploym
 
 // keepStoredTemplate returns the drain and params that project dep's stored
 // template unchanged when it differs from the current projection only in
-// values adopted lazily (applyDeploymentSpec), and drain and p otherwise. p
-// comes back with the stored disk node when this pass learned none.
+// values adopted lazily (applyDeploymentSpec) and in the in-place labels, and
+// drain and p otherwise. The labels are left to holdIsolationLabel. p comes
+// back with the stored disk node when this pass learned none.
 func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams, drain int64, probeHost string) (int64, deploymentParams) {
 	stored := dep.Spec.Template
 	keptDrain, keptDrainCheck := storedDrain(stored.Spec)
@@ -983,6 +987,11 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	if stale {
 		// Keep whatever the stored template carries when nothing else
 		// about it changes; any other change adopts the current values.
+		// An in-place label is no such change: a region stamp or an
+		// environment move reaches the running pods in place, and
+		// holdIsolationLabel keeps the stored labels once this has kept
+		// the rest. Comparing them too released every deferred value with
+		// a label and rolled the service (w10/m1180).
 		unchanged := dep.DeepCopy()
 		kept := p
 		kept.readinessPeriod = keptPeriod
@@ -1005,7 +1014,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 			keptDrainFor = keptDrain
 		}
 		projectDeployment(unchanged, app, kept, keptDrainFor, probeHost)
-		if apiequality.Semantic.DeepEqual(unchanged.Spec.Template, stored) {
+		if templateEqualIgnoringIsolation(&unchanged.Spec.Template, &stored) {
 			return keptDrainFor, kept
 		}
 	}

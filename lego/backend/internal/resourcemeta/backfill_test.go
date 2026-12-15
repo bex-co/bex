@@ -18,8 +18,10 @@ package resourcemeta
 
 import (
 	"context"
+	"maps"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,11 +52,13 @@ func TestBackfillRegionsAndDataCenters(t *testing.T) {
 	ctx := context.Background()
 	unstampedApp := &appv1alpha1.App{ObjectMeta: meta("srv-legacy", nil)}
 	staticSite := &appv1alpha1.App{ObjectMeta: meta("srv-static", map[string]string{"other": "kept"}), Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite}}
+	staticSite.Labels = map[string]string{appv1alpha1.LabelEnvironment: "evm-backfill"}
 	virginiaApp := &appv1alpha1.App{ObjectMeta: meta("srv-virginia", map[string]string{AnnotRegion: "virginia"})}
 	unstampedDB := &appv1alpha1.Database{ObjectMeta: meta("dpg-legacy", nil)}
 	ohioDB := &appv1alpha1.Database{ObjectMeta: meta("dpg-ohio", map[string]string{AnnotRegion: "ohio"})}
 	unstampedKV := &appv1alpha1.KeyValue{ObjectMeta: meta("red-legacy", map[string]string{AnnotRegion: "mars"})}
 	done := &appv1alpha1.KeyValue{ObjectMeta: meta("red-done", map[string]string{AnnotRegion: "frankfurt", AnnotDataCenter: "fsn1"})}
+	appsBefore := []*appv1alpha1.App{unstampedApp.DeepCopy(), staticSite.DeepCopy(), virginiaApp.DeepCopy()}
 	cl := backfillClient(t, unstampedApp, staticSite, virginiaApp, unstampedDB, ohioDB, unstampedKV, done)
 
 	before := map[string]string{}
@@ -107,6 +111,27 @@ func TestBackfillRegionsAndDataCenters(t *testing.T) {
 	}
 	if static.Annotations["other"] != "kept" {
 		t.Errorf("the backfill dropped an unrelated annotation: %v", static.Annotations)
+	}
+
+	// The operator reconciles every service kind before and after exactly
+	// this write and rolls none (lego/operator's
+	// TestEveryAppBackfillIsReconciledBeforeAndAfter): the backfill writes
+	// nothing else on an App (w10/m1180).
+	others := func(annotations map[string]string) map[string]string {
+		annotations = maps.Clone(annotations)
+		delete(annotations, AnnotRegion)
+		delete(annotations, AnnotDataCenter)
+		return annotations
+	}
+	for _, was := range appsBefore {
+		var now appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(was), &now); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(others(now.Annotations), others(was.Annotations)) || !maps.Equal(now.Labels, was.Labels) ||
+			!equality.Semantic.DeepEqual(now.Spec, was.Spec) {
+			t.Errorf("the backfill wrote more than the region and data center on %s: %+v -> %+v", was.Name, was.ObjectMeta, now.ObjectMeta)
+		}
 	}
 
 	again, err := BackfillRegionsAndDataCenters(ctx, cl)

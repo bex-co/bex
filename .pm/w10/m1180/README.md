@@ -1,17 +1,17 @@
 # w10 · m1180 — A label meant to reach running pods in place, such as a region stamp or an environment move, never rolls a service
 
-**Worker:** worker10 **Goal:** the operator's two stored-template holds work together, so a label bex applies in place never releases the deferred template values and never restarts a running service; tests cover the combined case for every workload kind and every bex-api backfill that writes to Apps. **Status:** todo
+**Worker:** worker10 **Goal:** the operator's two stored-template holds work together, so a label bex applies in place never releases the deferred template values and never restarts a running service; tests cover the combined case for every workload kind and every bex-api backfill that writes to Apps. **Status:** todo (t001, t002, t003, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Audit every in-place label hold and the labels each must ignore | 30m | — |
-| [t002](t002.md) | `keepStoredTemplate` compares while ignoring the in-place labels, so a label change releases no deferred value | 1h | t001 |
-| [t003](t003.md) | Upgrade tests cover the combined case for every workload kind, and every App-writing backfill has a reconcile test | 1h15m | t002 |
+| [t001](done/t001.md) | Audit every in-place label hold and the labels each must ignore — **DONE** | 30m | — |
+| [t002](done/t002.md) | `keepStoredTemplate` compares while ignoring the in-place labels, so a label change releases no deferred value — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Upgrade tests cover the combined case for every workload kind, and every App-writing backfill has a reconcile test — **DONE** | 1h15m | t002 |
 | [t004](t004.md) | Production: an environment move of a disposable stale-template canary keeps its pod-template-hash | 30m | t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t005, t006 |
 
 Total: **7 tasks, ~4h25m**.
