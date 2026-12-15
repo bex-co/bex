@@ -82,7 +82,7 @@ func TestNativeBuildReadsTheWholeRepository(t *testing.T) {
 			t.Errorf("%s: Dockerfile lacks %q:\n%s", tc.name, tc.copy, df)
 		}
 		// The dependency directories' key is the Dockerfile up to its first
-		// `COPY . .` (xdgBuildctl), which must still come before anything a
+		// `COPY . .` (xdgSeed), which must still come before anything a
 		// release changes.
 		if copyAt, revisionAt := strings.Index(df, "\nCOPY . .\n"), strings.Index(df, ": bex-native-release="); copyAt < 0 || copyAt > revisionAt {
 			t.Errorf("%s: the source copy no longer precedes the release revision:\n%s", tc.name, df)

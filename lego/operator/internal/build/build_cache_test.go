@@ -92,9 +92,14 @@ func TestBuildCacheGateOffLeavesTheBuildJobUntouched(t *testing.T) {
 	if bk == nil {
 		t.Fatal("buildkit phase missing")
 	}
-	// The exact pre-feature invocation. Written out rather than derived, so a
-	// change to the cached form cannot silently redefine what "unchanged" means.
-	wantScript := phaseStopTrap + classifyPrelude + revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
+	// The exact pre-feature invocation, with the wrapper that says when the
+	// image is whole (w22/m1174) running the image's solve alone. Written out
+	// rather than derived, so a change to the cached form cannot silently
+	// redefine what "unchanged" means.
+	wantScript := phaseStopTrap + classifyPrelude + buildkitAlive + "cat > " + buildctlWrapperFile + " <<'BEX_BUILDCTL'\n" +
+		"bex_addr=$1\nshift\n[ \"${1:-}\" = build ] || exec buildctl \"$bex_addr\" \"$@\"\n" +
+		"buildctl \"$bex_addr\" \"$@\" || exit\n: > " + imageReadyFile + "\nexit 0\nBEX_BUILDCTL\n" +
+		revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 	if got := scriptOf(t, bk); got != wantScript {
 		t.Errorf("buildkit script changed with the gate off:\n got %q\nwant %q", got, wantScript)
 	}
@@ -155,27 +160,15 @@ func TestBuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 			withoutCacheSaveRule(got)
 
 			spec := &got.Spec.Template.Spec
-			spec.InitContainers = withoutCachePhases(spec.InitContainers)
-			spec.Containers = withoutCachePhases(spec.Containers)
+			withoutCachePhasesBesideBuildKit(t, spec, &want.Spec.Template.Spec)
 			spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool {
 				return v.Name == cacheInVolume || v.Name == cacheOutVolume
 			})
-			for i := range spec.InitContainers {
-				c := &spec.InitContainers[i]
-				if c.Name != "buildkit" {
-					continue
-				}
+			if c := cachePhaseIn(spec, buildkitPhase); c != nil {
 				c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
 					return m.MountPath == cacheInMount || m.MountPath == cacheOutMount
 				})
-				script := revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
-				if tc.o.Builder == BuilderNative {
-					script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
-				}
-				c.Command[scriptIndex(t, c)] = phaseStopTrap + classifyPrelude + script
-				if j := slices.Index(c.Args, "--export-cache"); j >= 0 {
-					c.Args = slices.Delete(c.Args, j, j+2)
-				}
+				c.Command[scriptIndex(t, c)] = buildkitScriptWithoutCache(off)
 			}
 			// Each phase's share of the pod's message budget follows the phase
 			// count, which the cache phases change (w8/295).
@@ -193,6 +186,41 @@ func TestBuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withoutCachePhasesBesideBuildKit removes the cache phases from spec, and
+// gives BuildKit back the requests cache-save shared out of its own
+// (shareBuildRequests): they must come to off's, the build without the cache.
+func withoutCachePhasesBesideBuildKit(t *testing.T, spec, off *corev1.PodSpec) {
+	t.Helper()
+	if bk := containerByName(spec.Containers, buildkitPhase); bk != nil {
+		if save := containerByName(spec.Containers, cacheSavePhase); save != nil {
+			for name, q := range save.Resources.Requests {
+				own := bk.Resources.Requests[name]
+				own.Add(q)
+				bk.Resources.Requests[name] = own
+			}
+		}
+		want := containerByName(off.Containers, buildkitPhase).Resources.Requests
+		for name, q := range bk.Resources.Requests {
+			if q.Cmp(want[name]) != 0 {
+				t.Errorf("BuildKit's %s request is %v with the cache, want %v and cache-save's", name, q.String(), want.Name(name, resource.DecimalSI))
+			}
+		}
+		bk.Resources.Requests = want.DeepCopy()
+	}
+	spec.InitContainers = withoutCachePhases(spec.InitContainers)
+	spec.Containers = withoutCachePhases(spec.Containers)
+}
+
+// buildkitScriptWithoutCache is the buildkit phase's script for off, the
+// build without the cache, as it reads without the cache's seams.
+func buildkitScriptWithoutCache(off Options) string {
+	script := buildctlWrapperSetup(off) + revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
+	if off.Builder == BuilderNative {
+		script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
+	}
+	return phaseStopTrap + classifyPrelude + buildkitAlive + script
 }
 
 func withoutCachePhases(cs []corev1.Container) []corev1.Container {
@@ -314,9 +342,12 @@ func TestBuildCacheShellIsValidAndSurvivesAFailedStep(t *testing.T) {
 	// path, and a test must never run that against the developer's own root.
 	// Retargeting also lets the cleanup itself be checked.
 	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
-		dir := t.TempDir()
+		dir, output := t.TempDir(), t.TempDir()
 		c := cachePhaseIn(&spec, name)
+		// BuildKit has exported the cache (awaitCache).
+		writeFile(t, filepath.Join(output, filepath.Base(cacheReadyFile)), "")
 		script := strings.ReplaceAll(scriptOf(t, c), cacheInMount, dir)
+		script = strings.ReplaceAll(script, outputMount+"/", output+"/")
 		layout := filepath.Join(dir, "index.json")
 		if err := os.WriteFile(layout, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
@@ -358,14 +389,10 @@ func TestBuildCacheExportIsMaxModeAndNeverFailsTheBuild(t *testing.T) {
 	if bk == nil {
 		t.Fatal("buildkit phase missing")
 	}
-	var export string
-	for i, a := range bk.Args {
-		if a == "--export-cache" && i+1 < len(bk.Args) {
-			export = bk.Args[i+1]
-		}
-	}
-	if export == "" {
-		t.Fatal("no --export-cache arg")
+	// The cache's own solve after the image's carries it (buildctlWrapper).
+	export := cacheExport
+	if !strings.Contains(scriptOf(t, bk), `--export-cache '`+export+`'`) {
+		t.Fatal("the wrapper exports no cache")
 	}
 	// Each of these was measured against a real BuildKit + Zot before it was
 	// written down. mode=max keeps the intermediate stages bex builds actually
@@ -395,22 +422,17 @@ func TestBuildKitExportsTheImageWithZstdLayers(t *testing.T) {
 			if bk == nil {
 				t.Fatal("buildkit phase missing")
 			}
-			var outputs, exports []string
+			var outputs []string
 			for i, a := range bk.Args[:len(bk.Args)-1] {
-				switch a {
-				case "--output":
+				if a == "--output" {
 					outputs = append(outputs, bk.Args[i+1])
-				case "--export-cache":
-					exports = append(exports, bk.Args[i+1])
 				}
 			}
 			if want := []string{"type=oci,dest=" + outputMount + "/image.tar,compression=zstd"}; !slices.Equal(outputs, want) {
 				t.Errorf("--output = %q, want %q", outputs, want)
 			}
-			for _, e := range exports {
-				if !strings.Contains(e, ",compression=zstd,") {
-					t.Errorf("the layer cache's compression %q is not the image's", e)
-				}
+			if !strings.Contains(cacheExport, ",compression=zstd,") {
+				t.Errorf("the layer cache's compression %q is not the image's", cacheExport)
 			}
 			if joined := strings.Join(bk.Args, " "); strings.Contains(joined, "force-compression") {
 				t.Errorf("the base's layers are recompressed: %q", joined)
@@ -447,6 +469,7 @@ func TestBuildCacheSaveRunsBesideThePushRatherThanBeforeIt(t *testing.T) {
 	// Storing the cache shares nothing with the image push, so it belongs beside
 	// it; restoring must precede BuildKit, and follow the clone so a build that
 	// fails on tenant input does not first pull a cache it cannot use.
+	// BuildKit runs beside both (w22/m1174), every init phase ahead of it.
 	o := cacheOpts()
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 
@@ -460,8 +483,8 @@ func TestBuildCacheSaveRunsBesideThePushRatherThanBeforeIt(t *testing.T) {
 	if order[cacheRestorePhase] < order["clone"] {
 		t.Error("cache-restore runs before the clone")
 	}
-	if order[cacheRestorePhase] > order["buildkit"] {
-		t.Error("cache-restore runs after buildkit, so the import can never hit")
+	if _, ok := order[buildkitPhase]; ok {
+		t.Error("buildkit is an init container; the push would wait for the cache's export")
 	}
 	if _, ok := order[cacheSavePhase]; ok {
 		t.Error("cache-save is an init container; it would delay the image push on every build")
@@ -469,8 +492,8 @@ func TestBuildCacheSaveRunsBesideThePushRatherThanBeforeIt(t *testing.T) {
 	if cachePhaseIn(&spec, cacheSavePhase) == nil {
 		t.Error("cache-save phase missing")
 	}
-	if len(spec.Containers) != 2 {
-		t.Errorf("want push and cache-save running in parallel, got %v", contNames(spec.Containers))
+	if got := contNames(spec.Containers); !slices.Equal(got, []string{buildkitPhase, pushContainer, cacheSavePhase}) {
+		t.Errorf("want BuildKit, push and cache-save running in parallel, got %v", got)
 	}
 }
 
@@ -490,8 +513,8 @@ func TestBuildCacheWithSigningKeepsSigningAfterThePush(t *testing.T) {
 	for _, c := range spec.InitContainers {
 		init[c.Name] = true
 	}
-	if !init[pushContainer] {
-		t.Error("signing layout no longer runs the push as an init container")
+	if !init[pushContainer] || !init[buildkitPhase] {
+		t.Error("signing layout no longer runs BuildKit and the push as init containers")
 	}
 	main := contNames(spec.Containers)
 	if len(main) != 2 || main[0] != "sign" {
@@ -521,6 +544,8 @@ func TestBuildCacheKeepsThePodDiskCeilingBounded(t *testing.T) {
 	// consume before eviction, quietly undoing the ceiling build.go documents —
 	// a regression no existing test could see, because every test looked at
 	// containers one at a time. This one adds them up the way kubelet does.
+	// BuildKit beside the push (w22/m1174) adds its own 16G to the sum: the
+	// ceiling is BuildKit's, the push's and cache-save's, and nothing more.
 	o := cacheOpts()
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 
@@ -543,7 +568,7 @@ func TestBuildCacheKeepsThePodDiskCeilingBounded(t *testing.T) {
 	if initMax.Cmp(*sum) > 0 {
 		ceiling = initMax
 	}
-	want := resource.MustParse("24G") // pushEphemeralLimit 16G + cacheEphemeralLimit 8G
+	want := resource.MustParse("40G") // buildEphemeralLimit 16G + pushEphemeralLimit 16G + cacheEphemeralLimit 8G
 	if ceiling.Cmp(want) > 0 {
 		t.Errorf("pod ephemeral-storage ceiling = %s, want at most %s; a tenant build can fill more node disk than intended",
 			ceiling, want.String())
@@ -620,14 +645,7 @@ func TestBuildCacheSkipImportPurgesAndStillExports(t *testing.T) {
 	if strings.Contains(script, "import-cache") {
 		t.Fatalf("clear-cache buildkit script still imports: %s", script)
 	}
-	hasExport := false
-	for _, a := range bk.Args {
-		if strings.Contains(a, "export-cache") {
-			hasExport = true
-			break
-		}
-	}
-	if !hasExport {
+	if !strings.Contains(script, "--export-cache") {
 		t.Fatal("clear-cache rebuild must still export-cache")
 	}
 	purge := cachePhaseIn(&spec, cachePurgePhase)

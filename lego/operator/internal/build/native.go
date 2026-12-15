@@ -751,7 +751,7 @@ func nativeRepoDir(o Options) (dir string, whole bool) {
 // directory of the checkout. Without a root directory, or without the whole
 // repository, both are one directory and the lines are those from before
 // w4/m650. The first `COPY . .` stays the line the dependency directories'
-// key is cut at (xdgBuildctl).
+// key is cut at (xdgSeed).
 func nativeSourceCopy(o Options) string {
 	dir := nativeSourceDir(o)
 	repo, whole := nativeRepoDir(o)

@@ -189,8 +189,8 @@ func TestNativeRuntimeImagesAreDigestPinned(t *testing.T) {
 func TestNativeBuildJobPreparesDockerfileAndSecretEnv(t *testing.T) {
 	o := nativeOptions()
 	job := BuildJob(o, o.ImageRef())
-	if len(job.Spec.Template.Spec.InitContainers) != 3 {
-		t.Fatalf("initContainers = %d, want clone, preparer, buildkit", len(job.Spec.Template.Spec.InitContainers))
+	if len(job.Spec.Template.Spec.InitContainers) != 2 || job.Spec.Template.Spec.Containers[0].Name != buildkitPhase {
+		t.Fatalf("phases = %v, want clone and the preparer ahead of buildkit", phaseNames(&job.Spec.Template.Spec))
 	}
 	prep := job.Spec.Template.Spec.InitContainers[1]
 	if prep.Name != "prepare-native-build" {
@@ -211,7 +211,7 @@ func TestNativeBuildJobPreparesDockerfileAndSecretEnv(t *testing.T) {
 	if !hasVolume(job.Spec.Template.Spec.Volumes, "runtime-env") {
 		t.Fatal("OpenBao-backed runtime env Secret not mounted for native build")
 	}
-	buildkit := containerByName(job.Spec.Template.Spec.InitContainers, "buildkit")
+	buildkit := containerByName(job.Spec.Template.Spec.Containers, "buildkit")
 	if !containsPair(buildkit.Args, "--secret", "id=render-env,src=/native/render-env") {
 		t.Fatalf("buildkit args missing render env secret: %v", buildkit.Args)
 	}
@@ -471,7 +471,7 @@ func TestNativeSecretFilesTransport(t *testing.T) {
 	if filesVolume == nil || !slices.Equal(projectedSecretNames(*filesVolume), o.NativeFilesSecrets) {
 		t.Fatalf("native-files volume = %+v, want Secrets %v projected", filesVolume, o.NativeFilesSecrets)
 	}
-	buildkit := containerByName(spec.InitContainers, "buildkit")
+	buildkit := containerByName(spec.Containers, "buildkit")
 	for i, name := range o.NativeFiles {
 		if !containsPair(buildkit.Args, "--secret", fmt.Sprintf("id=bex-file-%d,src=/native/files/%s", i, name)) {
 			t.Fatalf("buildkit args missing %s transport: %v", name, buildkit.Args)
@@ -1335,7 +1335,7 @@ func TestNativeImageRunsJSToolsBesidePrimaries(t *testing.T) {
 // arguments (a cache volume). It returns BuildKit's log.
 func runJobBuildctl(t *testing.T, o Options, src, native, out string, extra ...string) []byte {
 	t.Helper()
-	args := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.InitContainers, "buildkit").Args
+	args := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.Containers, "buildkit").Args
 	for i := range args {
 		if strings.HasPrefix(args[i], "context=") {
 			args[i] = "context=/src"

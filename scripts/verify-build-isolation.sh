@@ -147,17 +147,19 @@ else
 fi
 PHASES="$(yq -r '[.spec.template.spec.initContainers[].name, .spec.template.spec.containers[].name] | join(",")' <<<"$JOB_JSON")"
 assert_eq "credential-phases-are-serial" "$PHASES" "clone,buildkit,push,sign"
-if yq -e '.spec.template.spec.initContainers[] | select(.name == "buildkit") | .env[]? | select(.name == "BUILDKITD_FLAGS" and (.value | contains("no-process-sandbox")))' <<<"$JOB_JSON" >/dev/null 2>&1; then
+# BuildKit is an init container ahead of a signed build's push and a regular
+# container beside an unsigned one's (w22/m1174): look in both.
+if yq -e '[.spec.template.spec.initContainers[]?, .spec.template.spec.containers[]?] | .[] | select(.name == "buildkit") | .env[]? | select(.name == "BUILDKITD_FLAGS" and (.value | contains("no-process-sandbox")))' <<<"$JOB_JSON" >/dev/null 2>&1; then
   fail "buildkit-default-process-sandbox"
 else
   pass "buildkit-default-process-sandbox"
 fi
-if yq -e '.spec.template.spec.initContainers[] | select(.name == "buildkit") | .volumeMounts[]? | select(.name == "push-registry-cred" or .name == "cosign-key")' <<<"$JOB_JSON" >/dev/null 2>&1; then
+if yq -e '[.spec.template.spec.initContainers[]?, .spec.template.spec.containers[]?] | .[] | select(.name == "buildkit") | .volumeMounts[]? | select(.name == "push-registry-cred" or .name == "cosign-key")' <<<"$JOB_JSON" >/dev/null 2>&1; then
   fail "tenant-run-cannot-mount-push-or-signing-credentials"
 else
   pass "tenant-run-cannot-mount-push-or-signing-credentials"
 fi
-if yq -e '([.spec.template.spec.initContainers[] | select(.name != "clone") | .env[]? | select(.name == "GIT_AUTH_TOKEN")] | length) > 0' <<<"$JOB_JSON" >/dev/null 2>&1; then
+if yq -e '([(.spec.template.spec.initContainers[]?, .spec.template.spec.containers[]?) | select(.name != "clone") | .env[]? | select(.name == "GIT_AUTH_TOKEN")] | length) > 0' <<<"$JOB_JSON" >/dev/null 2>&1; then
   fail "clone-token-is-clone-phase-only"
 else
   pass "clone-token-is-clone-phase-only"

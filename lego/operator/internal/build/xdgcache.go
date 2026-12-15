@@ -17,7 +17,6 @@ limitations under the License.
 package build
 
 import (
-	"slices"
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
@@ -64,15 +63,11 @@ const (
 	xdgOutMount  = "/xdg-out"
 	xdgInVolume  = "xdg-in"
 	xdgOutVolume = "xdg-out"
-	// xdgDir is where the buildkit phase writes its buildctl wrapper and the
-	// seed and export solves' Dockerfile.
+	// xdgDir is where the buildkit phase writes the seed and export solves'
+	// Dockerfile.
 	xdgDir = "/tmp/bex-xdg"
 	// xdgCacheKind labels the archive's outcomes, beside the layer cache's.
 	xdgCacheKind = "xdg"
-	// xdgBuildkitdFlags keeps the daemon's garbage collector off: between the
-	// image's solve and the export, the cache mount is in use by no solve,
-	// which is exactly what GC prunes first. The daemon dies with the pod.
-	xdgBuildkitdFlags = "--oci-worker-gc=false"
 )
 
 // xdgCacheMaxBytes is the largest $XDG_CACHE_HOME kept for the next build:
@@ -178,7 +173,7 @@ fi
 // "<layout bytes> <archive bytes> <seconds>" in /xdg-in/transfer, a size 0
 // for either that did not arrive whole, the seconds the whole restore took.
 // The wrapper adds the seed's own seconds as the line's extraction
-// (xdgBuildctl). It is written whenever the store held a cache to fetch or
+// (xdgSeed). It is written whenever the store held a cache to fetch or
 // could not say, so a restore that came to nothing still says it builds
 // clean, and a first build writes nothing.
 const xdgCacheRestored = `bex_layout=0 bex_archive=0
@@ -343,15 +338,14 @@ FROM scratch AS bex-xdg-export
 COPY --from=bex-xdg-save /bex-xdg-out/ /
 `
 
-// xdgBuildctl is the buildctl buildctl-daemonless.sh runs for a native build
-// that keeps $XDG_CACHE_HOME ($BUILDCTL, which the script reads for exactly
-// this): `$BUILDCTL --addr=<socket> <command> ...`. Anything but a build is
-// buildctl's. A build seeds the cache mounts when cache-restore fetched an
-// archive, runs the image's solve exactly as asked, and then archives the
-// mounts into /xdg-out. Seed and export are best-effort, quiet and bounded:
-// their output never reaches the build log, and only the image's solve
-// decides the phase's exit status. The export's seconds follow it on a line
-// of their own (xdgExportLine), which nativeLogDisplay keeps out of the log.
+// xdgSeed is what the buildctl wrapper (buildctlWrapper) runs ahead of the
+// image's solve for a native build that keeps $XDG_CACHE_HOME: it seeds the
+// cache mounts when cache-restore fetched an archive. xdgExport, after the
+// layer cache's export, archives the mounts into /xdg-out. Seed and export
+// are best-effort, quiet and bounded: their output never reaches the build
+// log, and only the image's solve decides the phase's exit status. The
+// export's seconds follow it on lines of their own (exportLine), which
+// nativeLogDisplay keeps out of the log.
 //
 // Before the image's solve it prints Render's second restore line from the
 // totals cache-restore left (xdgCacheRestored): the layout and the archive
@@ -378,10 +372,7 @@ COPY --from=bex-xdg-save /bex-xdg-out/ /
 // commit keeps the key; a new runtime version, a refreshed image or another
 // architecture changes it. A Dockerfile that cannot be hashed gives no key,
 // and no dependency directories cross into or out of the build.
-var xdgBuildctl = `bex_addr=$1
-shift
-[ "${1:-}" = build ] || exec buildctl "$bex_addr" "$@"
-bex_base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' /native/Dockerfile | tail -n 1)
+var xdgSeed = `bex_base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' /native/Dockerfile | tail -n 1)
 bex_deps_key=$(sed '/^COPY \. \.$/q' /native/Dockerfile | sha256sum | cut -c1-64)
 case $bex_deps_key in *[!0-9a-f]*) bex_deps_key= ;; esac
 [ "${#bex_deps_key}" = 64 ] && bex_deps_key=$bex_deps_key-$(uname -m) || bex_deps_key=
@@ -417,8 +408,12 @@ bex_number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
   fi
   echo ` + nativeNarrationLine + `
 fi
-buildctl "$bex_addr" "$@" || exit
-if [ -n "$bex_base" ]; then
+`
+
+// xdgExport is the wrapper's archive of the cache mounts, after the layer
+// cache's export (see xdgSeed). A failed archive leaves /xdg-out empty, so
+// cache-save keeps the stored one.
+var xdgExport = `if [ -n "$bex_base" ]; then
   bex_t0=$(date +%s)
   if bex_progress=$(bex_xdg bex-xdg-export --local context=` + xdgDir + ` --output type=local,dest=` + xdgOutMount + `); then
     printf '%s\n' "$bex_progress" | awk '
@@ -427,60 +422,48 @@ if [ -n "$bex_base" ]; then
       /^#[0-9]+ exporting to client directory$/ { phase[$1] = "` + ExportXDGExport + `" }
       $1 in phase && phase[$1] == "` + ExportXDGPack + `" && NF == 4 &&
           $2 ~ /^[0-9]+(\.[0-9]+)?$/ && $3 == "bex-xdg-compress" && $4 ~ /^[0-9]+$/ {
-        print "` + xdgExportLine + `", "` + ExportXDGCompress + `", $4
+        print "` + exportLine + `", "` + ExportXDGCompress + `", $4
       }
       $1 in phase && $2 == "DONE" && $3 ~ /^[0-9]+(\.[0-9]+)?s$/ {
         sub(/s$/, "", $3)
-        print "` + xdgExportLine + `", phase[$1], $3
+        print "` + exportLine + `", phase[$1], $3
       }
     '
   else
     rm -rf ` + xdgOutMount + `/* ` + xdgOutMount + `/.[!.]*
   fi
-  echo "` + xdgExportLine + ` $(( $(date +%s) - bex_t0 ))"
+  echo "` + exportLine + ` ` + ExportXDG + ` $(( $(date +%s) - bex_t0 ))"
 fi
 `
 
-// xdgExportLine heads the line on which xdgBuildctl reports the seconds its
-// archive's solve took, for nativeLogDisplay to keep out of the log and
-// count among the export's parts (w33/m571).
-const xdgExportLine = "bex-export-xdg"
+// exportLine heads each line on which the buildctl wrapper reports what a
+// solve after the image's took, "bex-export <part> <seconds>": the layer
+// cache's export and the $XDG_CACHE_HOME archive's solve and its parts. A
+// native build's nativeLogDisplay keeps the lines out of the log and counts
+// them among the export's parts (w33/m571).
+const exportLine = "bex-export"
 
-// nativeNarrationLine is the line on which xdgBuildctl hands the log to the
+// nativeNarrationLine is the line on which xdgSeed hands the log to the
 // resolve phase's narration, right after the cache's own line: nativeLogDisplay
 // prints NativeNarrationFile in its place (w8/429). The display prints it
 // rather than the wrapper, so the narration, which can quote a registry's
 // error, never reaches the transcript whose tail classifies a failure.
 const nativeNarrationLine = "bex-native-narration"
 
-// xdgBuildkitSetup writes the wrapper and its Dockerfile where $BUILDCTL
-// finds them, before the phase runs BuildKit. Both are fixed platform text.
+// xdgBuildkitSetup writes the seed and export solves' Dockerfile where the
+// wrapper finds it, before the phase runs BuildKit. It is fixed platform text.
 var xdgBuildkitSetup = "mkdir -p " + xdgDir + "\n" +
-	"cat > " + xdgDir + "/Dockerfile <<'BEX_XDG_DOCKERFILE'\n" + xdgDockerfile + "BEX_XDG_DOCKERFILE\n" +
-	"cat > " + xdgDir + "/buildctl <<'BEX_XDG_BUILDCTL'\n" + xdgBuildctl + "BEX_XDG_BUILDCTL\n"
+	"cat > " + xdgDir + "/Dockerfile <<'BEX_XDG_DOCKERFILE'\n" + xdgDockerfile + "BEX_XDG_DOCKERFILE\n"
 
-// withXDGBuildkit gives a native build's buildkit phase what the seed and
-// export solves need, and returns volumes with the two archive volumes added:
-// buildctl-daemonless.sh pointed at the wrapper, xdgBuildkitdFlags among the
-// daemon's flags, and both volumes writable, since the seed deletes the
-// fetched archive once it is unpacked and the export writes the new one. Any
-// other build's phase and volumes are left as they are.
+// withXDGBuildkit gives a native build's buildkit phase the two archive
+// volumes the seed and export solves need, both writable, since the seed
+// deletes the fetched archive once it is unpacked and the export writes the
+// new one, and returns volumes with them added. Any other build's phase and
+// volumes are left as they are.
 func withXDGBuildkit(o Options, buildkit *corev1.Container, volumes []corev1.Volume) []corev1.Volume {
 	if !o.xdgCache() {
 		return volumes
 	}
-	flags := xdgBuildkitdFlags
-	buildkit.Env = slices.DeleteFunc(buildkit.Env, func(e corev1.EnvVar) bool {
-		if e.Name != "BUILDKITD_FLAGS" {
-			return false
-		}
-		flags = e.Value + " " + flags
-		return true
-	})
-	buildkit.Env = append([]corev1.EnvVar{
-		{Name: "BUILDCTL", Value: "sh " + xdgDir + "/buildctl"},
-		{Name: "BUILDKITD_FLAGS", Value: flags},
-	}, buildkit.Env...)
 	volumes = append(volumes, boundedEmptyDirVolume(xdgOutVolume, cacheEmptyDirSizeLimit))
 	if !o.SkipCacheImport {
 		volumes = append(volumes, boundedEmptyDirVolume(xdgInVolume, cacheEmptyDirSizeLimit))

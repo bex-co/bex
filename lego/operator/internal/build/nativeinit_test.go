@@ -63,7 +63,7 @@ func TestNativeServiceStartsUnderNativeInit(t *testing.T) {
 			})
 		}
 		job := BuildJob(o, o.ImageRef()).Spec.Template.Spec
-		args := strings.Join(containerByName(job.InitContainers, "buildkit").Args, " ")
+		args := strings.Join(containerByName(job.Containers, "buildkit").Args, " ")
 		if !strings.Contains(args, "--local bex-init=/native/init --opt context:bex-init=local:bex-init") {
 			t.Errorf("%s: buildctl args do not carry the bex-init context: %s", runtime, args)
 		}
@@ -81,7 +81,7 @@ func TestNativeServiceStartsUnderNativeInit(t *testing.T) {
 		if df := nativeDockerfile(other); strings.Contains(df, "native-init") || strings.Contains(df, nativeInitPath) || strings.Contains(df, NativeInitAnnouncesLabel) {
 			t.Errorf("%s: Dockerfile gained native-init:\n%s", name, df)
 		}
-		if args := strings.Join(containerByName(job.InitContainers, "buildkit").Args, " "); strings.Contains(args, nativeInitContext) {
+		if args := strings.Join(containerByName(job.Containers, "buildkit").Args, " "); strings.Contains(args, nativeInitContext) {
 			t.Errorf("%s: buildctl args gained the bex-init context: %s", name, args)
 		}
 		if resolver := containerByName(job.InitContainers, nativeResolveContainer); resolver != nil &&

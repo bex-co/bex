@@ -412,10 +412,11 @@ func s3CachePurgeContainer(o Options) corev1.Container {
 }
 
 // s3CacheSaveContainer is the S3 twin of cacheSaveContainer. A native build's
-// also stores its $XDG_CACHE_HOME archive, beside the layout.
+// also stores its $XDG_CACHE_HOME archive, beside the layout. Its budget
+// (s3CachePrelude) starts once BuildKit has exported both (awaitCache).
 func s3CacheSaveContainer(o Options) corev1.Container {
-	c := s3CachePhase(o, cacheSavePhase, s3CacheScript(o, s3CacheSaveLayer, xdgCacheSave),
-		corev1.VolumeMount{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true})
+	c := s3CachePhase(o, cacheSavePhase, awaitCache+s3CacheScript(o, s3CacheSaveLayer, xdgCacheSave),
+		corev1.VolumeMount{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true}, outputReadOnly)
 	c.Env = append(c.Env, corev1.EnvVar{Name: "BEX_CACHE_MAX_BYTES", Value: strconv.FormatInt(cacheMaxBytes, 10)})
 	return withXDGCache(c, o, corev1.VolumeMount{Name: xdgOutVolume, MountPath: xdgOutMount, ReadOnly: true})
 }

@@ -89,10 +89,13 @@ type Signals struct {
 	// PlacedAt is that first placement: when the build's own work could start,
 	// so the start of what the tenant is metered for (StampMetering).
 	PlacedAt metav1.Time
-	// PushSeconds is the skopeo push phase's own terminated duration on the final
+	// PushSeconds is the skopeo push phase's own duration on the final
 	// attempt, and PushFailed whether it exited non-zero. The push phase is the
 	// one part of a build the platform owns end to end (docs/ADR060 D4), so its
 	// duration and error rate are platform signals even when the build failed.
+	// A push beside BuildKit (w22/m1174) waits for the image first: the wait
+	// it reports is not its own, and a failed one, which reports none, is
+	// counted and not timed. One that never got an image is neither.
 	PushSeconds float64
 	PushFailed  bool
 	// Retries holds one classification label per SPENT attempt — that is, per pod
@@ -103,15 +106,17 @@ type Signals struct {
 	// execution order. A registry-backend phase reports no outcome and is left
 	// out: its skopeo wrapper writes nothing to the termination log.
 	CachePhases []CachePhaseSignal
-	// CacheSavePending is the final attempt's cache-save still running: the
-	// build succeeded at its image push (w33/m569), before the phase beside it
-	// ended. StampMetering marks the Job so PendingCacheSaves meters the phase
-	// once it has.
-	CacheSavePending bool
+	// AfterImagePending is the final attempt's cache-save, or its buildkit
+	// phase beside the push (w22/m1174), still running: the build succeeded at
+	// its image push (w33/m569), before the phases after the image ended.
+	// StampMetering marks the Job so PendingAfterImage meters them once they
+	// have.
+	AfterImagePending bool
 	// Export is what a native build's export cost on the final attempt
 	// (w33/m571), in exportParts order: the parts its buildkit phase reported
 	// once it succeeded. Empty for a Dockerfile build, a failed phase and a
-	// phase from before the report.
+	// phase from before the report, and left to PendingAfterImage while a
+	// buildkit phase beside the push has a phase after the image running.
 	Export []ExportPart
 }
 
@@ -196,8 +201,8 @@ func ReadSignals(ctx context.Context, cl client.Client, namespace, jobName strin
 // when the build's pod was first placed; for a succeeded build, when it ended,
 // its image push and not the Job's end after cache-save (obs.FinishedAt,
 // w33/012); for a failed build, its fault. A zero time or an empty fault
-// leaves that annotation off. A cache-save still running gets the Job marked
-// for PendingCacheSaves.
+// leaves that annotation off. A phase after the image still running gets the
+// Job marked for PendingAfterImage.
 func StampMetering(ctx context.Context, cl client.Client, namespace, jobName string, sig Signals, obs Observation) error {
 	annotations := map[string]string{}
 	if !sig.PlacedAt.IsZero() {
@@ -213,8 +218,8 @@ func StampMetering(ctx context.Context, cl client.Client, namespace, jobName str
 	if len(annotations) > 0 {
 		meta["annotations"] = annotations
 	}
-	if sig.CacheSavePending {
-		meta["labels"] = map[string]any{cacheSavePendingLabel: "true"}
+	if sig.AfterImagePending {
+		meta["labels"] = map[string]any{afterImagePendingLabel: "true"}
 	}
 	if len(meta) == 0 {
 		return nil
@@ -225,24 +230,29 @@ func StampMetering(ctx context.Context, cl client.Client, namespace, jobName str
 	return nil
 }
 
-// cacheSavePendingLabel marks a build Job metered while its cache-save still
-// ran (Signals.CacheSavePending). A label, so the census collector lists only
-// the Jobs it marks.
-const cacheSavePendingLabel = "app.bex.co/cache-save-pending"
+// afterImagePendingLabel marks a build Job metered while a phase after its
+// image still ran (Signals.AfterImagePending). A label, so the census
+// collector lists only the Jobs it marks. Its name is from when cache-save
+// was the only such phase, kept so a Job marked by an operator from before
+// w22/m1174 is still metered.
+const afterImagePendingLabel = "app.bex.co/cache-save-pending"
 
-// PendingCacheSaves returns the cache-save outcome of each finished build Job
-// marked cacheSavePendingLabel and clears its mark, so each is counted once:
-// the mark goes before the outcome is returned, and a failed clear leaves it
-// for a later pass. A Job still running keeps its mark. The census collector
-// calls it on its interval; the App's reconcile has moved on to the rollout.
-func PendingCacheSaves(ctx context.Context, cl client.Client, namespace string) ([]CachePhaseSignal, error) {
+// PendingAfterImage returns what the phases after the image reported on each
+// finished build Job marked afterImagePendingLabel, and clears its mark, so
+// each is counted once: the mark goes before the signals are returned, and a
+// failed clear leaves it for a later pass. A Job still running keeps its
+// mark. They are the cache-save's outcome and, from a buildkit phase beside
+// the push, the export's parts (Signals.Export), which the build's own
+// observation left here. The census collector calls it on its interval; the
+// App's reconcile has moved on to the rollout.
+func PendingAfterImage(ctx context.Context, cl client.Client, namespace string) (Signals, error) {
 	sel := workspaceSelector("")
-	sel[cacheSavePendingLabel] = "true"
+	sel[afterImagePendingLabel] = "true"
 	jobs, err := listBuildJobs(ctx, cl, namespace, sel)
 	if err != nil {
-		return nil, err
+		return Signals{}, err
 	}
-	var saves []CachePhaseSignal
+	var sig Signals
 	var errs []error
 	for i := range jobs {
 		job := &jobs[i]
@@ -254,21 +264,25 @@ func PendingCacheSaves(ctx context.Context, cl client.Client, namespace string) 
 			errs = append(errs, err)
 			continue
 		}
-		if err := patchJobMeta(ctx, cl, namespace, job.Name, map[string]any{"labels": map[string]any{cacheSavePendingLabel: nil}}); err != nil {
-			errs = append(errs, fmt.Errorf("clear %s on build job %s: %w", cacheSavePendingLabel, job.Name, err))
+		if err := patchJobMeta(ctx, cl, namespace, job.Name, map[string]any{"labels": map[string]any{afterImagePendingLabel: nil}}); err != nil {
+			errs = append(errs, fmt.Errorf("clear %s on build job %s: %w", afterImagePendingLabel, job.Name, err))
 			continue
 		}
 		if len(pods) == 0 {
 			continue
 		}
 		attempts := attemptsInOrder(pods)
-		for _, phase := range cachePhaseSignals(attempts[len(attempts)-1]) {
+		last := attempts[len(attempts)-1]
+		for _, phase := range cachePhaseSignals(last) {
 			if phase.Phase == cacheSavePhase {
-				saves = append(saves, phase)
+				sig.CachePhases = append(sig.CachePhases, phase)
 			}
 		}
+		if buildkitBeside(last) {
+			sig.Export = append(sig.Export, exportSignals(last)...)
+		}
 	}
-	return saves, errors.Join(errs...)
+	return sig, errors.Join(errs...)
 }
 
 // patchJobMeta merge-patches a build Job's metadata. A Job already gone is
@@ -310,13 +324,35 @@ func signalsFrom(job *batchv1.Job, pods []corev1.Pod) Signals {
 		sig.Retries = append(sig.Retries, retryReason(pod))
 	}
 	last := attempts[len(attempts)-1]
-	if secs, failed, ok := phaseDuration(last, pushContainer); ok {
-		sig.PushSeconds, sig.PushFailed = secs, failed
-	}
+	sig.PushSeconds, sig.PushFailed = pushSignal(last)
 	sig.CachePhases = cachePhaseSignals(last)
-	sig.CacheSavePending = phaseRunning(last, cacheSavePhase)
-	sig.Export = exportSignals(last)
+	sig.AfterImagePending = phaseRunning(last, buildkitPhase) || phaseRunning(last, cacheSavePhase)
+	// A buildkit phase beside the push reports its export once its solves
+	// after the image are done too, so a Job marked pending meters it then,
+	// and only then (PendingAfterImage).
+	if !sig.AfterImagePending || !buildkitBeside(last) {
+		sig.Export = exportSignals(last)
+	}
 	return sig
+}
+
+// pushSignal is the push phase's own seconds on pod and whether it failed
+// (Signals.PushSeconds).
+func pushSignal(pod *corev1.Pod) (seconds float64, failed bool) {
+	for _, cs := range containerStatuses(pod) {
+		t := cs.State.Terminated
+		if cs.Name != pushContainer || t == nil || t.ExitCode == exitImageNotBuilt {
+			continue
+		}
+		seconds = max(t.FinishedAt.Sub(t.StartedAt.Time).Seconds(), 0)
+		if waited, ok := waitedSeconds(t.Message); ok {
+			seconds = max(seconds-waited, 0)
+		} else if buildkitBeside(pod) {
+			seconds = 0
+		}
+		return seconds, t.ExitCode != 0
+	}
+	return 0, false
 }
 
 // exportSignals reads the export's parts off pod's buildkit phase once it has
@@ -422,7 +458,8 @@ func cachePhaseSignals(pod *corev1.Pod) []CachePhaseSignal {
 			seen[signal.Kind] = true
 			signal.Phase = cs.Name
 			if signal.Kind == CacheKindLayer {
-				signal.Seconds = max(term.FinishedAt.Sub(term.StartedAt.Time).Seconds(), 0)
+				waited, _ := waitedSeconds(term.Message)
+				signal.Seconds = max(term.FinishedAt.Sub(term.StartedAt.Time).Seconds()-waited, 0)
 			}
 			out = append(out, signal)
 		}
@@ -480,19 +517,14 @@ func retryReason(pod *corev1.Pod) string {
 			return RetryDisruption
 		}
 	}
-	// First failing phase wins: the build's phases run strictly serially, so the
-	// earliest non-zero exit is the one that ended the attempt — anything after it
-	// is a consequence.
-	//
-	// The one exception is cache-save (docs/ADR060 D3), which runs beside the
-	// push rather than after it. It cannot disturb this rule because its script
-	// swallows every failure and exits 0 (cacheBestEffort in build.go), so it
-	// never appears here at all — a cross-file coupling worth naming, since
-	// making that phase report its true status would silently start attributing
-	// retries to a phase whose failure is by design irrelevant.
+	// First failing phase wins: the build's init phases run strictly serially,
+	// so the earliest non-zero exit is the one that ended the attempt — anything
+	// after it is a consequence. The phases that run beside each other (BuildKit,
+	// the push and cache-save, w22/m1174) are told apart by decidesAttempt, which
+	// leaves at most one of them.
 	for _, cs := range containerStatuses(pod) {
 		term := cs.State.Terminated
-		if term == nil || term.ExitCode == 0 {
+		if !decidesAttempt(pod, cs) {
 			continue
 		}
 		switch {
@@ -508,25 +540,11 @@ func retryReason(pod *corev1.Pod) string {
 	return RetryUnclassified
 }
 
-// phaseDuration is how long the named build phase ran on this attempt, whether
-// it failed, and whether it ran at all.
-func phaseDuration(pod *corev1.Pod, name string) (seconds float64, failed, ok bool) {
-	for _, cs := range containerStatuses(pod) {
-		if cs.Name != name || cs.State.Terminated == nil {
-			continue
-		}
-		term := cs.State.Terminated
-		seconds = max(term.FinishedAt.Sub(term.StartedAt.Time).Seconds(), 0)
-		return seconds, term.ExitCode != 0, true
-	}
-	return 0, false, false
-}
-
 // containerStatuses is a pod's phase statuses in execution order: initContainers
-// (clone, native prepare, BuildKit, and push when signing is enabled) then main
-// containers. Both slices always, because tenant-image signing MOVES the push
-// phase between them — a slice-specific lookup would silently stop metering the
-// push the moment signing is turned on.
+// (clone, native prepare, and BuildKit and the push when signing is enabled)
+// then main containers. Both slices always, because tenant-image signing MOVES
+// BuildKit and the push between them — a slice-specific lookup would silently
+// stop metering the push the moment signing is turned on.
 func containerStatuses(pod *corev1.Pod) []corev1.ContainerStatus {
 	all := make([]corev1.ContainerStatus, 0, len(pod.Status.InitContainerStatuses)+len(pod.Status.ContainerStatuses))
 	all = append(all, pod.Status.InitContainerStatuses...)

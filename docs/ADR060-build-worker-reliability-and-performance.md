@@ -115,6 +115,7 @@ Two codes, not one per phase — **which** phase failed is already carried by th
 | --- | --- | --- | --- |
 | `90` | `ExitTenantError` | deterministic failure caused by tenant input | `FailJob` — no retry |
 | `91` | `ExitTransient` | network / registry 5xx / DNS; a retry may genuinely fix it | counts against `backoffLimit` |
+| `92` | `exitImageNotBuilt` | a `push` beside BuildKit that saw it end without the image (w22/m1174); BuildKit's own exit decides the attempt | none names it |
 | anything else | unclassified | treated as possibly-transient | counts against `backoffLimit` |
 
 The band is deliberately below 126 (the shell's "not executable"/"not found") and below 128 (so it can never collide with a 128+N signal exit — 137 OOM and 143 SIGTERM must stay distinguishable from a classified failure).
@@ -465,6 +466,21 @@ On production pin `4d0e491208`, the 2.38 GB Yarn fixture exported its native cac
 
 **Native S3 restore memory (w33/019).** The layer and archive downloads remain parallel under the restore deadline. For the native S3 restore, each AWS CLI process uses the classic transfer client with four concurrent requests and a 32-entry queue. The restore init container has a 1 GiB memory limit and keeps its 128 MiB request. BuildKit still determines the pod's effective init memory limit. The local replay used the pinned CLI and the production object sizes. It reproduced a cgroup OOM kill at 512 MiB with the old settings and restored both objects without OOM kills with the new settings.
 
+#### D3 amendment (w22/m1174) — the push starts when the image is whole
+
+One `buildctl build` carried both the image's archive (`--output`) and the layer cache (`--export-cache`), and BuildKit ran as the last init container, so the push, a regular container, started only once the cache had been exported too. Over the 7 days to 2026-12-15 that export took p50 7.1 s, p90 66 s and p95 140 s on 135 Dockerfile builds (from Loki), against p50 2.0 s for the image's own export, and p50 10.9 s and p95 28 s on 129 native builds (`bex_build_export_seconds`), followed by the `$XDG_CACHE_HOME` archive at p50 2.4 s and p95 42 s. All of it sat between the image being whole and `Build successful`. The w33/m569 amendment above took `cache-save` off the deploy's critical path; this takes the export off it too.
+
+**Decision: BuildKit solves the image alone, the push uploads it, and only then does BuildKit export the cache** (`lego/operator/internal/build/solves.go`).
+
+- **The solves.** BuildKit's `$BUILDCTL` is a wrapper (`buildctlWrapper`) that runs the image's solve exactly as asked and writes `/output/bex-image-ready`. It then waits for the push to end and runs the cache's solve: the same build with `--export-cache` in place of `--output`, so the cache's key and contents are those one solve gave. A native build's archive solve follows, and the wrapper writes `/output/bex-cache-ready`. The daemon's garbage collector is off (`--oci-worker-gc=false`), so the second solve finds every step and costs the export alone. A failed cache solve empties `/cache-out` and leaves the build successful.
+- **The containers.** BuildKit runs as a regular container beside `push` and `cache-save`. The push waits for the image's file, and `cache-save` for the cache's. Each phase that another waits for holds a FIFO open while it runs (`/output/bex-buildkit-alive`, `/push-state/bex-push-alive`), and opening a FIFO to read blocks only once nothing holds it, however its holder ended, an OOM kill included. A push that sees BuildKit end without the image exits 92 (`exitImageNotBuilt`), which decides nothing: BuildKit's own exit fails the build with the reason and log it always had. A `cache-save` that sees BuildKit end without the cache stores nothing and exits 0.
+- **No solve while the push runs.** A solve can run tenant code again (a Dockerfile's own `# syntax` frontend) in the pod's network namespace, which the push's credential crosses on its way to the plain-HTTP Zot ([ADR022 § TLS posture](ADR022-tenant-isolation.md#tls-posture-residual)). So the cache's solve waits for the push to end, and `cache-save` starts after every solve. The residual is BuildKit's idle container being up during the push, recorded in [ADR022 § Credential and process scheme](ADR022-tenant-isolation.md#credential-and-process-scheme-decision-closed-by-w2m59). A signed build and a build on the shared push credential keep BuildKit whole before the push (`Options.buildkitBesidePush`).
+- **The log.** A native build's `==> Uploaded in` counts the image's export and upload, no longer the cache's. A Dockerfile build's log no longer shows BuildKit's `exporting cache to client directory` step ([ADR018 § Logs](ADR018/logs.md)).
+- **The slot.** The pod holds its build slot through the image, the push, the cache's export and `cache-save`, one after the other. `cache-save` used to run beside the push and now follows it, so the slot is held about min(push, cache-save) longer, which the census and the admission ceiling see.
+- **Resources.** A pod's request is the sum of its regular containers', so BuildKit's request gives up the push's and `cache-save`'s (`shareBuildRequests`). The pod still asks for 2 CPU, 7Gi and the build's ephemeral storage, and still fits a cx33. Limits are per container, so the pod's ceilings become their sums: with the cache on, CPU 4 (BuildKit keeps its 2) and ephemeral storage 40G (16G + 16G + 8G; it was 24G).
+- **Metering.** The push's and `cache-save`'s seconds leave out what each waited for BuildKit (a `waited N` line on its termination message). A native build's export seconds arrive once the cache's solve ends, so a Job whose BuildKit is still exporting when the build is metered is marked pending (`app.bex.co/cache-save-pending`), and the census meters it once it ends. Its `total` part (`bex_build_export_seconds`) runs to BuildKit's end, so it now includes the push BuildKit waits for.
+- **Verified locally (2026-12-14),** with the generated scripts on the pinned BuildKit `v0.30.0`, skopeo and aws-cli images in Docker, BuildKit privileged. The push started 0.07 s after the image's file, the cache's solve 1.3 s after the push ended, and a `RUN sleep 5` step did not run again. A warm build importing that cache served both `RUN` steps `CACHED`. A failing `RUN` ended BuildKit with 90 and the push with 92, and the push printed nothing. Production: w22/m1174 t003.
+
 ### D4 — Registry hardening for the build path
 
 - Skopeo pushes (image and, per D3, cache) run with `--retry-times 3`. Whole-blob retry, not chunked-upload resume — resume is unreliable across the registry ecosystem and nobody ships it.
@@ -755,7 +771,7 @@ The claim that a 7 Gi build fits a cx33 was, until this measurement, an assumpti
 | --- | --- |
 | cx33 capacity / **allocatable** memory | 7,937,236Ki / **7,834,836Ki (7.47 GiB)** |
 | cx43 capacity / **allocatable** memory | 15,988,560Ki / **15,886,160Ki (15.15 GiB)** |
-| build pod **effective** memory request | `max(initContainers)` = **7Gi** (the `buildkit` initContainer; `push`'s 128Mi never dominates) |
+| build pod **effective** memory request | **7Gi**: the `buildkit` phase's request. As an initContainer, `max(initContainers)`; beside the push since w22/m1174, the sum of the regular containers, with `push`'s and `cache-save`'s requests taken out of BuildKit's (`shareBuildRequests`) |
 | DaemonSet memory requests on a tainted build node | log-shipper **128Mi + 50Mi** (the chart's config-reloader sidecar) |
 | cilium · cilium-envoy · hcloud-csi-node · kube-proxy | **0Mi requested each** |
 | build-image-prewarm (added by w7/m83) | 8Mi |

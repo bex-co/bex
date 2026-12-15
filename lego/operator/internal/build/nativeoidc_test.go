@@ -98,7 +98,7 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	if want := []string{"aws.jwt=aws.jwt", "gcp.jwt=gcp.jwt", "gcp-credentials.json=gcp-credentials.json"}; !slices.Equal(keys, want) {
 		t.Fatalf("token volume items = %v, want %v: the preparer waits for every file", keys, want)
 	}
-	buildkit := containerByName(spec.InitContainers, "buildkit")
+	buildkit := containerByName(spec.Containers, "buildkit")
 	for _, f := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json"} {
 		if !containsPair(buildkit.Args, "--secret", "id=bex-oidc-"+f+",src=/native/oidc/"+f) {
 			t.Fatalf("buildctl args missing the %s secret: %v", f, buildkit.Args)
@@ -132,7 +132,7 @@ func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing
 				t.Fatalf("%s: container %s mounts the credential Secret = %v", builder, c.Name, mounts)
 			}
 		}
-		kit := containerByName(spec.InitContainers, "buildkit")
+		kit := containerByName(spec.Containers, "buildkit")
 		if !strings.Contains(kit.Command[3], snapshotBuildOIDC(dockerOIDCDir)) {
 			t.Errorf("%s: BuildKit command does not prepare its credential snapshot", builder)
 		}

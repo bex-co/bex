@@ -48,7 +48,7 @@ func TestDockerfileBuildCopiesSecretFilesIntoTheContext(t *testing.T) {
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 
 	// After the clone, before BuildKit.
-	names := initContainerNames(spec)
+	names := phaseNames(&spec)
 	clone, step, buildkit := slices.Index(names, "clone"), slices.Index(names, contextFilesContainer), slices.Index(names, "buildkit")
 	if clone != 0 || step < 0 || step <= clone || step >= buildkit {
 		t.Fatalf("init containers = %v, want %s between clone and buildkit", names, contextFilesContainer)

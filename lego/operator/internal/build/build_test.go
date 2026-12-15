@@ -241,13 +241,13 @@ func assertBuildJobMeta(t *testing.T, o Options, j *batchv1.Job) {
 func assertBuildJobContainers(t *testing.T, o Options, j *batchv1.Job) {
 	t.Helper()
 	pod := j.Spec.Template.Spec
-	if got := contNames(pod.InitContainers); strings.Join(got, ",") != "clone,buildkit" {
-		t.Fatalf("init containers = %v, want clone,buildkit", got)
+	if got := contNames(pod.InitContainers); strings.Join(got, ",") != "clone" {
+		t.Fatalf("init containers = %v, want clone", got)
 	}
-	if got := contNames(pod.Containers); strings.Join(got, ",") != "push" {
-		t.Fatalf("containers = %v, want push", got)
+	if got := contNames(pod.Containers); strings.Join(got, ",") != "buildkit,push" {
+		t.Fatalf("containers = %v, want buildkit,push", got)
 	}
-	bk := containerByName(pod.InitContainers, "buildkit")
+	bk := containerByName(pod.Containers, "buildkit")
 	joined := strings.Join(bk.Args, " ")
 	if !strings.Contains(joined, "context=/source") || !strings.Contains(joined, "type=oci,dest=/output/image.tar") {
 		t.Errorf("buildkit must use local source and OCI output: %q", joined)
@@ -255,7 +255,7 @@ func assertBuildJobContainers(t *testing.T, o Options, j *batchv1.Job) {
 	if strings.Contains(joined, o.Repo) || strings.Contains(joined, "push=true") {
 		t.Errorf("buildkit must neither clone nor push: %q", joined)
 	}
-	push := pod.Containers[0]
+	push := pod.Containers[1]
 	if !strings.Contains(strings.Join(push.Args, " "), "docker://"+o.ImageRef()) {
 		t.Errorf("push args = %v", push.Args)
 	}
@@ -283,7 +283,7 @@ func assertBuildJobContainers(t *testing.T, o Options, j *batchv1.Job) {
 func TestBuildJobCustomDockerfilePath(t *testing.T) {
 	o := opts()
 	o.DockerfilePath = "docker/Dockerfile.prod"
-	args := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.InitContainers, "buildkit").Args
+	args := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.Containers, "buildkit").Args
 	if !containsPair(args, "--opt", "filename=docker/Dockerfile.prod") {
 		t.Fatalf("buildkit args missing Dockerfile path: %v", args)
 	}
@@ -297,9 +297,10 @@ func TestBuildJobCustomDockerfilePath(t *testing.T) {
 func TestBuildJobSigningMovesBuildToInitAndSignsAfterPush(t *testing.T) {
 	image := opts().ImageRef()
 
-	// Default: clone + build init containers, then the credential-isolated push.
+	// Default: the clone init container, then the build beside the
+	// credential-isolated push, which waits for its image (w22/m1174).
 	def := BuildJob(opts(), image).Spec.Template.Spec
-	if strings.Join(contNames(def.InitContainers), ",") != "clone,buildkit" || strings.Join(contNames(def.Containers), ",") != "push" {
+	if strings.Join(contNames(def.InitContainers), ",") != "clone" || strings.Join(contNames(def.Containers), ",") != "buildkit,push" {
 		t.Fatalf("unsigned phases = init %v main %v", contNames(def.InitContainers), contNames(def.Containers))
 	}
 
@@ -620,7 +621,7 @@ func TestBuildJobPushSecret(t *testing.T) {
 	o := opts()
 	o.PushSecret = secret
 	set := BuildJob(o, o.ImageRef()).Spec.Template.Spec
-	bk := containerByName(set.InitContainers, "buildkit")
+	bk := containerByName(set.Containers, "buildkit")
 	push := containerByName(set.Containers, "push")
 	if bk == nil || push == nil {
 		t.Fatalf("phases missing: init=%v main=%v", contNames(set.InitContainers), contNames(set.Containers))
@@ -686,7 +687,7 @@ func TestBuildJobPrivateBasePullCredentialIsReadOnlyAndSeparate(t *testing.T) {
 	o.PullSecret = "private-base"
 	o.RegistryConfig = true
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
-	bk := containerByName(spec.InitContainers, "buildkit")
+	bk := containerByName(spec.Containers, "buildkit")
 	push := containerByName(spec.Containers, "push")
 	if mountByName(bk.VolumeMounts, "pull-registry-cred") == nil || mountByName(bk.VolumeMounts, "push-registry-cred") != nil {
 		t.Errorf("BuildKit mounts = %+v", bk.VolumeMounts)
@@ -750,7 +751,7 @@ func TestNativeBuildLogKeepsTheWholeStepOutput(t *testing.T) {
 	static.StaticSite, static.Runtime, static.StartCommand, static.StaticPublishPath = true, "", "", "public"
 	limits := []string{"BUILDKIT_STEP_LOG_MAX_SIZE", "BUILDKIT_STEP_LOG_MAX_SPEED"}
 	for name, o := range map[string]Options{"native": native, "static site": static, "dockerfile": opts()} {
-		bk := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.InitContainers, "buildkit")
+		bk := containerByName(BuildJob(o, o.ImageRef()).Spec.Template.Spec.Containers, "buildkit")
 		for _, v := range limits {
 			want := "-1"
 			if o.Builder != BuilderNative {
@@ -765,8 +766,10 @@ func TestNativeBuildLogKeepsTheWholeStepOutput(t *testing.T) {
 
 func TestBuildJobResourceLimits(t *testing.T) {
 	pod := BuildJob(opts(), opts().ImageRef()).Spec.Template.Spec
-	c := containerByName(pod.InitContainers, "buildkit")
-	r, l := c.Resources.Requests, c.Resources.Limits
+	c := containerByName(pod.Containers, "buildkit")
+	// The pod asks for the build's request; BuildKit shares it with the
+	// phases beside it (shareBuildRequests).
+	r, l := effectiveRequests(&pod), c.Resources.Limits
 	if got := r.Cpu().String(); got != buildCPURequest {
 		t.Errorf("build Job cpu request = %s, want %s", got, buildCPURequest)
 	}
@@ -851,7 +854,9 @@ func TestStepsBeforeBuildKitGetTheBuildsCPUs(t *testing.T) {
 // regular containers' limits, or its largest init container's if that is
 // larger. Lifting the restore's limit lifts no other cache phase's: cache-save
 // runs beside the push, and a save at the build's 2 CPUs would raise the
-// ceiling past the tier the build is sold as.
+// ceiling past the tier the build is sold as. BuildKit, where the tenant's
+// build runs, beside them (w22/m1174) keeps the tier's 2 CPUs to itself; the
+// push and cache-save add their own 1 each, for bex's uploads.
 func TestBuildPodCPUCeilingIsTheBuildTiers(t *testing.T) {
 	signed := cacheOpts()
 	signed.SignKeySecret = "bex-tenant-cosign"
@@ -863,8 +868,12 @@ func TestBuildPodCPUCeilingIsTheBuildTiers(t *testing.T) {
 	} {
 		spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 		sum := resource.NewQuantity(0, resource.DecimalSI)
+		uploads := resource.NewQuantity(0, resource.DecimalSI)
 		for _, c := range spec.Containers {
 			sum.Add(c.Resources.Limits[corev1.ResourceCPU])
+			if c.Name != buildkitPhase {
+				uploads.Add(c.Resources.Limits[corev1.ResourceCPU])
+			}
 		}
 		ceiling := *sum
 		for _, c := range spec.InitContainers {
@@ -872,8 +881,15 @@ func TestBuildPodCPUCeilingIsTheBuildTiers(t *testing.T) {
 				ceiling = q
 			}
 		}
-		if !ceiling.Equal(resource.MustParse(buildCPULimit)) {
-			t.Errorf("%s: the pod's cpu ceiling = %s, want the build tier's %s", name, ceiling.String(), buildCPULimit)
+		want := resource.MustParse(buildCPULimit)
+		if bk := containerByName(spec.Containers, buildkitPhase); bk != nil {
+			if limit := bk.Resources.Limits[corev1.ResourceCPU]; !limit.Equal(want) {
+				t.Errorf("%s: BuildKit's cpu limit = %s, want the build tier's %s", name, limit.String(), buildCPULimit)
+			}
+			want.Add(*uploads)
+		}
+		if !ceiling.Equal(want) {
+			t.Errorf("%s: the pod's cpu ceiling = %s, want %s: the build tier's %s and the uploads' own", name, ceiling.String(), want.String(), buildCPULimit)
 		}
 	}
 }
@@ -1329,7 +1345,7 @@ func TestBuildJobDockerContextMovesOnlyTheContext(t *testing.T) {
 	}
 	joinedArgs := func(o Options) string {
 		job := BuildJob(o, o.ImageRef())
-		bk := containerByName(job.Spec.Template.Spec.InitContainers, "buildkit")
+		bk := containerByName(job.Spec.Template.Spec.Containers, "buildkit")
 		return strings.Join(bk.Args, " ")
 	}
 
@@ -1398,12 +1414,7 @@ func TestClassifyingPhasesPassTenantArgsAsPositionalParameters(t *testing.T) {
 		RootDir: "svc/api", DockerfilePath: "build/Dockerfile.prod",
 	}
 	j := BuildJob(o, "zot.local:5000/app:r1")
-	var bk *corev1.Container
-	for i := range j.Spec.Template.Spec.InitContainers {
-		if j.Spec.Template.Spec.InitContainers[i].Name == "buildkit" {
-			bk = &j.Spec.Template.Spec.InitContainers[i]
-		}
-	}
+	bk := cachePhaseIn(&j.Spec.Template.Spec, buildkitPhase)
 	if bk == nil {
 		t.Fatal("buildkit container not found")
 	}

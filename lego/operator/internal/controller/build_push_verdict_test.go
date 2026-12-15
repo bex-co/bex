@@ -221,7 +221,7 @@ func TestTheBuildCensusMetersACacheSaveThatOutlivedItsBuild(t *testing.T) {
 		Registry: "zot.test:5000", AppUID: "uid-web", Workspace: "tea-a", BuildCache: true,
 	}, "zot.test:5000/web:gen-2")
 	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(job).WithStatusSubresource(&batchv1.Job{}).Build()
-	if err := build.StampMetering(ctx, cl, censusBuildNS, job.Name, build.Signals{CacheSavePending: true}, build.Observation{Phase: build.PhaseSucceeded}); err != nil {
+	if err := build.StampMetering(ctx, cl, censusBuildNS, job.Name, build.Signals{AfterImagePending: true}, build.Observation{Phase: build.PhaseSucceeded}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now().Add(-time.Minute)

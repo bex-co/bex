@@ -1499,6 +1499,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		SignKeySecret:        r.TenantSignKeySecret,
 		SignImage:            r.TenantSignImage,
 		PushSecret:           r.buildJobPushSecret(app),
+		SharedPushCredential: r.PerAppRegistry == nil,
 		PullSecret:           buildRegistryPullSecret,
 		RegistryConfig:       usesBuildRegistryConfig(app, builder),
 		BuildCache:           r.buildCacheAllowed(),

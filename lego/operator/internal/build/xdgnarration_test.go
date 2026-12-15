@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -40,10 +41,7 @@ import (
 func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, transcript string, env ...string) (string, int) {
 	t.Helper()
 	spec := s3Spec(o)
-	order := make([]string, 0, len(spec.InitContainers))
-	for _, c := range spec.InitContainers {
-		order = append(order, c.Name)
-	}
+	order := phaseNames(&spec)
 	phases := []string{cacheCheckPhase, clonePhase, cacheRestorePhase, nativeResolveContainer, buildkitPhase}
 	for i := 1; i < len(phases); i++ {
 		if slices.Index(order, phases[i-1]) < 0 || slices.Index(order, phases[i-1]) > slices.Index(order, phases[i]) {
@@ -68,9 +66,17 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 	native, output, bin := filepath.Join(dir, "native"), filepath.Join(dir, "output"), filepath.Join(dir, "bin")
 	writeFile(t, filepath.Join(native, "Dockerfile"), "# syntax=docker/dockerfile:1.7\nFROM "+wrapperBase+"\nCOPY . .\n")
 	writeFile(t, filepath.Join(output, ".keep"), "")
+	// The push beside BuildKit has ended (fakeTimeout).
+	pushState := filepath.Join(dir, "push-state")
+	if err := os.MkdirAll(pushState, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(pushState, filepath.Base(pushAliveFile)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	retarget := strings.NewReplacer("/native/", native+"/", xdgInMount, cache.xin, xdgOutMount, cache.xout,
 		cacheInMount, cache.in, cacheOutMount, cache.out, "/tmp/bex-", dir+"/bex-",
-		"/dev/termination-log", filepath.Join(dir, "termination-log"), outputMount+"/", output+"/")
+		"/dev/termination-log", filepath.Join(dir, "termination-log"), outputMount+"/", output+"/", pushStateMount+"/", pushState+"/")
 
 	resolver := containerByName(spec.InitContainers, nativeResolveContainer)
 	var resolved bytes.Buffer
@@ -86,7 +92,7 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 	script = "bex_fake_daemonless() { $BUILDCTL --addr=unix:///run/buildkit/buildkitd.sock \"$@\"; }\n" +
 		strings.Replace(script, "bex_run buildctl-daemonless.sh", "bex_run bex_fake_daemonless", 1)
 	writeFile(t, filepath.Join(dir, "transcript"), transcript)
-	for name, body := range map[string]string{"buildctl": fakeBuildctl, "timeout": "#!/bin/sh\nshift\nexec \"$@\"\n"} {
+	for name, body := range map[string]string{"buildctl": fakeBuildctl, "timeout": fakeTimeout} {
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +333,7 @@ func TestTheResolvePhaseSeesOnlyWhetherTheCacheWasRestored(t *testing.T) {
 			t.Errorf("%s: mount %+v, %s=%q; want %s read-only and %s", name, mount, NativeCacheTransferEnv, transfer, xdgInMount, xdgTransfer)
 		}
 		if !strings.Contains(scriptOf(t, cachePhaseIn(&spec, cacheRestorePhase)), "> "+xdgTransfer+"\n") ||
-			!strings.Contains(xdgBuildctl, "[ -f "+xdgTransfer+" ]") {
+			!strings.Contains(xdgSeed, "[ -f "+xdgTransfer+" ]") {
 			t.Errorf("%s: cache-restore and the wrapper no longer meet at %s", name, xdgTransfer)
 		}
 	}

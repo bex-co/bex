@@ -176,8 +176,10 @@ var _ = Describe("build cache dispatch", func() {
 		spec := job.Spec.Template.Spec
 		Expect(names(spec.InitContainers)).NotTo(ContainElement("cache-restore"))
 		Expect(names(spec.InitContainers)).NotTo(ContainElement("cache-purge"))
-		Expect(names(spec.Containers)).NotTo(ContainElement("cache-save"))
-		Expect(spec.Containers).To(HaveLen(1))
+		// The push alone: this reconciler pushes with the shared credential, so
+		// BuildKit runs whole before it (w22/m1174).
+		Expect(names(spec.Containers)).To(Equal([]string{"push"}))
+		Expect(names(spec.InitContainers)).To(ContainElement("buildkit"))
 		for _, v := range spec.Volumes {
 			Expect(v.Name).NotTo(Or(Equal("cache-in"), Equal("cache-out")))
 		}

@@ -242,15 +242,17 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // line, never as the step starts. With no command, a failure of the step is
 // bex's preparation around it, and says so.
 //
-// Once the command's step is done or cached, the rest of the phase is the
+// Once the command's step is done or cached, the rest of the image is the
 // upload, as Render's log has it (w33/m570): `==> Uploading build...` follows
 // the command's last line, and the image's remaining steps, its export and
-// compression, the layer cache's export and the $XDG_CACHE_HOME archive run
-// under it. The line is printed only once its moment is in uploadStartedFile,
-// from which the push phase counts `Uploaded in` instead of printing the line
-// again. A phase that fails after it shows nothing of BuildKit's error and
-// ends with `==> Uploading build failed`; the reason still quotes the error
-// from the termination message.
+// compression, then its push run under it. The layer cache's export and the
+// $XDG_CACHE_HOME archive come after the push (w22/m1174, solves.go). The line is printed only once its moment is in
+// uploadStartedFile, from which the push phase counts `Uploaded in` instead of
+// printing the line again; the layers' compression seconds go to
+// uploadCompressionFile as soon as BuildKit reports them, ahead of the push. A
+// phase that fails after it shows nothing of BuildKit's error and ends with
+// `==> Uploading build failed`; the reason still quotes the error from the
+// termination message.
 //
 // On a build whose cache restore left the wrapper its totals, the resolve
 // phase keeps its version lines back (NativeNarrationFile), and the filter
@@ -259,14 +261,13 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 //
 // The filter also keeps what the export cost, for the operator and never for
 // the log (w33/m571): the seconds of the image's export and of its layers'
-// compression within it, of the layer cache's export, and of the
-// $XDG_CACHE_HOME archive's solve, which the wrapper reports on a line of its
-// own (xdgBuildctl). It leaves them in exportSecondsFile, which
-// nativeExportReport turns into the termination message of a phase that
-// succeeds.
+// compression within it, and those the wrapper reports on lines of its own
+// (exportLine) for the layer cache's export and the $XDG_CACHE_HOME archive's
+// solve. It leaves them in exportSecondsFile, which nativeExportReport turns
+// into the termination message of a phase that succeeds.
 var nativeLogDisplay = `bex_message=/dev/termination-log
 bex_display() {
-  awk -v stamp=` + uploadStartedFile + ` -v rc_file="$bex_rc_file" -v parts_file=` + exportSecondsFile + ` '
+  awk -v stamp=` + uploadStartedFile + ` -v comp_file=` + uploadCompressionFile + ` -v rc_file="$bex_rc_file" -v parts_file=` + exportSecondsFile + ` '
     function seconds(s) {
       sub(/s$/, "", s)
       if (s == "") {
@@ -285,8 +286,6 @@ bex_display() {
       n = substr($1, 2)
       if ($2 == "exporting" && $0 == "#" n " ` + buildkitImageExport + `") {
         part[n] = "` + ExportImage + `"
-      } else if ($2 == "exporting" && $0 == "#" n " ` + buildkitCacheExport + `") {
-        part[n] = "` + ExportCache + `"
       } else if (n in part) {
         p = part[n]
         t = ""
@@ -298,6 +297,10 @@ bex_display() {
         }
         if (t != "") {
           secs[p] = t
+          if (p == "` + ExportLayers + `" && uploading) {
+            print t > comp_file
+            close(comp_file)
+          }
         }
       }
       if (step == "" && index($0, "] ` + nativeEnvRunMount + `") > 0) {
@@ -355,11 +358,7 @@ bex_display() {
       fflush()
       next
     }
-    /^` + xdgExportLine + ` [0-9]+$/ {
-      secs["` + ExportXDG + `"] = $NF
-      next
-    }
-    /^` + xdgExportLine + ` (` + ExportXDGPack + `|` + ExportXDGCompress + `|` + ExportXDGCopy + `|` + ExportXDGExport + `) [0-9]+(\.[0-9]+)?$/ {
+    /^` + exportLine + ` (` + ExportCache + `|` + ExportXDG + `|` + ExportXDGPack + `|` + ExportXDGCompress + `|` + ExportXDGCopy + `|` + ExportXDGExport + `) [0-9]+(\.[0-9]+)?$/ {
       secs[$2] = $3
       next
     }
@@ -409,11 +408,9 @@ func buildCommandEnv(command string) corev1.EnvVar {
 // nativeExportReport leaves a native build's export seconds as the
 // termination message of its buildkit phase once the phase has succeeded
 // (signals.go exportSignals reads it): each part nativeLogDisplay kept, then
-// the whole time from `==> Uploading build...` to the phase's end. When the
-// phase stamped uploadStartedFile, it also leaves the image's layer
-// compression seconds in uploadCompressionFile for nativePushNarration's
-// `Compression took` clause (w32/097). A failed phase never reaches it, and
-// its message stays the transcript's tail. It never fails the build.
+// the whole time from `==> Uploading build...` to the phase's end, the solves
+// after the image's included. A failed phase never reaches it, and its
+// message stays the transcript's tail. It never fails the build.
 const nativeExportReport = `
 bex_at=$(cat ` + uploadStartedFile + ` 2>/dev/null) || bex_at=
 bex_now=$(` + monotonicNowCommand + `)
@@ -426,10 +423,6 @@ bex_now=$(` + monotonicNowCommand + `)
     }
   }'
 } > "$bex_message" 2>/dev/null || :
-if LC_ALL=C awk -v at="$bex_at" 'BEGIN { exit !(at ~ /^[0-9]+(\.[0-9]+)?$/) }'; then
-  bex_comp=$(LC_ALL=C awk '$1 == "export" && $2 == "` + ExportLayers + `" && $3 ~ /^[0-9]+(\.[0-9]+)?$/ { print $3; exit }' ` + exportSecondsFile + ` 2>/dev/null) || bex_comp=
-  [ -z "$bex_comp" ] || printf '%s\n' "$bex_comp" > ` + uploadCompressionFile + ` 2>/dev/null || :
-fi
 `
 
 // BuildKit's names for a build's two exports, as its plain progress heads
@@ -471,27 +464,31 @@ const skopeoQuiet = `bex_skopeo() {
 
 // nativePushNarration is a native build's push phase: Render's upload lines
 // around the push, then its verdict, which a push that fails never reaches
-// (w4/582). skopeo's per-blob transcript stays out, as BuildKit's does, and
-// a failed upload says so in product words (bex_skopeo). With image signing
-// on, cosign runs after it (it has no shell to print from), so a signing
-// failure follows the verdict. The buildkit phase has already said
-// `==> Uploading build...` when it left its moment in uploadStartedFile and
-// its layer compression seconds in uploadCompressionFile; `Uploaded in` then
-// reports the non-compression stretch and `Compression took` the layer
-// compression in tenths of a second, as Render's captures show (w33/m570,
-// w32/097), falling back to `Uploaded in N.Ns` alone when compression was not
-// measured. Render's upload lines and verdict are in its runtime forms
-// (w32/m576); bex's own failure line is plain.
-var nativePushNarration = skopeoQuiet + `bex_now() { ` + monotonicNowCommand + `; }
+// (w4/582). It starts once the image is whole (awaitImage). skopeo's
+// per-blob transcript stays out, as BuildKit's does, and a failed upload says
+// so in product words (bex_skopeo). With image signing on, cosign runs after
+// it (it has no shell to print from), so a signing failure follows the
+// verdict. The buildkit phase has already said `==> Uploading build...` when
+// it left its moment in uploadStartedFile and its layer compression seconds
+// in uploadCompressionFile; `Uploaded in` then reports the non-compression
+// stretch to the push's end and `Compression took` the layer compression in
+// tenths of a second, as Render's captures show (w33/m570, w32/097), falling
+// back to `Uploaded in N.Ns` alone when compression was not measured. The
+// layer cache's export runs after the push and counts in neither (w22/m1174).
+// Render's upload lines and verdict are in its runtime forms (w32/m576); bex's
+// own failure line is plain.
+var nativePushNarration = skopeoQuiet + awaitImage + `bex_now() { ` + monotonicNowCommand + `; }
 bex_started=$(cat ` + uploadStartedFile + ` 2>/dev/null)
-bex_comp=
+bex_stamped=
 if LC_ALL=C awk -v s="$bex_started" 'BEGIN { exit !(s ~ /^[0-9]+(\.[0-9]+)?$/) }'; then
-  bex_comp=$(cat ` + uploadCompressionFile + ` 2>/dev/null)
+  bex_stamped=1
 else
   ` + shellLine(renderlog.BuildRuntime, "Uploading build...") + `
   bex_started=$(bex_now)
 fi
 bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed'; exit $bex_failed; }
+bex_comp=
+[ -z "$bex_stamped" ] || bex_comp=$(cat ` + uploadCompressionFile + ` 2>/dev/null)
 bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="$bex_comp" 'BEGIN {
   total = end - start
   if (total < 0) total = 0
@@ -504,18 +501,20 @@ bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="
     printf "Uploaded in %.1fs\n", total
   }
 }')
-` + shellLine(renderlog.BuildRuntime, "$bex_summary") + `
+` + reportWaited + shellLine(renderlog.BuildRuntime, "$bex_summary") + `
 ` + shellLine(renderlog.BuildRuntimeSuccess, "Build successful \U0001F389")
 
 // dockerfilePush is a Dockerfile build's push phase in Render's two lines
 // (w8-routine/453): `Pushing image to registry...` before the copy and
 // `Upload succeeded` once it is done, plain with no `==>`, as Render's public
-// Docker build logs show them right after BuildKit's last step. skopeo's
-// per-blob transcript stays out, as a native push's does, and a failed upload
-// says so in product words (bex_skopeo) instead of claiming success.
-const dockerfilePush = skopeoQuiet + `echo 'Pushing image to registry...'
+// Docker build logs show them right after BuildKit's last step. It starts
+// once the image is whole (awaitImage), and BuildKit exports the layer cache,
+// out of the log, once it has ended. skopeo's per-blob transcript stays out,
+// as a native push's does, and a failed upload says so in product words
+// (bex_skopeo) instead of claiming success.
+var dockerfilePush = skopeoQuiet + awaitImage + `echo 'Pushing image to registry...'
 bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed' >&2; exit $bex_failed; }
-echo 'Upload succeeded'`
+` + reportWaited + `echo 'Upload succeeded'`
 
 // classifyBufferBytes bounds the copy of phase output kept for classification.
 // The full stream still reaches the container log; only this tail is retained.
@@ -854,6 +853,11 @@ type Options struct {
 	// PushSecret authenticates only the post-build skopeo/cosign phases. BuildKit
 	// exports an OCI archive and never receives this credential.
 	PushSecret string
+	// SharedPushCredential says PushSecret reaches every App's repository (the
+	// operator's own, without per-App registry users), not this App's alone.
+	// Its push then runs after BuildKit's container has ended, as a signed
+	// build's does (Options.buildkitBesidePush).
+	SharedPushCredential bool
 	// PullSecret is the optional, per-App read-only credential for private
 	// Dockerfile base images. Unlike PushSecret, it may be mounted only in the
 	// BuildKit phase. It never grants access to the platform output repository.
@@ -861,8 +865,8 @@ type Options struct {
 	// RegistryConfig makes buildkitd consume buildkitd.toml from PullSecret.
 	RegistryConfig bool
 	// BuildCache turns on the per-App registry layer cache (docs/ADR060 D3,
-	// BEX_BUILD_CACHE=registry). False produces a byte-identical Job spec to
-	// before the feature existed — no volumes, no phases, no extra buildctl args.
+	// BEX_BUILD_CACHE=registry). False produces the Job spec without the
+	// feature — no volumes, no phases, no cache solve after the image's.
 	//
 	// It does NOT put a registry credential in BuildKit. BuildKit exports its
 	// cache to a local OCI layout exactly as it already exports the image to a
@@ -984,10 +988,11 @@ const (
 // pod listing: buildPodFailurePolicy's tenant rules match ExitTenantError and
 // the buildkit phase's OOM kill, so Kubernetes writing "PodFailurePolicy" as
 // the reason is the statement that a tenant-classified phase failed. Its other
-// FailJob rule, a failed cache-save, fails a build only when the push beside
-// it failed too, and EnsureBuild reads that case off the pods
-// (failedOnCacheSave). Anything that instead exhausted the backoff budget was,
-// by construction, not tenant-classified.
+// FailJob rule, a failed cache-save, and the OOM rule once BuildKit's image
+// was built (its layer cache's export, w22/m1174), fail a build only when the
+// push beside them failed too, and EnsureBuild reads that case off the pods
+// (failedAfterTheImage). Anything that instead exhausted the backoff budget
+// was, by construction, not tenant-classified.
 func faultFromJob(reason string) Fault {
 	return Fault(appv1alpha1.BuildJobFault(reason))
 }
@@ -1196,9 +1201,9 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 		obs.Phase, obs.Message = PhaseFailed, execution.JobFailureMessage(cur, "unknown build failure")
 		obs.StartedAt, obs.FinishedAt, obs.RunSeconds = start, finish, windowSeconds(start, finish)
 		obs.Fault = faultFromJob(execution.JobFailedReason(cur))
-		if obs.Fault == FaultTenant && failedOnCacheSave(pods) {
-			// The push beside the failed cache-save failed too, on its own:
-			// not a tenant-classified failure.
+		if obs.Fault == FaultTenant && failedAfterTheImage(pods) {
+			// The push beside the phase that failed after the image was
+			// built failed too, on its own: not a tenant-classified failure.
 			obs.Fault = FaultInfra
 		}
 		if obs.PlatformFetch != nil {
@@ -1260,11 +1265,14 @@ func imagePushedAt(pods []corev1.Pod, phase string) (time.Time, bool) {
 	return at, !at.IsZero()
 }
 
-// failedOnCacheSave reports whether buildPodFailurePolicy failed the Job on
-// its cache-save rule rather than its tenant rule: a cache-save exited
-// non-zero, and no phase exited ExitTenantError.
-func failedOnCacheSave(pods []corev1.Pod) bool {
-	cacheSave := false
+// failedAfterTheImage reports whether buildPodFailurePolicy failed the Job
+// on a rule about a phase that fails only after the image was built, rather
+// than its tenant rule: a cache-save exited non-zero, or the buildkit phase
+// did once its image was built (an OOM kill of the layer cache's export,
+// w22/m1174), and no phase exited ExitTenantError. A build gets here only
+// when the push beside that phase failed too.
+func failedAfterTheImage(pods []corev1.Pod) bool {
+	after := false
 	for i := range pods {
 		for _, cs := range containerStatuses(&pods[i]) {
 			t := cs.State.Terminated
@@ -1272,12 +1280,12 @@ func failedOnCacheSave(pods []corev1.Pod) bool {
 			case t == nil:
 			case t.ExitCode == ExitTenantError:
 				return false
-			case cs.Name == cacheSavePhase && t.ExitCode != 0:
-				cacheSave = true
+			case t.ExitCode != 0 && (cs.Name == cacheSavePhase || cs.Name == buildkitPhase && imageBuilt(&pods[i])):
+				after = true
 			}
 		}
 	}
-	return cacheSave
+	return after
 }
 
 // jobRunWindow is a terminal build Job's execution window from the Job's own
@@ -1342,9 +1350,10 @@ const (
 // and MemoryLimit. Best-effort by design: a reaped pod (Job TTL, a gone node)
 // or a List error leaves them empty, and the caller's message must stand
 // without them. When backoff spent a second attempt, the most recently
-// finished failed container wins. A failed cache-save never names the
-// failure: its image push beside it decides the build (w33/m569), and a build
-// that reaches here had a push that failed too.
+// finished failed container wins, among those that decide an attempt
+// (decidesAttempt): a failed cache-save never names the failure, since its
+// image push beside it decides the build (w33/m569), nor a push that never
+// got an image, nor BuildKit once its image was built.
 func failureDetail(o Options, pods []corev1.Pod) Observation {
 	var (
 		at     time.Time
@@ -1353,7 +1362,7 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 	for i := range pods {
 		for _, cs := range containerStatuses(&pods[i]) {
 			t := cs.State.Terminated
-			if t == nil || t.ExitCode == 0 || cs.Name == cacheSavePhase || t.FinishedAt.Time.Before(at) {
+			if !decidesAttempt(&pods[i], cs) || t.FinishedAt.Time.Before(at) {
 				continue
 			}
 			at = t.FinishedAt.Time
@@ -1638,11 +1647,12 @@ func listJobPods(ctx context.Context, cl client.Client, namespace, jobName strin
 // node — the ONE definition of the queued/running boundary, shared by the App's
 // Waiting phase and the census gauges so they can never disagree.
 //
-// "Placed on a node" is that boundary, NOT pod phase: the build runs in
-// initContainers (clone, then BuildKit), so a pod actively compiling reports
-// phase Pending for most of its life, and reading phase would classify a healthy
-// mid-build pod as queued. A pod with spec.nodeName set is consuming capacity
-// and making progress; one the scheduler could not place is not. A spent attempt
+// "Placed on a node" is that boundary, NOT pod phase: the build starts with
+// initContainers (the clone, the cache restore, and BuildKit too when it runs
+// whole before the push), so a pod actively working reports phase Pending for
+// much of its life, and reading phase would classify a healthy mid-build pod
+// as queued. A pod with spec.nodeName set is consuming capacity and making
+// progress; one the scheduler could not place is not. A spent attempt
 // (Succeeded/Failed) says nothing about the current one.
 func podsPlaced(pods []corev1.Pod) bool {
 	for i := range pods {
@@ -1815,52 +1825,44 @@ func BuildJob(o Options, image string) *batchv1.Job {
 	if o.Builder == BuilderNative {
 		contextDir = nativeContextDir(o)
 	}
-	args := []string{
+	args := append([]string{
 		"build",
 		"--frontend", "dockerfile.v0",
 		"--local", "context=" + execution.KubernetesLiteral(contextDir),
 		"--output", imageOutput,
-	}
-	args = append(args, buildctlRecipeArgs(o, dockerfileDir)...)
-	// mode=max because bex builds are typically multi-stage (the native path
-	// always is: build stage + runtime copy) and the default min mode discards
-	// exactly the intermediate layers worth keeping. image-manifest=true stores
-	// the cache as an OCI image manifest rather than an index, which is what
-	// lets skopeo carry it and what OCI-strict registries accept.
-	// ignore-error=true is the load-bearing one: without it a cache export that
-	// fails — a full volume, a Zot hiccup — fails a build that had already
-	// succeeded, which is precisely the "cache changes only speed" invariant
-	// this feature is not allowed to break.
+	}, buildctlRecipeArgs(o, dockerfileDir)...)
 	// The image carries the commit it was built from as its OCI revision label,
 	// which the operator reads back as RENDER_GIT_COMMIT for whichever image a
 	// release runs, and the build sees it as Render's build-time variable
 	// (w5/m148). It is a git object id, passed positionally.
 	buildkitScript := revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 	cache := o.cacheBackend()
-	if cache != cacheOff {
-		args = append(args, "--export-cache",
-			"type=local,dest="+cacheOutMount+",mode=max,image-manifest=true,compression=zstd,ignore-error=true")
-		// Clear-cache rebuilds still export a fresh cache but must not import
-		// prior layers (w7/m88). The import stanza is omitted entirely so an
-		// empty volume cannot become a spurious --import-cache error either.
-		if !o.SkipCacheImport {
-			// The import is added by the phase itself rather than here, because
-			// whether there IS a cache is only known at run time: the restore phase
-			// leaves the volume empty on a first build or a registry miss, and
-			// pointing --import-cache at an empty layout is an error. Appending to
-			// "$@" keeps every value a discrete positional parameter, so nothing is
-			// spliced into shell text (the rule classifyPrelude documents).
-			buildkitScript = `if [ -s ` + cacheInMount + `/index.json ]; then
+	// The layer cache's export is a solve of its own after the image's
+	// (buildctlWrapper), so the push need not wait for it (w22/m1174). Its
+	// import is added here: clear-cache rebuilds still export a fresh cache but
+	// must not import prior layers (w7/m88), so the import stanza is omitted
+	// entirely, and an empty volume cannot become a spurious --import-cache
+	// error either.
+	if cache != cacheOff && !o.SkipCacheImport {
+		// The import is added by the phase itself rather than here, because
+		// whether there IS a cache is only known at run time: the restore phase
+		// leaves the volume empty on a first build or a registry miss, and
+		// pointing --import-cache at an empty layout is an error. Appending to
+		// "$@" keeps every value a discrete positional parameter, so nothing is
+		// spliced into shell text (the rule classifyPrelude documents).
+		buildkitScript = `if [ -s ` + cacheInMount + `/index.json ]; then
   set -- "$@" --import-cache "type=local,src=` + cacheInMount + `"
 fi
 ` + buildkitScript
-		}
 	}
 	// A native build keeps $XDG_CACHE_HOME through solves of its own around
 	// the image's (xdgcache.go).
 	if o.xdgCache() {
 		buildkitScript = xdgBuildkitSetup + buildkitScript
 	}
+	// buildctl-daemonless.sh runs every solve through the wrapper, which says
+	// when the image is whole (solves.go).
+	buildkitScript = buildctlWrapperSetup(o) + buildkitScript
 
 	// A Dockerfile build's env vars and secret files are assembled in the
 	// container itself so no Secret-backed value enters the Job spec (w1/m178).
@@ -1936,10 +1938,12 @@ fi
 	// BuildKit receives the checked-out tree and writes an OCI archive. It has no
 	// clone, platform push, or signing credential.
 	// Tenant code, so it classifies. Args stay positional (see classifyPrelude).
+	// It says it is running before it does anything that can fail, so the
+	// phases beside it see it end however it ends (buildkitAlive).
 	buildkit := corev1.Container{
 		Name:    buildkitPhase,
 		Image:   buildkitImage,
-		Command: []string{"sh", "-eu", "-c", classifyPrelude + buildkitScript, "bex-buildkit"},
+		Command: []string{"sh", "-eu", "-c", classifyPrelude + buildkitAlive + buildkitScript, "bex-buildkit"},
 		Args:    args,
 		Env:     env,
 		VolumeMounts: []corev1.VolumeMount{
@@ -2004,6 +2008,7 @@ fi
 		)
 	}
 	mountRegistryCred(&buildkit, "pull-registry-cred", o.PullSecret)
+	withBuildctlWrapper(&buildkit)
 	volumes = withXDGBuildkit(o, &buildkit, volumes)
 
 	pusher := corev1.Container{
@@ -2012,10 +2017,8 @@ fi
 		Command: []string{"sh", "-c", dockerfilePush, pushContainer},
 		// Whole-blob retry, deliberately not chunked-upload resume: resume paths
 		// are where registries historically corrupt uploads (docs/ADR060 D4).
-		Args: skopeoCopyArgs(o, "oci-archive:"+outputMount+"/image.tar", "docker://"+image, "--retry-times", "3"),
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: "output", MountPath: outputMount, ReadOnly: true},
-		},
+		Args:            skopeoCopyArgs(o, "oci-archive:"+outputMount+"/image.tar", "docker://"+image, "--retry-times", "3"),
+		VolumeMounts:    []corev1.VolumeMount{outputReadOnly},
 		SecurityContext: execution.RestrictedContainerSecurityContext(),
 		Resources:       pushPhaseResources(),
 	}
@@ -2023,6 +2026,7 @@ fi
 		pusher.Command = []string{"sh", "-c", nativePushNarration, pushContainer}
 	}
 	mountRegistryCred(&pusher, "push-registry-cred", o.PushSecret)
+	volumes = withPushState(&buildkit, &pusher, volumes)
 
 	cacheCheck, cacheIn, cacheSave := cachePhases(o, cache, pushImage)
 	podSpec := corev1.PodSpec{
@@ -2031,10 +2035,10 @@ fi
 		RestartPolicy:      corev1.RestartPolicyNever,
 		// A stopped build stops now (w8/412): see stopGraceSeconds.
 		TerminationGracePeriodSeconds: new(int64(stopGraceSeconds)),
-		InitContainers:                buildInitContainers(o, clone, buildkit, cacheCheck, cacheIn, gitImage),
-		Containers:                    []corev1.Container{pusher},
+		InitContainers:                buildInitContainers(o, clone, cacheCheck, cacheIn, gitImage),
 		DNSConfig:                     appNamespaceDNS(o),
 	}
+	placeBuildkit(&podSpec, o, buildkit, pusher)
 	execution.HardenPod(&podSpec)
 	execution.TolerateBuildPool(&podSpec)
 	podSpec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
@@ -2096,21 +2100,22 @@ fi
 			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: o.SignKeySecret}},
 		})
 	}
-	// Storing the cache is a sibling of the push, not a step before it: it reads
-	// its own volume and shares nothing with the image push, so the two run
-	// concurrently and the build pays max(push, cache-save) rather than their
-	// sum. It is off the deploy's critical path: EnsureBuild reports the build
-	// succeeded once the image phase exits 0 (w33/m569), not when the Job is
-	// Complete, which waits for every regular container. A cache larger than
-	// the image (the normal case under mode=max) kept a release 70 s past its
-	// `Build successful` before. The pod still holds its build slot until
-	// cache-save exits, and the next build restores what it stored.
+	// Storing the cache comes after the push, not before it: cache-save starts
+	// once BuildKit has exported the cache, which it does once the push has
+	// ended (solves.go). It is off the deploy's critical path: EnsureBuild
+	// reports the build succeeded once the image phase exits 0 (w33/m569), not
+	// when the Job is Complete, which waits for every regular container. A
+	// cache larger than the image (the normal case under mode=max) kept a
+	// release 70 s past its `Build successful` before. The pod still holds its
+	// build slot until cache-save exits, and the next build restores what it
+	// stored.
 	if cacheSave != nil {
 		podSpec.Containers = append(podSpec.Containers, *cacheSave)
 	}
-	// Must run AFTER the signing block above, which moves the push phase into
-	// InitContainers and replaces Containers wholesale — applying it any earlier
-	// silently misses both of those phases.
+	// Must run AFTER the layout and signing blocks above, which move BuildKit
+	// and the push phase into InitContainers and replace Containers wholesale
+	// — applying it any earlier silently misses those phases.
+	shareBuildRequests(&podSpec)
 	captureFailureTail(&podSpec)
 	endPhasesOnStop(&podSpec)
 	podSpec.Volumes = volumes
@@ -2137,11 +2142,11 @@ fi
 	}
 }
 
-// buildInitContainers assembles a build pod's sequential init phases in order:
-// optional pre-clone cache-check (w6/222), clone, optional post-clone
-// cache-restore/purge (so a bad ref never downloads the cache), native
-// preparer/resolver, Dockerfile context-file copy, and buildkit.
-func buildInitContainers(o Options, clone, buildkit corev1.Container, cacheCheck, cacheIn *corev1.Container, gitImage string) []corev1.Container {
+// buildInitContainers assembles a build pod's sequential init phases in order,
+// all ahead of BuildKit: optional pre-clone cache-check (w6/222), clone,
+// optional post-clone cache-restore/purge (so a bad ref never downloads the
+// cache), native preparer/resolver, and Dockerfile context-file copy.
+func buildInitContainers(o Options, clone corev1.Container, cacheCheck, cacheIn *corev1.Container, gitImage string) []corev1.Container {
 	init := make([]corev1.Container, 0, 6)
 	if cacheCheck != nil {
 		init = append(init, *cacheCheck)
@@ -2159,7 +2164,7 @@ func buildInitContainers(o Options, clone, buildkit corev1.Container, cacheCheck
 	if copiesContextFiles(o) {
 		init = append(init, dockerContextFilesStep(o, gitImage))
 	}
-	return append(init, buildkit)
+	return init
 }
 
 // cachePhases are the backend's cache phases: an optional pre-clone check (S3
@@ -2306,12 +2311,13 @@ func cachePurgeContainer(o Options, image string) corev1.Container {
 		skopeoDeleteArgs(o, "docker://"+o.CacheRef()))
 }
 
-// cacheSaveContainer stores the layer cache BuildKit exported. Whole-blob retry
-// matches the image push for the same reason (docs/ADR060 D4).
+// cacheSaveContainer stores the layer cache BuildKit exported, once it has
+// (awaitCache). Whole-blob retry matches the image push for the same reason
+// (docs/ADR060 D4).
 func cacheSaveContainer(o Options, image string) corev1.Container {
-	return cachePhase(o, cacheSavePhase, image, cacheBestEffort,
+	return cachePhase(o, cacheSavePhase, image, awaitCache+cacheBestEffort,
 		skopeoCopyArgs(o, "oci:"+cacheOutMount, "docker://"+o.CacheRef(), "--retry-times", "3", "--all"),
-		corev1.VolumeMount{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true})
+		corev1.VolumeMount{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true}, outputReadOnly)
 }
 
 // cachePhase is the shape credentialed cache helpers share: a best-effort skopeo
@@ -2510,7 +2516,11 @@ if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `
 //     kubelet never sets DisruptionTarget for an OOM kill, so the first rule
 //     still takes a node-pressure eviction, whose SIGKILL also exits 137.
 //     Every other phase's memory limit is bex's own, so its OOM kill stays
-//     the platform's and counts against the backoff budget below.
+//     the platform's and counts against the backoff budget below. An OOM
+//     kill once the image was built (the layer cache's export, w22/m1174)
+//     comes when the push beside it has settled the build or failed on its
+//     own, which EnsureBuild then attributes to the platform
+//     (failedAfterTheImage): a retry would rebuild the image either way.
 //   - a failed cache-save => FailJob (w33/m569), when the build has one. Its
 //     script exits 0 on every failure it sees, so only the kernel fails it (an
 //     OOM kill; a stop's SIGTERM, phaseStopTrap, comes only to a pod whose Job
@@ -2519,7 +2529,7 @@ if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `
 //     A push that succeeded already settled the build, whose release rolls out
 //     from that image: a retry would rebuild it and push the release's tag
 //     again. A push that failed fails the build here instead of retrying,
-//     which EnsureBuild attributes to the platform (failedOnCacheSave).
+//     which EnsureBuild attributes to the platform (failedAfterTheImage).
 //   - everything else counts against backoffLimit (2 attempts).
 //
 // The API server refuses a rule naming a container the pod does not have, so

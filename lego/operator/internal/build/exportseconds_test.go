@@ -35,7 +35,7 @@ import (
 
 // exportReport is the termination message a successful native buildkit
 // phase leaves for nativeAfterCommand followed by the wrapper's archive line
-// (xdgBuildctl): every part before total, which the run itself decides.
+// (xdgExport): every part before total, which the run itself decides.
 var exportReport = regexp.MustCompile(`^export image 434\.1\nexport layers 412\.6\nexport cache 12\.3\nexport xdg 40\n(?:export xdgPack 30\.5\nexport xdgCompress 20\nexport xdgCopy 4\.2\nexport xdgExport 2\.1\n)?export total ([0-9]+)\n$`)
 
 // withEachAwk runs f with each awk on the host first on PATH: busybox's, as
@@ -72,8 +72,8 @@ func withEachAwk(t *testing.T, f func(t *testing.T)) {
 func TestNativeBuildReportsWhatItsExportCost(t *testing.T) {
 	withEachAwk(t, func(t *testing.T) {
 		o := nativeLogOptions("npm install")
-		transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + xdgExportLine + " 40\n" +
-			xdgExportLine + " xdgPack 30.5\n" + xdgExportLine + " xdgCompress 20\n" + xdgExportLine + " xdgCopy 4.2\n" + xdgExportLine + " xdgExport 2.1\n"
+		transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + exportLine + " xdg 40\n" +
+			exportLine + " xdgPack 30.5\n" + exportLine + " xdgCompress 20\n" + exportLine + " xdgCopy 4.2\n" + exportLine + " xdgExport 2.1\n"
 		before := time.Now().Unix()
 		log, message, exit := runBuildkit(t, o, transcript, 0)
 		elapsed := time.Now().Unix() - before
@@ -120,7 +120,7 @@ func TestNativeBuildExportTotalCountsFromTheUploadLine(t *testing.T) {
 			}
 		}
 		time.Sleep(2100 * time.Millisecond)
-		_, _ = f.WriteString(nativeAfterCommand + xdgExportLine + " 40\n")
+		_, _ = f.WriteString(nativeAfterCommand + exportLine + " xdg 40\n")
 	}()
 	_, message, exit := runBuildkitFrom(t, nativeLogOptions("npm install"), fifo, 0, volume)
 	m := exportReport.FindStringSubmatch(message)
@@ -137,7 +137,7 @@ func TestNativeBuildExportTotalCountsFromTheUploadLine(t *testing.T) {
 // export from it. A Dockerfile build reports none either.
 func TestOnlyASucceededNativeBuildReportsItsExport(t *testing.T) {
 	o := nativeLogOptions("npm install")
-	transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + xdgExportLine + " 40\n"
+	transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + exportLine + " xdg 40\n"
 	_, message, exit := runBuildkit(t, o, transcript, 1)
 	if exit == 0 || !strings.Contains(message, "#25 exporting to oci image format") || strings.Contains(message, "export image") {
 		t.Fatalf("exit %d, termination message:\n%q\nwant the transcript's tail", exit, message)

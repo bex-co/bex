@@ -107,7 +107,10 @@ func runBuildkitFrom(t *testing.T, o Options, transcript string, code int, outpu
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 	c := cachePhaseIn(&spec, "buildkit")
 	messagePath := filepath.Join(dir, "termination-log")
-	script := strings.NewReplacer("/tmp/bex-", dir+"/bex-", "/dev/termination-log", messagePath, outputMount+"/", output+"/",
+	// The FIFO the phase holds while it runs is its own, wherever the test
+	// puts the output volume (one that is not there stands for a stamp the
+	// phase cannot leave).
+	script := strings.NewReplacer("/tmp/bex-", dir+"/bex-", "/dev/termination-log", messagePath, buildkitAliveFile, dir+"/bex-buildkit-alive", outputMount+"/", output+"/",
 		"bex_run buildctl-daemonless.sh", "bex_run bex_fake_buildctl").Replace(scriptOf(t, c))
 	script = "bex_fake_buildctl() { cat \"$BEX_TRANSCRIPT\"; return $BEX_CODE; }\n" + script
 	cmd := exec.Command("sh", append([]string{"-eu", "-c", script, c.Name}, c.Args...)...)
@@ -199,10 +202,12 @@ func TestNativeBuildLogSaysACachedCommandWasReused(t *testing.T) {
 	}
 }
 
-// nativeAfterCommand is BuildKit's plain progress after a native build's
-// command step, abridged: the secret-file links, then the image's export and
-// the layer cache's, which take minutes on a large image (w33/m570).
-const nativeAfterCommand = `#24 [stage-0 12/12] RUN set -e; for name in .env; do [ -d "./$name" ] && [ ! -L "./$name" ] || ln -sfn "/etc/secrets/$name" "./$name"; done
+// nativeAfterCommand is what the wrapper passes on after a native build's
+// command step, abridged: BuildKit's plain progress for the secret-file links
+// and the image's export, which take minutes on a large image (w33/m570),
+// then the seconds of the layer cache's export, a solve of its own
+// (buildctlWrapper).
+var nativeAfterCommand = `#24 [stage-0 12/12] RUN set -e; for name in .env; do [ -d "./$name" ] && [ ! -L "./$name" ] || ln -sfn "/etc/secrets/$name" "./$name"; done
 #24 DONE 0.1s
 #25 exporting to oci image format
 #25 exporting layers
@@ -212,10 +217,7 @@ const nativeAfterCommand = `#24 [stage-0 12/12] RUN set -e; for name in .env; do
 #25 sending tarball
 #25 sending tarball 21.4s done
 #25 DONE 434.1s
-#26 exporting cache to client directory
-#26 preparing build cache for export
-#26 writing layer sha256:77aa01 3.1s done
-#26 DONE 12.3s
+` + exportLine + ` cache 12.3
 `
 
 // nativeExportFailure is BuildKit's plain progress for an image export that
@@ -593,7 +595,9 @@ func runPush(t *testing.T, o Options, output string, code int, uptimeFile string
 	if err := os.WriteFile(filepath.Join(bin, "skopeo"), []byte(fake+"exit "+strconv.Itoa(code)+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(push.Command[2], outputMount+"/", output+"/")
+	// BuildKit has built the image (awaitImage).
+	writeFile(t, strings.Replace(imageReadyFile, outputMount, output, 1), "")
+	script := strings.NewReplacer(outputMount+"/", output+"/", pushStateMount+"/", t.TempDir()+"/").Replace(push.Command[2])
 	if uptimeFile != "" {
 		script = strings.ReplaceAll(script, "/proc/uptime", uptimeFile)
 	}

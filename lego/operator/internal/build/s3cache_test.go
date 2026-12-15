@@ -170,32 +170,19 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 			got := BuildJob(tc.o, tc.o.ImageRef())
 			withoutCacheSaveRule(got)
 			spec := &got.Spec.Template.Spec
-			spec.InitContainers = withoutCachePhases(spec.InitContainers)
-			spec.Containers = withoutCachePhases(spec.Containers)
+			withoutCachePhasesBesideBuildKit(t, spec, &want.Spec.Template.Spec)
 			spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool {
 				return v.Name == cacheInVolume || v.Name == cacheOutVolume || v.Name == xdgInVolume || v.Name == xdgOutVolume
 			})
-			for i := range spec.InitContainers {
-				c := &spec.InitContainers[i]
-				if c.Name == nativeResolveContainer {
-					c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == xdgInVolume })
-					c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == NativeCacheTransferEnv })
-				}
-				if c.Name != "buildkit" {
-					continue
-				}
+			if c := containerByName(spec.InitContainers, nativeResolveContainer); c != nil {
+				c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == xdgInVolume })
+				c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == NativeCacheTransferEnv })
+			}
+			if c := cachePhaseIn(spec, buildkitPhase); c != nil {
 				c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
 					return m.MountPath == cacheInMount || m.MountPath == cacheOutMount || m.MountPath == xdgInMount || m.MountPath == xdgOutMount
 				})
-				c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "BUILDCTL" || e.Name == "BUILDKITD_FLAGS" })
-				script := revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
-				if tc.o.Builder == BuilderNative {
-					script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
-				}
-				c.Command[scriptIndex(t, c)] = phaseStopTrap + classifyPrelude + script
-				if j := slices.Index(c.Args, "--export-cache"); j >= 0 {
-					c.Args = slices.Delete(c.Args, j, j+2)
-				}
+				c.Command[scriptIndex(t, c)] = buildkitScriptWithoutCache(off)
 			}
 			for _, pod := range []*corev1.PodSpec{&want.Spec.Template.Spec, &got.Spec.Template.Spec} {
 				for _, cs := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
@@ -281,11 +268,11 @@ func TestS3BuildCacheClearPurgesInsteadOfRestoring(t *testing.T) {
 		t.Fatal("a clear-cache rebuild mounts cache-in")
 	}
 	order := map[string]int{}
-	for i, c := range spec.InitContainers {
-		order[c.Name] = i
+	for i, name := range phaseNames(&spec) {
+		order[name] = i
 	}
 	if order[cachePurgePhase] < order["clone"] || order[cachePurgePhase] > order["buildkit"] {
-		t.Errorf("purge must run after the clone and before buildkit: %v", contNames(spec.InitContainers))
+		t.Errorf("purge must run after the clone and before buildkit: %v", phaseNames(&spec))
 	}
 }
 
@@ -501,7 +488,7 @@ type cacheScriptRig struct {
 	dir, store, logf string
 	in, out, outcome string
 	xin, xout        string
-	bin              string
+	bin, output      string
 }
 
 func newCacheScriptRig(t *testing.T) *cacheScriptRig {
@@ -512,12 +499,14 @@ func newCacheScriptRig(t *testing.T) *cacheScriptRig {
 	dir := t.TempDir()
 	r := &cacheScriptRig{t: t, dir: dir, store: filepath.Join(dir, "store"), logf: filepath.Join(dir, "calls"),
 		in: filepath.Join(dir, "in"), out: filepath.Join(dir, "out"), outcome: filepath.Join(dir, "outcome"), bin: filepath.Join(dir, "bin"),
-		xin: filepath.Join(dir, "xdg-in"), xout: filepath.Join(dir, "xdg-out")}
-	for _, d := range []string{r.store, r.in, r.out, r.xin, r.xout, r.bin} {
+		xin: filepath.Join(dir, "xdg-in"), xout: filepath.Join(dir, "xdg-out"), output: filepath.Join(dir, "output")}
+	for _, d := range []string{r.store, r.in, r.out, r.xin, r.xout, r.bin, r.output} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// BuildKit has exported what cache-save stores (awaitCache).
+	writeFile(t, r.path(cacheReadyFile), "")
 	// GNU timeout and du -b are what the aws-cli image ships; shim both so the
 	// scripts run the same on a developer's BSD userland.
 	for name, body := range map[string]string{
@@ -549,6 +538,7 @@ func (r *cacheScriptRig) command(phase *corev1.Container, extraEnv ...string) *e
 	script = strings.ReplaceAll(script, xdgInMount, r.xin)
 	script = strings.ReplaceAll(script, xdgOutMount, r.xout)
 	script = strings.ReplaceAll(script, terminationLog, r.outcome)
+	script = strings.ReplaceAll(script, outputMount+"/", r.output+"/")
 	_ = os.Remove(r.outcome)
 	_ = os.Remove(r.logf)
 	cmd := exec.Command("sh", "-c", script, phase.Name)
@@ -560,9 +550,22 @@ func (r *cacheScriptRig) command(phase *corev1.Container, extraEnv ...string) *e
 	return cmd
 }
 
+// path is where the rig keeps a file of the build's output volume.
+func (r *cacheScriptRig) path(file string) string {
+	return filepath.Join(r.output, strings.TrimPrefix(file, outputMount+"/"))
+}
+
+// outcomeLine is the phase's termination message but for what cache-save
+// waited (awaitCache), which waitedSeconds reads apart from the outcome.
 func (r *cacheScriptRig) outcomeLine() string {
 	b, _ := os.ReadFile(r.outcome)
-	return strings.TrimSpace(string(b))
+	var lines []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+		if !strings.HasPrefix(line, waitedLine+" ") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (r *cacheScriptRig) calls() []string {
@@ -736,7 +739,7 @@ func TestS3CacheRestoreSaysRendersRestoreLinesOnADockerfileBuild(t *testing.T) {
 	// after "==> Checking out commit" and before BuildKit's first step (w6/222).
 	// cache-check precedes the clone; cache-restore follows it.
 	o, head, spec := dockerfileCacheFixture(t)
-	names := contNames(spec.InitContainers)
+	names := phaseNames(&spec)
 	checkAt, cloneAt, restoreAt, bkAt := slices.Index(names, cacheCheckPhase), slices.Index(names, clonePhase), slices.Index(names, cacheRestorePhase), slices.Index(names, "buildkit")
 	if checkAt < 0 || checkAt > cloneAt || restoreAt < cloneAt || restoreAt > bkAt {
 		t.Fatalf("phases out of order (want cache-check < clone < cache-restore < buildkit): %v", names)

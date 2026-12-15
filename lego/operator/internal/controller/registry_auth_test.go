@@ -162,7 +162,7 @@ func TestPrepareBuildRegistrySecretSeparatesPullAndPushAuth(t *testing.T) {
 		PullSecret: name, PushSecret: push, RegistryConfig: true,
 	}
 	spec := build.BuildJob(o, o.ImageRef()).Spec.Template.Spec
-	bk := findContainer(spec.InitContainers, "buildkit")
+	bk := findContainer(spec.Containers, "buildkit")
 	pusher := findContainer(spec.Containers, "push")
 	if bk == nil || pusher == nil {
 		t.Fatalf("Job phases = init %+v main %+v", spec.InitContainers, spec.Containers)

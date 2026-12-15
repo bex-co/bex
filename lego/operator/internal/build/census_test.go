@@ -259,7 +259,7 @@ func TestStampMeteringRecordsPlacementEndAndFault(t *testing.T) {
 	// A succeeded build ends at its push, whatever cache-save does after it.
 	pushed := censusJob("bld-pushed", "tea-a", time.Minute, false)
 	cl = fakeClient(pushed)
-	if err := StampMetering(context.Background(), cl, censusNS, "bld-pushed", Signals{PlacedAt: placed, CacheSavePending: true},
+	if err := StampMetering(context.Background(), cl, censusNS, "bld-pushed", Signals{PlacedAt: placed, AfterImagePending: true},
 		Observation{Phase: PhaseSucceeded, FinishedAt: placed.Add(4 * time.Minute)}); err != nil {
 		t.Fatalf("StampMetering: %v", err)
 	}

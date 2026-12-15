@@ -335,18 +335,18 @@ func TestACacheSaveStillRunningAtTheVerdictIsMeteredOnceItEnds(t *testing.T) {
 	j := verdictJob(o)
 	running := verdictPod(j, mainTerminated(pushContainer, 0, "Completed", 90*time.Second, 135*time.Second),
 		mainRunning(cacheSavePhase, 90*time.Second))
-	if sig := signalsFrom(j, []corev1.Pod{*running}); !sig.CacheSavePending || len(sig.CachePhases) != 0 {
+	if sig := signalsFrom(j, []corev1.Pod{*running}); !sig.AfterImagePending || len(sig.CachePhases) != 0 {
 		t.Fatalf("signals = %+v, want the running cache-save pending and unmetered", sig)
 	}
 	cl := fakeClient(j, running)
 	ctx := context.Background()
-	if err := StampMetering(ctx, cl, censusNS, j.Name, Signals{CacheSavePending: true}, Observation{Phase: PhaseSucceeded}); err != nil {
+	if err := StampMetering(ctx, cl, censusNS, j.Name, Signals{AfterImagePending: true}, Observation{Phase: PhaseSucceeded}); err != nil {
 		t.Fatal(err)
 	}
-	if saves, err := PendingCacheSaves(ctx, cl, censusNS); err != nil || len(saves) != 0 {
-		t.Fatalf("while the Job runs: saves %v, err %v; want none yet", saves, err)
+	if after, err := PendingAfterImage(ctx, cl, censusNS); err != nil || len(after.CachePhases) != 0 {
+		t.Fatalf("while the Job runs: saves %v, err %v; want none yet", after.CachePhases, err)
 	}
-	if got := jobLabels(t, cl, j.Name); got[cacheSavePendingLabel] != "true" {
+	if got := jobLabels(t, cl, j.Name); got[afterImagePendingLabel] != "true" {
 		t.Fatalf("labels = %v, want the running Job still marked", got)
 	}
 
@@ -370,15 +370,16 @@ func TestACacheSaveStillRunningAtTheVerdictIsMeteredOnceItEnds(t *testing.T) {
 	if err := cl.Status().Update(ctx, finished); err != nil {
 		t.Fatal(err)
 	}
-	saves, err := PendingCacheSaves(ctx, cl, censusNS)
+	after, err := PendingAfterImage(ctx, cl, censusNS)
+	saves := after.CachePhases
 	if err != nil || len(saves) != 1 || saves[0].Phase != cacheSavePhase || saves[0].Outcome != CacheSaved || saves[0].Bytes != 1234 || saves[0].Seconds != 70 {
 		t.Fatalf("saves %+v, err %v; want the one save, 1234 bytes in 70s", saves, err)
 	}
-	if got := jobLabels(t, cl, j.Name); got[cacheSavePendingLabel] != "" {
+	if got := jobLabels(t, cl, j.Name); got[afterImagePendingLabel] != "" {
 		t.Errorf("labels = %v, want the mark cleared", got)
 	}
-	if saves, err := PendingCacheSaves(ctx, cl, censusNS); err != nil || len(saves) != 0 {
-		t.Errorf("second pass: saves %v, err %v; want the save counted once", saves, err)
+	if after, err := PendingAfterImage(ctx, cl, censusNS); err != nil || len(after.CachePhases) != 0 {
+		t.Errorf("second pass: saves %v, err %v; want the save counted once", after.CachePhases, err)
 	}
 }
 
@@ -388,11 +389,13 @@ func TestOnlyARunningCacheSaveIsPending(t *testing.T) {
 	j := verdictJob(o)
 	for name, pod := range map[string]*corev1.Pod{
 		"ended": verdictPod(j, mainTerminated(pushContainer, 0, "Completed", 90*time.Second, 135*time.Second),
+			mainTerminated(buildkitPhase, 0, "Completed", 10*time.Second, 95*time.Second),
 			mainTerminated(cacheSavePhase, 0, "Completed", 90*time.Second, 100*time.Second)),
 		"pod over before it started": verdictPod(j, podPhase(corev1.PodFailed), initTerminated("buildkit", ExitTenantError, "Error", 10*time.Second, 20*time.Second)),
-		"no cache-save in the build": verdictPod(BuildJob(opts(), "img:1"), mainRunning(pushContainer, 90*time.Second)),
+		"no cache-save in the build": verdictPod(BuildJob(opts(), "img:1"), mainTerminated(pushContainer, 0, "Completed", 90*time.Second, 135*time.Second),
+			mainTerminated(buildkitPhase, 0, "Completed", 10*time.Second, 95*time.Second)),
 	} {
-		if signalsFrom(j, []corev1.Pod{*pod}).CacheSavePending {
+		if signalsFrom(j, []corev1.Pod{*pod}).AfterImagePending {
 			t.Errorf("%s: reported pending", name)
 		}
 	}

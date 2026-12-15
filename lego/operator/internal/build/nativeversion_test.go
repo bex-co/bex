@@ -738,7 +738,7 @@ func TestNativeBuildJobRunsTheResolverAfterThePreparer(t *testing.T) {
 			resolver = c
 		}
 	}
-	order := strings.Join(names, ",")
+	order := strings.Join(append(names, contNames(spec.Containers)...), ",")
 	if !strings.Contains(order, "prepare-native-build,"+nativeResolveContainer+",buildkit") {
 		t.Fatalf("init order = %s", order)
 	}

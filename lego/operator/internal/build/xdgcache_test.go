@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -106,7 +107,7 @@ func TestXDGCacheRidesOnlyANativeBuildsS3Cache(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, token := range []string{xdgInMount, xdgOutMount, "BEX_XDG_", xdgDir, xdgBuildkitdFlags} {
+		for _, token := range []string{xdgInMount, xdgOutMount, "BEX_XDG_", xdgDir} {
 			if strings.Contains(string(raw), token) {
 				t.Errorf("%s carries %q", label, token)
 			}
@@ -115,15 +116,12 @@ func TestXDGCacheRidesOnlyANativeBuildsS3Cache(t *testing.T) {
 
 	spec := s3Spec(xdgOpts())
 	bk := cachePhaseIn(&spec, "buildkit")
-	if got := envValue(bk.Env, "BUILDCTL"); got != "sh "+xdgDir+"/buildctl" {
-		t.Errorf("buildctl-daemonless.sh is not pointed at the wrapper: BUILDCTL=%q", got)
-	}
-	if got := envValue(bk.Env, "BUILDKITD_FLAGS"); got != xdgBuildkitdFlags {
-		t.Errorf("BUILDKITD_FLAGS = %q, want the GC kept off between solves", got)
-	}
 	script := scriptOf(t, bk)
 	if !strings.Contains(script, xdgBuildkitSetup) || strings.Index(script, xdgBuildkitSetup) > strings.Index(script, "bex_run buildctl-daemonless.sh") {
-		t.Error("the wrapper is not written before BuildKit runs")
+		t.Error("the seed and export solves' Dockerfile is not written before BuildKit runs")
+	}
+	if !strings.Contains(script, xdgSeed) || !strings.Contains(script, xdgExport) {
+		t.Error("the wrapper does not seed and archive the cache mounts")
 	}
 	for _, m := range []string{xdgInVolume, xdgOutVolume} {
 		if mount := mountByName(bk.VolumeMounts, m); mount == nil || mount.ReadOnly {
@@ -527,7 +525,7 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 
 // --- the buildkit phase's wrapper, against a fake buildctl ---
 
-// fakeBuildctl logs each call and answers the wrapper's three solves:
+// fakeBuildctl logs each call and answers the wrapper's four solves:
 // FAKE_SEED=unusable makes the seed report an archive it could not unpack,
 // FAKE_SEED_SLEEP holds the seed for that many seconds (its own RUN still
 // reports 4), FAKE_BUILD_RC fails the image's own solve, FAKE_TRANSCRIPT is
@@ -551,6 +549,14 @@ case " $* " in
     '#14 exporting to client directory' '#14 DONE 2.1s'
   ;;
 *" prune "*) ;;
+*" --export-cache "*)
+  [ -z "$FAKE_CACHE_SLEEP" ] || sleep "$FAKE_CACHE_SLEEP"
+  [ -z "$FAKE_OUTPUT" ] || ls "$FAKE_OUTPUT" > "$FAKE_OUTPUT.at-cache"
+  [ -z "$FAKE_CACHE_OUT" ] || echo partial > "$FAKE_CACHE_OUT/index.json"
+  printf '%s\n' '#26 exporting cache to client directory' '#26 preparing build cache for export' \
+    '#26 writing layer sha256:77aa01 3.1s done' '#26 DONE 12.3s'
+  [ -z "$FAKE_CACHE_FAIL" ] || { echo 'error: failed to solve: no space left on device'; exit 1; }
+  ;;
 *" build "*)
   if [ -n "$FAKE_TRANSCRIPT" ]; then cat "$FAKE_TRANSCRIPT"; else echo "#9 the image's solve"; fi
   exit "${FAKE_BUILD_RC:-0}"
@@ -561,7 +567,10 @@ esac
 type wrapperRig struct {
 	t                   *testing.T
 	dir, xin, xout, log string
-	bin                 string
+	bin, output         string
+	cacheOut, pushState string
+	// opts is the build whose wrapper runs: xdgOpts unless a test says.
+	opts Options
 }
 
 func newWrapperRig(t *testing.T, dockerfile string) *wrapperRig {
@@ -571,20 +580,30 @@ func newWrapperRig(t *testing.T, dockerfile string) *wrapperRig {
 	}
 	dir := t.TempDir()
 	r := &wrapperRig{t: t, dir: dir, xin: filepath.Join(dir, "xdg-in"), xout: filepath.Join(dir, "xdg-out"),
-		log: filepath.Join(dir, "calls"), bin: filepath.Join(dir, "bin")}
-	for _, d := range []string{r.xin, r.xout, r.bin} {
+		log: filepath.Join(dir, "calls"), bin: filepath.Join(dir, "bin"), output: filepath.Join(dir, "output"), cacheOut: filepath.Join(dir, "cache-out"),
+		pushState: filepath.Join(dir, "push-state"), opts: xdgOpts()}
+	for _, d := range []string{r.xin, r.xout, r.bin, r.output, r.cacheOut, r.pushState} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeFile(t, filepath.Join(dir, "native", "Dockerfile"), dockerfile)
-	for name, body := range map[string]string{"buildctl": fakeBuildctl, "timeout": "#!/bin/sh\nshift\nexec \"$@\"\n"} {
+	// The push beside BuildKit has ended: its FIFO is there and nothing holds
+	// it, which the stand-in timeout says at once.
+	if err := syscall.Mkfifo(filepath.Join(r.pushState, filepath.Base(pushAliveFile)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"buildctl": fakeBuildctl, "timeout": fakeTimeout} {
 		if err := os.WriteFile(filepath.Join(r.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return r
 }
+
+// fakeTimeout runs its command without a bound, except an open of the push's
+// FIFO, which it says timed out: the push has ended.
+var fakeTimeout = "#!/bin/sh\nshift\ncase \"$*\" in *" + filepath.Base(pushAliveFile) + ") exit 124 ;; esac\nexec \"$@\"\n"
 
 var wrapperBuildArgs = []string{"build", "--frontend", "dockerfile.v0", "--local", "context=/source", "--output", "type=oci,dest=/output/image.tar"}
 
@@ -593,10 +612,13 @@ var wrapperBuildArgs = []string{"build", "--frontend", "dockerfile.v0", "--local
 func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 	r.t.Helper()
 	script := strings.NewReplacer("/native/Dockerfile", filepath.Join(r.dir, "native", "Dockerfile"),
-		xdgInMount, r.xin, xdgOutMount, r.xout).Replace(xdgBuildctl)
+		xdgInMount, r.xin, xdgOutMount, r.xout, cacheOutMount, r.cacheOut, outputMount+"/", r.output+"/",
+		pushStateMount+"/", r.pushState+"/").Replace(buildctlWrapper(r.opts))
 	_ = os.Remove(r.log)
-	cmd := exec.Command("sh", append([]string{"-c", script, "bex-buildctl", "--addr=unix:///run/buildkit/buildkitd.sock"}, args...)...)
-	cmd.Env = append([]string{"PATH=" + r.bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_BUILDCTL_LOG=" + r.log, "FAKE_XDG_OUT=" + r.xout}, env...)
+	// Bound to the test, so a wrapper that never ends does not outlive it.
+	cmd := exec.CommandContext(r.t.Context(), "sh", append([]string{"-c", script, "bex-buildctl", "--addr=unix:///run/buildkit/buildkitd.sock"}, args...)...)
+	cmd.Env = append([]string{"PATH=" + r.bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_BUILDCTL_LOG=" + r.log, "FAKE_XDG_OUT=" + r.xout,
+		"FAKE_OUTPUT=" + r.output, "FAKE_CACHE_OUT=" + r.cacheOut}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -614,6 +636,9 @@ func callTarget(call string) string {
 	}
 	if strings.Contains(call, " prune ") {
 		return "prune"
+	}
+	if strings.Contains(call, " --export-cache ") {
+		return "cache"
 	}
 	return "image"
 }
@@ -633,19 +658,19 @@ func TestXDGBuildctlSeedsAroundTheImagesOwnSolve(t *testing.T) {
 	for _, c := range calls {
 		order = append(order, callTarget(c))
 	}
-	if !slices.Equal(order, []string{"bex-xdg-seed", "prune", "image", "bex-xdg-export"}) {
+	if !slices.Equal(order, []string{"bex-xdg-seed", "prune", "image", "cache", "bex-xdg-export"}) {
 		t.Fatalf("solves ran in order %v:\n%s", order, strings.Join(calls, "\n"))
 	}
 	// The image's solve is exactly the one buildctl-daemonless.sh asked for.
 	if want := "--addr=unix:///run/buildkit/buildkitd.sock " + strings.Join(wrapperBuildArgs, " "); calls[2] != want {
 		t.Errorf("image solve = %q, want %q", calls[2], want)
 	}
-	for _, i := range []int{0, 3} {
+	for _, i := range []int{0, 4} {
 		if !strings.Contains(calls[i], "build-arg:BEX_XDG_BASE="+wrapperBase+" ") {
 			t.Errorf("%s does not run on the build's own base: %s", order[i], calls[i])
 		}
 	}
-	if !strings.Contains(calls[0], "--local context="+r.xin) || !strings.Contains(calls[3], "--output type=local,dest="+r.xout) {
+	if !strings.Contains(calls[0], "--local context="+r.xin) || !strings.Contains(calls[4], "--output type=local,dest="+r.xout) {
 		t.Errorf("seed or export carries the wrong directory:\n%s", strings.Join(calls, "\n"))
 	}
 	if !strings.Contains(calls[1], "--filter type==source.local") {
@@ -742,7 +767,7 @@ func TestXDGBuildctlNeverLetsTheCacheDecideTheBuild(t *testing.T) {
 		for _, c := range r.calls() {
 			order = append(order, callTarget(c))
 		}
-		if err != nil || !slices.Equal(order, []string{"image", "bex-xdg-export"}) || strings.Contains(out, "==>") || strings.Contains(out, nativeNarrationLine) {
+		if err != nil || !slices.Equal(order, []string{"image", "cache", "bex-xdg-export"}) || strings.Contains(out, "==>") || strings.Contains(out, nativeNarrationLine) {
 			t.Errorf("err=%v order=%v\n%s", err, order, out)
 		}
 	})
@@ -784,7 +809,7 @@ func TestXDGBuildctlReportsOnlyNamedArchivePhases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, phase := range []string{"xdgPack 3.5", "xdgCompress 2", "xdgCopy 1.2", "xdgExport 2.1"} {
-		if !strings.Contains(out, xdgExportLine+" "+phase+"\n") {
+		if !strings.Contains(out, exportLine+" "+phase+"\n") {
 			t.Errorf("missing timing for %s in %q", phase, out)
 		}
 	}
@@ -794,7 +819,7 @@ func TestXDGBuildctlReportsOnlyNamedArchivePhases(t *testing.T) {
 }
 
 func TestXDGBuildctlReportsTheSecondsItsArchiveTook(t *testing.T) {
-	line := regexp.MustCompile(`(?m)^` + xdgExportLine + ` ([0-9]+)$`)
+	line := regexp.MustCompile(`(?m)^` + exportLine + ` ` + ExportXDG + ` ([0-9]+)$`)
 	for name, env := range map[string][]string{
 		"an archive":           {"FAKE_EXPORT_SLEEP=1"},
 		"an export that fails": {"FAKE_EXPORT_SLEEP=1", "FAKE_EXPORT_FAIL=1"},
@@ -808,15 +833,15 @@ func TestXDGBuildctlReportsTheSecondsItsArchiveTook(t *testing.T) {
 		if n, _ := strconv.Atoi(m[0][1]); n < 1 || n > 3 {
 			t.Errorf("%s: the archive took %ds, want the 1 s its solve was held", name, n)
 		}
-		if strings.Index(out, xdgExportLine) < strings.Index(out, "the image's solve") {
+		if strings.Index(out, exportLine) < strings.Index(out, "the image's solve") {
 			t.Errorf("%s: the seconds precede the image's solve:\n%s", name, out)
 		}
 	}
 	r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
-	if out, _ := r.run(wrapperBuildArgs, "FAKE_BUILD_RC=7"); strings.Contains(out, xdgExportLine) {
+	if out, _ := r.run(wrapperBuildArgs, "FAKE_BUILD_RC=7"); strings.Contains(out, exportLine) {
 		t.Errorf("a failed build reported an archive:\n%s", out)
 	}
-	if out, _ := r.run([]string{"debug", "workers"}); strings.Contains(out, xdgExportLine) {
+	if out, _ := r.run([]string{"debug", "workers"}); strings.Contains(out, exportLine) {
 		t.Errorf("a command other than a build reported an archive:\n%s", out)
 	}
 }
