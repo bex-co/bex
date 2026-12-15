@@ -178,7 +178,7 @@ func (s *Service) revealGroups(ctx context.Context, groups []renderEnvGroup, rea
 			// them directly instead of re-reading a store whose read may lag
 			// or fail in the window right after the write.
 			contents = *group.writtenContents
-		} else if err := s.withGroupContent(ctx, group.ID, func(ctx context.Context, g store.EnvGroup) error {
+		} else if err := s.withGroupContentRead(ctx, group.ID, func(ctx context.Context, g store.EnvGroup) error {
 			var err error
 			contents, err = s.readGroupContents(ctx, g)
 			// A group with nothing saved yet has no maps: it reveals as empty.

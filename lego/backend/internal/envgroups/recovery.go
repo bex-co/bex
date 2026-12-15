@@ -177,6 +177,44 @@ func (s *Service) ensureGroupOperableLocked(ctx context.Context, g store.EnvGrou
 	return envGroupRestorationFailed()
 }
 
+// withGroupContentRead runs a read-only content reveal or link operability
+// check under a non-blocking shared advisory lock when the group is idle and
+// clean. Non-recoverable states and active leases fail closed without
+// upgrading; expired leases, repair_required rows with recovery evidence, and
+// idle rows with retained op-map cleanup release the shared lock completely
+// before delegating to exclusive withGroupContent.
+func (s *Service) withGroupContentRead(ctx context.Context, gid string, fn func(context.Context, store.EnvGroup) error) error {
+	if err := s.requireGroups(); err != nil {
+		return err
+	}
+	needsExclusive := false
+	err := s.Groups.WithEnvGroupContentReadLock(ctx, gid, func(ctx context.Context) error {
+		g, err := s.readGroup(ctx, gid)
+		if err != nil {
+			return err
+		}
+		switch {
+		case g.Content.State == store.EnvGroupIdle && g.Content.Op == nil:
+			return fn(ctx, g)
+		case g.Content.State != store.EnvGroupIdle && g.Content.Op == nil:
+			// repair_required (or busy) without recovery evidence — fail honestly without upgrading.
+			return envGroupRestorationFailed()
+		case g.Content.State == store.EnvGroupBusy && s.nowTime().Before(g.Content.Op.LeaseUntil):
+			return envGroupRevisionConflict()
+		default:
+			needsExclusive = true
+			return nil
+		}
+	})
+	if err != nil {
+		return contentErr(err, err)
+	}
+	if needsExclusive {
+		return s.withGroupContent(ctx, gid, fn)
+	}
+	return nil
+}
+
 // withGroupContent acquires the cross-instance side-effect lock before reading
 // the row, recovering an expired operation, or touching either live map. A row
 // read before the lock can no longer authorize a stale writer or recoverer.

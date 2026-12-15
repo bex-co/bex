@@ -35,7 +35,7 @@ import (
 type Groups struct {
 	mu           sync.Mutex
 	rows         map[string]store.EnvGroup
-	contentLocks map[string]bool
+	contentLocks map[string]contentLockState
 	// InsertErr / UpdateErr fail the next insert / metadata update.
 	InsertErr error
 	UpdateErr func(next store.EnvGroup) error
@@ -50,33 +50,98 @@ type Groups struct {
 
 func New() *Groups { return &Groups{rows: map[string]store.EnvGroup{}} }
 
-type contentLockContext struct {
+type contentLockMode uint8
+
+const (
+	contentLockNone contentLockMode = iota
+	contentLockShared
+	contentLockExclusive
+)
+
+type contentLockState struct {
+	exclusive bool
+	readers   int
+}
+
+type contentLockFrame struct {
+	parent *contentLockFrame
 	groups *Groups
 	id     string
+	mode   contentLockMode
 }
 
 type contentLockKey struct{}
 
+func heldContentLockMode(ctx context.Context, f *Groups, id string) contentLockMode {
+	for frame, _ := ctx.Value(contentLockKey{}).(*contentLockFrame); frame != nil; frame = frame.parent {
+		if frame.groups == f && frame.id == id {
+			return frame.mode
+		}
+	}
+	return contentLockNone
+}
+
 func (f *Groups) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) error {
-	if held, ok := ctx.Value(contentLockKey{}).(contentLockContext); ok && held.groups == f && held.id == id {
+	return f.withContentLock(ctx, id, false, fn)
+}
+
+func (f *Groups) WithEnvGroupContentReadLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return f.withContentLock(ctx, id, true, fn)
+}
+
+func (f *Groups) withContentLock(ctx context.Context, id string, shared bool, fn func(context.Context) error) error {
+	switch heldContentLockMode(ctx, f, id) {
+	case contentLockExclusive:
 		return fn(ctx)
+	case contentLockShared:
+		if shared {
+			return fn(ctx)
+		}
+		return store.ErrEnvGroupChanged
 	}
 	f.mu.Lock()
 	if f.contentLocks == nil {
-		f.contentLocks = map[string]bool{}
+		f.contentLocks = map[string]contentLockState{}
 	}
-	if f.contentLocks[id] {
-		f.mu.Unlock()
-		return store.ErrEnvGroupChanged
+	st := f.contentLocks[id]
+	if shared {
+		if st.exclusive {
+			f.mu.Unlock()
+			return store.ErrEnvGroupChanged
+		}
+		st.readers++
+	} else {
+		if st.exclusive || st.readers > 0 {
+			f.mu.Unlock()
+			return store.ErrEnvGroupChanged
+		}
+		st.exclusive = true
 	}
-	f.contentLocks[id] = true
+	f.contentLocks[id] = st
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
-		delete(f.contentLocks, id)
+		st := f.contentLocks[id]
+		if shared {
+			st.readers--
+		} else {
+			st.exclusive = false
+		}
+		if !st.exclusive && st.readers <= 0 {
+			delete(f.contentLocks, id)
+		} else {
+			f.contentLocks[id] = st
+		}
 		f.mu.Unlock()
 	}()
-	return fn(context.WithValue(ctx, contentLockKey{}, contentLockContext{groups: f, id: id}))
+	parent, _ := ctx.Value(contentLockKey{}).(*contentLockFrame)
+	mode := contentLockExclusive
+	if shared {
+		mode = contentLockShared
+	}
+	return fn(context.WithValue(ctx, contentLockKey{}, &contentLockFrame{
+		parent: parent, groups: f, id: id, mode: mode,
+	}))
 }
 
 func cloneRow(g store.EnvGroup) store.EnvGroup {

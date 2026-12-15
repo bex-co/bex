@@ -24,8 +24,11 @@ package envgroups
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,5 +152,103 @@ func TestServiceAgainstRealOpenBaoAndPostgres(t *testing.T) {
 	}
 	if got := allKeys(t, kv, tenant.ID, "env-groups"); len(got) != 0 {
 		t.Fatalf("OpenBao keys after delete = %v, want none", got)
+	}
+}
+
+type realKVGetBarrier struct {
+	core.SecretKV
+	barrier *twoPartyBarrier
+}
+
+func (k *realKVGetBarrier) Get(ctx context.Context, path string) (map[string]string, error) {
+	vals, err := k.SecretKV.Get(ctx, path)
+	if err == nil && strings.HasSuffix(path, "/env") {
+		k.barrier.arrive()
+	}
+	return vals, err
+}
+
+func TestServiceConcurrentRESTLinksAndReadsAgainstRealOpenBaoAndPostgres(t *testing.T) {
+	kv, pg := realStores(t)
+	ctx := context.Background()
+	tenant, err := pg.CreateTenant(ctx, "envgroups-shared-"+time.Now().Format("150405.000000000"), store.PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.DeleteTenant(context.Background(), tenant.ID) })
+
+	nsBase := &core.Base{Namespace: "default", Workspace: coretest.Workspaces{tenant.ID}}
+	web, worker := ownedApp("web", tenant.ID), ownedApp("worker", tenant.ID)
+	web.Namespace, worker.Namespace = nsBase.AppNamespace(tenant.ID), nsBase.AppNamespace(tenant.ID)
+	cl := fakeClient(web, worker)
+	newSvc := func(storeKV core.SecretKV) *Service {
+		return &Service{
+			Base:   &core.Base{Client: cl, Namespace: "default", Workspace: coretest.Workspaces{tenant.ID}},
+			Store:  storeKV,
+			Groups: pg,
+		}
+	}
+	sctx := core.WithWorkspace(tctx(t), tenant.ID)
+	created, err := newSvc(kv).CreateEnvGroup(sctx, CreateEnvGroupRequest{
+		Name:        "shared-real",
+		EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "secret-val"}},
+		SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "pem-body"}},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// Barrier inside real OpenBao /env read guarantees POST link's committedRevealed
+	// and concurrent GET /v1/env-groups/{id} simultaneously hold Postgres shared advisory locks.
+	barrier := newTwoPartyBarrier()
+	barrierKV := &realKVGetBarrier{SecretKV: kv, barrier: barrier}
+	type restRes struct {
+		code int
+		body []byte
+	}
+	postCh, getCh := make(chan restRes, 1), make(chan restRes, 1)
+	go func() {
+		defer barrier.abort()
+		rec := serveRESTContext(sctx, newSvc(barrierKV), http.MethodPost, "/v1/env-groups/"+created.ID+"/services/web", "")
+		postCh <- restRes{code: rec.Code, body: rec.Body.Bytes()}
+	}()
+	go func() {
+		defer barrier.abort()
+		rec := serveRESTContext(sctx, newSvc(barrierKV), http.MethodGet, "/v1/env-groups/"+created.ID, "")
+		getCh <- restRes{code: rec.Code, body: rec.Body.Bytes()}
+	}()
+	postRes, getRes := <-postCh, <-getCh
+	postLinks, err := checkRevealedRESTGroup(postRes.code, postRes.body, "secret-val", "pem-body")
+	if err != nil {
+		t.Fatalf("real POST link (arrivals=%d, get=%d %s): %v", barrier.arrived.Load(), getRes.code, getRes.body, err)
+	}
+	if len(postLinks) != 1 || postLinks[0].ID != "web" {
+		t.Fatalf("real POST link serviceLinks = %+v, want [web]", postLinks)
+	}
+	if _, err := checkRevealedRESTGroup(getRes.code, getRes.body, "secret-val", "pem-body"); err != nil {
+		t.Fatalf("real GET group (arrivals=%d): %v", barrier.arrived.Load(), err)
+	}
+	if got := barrier.arrived.Load(); got != 2 {
+		t.Fatalf("real OpenBao /env read arrivals = %d, want 2", got)
+	}
+
+	// While a real Postgres shared read holds the advisory lock, a concurrent writer still conflicts.
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	readDone := make(chan error, 1)
+	go func() {
+		readDone <- pg.WithEnvGroupContentReadLock(sctx, created.ID, func(context.Context) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+	_, err = newSvc(kv).SetEnvGroupVar(sctx, created.ID, "TOKEN", "blocked")
+	assertCodedError(t, err, "ENV_GROUP_REVISION_CONFLICT")
+	releaseOnce()
+	if err := <-readDone; err != nil {
+		t.Fatalf("real shared read lock = %v", err)
 	}
 }

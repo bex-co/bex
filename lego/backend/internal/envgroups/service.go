@@ -1359,7 +1359,7 @@ func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView,
 		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	var env map[string]string
-	err = s.withGroupContent(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContentRead(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
 		var err error
 		env, err = s.getGroupMap(ctx, g.TenantID, envPath(gid))
 		return err
@@ -1542,7 +1542,7 @@ func (s *Service) GetEnvGroupFile(ctx context.Context, gid, name string) (Secret
 		return SecretFileView{}, err
 	}
 	var files map[string]string
-	err = s.withGroupContent(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContentRead(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
 		var err error
 		files, err = s.getGroupMap(ctx, g.TenantID, filesPath(gid))
 		return err
@@ -1630,7 +1630,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 			return LinkStarted{}, err
 		}
 	}
-	if err = s.withGroupContent(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
+	if err = s.withGroupContentRead(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
 		g = fresh
 		return nil
 	}); err != nil {
@@ -2344,7 +2344,7 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 			return false, err
 		}
 		owed := false
-		err = s.withGroupContent(ctx, g.ID, func(ctx context.Context, g store.EnvGroup) error {
+		err = s.withGroupContentRead(ctx, g.ID, func(ctx context.Context, g store.EnvGroup) error {
 			env, err := s.getGroupMap(ctx, g.TenantID, envPath(g.ID))
 			if err != nil {
 				return err

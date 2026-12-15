@@ -17,8 +17,14 @@ limitations under the License.
 package envgroups
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -379,5 +385,376 @@ func TestMutateGroupRejectsHardConflictWithoutClobber(t *testing.T) {
 	got, _ := svc.GetEnvGroup(ctx, group.ID)
 	if got.Name != "winner" {
 		t.Fatalf("name = %q, want winner", got.Name)
+	}
+}
+
+// twoPartyBarrier synchronizes two goroutines at a point inside a critical
+// section and aborts cleanly if either side errors before reaching it.
+type twoPartyBarrier struct {
+	arrived   atomic.Int32
+	ready     chan struct{}
+	readyOnce sync.Once
+	aborted   chan struct{}
+	abortOnce sync.Once
+}
+
+func newTwoPartyBarrier() *twoPartyBarrier {
+	return &twoPartyBarrier{
+		ready:   make(chan struct{}),
+		aborted: make(chan struct{}),
+	}
+}
+
+func (b *twoPartyBarrier) abort() {
+	b.abortOnce.Do(func() { close(b.aborted) })
+}
+
+func (b *twoPartyBarrier) arrive() {
+	if b.arrived.Add(1) == 2 {
+		b.readyOnce.Do(func() { close(b.ready) })
+		return
+	}
+	select {
+	case <-b.ready:
+	case <-b.aborted:
+	}
+}
+
+// lockOverlapParticipant wraps a shared GroupStore per caller so a caller that
+// enters the lock multiple times (such as WithInitialEnvGroups) counts once
+// toward the two-party barrier. If either side takes an exclusive lock instead
+// of a shared lock, the second caller fails immediately with
+// store.ErrEnvGroupChanged and aborts the barrier.
+type lockOverlapParticipant struct {
+	GroupStore
+	gid     string
+	barrier *twoPartyBarrier
+	entered atomic.Bool
+}
+
+func (p *lockOverlapParticipant) wrap(id string, lock func(func(context.Context) error) error, fn func(context.Context) error) error {
+	err := lock(func(ctx context.Context) error {
+		if id == p.gid && p.entered.CompareAndSwap(false, true) {
+			p.barrier.arrive()
+		}
+		return fn(ctx)
+	})
+	if err != nil && id == p.gid {
+		p.barrier.abort()
+	}
+	return err
+}
+
+func (p *lockOverlapParticipant) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return p.wrap(id, func(inner func(context.Context) error) error {
+		return p.GroupStore.WithEnvGroupContentLock(ctx, id, inner)
+	}, fn)
+}
+
+func (p *lockOverlapParticipant) WithEnvGroupContentReadLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return p.wrap(id, func(inner func(context.Context) error) error {
+		return p.GroupStore.WithEnvGroupContentReadLock(ctx, id, inner)
+	}, fn)
+}
+
+func checkRevealedRESTGroup(code int, body []byte, wantVar, wantFile string) ([]serviceLink, error) {
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("status %d: %s", code, body)
+	}
+	var got struct {
+		EnvVars      []EnvVarView        `json:"envVars"`
+		SecretFiles  []SecretFileContent `json:"secretFiles"`
+		ServiceLinks []serviceLink       `json:"serviceLinks"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", body, err)
+	}
+	if len(got.EnvVars) != 1 || got.EnvVars[0].Value != wantVar {
+		return nil, fmt.Errorf("REST response did not reveal env var value: %s", body)
+	}
+	if len(got.SecretFiles) != 1 || got.SecretFiles[0].Content != wantFile {
+		return nil, fmt.Errorf("REST response did not reveal secret file content: %s", body)
+	}
+	return got.ServiceLinks, nil
+}
+
+func TestConcurrentReadAndLinkCallSitesOverlapUnderSharedLock(t *testing.T) {
+	type pair struct {
+		name string
+		runA func(ctx context.Context, svc *Service, gid string) error
+		runB func(ctx context.Context, svc *Service, gid string) error
+		post func(t *testing.T, svc *Service, gid string)
+	}
+	cases := []pair{
+		{
+			name: "two LinkService calls",
+			runA: func(ctx context.Context, svc *Service, gid string) error {
+				_, err := svc.LinkService(ctx, gid, "web", "")
+				return err
+			},
+			runB: func(ctx context.Context, svc *Service, gid string) error {
+				_, err := svc.LinkService(ctx, gid, "worker", "")
+				return err
+			},
+			post: func(t *testing.T, svc *Service, gid string) {
+				got, err := svc.GetEnvGroup(testCtx(), gid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				links := slices.Clone(got.ServiceLinks)
+				slices.Sort(links)
+				if !slices.Equal(links, []string{"web", "worker"}) {
+					t.Fatalf("links = %v, want [web worker]", links)
+				}
+			},
+		},
+		{
+			name: "two WithInitialEnvGroups calls",
+			runA: func(ctx context.Context, svc *Service, _ string) error {
+				a := sampleApp("init-a")
+				return svc.WithInitialEnvGroups(ctx, []string{"shared"}, a, func() error {
+					return svc.Client.Create(ctx, a)
+				}, nil)
+			},
+			runB: func(ctx context.Context, svc *Service, _ string) error {
+				b := sampleApp("init-b")
+				return svc.WithInitialEnvGroups(ctx, []string{"shared"}, b, func() error {
+					return svc.Client.Create(ctx, b)
+				}, nil)
+			},
+			post: func(t *testing.T, svc *Service, gid string) {
+				got, err := svc.GetEnvGroup(testCtx(), gid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				links := slices.Clone(got.ServiceLinks)
+				slices.Sort(links)
+				if !slices.Equal(links, []string{"init-a", "init-b"}) {
+					t.Fatalf("links = %v, want [init-a init-b]", links)
+				}
+			},
+		},
+		{
+			name: "two GetEnvGroupVar calls",
+			runA: func(ctx context.Context, svc *Service, gid string) error {
+				v, err := svc.GetEnvGroupVar(ctx, gid, "TOKEN")
+				if err != nil {
+					return err
+				}
+				if v.Value != "secret-val" {
+					return fmt.Errorf("TOKEN = %q, want secret-val", v.Value)
+				}
+				return nil
+			},
+			runB: func(ctx context.Context, svc *Service, gid string) error {
+				v, err := svc.GetEnvGroupVar(ctx, gid, "TOKEN")
+				if err != nil {
+					return err
+				}
+				if v.Value != "secret-val" {
+					return fmt.Errorf("TOKEN = %q, want secret-val", v.Value)
+				}
+				return nil
+			},
+		},
+		{
+			name: "two GetEnvGroupFile calls",
+			runA: func(ctx context.Context, svc *Service, gid string) error {
+				f, err := svc.GetEnvGroupFile(ctx, gid, "cert.pem")
+				if err != nil {
+					return err
+				}
+				if f.Content != "pem-body" {
+					return fmt.Errorf("cert.pem = %q, want pem-body", f.Content)
+				}
+				return nil
+			},
+			runB: func(ctx context.Context, svc *Service, gid string) error {
+				f, err := svc.GetEnvGroupFile(ctx, gid, "cert.pem")
+				if err != nil {
+					return err
+				}
+				if f.Content != "pem-body" {
+					return fmt.Errorf("cert.pem = %q, want pem-body", f.Content)
+				}
+				return nil
+			},
+		},
+		{
+			name: "two GroupWritesOwed calls",
+			runA: func(ctx context.Context, svc *Service, _ string) error {
+				owed, err := GroupWritesOwed(svc)(ctx, "shared", map[string]string{"TOKEN": "secret-val"}, nil)
+				if err != nil {
+					return err
+				}
+				if owed {
+					return errors.New("GroupWritesOwed = true for matching literal, want false")
+				}
+				return nil
+			},
+			runB: func(ctx context.Context, svc *Service, _ string) error {
+				owed, err := GroupWritesOwed(svc)(ctx, "shared", map[string]string{"TOKEN": "different"}, nil)
+				if err != nil {
+					return err
+				}
+				if !owed {
+					return errors.New("GroupWritesOwed = false for changed literal, want true")
+				}
+				return nil
+			},
+		},
+		{
+			name: "two REST GET env-group reveals",
+			runA: func(ctx context.Context, svc *Service, gid string) error {
+				rec := serveRESTContext(ctx, svc, http.MethodGet, "/v1/env-groups/"+gid, "")
+				_, err := checkRevealedRESTGroup(rec.Code, rec.Body.Bytes(), "secret-val", "pem-body")
+				return err
+			},
+			runB: func(ctx context.Context, svc *Service, gid string) error {
+				rec := serveRESTContext(ctx, svc, http.MethodGet, "/v1/env-groups/"+gid, "")
+				_, err := checkRevealedRESTGroup(rec.Code, rec.Body.Bytes(), "secret-val", "pem-body")
+				return err
+			},
+		},
+		{
+			name: "LinkService overlapping REST GET env-group reveal",
+			runA: func(ctx context.Context, svc *Service, gid string) error {
+				_, err := svc.LinkService(ctx, gid, "web", "")
+				return err
+			},
+			runB: func(ctx context.Context, svc *Service, gid string) error {
+				rec := serveRESTContext(ctx, svc, http.MethodGet, "/v1/env-groups/"+gid, "")
+				_, err := checkRevealedRESTGroup(rec.Code, rec.Body.Bytes(), "secret-val", "pem-body")
+				return err
+			},
+			post: func(t *testing.T, svc *Service, gid string) {
+				got, err := svc.GetEnvGroup(testCtx(), gid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got.ServiceLinks, []string{"web"}) {
+					t.Fatalf("links = %v, want [web]", got.ServiceLinks)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testCtx()
+			kv := newFakeStore()
+			cl := fakeClient(sampleApp("web"), sampleApp("worker"))
+			makeSvc := func() *Service {
+				return withGroups(&Service{
+					Base:  &core.Base{Client: cl, Namespace: "default", Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }},
+					Store: kv,
+				})
+			}
+			creator := makeSvc()
+			group, err := creator.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+				Name:        "shared",
+				EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "secret-val"}},
+				SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "pem-body"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			barrier := newTwoPartyBarrier()
+			svcA, svcB := makeSvc(), makeSvc()
+			svcA.Groups = &lockOverlapParticipant{GroupStore: svcA.Groups, gid: group.ID, barrier: barrier}
+			svcB.Groups = &lockOverlapParticipant{GroupStore: svcB.Groups, gid: group.ID, barrier: barrier}
+
+			errA, errB := make(chan error, 1), make(chan error, 1)
+			go func() {
+				defer barrier.abort()
+				errA <- tc.runA(ctx, svcA, group.ID)
+			}()
+			go func() {
+				defer barrier.abort()
+				errB <- tc.runB(ctx, svcB, group.ID)
+			}()
+			if err := <-errA; err != nil {
+				t.Fatalf("caller A failed: %v", err)
+			}
+			if err := <-errB; err != nil {
+				t.Fatalf("caller B failed: %v", err)
+			}
+			if got := barrier.arrived.Load(); got != 2 {
+				t.Fatalf("barrier arrivals = %d, want 2 (callers did not overlap inside content lock)", got)
+			}
+			if tc.post != nil {
+				tc.post(t, creator, group.ID)
+			}
+		})
+	}
+}
+
+// kvGetBarrier forces two concurrent revealGroups calls to overlap inside
+// OpenBao reads (while holding the content lock) so REST POST link read-back
+// (committedRevealed) and GET /v1/env-groups/{id} must share the lock without
+// either returning 409 or silently degrading to a masked response.
+type kvGetBarrier struct {
+	*fakeStore
+	barrier *twoPartyBarrier
+}
+
+func (k *kvGetBarrier) Get(ctx context.Context, path string) (map[string]string, error) {
+	vals, err := k.fakeStore.Get(ctx, path)
+	if err == nil && strings.HasSuffix(path, "/env") {
+		k.barrier.arrive()
+	}
+	return vals, err
+}
+
+func TestRESTLinkReadBackOverlapsConcurrentGetWithoutMasking(t *testing.T) {
+	ctx := testCtx()
+	barrier := newTwoPartyBarrier()
+	kv := &kvGetBarrier{fakeStore: newFakeStore(), barrier: barrier}
+	cl := fakeClient(sampleApp("web"), sampleApp("worker"))
+	makeSvc := func() *Service {
+		return withGroups(&Service{
+			Base:  &core.Base{Client: cl, Namespace: "default", Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }},
+			Store: kv,
+		})
+	}
+	creator := makeSvc()
+	group, err := creator.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+		Name:        "shared",
+		EnvVars:     []CreateEnvVarInput{{Key: "TOKEN", Value: "secret-val"}},
+		SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "pem-body"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type restResp struct {
+		code int
+		body []byte
+	}
+	postCh, getCh := make(chan restResp, 1), make(chan restResp, 1)
+	go func() {
+		defer barrier.abort()
+		rec := serveRESTContext(ctx, makeSvc(), http.MethodPost, "/v1/env-groups/"+group.ID+"/services/web", "")
+		postCh <- restResp{code: rec.Code, body: rec.Body.Bytes()}
+	}()
+	go func() {
+		defer barrier.abort()
+		rec := serveRESTContext(ctx, makeSvc(), http.MethodGet, "/v1/env-groups/"+group.ID, "")
+		getCh <- restResp{code: rec.Code, body: rec.Body.Bytes()}
+	}()
+
+	postRes, getRes := <-postCh, <-getCh
+	if got := barrier.arrived.Load(); got != 2 {
+		t.Fatalf("OpenBao /env read arrivals = %d, want 2 (POST committedRevealed and GET did not overlap)", got)
+	}
+	postLinks, err := checkRevealedRESTGroup(postRes.code, postRes.body, "secret-val", "pem-body")
+	if err != nil {
+		t.Fatalf("POST link: %v", err)
+	}
+	if len(postLinks) != 1 || postLinks[0].ID != "web" {
+		t.Fatalf("POST link serviceLinks = %+v, want [web]", postLinks)
+	}
+	if _, err := checkRevealedRESTGroup(getRes.code, getRes.body, "secret-val", "pem-body"); err != nil {
+		t.Fatalf("GET group: %v", err)
 	}
 }

@@ -541,6 +541,10 @@ func (s *conformEnvGroupStore) WithEnvGroupContentLock(ctx context.Context, _ st
 	return fn(ctx)
 }
 
+func (s *conformEnvGroupStore) WithEnvGroupContentReadLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (s *conformEnvGroupStore) InsertEnvGroup(_ context.Context, g store.EnvGroup) (store.EnvGroup, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -28,10 +28,18 @@ import (
 
 type envGroupSessionKey struct{}
 
+type envGroupLockMode uint8
+
+const (
+	envGroupLockNone envGroupLockMode = iota
+	envGroupLockShared
+	envGroupLockExclusive
+)
+
 type envGroupSession struct {
 	store *PGStore
 	conn  *pgxpool.Conn
-	held  map[string]bool
+	held  map[string]envGroupLockMode
 }
 
 type envGroupQuerier interface {
@@ -54,7 +62,21 @@ func (s *PGStore) envGroupQuery(ctx context.Context) envGroupQuerier {
 // connection, including detached compensation, so a one-connection pool works.
 // Statements commit individually: a crash must retain the busy claim and op.
 // The callback must not use the supplied context concurrently or retain it.
-func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) (err error) {
+func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return s.withEnvGroupContentLock(ctx, id, false, fn)
+}
+
+// WithEnvGroupContentReadLock acquires a non-blocking shared session advisory
+// lock on the group's content key so concurrent readers and link preflight
+// checks overlap while staying mutually exclusive with writers, recoverers, and
+// deletes. Re-entering on a context that already holds an exclusive or shared
+// lock for the same group passes through; requesting an exclusive lock while
+// holding a shared lock fails closed with ErrEnvGroupChanged.
+func (s *PGStore) WithEnvGroupContentReadLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return s.withEnvGroupContentLock(ctx, id, true, fn)
+}
+
+func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared bool, fn func(context.Context) error) (err error) {
 	session, nested := ctx.Value(envGroupSessionKey{}).(*envGroupSession)
 	if !nested || session.store != s {
 		conn, acquireErr := s.Pool.Acquire(ctx)
@@ -62,15 +84,29 @@ func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn fun
 			return acquireErr
 		}
 		defer conn.Release()
-		session = &envGroupSession{store: s, conn: conn, held: map[string]bool{}}
+		session = &envGroupSession{store: s, conn: conn, held: map[string]envGroupLockMode{}}
 		ctx = context.WithValue(ctx, envGroupSessionKey{}, session)
 	}
-	if session.held[id] {
+	switch session.held[id] {
+	case envGroupLockExclusive:
 		return fn(ctx)
+	case envGroupLockShared:
+		if shared {
+			return fn(ctx)
+		}
+		return ErrEnvGroupChanged
+	}
+	lockKey := "env-group-content:" + id
+	lockSQL := `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`
+	unlockSQL := `SELECT pg_advisory_unlock(hashtextextended($1, 0))`
+	mode := envGroupLockExclusive
+	if shared {
+		lockSQL = `SELECT pg_try_advisory_lock_shared(hashtextextended($1, 0))`
+		unlockSQL = `SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))`
+		mode = envGroupLockShared
 	}
 	var locked bool
-	if err := session.conn.QueryRow(ctx,
-		`SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, "env-group-content:"+id).Scan(&locked); err != nil {
+	if err := session.conn.QueryRow(ctx, lockSQL, lockKey).Scan(&locked); err != nil {
 		// The server might have acquired it before the connection failed. Never
 		// return a possibly locked session to the pool.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -81,14 +117,13 @@ func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn fun
 	if !locked {
 		return ErrEnvGroupChanged
 	}
-	session.held[id] = true
+	session.held[id] = mode
 	defer func() {
 		delete(session.held, id)
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var unlocked bool
-		unlockErr := session.conn.QueryRow(cleanupCtx,
-			`SELECT pg_advisory_unlock(hashtextextended($1, 0))`, "env-group-content:"+id).Scan(&unlocked)
+		unlockErr := session.conn.QueryRow(cleanupCtx, unlockSQL, lockKey).Scan(&unlocked)
 		if unlockErr == nil && !unlocked {
 			unlockErr = errors.New("environment group content lock was lost")
 		}

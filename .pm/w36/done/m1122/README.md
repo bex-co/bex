@@ -1,16 +1,16 @@
 # w36 · m1122 — Use non-blocking shared advisory locks for env-group reads and service links
 
-**Worker:** worker36 **Goal:** stop concurrent `envgroups` value reads and service links (`LinkService`, `LinkEnvGroup`, `WithInitialEnvGroups`, `GetEnvGroupVar`, `GetEnvGroupFile`, `GET /v1/env-groups/{id}`, `GroupWritesOwed`) from colliding on Postgres's exclusive advisory lock and returning spurious `409 ENV_GROUP_REVISION_CONFLICT` (or silently degrading REST write read-backs to masked responses), while preserving every content-mutation, crash-recovery, and torn-read invariant. **Status:** todo
+**Worker:** worker36 **Goal:** stop concurrent `envgroups` value reads and service links (`LinkService`, `LinkEnvGroup`, `WithInitialEnvGroups`, `GetEnvGroupVar`, `GetEnvGroupFile`, `GET /v1/env-groups/{id}`, `GroupWritesOwed`) from colliding on Postgres's exclusive advisory lock and returning spurious `409 ENV_GROUP_REVISION_CONFLICT` (or silently degrading REST write read-backs to masked responses), while preserving every content-mutation, crash-recovery, and torn-read invariant. **Status:** done
 
 ## Tasks (in order)
 
 | id   | title                                                                                                                               | est | depends_on                     |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------- | --- | ------------------------------ |
-| t001 | [Add shared non-blocking `WithEnvGroupContentReadLock` to `PGStore`, `GroupStore`, fake, and conformance stub with real-PG tests](t001.md) | 45m | —                              |
-| t002 | [Add `withGroupContentRead` with safe exclusive-recovery fallback, switch the 6 read/link call sites, add tests, and update ADR013](t002.md) | 45m | w36/m1122/t001                 |
-| t003 | [Simplify](t003.md)                                                                                                                 | 15m | w36/m1122/t002                 |
-| t004 | [Test coverage](t004.md)                                                                                                            | 20m | w36/m1122/t002                 |
-| t005 | [Closeout](t005.md)                                                                                                                 | 10m | w36/m1122/t003, w36/m1122/t004 |
+| t001 | [Add shared non-blocking `WithEnvGroupContentReadLock` to `PGStore`, `GroupStore`, fake, and conformance stub with real-PG tests](done/t001.md) — **DONE** | 45m | —                              |
+| t002 | [Add `withGroupContentRead` with safe exclusive-recovery fallback, switch the 6 read/link call sites, add tests, and update ADR013](done/t002.md) — **DONE** | 45m | w36/m1122/t001                 |
+| t003 | [Simplify](done/t003.md) — **DONE**                                                                                                 | 15m | w36/m1122/t002                 |
+| t004 | [Test coverage](done/t004.md) — **DONE**                                                                                            | 20m | w36/m1122/t002                 |
+| t005 | [Closeout](done/t005.md) — **DONE**                                                                                                 | 10m | w36/m1122/t003, w36/m1122/t004 |
 
 ## Definition of done
 

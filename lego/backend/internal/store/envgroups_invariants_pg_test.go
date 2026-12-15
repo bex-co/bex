@@ -159,6 +159,223 @@ func TestEnvGroupContentLockDropsASessionAfterConnectionLoss(t *testing.T) {
 	}
 }
 
+func TestEnvGroupContentReadLockAllowsConcurrentReadersAndExcludesWriters(t *testing.T) {
+	st := newReplayTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	const gid = "evg-shared-concurrent"
+	entered := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	release := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	errs := make(chan error, 2)
+	for i := range 2 {
+		go func(idx int) {
+			errs <- st.WithEnvGroupContentReadLock(ctx, gid, func(context.Context) error {
+				close(entered[idx])
+				<-release[idx]
+				return nil
+			})
+		}(i)
+	}
+	// Both shared readers must enter simultaneously before either releases.
+	for i := range 2 {
+		select {
+		case <-entered[i]:
+		case <-ctx.Done():
+			t.Fatalf("reader %d did not enter shared lock concurrently: %v", i, ctx.Err())
+		}
+	}
+
+	// Exclusive writer on the same group must fail immediately; different group succeeds.
+	if err := st.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
+		t.Fatal("exclusive writer entered while two shared readers held the group")
+		return nil
+	}); !errors.Is(err, ErrEnvGroupChanged) {
+		t.Fatalf("exclusive contender while two readers hold lock = %v, want ErrEnvGroupChanged", err)
+	}
+	if err := st.WithEnvGroupContentLock(ctx, "evg-shared-other", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("exclusive lock on different group = %v", err)
+	}
+
+	// Releasing only the first reader must still exclude an exclusive writer.
+	close(release[0])
+	if err := <-errs; err != nil {
+		t.Fatalf("first reader = %v", err)
+	}
+	if err := st.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
+		t.Fatal("exclusive writer entered while second shared reader still held the group")
+		return nil
+	}); !errors.Is(err, ErrEnvGroupChanged) {
+		t.Fatalf("exclusive contender while second reader holds lock = %v, want ErrEnvGroupChanged", err)
+	}
+
+	close(release[1])
+	if err := <-errs; err != nil {
+		t.Fatalf("second reader = %v", err)
+	}
+
+	// Once both readers release, an exclusive writer succeeds and excludes new shared readers.
+	if err := st.WithEnvGroupContentLock(ctx, gid, func(context.Context) error {
+		if err := st.WithEnvGroupContentReadLock(ctx, gid, func(context.Context) error {
+			t.Fatal("shared reader entered while exclusive writer held the group")
+			return nil
+		}); !errors.Is(err, ErrEnvGroupChanged) {
+			t.Fatalf("shared contender while exclusive holds lock = %v, want ErrEnvGroupChanged", err)
+		}
+		if err := st.WithEnvGroupContentReadLock(ctx, "evg-shared-other", func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("shared lock on different group = %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("exclusive lock after shared readers released = %v", err)
+	}
+}
+
+func TestEnvGroupContentReadLockReentrancyAndNoUpgrade(t *testing.T) {
+	st := newReplayTestStore(t)
+	ctx := context.Background()
+
+	// Exclusive -> Shared -> Exclusive on the same context and group passes through.
+	if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(exclCtx context.Context) error {
+		return st.WithEnvGroupContentReadLock(exclCtx, "evg-reenter", func(innerCtx context.Context) error {
+			return st.WithEnvGroupContentLock(innerCtx, "evg-reenter", func(context.Context) error { return nil })
+		})
+	}); err != nil {
+		t.Fatalf("Shared-in-Exclusive re-entrancy = %v", err)
+	}
+
+	// Shared -> Shared passes through and keeps holding the lock; Shared -> Exclusive fails closed.
+	if err := st.WithEnvGroupContentReadLock(ctx, "evg-reenter", func(readCtx context.Context) error {
+		if err := st.WithEnvGroupContentReadLock(readCtx, "evg-reenter", func(context.Context) error { return nil }); err != nil {
+			return err
+		}
+		// Outer shared lock must still be held after inner pass-through returns.
+		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupChanged) {
+			t.Fatalf("exclusive lock after nested Shared-in-Shared = %v, want ErrEnvGroupChanged", err)
+		}
+		// In-place Exclusive-in-Shared on the same group must fail closed immediately.
+		if err := st.WithEnvGroupContentLock(readCtx, "evg-reenter", func(context.Context) error {
+			t.Fatal("Exclusive-in-Shared entered on the same group")
+			return nil
+		}); !errors.Is(err, ErrEnvGroupChanged) {
+			t.Fatalf("Exclusive-in-Shared = %v, want ErrEnvGroupChanged", err)
+		}
+		// Exclusive on a different group on the same session still succeeds.
+		if err := st.WithEnvGroupContentLock(readCtx, "evg-reenter-other", func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("Exclusive on different group inside Shared = %v", err)
+		}
+		// Outer shared lock must still be held after failed upgrade attempt.
+		if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); !errors.Is(err, ErrEnvGroupChanged) {
+			t.Fatalf("outer shared lock lost after failed Exclusive-in-Shared = %v, want ErrEnvGroupChanged", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Shared re-entrancy test = %v", err)
+	}
+
+	// After exiting Shared, Exclusive succeeds cleanly (no leaked advisory lock).
+	if err := st.WithEnvGroupContentLock(ctx, "evg-reenter", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("exclusive lock after Shared exit = %v", err)
+	}
+}
+
+func TestEnvGroupContentReadLockOneConnectionAndDroppedSessionCleanup(t *testing.T) {
+	seed := newReplayTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1-connection pool safety: query and nested read lock share the connection,
+	// and release-before-upgrade acquires Exclusive cleanly afterward.
+	config := seed.Pool.Config()
+	config.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	oneConn := NewPGStore(pool)
+	tenant, _ := envGroupFixture(t, oneConn)
+	g, err := oneConn.InsertEnvGroup(ctx, newEnvGroupRow(tenant, "one-conn-shared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oneConn.WithEnvGroupContentReadLock(ctx, g.ID, func(ctx context.Context) error {
+		if _, err := oneConn.GetEnvGroup(ctx, g.ID); err != nil {
+			return err
+		}
+		return oneConn.WithEnvGroupContentReadLock(ctx, g.ID, func(ctx context.Context) error {
+			_, err := oneConn.GetEnvGroup(ctx, g.ID)
+			return err
+		})
+	}); err != nil {
+		t.Fatalf("1-conn shared lock = %v", err)
+	}
+	if err := oneConn.WithEnvGroupContentLock(ctx, g.ID, func(ctx context.Context) error {
+		_, err := oneConn.GetEnvGroup(ctx, g.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("1-conn exclusive lock after shared release = %v", err)
+	}
+
+	// Dropped session during shared lock fails closed and never leaves a broken or locked connection.
+	err = seed.WithEnvGroupContentReadLock(ctx, "evg-lost-shared", func(ctx context.Context) error {
+		var pid int
+		if err := seed.envGroupQuery(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		_, err := seed.Pool.Exec(ctx, `SELECT pg_terminate_backend($1)`, pid)
+		return err
+	})
+	if err == nil {
+		t.Fatal("lost shared advisory-lock session reported success")
+	}
+	if err := seed.WithEnvGroupContentLock(ctx, "evg-lost-shared", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("failed shared unlock left the group locked or a broken pooled connection: %v", err)
+	}
+
+	// If the shared lock was unexpectedly unlocked before defer runs, unlock returns false and fails closed.
+	err = seed.WithEnvGroupContentReadLock(ctx, "evg-unlocked-early", func(ctx context.Context) error {
+		var unlocked bool
+		if err := seed.envGroupQuery(ctx).QueryRow(ctx,
+			`SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))`, "env-group-content:evg-unlocked-early").Scan(&unlocked); err != nil {
+			return err
+		}
+		if !unlocked {
+			t.Fatal("manual shared unlock returned false")
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("early-unlocked shared advisory lock reported success")
+	}
+	if err := seed.WithEnvGroupContentLock(ctx, "evg-unlocked-early", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("exclusive lock after early-unlocked shared lock = %v", err)
+	}
+
+	// Acquire query failure (canceled context on an active session) closes the
+	// connection fail-closed without leaving a locked or broken pooled session.
+	err = seed.WithEnvGroupContentReadLock(ctx, "evg-acquire-outer", func(readCtx context.Context) error {
+		canceledCtx, cancelAcquire := context.WithCancel(readCtx)
+		cancelAcquire()
+		innerErr := seed.WithEnvGroupContentReadLock(canceledCtx, "evg-acquire-inner", func(context.Context) error {
+			t.Fatal("shared lock entered despite canceled acquire context")
+			return nil
+		})
+		if !errors.Is(innerErr, context.Canceled) {
+			t.Fatalf("canceled nested shared acquire = %v, want context.Canceled", innerErr)
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("outer shared lock succeeded after inner acquire error closed the session")
+	}
+	for _, gid := range []string{"evg-acquire-outer", "evg-acquire-inner"} {
+		if err := seed.WithEnvGroupContentLock(ctx, gid, func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("lock %s after acquire-error cleanup = %v", gid, err)
+		}
+	}
+}
+
 func TestEnvGroupCleanupEvidenceSurvivesCommitWithoutRecommittingGeneration(t *testing.T) {
 	st := newReplayTestStore(t)
 	ctx := context.Background()
