@@ -15,7 +15,10 @@ import { BlueprintRegionsNote } from "@/features/blueprints/components/blueprint
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
-import { changingSyncActions } from "@/features/blueprints/lib/sync-state";
+import {
+  changingSyncActions,
+  syncActionError,
+} from "@/features/blueprints/lib/sync-state";
 import {
   manualEnvVarKey,
   useBlueprintSync,
@@ -128,11 +131,18 @@ function BlueprintSyncDetail({
 }) {
   const { t } = useTranslations();
   const { blueprint, linkId } = useBlueprintDetail();
-  const hasErrors = sync.errors.length > 0;
+  const changes = changingSyncActions(sync.actions);
+  // The run can repeat the failed action's message as a general error.
+  // Keep it by the action, and always preserve located file diagnostics.
+  const shown = new Set(
+    sync.actionsRecorded ? changes.map(syncActionError) : [],
+  );
+  const errors = sync.errors.filter(
+    (e) => e.line || e.column || e.path || !shown.has(e.error),
+  );
+  const hasErrors = errors.length > 0;
   const showActions =
-    changingSyncActions(sync.actions).length > 0 ||
-    !hasErrors ||
-    sync.state === "created";
+    changes.length > 0 || !hasErrors || sync.state === "created";
   return (
     <>
       <SyncHeading commitId={sync.commitId} />
@@ -169,10 +179,10 @@ function BlueprintSyncDetail({
         <Card data-testid="blueprint-sync-errors">
           <CardContent className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              {t("blueprints.syncErrorsIntro", { count: sync.errors.length })}
+              {t("blueprints.syncErrorsIntro", { count: errors.length })}
             </p>
             <BlueprintErrorFile
-              errors={sync.errors}
+              errors={errors}
               blueprint={blueprint}
               commitId={sync.commitId}
             />
@@ -197,7 +207,7 @@ export function BlueprintSyncPage({ syncId }: { syncId: string }) {
   const { t } = useTranslations();
   const { blueprint, linkId } = useBlueprintDetail();
   const { sync, loading, error, refetch, approving, approveError, approve } =
-    useBlueprintSync(blueprint.id, syncId);
+    useBlueprintSync(blueprint.id, syncId, blueprint.ownerId);
 
   if (sync) {
     return (

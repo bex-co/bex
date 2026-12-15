@@ -76,7 +76,7 @@ vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
 }));
 
 vi.mock("@/features/blueprints/hooks/use-blueprint-syncs", () => ({
-  useBlueprintSyncs: () => ({
+  useBlueprintSyncHead: () => ({
     syncs: [syncDetail],
     loading: false,
     loadingMore: false,

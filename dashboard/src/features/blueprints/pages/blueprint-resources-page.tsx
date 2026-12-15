@@ -21,7 +21,7 @@ import {
 import { BlueprintErrorFile } from "@/features/blueprints/components/blueprint-error-file";
 import { BlueprintBuildSourcesTable } from "@/features/blueprints/components/blueprint-build-sources-table";
 import { groupBuildSources } from "@/features/blueprints/lib/build-source-groups";
-import { useBlueprintSyncs } from "@/features/blueprints/hooks/use-blueprint-syncs";
+import { useBlueprintSyncHead } from "@/features/blueprints/hooks/use-blueprint-syncs";
 import { useBlueprintSync } from "@/features/blueprints/hooks/use-blueprint-sync";
 import type {
   BlueprintResource,
@@ -66,7 +66,10 @@ export function BlueprintResourcesPage() {
     () => blueprintResourceTables(blueprint.resources),
     [blueprint.resources],
   );
-  const { syncs, loading } = useBlueprintSyncs(blueprint.id);
+  const { syncs, loading } = useBlueprintSyncHead(
+    blueprint.id,
+    blueprint.ownerId,
+  );
   const newest = syncs.at(0);
 
   if (loading && !newest) {
@@ -76,14 +79,7 @@ export function BlueprintResourcesPage() {
     if (isRepoInaccessibleReason(newest.failureReason)) {
       return <BlueprintRepoInaccessible repo={blueprint.repo} />;
     }
-    return (
-      <FailedSyncResources
-        blueprintId={blueprint.id}
-        repo={blueprint.repo}
-        syncId={newest.id}
-        tables={tables}
-      />
-    );
+    return <FailedSyncResources syncId={newest.id} tables={tables} />;
   }
   return <BlueprintResourceTables tables={tables} />;
 }
@@ -96,22 +92,23 @@ export function BlueprintResourcesPage() {
  * Blueprint) leaves the file valid.
  */
 function FailedSyncResources({
-  blueprintId,
-  repo,
   syncId,
   tables,
 }: {
-  blueprintId: string;
-  repo: string;
   syncId: string;
   tables: BlueprintResourceTables;
 }) {
-  const { sync, loading } = useBlueprintSync(blueprintId, syncId);
+  const { blueprint } = useBlueprintDetail();
+  const { sync, loading } = useBlueprintSync(
+    blueprint.id,
+    syncId,
+    blueprint.ownerId,
+  );
   if (!sync && loading) {
     return <BlueprintResourcesFrame shape={blueprintResourcesShape(tables)} />;
   }
   if (isRepoInaccessibleReason(sync?.failureReason)) {
-    return <BlueprintRepoInaccessible repo={repo} />;
+    return <BlueprintRepoInaccessible repo={blueprint.repo} />;
   }
   const errors = sync?.errors ?? [];
   if (errors.some(isFileError))
@@ -125,12 +122,8 @@ function FailedSyncResources({
  * Whether a sync's machine-readable fetch failure code means the repository is
  * gone or unreadable (w3/143), matching Render's `AN` notice on Resources.
  */
-function isRepoInaccessibleReason(
-  reason: string | null | undefined,
-): boolean {
-  return (
-    reason === "repo_not_found_or_no_access" || reason === "access_denied"
-  );
+function isRepoInaccessibleReason(reason: string | null | undefined): boolean {
+  return reason === "repo_not_found_or_no_access" || reason === "access_denied";
 }
 
 /**

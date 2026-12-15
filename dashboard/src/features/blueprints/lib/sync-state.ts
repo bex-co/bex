@@ -47,3 +47,13 @@ export function changingSyncActions(
     Object.hasOwn(SYNC_ACTION_SENTENCE, action.operation),
   );
 }
+
+/** Prefer the apply failure over the planning action's own error. */
+export function syncActionError({
+  action,
+  state,
+  message,
+}: BlueprintSyncAction) {
+  if (state === "error" && message) return message;
+  return action.operation === "error" ? action.message : null;
+}

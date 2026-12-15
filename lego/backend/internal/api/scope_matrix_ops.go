@@ -905,6 +905,7 @@ var classifiedOps = map[string]string{
 	"REST GET /v1/blueprints":                                                          core.OpClassRead,
 	"REST GET /v1/blueprints/{id}":                                                     core.OpClassRead,
 	"REST GET /v1/blueprints/{id}/syncs":                                               core.OpClassRead,
+	"REST GET /v1/blueprints/{id}/syncs/subscribe":                                     core.OpClassRead,
 	"REST GET /v1/build-sources":                                                       core.OpClassRead,
 	"REST GET /v1/build-sources/{buildSourceId}":                                       core.OpClassRead,
 	"REST GET /v1/build-sources/{buildSourceId}/builds":                                core.OpClassRead,

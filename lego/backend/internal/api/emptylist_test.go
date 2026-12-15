@@ -169,6 +169,7 @@ var unreachableArrayRoutes = map[string]string{
 	"GET /v1/build-sources/{buildSourceId}/secret-files": "a build source carrier; the service route's make([]secretFileContentWithCursor, 0, …) (secrets/rest.go registerEnvRoutes)",
 	"GET /v1/build-sources/{buildSourceId}/builds":       "BEX_CP_DB_URI deploy rows of a carrier; make([]buildWithCursor, len(page)) (deploys/build_sources.go)",
 	"GET /v1/blueprints/{id}/syncs":                      "BEX_CP_DB_URI; make([]BlueprintSyncView, len(runs)) (apps/blueprint.go)",
+	"GET /v1/blueprints/{id}/syncs/subscribe":            "SSE stream, not a JSON body",
 	"GET /v1/disks":                                      "BEX_CP_DB_URI; toDiskList make (apps/disks.go)",
 	"GET /v1/usage":                                      "BEX_CP_DB_URI; toUsageResponse makes services (usage/rest.go)",
 	"GET /v1/disks/{diskId}/snapshots":                   "BEX_CP_DB_URI; make([]DiskSnapshotView, 0, len(objects)) (apps/disk_snapshots.go)",

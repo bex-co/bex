@@ -16,7 +16,7 @@
 
 - [x] **m1197** — [Name each service variable and group link in Blueprint sync review](done/m1197/README.md) (8 tasks) ← Blueprint sync review, item 2, 2026-12-14 — **DONE 2026-12-15**. Blueprint review and history name the service keys and group links that change, subject to the reader’s access.
 
-- [ ] **m1198** — [Follow Blueprint syncs started in another browser or by a push](m1198/README.md) (10 tasks) ← Blueprint sync review, item 3, 2026-12-14
+- [x] **m1198** — [Follow Blueprint syncs started in another browser or by a push](done/m1198/README.md) (10 tasks) ← Blueprint sync review, item 3, 2026-12-14 — **DONE 2026-12-15**. Syncs and the open review follow remote starts, approvals and per-action outcomes across API replicas and recover missed changes.
 
 - [x] **m1144** — [Ask for manual secrets only when creating a Blueprint](done/m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14 — **DONE 2026-12-14**. Only the initial setup prompts for manual values. Later syncs skip manual entries on added and recreated resources too.
 

@@ -371,26 +371,36 @@ func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID st
 	if err != nil {
 		return BlueprintSyncDetail{}, store.MapError(err)
 	}
-	syncID = strings.TrimSpace(syncID)
-	if syncID == "" {
-		return BlueprintSyncDetail{}, fmt.Errorf("%w: syncId is required", core.ErrBadRequest)
-	}
-	p, err := plans.BlueprintPlannedSync(ctx, b.ID, ids.BlueprintSyncStorageID(syncID))
+	p, err := s.visibleBlueprintSync(ctx, plans, b.ID, syncID)
 	if err != nil {
-		return BlueprintSyncDetail{}, store.MapError(err)
-	}
-	if p.State == store.BlueprintSyncStateCreated {
-		waiting, err := waitingPlan(ctx, plans, b.ID, s.Now())
-		if err != nil {
-			return BlueprintSyncDetail{}, err
-		}
-		if waiting == nil || waiting.ID != p.ID {
-			return BlueprintSyncDetail{}, core.NotFound("blueprint_sync")
-		}
+		return BlueprintSyncDetail{}, err
 	}
 	detail, err := s.blueprintSyncDetail(b, p)
 	s.filterStoredServiceEnv(ctx, detail.Actions)
 	return detail, err
+}
+
+// visibleBlueprintSync is shared with watch admission. It checks the
+// scoped Blueprint and the approval window before projecting any actions.
+func (s *Service) visibleBlueprintSync(ctx context.Context, plans blueprintPlanStore, bpID, syncID string) (store.PlannedBlueprintSync, error) {
+	syncID = strings.TrimSpace(syncID)
+	if syncID == "" {
+		return store.PlannedBlueprintSync{}, fmt.Errorf("%w: syncId is required", core.ErrBadRequest)
+	}
+	p, err := plans.BlueprintPlannedSync(ctx, bpID, ids.BlueprintSyncStorageID(syncID))
+	if err != nil {
+		return store.PlannedBlueprintSync{}, store.MapError(err)
+	}
+	if p.State == store.BlueprintSyncStateCreated {
+		waiting, err := waitingPlan(ctx, plans, bpID, s.Now())
+		if err != nil {
+			return store.PlannedBlueprintSync{}, err
+		}
+		if waiting == nil || waiting.ID != p.ID {
+			return store.PlannedBlueprintSync{}, core.NotFound("blueprint_sync")
+		}
+	}
+	return p, nil
 }
 
 func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprintSync) (BlueprintSyncDetail, error) {

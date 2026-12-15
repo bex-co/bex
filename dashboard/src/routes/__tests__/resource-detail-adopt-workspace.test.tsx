@@ -237,6 +237,7 @@ vi.mock("@/features/blueprints/hooks/use-disconnect-blueprint", () => ({
   useDisconnectBlueprint: () => ({ disconnect: vi.fn(), busy: false }),
 }));
 vi.mock("@/features/blueprints/hooks/use-blueprint-syncs", () => ({
+  useBlueprintSyncHead: () => ({ syncs: [], loading: false }),
   useBlueprintSyncs: () => ({
     syncs: [],
     loading: false,

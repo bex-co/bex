@@ -46,6 +46,10 @@ func budgetExempt(r *http.Request) bool {
 			return true
 		}
 	}
+	// The dashboard's Blueprint history and detail share one SSE route.
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blueprints/") && strings.HasSuffix(r.URL.Path, "/syncs/subscribe") {
+		return true
+	}
 	// The single-step exec is the only sandbox route that streams past the
 	// budget; the {id} segment means no literal prefix can name it. Every
 	// other sandbox route (get, execution history, the connect-token mints

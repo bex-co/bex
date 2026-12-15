@@ -16,6 +16,7 @@ import {
   SYNC_ACTION_SENTENCE,
   SYNC_STATE_LABEL,
   changingSyncActions,
+  syncActionError,
 } from "@/features/blueprints/lib/sync-state";
 import {
   SYNC_FIELD_LABEL_KEY,
@@ -524,7 +525,7 @@ function ActionRow({
   resources?: readonly BlueprintResource[] | null;
 }) {
   const { t } = useTranslations();
-  const { action, state, message } = row.syncAction;
+  const { action, state } = row.syncAction;
   const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
   const stateKey = SYNC_STATE_LABEL[state];
   const { typeKey, displayName, href } = row.resource;
@@ -571,13 +572,7 @@ function ActionRow({
     );
   }
 
-  const errorReason =
-    row.showErrorReason &&
-    (state === "error" && message
-      ? message
-      : action.operation === "error" && action.message
-        ? action.message
-        : null);
+  const errorReason = row.showErrorReason && syncActionError(row.syncAction);
 
   return (
     <li className="flex items-start gap-3 text-sm leading-5">

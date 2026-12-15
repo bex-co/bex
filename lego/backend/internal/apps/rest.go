@@ -2026,6 +2026,7 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/blueprints/{id}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DisconnectBlueprint(r.Context(), r.PathValue("id"), r.URL.Query().Get("ownerId"))
 	}))
+	mux.HandleFunc("GET /v1/blueprints/{id}/syncs/subscribe", s.blueprintSyncSubscription())
 	mux.HandleFunc("GET /v1/blueprints/{id}/syncs", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		limit, _ := strconv.Atoi(q.Get("limit"))

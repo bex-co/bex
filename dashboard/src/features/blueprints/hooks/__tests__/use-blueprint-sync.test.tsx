@@ -1,3 +1,4 @@
+import { stubWatches, Watch } from "./blueprint-watch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -102,6 +103,7 @@ function render<T>(link: ApolloLink, hook: () => T) {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 // w3/m678: a sync's page reads its sync, each action with the state the
@@ -509,4 +511,178 @@ describe("usePlanBlueprintSync", () => {
     });
     expect(got).toEqual(want);
   });
+});
+
+describe("following an open review", () => {
+  it("follows remote approval, coalesces bursts, and stops after partial failure", async () => {
+    const watches = stubWatches();
+    const states = (state: string) => [
+      { __typename: "BlueprintSyncActionState", state: "success", message: "" },
+      {
+        __typename: "BlueprintSyncActionState",
+        state,
+        message: state === "error" ? "quota" : "",
+      },
+    ];
+    const snapshots = [
+      sync("created"),
+      sync("running"),
+      sync("running", { actionStates: states("running") }),
+      sync("error", { actionStates: states("error"), errorMessage: "quota" }),
+    ];
+    let reads = 0;
+    const link = new MockLink(
+      snapshots.map((blueprintSync) => ({
+        request: syncQuery,
+        delay: 10,
+        result: () => {
+          reads++;
+          return { data: { blueprintSync } };
+        },
+      })),
+    );
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.state).toBe("created"));
+    expect(watches).toHaveLength(1);
+    const watch = watches[0]!;
+    expect(watch.url).toContain(
+      "/v1/blueprints/" + ID + "/syncs/subscribe?syncId=" + SYNC,
+    );
+    expect(watch.options.withCredentials).toBe(true);
+    act(() => {
+      for (let i = 0; i < 100; i++) watch.onmessage?.();
+    });
+    await waitFor(() =>
+      expect(result.current.sync?.actions[0]?.state).toBe("success"),
+    );
+    expect(result.current.sync?.state).toBe("running");
+    expect(reads).toBe(3);
+    act(() => watch.onmessage?.());
+    await waitFor(() => expect(result.current.sync?.state).toBe("error"));
+    expect(
+      result.current.sync?.actions.map((a) => [a.state, a.message]),
+    ).toEqual([
+      ["success", ""],
+      ["error", "quota"],
+    ]);
+    expect(watch.close).toHaveBeenCalledTimes(1);
+    expect(watches).toHaveLength(1);
+  });
+
+  it("reads again when a replacement beats the connection and stops retrying", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const watches = stubWatches();
+    const link = new MockLink([
+      {
+        request: syncQuery,
+        result: { data: { blueprintSync: sync("created") } },
+      },
+      {
+        request: syncQuery,
+        result: {
+          data: { blueprintSync: null },
+          errors: [
+            new GraphQLError("gone", { extensions: { code: "NOT_FOUND" } }),
+          ],
+        },
+      },
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.state).toBe("created"));
+    expect(watches).toHaveLength(1);
+    act(() => {
+      watches[0]!.readyState = Watch.CLOSED;
+      watches[0]!.onerror?.();
+    });
+    await waitFor(() => expect(result.current.sync).toBeNull());
+    await act(() => vi.advanceTimersByTimeAsync(RESOURCE_POLL_INTERVAL_MS * 2));
+    expect(watches).toHaveLength(1);
+  });
+
+  it("closes while hidden and follows the new connection to success", async () => {
+    const watches = stubWatches();
+    const link = new MockLink(
+      ["running", "success"].map((state) => ({
+        request: syncQuery,
+        result: { data: { blueprintSync: sync(state) } },
+      })),
+    );
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.state).toBe("running"));
+    const hidden = vi.spyOn(document, "hidden", "get");
+    try {
+      hidden.mockReturnValue(true);
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(watches[0]?.close).toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(watches).toHaveLength(2);
+      act(() => watches[1]!.onmessage?.());
+      await waitFor(() => expect(result.current.sync?.state).toBe("success"));
+      expect(watches[1]?.close).toHaveBeenCalled();
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+});
+
+it("recovers a failed hint read without retaining an actionable waiting plan", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const watches = stubWatches();
+  const { result } = render(
+    new MockLink([
+      {
+        request: syncQuery,
+        result: { data: { blueprintSync: sync("created") } },
+      },
+      { request: syncQuery, error: new Error("offline") },
+      {
+        request: syncQuery,
+        result: { data: { blueprintSync: sync("success") } },
+      },
+    ]),
+    () => useBlueprintSync(ID, SYNC),
+  );
+  await waitFor(() => expect(result.current.sync?.state).toBe("created"));
+  act(() => watches[0]!.onmessage?.());
+  await waitFor(() => expect(result.current.error).toBeDefined());
+  expect(result.current.sync).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(RESOURCE_POLL_INTERVAL_MS));
+  await waitFor(() => expect(result.current.sync?.state).toBe("success"));
+  expect(watches[0]?.close).toHaveBeenCalledTimes(1);
+});
+
+it("does not pass an in-flight approval or its late rejection to another review", async () => {
+  const next = "exe-other";
+  const link = new MockLink([
+    {
+      request: syncQuery,
+      result: { data: { blueprintSync: sync("created") } },
+    },
+    { request: approveRequest, delay: 180, error: new Error("old refusal") },
+    {
+      request: { ...syncQuery, variables: { id: ID, syncId: next } },
+      result: { data: { blueprintSync: sync("created", { id: next }) } },
+    },
+  ]);
+  let target = SYNC;
+  const { result, rerender } = render(link, () => useBlueprintSync(ID, target));
+  await waitFor(() => expect(result.current.sync?.id).toBe(SYNC));
+  let pending: Promise<void>;
+  act(() => {
+    pending = result.current.approve({ "api/API_TOKEN": "s3cret" });
+  });
+  expect(result.current.approving).toBe(true);
+  target = next;
+  rerender();
+  await waitFor(() => expect(result.current.sync?.id).toBe(next));
+  expect(result.current.approving).toBe(false);
+  await act(async () => {
+    await pending;
+  });
+  expect(result.current.approveError).toBeNull();
 });

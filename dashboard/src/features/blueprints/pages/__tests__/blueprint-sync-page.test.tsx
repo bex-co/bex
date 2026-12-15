@@ -246,3 +246,61 @@ describe("BlueprintSyncPage regions", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 });
+
+vi.mock("@/features/blueprints/hooks/use-blueprint-file-at-commit", () => ({
+  useBlueprintFileAtCommit: () => ({ manifest: null }),
+}));
+
+it("keeps a draft only for the same waiting review", async () => {
+  read = { sync: waitingSync, error: undefined };
+  const user = userEvent.setup();
+  const page = render(<BlueprintSyncPage syncId={waitingSync.id} />);
+  const input = () => screen.getByLabelText("api: SENTRY_DSN");
+  await user.type(input(), "draft");
+  read.sync = { ...waitingSync, note: "refreshed" };
+  page.rerender(<BlueprintSyncPage syncId={waitingSync.id} />);
+  expect(input()).toHaveValue("draft");
+  read.sync = { ...waitingSync, id: "exe-new" };
+  page.rerender(<BlueprintSyncPage syncId="exe-new" />);
+  expect(input()).toHaveValue("");
+});
+
+it("shows the action refusal once while keeping separate file errors", () => {
+  const row = waitingSync.actions[0]!;
+  const refusal = {
+    code: "",
+    error: "quota reached",
+    line: 0,
+    column: 0,
+    path: "",
+  };
+  read = {
+    sync: {
+      ...waitingSync,
+      state: "error",
+      errorMessage: refusal.error,
+      actions: [
+        { ...row, state: "success" },
+        {
+          action: { ...row.action, name: "worker" },
+          state: "error",
+          message: refusal.error,
+        },
+      ],
+      errors: [
+        refusal,
+        { ...refusal, error: "invalid setting", line: 3, path: "services[1]" },
+      ],
+    },
+    error: undefined,
+  };
+  render(<BlueprintSyncPage syncId={waitingSync.id} />);
+  expect(screen.getByTestId("blueprint-sync-actions")).toHaveTextContent(
+    "quota reached",
+  );
+  expect(screen.getAllByText("quota reached")).toHaveLength(1);
+  expect(screen.getByTestId("blueprint-sync-errors")).toHaveTextContent(
+    "invalid setting",
+  );
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});

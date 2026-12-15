@@ -1171,6 +1171,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/blueprints":                                                          {core.KeyBlueprintsView},
 	"REST GET /v1/blueprints/{id}":                                                     {core.KeyBlueprintsView},
 	"REST GET /v1/blueprints/{id}/syncs":                                               {core.KeyBlueprintsView},
+	"REST GET /v1/blueprints/{id}/syncs/subscribe":                                     {core.KeyBlueprintsView},
 	"REST GET /v1/build-sources":                                                       {core.KeyBuildSourcesView},
 	"REST GET /v1/build-sources/{buildSourceId}":                                       {core.KeyBuildSourcesView},
 	"REST GET /v1/build-sources/{buildSourceId}/builds":                                {core.KeyBuildSourcesView},

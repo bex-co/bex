@@ -5,7 +5,8 @@ import {
   BlueprintSyncDocument,
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
+import { useBlueprintSyncWatch } from "./use-blueprint-sync-watch";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 import {
   hasGraphQLErrorCode,
   mutationErrorMessage,
@@ -49,17 +50,16 @@ export interface UseBlueprintSyncResult {
 export function useBlueprintSync(
   blueprintId: string,
   syncId: string,
+  ownerId?: string | null,
 ): UseBlueprintSyncResult {
   const { t } = useTranslations();
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    BlueprintSyncDocument,
-    {
-      variables: { id: blueprintId, syncId },
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const query = useQuery(BlueprintSyncDocument, {
+    variables: { id: blueprintId, syncId, ...(ownerId ? { ownerId } : {}) },
+    fetchPolicy: "no-cache",
+    errorPolicy: "all",
+    skipPollAttempt: skipPollWhenHidden,
+  });
+  const { data, loading, error, refetch } = query;
   const sync = useMemo(
     () =>
       data?.blueprintSync?.id
@@ -67,11 +67,13 @@ export function useBlueprintSync(
         : null,
     [data],
   );
-  useConvergingPoll(
-    startPolling,
-    stopPolling,
-    !!sync && isApplyingSyncState(sync.state),
+  useBlueprintSyncWatch(
+    query,
+    blueprintId,
+    ownerId,
+    syncId,
     !!sync && !isSettledSyncState(sync.state),
+    !!sync && isApplyingSyncState(sync.state),
   );
 
   // Approving applies the plan: the Blueprint's status, its history and this
@@ -80,20 +82,25 @@ export function useBlueprintSync(
     refetchQueries: ["BlueprintSync", "Blueprint", "BlueprintSyncs"],
   });
   const paymentGate = usePaymentRequiredGate();
-  const [approving, setApproving] = useState(false);
-  const [approveError, setApproveError] = useState<string | null>(null);
-
+  const review = JSON.stringify([ownerId, blueprintId, syncId]);
+  const [approval, setApproval] = useState<{
+    review: string;
+    pending: boolean;
+    error: string | null;
+  } | null>(null);
   const approve = useCallback(
     async (values: Record<string, string>) => {
-      if (!sync) return;
-      setApproving(true);
-      setApproveError(null);
+      if (sync?.state !== "created") return;
+      const request = { review, pending: true, error: null };
+      setApproval(request);
+      let failure: string | null = null;
       try {
         await paymentGate.run(() =>
           approveMutation({
             variables: {
               id: blueprintId,
               syncId: sync.id,
+              ...(ownerId ? { ownerId } : {}),
               manualEnvVars: sync.requiredManualEnvVars.map((v) => ({
                 ...v,
                 value: values[manualEnvVarKey(v)] ?? "",
@@ -103,16 +110,16 @@ export function useBlueprintSync(
         );
       } catch (err) {
         if (isPaymentOnboardingCancelled(err)) return;
-        setApproveError(
-          hasGraphQLErrorCode(err, "BLUEPRINT_PLAN_CHANGED")
-            ? t("blueprints.plannedChanged")
-            : mutationErrorMessage(err, t("blueprints.syncApproveFailed")),
-        );
+        failure = hasGraphQLErrorCode(err, "BLUEPRINT_PLAN_CHANGED")
+          ? t("blueprints.plannedChanged")
+          : mutationErrorMessage(err, t("blueprints.syncApproveFailed"));
       } finally {
-        setApproving(false);
+        setApproval((prev) =>
+          prev === request ? { review, pending: false, error: failure } : prev,
+        );
       }
     },
-    [approveMutation, blueprintId, paymentGate, sync, t],
+    [approveMutation, blueprintId, ownerId, paymentGate, review, sync, t],
   );
 
   return {
@@ -120,8 +127,8 @@ export function useBlueprintSync(
     loading: loading && !sync,
     error,
     refetch: () => void refetch().catch(() => undefined),
-    approving,
-    approveError,
+    approving: approval?.review === review && approval.pending,
+    approveError: approval?.review === review ? approval.error : null,
     approve,
   };
 }

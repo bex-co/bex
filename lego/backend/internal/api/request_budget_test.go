@@ -74,6 +74,8 @@ func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
 		exempt       bool
 	}{
 		{http.MethodGet, "/v1/logs/subscribe", true},
+		{http.MethodGet, "/v1/blueprints/exs-test/syncs/subscribe", true},
+		{http.MethodGet, "/v1/blueprints/exs-test/syncs", false},
 		{http.MethodGet, "/v1/logs", false},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/exec", true},
 		{http.MethodGet, "/v1/sandboxes/sbx-1/exec", false},

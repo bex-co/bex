@@ -80,12 +80,10 @@ vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
 }));
 
 // --- Manual sync's plan (w3/m678) ---
-const plan = vi.fn(
-  async (): Promise<PlanBlueprintSyncResult> => ({
-    status: "planned",
-    syncId: "exe-planned",
-  }),
-);
+const plan = vi.fn(async (): Promise<PlanBlueprintSyncResult> => ({
+  status: "planned",
+  syncId: "exe-planned",
+}));
 vi.mock("@/features/blueprints/hooks/use-plan-blueprint-sync", () => ({
   usePlanBlueprintSync: () => ({ plan, busy: false }),
 }));
@@ -188,6 +186,7 @@ const blueprintSyncsState: {
   hasMore: false,
 };
 vi.mock("@/features/blueprints/hooks/use-blueprint-syncs", () => ({
+  useBlueprintSyncHead: () => blueprintSyncsState,
   useBlueprintSyncs: () => ({ ...blueprintSyncsState, loadMore }),
 }));
 

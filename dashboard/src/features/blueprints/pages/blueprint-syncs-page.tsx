@@ -27,7 +27,7 @@ export function BlueprintSyncsPage() {
     error,
     hasMore,
     loadMore,
-  } = useBlueprintSyncs(blueprint.id);
+  } = useBlueprintSyncs(blueprint.id, blueprint.ownerId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
