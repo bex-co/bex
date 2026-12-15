@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -241,6 +242,138 @@ func TestBillingEnforcementBlocksExportFailoverAndPoolerEnable(t *testing.T) {
 		got := getDatabase(t, cl, dbHealthy.Name)
 		if len(got.Spec.Exports) != 1 || got.Spec.FailoverAt == "" || !got.Spec.Pooler {
 			t.Fatalf("healthy mutations did not apply: exports=%d failoverAt=%q pooler=%v", len(got.Spec.Exports), got.Spec.FailoverAt, got.Spec.Pooler)
+		}
+	})
+}
+
+type countingBillingGate struct {
+	enforced map[string]bool
+	calls    int
+}
+
+func (g *countingBillingGate) CheckBillingMutationAllowed(_ context.Context, workspaceID string) error {
+	g.calls++
+	if g.enforced[workspaceID] {
+		return core.ErrBillingEnforced
+	}
+	return nil
+}
+
+// TestInvalidPostgresPatchMeetsNoBillingGate: pure patch admission — the
+// storage step and 6-hour wait, and the plan-capacity rules admission
+// judges a patch against (disk autoscaling, read replicas stranded by a
+// plan change) — answers before the dunning and plan-billing gates, so an
+// invalid billed PATCH is its own refusal on its merits under enforcement,
+// never the 409 billing refusal, and never consults the gate for a request
+// that could never write. A valid billed PATCH still meets the gate exactly
+// once. The stateful checks that need a lookup (the one-free rule, name
+// availability) stay behind the gates, as the domain claim checks do.
+func TestInvalidPostgresPatchMeetsNoBillingGate(t *testing.T) {
+	const enforcedWS = "tea-delinquent"
+
+	int32p := func(v int32) *int32 { return &v }
+	boolp := func(v bool) *bool { return &v }
+	strp := func(v string) *string { return &v }
+
+	makeDB := func(name string, spec appv1alpha1.DatabaseSpec) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "default",
+				Labels:    map[string]string{core.LabelTenant: enforcedWS},
+			},
+			Spec:   spec,
+			Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady},
+		}
+	}
+
+	invalid := []struct {
+		name     string
+		db       *appv1alpha1.Database
+		patch    PostgresPatch
+		wantCode string
+	}{
+		{
+			name:     "off-step disk increase",
+			db:       makeDB("dpg-step", appv1alpha1.DatabaseSpec{Name: "dpg-step", Plan: "basic-256mb", StorageGB: 10}),
+			patch:    PostgresPatch{DiskSizeGB: int32p(12)},
+			wantCode: "POSTGRES_STORAGE_STEP_INVALID",
+		},
+		{
+			name: "disk increase inside the 6-hour wait",
+			db: func() *appv1alpha1.Database {
+				db := makeDB("dpg-soon", appv1alpha1.DatabaseSpec{Name: "dpg-soon", Plan: "basic-256mb", StorageGB: 10})
+				db.Annotations = map[string]string{
+					appv1alpha1.AnnotationStorageIncreasedAt: storageRulesNow.Add(-time.Hour).Format(time.RFC3339),
+				}
+				return db
+			}(),
+			patch:    PostgresPatch{DiskSizeGB: int32p(15)},
+			wantCode: "POSTGRES_STORAGE_INCREASE_TOO_SOON",
+		},
+		{
+			name:     "disk autoscaling on the free plan",
+			db:       makeDB("dpg-free", appv1alpha1.DatabaseSpec{Name: "dpg-free", Plan: "free", StorageGB: 1}),
+			patch:    PostgresPatch{EnableDiskAutoscaling: boolp(true)},
+			wantCode: "POSTGRES_DISK_AUTOSCALING_PLAN_UNSUPPORTED",
+		},
+		{
+			name: "plan change stranding read replicas",
+			db: makeDB("dpg-replicas", appv1alpha1.DatabaseSpec{
+				Name: "dpg-replicas", Plan: "1c-2g", StorageGB: 10,
+				ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "r1"}},
+			}),
+			patch:    PostgresPatch{Plan: strp("basic-256mb")},
+			wantCode: "POSTGRES_READ_REPLICA_PLAN_UNSUPPORTED",
+		},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(tc.db)
+			svc.Clock = func() time.Time { return storageRulesNow }
+			gate := &countingBillingGate{enforced: map[string]bool{enforcedWS: true}}
+			svc.Billing = gate
+			_, err := svc.UpdatePostgres(context.Background(), tc.db.Name, tc.patch)
+			if err == nil {
+				t.Fatalf("invalid patch under enforcement succeeded, want %s", tc.wantCode)
+			}
+			if errors.Is(err, core.ErrBillingEnforced) {
+				t.Fatalf("%s under enforcement = %v, want the admission refusal %s", tc.name, err, tc.wantCode)
+			}
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != tc.wantCode {
+				t.Fatalf("%s under enforcement = %v, want coded %s", tc.name, err, tc.wantCode)
+			}
+			if gate.calls != 0 {
+				t.Fatalf("%s consulted the billing gate %d times, want 0", tc.name, gate.calls)
+			}
+		})
+	}
+
+	t.Run("valid billed patches still meet the gate exactly once", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			db    *appv1alpha1.Database
+			patch PostgresPatch
+		}{
+			"disk grow": {
+				db:    makeDB("dpg-grow", appv1alpha1.DatabaseSpec{Name: "dpg-grow", Plan: "basic-256mb", StorageGB: 10}),
+				patch: PostgresPatch{DiskSizeGB: int32p(15)},
+			},
+			"plan change": {
+				db:    makeDB("dpg-plan", appv1alpha1.DatabaseSpec{Name: "dpg-plan", Plan: "1c-2g", StorageGB: 10}),
+				patch: PostgresPatch{Plan: strp("pro-4gb")},
+			},
+		} {
+			svc, _ := newService(tc.db)
+			svc.Clock = func() time.Time { return storageRulesNow }
+			gate := &countingBillingGate{enforced: map[string]bool{enforcedWS: true}}
+			svc.Billing = gate
+			if _, err := svc.UpdatePostgres(context.Background(), tc.db.Name, tc.patch); !errors.Is(err, core.ErrBillingEnforced) {
+				t.Fatalf("%s under enforcement = %v, want ErrBillingEnforced", name, err)
+			}
+			if gate.calls != 1 {
+				t.Fatalf("%s consulted the billing gate %d times, want 1", name, gate.calls)
+			}
 		}
 	})
 }
