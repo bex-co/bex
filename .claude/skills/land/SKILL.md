@@ -125,6 +125,8 @@ If `git pull --rebase` changed `HEAD` (remote had new commits), re-run `bash scr
 git push origin main
 ```
 
+If the clone has run `bash scripts/install-git-hooks.sh` (idempotent), a `pre-push` hook refuses a push to `main` whose tree has no recorded passing gate and says what to run; never `--no-verify`. `python3 scripts/loopx-guard.py pushcheck` shows the verdict ahead of the push.
+
 If the push is rejected (non-fast-forward), repeat Step 5 (pull with rebase, resolve any conflicts, re-run `bash scripts/ship-gates.sh origin/main` — fast when remote left your suite's inputs untouched — and retry push). Do not force-push to `main`.
 
 If the push is rejected by **push protection** (`GH013: Repository rule violations found` naming `GITHUB PUSH PROTECTION` and a secret type, w3-routine/m365), a commit carries a credential in a format GitHub recognizes. Never follow the "allow the secret" URL, and never bypass it any other way.

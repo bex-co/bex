@@ -147,6 +147,13 @@
 #   log=      absolute path of the run's stdout+stderr
 # Gates run against HEAD's committed tree, so a verdict holds for exactly that
 # tree= and for no other.
+#
+# A foreground run (no --detach) records its verdict in the same file (w2/134),
+# with log= empty, unless a live run already owns the file. The pre-push hook
+# (scripts/githooks/pre-push, installed by scripts/install-git-hooks.sh) asks
+# `loopx-guard.py pushcheck` for a state=passed whose base= is origin/main and
+# whose tree= is that of the pushed commit; a run with another base proves
+# nothing about a push to main and does not count.
 set -euo pipefail
 
 fixes_red_main=0
@@ -228,7 +235,7 @@ if [ "$detach" = 1 ]; then
     st_pid=$BASHPID
     status_write running ""
     rc=0
-    bash "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
+    BEX_SHIP_GATES_DETACHED=1 bash "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
     if [ "$rc" = 0 ]; then status_write passed "$(date +%s)" 0; else status_write failed "$(date +%s)" "$rc"; fi
   ) >/dev/null 2>&1 </dev/null &
   disown $! 2>/dev/null || true
@@ -242,6 +249,25 @@ if [ "$detach" = 1 ]; then
   }
   cat "$status_file"
   exit 0
+fi
+
+# A foreground run records its verdict in the same status file (w2/134), so the
+# pre-push hook (scripts/githooks/pre-push, loopx-guard.py pushcheck) accepts a
+# push after either way of running the gate. It leaves alone a status file
+# whose run is still live (a detached run, or another foreground one) and the
+# detached child, whose wrapper writes the verdict.
+status_finish() { :; }
+if [ -z "${BEX_SHIP_GATES_DETACHED:-}" ] && mkdir -p "$(dirname "$status_file")" 2>/dev/null \
+  && ! { [ -f "$status_file" ] && [ "$(status_get state)" = running ] && status_pid_alive "$(status_get pid)"; }; then
+  st_run="$$-$(date +%s)" st_pid=$$ st_head=$(git rev-parse HEAD) st_tree=$(git rev-parse 'HEAD^{tree}')
+  st_base=$base st_started=$(date +%s) st_log=""
+  status_write running "" 2>/dev/null || true
+  status_finish() { # <exit status of the run>
+    if [ "$(status_get run)" = "$st_run" ]; then
+      if [ "$1" = 0 ]; then status_write passed "$(date +%s)" 0; else status_write failed "$(date +%s)" "$1"; fi
+    fi 2>/dev/null || true
+  }
+  trap 'status_finish $?' EXIT
 fi
 
 # Dev hosts that install Node/Go under ~/.local/toolchains (and corepack shims
@@ -523,7 +549,7 @@ release_tree() {
   fi
   [ -z "$lock" ] || rm -rf "$lock"
 }
-trap release_tree EXIT
+trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
 # Every gate below that reads the tree must appear here.
 if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$native_changed$cli_changed$analytics_changed" ]; then

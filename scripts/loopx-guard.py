@@ -115,6 +115,13 @@ Modes:
                                 left in the tree that was not there at
                                 dispatch; clears the in-flight mark when it holds.
                                 <id> is an item, `routine:<name>`, or `ci:<slug>`
+    loopx-guard.py pushcheck [--hook]
+                                exit 1 unless ship-gates.sh recorded a pass
+                                (state=passed, base=origin/main) for the tree
+                                of HEAD; with --hook, for each ref the git
+                                pre-push hook pipes in on stdin that updates
+                                main. A push that changes only .pm/, docs/ or
+                                markdown is exempt (w2/134)
     loopx-guard.py settle       clear the in-flight mark by hand
     loopx-guard.py routine-due <wN>
                                 the next due routine on origin/main (JSON)
@@ -1664,6 +1671,98 @@ def cmd_hook() -> None:
     print(json.dumps({"decision": "block", "reason": note + reason}))
 
 
+# --- pushcheck (w2/134): no push to main without a recorded gate pass ---------
+
+SHIP_GATES = pathlib.Path(__file__).resolve().parent / "ship-gates.sh"
+GATE_WAIVER = "Gate not re-run after rebase:"  # the documented worker.md escape
+ZERO_SHA = "0" * 40
+GATE_BASES = ("origin/main", "refs/remotes/origin/main")
+
+
+def push_git(*args: str) -> subprocess.CompletedProcess:
+    """git in the directory the hook or the caller runs from (the hook's cwd is the work tree)."""
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+
+
+def exempt_path(path: str) -> bool:
+    """Paths whose change ship-gates.sh sends to no suite: the board, docs and markdown."""
+    return path.startswith((".pm/", "docs/")) or path.endswith(".md")
+
+
+def push_is_exempt(local: str, remote: str) -> bool:
+    """True when every file the push changes is board, docs or markdown (and at least one differs)."""
+    base = remote if remote != ZERO_SHA else "origin/main"
+    diff = push_git("diff", "--name-only", "-z", f"{base}...{local}")
+    if diff.returncode != 0:
+        return False  # cannot tell what changes: gate it
+    paths = [p for p in diff.stdout.split("\0") if p]
+    return bool(paths) and all(exempt_path(p) for p in paths)
+
+
+def gate_status() -> dict[str, str]:
+    """ship-gates.sh --status as a dict; its own exit status carries running/none."""
+    proc = subprocess.run(["bash", str(SHIP_GATES), "--status"], capture_output=True, text=True, check=False)
+    facts = {}
+    for line in proc.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            facts.setdefault(key, value)
+    facts["_exit"] = str(proc.returncode)
+    return facts
+
+
+def pushcheck_refusal(local: str, remote: str) -> str | None:
+    """Why pushing LOCAL over REMOTE is refused, or None when it may go."""
+    tree = push_git("rev-parse", f"{local}^{{tree}}").stdout.strip()
+    if not tree:
+        return f"cannot read the tree of {local}"
+    if push_is_exempt(local, remote):
+        return None
+    body = push_git("log", "-1", "--format=%B", local).stdout
+    if any(line.startswith(GATE_WAIVER) for line in body.splitlines()):
+        print(f"pushcheck: allowed on the commit body's {GATE_WAIVER!r} line; say so in your notes", file=sys.stderr)
+        return None
+    facts = gate_status()
+    state = facts.get("state", "none")
+    how = (
+        "run `bash scripts/ship-gates.sh --detach origin/main`, poll `bash scripts/ship-gates.sh --status` "
+        "until it exits 0, then push again (a foreground `bash scripts/ship-gates.sh origin/main` records "
+        "the same verdict)"
+    )
+    if state == "passed" and facts.get("base") not in GATE_BASES:
+        return f"the recorded pass was for base {facts.get('base')!r}, not origin/main, so it proves nothing about a push to main: {how}"
+    if state == "passed" and facts.get("tree") == tree:
+        return None
+    if state == "passed":
+        return f"the recorded pass is for tree {facts.get('tree')}, but the push is tree {tree} (HEAD moved or was rebased since): {how}"
+    if state == "running":
+        return "a gate run is still in progress: poll `bash scripts/ship-gates.sh --status` until it leaves `running`, then push again"
+    if state == "failed":
+        return f"the last gate run failed (exit={facts.get('exit', '?')}; log {facts.get('log') or 'on the terminal'}): fix what it names, then {how}"
+    return f"no gate run is recorded for this repository: {how}"
+
+
+def cmd_pushcheck(args: list[str]) -> None:
+    if args not in ([], ["--hook"]):
+        usage()
+    if args:
+        pairs = []
+        for line in sys.stdin.read().splitlines():
+            fields = line.split()
+            if len(fields) == 4 and fields[2] == "refs/heads/main" and fields[1] != ZERO_SHA:
+                pairs.append((fields[1], fields[3]))
+    else:
+        head = push_git("rev-parse", "HEAD").stdout.strip()
+        remote = push_git("rev-parse", "--verify", "-q", "origin/main").stdout.strip() or ZERO_SHA
+        pairs = [(head, remote)] if head else []
+    for local, remote in pairs:
+        reason = pushcheck_refusal(local, remote)
+        if reason:
+            print(f"pushcheck: refusing the push to main: {reason}", file=sys.stderr)
+            sys.exit(1)
+    sys.exit(0)
+
+
 def parse_wait_options(args: list[str]) -> dict[str, float]:
     options = {
         "min": WAIT_MIN,
@@ -1736,6 +1835,8 @@ def main() -> None:
         cmd_wait(args[1], options)
     elif args[0] == "outcome" and len(args) >= 3:
         cmd_outcome(args[1], args[2], args[3:])
+    elif args[0] == "pushcheck":
+        cmd_pushcheck(args[1:])
     elif args[0] == "board" and len(args) == 2:
         cmd_board(args[1])
     elif args[0] == "dispatch" and len(args) == 2:

@@ -9,6 +9,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Foreground runs record their verdict (w2/134): keep every run here out of the
+# real status file, which the pre-push hook reads.
+export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -771,7 +774,6 @@ grep -qxF "toolchain-go env GOROOT" "$tmp/go-resolve.log" || fail "expected go f
 
 # --detach and --status (w2/133): the run's state and exit status come from a
 # status file, never from a pipeline.
-export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
 sg() { PATH="$tmp:$PATH" bash "$root/scripts/ship-gates.sh" "$@" >"$tmp/out" 2>"$tmp/err"; }
 status_is() { # <want exit> <want state>
   local rc=0
@@ -786,6 +788,7 @@ wait_state() { # <state>
   done
   fail "detached run never reached state=$1: $(cat "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/detach/gates.log" 2>&1)"
 }
+rm -f "$BEX_SHIP_GATES_STATUS_FILE" # earlier foreground runs recorded theirs
 rc=0
 sg --status || rc=$?
 [ "$rc" = 3 ] || fail "--status with no run recorded: want exit 3, got $rc"
@@ -824,6 +827,13 @@ grep -qx "exit=[1-9][0-9]*" "$tmp/out" || fail "failed status lacks the exit sta
 sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
 status_is 1 failed
 grep -qx "exit=255" "$tmp/out" || fail "a dead run must report exit=255: $(cat "$tmp/out")"
-unset BEX_SHIP_GATES_STATUS_FILE
+# a foreground run records its verdict too, for the pre-push hook (w2/134).
+rm -f "$BEX_SHIP_GATES_STATUS_FILE"
+stub "[$(r success completed 10)]"
+bash "$root/scripts/ship-gates.sh" HEAD >/dev/null 2>&1 || fail "foreground gate against HEAD failed"
+status_is 0 passed
+grep -qx "base=HEAD" "$tmp/out" || fail "foreground status lacks base=: $(cat "$tmp/out")"
+bash "$root/scripts/ship-gates.sh" no-such-ref >/dev/null 2>&1 && fail "a bad base ref passed"
+status_is 1 failed
 
 echo "ship-gates.test: ok"

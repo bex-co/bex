@@ -7,7 +7,7 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
 **Scope**
 
 - Do not pick another item. Do not touch other items' board entries except to record your own verdict on this one.
-- Do not run any `scripts/loopx-guard.py` mode other than `outcome` (`start`, `end`, `board`, `wait`, `dispatch`, `settle`, `routine-due`, `routine-done` belong to the orchestrator).
+- Do not run any `scripts/loopx-guard.py` mode other than `outcome` and `pushcheck` (`start`, `end`, `board`, `wait`, `dispatch`, `settle`, `routine-due`, `routine-done` belong to the orchestrator).
 - **Stop only what you started, remove only what you created.** Other sessions run gates, `go test` and browsers beside you. Record the pid of every process you start and stop it by that pid. Never `pkill`, `killall` or `pkill -f` by name or pattern, which also ends a teammate's `ship-gates.sh` or test run. Delete only files and directories you created in this run; a stray file you did not create (a `.playwright-mcp` leftover, a log, a build output) stays.
 - **A rebase that brought in new commits is followed by the gate.** After `git pull --rebase` (or any rebase) changes `HEAD`, run `bash scripts/ship-gates.sh origin/main` again before the push. Push without it only when the gate cannot run, and then say so in the commit body (`Gate not re-run after rebase: <why>`) and in `notes`.
 - Run your checks in the foreground and wait for them, with a long timeout where they need one. Never end your turn while a command of yours is still running in the background: the orchestrator would be woken by a result that is not one. The one exception is the ship gate, which can take 30 minutes while Bash caps a foreground command at 10: start it with `bash scripts/ship-gates.sh --detach origin/main` (it returns at once), poll `bash scripts/ship-gates.sh --status` every few minutes (exit 0 is a pass for the current `HEAD` tree, 1 failed or stale, 2 running, 3 never run; its `state=` and `exit=` lines are the verdict), and end no turn while it says `running`. Never pipe the gate through `tail`: read its exit status from `--status`. A rebase that changes `HEAD` makes the old pass stale, so `--detach` again.
@@ -111,6 +111,8 @@ Every item ends in exactly one of these on-disk states, applied as soon as the v
 Then run `npx prettier@3.4.2 --write` on the markdown you touched outside `.pm/`.
 
 ## 4. Ship it
+
+Before the first push in a clone, run `bash scripts/install-git-hooks.sh` (idempotent; it sets the clone-local `core.hooksPath` to `scripts/githooks`). Its `pre-push` hook runs `python3 scripts/loopx-guard.py pushcheck --hook` and refuses a push to `main` unless `ship-gates.sh` (detached or foreground) recorded a pass for the exact tree being pushed against `origin/main`. Run `python3 scripts/loopx-guard.py pushcheck` yourself ahead of `git push` to see the verdict early: exit 0 means the push will go. A refusal names what to run (`ship-gates.sh --detach origin/main`, then `--status`); never answer it with `--no-verify`, run the gate. Pushes that change only `.pm/`, `docs/` or markdown are exempt, and so is a tip commit whose body carries the `Gate not re-run after rebase: <why>` line rule in the list above allows.
 
 Invoke **`/land`** ([`.claude/skills/land/SKILL.md`](../land/SKILL.md)). Because you made the changes this session, `/land` runs session-aware: it stages exactly what you touched and writes the commit message from your knowledge.
 

@@ -1787,5 +1787,121 @@ class GateTest(RemoteFixture):
         self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
 
 
+class PushcheckTest(RemoteFixture):
+    """`pushcheck` refuses a push to main unless ship-gates.sh recorded a pass for its tree (w2/134)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.status = pathlib.Path(self._tmp.name) / "gates.status"
+        self.extra_env = {"BEX_SHIP_GATES_STATUS_FILE": str(self.status)}
+        self.local_commit("lego/code.go", "package code\n", push=False)
+
+    def tree(self, rev: str = "HEAD") -> str:
+        return self.git(self.repo, "rev-parse", f"{rev}^{{tree}}").strip()
+
+    def record(self, state: str = "passed", tree: str | None = None, base: str = "origin/main", exit_code: str = "0") -> None:
+        self.status.write_text(
+            f"state={state}\nrun=1-1\npid=1\nhead=x\ntree={tree or self.tree()}\nbase={base}\n"
+            f"started=1\nfinished=2\nexit={exit_code}\nlog=\n"
+        )
+
+    def check(self, *args: str, stdin: str = ""):
+        return subprocess.run(
+            [sys.executable, str(GUARD), "pushcheck", *args], cwd=self.repo, capture_output=True, text=True,
+            input=stdin, env=self.guard_env(), timeout=60, check=False,
+        )
+
+    def refused(self, *args: str, stdin: str = "") -> str:
+        result = self.check(*args, stdin=stdin)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("ship-gates.sh", result.stderr)
+        self.assertNotIn("no-verify", result.stderr)
+        return result.stderr
+
+    def hook_line(self, local: str = "HEAD") -> str:
+        remote = self.git(self.repo, "rev-parse", "origin/main").strip()
+        return f"refs/heads/main {self.git(self.repo, 'rev-parse', local).strip()} refs/heads/main {remote}\n"
+
+    def test_refuses_with_no_status_file(self) -> None:
+        self.assertIn("no gate run is recorded", self.refused())
+
+    def test_refuses_a_failed_run(self) -> None:
+        self.record("failed", exit_code="1")
+        self.assertIn("failed", self.refused())
+
+    def test_refuses_a_run_still_in_progress(self) -> None:
+        self.record("running", exit_code="")
+        # the dead pid=1 is not ours; a live one is what makes it `running`
+        sleeper = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        self.status.write_text(self.status.read_text().replace("pid=1\n", f"pid={sleeper.pid}\n"))
+        self.assertIn("in progress", self.refused())
+
+    def test_refuses_a_pass_for_another_tree(self) -> None:
+        self.record(tree="0" * 40)
+        self.assertIn("HEAD moved or was rebased", self.refused())
+
+    def test_refuses_a_pass_against_another_base(self) -> None:
+        self.record(base="HEAD")
+        self.assertIn("proves nothing", self.refused())
+
+    def test_accepts_a_pass_for_the_tree_of_head(self) -> None:
+        self.record()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_hook_mode_checks_the_pushed_commit_not_head(self) -> None:
+        first = self.git(self.repo, "rev-parse", "HEAD").strip()
+        self.record()
+        self.local_commit("lego/more.go", "package more\n", push=False)
+        self.refused("--hook", stdin=self.hook_line())  # HEAD moved past the passed tree
+        result = self.check("--hook", stdin=self.hook_line(first))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_hook_mode_ignores_other_branches_and_deletes(self) -> None:
+        sha = self.git(self.repo, "rev-parse", "HEAD").strip()
+        lines = f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\nrefs/heads/main {'0' * 40} refs/heads/main {sha}\n"
+        self.assertEqual(self.check("--hook", stdin=lines).returncode, 0)
+
+    def test_board_and_docs_only_pushes_are_exempt(self) -> None:
+        self.git(self.repo, "reset", "-q", "--hard", "origin/main")
+        self.local_commit(".pm/w2/134.md", "note\n", push=False)
+        self.local_commit("docs/x.md", "doc\n", push=False)
+        self.local_commit("README.md", "readme\n", push=False)
+        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.check("--hook", stdin=self.hook_line()).returncode, 0)
+        self.local_commit("scripts/tool.sh", "echo\n", push=False)  # one code file ends the exemption
+        self.refused()
+
+    def test_the_documented_waiver_line_lets_a_push_through(self) -> None:
+        self.git(self.repo, "commit", "-q", "--amend", "-m", "x\n\nGate not re-run after rebase: the gate host is offline")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("say so in your notes", result.stderr)
+
+    def test_the_installed_hook_stops_a_real_push_and_lets_a_gated_one_through(self) -> None:
+        install = self.repo / "scripts"
+        install.mkdir(exist_ok=True)
+        repo_scripts = GUARD.parent
+        for name in ("install-git-hooks.sh", "loopx-guard.py", "pm_gates.py", "ship-gates.sh"):
+            (install / name).write_text((repo_scripts / name).read_text())
+        (install / "githooks").mkdir(exist_ok=True)
+        hook = install / "githooks" / "pre-push"
+        hook.write_text((repo_scripts / "githooks" / "pre-push").read_text())
+        hook.chmod(0o755)
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "-q", "-m", "tooling")
+        for _ in range(2):  # idempotent
+            done = subprocess.run(["bash", str(install / "install-git-hooks.sh")], capture_output=True, text=True, env=self.guard_env())
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git(self.repo, "config", "--local", "core.hooksPath").strip(), "scripts/githooks")
+        refused = subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True, env=self.guard_env())
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("no gate run is recorded", refused.stderr)
+        self.record()
+        pushed = subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True, env=self.guard_env())
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
