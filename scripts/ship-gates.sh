@@ -616,6 +616,11 @@ prepare_tree() {
     git worktree prune
     git worktree add -q --force --detach "$tree" "$head"
   fi
+  # A new worktree inherits the caller's sparse patterns. Gate 19 needs
+  # every link target, including board history omitted by scripts.yml.
+  if [ "$(git -C "$tree" config --bool core.sparseCheckout)" = true ]; then
+    git -C "$tree" sparse-checkout disable
+  fi
   echo "ship-gates: testing $(git rev-parse --short HEAD) in $tree" >&2
   cd "$tree"
 }

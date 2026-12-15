@@ -225,8 +225,12 @@ echo '[Note](done/001.md)' >"$repo/.pm/w8/README.md"
 if gate HEAD~1; then fail "an uncommitted link repair hid a broken HEAD"; fi
 grep -Fq '.pm/w8/README.md:1 -> 001.md' "$tmp/err" || fail "missing broken HEAD link: $(cat "$tmp/err")"
 commit fix-board-link
+# A detached candidate can inherit the scripts workflow's sparse checkout.
+# The target exists in HEAD even if that checkout excluded board history.
+git -C "$tmp/tree" sparse-checkout set --no-cone '/*' '!/.pm/w8/done/'
+[ ! -e "$tmp/tree/.pm/w8/done/001.md" ] || fail "sparse fixture still has the target"
 echo '[Note](001.md)' >"$repo/.pm/w8/README.md"
-gate HEAD~1 || fail "an uncommitted broken link blocked a clean HEAD: $(cat "$tmp/err")"
+gate HEAD~1 || fail "sparse checkout or local broken link blocked a clean HEAD: $(cat "$tmp/err")"
 git -C "$repo" restore .pm/w8/README.md
 [ ! -e "$tmp/yarn.log" ] || fail "a board-only push ran yarn"
 # Gates 16-18 each block before any suite runs: markdown prettier would
