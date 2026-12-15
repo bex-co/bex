@@ -201,9 +201,17 @@ func TestTheHelpersRegistryEntryNamesTheCommandAndTheHelper(t *testing.T) {
 	needProc(t)
 	useExecHelper(t, builtExecHelper(t, ""))
 	dir := t.TempDir()
-	cmd, out, _ := registeredCommand(t, filepath.Join(dir, "exe-h5"), `cat `+filepath.Join(dir, "exe-h5.run")+`; echo "$$ $PPID"`)
+	// Use only shell builtins. Starting cat would give a late writer time
+	// to catch up. The command must keep its arguments and stdin, too.
+	reg := filepath.Join(dir, "exe-h5")
+	cmd, out, errOut := registeredCommand(t, reg, `IFS= read -r entry < "$REG.run" || exit 8
+[ ! -e /proc/$$/fd/3 ] && [ "$0" = bash ] && [ "$#" = 0 ] || exit 9
+IFS= read -r input && [ "$input" = hello ] || exit 10
+printf '%s\n%s %s\n' "$entry" "$$" "$PPID"`)
+	cmd.Env = append(cmd.Env, "REG="+reg)
+	cmd.Stdin = strings.NewReader("hello\n")
 	if code := commandExitCode(t, cmd.Run()); code != 0 {
-		t.Fatalf("exit %d", code)
+		t.Fatalf("exit %d (stderr %q)", code, errOut)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 {
@@ -211,12 +219,29 @@ func TestTheHelpersRegistryEntryNamesTheCommandAndTheHelper(t *testing.T) {
 	}
 	entry, ids := strings.Fields(lines[0]), strings.Fields(lines[1])
 	if len(entry) != 4 || len(ids) != 2 || entry[0] != ids[0] || entry[2] != ids[1] {
-		t.Fatalf("entry %q, want the command %s and the helper %s with their start times", lines[0], ids[0], ids[1])
+		t.Fatalf("entry %q, want command and helper %q with their start times", lines[0], ids)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "exe-h5.*")); len(left) != 0 {
 		t.Errorf("the helper left %v", left)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "exits")); !bytes.HasPrefix(b, []byte("exe-h5 0 ")) {
 		t.Errorf("exits = %q", b)
+	}
+}
+
+// If the helper cannot publish the entry, the fallback must run the
+// command exactly once, after recording the shell's own PIDs.
+func TestTheHelperHandsBackBeforeRunningAnUnregisteredCommand(t *testing.T) {
+	needProc(t)
+	useExecHelper(t, builtExecHelper(t, ""))
+	reg := filepath.Join(t.TempDir(), "exe-h6")
+	if err := os.Mkdir(reg+".run.new", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd, out, errOut := registeredCommand(t, reg, `echo ran
+read -r pid start parent pstart < "$REG.run" && [ "$pid $parent" = "$$ $PPID" ]`)
+	cmd.Env = append(cmd.Env, "REG="+reg)
+	if code := commandExitCode(t, cmd.Run()); code != 0 || out.String() != "ran\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

@@ -123,11 +123,25 @@ func run(args []string) int {
 			readers, files[i] = append(readers, r), w
 		}
 	}
-	proc, err := os.StartProcess(shell, argv, &os.ProcAttr{
+	// The child owns the command's PID and session from the start. Wait
+	// for an explicit release on fd 3, then close it and replace the child
+	// in place. EOF before release (including loss of the helper) cancels
+	// the launch. Pass the command as data so the chosen shell alone reads it.
+	wait, release, err := os.Pipe()
+	if err != nil {
+		handBack()
+	}
+	const launch = `read -r _ <&3 || exit 127
+exec 3<&-
+exec "$@"`
+	// The last argument to -c sets $0 to the original shell name.
+	child := []string{"sh", "-c", launch, "bex-exec", shell, "-c", command, argv0}
+	proc, err := os.StartProcess("/bin/sh", child, &os.ProcAttr{
 		Env:   env,
-		Files: files,
+		Files: append(files, wait),
 		Sys:   &syscall.SysProcAttr{Setsid: true},
 	})
+	_ = wait.Close()
 	if readers != nil {
 		// The command holds the write ends now: each copy ends once the
 		// command, and every process it left holding its stream, closed it.
@@ -135,15 +149,24 @@ func run(args []string) int {
 		_ = files[2].Close()
 	}
 	if err != nil {
+		_ = release.Close()
 		handBack()
 	}
+	if err := writeRun(reg, proc.Pid); err != nil {
+		// The shell fallback records itself directly. Reap the waiting
+		// child first so only one path can run the command.
+		_ = release.Close()
+		_, _ = proc.Wait()
+		handBack()
+	}
+	_, _ = release.WriteString("\n")
+	_ = release.Close()
+
 	var copies sync.WaitGroup
 	streams := []*os.File{os.Stdout, os.Stderr}
 	for i, r := range readers {
 		copies.Go(func() { copyStream(r, streams[i], &lineLog{w: logFile, mark: "oe"[i]}) })
 	}
-	self := os.Getpid()
-	writeRun(reg, fmt.Sprintf("%d %s %d %s\n", proc.Pid, startTime(proc.Pid), self, startTime(self)))
 	code := 127
 	if state, err := proc.Wait(); err == nil {
 		code = exitCode(state)
@@ -200,11 +223,18 @@ func splitRegistry(reg string) (dir, id string) {
 
 // writeRun replaces the registry entry whole, so a probe reads either line
 // and never a half-written one.
-func writeRun(reg, line string) {
+func writeRun(reg string, pid int) error {
+	self := os.Getpid()
+	line := fmt.Sprintf("%d %s %d %s\n", pid, startTime(pid), self, startTime(self))
 	tmp := reg + ".run.new"
-	if os.WriteFile(tmp, []byte(line), 0o666) == nil {
-		_ = os.Rename(tmp, reg+".run")
+	if err := os.WriteFile(tmp, []byte(line), 0o666); err != nil {
+		return err
 	}
+	if err := os.Rename(tmp, reg+".run"); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // startTime is field 22 of /proc/<pid>/stat, the process's start time in
