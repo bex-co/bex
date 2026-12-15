@@ -1,6 +1,6 @@
 # w1 · m1200 — Delete or suspend, a member's view without permission, and a static site's Publish Directory read as Render's
 
-**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../blocked/m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** todo (t001–t006 and t008–t010 done; t007, the production walk, and t011 remain)
+**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** blocked (t001–t006 and t008–t010 done in `732a442d2f` and `6891292baf`; t007's production walk waits until production's pin carries `6891292baf`, then t011 closes out)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@ Total: **11 tasks, about 8h**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w1/283](../done/283.md) on 2026-12-15 by `/loopx w1`; filed by [w1/m1125](../blocked/m1125/README.md) t006 from [service-settings-page](../../../docs/render-artifacts/service-settings-page.md).
+- **Source:** promoted from [w1/283](../../done/283.md) on 2026-12-15 by `/loopx w1`; filed by [w1/m1125](../m1125/README.md) t006 from [service-settings-page](../../../../docs/render-artifacts/service-settings-page.md).
 - **Evidence (2026-12-15):** Render's public dashboard bundle, read without sign-in (entry `index-DIMk472h.js`, 504 chunks, the Settings pages in `index-C1TLYQNg.js`). Chunk hashes and minified names change with every Render deploy, so find the code by the strings quoted here.
   - `title:\`Delete or suspend\``'s component is a bare `ButtonGroup` (`inline-flex flex-wrap gap-4`) of the delete button then the suspend button. The page template draws each item's component alone, so the section has no card and no heading; only the index names it.
   - Delete: `kind:\`critical\``, a delete icon, `Delete ${userFacingType}`. Its dialog is titled the same, `size: large`, `sudoCommand: sudo delete ${type.toLowerCase()} ${name}`, and reads "All resources for **_name_** will stop working immediately. This action cannot be undone." then "Are you sure you want to delete this _type_?". A failure reads "Unable to fully delete the service. Try again?". On success Render opens the service's project, or `/` when it is in none. Without permission: the same button disabled, in a tooltip carrying the permission's message.
@@ -37,11 +37,11 @@ Total: **11 tasks, about 8h**.
   - No permission: Build's and Deploy's items each draw `ProtectedElements`' card when `updateServer.hasPermission === false`: a `Block` whose title is an `h2` (`type-heading-03`) reading "Build & Deploy" (or "Deploy" for an image) beside a ProtectedEnvironment icon whose tooltip is the permission's message, by default "You do not have permission to perform this action.", and no rows.
   - Publish Directory, in Build after Build Command: "The relative path of the directory containing built assets to publish. Examples: `./build`, `dist` and `frontend/build`." (mutation `updateServerStaticPublishPath`).
   - bex at `39a1595b19`: `delete-or-suspend-section.tsx` is a card titled "Delete or suspend"; `delete-service-row.tsx` draws a sentence above "Delete Service" and a "Delete {name}?" dialog; `suspend-service-row.tsx` a sentence above "Suspend" or "Resume" and a confirmation with no phrase to type; every Build and Deploy row is held by `useCapabilityGate("canCreate")` with the role's reason; `settings-sections.ts` pushes `static-site` after Deploy, whose `StaticSiteSection` holds `PublishPathRow` and links to Redirects and Headers.
-- **Not a duplicate of:** [w1/m1125](../blocked/m1125/README.md), which put the sections in Render's order and left these three as they were; [w21/056](../../w21/blocked/056.md), which is about refusing a publish directory that leaves the checkout, not where the row sits. No open item covers them.
-- **Left out:** the services list's row Suspend and Delete ([`service-row-actions.tsx`](../../../dashboard/src/features/services/components/service-row-actions.tsx)); t008 checks them against Render's list and files what differs. Datastores' and env groups' delete sections. Any API change.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Not a duplicate of:** [w1/m1125](../m1125/README.md), which put the sections in Render's order and left these three as they were; [w21/056](../../../w21/blocked/056.md), which is about refusing a publish directory that leaves the checkout, not where the row sits. No open item covers them.
+- **Left out:** the services list's row Suspend and Delete ([`service-row-actions.tsx`](../../../../dashboard/src/features/services/components/service-row-actions.tsx)); t008 checks them against Render's list and files what differs. Datastores' and env groups' delete sections. Any API change.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render finds Delete, Suspend and Publish Directory where Render puts them, and a member without permission sees what Render shows them.
-- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../blocked/m1128/README.md) and [w1/284](../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
+- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../m1128/README.md) and [w1/284](../../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
 - **Render parity:** included: dashboard changes only, no REST, GraphQL or MCP change.
 
 ## Triage (2026-12-15, `/loopx w1`)
