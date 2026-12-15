@@ -67,8 +67,10 @@ import (
 // for deploy_ended and build_ended (w3/m302). w22/m984 kept it at 26: the list
 // answers only Render's event types unless includeBexEvents=true, and the
 // entry that excused every bex-named type now excuses one only in the
-// response to that request.
-const allowlistSize = 26
+// response to that request. Round 14 (w2/m1156) lowered it to 23: the
+// re-pinned postgresVersion enum lists 19, which drops the three entries that
+// excused it.
+const allowlistSize = 23
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
 	n := 0
