@@ -1,25 +1,47 @@
-import { CodegenConfig } from "@graphql-codegen/cli";
+import type { CodegenConfig } from "@graphql-codegen/cli";
 import { config as dotenvConfig } from "dotenv";
-import { resolve } from "path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-// Load environment variables from .env file
-dotenvConfig({ path: resolve(__dirname, ".env") });
+const CODEGEN_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_API_URL = "http://localhost:8090/graphql";
 
-// Points at bex-api's GraphQL endpoint (docs/ADR006-bex-api.md — POST /graphql):
-// VITE_API_URL from .env, falling back to a local bex-api dev instance.
-const apiUrl = process.env.VITE_API_URL || "http://localhost:8090/graphql";
+// Default offline schema: the backend's golden SDL, kept in lockstep with
+// bex-api's served schema by TestGraphQLSchemaMatchesTheGolden
+// (lego/backend/internal/api/schema_golden_test.go).
+export const DEFAULT_SCHEMA_PATH = resolve(
+  CODEGEN_DIR,
+  "../lego/backend/internal/api/testdata/schema.graphql",
+);
 
-// Every bex-api route requires a real credential (docs/ADR012-auth.md) — introspection
-// is no exception. Export CODEGEN_SESSION_TOKEN (an Ory session token — the
-// dashboard's own auth mechanism; log in, or mint one via Kratos's registration
-// API) before running `yarn codegen` so it can reach the schema.
-const sessionToken = process.env.CODEGEN_SESSION_TOKEN;
+// Load environment variables from .env file (e.g. VITE_API_URL for live-server
+// overrides when CODEGEN_SESSION_TOKEN is also supplied).
+dotenvConfig({ path: resolve(CODEGEN_DIR, ".env"), quiet: true });
 
-// SCHEMA_JSON, when set, points at a GraphQL introspection JSON file so codegen
-// can regenerate offline without a live bex-api — dump it from the backend with
-// `SCHEMA_DUMP_PATH=... go test ./internal/api -run TestDumpGraphQLSchema`
-// (internal/api/schema_dump_test.go). Unset => the live-endpoint path below.
-const schemaJSON = process.env.SCHEMA_JSON;
+// Schema resolution order:
+// 1. SCHEMA_JSON — explicit introspection JSON or SDL file path (dump JSON via
+//    `SCHEMA_DUMP_PATH=... go test ./internal/api -run TestDumpGraphQLSchema`).
+// 2. CODEGEN_SESSION_TOKEN — live bex-api GraphQL endpoint (VITE_API_URL or
+//    http://localhost:8090/graphql, docs/ADR006-bex-api.md) authenticated with
+//    an Ory session token via X-Session-Token (docs/ADR012-auth.md).
+// 3. DEFAULT_SCHEMA_PATH — checked-in backend golden SDL (works offline with
+//    zero env vars; VITE_API_URL alone in .env does not switch to HTTP).
+export function resolveCodegenSchema(
+  env: NodeJS.ProcessEnv = process.env,
+): NonNullable<CodegenConfig["schema"]> {
+  const schemaJSON = env.SCHEMA_JSON?.trim();
+  if (schemaJSON) {
+    return schemaJSON;
+  }
+
+  const sessionToken = env.CODEGEN_SESSION_TOKEN?.trim();
+  if (sessionToken) {
+    const apiUrl = env.VITE_API_URL?.trim() || DEFAULT_API_URL;
+    return [{ [apiUrl]: { headers: { "X-Session-Token": sessionToken } } }];
+  }
+
+  return DEFAULT_SCHEMA_PATH;
+}
 
 const typeConfig = {
   avoidOptionals: {
@@ -54,21 +76,7 @@ const AGENT_SESSIONS_DOCUMENTS = "src/features/agent-sessions/**/*.graphql";
 
 const config: CodegenConfig = {
   overwrite: true,
-  // The `typescript` (full-schema) plugin currently throws inside the
-  // generator — "Cannot read properties of undefined (reading 'find')" — for
-  // *any* schema, including `type Query { hello: String }`, so it is a broken
-  // plugin install rather than anything about bex's schema. Codegen aborts all
-  // outputs on any error, which made even the healthy `typescript-operations`
-  // target unregenerable. Allowing partial output keeps definitions.ts (what
-  // every operation imports) refreshable; schema-types.ts simply retains its
-  // previous contents and needs a hand-edit for new types until the plugin is
-  // repaired. Re-check on the next @graphql-codegen bump and drop this.
-  allowPartialOutputs: true,
-  schema: schemaJSON
-    ? schemaJSON
-    : sessionToken
-      ? [{ [apiUrl]: { headers: { "X-Session-Token": sessionToken } } }]
-      : apiUrl,
+  schema: resolveCodegenSchema(),
   // Each operations output names its own documents (below): a top-level list
   // would add every document to every output.
   // Don't exit with non-zero status when there are no documents
