@@ -1,11 +1,9 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Zap } from "lucide-react";
-import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { CardContent } from "@/common/components/ui/card";
+import { PaidBadge, PaidBadgeSkeleton } from "@/common/components/paid-badge";
 import {
-  ReservedBadge,
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
@@ -55,7 +53,6 @@ const FOOTER_CLASS =
   "bg-muted/40 -mb-5 flex flex-col items-start gap-4 rounded-b-xl border-t px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:py-3";
 const FOOTER_TEXT_CLASS =
   "flex min-w-0 flex-col items-start gap-4 sm:flex-row sm:items-center";
-const BADGE_CLASS = "uppercase";
 
 /** The strip itself: drawn under a gated section's rows, never otherwise. */
 export function PaidOnlyFooter({
@@ -69,10 +66,7 @@ export function PaidOnlyFooter({
   return (
     <div role="note" data-paid-only="footer" className={FOOTER_CLASS}>
       <span className={FOOTER_TEXT_CLASS}>
-        <Badge variant="secondary" className={BADGE_CLASS}>
-          <Zap aria-hidden="true" />
-          {t("services.paidOnlyBadge")}
-        </Badge>
+        <PaidBadge>{t("services.paidOnlyBadge")}</PaidBadge>
         <span className="text-sm">{message}</span>
       </span>
       <Button asChild size="sm" className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}>
@@ -91,10 +85,7 @@ export function PaidOnlyFooterSkeleton({ message }: { message: string }) {
   return (
     <div data-skeleton-item="paid-only-footer" className={FOOTER_CLASS}>
       <span className={FOOTER_TEXT_CLASS}>
-        <ReservedBadge variant="secondary" className={BADGE_CLASS}>
-          <Zap aria-hidden="true" />
-          {t("services.paidOnlyBadge")}
-        </ReservedBadge>
+        <PaidBadgeSkeleton>{t("services.paidOnlyBadge")}</PaidBadgeSkeleton>
         <span className="relative text-sm">
           <ReservedText>{message}</ReservedText>
         </span>

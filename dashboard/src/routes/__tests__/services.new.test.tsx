@@ -2811,25 +2811,31 @@ describe("NewServicePage Advanced: Health Check Path and Pre-Deploy Command (w4/
     },
   );
 
-  it("disables Pre-Deploy Command on Free with Render's sentence, and enables it on a paid plan", async () => {
+  // Render's create form draws the same GatedInput as Settings (w1/285): the
+  // field locked, with Render's sentence as its lock's tooltip and no note.
+  it("locks Pre-Deploy Command on Free with Render's tooltip, and enables it on a paid plan", async () => {
     const user = userEvent.setup();
     renderPage();
     await pickRepo(user);
     await openAdvanced(user);
     // A web service opens on the first tier, Free.
     expect(preDeploy()).toBeDisabled();
-    expect(preDeploy()).toHaveAccessibleDescription(
-      expect.stringContaining(
+    const lock = screen.getByRole("button", { name: "Gated feature" });
+    expect(lock.closest("[data-gated-input]")).toContainElement(preDeploy());
+    expect(
+      screen.queryByText(
         "Pre-Deploy Command is available for paid instances only.",
       ),
+    ).not.toBeInTheDocument();
+    lock.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Pre-Deploy Command is available for paid instances only.",
     );
 
     await user.click(screen.getByRole("radio", { name: /Starter/i }));
     expect(preDeploy()).toBeEnabled();
     expect(
-      screen.queryByText(
-        "Pre-Deploy Command is available for paid instances only.",
-      ),
+      screen.queryByRole("button", { name: "Gated feature" }),
     ).not.toBeInTheDocument();
   });
 

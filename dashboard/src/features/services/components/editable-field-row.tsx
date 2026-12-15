@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ChevronDown, Loader2, Lock, Pencil } from "lucide-react";
+import { ChevronDown, Loader2, Pencil } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { Button } from "@/common/components/ui/button";
@@ -21,10 +21,9 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Combobox, type ComboboxOption } from "@/common/components/ui/combobox";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/common/components/ui/tooltip";
+  GATED_INPUT_CLASS,
+  GatedControl,
+} from "@/common/components/gated-control";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
@@ -438,8 +437,7 @@ export function EditableFieldRow({
                 editingLineClass,
                 mono && "font-mono text-sm",
                 readModeClass,
-                // Clear of the gate's lock.
-                gated != null && "pr-9",
+                gated != null && GATED_INPUT_CLASS,
               )}
               onChange={(event) => updateDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -531,39 +529,6 @@ export function EditableFieldRow({
           onConfirm={() => void persist()}
         />
       )}
-    </div>
-  );
-}
-
-/**
- * Render's GatedInput around a row's input (w1/m1126): the lock sits inside
- * the input's right edge, and its tooltip (on hover, or on focus from the
- * keyboard) carries the reason. Without a message the input renders as is.
- */
-function GatedControl({
-  message,
-  children,
-}: {
-  message: ReactNode;
-  children: ReactNode;
-}) {
-  const { t } = useTranslations();
-  if (message == null) return <>{children}</>;
-  return (
-    <div className="relative min-w-0 flex-1" data-gated-input="">
-      {children}
-      <Tooltip>
-        <TooltipTrigger
-          type="button"
-          aria-label={t("services.gatedFeature")}
-          className="text-foreground focus-visible:outline-ring absolute inset-y-0 right-3 my-auto flex size-5 items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          <Lock aria-hidden="true" className="size-4" />
-        </TooltipTrigger>
-        <TooltipContent side="left" className="max-w-60 text-center">
-          {message}
-        </TooltipContent>
-      </Tooltip>
     </div>
   );
 }

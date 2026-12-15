@@ -19,6 +19,10 @@ const badgeVariants = cva(
           "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         success:
           "border-transparent bg-emerald-600/15 text-emerald-800 dark:text-emerald-400",
+        // Render's Paid badge (w1/285): its `pro` tier's colours, its bolt in
+        // the tier's icon colour, and 12 px monospace capitals in a 20 px box
+        // (its small Badge with `type-mono-00-caps`).
+        paid: "h-5 border-transparent bg-(--badge-paid-background) px-1.5 py-0 font-mono font-normal tracking-[0.24px] text-(--badge-paid-text) uppercase [&>svg]:text-(--badge-paid-icon)",
       },
     },
     defaultVariants: {

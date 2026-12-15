@@ -90,7 +90,7 @@ export function ReservedBadge({
   className,
   children,
 }: {
-  variant: "secondary" | "outline";
+  variant: "secondary" | "outline" | "paid";
   region?: string;
   /** The ready badge's own classes, beyond its variant's. */
   className?: string;

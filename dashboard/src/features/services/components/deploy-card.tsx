@@ -90,8 +90,10 @@ export function DeployCard({
   showPreDeployCommand: boolean;
   /**
    * Render's pre-deploy command is a paid-plan feature (w8/m131): on Free the
-   * field is Render's locked input, its lock's tooltip saying so (w1/m1126).
-   * A legacy value stays visible and clearable.
+   * field is Render's locked input, its lock's tooltip saying so (w1/m1126),
+   * whatever it holds, as Render's is (w1/285). A command saved before w8/m131
+   * stays visible; the API clears it (`preDeployCommand: ""`), and so does a
+   * move from a paid plan to Free (w4/762).
    */
   freePlan?: boolean;
   /** False for a static site, which runs no container. */
@@ -112,8 +114,6 @@ export function DeployCard({
   const { setStartCommand, busy: commandBusy } = useStartCommand(copy.toasts);
   const { setPreDeployCommand, busy: preDeployBusy } = usePreDeployCommand();
   const startCommand = commandKind === "start";
-  const preDeployPaidOnly = freePlan && !preDeployCommand;
-
   const preDeployRow = showPreDeployCommand && (
     <EditableFieldRow
       label={t("services.preDeployLabel")}
@@ -129,7 +129,7 @@ export function DeployCard({
       busy={preDeployBusy}
       disabled={createDisabled}
       disabledReason={createReason}
-      gated={preDeployPaidOnly ? t("services.preDeployPaidOnly") : undefined}
+      gated={freePlan ? t("services.preDeployPaidOnly") : undefined}
       // The save starts a deploy that runs the new command first (w4/616).
       confirm={{
         title: (value) => t("services.preDeployConfirmTitle", { value }),

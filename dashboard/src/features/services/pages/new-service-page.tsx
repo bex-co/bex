@@ -850,25 +850,24 @@ export function NewServicePage({
                   />
                 ) : null}
 
-                {/* On Free the field is disabled and empty, as Render's gated
-                    input is; the draft comes back with a paid plan and is
-                    never sent on Free. */}
+                {/* On Free the field is Render's GatedInput, empty and
+                    locked with its tooltip, as Settings' row is; the draft
+                    comes back with a paid plan and is never sent on Free. */}
                 {shape.showPreDeployCommand ? (
                   <CreateTextField
                     id="svc-pre-deploy-command"
                     label={t("services.preDeployLabel")}
                     optional
                     mono
-                    disabled={shape.preDeployPaidOnly}
-                    value={shape.preDeployPaidOnly ? "" : form.preDeployCommand}
-                    onChange={(preDeployCommand) => set({ preDeployCommand })}
-                    placeholder={t("services.preDeployPlaceholder")}
-                    description={t("services.preDeployHint")}
-                    hint={
+                    gated={
                       shape.preDeployPaidOnly
                         ? t("services.preDeployPaidOnly")
                         : undefined
                     }
+                    value={shape.preDeployPaidOnly ? "" : form.preDeployCommand}
+                    onChange={(preDeployCommand) => set({ preDeployCommand })}
+                    placeholder={t("services.preDeployPlaceholder")}
+                    description={t("services.preDeployHint")}
                   />
                 ) : null}
 

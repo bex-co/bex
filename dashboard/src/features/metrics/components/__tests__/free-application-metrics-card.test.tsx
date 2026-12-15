@@ -37,6 +37,8 @@ describe("FreeApplicationMetricsCard (w4/m728)", () => {
     expect(banner).toHaveTextContent(
       "PaidUpgrade to any paid compute plan to view application metrics like memory and CPU usage.Upgrade",
     );
+    // Render's Paid badge, the one every paid-only notice draws (w1/285).
+    expect(banner.querySelector("[data-paid-badge]")).toHaveTextContent("Paid");
     const docs = within(banner).getByRole("link", {
       name: "application metrics",
     });

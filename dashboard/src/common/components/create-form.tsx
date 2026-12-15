@@ -11,6 +11,10 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { HydrationFieldset } from "@/common/components/hydration-fieldset";
 import {
+  GATED_INPUT_CLASS,
+  GatedControl,
+} from "@/common/components/gated-control";
+import {
   Select,
   SelectContent,
   SelectTrigger,
@@ -108,8 +112,9 @@ export function CreateField({
  * A text input row. `description` is the row's standing copy in the label
  * column; `hint` is copy that follows the value (a schedule preview, a
  * required-field reminder) and sits under the input, where `error` replaces
- * it. The input names whichever applies to assistive technology. A `disabled`
- * row says why in its `hint`.
+ * it. The input names whichever applies to assistive technology. A `gated`
+ * row is Render's GatedInput: the input disabled, with a lock inside its
+ * right edge whose tooltip carries the reason (w1/285).
  */
 export function CreateTextField({
   id,
@@ -123,7 +128,7 @@ export function CreateTextField({
   optional,
   required,
   mono = false,
-  disabled = false,
+  gated,
   valuePrefix,
 }: {
   id: string;
@@ -138,7 +143,8 @@ export function CreateTextField({
   required?: boolean;
   /** Commands and paths read in the monospace face, as on Render. */
   mono?: boolean;
-  disabled?: boolean;
+  /** Why the field is locked, as its lock's tooltip; the input is disabled. */
+  gated?: ReactNode;
   /** Display-only prompt prefix before the input (e.g. "$" or "app/ $"). */
   valuePrefix?: string;
 }) {
@@ -149,21 +155,24 @@ export function CreateTextField({
       .filter(Boolean)
       .join(" ") || undefined;
   const input = (
-    <Input
-      id={id}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      placeholder={placeholder}
-      disabled={disabled}
-      autoComplete="off"
-      aria-invalid={Boolean(error)}
-      aria-describedby={describedBy}
-      className={cn(
-        CREATE_INPUT_CLASS,
-        mono && "font-mono",
-        valuePrefix && "flex-1",
-      )}
-    />
+    <GatedControl message={gated}>
+      <Input
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        disabled={gated != null}
+        autoComplete="off"
+        aria-invalid={Boolean(error)}
+        aria-describedby={describedBy}
+        className={cn(
+          CREATE_INPUT_CLASS,
+          mono && "font-mono",
+          valuePrefix && "flex-1",
+          gated != null && GATED_INPUT_CLASS,
+        )}
+      />
+    </GatedControl>
   );
   return (
     <CreateField

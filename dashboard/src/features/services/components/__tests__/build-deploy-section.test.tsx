@@ -266,12 +266,12 @@ describe("BuildDeploySection", () => {
     expect(setAutoDeployTrigger).toHaveBeenCalledWith("cron-bds", "commit");
   });
 
-  // Render's GatedInput (w1/m1126): on a Free service with no command the
-  // Pre-Deploy row is locked, and its lock's tooltip says why. A legacy
-  // command stays editable so it can be cleared.
+  // Render's GatedInput (w1/m1126): on a Free service the Pre-Deploy row is
+  // locked whatever it holds, as Render's is (w1/285), and its lock's tooltip
+  // says why.
   it.each([
     ["a Free service with no command", true, null, false],
-    ["a Free service with a legacy command", true, "npm run migrate", true],
+    ["a Free service with a legacy command", true, "npm run migrate", false],
     ["a paid service", false, null, true],
   ])(
     "gates the Pre-Deploy Command on the plan for %s (w8/m131)",
@@ -330,8 +330,7 @@ describe("BuildDeploySection", () => {
     );
   });
 
-  it("lets a Free service clear its legacy Pre-Deploy Command", async () => {
-    const user = userEvent.setup();
+  it("shows a Free service's legacy Pre-Deploy Command locked, with no Edit", () => {
     render(
       <BuildDeploySection
         serviceId="app"
@@ -342,19 +341,18 @@ describe("BuildDeploySection", () => {
         freePlan
       />,
     );
-    await user.click(
-      screen.getByRole("button", { name: "Edit Pre-Deploy Command" }),
+    // The saved command stays readable in the locked input, as on Render;
+    // the API or a move to Free from a paid plan clears it.
+    const input = screen.getByRole("textbox", { name: "Pre-Deploy Command" });
+    expect(input).toHaveValue("npm run migrate");
+    expect(input).toBeDisabled();
+    expect(input.closest("[data-gated-input]")).toContainElement(
+      screen.getByRole("button", { name: "Gated feature" }),
     );
-    await user.clear(
-      screen.getByRole("textbox", { name: "Pre-Deploy Command" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: "Save changes",
-      }),
-    );
-    expect(setPreDeployCommand).toHaveBeenCalledWith("app", "");
+    expect(
+      screen.queryByRole("button", { name: "Edit Pre-Deploy Command" }),
+    ).toBeNull();
+    expect(setPreDeployCommand).not.toHaveBeenCalled();
   });
 
   // Render's role table gives a Contributor no "Modify service

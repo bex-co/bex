@@ -2259,9 +2259,10 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(link?.lastElementChild).toHaveClass("size-3");
   });
 
-  it("draws the Free Pre-Deploy row locked with no note, editable with a command, and Optional badge on Docker/image commands only", () => {
+  it("draws the Free Pre-Deploy row locked with no note, a paid one editable, and Optional badge on Docker/image commands only", () => {
     // Render's locked input (w1/m1126): the lock sits inside the input, so
-    // the frame reserves no line under the row and no pencil beside it.
+    // the frame reserves no line under the row and no pencil beside it. A
+    // Free service's row is locked whatever it holds, as Render's is (w1/285).
     const preDeployRow = (card: Element | null | undefined) =>
       [
         ...(card?.querySelectorAll('[data-skeleton-row="editable-field"]') ??
@@ -2277,17 +2278,12 @@ describe("service settings structural card skeletons (w3/175)", () => {
       preDeployRow(freeImage)?.querySelector("[data-touch-spacer]"),
     ).not.toBeNull();
 
-    const freeWithCmd = settingsCard(
-      {
-        type: "web_service",
-        ...imageSource,
-        plan: "free",
-        preDeployCommand: "npm run migrate",
-      },
+    const paidImage = settingsCard(
+      { type: "web_service", ...imageSource, plan: "starter" },
       "deploy",
     );
     expect(
-      preDeployRow(freeWithCmd)?.querySelector("[data-touch-spacer]"),
+      preDeployRow(paidImage)?.querySelector("[data-touch-spacer]"),
     ).toBeNull();
 
     const nativeDeploy = settingsCard(web, "deploy");

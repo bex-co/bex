@@ -2777,12 +2777,14 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
   };
 
   it.each([
-    ["Free", "free", true],
-    ["paid", "starter", false],
+    ["Free", "free", true, null],
+    // Render locks the row whatever it holds (w1/285).
+    ["Free legacy-command", "free", true, "npm run migrate"],
+    ["paid", "starter", false, null],
   ])(
     "a %s web service's page and loading frame agree on the gates",
-    async (_, plan, gated) => {
-      const service = svc({ plan, ...REPO });
+    async (_, plan, gated, preDeployCommand) => {
+      const service = svc({ plan, preDeployCommand, ...REPO });
       serverState.service = service;
       const page = renderSettings();
       await screen.findByText("Maintenance Mode", {
@@ -2807,6 +2809,14 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
           gated ? [[expect.any(String), `Paid${sentence}Upgrade`]] : [],
         ),
       );
+      // Each footer's badge is Render's Paid badge.
+      for (const footer of document.querySelectorAll(
+        '[data-paid-only="footer"]',
+      )) {
+        expect(footer.querySelector("[data-paid-badge]")).toHaveTextContent(
+          "Paid",
+        );
+      }
       for (const id of Object.keys(GATED)) {
         const body = document.querySelector(
           `#${id} [data-slot="card-content"]`,
@@ -2824,6 +2834,9 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
           name: "Edit Pre-Deploy Command",
         }) !== null,
       ).toBe(!gated);
+      expect(
+        within(deploy).getByRole("textbox", { name: "Pre-Deploy Command" }),
+      ).toHaveValue(preDeployCommand ?? "");
       page.unmount();
 
       const { container } = render(

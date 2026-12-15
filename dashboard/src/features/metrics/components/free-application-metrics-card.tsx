@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Zap } from "lucide-react";
-import { Badge } from "@/common/components/ui/badge";
+import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -63,10 +62,7 @@ export function FreeApplicationMetricsCard({
           role="note"
           className="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border p-3 text-sm"
         >
-          <Badge variant="secondary" className="uppercase">
-            <Zap aria-hidden="true" />
-            {t("metrics.freeUpgradeBadge")}
-          </Badge>
+          <PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>
           <p className="min-w-0 flex-1 basis-64">{sentence}</p>
           <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
             <Link to="/services/$serviceId/compute" params={{ serviceId }}>

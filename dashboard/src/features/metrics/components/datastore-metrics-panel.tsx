@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpCircle, PanelRight, Zap } from "lucide-react";
-import { Badge } from "@/common/components/ui/badge";
+import { ArrowUpCircle, PanelRight } from "lucide-react";
+import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -1324,10 +1324,7 @@ function InMemoryKeyValueDiskSection({ resource }: { resource: string }) {
         role="note"
         className="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border p-3 text-sm"
       >
-        <Badge variant="secondary" className="uppercase">
-          <Zap aria-hidden="true" />
-          {t("metrics.freeUpgradeBadge")}
-        </Badge>
+        <PaidBadge>{t("metrics.freeUpgradeBadge")}</PaidBadge>
         <p className="min-w-0 flex-1 basis-64">
           {t("metrics.freeKeyValueDiskUpgradeNotice")}
         </p>

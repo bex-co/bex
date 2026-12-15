@@ -729,3 +729,40 @@ describe("the focus ring at the strength the components apply (w3/m642)", () => 
     expect(ringFailures(uses, { light: LIGHT })).toEqual([]);
   });
 });
+
+describe("Render's Paid badge (w1/285)", () => {
+  // Render's `pro` tier badge colours, --badge-plan-pro-* in each theme of its
+  // dashboard stylesheet (read 2026-12-15). Hex, so read apart from the oklch
+  // tokens above.
+  const RENDER = {
+    light: { background: "#fce2fe", text: "#b500bf", icon: "#e615f2" },
+    dark: { background: "#b500bf", text: "#fef5ff", icon: "#f79ffe" },
+  };
+  const BLOCKS = {
+    light: blockAfter(css, /\n:root,\n\.light \{/),
+    dark: blockAfter(css, /\n\.dark \{/),
+  };
+  const rgb = (hex: string): Rgb =>
+    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb;
+  const badge = (theme: Theme) =>
+    Object.fromEntries(
+      [
+        ...BLOCKS[theme].matchAll(
+          /--badge-paid-([a-z]+):\s*(#[0-9a-f]{6})\s*;/g,
+        ),
+      ].map((m) => [m[1], m[2]]),
+    );
+
+  it.each(["light", "dark"] as const)(
+    "draws Render's colours in the %s theme, its text at 4.5:1 and its bolt at 3:1",
+    (theme) => {
+      const colours = badge(theme);
+      expect(colours).toEqual(RENDER[theme]);
+      const background = rgb(colours.background);
+      expect(contrast(rgb(colours.text), background)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrast(rgb(colours.icon), background)).toBeGreaterThanOrEqual(3);
+    },
+  );
+});

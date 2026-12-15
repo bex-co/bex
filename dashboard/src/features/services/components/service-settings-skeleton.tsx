@@ -101,7 +101,6 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
   suspended?: boolean;
-  preDeployCommand?: string | null;
   pushDeliveryMethod?: string | null;
   autoDeploy?: boolean | null;
   autoDeployTrigger?: string | null;
@@ -619,8 +618,6 @@ function DeployCardSkeleton({
   const { t } = useTranslations();
   const copy = DEPLOY_COMMAND_COPY[commandKind];
   const startCommand = commandKind === "start";
-  const preDeployPaidOnly =
-    service.plan === "free" && !service.preDeployCommand;
   // DeployCard's order: a Docker Command before Pre-Deploy, a Start Command
   // after it, as on Render (w1/m1125).
   const preDeployRow = showPreDeployCommand ? (
@@ -629,8 +626,9 @@ function DeployCardSkeleton({
       hint={t("services.preDeployHint")}
       valuePrefix={commandPromptPrefix(rootDir)}
       optional
-      // Render's locked input: the lock sits inside the input's box.
-      disabled={preDeployPaidOnly}
+      // Render's locked input on Free, whatever it holds: the lock sits
+      // inside the input's box, and there is no Edit.
+      disabled={service.plan === "free"}
     />
   ) : null;
   const commandRow = showCommand ? (

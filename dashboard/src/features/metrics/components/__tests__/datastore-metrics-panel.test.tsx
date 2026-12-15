@@ -1724,6 +1724,7 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
     expect(note).toHaveTextContent(
       "PaidUpgrade to a paid compute plan to unlock this feature.Upgrade",
     );
+    expect(note.querySelector("[data-paid-badge]")).toHaveTextContent("Paid");
     expect(within(note).getByRole("link", { name: "Upgrade" })).toHaveAttribute(
       "href",
       "/keyvalue/red-free123/plan",
