@@ -805,6 +805,18 @@ func (s *Service) trigger(ctx context.Context, service string, p TriggerParams, 
 	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, now, core.AppPublicID(a)); err != nil {
 		return DeployView{}, err
 	}
+	// Validation first, in triggerFetched's own order (deleting, then
+	// validateTrigger): an unknown deployMode, a suspended service, a
+	// commitId on an image-backed service and the like are refusals on
+	// their own merits, never masked by the billing refusal a valid
+	// trigger meets below. Both checks are pure reads of the fetched App,
+	// so triggerFetched re-judging them on the same App cannot diverge.
+	if err := core.NotFoundIfDeleting(a); err != nil {
+		return DeployView{}, err
+	}
+	if err := s.validateTrigger(service, a, p); err != nil {
+		return DeployView{}, err
+	}
 	// A deploy of a chosen image or commit is not one of the actions Render
 	// restricts in a protected environment, so it asks for no phrase (w8/187).
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
@@ -826,6 +838,14 @@ func (s *Service) Rebuild(ctx context.Context, service string) (DeployView, erro
 	}
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
+		return DeployView{}, err
+	}
+	// Validation first, as in trigger: a suspended service's rebuild is
+	// refused on its own merits, never masked by the billing gate.
+	if err := core.NotFoundIfDeleting(a); err != nil {
+		return DeployView{}, err
+	}
+	if err := s.validateTrigger(service, a, TriggerParams{}); err != nil {
 		return DeployView{}, err
 	}
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
@@ -907,14 +927,16 @@ func (s *Service) Restart(ctx context.Context, service string) (DeployView, erro
 }
 
 func (s *Service) restart(ctx context.Context, service string, a *appv1alpha1.App) (DeployView, error) {
-	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-		return DeployView{}, err
-	}
 	// Render: "Restart the service with the provided ID. Not supported for
 	// cron jobs." A cron job has no running instance to restart; this used to
-	// answer 200 and open a live deploy row while nothing ran (w8/040).
+	// answer 200 and open a live deploy row while nothing ran (w8/040). The
+	// type refusal is a 400 on its own merits, so it answers before the
+	// billing gate a restartable service meets below.
 	if a.Spec.Type == appv1alpha1.TypeCronJob {
 		return DeployView{}, fmt.Errorf("%w: restart is not supported for cron jobs; trigger a run instead", core.ErrBadRequest)
+	}
+	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+		return DeployView{}, err
 	}
 	if d, deferred, err := s.deferRestart(ctx, service, a); deferred || err != nil {
 		return d, err
@@ -1703,6 +1725,21 @@ func (s *Service) Rollback(ctx context.Context, service, deployID string, opts .
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err
+	}
+	// The head of rollbackFetched's own ladder, in its own order, before
+	// the billing gate: a suspended or unmanaged service's rollback is
+	// refused on its own merits under enforcement too, as the capability
+	// projection's suspended-else-billing ladder already reads. All three
+	// are pure reads of the fetched App, so the fetched helper re-judging
+	// them cannot diverge; the target scan stays behind the gate with it.
+	if s.Store == nil {
+		return DeployView{}, core.ErrDeploysUnavailable
+	}
+	if a.Spec.Suspended {
+		return DeployView{}, fmt.Errorf("%w: service %q is suspended", core.ErrConflict, service)
+	}
+	if appStoreID(a) == "" {
+		return DeployView{}, fmt.Errorf("%w: service %q is not store-managed", core.ErrBadRequest, service)
 	}
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return DeployView{}, err
