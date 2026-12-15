@@ -59,11 +59,14 @@ type PlanLimits struct {
 	// own. Render allows five free Hobby workspaces per user and unlimited paid
 	// ones, so only Hobby sets this (5). 0 = unlimited.
 	MaxWorkspacesPerUser int
-	// AllowedRoles is the role set assignable on the plan — Render's plan-gated
-	// role catalog (RESEARCH-workspaces.md finding 5, docs/render-artifacts/team-members.graphql):
-	// Hobby is single-member (no invites, the sole member is always admin); Pro
-	// adds Developer; Scale and Enterprise add Contributor, Viewer, and Billing.
-	// Lowercase (the stored/FGA form), matching members.Roles.
+	// AllowedRoles is the role set assignable on the plan — the lists Render's
+	// Team page role menus offer (its member-roles bundle chunk, read
+	// 2026-12-14, docs/render-artifacts/team-invite-dialog-2026-12-13.md
+	// § Which roles the role menus offer, w10/073): Hobby and Pro offer Admin and
+	// Developer; a workspace in an organization, which every Scale and
+	// Enterprise workspace is (ADR115 D2), adds Contributor, Viewer and Billing.
+	// Hobby's one seat still keeps it single-member. Lowercase (the stored/FGA
+	// form), matching members.Roles.
 	AllowedRoles []string
 }
 
@@ -74,7 +77,7 @@ type PlanLimits struct {
 func LimitsFor(plan string) PlanLimits {
 	switch plan {
 	case PlanHobby:
-		return PlanLimits{MaxServices: 25, MaxMembers: 1, MaxWorkspacesPerUser: 5, AllowedRoles: []string{"admin"}}
+		return PlanLimits{MaxServices: 25, MaxMembers: 1, MaxWorkspacesPerUser: 5, AllowedRoles: []string{"admin", "developer"}}
 	case PlanPro:
 		return PlanLimits{AllowedRoles: []string{"admin", "developer"}}
 	default: // scale, enterprise, and any future higher tier

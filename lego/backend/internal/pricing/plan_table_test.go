@@ -501,12 +501,13 @@ func unlimitedTop(n int) int64 {
 }
 
 // checkWorkspaceRoles compares Render's role list per plan with the roles bex
-// lets a plan assign. Hobby's blank cell is a single-member workspace whose
-// one member is its admin.
+// lets a plan assign. Hobby's blank cell is a single-member workspace, whose
+// role menu Render's Team page still draws with Admin and Developer, as Pro's
+// (its member-roles chunk, w10/073).
 func checkWorkspaceRoles(t reporter, row planRow) {
 	t.Helper()
 	for i, cell := range row.values {
-		want := []string{"admin"}
+		want := []string{"admin", "developer"}
 		if cell != "-" {
 			want = nil
 			for _, role := range strings.Split(cell, ",") {

@@ -692,8 +692,8 @@ func TestInviteEnforcesMemberCap(t *testing.T) {
 func TestInvitePlanLimitCode(t *testing.T) {
 	var ce *core.CodedError
 
-	// seat cap (Hobby is single-member; use role "admin" — the only role Hobby
-	// allows — so the role gate passes and the seat cap is what fires)
+	// seat cap (Hobby is single-member; use role "admin", which Hobby allows,
+	// so the role gate passes and the seat cap is what fires)
 	capped := newFakeStore(store.PlanHobby)
 	capped.seedMember("admin-1", "admin")
 	_, err := svc(capped, newFakeGranter(), nil, nil).

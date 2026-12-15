@@ -312,7 +312,7 @@ describe("TeamPanel", () => {
   });
 
   it("shows seat usage against a limited plan's cap (w1/m33)", () => {
-    teamState.seats = { used: 1, limit: 1, assignableRoles: ["ADMIN"] };
+    teamState.seats = { used: 1, limit: 1, assignableRoles: ["DEVELOPER", "ADMIN"] };
     render(<TeamPanel />);
     expect(screen.getByText("1 of 1 seats")).toBeInTheDocument();
   });

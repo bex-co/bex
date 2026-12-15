@@ -102,7 +102,7 @@ func TestSeatUsageNamesThePlansAssignableRoles(t *testing.T) {
 		plan string
 		want []string
 	}{
-		{store.PlanHobby, []string{"ADMIN"}},
+		{store.PlanHobby, []string{"DEVELOPER", "ADMIN"}},
 		{store.PlanPro, []string{"DEVELOPER", "ADMIN"}},
 		{store.PlanScale, []string{"VIEWER", "CONTRIBUTOR", "DEVELOPER", "ADMIN", "BILLING"}},
 		{store.PlanEnterprise, []string{"VIEWER", "CONTRIBUTOR", "DEVELOPER", "ADMIN", "BILLING"}},
@@ -139,6 +139,38 @@ func TestSeatUsageNamesThePlansAssignableRoles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestHobbyOffersDeveloperAndAdminAsRendersTeamPage pins w10/073: Render's
+// Team page offers a Hobby workspace Developer and Admin (its member-roles
+// chunk, docs/render-artifacts/team-invite-dialog-2026-12-13.md), so bex's
+// plan gate accepts a Developer there and only the one seat and the last-Admin
+// rule refuse it, while Viewer stays a role Hobby does not offer.
+func TestHobbyOffersDeveloperAndAdminAsRendersTeamPage(t *testing.T) {
+	st := newFakeStore(store.PlanHobby)
+	st.seedMember("admin-1", "admin")
+	s := svc(st, newFakeGranter(), nil, nil)
+	var ce *core.CodedError
+
+	// A Developer invite passes the role gate and meets the seat cap.
+	_, err := s.Invite(ctxWith("admin-1"), "tea-1", "dev@example.com", "developer")
+	if !errors.As(err, &ce) || ce.Code != "PLAN_LIMIT" || ce.Params["limit"] != 1 {
+		t.Fatalf("hobby developer invite = %v, want the seat cap's PLAN_LIMIT (limit 1)", err)
+	}
+	// A Viewer invite is still the role gate's refusal (limit 0).
+	_, err = s.Invite(ctxWith("admin-1"), "tea-1", "v@example.com", "viewer")
+	if !errors.As(err, &ce) || ce.Code != "PLAN_LIMIT" || ce.Params["limit"] != 0 || !strings.Contains(err.Error(), "admin|developer") {
+		t.Fatalf("hobby viewer invite = %v, want the role gate's PLAN_LIMIT naming admin|developer", err)
+	}
+	// The one Admin choosing Developer in their own select meets Render's
+	// last-Admin refusal, not the plan.
+	_, err = s.ChangeRole(ctxWith("admin-1"), "tea-1", "admin-1", "DEVELOPER")
+	if codedErrorCode(err) != ErrorLastAdmin {
+		t.Fatalf("hobby sole admin to developer = %v (code %q), want %s", err, codedErrorCode(err), ErrorLastAdmin)
+	}
+	if got := st.members["admin-1"].Role; got != "admin" {
+		t.Fatalf("the sole admin's role = %q, want admin", got)
 	}
 }
 
@@ -578,8 +610,8 @@ func TestThreeSurfaceParity_SeatUsageAndMFA(t *testing.T) {
 	if restSeats.Used != 1 || restSeats.Limit != 1 {
 		t.Errorf("hobby seats = %+v, want 1/1", restSeats)
 	}
-	if !reflect.DeepEqual(restSeats.AssignableRoles, []string{"ADMIN"}) {
-		t.Errorf("hobby assignableRoles = %v, want [ADMIN]", restSeats.AssignableRoles)
+	if !reflect.DeepEqual(restSeats.AssignableRoles, []string{"DEVELOPER", "ADMIN"}) {
+		t.Errorf("hobby assignableRoles = %v, want [DEVELOPER ADMIN]", restSeats.AssignableRoles)
 	}
 	if !restMembers[0].MFAEnabled || !gqlOut.WorkspaceMembers[0].MFAEnabled || !mcpMembers.Members[0].MFAEnabled {
 		t.Errorf("mfaEnabled drift: rest=%v graphql=%v mcp=%v",

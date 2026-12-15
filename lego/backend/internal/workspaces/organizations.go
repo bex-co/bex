@@ -648,12 +648,11 @@ func (s *Service) purgeOrganizationKeys(ctx context.Context, orgID string) {
 // downgradePreconditions lists Render's preconditions for downgrading the
 // org's primary below Scale that do not hold (ADR115 D6, render.com/docs/
 // organizations): the secondary workspaces; Billing, Viewer and Contributor
-// members and pending invites (the roles only an org offers, judged against
-// Pro whatever the target, so a Hobby target does not list a Developer
-// under them); and inbound IP rules on the workspace, its environments and
-// its web services and static sites. Rules on Postgres and Key Value are not
-// affected. A target with a member cap (Hobby seats one) also names everyone
-// beyond it. People are named by email (w7/087).
+// members and pending invites (the roles only an org offers: Pro and Hobby
+// both offer Admin and Developer); and inbound IP rules on the workspace, its
+// environments and its web services and static sites. Rules on Postgres and
+// Key Value are not affected. A target with a member cap (Hobby seats one)
+// also names everyone beyond it. People are named by email (w7/087).
 func (s *Service) downgradePreconditions(ctx context.Context, orgs OrganizationStore, o store.Organization, workspaces []store.Tenant, plan, caller string) ([]core.DowngradePrecondition, error) {
 	var unmet []core.DowngradePrecondition
 	var secondaries []string
@@ -669,14 +668,14 @@ func (s *Service) downgradePreconditions(ctx context.Context, orgs OrganizationS
 	if err != nil {
 		return nil, err
 	}
-	if blocked := rolesOutsidePlan(members, store.PlanPro); len(blocked) > 0 {
+	if blocked := rolesOutsidePlan(members, plan); len(blocked) > 0 {
 		unmet = append(unmet, core.DowngradePrecondition{Kind: core.PreconditionMemberRoles, Items: s.memberRoles(ctx, blocked)})
 	}
 	invites, err := s.Store.ListInvites(ctx, o.PrimaryWorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	if blocked := invitesOutsidePlan(invites, store.PlanPro); len(blocked) > 0 {
+	if blocked := invitesOutsidePlan(invites, plan); len(blocked) > 0 {
 		unmet = append(unmet, core.DowngradePrecondition{Kind: core.PreconditionInviteRoles, Items: invitedRoles(blocked)})
 	}
 	if limit := store.LimitsFor(plan).MaxMembers; limit > 0 {

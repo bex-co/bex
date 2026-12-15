@@ -3561,13 +3561,13 @@ func TestCheckOwnership(t *testing.T) {
 
 // TestAcceptInviteRespectsPlanLimits pins the fix for the plan-limit bypass this
 // milestone (w6/m13) proved on real prod: a workspace on Pro invites a second
-// member (and a `developer`, a role Hobby doesn't offer), then downgrades to
-// Hobby. ChangePlan's guards count ACCEPTED members, so the downgrade succeeds
-// with the invites still pending; when the invitee accepted, the accept path
-// used to redeem them unconditionally — leaving a Hobby workspace (cap: 1 member,
-// admin-only) with 2 members and a forbidden role. Accept now enforces the
-// workspace's current plan (ErrInvitePlanLimit) and leaves a violating invite
-// pending, so it can be accepted once the workspace upgrades again.
+// member (and a `developer`), then downgrades to Hobby. ChangePlan's guards
+// count ACCEPTED members, so the downgrade succeeds with the invites still
+// pending; when the invitee accepted, the accept path used to redeem them
+// unconditionally — leaving a Hobby workspace (cap: 1 member) with 2 members.
+// Accept now enforces the workspace's current plan (ErrInvitePlanLimit) and
+// leaves a violating invite pending, so it can be accepted once the workspace
+// upgrades again.
 func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -3600,7 +3600,7 @@ func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 		t.Fatalf("invite dev: %v", err)
 	}
 
-	// ...then downgrades to Hobby (cap: 1 member, admin-only) while both are pending.
+	// ...then downgrades to Hobby (cap: 1 member) while both are pending.
 	if _, err := s.UpdateTenantPlan(ctx, ten.ID, PlanHobby); err != nil {
 		t.Fatalf("downgrade: %v", err)
 	}
@@ -3613,9 +3613,10 @@ func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 		t.Errorf("seat became a member of a full Hobby workspace: %v", err)
 	}
 
-	// The developer invite must NOT be redeemed either: Hobby offers no such role.
+	// The developer invite must NOT be redeemed either: Hobby offers the role
+	// (w10/073), but its one seat is taken.
 	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-dev"}, "identity-dev", "dev@example.com"); !errors.Is(err, ErrInvitePlanLimit) {
-		t.Errorf("hobby workspace redeemed a developer: %v, want ErrInvitePlanLimit (role not on plan)", err)
+		t.Errorf("hobby workspace redeemed a developer: %v, want ErrInvitePlanLimit (member cap 1)", err)
 	}
 
 	// Both invites stay pending (not consumed) so they can self-heal on upgrade.

@@ -1803,9 +1803,10 @@ func (s *Service) RevokeInvite(ctx context.Context, workspaceID, inviteID string
 }
 
 // guardPlanRole refuses a role Render doesn't offer on the workspace's plan
-// (RESEARCH-workspaces.md finding 5: Pro is Admin+Developer only; Contributor,
-// Viewer, and Billing are Scale+) — the same rule ChangePlan's downgrade guard
-// enforces in the other direction (internal/workspaces/service.go).
+// (Render's Team page role menus, w10/073: Hobby and Pro offer Admin and
+// Developer; Contributor, Viewer, and Billing are Scale+) — the same rule
+// ChangePlan's downgrade guard enforces in the other direction
+// (internal/workspaces/service.go).
 func guardPlanRole(plan, role string) error {
 	if store.RoleAllowedOnPlan(plan, role) {
 		return nil

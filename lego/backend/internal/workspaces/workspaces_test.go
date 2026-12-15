@@ -1522,6 +1522,10 @@ func TestPlanLimitsAndGuards(t *testing.T) {
 	if !store.RoleAllowedOnPlan(store.PlanHobby, "admin") {
 		t.Fatal("hobby should allow admin (the sole member)")
 	}
+	// Render's Hobby role menu offers Developer too, and nothing more (w10/073).
+	if !store.RoleAllowedOnPlan(store.PlanHobby, "developer") || store.RoleAllowedOnPlan(store.PlanHobby, "viewer") {
+		t.Fatal("hobby should allow developer and refuse viewer")
+	}
 }
 
 // staleAllowChecker models the codex-security round-6 #16 window: the cached

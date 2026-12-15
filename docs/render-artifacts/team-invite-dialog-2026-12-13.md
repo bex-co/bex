@@ -71,3 +71,22 @@ From the same entry `index-CyDLP_q0.js`. Its import map sends the `WorkspaceSett
   - `PAYMENT_METHOD_REQUIRED` matches a workspace on a paid plan (anything but Hobby) whose payment gate refuses: no payment method bound, and neither comped nor excluded. It answers `PAYMENT_REQUIRED` (402).
   - `SUSPENDED` matches billing enforcement holding the workspace (`enforcing`, `enforced` or `recovering`). It answers `BILLING_ENFORCED` (409).
   - `PAYMENT_METHOD_REMOVED` has no bex state. A card removed in the Stripe portal leaves the bound marker set ([ADR046 § 7](../ADR046-payment-onboarding-and-paid-gating.md#7-card-lifecycle-drift-is-dunnings-job)), so bex cannot see it.
+
+## Which roles the role menus offer (read 2026-12-14, for w10/073)
+
+From the same entry `index-CyDLP_q0.js`. Its import map sends `member-roles-BcCU4-1b.js` to `member-roles-BPE6uBmn.js`, and `WorkspaceSettings-CWKEvxNl.js` to `WorkspaceSettings-C_-4G9AJ.js`. No account was opened: no Render dashboard session was available, so this is the served code that draws the menus, not a screenshot of them.
+
+- **The lists.** `member-roles-*.js` maps a `workspacePlan` to the roles, in this order:
+  - `enterprise`: Viewer, Contributor, Developer, Admin, Billing;
+  - `organization`: Contributor, Developer, Admin;
+  - `professional`, `hobby` and any other value: Developer, Admin.
+- **Both menus read it.** The invite dialog's Role select starts on the list's first role (`T[0]?.value || DEVELOPER`). A member's role menu, on every member row when the viewer may update roles (`updateTeamMemberRole`), offers the same list.
+- **Where `workspacePlan` comes from.** The Team Members section passes `enterprise` whenever the workspace belongs to an organization (`e?.organization == null ? … : "enterprise"`), whatever its tier. Only a workspace in no organization is mapped by its owner's tier: `TIER3` (Scale, Render's `organization` plan alias) to `organization`, `TIER2` (Pro) to `professional`, anything else to `hobby`. The tier enum has no Enterprise member (`NONE`, `TIER1`, `TIER2`, `TIER3` in `git-*.js`).
+- **Every Scale workspace is in an organization.** render.com/docs/organizations: "When you sign up for the _Scale_ plan, Render automatically creates an organization with a workspace", and "If you upgrade an existing workspace to _Scale_, Render creates an org and designates that workspace as the org's _primary workspace_" ([organizations.md](organizations.md#creating-an-org)). So a Scale or Enterprise workspace offers all five roles, starting on Viewer. The Contributor, Developer and Admin list is for a Scale-tier workspace with no organization, which Render's documented paths do not make.
+- **Hobby.** The section is drawn disabled under "Collaborate with `<up to n | unlimited>` team members by upgrading to the `<Pro>` plan." with **Upgrade** (`/billing/update-plan?plan=professional&next=<page>`), and the invite button is hidden. The member table is still drawn under it, and its role menu's list is Developer and Admin. Changing the only Admin's role opens "Workspaces must have at least one admin".
+- **Render's other sources.**
+  - render.com/docs/team-members gives Admin and Developer on all plans, and Contributor, Viewer and Billing on "Scale or higher" ([team-members-roles-2026-11-23.md](team-members-roles-2026-11-23.md)).
+  - render.com/pricing's "Workspace user roles" row gives Hobby none, Pro Admin and Developer, Scale and Enterprise all five ([pricing.md](pricing.md)). Hobby's blank cell is its single seat.
+  - The downgrade rule names only Billing, Viewer and Contributor, and asks to change them "to Developer or Admin" whatever the target, Hobby included ([workspace-plan-change.md](workspace-plan-change.md#plan-rules-renders-blockers)).
+- **What this does not show.** Render's server answer to an out-of-list role: for example `PATCH /v1/owners/{ownerId}/members/{userId}` with `WORKSPACE_VIEWER` on a Pro workspace, or with `DEVELOPER` on a Hobby workspace's only Admin. That needs a Render key and a second member (w10/002).
+- **bex.** `store.LimitsFor` follows the menus: Hobby and Pro assign Admin and Developer, and Scale and Enterprise all five. Every bex Scale or Enterprise workspace is in an organization ([ADR115 D2](../ADR115-organizations.md#d2--creation-plan-and-fee), with the backfill in migration `0293`). Hobby's one seat still refuses a second member before any role, and its only Admin's step down to Developer is refused as the last Admin.

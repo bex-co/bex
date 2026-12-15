@@ -60,14 +60,14 @@ func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
 	s, ctx := opsGuardPGStore(t)
 
 	// A Hobby workspace is the harshest gate: MaxMembers 1 (the owner fills
-	// it) and AllowedRoles [admin] (a developer invite fails the role check
-	// too). The pin must beat both halves.
+	// it) and AllowedRoles [admin developer] (a contributor invite fails the
+	// role check too). The pin must beat both halves.
 	ops, err := s.CreateWorkspace(ctx, "ops", PlanHobby, "identity-owner")
 	if err != nil {
 		t.Fatalf("create ops workspace: %v", err)
 	}
 	expires := time.Now().Add(time.Hour)
-	if _, err := s.CreateInvite(ctx, ops.ID, "op2@example.com", "developer", "tok-ops-dev", "identity-owner", expires); err != nil {
+	if _, err := s.CreateInvite(ctx, ops.ID, "op2@example.com", "contributor", "tok-ops-dev", "identity-owner", expires); err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 
@@ -84,10 +84,10 @@ func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
 	// redeems past both the seat cap and the role-per-plan gate.
 	s.OpsWorkspaceID = ops.ID
 	accepted, err := s.AcceptInvite(ctx, InviteRef{ID: pending[0].ID}, "identity-op2", "op2@example.com")
-	if err != nil || accepted.Role != "developer" {
+	if err != nil || accepted.Role != "contributor" {
 		t.Fatalf("pinned redemption: accepted=%+v err=%v", accepted, err)
 	}
-	if m, err := s.GetTenantMember(ctx, ops.ID, "identity-op2"); err != nil || m.Role != "developer" {
+	if m, err := s.GetTenantMember(ctx, ops.ID, "identity-op2"); err != nil || m.Role != "contributor" {
 		t.Fatalf("member after pinned redemption = %+v (%v)", m, err)
 	}
 
