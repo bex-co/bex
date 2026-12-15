@@ -6,7 +6,7 @@
 - the log explorer's end-of-retention line, which bex lacks entirely;
 - the Metrics pages' banner and footer, "Want to stream your metrics to another observability tool?".
 
-**Status:** todo (t001–t004, t006 and t007 done; t005's production walk waits for the pin)
+**Status:** blocked (t001–t004, t006 and t007 done in `1a577480fa`; t005 compared Render's bundle and filed w6/302, and its production walk waits for production's pin to carry `1a577480fa`; then t008 closes out)
 
 ## Tasks (in order)
 
@@ -43,7 +43,7 @@
     - `Logs-*.js`, the line shown when paging back reaches the plan's limit: "No more logs to show. Any older entries exceed your account's [log retention period.]", adding " Consider setting up a [log stream.]" without an endpoint.
     - `index-*.js`: a dismissible banner (`message: "Want to stream your metrics to another observability tool?"`, action "Visit Integrations" → `<integrations>#metrics-stream`) and a centred footer with the same words. `ServiceMetrics-*.js`, `CronJobMetrics-*.js` and `DatabaseMetrics-*.js` import both, with banner sources `service metrics`, `cron job metrics` and `database metrics`. The Key Value metrics page in `index-*.js` uses source `key value metrics`.
   - **Earlier records:**
-    - [ADR018 § Logs](../../../docs/ADR018/logs.md), row "Log explorer display and shortcuts", quotes the empty-state wording and says "log streams are a non-goal … so bex says only how long logs are kept".
+    - [ADR018 § Logs](../../../../docs/ADR018/logs.md), row "Log explorer display and shortcuts", quotes the empty-state wording and says "log streams are a non-goal … so bex says only how long logs are kept".
     - `docs/render-artifacts/metrics-page.md:35` lists the "Observability-integrations banner" as accepted drift, because "External metric drains are an explicit non-goal". Its line 269 leaves the cron job page's banner and footer out for the same reason.
     - w3-routine/103 and w5/m42 excluded the banner on the same ground.
   - **bex at `2fce26c595`:**
@@ -51,7 +51,7 @@
     - `log-viewer.test.tsx:2026` asserts that no "log stream" text appears.
     - `dashboard/src/features/logs/locales/en.ts` has "Load older" and "Loading older logs…" but no end-of-retention line.
     - No dashboard file has "stream your metrics".
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Logs](../../../docs/ADR018/logs.md) and [§ Metrics](../../../docs/ADR018/metrics.md); [ADR129](../../../docs/ADR129-telemetry-streams.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Logs](../../../../docs/ADR018/logs.md) and [§ Metrics](../../../../docs/ADR018/metrics.md); [ADR129](../../../../docs/ADR129-telemetry-streams.md).
 - **Expected outcome:** a customer who hits the retention limit or reads a Metrics page learns the streams exist, where Render tells them. bex's pages stop hiding a feature it ships.
 - **Why now:** each omission was justified only by the drains non-goal, which the user reopened on 2026-12-10. The streams have shipped (w6/m1002–m1006), and the dashboard still behaves as if they had not.
 - **Render parity task included (t005):** dashboard only. No API carries these strings.
