@@ -145,12 +145,12 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 		return
 	}
 	settleCtx, done := settle()
-	defer done()
 	if commit.SandboxEnded {
 		c.sandboxEnded(settleCtx, record)
 	}
 	until := c.now().Add(r.ttl())
 	kept, err := r.Store.KeepAgentSessionRetainedImage(settleCtx, img.ID, commit.Digest, until)
+	done()
 	if err == nil && kept {
 		c.Metrics.retention(retentionKept)
 		log.Printf("agent-session retention: kept session=%s turn=%d bytes=%d until=%s", record.ID, record.Turns, commit.SizeBytes, until.Format(time.RFC3339))
@@ -158,15 +158,20 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 	}
 	// The retention was released while the copy ran (a cancel, an archive, a
 	// delete, a turn that started fresh), or its record could not be written:
-	// the image just written is named by nothing, so it goes now.
+	// the image just written is named by nothing, so it goes now. Recording
+	// or releasing it can time out, so each cleanup gets its own deadline.
 	if err != nil {
 		log.Printf("agent-session retention: record the kept image failed (session=%s): %v", record.ID, err)
 		c.Metrics.retention(retentionFailed)
-		r.release(settleCtx, c.now, img.ID, store.RetainedReleaseSaveFailed)
+		releaseCtx, cancelRelease := settle()
+		r.release(releaseCtx, c.now, img.ID, store.RetainedReleaseSaveFailed)
+		cancelRelease()
 	} else {
 		c.Metrics.retention(retentionSuperseded)
 	}
-	if err := r.Sandboxes.DeleteAgentRetainedImage(settleCtx, record.WorkspaceID, img.ID); err != nil {
+	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(ctx), retentionPurgeTimeout)
+	defer cancelDelete()
+	if err := r.Sandboxes.DeleteAgentRetainedImage(deleteCtx, record.WorkspaceID, img.ID); err != nil {
 		log.Printf("agent-session retention: delete the unrecorded image %s failed: %v", img.ID, err)
 	}
 }

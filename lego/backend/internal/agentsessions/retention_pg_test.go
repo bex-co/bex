@@ -129,6 +129,9 @@ func (f *fakeRetainers) setBlockDelete(block bool) {
 }
 
 func (f *fakeRetainers) DeleteAgentRetainedImage(ctx context.Context, _, imageID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	block := f.blockDelete
 	f.mu.Unlock()
@@ -747,7 +750,7 @@ func TestTheSaveDeadlineOutlastsTheSaveAndItsCleanup(t *testing.T) {
 	<-entered
 	img := e.live(t)
 	finish()
-	want := retentionSaveTimeout + sandbox.RetainEndTimeout + retentionSettleTimeout
+	want := retentionSaveTimeout + sandbox.RetainEndTimeout + 2*retentionSettleTimeout + retentionPurgeTimeout
 	if got := img.SaveDeadline.Sub(img.CreatedAt); got < want-time.Second || retentionSaveWindow() != want {
 		t.Fatalf("the save deadline is %v after it began, window %v, want %v", got, retentionSaveWindow(), want)
 	}
@@ -1273,17 +1276,56 @@ func TestAStopWithAnOpenEditorIsSettledAndRecordedByOneWrite(t *testing.T) {
 	}
 }
 
-// The records a save writes when it ends have a time of their own, started
-// then: a save that takes longer than that bound still records its image.
-func TestASlowSaveStillRecordsItsImage(t *testing.T) {
+type keepImageSpy struct {
+	RetainedImageStore
+	deadline time.Time
+	timeout  bool
+}
+
+func (s *keepImageSpy) KeepAgentSessionRetainedImage(ctx context.Context, id, digest string, until time.Time) (bool, error) {
+	s.deadline, _ = ctx.Deadline()
+	if s.timeout {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return s.RetainedImageStore.KeepAgentSessionRetainedImage(ctx, id, digest, until)
+}
+
+func TestExpiredKeepReleasesAndDeletesTheImage(t *testing.T) {
 	prev := retentionSettleTimeout
-	retentionSettleTimeout = 150 * time.Millisecond
+	retentionSettleTimeout = 2 * time.Second
 	t.Cleanup(func() { retentionSettleTimeout = prev })
 	e := newRetainEnv(t)
-	e.rs.onRetain = func(retainCall) { time.Sleep(400 * time.Millisecond) }
+	e.r.Store = &keepImageSpy{RetainedImageStore: e.pg, timeout: true}
+	e.stop(t)
+	e.settle(t)
+	images, err := e.pg.AgentSessionRetainedImages(context.Background(), e.id)
+	if err != nil || len(images) != 1 {
+		t.Fatalf("want one retained image handle, got %d, err %v", len(images), err)
+	}
+	img := images[0]
+	if img.State != store.RetainedImageReleased || img.ReleaseReason != store.RetainedReleaseSaveFailed {
+		t.Errorf("image state %q, reason %q, want released for save_failed", img.State, img.ReleaseReason)
+	}
+	if n := e.rs.deletions(img.ID); n != 1 {
+		t.Errorf("got %d deletes with a live context, want one", n)
+	}
+}
+
+// Even a slow save leaves the full settle budget for the records written
+// afterwards. Check when the deadline starts without timing Postgres.
+func TestASlowSaveStillRecordsItsImage(t *testing.T) {
+	e := newRetainEnv(t)
+	spy := &keepImageSpy{RetainedImageStore: e.pg}
+	e.r.Store = spy
+	var saveEnd time.Time
+	e.rs.onRetain = func(retainCall) { saveEnd = time.Now() }
 	img := e.stopped(t)
+	if saveEnd.IsZero() || spy.deadline.Before(saveEnd.Add(retentionSettleTimeout)) {
+		t.Fatalf("settle deadline %v, want at least %v after save ended at %v", spy.deadline, retentionSettleTimeout, saveEnd)
+	}
 	if img.State != store.RetainedImageKept || img.ImageDigest != testImageDigest {
-		t.Fatalf("a save that outlasted the settle bound left %+v, want it kept", img)
+		t.Fatalf("save left %+v, want it kept", img)
 	}
 	if row := e.session(t); row.SandboxID != "" {
 		t.Fatalf("the ended sandbox's id was not cleared: %q", row.SandboxID)

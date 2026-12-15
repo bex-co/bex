@@ -89,13 +89,11 @@ var (
 // retentionSaveWindow is how long after a turn settles its save may take, the
 // cleanup it does afterwards included: the pause and the copy
 // (retentionSaveTimeout), the end of the paused sandbox
-// (sandbox.RetainEndTimeout) and the records the Completer writes once the
-// save has ended (retentionSettleTimeout). It is the save's deadline, the
-// time the next turn waits for it, so that the save and its cleanup always
-// finish before any Steer can start fresh and the save never works on a
-// session that has moved on.
+// (sandbox.RetainEndTimeout), the keep and a possible release (each gets
+// retentionSettleTimeout), and deleting an unrecorded image. The next turn
+// waits at most this long for a saving row before it starts fresh.
 func retentionSaveWindow() time.Duration {
-	return retentionSaveTimeout + sandbox.RetainEndTimeout + retentionSettleTimeout
+	return retentionSaveTimeout + sandbox.RetainEndTimeout + 2*retentionSettleTimeout + retentionPurgeTimeout
 }
 
 // retentionPurgeTimeout bounds one purge, which runs on the Completer's one
