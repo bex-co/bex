@@ -1,0 +1,44 @@
+# w22 · m1131 — A web service's Logs tab reads host values only while a host filter is typed, as Render's Common filter values are, so a poll's label batch stops costing 1.3 s
+
+**Worker:** worker22 **Goal:** an open Logs tab stops asking Loki for a seven-day sample of request lines every 25 seconds. The host values are read when someone types a `host:` filter, as the datastore and project log views already do, and the other labels' batch answers in well under a quarter of a second. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The service log filter bar reads `host` only while a `host:` chip is being edited | 1h | — |
+| [t002](t002.md) | The Metrics page's Network card never holds a batch with its `host` read | 30m | — |
+| [t003](t003.md) | Production: a QA session with a web service's Logs tab open, before and after | 45m | t001, t002 |
+| [t004](t004.md) | Render parity | 30m | t003 |
+| [t005](t005.md) | Simplify | 15m | t004 |
+| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t007](t007.md) | Closeout | 10m | t006 |
+
+Total: **7 tasks, ~3h50m**.
+
+## Definition of done
+
+1. A dashboard test: with a web service's Logs tab open and no `host:` chip being edited, no `host` label-values query is sent over at least two poll intervals. Editing a `host:` chip sends one and lists its values. `level`, `method`, `statusCode` and `instance` poll as before, so a value first seen after load is still selectable on the next visible poll (w4/178).
+2. A dashboard test: the Network card's `host` read is never a member of a batch with other queries.
+3. On production, in a QA session with a web service's Logs tab open for at least 20 minutes: server time per open-tab hour falls at least 85% (before: about 150 to 175 s), `logLabelValues` has a p95 of at most 0.25 s (before: 1.56 s), and each poll's label batch answers in under 0.2 s (before: about 1.3 s). The table is in this README.
+4. [m1090](../blocked/m1090/README.md) t004 step 3 links this milestone instead of filing `logLabelValues` again.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm for w22 diagnoze where we need performance optimization`, 2026-12-14 (second run), item 3. Reshaped by an independent read-only verification on production the same day, and filed by `/pm`.
+- **Evidence (production, 2026-12-14T00:36Z to 23:38Z, after m1090 gave each batch member its own timing):**
+  - `logLabelValues` is first by total GraphQL server time: 391 calls, 103.0 s, 36% of all 289 s. Mean 0.264 s, p50 0.023 s, p95 1.56 s, p99 2.40 s.
+  - All but one of those calls came from one open Logs tab between about 05:20Z and 06:00Z: about 11 calls a minute, five labels every 25 seconds. So this is the cost of one open tab, not of general traffic.
+  - The calls split in two: 302 under 0.1 s and about 79 between 0.5 and 2.5 s. About one in five is slow, and that one is `host`.
+  - In Loki's own query logs, `level`, `method`, `status` and pod label-value reads take about 5 ms. The `host` read samples 1,000 request lines over seven days, split into 15-minute sub-queries: p50 1.15 s, max 2.2 s. Thirteen such reads fanned out into 2,803 sub-queries. `host` is about 90% of `logLabelValues`' time.
+  - The five discovery queries carry no `unbatched` flag, so they go in one batch, and bex-api runs a batch's members one after another (`lego/backend/internal/api/server.go`). One poll's batch takes about 1.3 s, almost all of it `host`.
+  - The `host` read ignores the search filters, so it keeps polling while a search narrows the other labels.
+  - The Metrics page's Network card adds one more `host` poll for Pro web services (`dashboard/src/features/metrics/components/network-metrics-card.tsx`).
+- **How Render reads these values:** the datastore and project log views already read a chip's values only while it is being typed, which the code records as Render's "Common filter values" (`dashboard/src/features/logs/components/datastore-log-viewer.tsx`, `project-log-viewer.tsx`). The service view is the one that preloads them.
+- **Goal linkage:** pillar 1 ([ADR008](../../../docs/ADR008-vision.md)). The Logs tab is one of the most used dashboard pages, and every open tab costs Loki and bex-api for as long as it is visible.
+- **Expected outcome:** an open service Logs tab stops costing seconds of server time and thousands of Loki sub-queries an hour, and its filter bar's batch answers in tens of milliseconds.
+- **Why now:** it is the top GraphQL operation by server time since per-member timing went live, and [m1090](../blocked/m1090/README.md) t004 step 3 (date gate 2026-12-16T00:40Z) would file it from the same table without this diagnosis.
+- **Render parity included:** the service log filter bar changes when it lists `host` values. REST `/v1/logs/values` and MCP `list_log_label_values` do not change.
+- **Considered and left out (2026-12-14):**
+  - **A server-side cache of label values:** the four cheap labels cost about 5 ms in Loki, so caching saves nothing there. A 60-second cache would also need w4/178 amended, and with two bex-api pods a tab would hit it about half the time.
+  - **Running a batch's members concurrently:** saves about 0.1 s once `host` is out, and [m1090](../blocked/m1090/README.md) already rejected it for the CPU it adds.
