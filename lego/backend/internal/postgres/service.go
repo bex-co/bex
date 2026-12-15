@@ -2372,6 +2372,19 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 			return err
 		}
 	}
+	// The version target's I/O-free prefix is admission too: a downgrade, a
+	// suspended or already-upgrading database, an unobserved current
+	// version, or a target outside the in-place floor/ceiling is refused on
+	// its own merits under enforcement, never masked by the billing refusal
+	// a valid upgrade meets below. checkUpdate re-runs the prefix inside
+	// validateVersionUpgrade, whose remaining checks (the upgrade-backup
+	// requirement, extensions, logical slots) need lookups and stay behind
+	// the gates, as the one-free rule and name availability do.
+	if patch.Version != nil {
+		if err := checkVersionUpgradeTarget(d, *patch.Version); err != nil {
+			return err
+		}
+	}
 	switch {
 	case planChanged:
 		if err := s.RequirePlanBilling(ctx, d.Labels[core.LabelTenant], tiers.Postgres.CanonicalID(*patch.Plan)); err != nil {
