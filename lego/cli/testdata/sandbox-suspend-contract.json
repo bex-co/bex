@@ -13,7 +13,8 @@
     "owner": "id-a",
     "workspace": "tea-bex",
     "createdAt": "2026-11-07T11:59:00Z",
-    "terminatedAt": null
+    "terminatedAt": null,
+    "connectHost": "api.bex.test"
   },
   "suspend": {
     "method": "POST",

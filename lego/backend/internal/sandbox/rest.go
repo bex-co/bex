@@ -102,7 +102,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		core.WriteJSON(w, http.StatusCreated, restView(sb))
+		core.WriteJSON(w, http.StatusCreated, s.restDetailView(sb, r))
 	})
 	s.handle(mux, "GET /v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -134,7 +134,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		core.WriteJSON(w, http.StatusOK, restView(sb))
+		core.WriteJSON(w, http.StatusOK, s.restDetailView(sb, r))
 	})
 	// Render's execution history (w32/m298): newest first, `cursor`/`limit`.
 	s.handle(mux, "GET /v1/sandboxes/{id}/execs", func(w http.ResponseWriter, r *http.Request) {

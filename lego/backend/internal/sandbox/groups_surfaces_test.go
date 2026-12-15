@@ -82,7 +82,7 @@ func normalize(v any) any {
 		out := map[string]any{}
 		for k, val := range x {
 			switch k {
-			case "id", "ownerId", "createdAt", "updatedAt", "cursor", "workspace", "owner", "image", "networkPolicy", "executionId":
+			case "id", "ownerId", "createdAt", "updatedAt", "cursor", "workspace", "owner", "image", "networkPolicy", "executionId", "connectHost":
 				continue
 			}
 			out[k] = normalize(val)

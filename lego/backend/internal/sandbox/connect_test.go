@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -622,5 +623,37 @@ func TestConnectStreamIsAuditedAsTheTokensMinter(t *testing.T) {
 				t.Fatalf("audit rows (verb, caller, method) = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// A sandbox's REST detail (get) answers Render's connectHost: the host of the
+// URIs the connect endpoints return (w2/m1159), which the SDKs warm with
+// GET https://<connectHost>/warmup. A list item has none, as on Render.
+func TestSandboxDetailAnswersTheConnectHostOfItsConnectURIs(t *testing.T) {
+	c := loadExecContract(t)
+	f := newConnectFixture(t, "id-a", nil)
+	resp, err := http.Get(f.api.URL + "/v1/sandboxes/os-1?ownerId=tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var detail map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get = %d, %v", resp.StatusCode, err)
+	}
+	_, out := f.mint(t, c.Connect.Path+"?"+c.Connect.Query, c.Command)
+	uri, err := url.Parse(out["uri"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail["connectHost"] != uri.Host || uri.Host == "" {
+		t.Errorf("connectHost = %v, want the host of the connect URI %s", detail["connectHost"], uri.Host)
+	}
+	if strings.Contains(detail["connectHost"].(string), "/") {
+		t.Errorf("connectHost %q must be a bare host", detail["connectHost"])
+	}
+	listed, _ := json.Marshal(restView(Sandbox{ID: "sbx-1"}))
+	if strings.Contains(string(listed), "connectHost") {
+		t.Errorf("a list item carries connectHost: %s", listed)
 	}
 }

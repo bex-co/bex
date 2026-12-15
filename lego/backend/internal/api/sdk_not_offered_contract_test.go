@@ -30,7 +30,7 @@ import (
 )
 
 // w22/053: the run operations `sync` and `session` of the generated clients'
-// connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.15.0-contract.json
+// connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.16.0-contract.json
 // records them, go through the composed server and each gets the refusal the
 // contract names: a sentence saying the operation is not offered, which both
 // SDKs raise as a ClientError carrying it. The pinned enum admits both
@@ -43,7 +43,7 @@ import (
 // field, a run operation), so it answers 400 on its own route: bex mounts no
 // route only to refuse it.
 func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestRenderRunOperationRejectsValueOutsidePinnedEnum(t *testing.T) {
 // create 201 with the mount, which the store's agent provisioned and
 // OpenSandbox was asked to mount, and which a read of the sandbox answers.
 func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

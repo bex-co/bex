@@ -299,16 +299,16 @@ func TestSandboxNames(t *testing.T) {
 	}
 }
 
-// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0, w22/052 Python v1.14.0 and TypeScript v1.15.0) ----
+// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0, w22/052 Python v1.14.0 and TypeScript v1.15.0, w2/m1159 Python v1.15.0 and TypeScript v1.16.0) ----
 
 // sdkContractTags are the releases of Render's TypeScript and Python SDK the
 // contract was read from; the two languages release separately. A newer
 // release is re-read into a fixture named after the newest of them, so no test
 // can pass against a version it was not written for.
-var sdkContractTags = map[string]string{"typescript": "typescript/v1.15.0", "python": "python/v1.14.0"}
+var sdkContractTags = map[string]string{"typescript": "typescript/v1.16.0", "python": "python/v1.15.0"}
 
 // sdkContractFile is the fixture under testdata.
-const sdkContractFile = "sdk-v1.15.0-contract.json"
+const sdkContractFile = "sdk-v1.16.0-contract.json"
 
 // sdkContract is testdata/sdkContractFile: what the SDKs turn into a named
 // error class, how they read a sandbox that never existed and one that has

@@ -28,6 +28,8 @@ package sandbox
 import (
 	"cmp"
 	"encoding/json"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -217,11 +219,26 @@ type Sandbox struct {
 type RESTSandbox struct {
 	Sandbox
 	SharedFilesystems []SandboxSharedFilesystem `json:"sharedFilesystems,omitempty"`
+	// ConnectHost is Render's sandboxDetailResponse.connectHost: the host of
+	// the URIs the connect endpoints return, which the SDKs' create warms with
+	// GET https://<connectHost>/warmup (w2/m1159). A detail read (create and
+	// get) answers it; a list item, like Render's, does not.
+	ConnectHost string `json:"connectHost,omitempty"`
 }
 
 // restView is box's REST answer.
 func restView(box Sandbox) RESTSandbox {
 	return RESTSandbox{Sandbox: box, SharedFilesystems: box.sharedFilesystems}
+}
+
+// restDetailView is box's REST detail answer (create and get): restView plus
+// the connect host.
+func (s *Service) restDetailView(box Sandbox, r *http.Request) RESTSandbox {
+	view := restView(box)
+	if u, err := url.Parse(s.connectBaseURL(r)); err == nil {
+		view.ConnectHost = u.Host
+	}
+	return view
 }
 
 // NetworkPolicy mirrors Render's per-sandbox outbound posture (w32/m283,

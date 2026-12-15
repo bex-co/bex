@@ -1,7 +1,7 @@
 // Drive bex sandboxes with the unmodified Render TypeScript SDK (w32/m284).
 // Walks every sandbox method of the client and every typed error a situation
 // on bex can raise (the `codes` of
-// lego/backend/internal/sandbox/testdata/sdk-v1.15.0-contract.json; w22/033,
+// lego/backend/internal/sandbox/testdata/sdk-v1.16.0-contract.json; w22/033,
 // w22/052).
 // Prints `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count.
 // Every sandbox, group, image and project it creates is removed at the end.
@@ -35,6 +35,32 @@ import {
   SandboxSnapshotNotFoundError,
   SandboxSnapshotNotReadyError,
 } from "@renderinc/sdk";
+
+// The SDK sends its requests through the global fetch, so a wrapper installed
+// before the client exists sees every response's headers (the error metadata
+// steps compare an error's requestId with its own response) and each
+// GET /warmup the SDK sends for a sandbox's connectHost (w2/m1159); the timing
+// step turns the warm-up off by answering it locally.
+const seen = [];
+const warmups = [];
+let skipWarmup = false;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : (input.url ?? String(input)));
+  if (url.pathname === "/warmup") {
+    if (skipWarmup) return new Response(null, { status: 204 });
+    const response = await realFetch(input, init).catch((err) => {
+      warmups.push({ host: url.host, error: String(err) });
+      throw err;
+    });
+    warmups.push({ host: url.host, status: response.status });
+    return response;
+  }
+  const response = await realFetch(input, init);
+  seen.push({ path: url.pathname, status: response.status, headers: response.headers });
+  if (seen.length > 50) seen.shift();
+  return response;
+};
 
 const render = new Render({ baseUrl: process.env.BEX_API_URL });
 const sandboxes = render.sandboxes;
@@ -781,6 +807,66 @@ if (state.sfs) {
     return "a file one sandbox wrote, the other read";
   });
 }
+// The SDKs' error metadata and the connectHost warm-up (w2/m1159, TypeScript
+// v1.16.0).
+const apiOrigin = new URL(process.env.BEX_API_URL);
+const edge = !["localhost", "127.0.0.1", "[::1]"].includes(apiOrigin.hostname);
+await step("a sandbox's connectHost is the host of its connect URIs, and /warmup answers 204", async () => {
+  const owner = encodeURIComponent(process.env.RENDER_WORKSPACE_ID);
+  const box = await sandboxes.create({ plan: "1c-2g", timeoutSeconds: 300, networkPolicy: denyAll, wait: true });
+  created.add(box.id);
+  const detail = await api("GET", `/sandboxes/${box.id}?ownerId=${owner}`);
+  assert(detail.connectHost === apiOrigin.host, { connectHost: detail.connectHost, want: apiOrigin.host });
+  const minted = await api("POST", `/sandboxes/${box.id}/runs/stream/token?ownerId=${owner}`, { command: "true" });
+  assert(new URL(minted.uri).host === detail.connectHost, { uri: minted.uri, connectHost: detail.connectHost });
+  // No credential, no body.
+  const bare = await realFetch(`${apiOrigin.origin}/warmup`);
+  assert(bare.status === 204 && (await bare.text()) === "", bare.status);
+  // The create above sent the SDK's own warm-up to that host (https, as it
+  // always does; a dev stack served over http cannot answer it).
+  assert(warmups.some((w) => w.host === detail.connectHost), warmups);
+  const answered = warmups.filter((w) => w.status !== undefined);
+  assert(apiOrigin.protocol !== "https:" || answered.length > 0 && answered.every((w) => w.status === 204), warmups);
+  return `connectHost ${detail.connectHost}; the SDK sent ${warmups.length} warm-ups, answered ${answered.map((w) => w.status).join()}`;
+});
+await step("a typed error's requestId is the response's rndr-id", async () => {
+  const err = await sandboxes.get(missingSandbox).then(
+    () => undefined,
+    (e) => e,
+  );
+  assert(err instanceof SandboxNotFoundError, err);
+  const response = seen.findLast((r) => r.path.endsWith(`/sandboxes/${missingSandbox}`));
+  const want = response.headers.get("render-request-id") ?? response.headers.get("rndr-id") ?? undefined;
+  assert(err.requestId === want, { requestId: err.requestId, want });
+  assert(!edge || want, "bex answered no request id through the edge");
+  assert(err.retryAfter === undefined && err.rateLimit === undefined, { retryAfter: err.retryAfter, rateLimit: err.rateLimit });
+  return want ? `requestId ${err.requestId}` : "no edge, so no request id: requestId is undefined";
+});
+// create -> first exec, with the SDK's warm-up and with it answered locally.
+const firstExec = async (warm) => {
+  skipWarmup = !warm;
+  const start = performance.now();
+  const box = await sandboxes.create({ plan: "1c-2g", timeoutSeconds: 300, networkPolicy: denyAll, wait: true });
+  created.add(box.id);
+  const running = performance.now();
+  const { code } = await runCommand(box.id, "true");
+  const done = performance.now();
+  skipWarmup = false;
+  await sandboxes.terminate(box.id);
+  created.delete(box.id);
+  assert(code === 0, code);
+  return { total: done - start, exec: done - running };
+};
+const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+await step("first exec timings with and without the warm-up", async () => {
+  const runs = { warm: [], cold: [] };
+  for (let i = 0; i < 3; i++) {
+    runs.warm.push(await firstExec(true));
+    runs.cold.push(await firstExec(false));
+  }
+  const show = (label, xs) => `${label} create→exec ${Math.round(median(xs.map((x) => x.total)))} ms, exec ${Math.round(median(xs.map((x) => x.exec)))} ms`;
+  return `median of 3: ${show("warm-up", runs.warm)}; ${show("none", runs.cold)}`;
+});
 for (const id of created) {
   await sandboxes.terminate(id).catch((err) => console.error(`cleanup: ${id}: ${err.message}`));
 }
@@ -790,5 +876,21 @@ for (const id of groups) {
 for (const id of projects) {
   await api("DELETE", `/projects/${id}`).catch((err) => console.error(`cleanup: project ${id}: ${err.message}`));
 }
+// Last, because it spends the caller's read budget (400 a minute); the
+// fixtures above are gone.
+await step("a 429 carries retryAfter and rateLimit", async () => {
+  let limited;
+  for (let round = 0; round < 12 && !limited; round++) {
+    const results = await Promise.allSettled(Array.from({ length: 150 }, () => sandboxes.get(missingSandbox)));
+    limited = results.map((r) => r.reason).find((e) => e instanceof ClientError && e.statusCode === 429);
+  }
+  assert(limited, "no 429 in 1800 reads");
+  assert(Number.isInteger(limited.retryAfter) && limited.retryAfter >= 0, limited.retryAfter);
+  assert(limited.rateLimit && limited.rateLimit.limit > 0 && limited.rateLimit.remaining === 0, limited.rateLimit);
+  assert(!edge || limited.requestId, "no request id on the 429");
+  // Let the budget refill for whoever runs next.
+  await sleep((limited.retryAfter + 1) * 1000);
+  return `retryAfter ${limited.retryAfter} s, rateLimit ${JSON.stringify(limited.rateLimit)}`;
+});
 await rm(scratch, { recursive: true, force: true });
 process.exit(failures);

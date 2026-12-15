@@ -114,6 +114,7 @@ func TestWebhookRateLimiterShedsBeforeHandler(t *testing.T) {
 // red, forcing a classification decision rather than a silent outside-gate mount.
 var alwaysPublicInventory = map[string]string{
 	"GET /healthz":                              "liveness probe; no credential; constant-cost, unmetered",
+	"GET /warmup":                               "sandbox connect-host warm-up (w2/m1159, Render's SDKs' GET https://<connectHost>/warmup); 204, no body, no credential, no tenant data; IP-keyed shared limiter without RateLimit headers",
 	"GET /pricing":                              "public price sheet (pricing.yaml's customer-facing rates, for bex.co); no credential; constant bytes built at init, unmetered",
 	"GET /agents.md":                            "agent setup procedure (w4/m632, Render's render.com/agents.md); no credential; embedded markdown rendered once at mux build, unmetered",
 	"GET /agents/{doc}":                         "agent setup contracts and task routing (w4/m632, Render's render.com/agents/*.md); no credential; embedded markdown rendered once at mux build, a map lookup, unmetered",
@@ -278,5 +279,33 @@ func TestAlwaysPublicGuardCatchesUnclassifiedMount(t *testing.T) {
 	}
 	if len(stale) != 1 || stale[0] != "POST /v1/webhooks/evil" {
 		t.Fatalf("census failed to single out the stale inventory entry; flagged %v", stale)
+	}
+}
+
+// GET /warmup (w2/m1159) answers 204 with no body and no credential, and is
+// shed by the client-address limiter like the other unauthenticated hosts.
+func TestWarmupAnswers204WithoutACredential(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	h, err := srv.Handler()
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := do(t, h, http.MethodGet, "/warmup", "", "")
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("GET /warmup = %d %q, want 204 with no body", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("RateLimit-Limit") != "" {
+		t.Errorf("GET /warmup carries RateLimit headers: %v", rec.Header())
+	}
+
+	srv.RateLimiter = NewRateLimiter(60, 1)
+	h, err = srv.Handler()
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	do(t, h, http.MethodGet, "/warmup", "", "")
+	if got := do(t, h, http.MethodGet, "/warmup", "", "").Code; got != http.StatusTooManyRequests {
+		t.Errorf("the second warm-up past a budget of 1 = %d, want 429", got)
 	}
 }

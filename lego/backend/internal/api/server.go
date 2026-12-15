@@ -2040,6 +2040,15 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	// GET /warmup (w2/m1159): Render's SDKs open a connection to a sandbox's
+	// connectHost while it starts, so the first exec reuses it. bex's connect
+	// host is the API host, so this answers 204 with no body, no credential and
+	// no tenant data, and reads nothing; the SDKs ignore its status. It sits
+	// behind the client-address limiter without RateLimit headers, as a
+	// constant-cost route an unauthenticated caller may call freely.
+	mux.Handle("GET /warmup", s.quietRateLimitMiddleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})))
 	// The public price sheet (bex-native; Render publishes prices only as a web
 	// page): bex.co fetches it so its pricing page quotes what bex charges.
 	// Constant bytes built at init, no credential.

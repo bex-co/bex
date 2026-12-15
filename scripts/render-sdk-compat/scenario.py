@@ -3,7 +3,7 @@
 Walks every sandbox method of the sync client, the async client's core path,
 the generated execution, stop, image-list and credential calls, and every
 typed error a situation on bex can raise (the `codes` of
-lego/backend/internal/sandbox/testdata/sdk-v1.15.0-contract.json; w22/033,
+lego/backend/internal/sandbox/testdata/sdk-v1.16.0-contract.json; w22/033,
 w22/052).
 Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
 the number of failed steps. Every sandbox, group, image and project it creates
@@ -32,6 +32,7 @@ import os
 import secrets
 import socket
 import ssl
+import statistics
 import sys
 import tempfile
 import threading
@@ -39,7 +40,10 @@ import time
 import traceback
 import urllib.parse
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
+import render.sandbox.api as sandbox_api_async
+import render.sandbox.api_sync as sandbox_api_sync
 from render import Render, RenderAsync
 from render.client.errors import ClientError
 # render.sandbox is the supported path since SDK v1.10.0
@@ -167,6 +171,126 @@ def run_command(sandbox_id, command):
         elif isinstance(event, SandboxExecExit):
             code = event.exit_code
     return "".join(out), code
+
+
+# --- error metadata and the connectHost warm-up (w2/m1159, Python v1.15.0) ---
+
+API_ORIGIN = urllib.parse.urlsplit(os.environ["BEX_API_URL"])
+EDGE = API_ORIGIN.hostname not in ("localhost", "127.0.0.1", "::1")
+# Each error response's headers, as the SDK read them, and each warm-up the SDK
+# sent: the metadata steps compare an error with its own response.
+seen_headers = []
+warmups = []
+skip_warmup = False
+
+
+def _record_error_context(original):
+    def read(headers):
+        seen_headers.append(headers)
+        del seen_headers[:-50]
+        return original(headers)
+
+    return read
+
+
+sandbox_api_sync.error_context = _record_error_context(sandbox_api_sync.error_context)
+sandbox_api_async.error_context = _record_error_context(sandbox_api_async.error_context)
+
+_warm_connect_host = sandbox_api_sync.warm_connect_host
+
+
+def _record_warm_connect_host(proxy, host):
+    if skip_warmup:
+        return
+    warmups.append(host)
+    _warm_connect_host(proxy, host)
+
+
+sandbox_api_sync.warm_connect_host = _record_warm_connect_host
+
+
+def connect_host_and_warmup():
+    import httpx
+
+    query = {"ownerId": owner}
+    base = os.environ["BEX_API_URL"]
+    headers = {"Authorization": f"Bearer {os.environ['RENDER_API_KEY']}"}
+    box = sandboxes.create(plan="1c-2g", timeout_seconds=300, network_policy="deny-all", wait=True)
+    created.append(box.id)
+    detail = httpx.get(f"{base}/v1/sandboxes/{box.id}", params=query, headers=headers).json()
+    assert detail.get("connectHost") == API_ORIGIN.netloc, (detail.get("connectHost"), API_ORIGIN.netloc)
+    minted = httpx.post(f"{base}/v1/sandboxes/{box.id}/runs/stream/token", params=query, headers=headers, json={"command": "true"}).json()
+    assert urllib.parse.urlsplit(minted["uri"]).netloc == detail["connectHost"], (minted["uri"], detail["connectHost"])
+    bare = httpx.get(f"{base}/warmup")
+    assert bare.status_code == 204 and bare.content == b"", bare.status_code
+    assert detail["connectHost"] in warmups, warmups
+    return f"connectHost {detail['connectHost']}; the SDK sent {len(warmups)} warm-ups"
+
+
+def request_id_from_rndr_id():
+    try:
+        sandboxes.from_id(missing_sandbox)
+    except SandboxNotFoundError as exc:
+        headers = seen_headers[-1]
+        want = headers.get("render-request-id") or headers.get("rndr-id")
+        assert exc.request_id == want, (exc.request_id, want)
+        assert not EDGE or want, "bex answered no request id through the edge"
+        assert exc.retry_after is None and exc.rate_limit is None, (exc.retry_after, exc.rate_limit)
+        return f"request_id {exc.request_id}" if want else "no edge, so no request id: request_id is None"
+    raise AssertionError("expected SandboxNotFoundError")
+
+
+def first_exec(warm):
+    global skip_warmup
+    skip_warmup = not warm
+    start = time.perf_counter()
+    box = sandboxes.create(plan="1c-2g", timeout_seconds=300, network_policy="deny-all", wait=True)
+    created.append(box.id)
+    running = time.perf_counter()
+    _, code = run_command(box.id, "true")
+    done = time.perf_counter()
+    skip_warmup = False
+    sandboxes.terminate(box.id)
+    created.remove(box.id)
+    assert code == 0, code
+    return (done - start) * 1000, (done - running) * 1000
+
+
+def first_exec_timings():
+    runs = {True: [], False: []}
+    for _ in range(3):
+        runs[True].append(first_exec(True))
+        runs[False].append(first_exec(False))
+
+    def show(label, xs):
+        return f"{label} create->exec {statistics.median(x[0] for x in xs):.0f} ms, exec {statistics.median(x[1] for x in xs):.0f} ms"
+
+    return f"median of 3: {show('warm-up', runs[True])}; {show('none', runs[False])}"
+
+
+def rate_limit_metadata():
+    # The caller's read budget is 400 a minute; run it down with reads of a
+    # sandbox that does not exist.
+    def read(_):
+        try:
+            sandboxes.from_id(missing_sandbox)
+        except ClientError as exc:
+            return exc
+        return None
+
+    limited = None
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for _ in range(12):
+            if limited:
+                break
+            limited = next((e for e in pool.map(read, range(150)) if e is not None and e.status_code == 429), None)
+    assert limited is not None, "no 429 in 1800 reads"
+    assert isinstance(limited.retry_after, int) and limited.retry_after >= 0, limited.retry_after
+    rate = limited.rate_limit
+    assert rate is not None and rate.limit > 0 and rate.remaining == 0, rate
+    assert not EDGE or limited.request_id, "no request id on the 429"
+    time.sleep(limited.retry_after + 1)
+    return f"retry_after {limited.retry_after} s, rate_limit {rate}"
 
 
 # --- one sandbox in the default group -------------------------------------
@@ -1287,6 +1411,9 @@ step("async client core", lambda: asyncio.run(async_core()))
 step("shared_filesystems.create twice / list", shared_filesystem_create_list)
 if "sfs" in state:
     step("create(shared_filesystems) / two sandboxes share a file", shared_filesystem_mounts)
+step("connectHost is the host of the connect URIs, and /warmup answers 204", connect_host_and_warmup)
+step("a typed error's request_id is the response's rndr-id", request_id_from_rndr_id)
+step("first exec timings with and without the warm-up", first_exec_timings)
 step("list_owner_audit_logs over the run", audit_owner)
 step("list_events for every service, paged to the end", service_events)
 if os.environ.get("SDK_COMPAT_ORG_ID") and os.environ.get("SDK_COMPAT_ORG_API_KEY"):
@@ -1310,4 +1437,6 @@ for leftover in projects:
     resp = delete_project.sync_detailed(leftover, client=sandboxes.client)
     if resp.status_code != 204:
         print(f"cleanup: could not delete project {leftover}: {resp.status_code}", file=sys.stderr)
+# Last, because it spends the caller's read budget; the fixtures above are gone.
+step("a 429 carries retry_after and rate_limit", rate_limit_metadata)
 sys.exit(failures)
