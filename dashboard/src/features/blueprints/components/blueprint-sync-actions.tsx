@@ -130,6 +130,41 @@ function ResourceFragment({
   );
 }
 
+// Render keeps the replica list under one database update. A replica
+// name has no destination of its own in this plan, so only the parent links.
+export function ReplicaChangeLines({
+  changes,
+  database,
+  href,
+}: {
+  changes: NonNullable<BlueprintFieldChange["replicaChanges"]>;
+  database: string;
+  href: string | null;
+}) {
+  const { t } = useTranslations();
+  const parent = <ResourceName name={database} href={href} />;
+  return (
+    <>
+      {(["removed", "added"] as const).map((kind) =>
+        changes[kind].map((name) => (
+          <span key={name} className="block">
+            {renderSlots(
+              t,
+              kind === "removed"
+                ? "blueprints.syncActionRemoveReplica"
+                : "blueprints.syncActionAddReplica",
+              {
+                replica: <ResourceName name={name} href={null} />,
+                database: parent,
+              },
+            )}
+          </span>
+        )),
+      )}
+    </>
+  );
+}
+
 /** Format one changed field into Render's `WR` per-field sentence. */
 function renderFieldUpdateSentence(
   action: BlueprintPlanAction,
@@ -167,6 +202,16 @@ function renderFieldUpdateSentence(
       from: <InlineCode>{from}</InlineCode>,
       to: <InlineCode>{to}</InlineCode>,
     });
+  }
+
+  if (normalizedPath === "readReplicas" && field.replicaChanges) {
+    return (
+      <ReplicaChangeLines
+        changes={field.replicaChanges}
+        database={action.name}
+        href={resourceHref}
+      />
+    );
   }
 
   if (normalizedPath === "diskSizeGB" && from && to) {

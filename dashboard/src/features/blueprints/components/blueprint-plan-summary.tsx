@@ -9,6 +9,8 @@ import {
   type Translate,
   useTranslations,
 } from "@/common/hooks/use-translations";
+import { ReplicaChangeLines } from "./blueprint-sync-actions";
+import { describeActionResource } from "../lib/sync-action-format";
 import { BlueprintRegionsNote } from "./blueprint-regions-note";
 import { EstimatedPricingPanel } from "./estimated-pricing-panel";
 import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
@@ -78,6 +80,9 @@ function PlanActionRow({
 }) {
   const { t } = useTranslations();
   const kind = blueprintKindLabel(action.kind);
+  const replicaChanges = action.changedFields?.find(
+    (field) => field.path === "readReplicas",
+  )?.replicaChanges;
   const fields = (action.changedFields ?? [])
     .map((field) => field.path)
     .filter(Boolean);
@@ -102,6 +107,15 @@ function PlanActionRow({
       {operation === "update" && fields.length > 0 && (
         <p className="break-words text-xs text-muted-foreground">
           {t("blueprints.previewChangedFields", { fields: fields.join(", ") })}
+        </p>
+      )}
+      {operation === "update" && replicaChanges && (
+        <p className="break-words text-sm">
+          <ReplicaChangeLines
+            changes={replicaChanges}
+            database={action.name}
+            href={describeActionResource(action).href}
+          />
         </p>
       )}
       {operation === "update" && action.message && (

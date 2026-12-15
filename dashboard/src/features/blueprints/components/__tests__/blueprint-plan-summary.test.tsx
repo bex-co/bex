@@ -178,6 +178,34 @@ describe("BlueprintPlanSummary operations", () => {
     ]);
   });
 
+  it("lists replica removals before additions alongside the changed fields", () => {
+    render(
+      <BlueprintPlanSummary
+        pricing={null}
+        plan={{
+          ...plan,
+          actions: [
+            action("update", "orders", {
+              kind: "postgres",
+              changedFields: [
+                { path: "diskSizeGB" },
+                {
+                  path: "readReplicas",
+                  replicaChanges: { removed: ["east"], added: ["reporting"] },
+                },
+              ],
+            }),
+          ],
+        }}
+      />,
+    );
+    const item = screen.getByRole("listitem");
+    expect(item).toHaveTextContent("Changes: diskSizeGB, readReplicas");
+    expect(item).toHaveTextContent(
+      /Remove read replica east from orders.*Add read replica reporting to orders/,
+    );
+  });
+
   // w8/376: an env group plans as an update only when a declared variable
   // differs, so its row reads like any other update.
   it("lists an env group's changed variables, and shows a refused action's reason", () => {

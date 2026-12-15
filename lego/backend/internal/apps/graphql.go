@@ -1329,12 +1329,21 @@ var blueprintValidationPlanGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var blueprintReplicaChangesGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "BlueprintReplicaChanges",
+	Fields: graphql.Fields{
+		"removed": gqlutil.StrsField(func(c *BlueprintReplicaChanges) any { return c.Removed }),
+		"added":   gqlutil.StrsField(func(c *BlueprintReplicaChanges) any { return c.Added }),
+	},
+})
+
 var blueprintPlanFieldChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintPlanFieldChange",
 	Fields: graphql.Fields{
-		"path": gqlutil.StrField(func(c BlueprintFieldChange) any { return c.Path }),
-		"from": gqlutil.StrField(func(c BlueprintFieldChange) any { return c.From }),
-		"to":   gqlutil.StrField(func(c BlueprintFieldChange) any { return c.To }),
+		"path":           gqlutil.StrField(func(c BlueprintFieldChange) any { return c.Path }),
+		"from":           gqlutil.StrField(func(c BlueprintFieldChange) any { return c.From }),
+		"to":             gqlutil.StrField(func(c BlueprintFieldChange) any { return c.To }),
+		"replicaChanges": gqlutil.Typed(blueprintReplicaChangesGQLType, func(c BlueprintFieldChange) any { return c.ReplicaChanges }),
 	},
 })
 

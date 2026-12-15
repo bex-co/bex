@@ -85,6 +85,30 @@ query BlueprintSyncs(
   }
 }
 
+# The review and the sync page show the same planned changes.
+fragment BlueprintPlanActionFields on BlueprintPlanAction {
+  operation
+  kind
+  name
+  sourcePath
+  resourceId
+  serviceType
+  plan
+  buildSource
+  project
+  changedFields {
+    path
+    from
+    to
+    replicaChanges {
+      removed
+      added
+    }
+  }
+  message
+  associate
+}
+
 # One sync for its own page, Render's /blueprint/<id>/sync/<syncId> (w3/m678):
 # the actions it planned with a state each, its errors and, while it waits for
 # approval, the sync:false values approving it needs.
@@ -101,22 +125,7 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
     failureReason
     actionsRecorded
     actions {
-      operation
-      kind
-      name
-      sourcePath
-      resourceId
-      serviceType
-      plan
-      buildSource
-      project
-      changedFields {
-        path
-        from
-        to
-      }
-      message
-      associate
+      ...BlueprintPlanActionFields
     }
     actionStates {
       state
@@ -235,23 +244,8 @@ query BlueprintPreview(
         }
         totalActions
         actions {
-          operation
-          kind
-          name
+          ...BlueprintPlanActionFields
           displayName
-          sourcePath
-          resourceId
-          serviceType
-          plan
-          buildSource
-          project
-          changedFields {
-            path
-            from
-            to
-          }
-          message
-          associate
         }
         # The Render regions the file names, each with the data center it
         # maps to, which the review states once (w10/m1021, ADR128).

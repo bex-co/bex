@@ -1205,6 +1205,14 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
   },
+  "blueprints.syncActionRemoveReplica": {
+    message: "{database} からリードレプリカ {replica} を削除",
+    description: "Remove a named Postgres read replica during a Blueprint sync",
+  },
+  "blueprints.syncActionAddReplica": {
+    message: "{database} にリードレプリカ {replica} を追加",
+    description: "Add a named Postgres read replica during a Blueprint sync",
+  },
   "blueprints.syncActionUpdateDiskSize": {
     message: "{resource} のディスクサイズを {from} GB から {to} GB に更新",
     description:

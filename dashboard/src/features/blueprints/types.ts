@@ -122,6 +122,7 @@ export interface BlueprintFieldChange {
   path: string;
   from?: string | null;
   to?: string | null;
+  replicaChanges?: { removed: string[]; added: string[] } | null;
 }
 
 export interface BlueprintPlanAction {

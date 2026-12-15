@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -237,11 +238,28 @@ func enrichBuildSourceFieldChanges(changes []BlueprintFieldChange, served, probe
 	}
 }
 
+// Keep the order of the source list. The plan admits at most five replicas.
+func replicaNamesOnlyIn(source, other []appv1alpha1.DatabaseReadReplica) []string {
+	var names []string
+	for _, replica := range source {
+		if !slices.ContainsFunc(other, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == replica.Name }) {
+			names = append(names, replica.Name)
+		}
+	}
+	return names
+}
+
 func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv1alpha1.DatabaseSpec) {
 	for i := range changes {
 		switch changes[i].Path {
 		case "plan":
 			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
+		case "readReplicas":
+			removed := replicaNamesOnlyIn(live.ReadReplicas, probe.ReadReplicas)
+			added := replicaNamesOnlyIn(probe.ReadReplicas, live.ReadReplicas)
+			if len(removed)+len(added) > 0 {
+				changes[i].ReplicaChanges = &BlueprintReplicaChanges{Removed: removed, Added: added}
+			}
 		case "diskSizeGB":
 			changes[i].From, changes[i].To = strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB))
 		case "highAvailability":

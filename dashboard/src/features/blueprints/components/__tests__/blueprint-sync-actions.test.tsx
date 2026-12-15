@@ -308,6 +308,102 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     );
   });
 
+  it.each([
+    ["created", "Awaiting approval"],
+    ["success", "Success"],
+    ["error", "Error"],
+  ])(
+    "keeps replica sentences in one %s field under the database",
+    (state, label) => {
+      const message = "The database update failed";
+      render(
+        <BlueprintSyncActions
+          state={state}
+          actionsRecorded
+          hasErrors={state === "error"}
+          actions={[
+            makeAction(
+              {
+                operation: "update",
+                kind: "postgres",
+                name: "orders",
+                resourceId: "dpg-orders",
+                changedFields: [
+                  { path: "diskSizeGB", from: "10", to: "15" },
+                  {
+                    path: "readReplicas",
+                    replicaChanges: {
+                      removed: ["west", "east"],
+                      added: ["reporting", "analytics"],
+                    },
+                  },
+                ],
+              },
+              state,
+              message,
+            ),
+          ]}
+        />,
+      );
+      const items = screen.getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(items[0]).toHaveTextContent(
+        "Update database orders disk size from 10 GB to 15 GB",
+      );
+      expect(items[1]).toHaveTextContent(
+        /Remove read replica west from orders.*Remove read replica east from orders.*Add read replica reporting to orders.*Add read replica analytics to orders/,
+      );
+      expect(screen.getAllByRole("img", { name: label })).toHaveLength(2);
+      const links = screen.getAllByRole("link");
+      expect(links).toHaveLength(5);
+      for (const link of links)
+        expect(link).toHaveAttribute("href", "/databases/dpg-orders");
+      expect(screen.queryAllByText(message)).toHaveLength(
+        state === "error" ? 1 : 0,
+      );
+    },
+  );
+
+  it("shows every removal on clear and a generic label on a historical record", () => {
+    const update = { operation: "update", kind: "postgres" };
+    render(
+      <BlueprintSyncActions
+        state="success"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction(
+            {
+              ...update,
+              name: "orders",
+              changedFields: [
+                {
+                  path: "readReplicas",
+                  replicaChanges: { removed: ["east", "west"], added: [] },
+                },
+              ],
+            },
+            "success",
+          ),
+          makeAction(
+            {
+              ...update,
+              name: "legacy",
+              changedFields: [{ path: "readReplicas" }],
+            },
+            "success",
+          ),
+        ]}
+      />,
+    );
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent(
+      /Remove read replica east from orders.*Remove read replica west from orders/,
+    );
+    expect(items[0]).not.toHaveTextContent("Add read replica");
+    expect(items[1]).toHaveTextContent("Update database legacy read replicas");
+  });
+
   it("renders pre-t002 legacy sync actions without serviceType or field values cleanly", () => {
     render(
       <BlueprintSyncActions

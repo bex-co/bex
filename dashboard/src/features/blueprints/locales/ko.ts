@@ -1205,6 +1205,14 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
   },
+  "blueprints.syncActionRemoveReplica": {
+    message: "{database}에서 읽기 복제본 {replica} 삭제",
+    description: "Remove a named Postgres read replica during a Blueprint sync",
+  },
+  "blueprints.syncActionAddReplica": {
+    message: "{database}에 읽기 복제본 {replica} 추가",
+    description: "Add a named Postgres read replica during a Blueprint sync",
+  },
   "blueprints.syncActionUpdateDiskSize": {
     message: "{resource}의 디스크 크기를 {from} GB에서 {to} GB로 업데이트",
     description:

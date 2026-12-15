@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -351,7 +352,7 @@ func TestBlueprintSyncDetailBackwardsCompatPreT002PlanActions(t *testing.T) {
 	svc := &Service{}
 	legacyJSON := json.RawMessage(`[
 		{"operation":"create","kind":"service","name":"api","sourcePath":"#/services/0"},
-		{"operation":"update","kind":"postgres","name":"db","sourcePath":"#/databases/0","resourceId":"dpg-1","changedFields":[{"path":"plan"}]}
+		{"operation":"update","kind":"postgres","name":"db","sourcePath":"#/databases/0","resourceId":"dpg-1","changedFields":[{"path":"plan"},{"path":"readReplicas"}]}
 	]`)
 	d, err := svc.blueprintSyncDetail(store.Blueprint{ID: "blp-legacy"}, store.PlannedBlueprintSync{
 		BlueprintSync: store.BlueprintSync{ID: "bsr-legacy", State: store.BlueprintSyncStateSuccess},
@@ -366,8 +367,8 @@ func TestBlueprintSyncDetailBackwardsCompatPreT002PlanActions(t *testing.T) {
 	if d.Actions[0].ServiceType != "" || d.Actions[0].Plan != "" {
 		t.Errorf("expected zero new fields on legacy create, got %+v", d.Actions[0])
 	}
-	if len(d.Actions[1].ChangedFields) != 1 || d.Actions[1].ChangedFields[0].From != "" || d.Actions[1].ChangedFields[0].To != "" {
-		t.Errorf("expected zero From/To on legacy field change, got %+v", d.Actions[1].ChangedFields)
+	if !slices.Equal(d.Actions[1].ChangedFields, []BlueprintFieldChange{{Path: "plan"}, {Path: "readReplicas"}}) {
+		t.Errorf("expected only paths on legacy field changes, got %+v", d.Actions[1].ChangedFields)
 	}
 }
 

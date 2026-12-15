@@ -113,9 +113,17 @@ const (
 // allowlist of non-secret fields (blueprint_plan_values.go): plan output must
 // remain safe for `value`, generated env vars, secret files, and credentials.
 type BlueprintFieldChange struct {
-	Path string `json:"path"`
-	From string `json:"from,omitempty"`
-	To   string `json:"to,omitempty"`
+	Path           string                   `json:"path"`
+	From           string                   `json:"from,omitempty"`
+	To             string                   `json:"to,omitempty"`
+	ReplicaChanges *BlueprintReplicaChanges `json:"replicaChanges,omitempty"`
+}
+
+// BlueprintReplicaChanges records membership at review time. A replacement
+// is one field change on the database, including when the counts match.
+type BlueprintReplicaChanges struct {
+	Removed []string `json:"removed,omitempty"`
+	Added   []string `json:"added,omitempty"`
 }
 
 // BlueprintPlanAction is a deterministic authorized-current-state decision.

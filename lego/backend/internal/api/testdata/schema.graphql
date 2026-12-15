@@ -1038,6 +1038,7 @@ type BlueprintPlanAction {
 type BlueprintPlanFieldChange {
   from: String
   path: String
+  replicaChanges: BlueprintReplicaChanges
   to: String
 }
 
@@ -1092,6 +1093,11 @@ type BlueprintPricingLine {
 type BlueprintRegion {
   dataCenter: DataCenter!
   region: String!
+}
+
+type BlueprintReplicaChanges {
+  added: [String]
+  removed: [String]
 }
 
 type BlueprintResource {

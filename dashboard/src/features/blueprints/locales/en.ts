@@ -1261,6 +1261,14 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
   },
+  "blueprints.syncActionRemoveReplica": {
+    message: "Remove read replica {replica} from {database}",
+    description: "Remove a named Postgres read replica during a Blueprint sync",
+  },
+  "blueprints.syncActionAddReplica": {
+    message: "Add read replica {replica} to {database}",
+    description: "Add a named Postgres read replica during a Blueprint sync",
+  },
   "blueprints.syncActionUpdateDiskSize": {
     message: "Update {resource} disk size from {from} GB to {to} GB",
     description:

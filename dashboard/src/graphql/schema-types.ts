@@ -1136,6 +1136,7 @@ export type BlueprintPlanFieldChange = {
   __typename: 'BlueprintPlanFieldChange';
   from: Maybe<Scalars['String']['output']>;
   path: Maybe<Scalars['String']['output']>;
+  replicaChanges: Maybe<BlueprintReplicaChanges>;
   to: Maybe<Scalars['String']['output']>;
 };
 
@@ -1195,6 +1196,12 @@ export type BlueprintRegion = {
   __typename: 'BlueprintRegion';
   dataCenter: DataCenter;
   region: Scalars['String']['output'];
+};
+
+export type BlueprintReplicaChanges = {
+  __typename: 'BlueprintReplicaChanges';
+  added: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  removed: Maybe<Array<Maybe<Scalars['String']['output']>>>;
 };
 
 export type BlueprintResource = {

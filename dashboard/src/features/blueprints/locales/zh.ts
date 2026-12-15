@@ -1198,6 +1198,14 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
   },
+  "blueprints.syncActionRemoveReplica": {
+    message: "从 {database} 移除只读副本 {replica}",
+    description: "Remove a named Postgres read replica during a Blueprint sync",
+  },
+  "blueprints.syncActionAddReplica": {
+    message: "向 {database} 添加只读副本 {replica}",
+    description: "Add a named Postgres read replica during a Blueprint sync",
+  },
   "blueprints.syncActionUpdateDiskSize": {
     message: "将 {resource} 的磁盘大小从 {from} GB 更新为 {to} GB",
     description:

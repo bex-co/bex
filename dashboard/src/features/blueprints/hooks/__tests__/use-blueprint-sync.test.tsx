@@ -109,6 +109,34 @@ afterEach(() => {
 // bound to this sync's id. Real client and hooks; only the network is
 // scripted.
 describe("useBlueprintSync", () => {
+  it("keeps the named replica change on the original action state", async () => {
+    const replicaChanges = { removed: ["east"], added: ["reporting"] };
+    const data = sync("error", {
+      actions: [
+        {
+          ...sync("error").actions[0],
+          operation: "update",
+          kind: "postgres",
+          name: "orders",
+          changedFields: [{ path: "readReplicas", replicaChanges }],
+        },
+      ],
+      actionStates: [{ state: "error", message: "update failed" }],
+    });
+    const link = new MockLink([
+      { request: syncQuery, result: { data: { blueprintSync: data } } },
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.id).toBe(SYNC));
+    expect(result.current.sync!.actions).toMatchObject([
+      {
+        state: "error",
+        message: "update failed",
+        action: { changedFields: [{ path: "readReplicas", replicaChanges }] },
+      },
+    ]);
+  });
+
   it("reads each action with its state and the values approving needs", async () => {
     const link = new MockLink([
       {

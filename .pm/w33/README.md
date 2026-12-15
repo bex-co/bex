@@ -12,7 +12,7 @@
 
 - [x] **m1187** — [Open a matching deploy log line in context](done/m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14 — **DONE 2026-12-15**. View in context keeps the original search open and centers the matching deploy record in a second tab.
 
-- [ ] **m1196** — [Show which Postgres read replicas a Blueprint sync removes and adds](m1196/README.md) (7 tasks) ← Blueprint sync review, item 1, 2026-12-14
+- [x] **m1196** — [Show which Postgres read replicas a Blueprint sync removes and adds](done/m1196/README.md) (7 tasks) ← Blueprint sync review, item 1, 2026-12-14 — **DONE 2026-12-15**. Review and history show each removed and added read replica under its database, in order.
 
 - [ ] **m1197** — [Name each service variable and group link in Blueprint sync review](m1197/README.md) (8 tasks) ← Blueprint sync review, item 2, 2026-12-14
 
