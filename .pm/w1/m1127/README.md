@@ -30,5 +30,5 @@ Total: **8 tasks, about 4h30m**.
 - **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team can see whether and when the cache was purged and who did it, and knows before enabling that cached hits skip its logs.
-- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../m1125/README.md) and [w1/m1126](../m1126/README.md).
+- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../blocked/m1125/README.md) and [w1/m1126](../m1126/README.md).
 - **Render parity:** included: the dashboard changes, and t001 may add a system purge event, which reaches REST, GraphQL and MCP's event lists.

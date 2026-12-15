@@ -30,5 +30,5 @@ Total: **8 tasks, about 4h**.
 - **Not a duplicate of:** [w4/m727](../../w4/done/m727/README.md) (Free notices on Events, Deploys and General only); [w5/m928](../../w5/blocked/m928/README.md) owns which plan the gates read (running or saved) and is unshipped. This milestone changes only how a gate looks, so the two can land in either order; whichever lands second keeps the other's predicate.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); an upgrade path where Free blocks a setting.
 - **Expected outcome:** a Free user sees Render's explanation and a one-click way to upgrade on each paid-only setting.
-- **Why now:** it shares the Settings page and its frames with [w1/m1125](../m1125/README.md) and [w1/m1127](../m1127/README.md).
+- **Why now:** it shares the Settings page and its frames with [w1/m1125](../blocked/m1125/README.md) and [w1/m1127](../m1127/README.md).
 - **Render parity:** included: the dashboard changes; no API change.

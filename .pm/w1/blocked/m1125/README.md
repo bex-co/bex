@@ -1,6 +1,6 @@
 # w1 · m1125 — A service's Settings sections are Render's, in Render's order
 
-**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** todo (t001–t004, t006–t008 done)
+**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** blocked (t001–t004 and t006–t008 done in `2d8a3a750e`, t005's frame fix in `c699a9fce7`; t005's production walk waits until production's pin carries `c699a9fce7`, then t009 closes out)
 
 ## Tasks (in order)
 
@@ -32,12 +32,12 @@ Total: **9 tasks, about 5h45m**.
   - Server Settings `items`: General; Build (or Image); Deploy; Custom Domains; PR Previews; Networking (web and static); Authentication (`oauth_proxy` flag); Edge Caching (web); Notifications; Log Stream (not static); Health Checks; Maintenance Mode (web); "Delete or suspend". A reader without update permission sees one card titled "Build & Deploy" (or "Deploy" for an image) in place of each of Build and Deploy.
   - Cron Settings: General, Compute, Build (or Image), Deploy, Log Stream, Notifications, Delete or suspend. No Deploy Hook; `cronJobFields` has no `deployKey`. Notification label "Cron Job Notifications".
   - bex at `39c9e63788`: `dashboard/src/features/services/lib/settings-sections.ts` puts Deploy inside Build ("Build & Deploy" in the index), Registry Credential and Suspend as their own sections, Notifications before Health Checks, Log Stream last, and a cron job's hook as its own section.
-- **Not a duplicate of:** [w5/m52](../../w5/done/m52/README.md) and [w5/m124](../../w5/done/m124/README.md) (2026-07/08) matched an older Render layout with one "Build & Deploy" section; [w35/m1083](../../w35/done/m1083/README.md) added the `#deploy` anchor inside Build. `/pm-search` finds no open item for the order.
-- **Left out:** PR Previews (`.pm/DO_NOT_DO.md`), Authentication ([w1/148](../done/148.md)), and Render's Git Credentials row (`#GIT-WORKSPACE-OWNED`). A static site's Redirects/Rewrites and Headers, which Render keeps on their own pages, are not this milestone.
-- **Recommendation recorded in place of an open decision (not a user decision):** remove the cron job's Deploy Hook section, as Render's page has none, and keep its endpoint answering until the user decides (t006 files it), under [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): the parity-sufficient change ships, the variant is filed.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Not a duplicate of:** [w5/m52](../../../w5/done/m52/README.md) and [w5/m124](../../../w5/done/m124/README.md) (2026-07/08) matched an older Render layout with one "Build & Deploy" section; [w35/m1083](../../../w35/done/m1083/README.md) added the `#deploy` anchor inside Build. `/pm-search` finds no open item for the order.
+- **Left out:** PR Previews (`.pm/DO_NOT_DO.md`), Authentication ([w1/148](../../done/148.md)), and Render's Git Credentials row (`#GIT-WORKSPACE-OWNED`). A static site's Redirects/Rewrites and Headers, which Render keeps on their own pages, are not this milestone.
+- **Recommendation recorded in place of an open decision (not a user decision):** remove the cron job's Deploy Hook section, as Render's page has none, and keep its endpoint answering until the user decides (t006 files it), under [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): the parity-sufficient change ships, the variant is filed.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render finds every setting where Render puts it.
-- **Why now:** Render has since split Build from Deploy, and [w1/m1124](../blocked/m1124/README.md), [w1/m1126](../m1126/README.md)–[w1/m1128](../m1128/README.md) rework the same page; one ordering pass avoids reworking the frames five times.
+- **Why now:** Render has since split Build from Deploy, and [w1/m1124](../m1124/README.md), [w1/m1126](../../m1126/README.md)–[w1/m1128](../../m1128/README.md) rework the same page; one ordering pass avoids reworking the frames five times.
 - **Render parity:** included: the dashboard changes; no API change.
 
 ## Triage (2026-12-14, `/loopx w1`)
