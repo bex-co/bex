@@ -24,8 +24,11 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 // Page map), and no other page's. The real layout and page routes run; the
 // data hooks are stubbed and every card stands in as a named marker.
 
-const { card, storage, catalog, db } = vi.hoisted(() => ({
+const { card, storage, catalog, db, streams } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
+  // What the workspace's plan allows a log stream override (w6/m1099):
+  // nothing on Hobby, the default.
+  streams: { eligibility: { canDrop: false, canRedirect: false } },
   // Whether an IP rule admits external traffic (w3/m675), its plan (w3/133),
   // whether the cached database is absent (cold pending frame), and its
   // status, reason and newer major (w6/203).
@@ -36,6 +39,7 @@ const { card, storage, catalog, db } = vi.hoisted(() => ({
     status: "available",
     statusReasonCode: null as string | null,
     versionUpgradeAvailable: null as string | null,
+    readReplicas: [] as { id: string; name: string }[],
   },
   // The almost-full warning's usage read and the plan catalog (w3/m656).
   storage: {
@@ -56,15 +60,21 @@ const { card, storage, catalog, db } = vi.hoisted(() => ({
 }));
 
 // The Log Stream sections read the workspace's plan; a Hobby workspace (no
-// section) is the default, as in the service Settings tests.
+// section) is the default, as in the service Settings tests. Each section
+// stands in as a marker naming the resource it edits.
 vi.mock("@/features/observability/hooks/use-log-streams", () => ({
   useLogStreams: () => ({
     defaultStream: { endpoint: "", preview: "send", hasToken: false },
     overrides: [],
-    eligibility: { canDrop: false, canRedirect: false },
+    eligibility: streams.eligibility,
     loading: false,
     error: undefined,
   }),
+}));
+vi.mock("@/features/observability/components/log-stream-section", () => ({
+  LogStreamSection: ({ resourceId }: { resourceId: string }) => (
+    <div data-card={`log-stream:${resourceId}`} />
+  ),
 }));
 
 vi.mock("@/common/components/dashboard-layout", () => ({
@@ -96,7 +106,7 @@ vi.mock("@/features/databases/hooks/use-database", () => ({
           public: db.public,
           suspended: "not_suspended",
           highAvailabilityEnabled: false,
-          readReplicas: [],
+          readReplicas: db.readReplicas,
           databaseName: "orders",
           backupsEnabled: true,
         },
@@ -190,6 +200,9 @@ const INFO = [
   "danger-zone",
 ];
 
+/** A read replica's override id (ADR129 D8c). */
+const REPLICA = "dpg-main-ro-reports";
+
 const cards = () =>
   [...document.querySelectorAll<HTMLElement>("[data-card]")].map(
     (element) => element.dataset.card,
@@ -206,6 +219,8 @@ beforeEach(() => {
   db.status = "available";
   db.statusReasonCode = null;
   db.versionUpgradeAvailable = null;
+  db.readReplicas = [];
+  streams.eligibility = { canDrop: false, canRedirect: false };
 });
 
 describe("a Postgres database's pages (w3/m641)", () => {
@@ -273,7 +288,13 @@ describe("a Postgres database's pages (w3/m641)", () => {
     ["/info", "networking", "access-control"],
     ["", "delete-database", "danger-zone"],
     ["/info", "delete-database", "danger-zone"],
+    // The Observability page's Overrides rows (w6/m1099).
+    ["/info", "service-log-stream", "service-log-stream"],
+    ["/info", `service-log-stream-${REPLICA}`, `service-log-stream-${REPLICA}`],
   ])("scrolls %s#%s to #%s", async (subpath, anchor, cardId) => {
+    // A Scale workspace, whose Info carries the Log Stream sections.
+    streams.eligibility = { canDrop: true, canRedirect: true };
+    db.readReplicas = [{ id: REPLICA, name: "reports" }];
     const scrolled: string[] = [];
     const spy = vi
       .spyOn(Element.prototype, "scrollIntoView")
@@ -295,6 +316,44 @@ describe("a Postgres database's pages (w3/m641)", () => {
       spy.mockRestore();
     }
   });
+});
+
+// w6/m1099: Render's database page draws its Log Stream section after the
+// Networking card for every role, when the workspace's plan allows an
+// override. bex's Info carries the Postgres's after Access control (its IP
+// allow list) and before the SQL console it adds, then one per read replica
+// under the replica's own id.
+describe("a Postgres database's Log Stream sections (w6/m1099)", () => {
+  const WITH_SECTIONS = [
+    "details",
+    "connections",
+    "access-control",
+    "log-stream:dpg-main",
+    `log-stream:${REPLICA}`,
+    "sql-console",
+    "danger-zone",
+  ];
+
+  beforeEach(() => {
+    db.readReplicas = [{ id: REPLICA, name: "reports" }];
+  });
+
+  it.each([
+    ["Scale", { canDrop: true, canRedirect: true }, WITH_SECTIONS],
+    ["Pro", { canDrop: true, canRedirect: false }, WITH_SECTIONS],
+    ["Hobby", { canDrop: false, canRedirect: false }, INFO],
+  ])(
+    "on %s, Info holds the sections its plan allows",
+    async (_plan, eligibility, expected) => {
+      streams.eligibility = eligibility;
+      await renderDatabasePages(
+        { "/info": InfoRoute },
+        "/databases/dpg-main/info",
+      );
+
+      await waitFor(() => expect(cards()).toEqual(expected));
+    },
+  );
 });
 
 // w3/m656: Render's almost-full warning leads Info and Plan, above Info's

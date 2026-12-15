@@ -179,11 +179,18 @@ describe("DatastoreLogStreamSections", () => {
     ).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("disables the menu for a non-Admin", () => {
+  it("disables the menu for a non-Admin, with Render's reason", async () => {
     canManage = false;
+    const user = userEvent.setup();
     render(<DatastoreLogStreamSections id={KV} name="cache" />);
+    const menu = screen.getByRole("button", {
+      name: "Override service log stream",
+    });
+    expect(menu).toBeDisabled();
+
+    await user.hover(menu.parentElement!);
     expect(
-      screen.getByRole("button", { name: "Override service log stream" }),
-    ).toBeDisabled();
+      (await screen.findAllByText("This requires admin permissions")).length,
+    ).toBeGreaterThan(0);
   });
 });

@@ -23,8 +23,11 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 // real layout and page routes run; the data hooks are stubbed and every card
 // stands in as a named marker.
 
-const { card, kv, catalog } = vi.hoisted(() => ({
+const { card, kv, catalog, streams } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
+  // What the workspace's plan allows a log stream override (w6/m1099):
+  // nothing on Hobby, the default.
+  streams: { eligibility: { canDrop: false, canRedirect: false } },
   // Whether an IP rule admits external traffic (w3/m675), its plan (w3/133),
   // and whether the cached instance is absent (cold pending frame).
   kv: { public: false, plan: "starter", missing: false },
@@ -32,15 +35,21 @@ const { card, kv, catalog } = vi.hoisted(() => ({
 }));
 
 // The Log Stream sections read the workspace's plan; a Hobby workspace (no
-// section) is the default, as in the service Settings tests.
+// section) is the default, as in the service Settings tests. The section
+// stands in as a marker naming the resource it edits.
 vi.mock("@/features/observability/hooks/use-log-streams", () => ({
   useLogStreams: () => ({
     defaultStream: { endpoint: "", preview: "send", hasToken: false },
     overrides: [],
-    eligibility: { canDrop: false, canRedirect: false },
+    eligibility: streams.eligibility,
     loading: false,
     error: undefined,
   }),
+}));
+vi.mock("@/features/observability/components/log-stream-section", () => ({
+  LogStreamSection: ({ resourceId }: { resourceId: string }) => (
+    <div data-card={`log-stream:${resourceId}`} />
+  ),
 }));
 
 vi.mock("@/common/components/dashboard-layout", () => ({
@@ -151,6 +160,7 @@ beforeEach(() => {
   kv.plan = "starter";
   kv.missing = false;
   catalog.current = [];
+  streams.eligibility = { canDrop: false, canRedirect: false };
 });
 
 describe("a Key Value instance's pages (w3/m649)", () => {
@@ -207,7 +217,11 @@ describe("a Key Value instance's pages (w3/m649)", () => {
     ["plan", "plan"],
     // Render's Upgrade instance link names the plan card #compute.
     ["compute", "plan"],
+    // The Observability page's Overrides row (w6/m1099).
+    ["service-log-stream", "service-log-stream"],
   ])("scrolls an Info link's #%s to its card", async (anchor, card) => {
+    // A Scale workspace, whose Info carries the Log Stream section.
+    streams.eligibility = { canDrop: true, canRedirect: true };
     const scrolled: string[] = [];
     const spy = vi
       .spyOn(Element.prototype, "scrollIntoView")
@@ -229,6 +243,35 @@ describe("a Key Value instance's pages (w3/m649)", () => {
       spy.mockRestore();
     }
   });
+});
+
+// w6/m1099: Render's Key Value page draws its Log Stream section after the
+// Networking card, when the workspace's plan allows an override.
+describe("a Key Value instance's Log Stream section (w6/m1099)", () => {
+  const WITH_SECTION = [
+    "details",
+    "maxmemory-policy",
+    "persistence-mode",
+    "plan",
+    "connections",
+    "networking",
+    "log-stream:red-main",
+    "danger-zone",
+  ];
+
+  it.each([
+    ["Scale", { canDrop: true, canRedirect: true }, WITH_SECTION],
+    ["Pro", { canDrop: true, canRedirect: false }, WITH_SECTION],
+    ["Hobby", { canDrop: false, canRedirect: false }, INFO],
+  ])(
+    "on %s, Info holds the section its plan allows",
+    async (_plan, eligibility, expected) => {
+      streams.eligibility = eligibility;
+      await renderKeyValuePages(ROUTES, "/keyvalue/red-main/info");
+
+      await waitFor(() => expect(cards()).toEqual(expected));
+    },
+  );
 });
 
 // w3/m675 + w3/133: every header-bearing page carries Render's header: the
