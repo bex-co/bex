@@ -1,3 +1,4 @@
+import { safeHttpHref } from "@/common/lib/external-url";
 import type { ReactNode } from "react";
 import type { DataCenterRef } from "@/common/lib/data-center";
 import {
@@ -1037,16 +1038,33 @@ function DomainsCardSkeleton({
           <div className="flex items-center justify-between gap-4">
             <span className="relative text-sm break-all">
               <ReservedText>
+                {/* PlatformSubdomainSection's line: an http(s) URL is an
+                    inline-flex link with its external-link icon, which wraps
+                    as one box, so a long URL takes the lines it takes there. */}
                 {t(
                   enabled
                     ? "services.platformSubdomainReachable"
                     : "services.platformSubdomainNotReachable",
-                  {
-                    url:
-                      service.url ??
-                      t("services.platformSubdomainItsSubdomain"),
-                  },
-                )}
+                  { url: "\u0000" },
+                )
+                  .split("\u0000")
+                  .map((part, i) => (
+                    <span key={i}>
+                      {i > 0 &&
+                        (safeHttpHref(service.url ?? null) ? (
+                          <span className="inline-flex items-center gap-1 font-medium break-all">
+                            {service.url}
+                            <span className="size-3 shrink-0" />
+                          </span>
+                        ) : (
+                          <span className="font-medium">
+                            {service.url ??
+                              t("services.platformSubdomainItsSubdomain")}
+                          </span>
+                        ))}
+                      {part}
+                    </span>
+                  ))}
               </ReservedText>
             </span>
             <div className="flex shrink-0 items-center gap-2">

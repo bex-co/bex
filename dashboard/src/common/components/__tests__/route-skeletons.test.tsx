@@ -2213,6 +2213,20 @@ describe("service settings structural card skeletons (w3/175)", () => {
     },
   );
 
+  // PlatformSubdomainSection draws an http(s) URL as an inline-flex link with
+  // its external-link icon, one box that wraps as a whole: a frame that sets
+  // the URL as plain text breaks a long one across lines where the page does
+  // not, and the section grows when it lands (w1/m1125's 390 px walk).
+  it("reserves the platform URL as the page's link box, icon included", () => {
+    const url = "https://a-long-service-name-for-the-walk.onbex.co";
+    const card = settingsCard({ ...web, url }, "domains");
+    const link = [
+      ...(card?.querySelectorAll<HTMLElement>("span.inline-flex") ?? []),
+    ].find((el) => el.textContent === url);
+    expect(link).toHaveClass("font-medium", "break-all");
+    expect(link?.lastElementChild).toHaveClass("size-3");
+  });
+
   it("reserves Pre-Deploy paid-only note only on Free without a command, and Optional badge on Docker/image commands only", () => {
     const freeImage = settingsCard(
       { type: "web_service", ...imageSource, plan: "free" },
