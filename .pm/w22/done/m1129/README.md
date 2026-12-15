@@ -123,7 +123,7 @@ Total: **6 tasks, ~3h55m**.
   - Every failed create was a RoleBinding, all on one of the three servers. CloudNativePG 1.30.1's Cluster reconcile creates its RoleBinding and then its primary Lease on every pass, and ignores `AlreadyExists` (`internal/controller/cluster_create.go` `createRoleBinding`, `internal/controller/primary_lease.go` `reconcilePrimaryLease`; upstream `main` is the same).
   - On that server, the rolebindings and leases `POST`→`409` counters each rose by exactly 2,924. This reconciler reads after any 409, and rolebindings took only 45 GETs in the window.
   - These creates came in bursts while CloudNativePG worked through failovers, switchovers and restarts, until about 04:50Z by its log. From 05:45:39Z to 05:52:43Z the five kinds took no `POST`→`409` on any server.
-  - The same creates ran at 0.0998 a second since the servers started, so they were already inside the before's 72.7. No item owned them: [w22/098](../../098.md) does now.
+  - The same creates ran at 0.0998 a second since the servers started, so they were already inside the before's 72.7. No item owned them: [w22/098](../098.md) does now.
 - **Point 4, fleet: holds.** 90.2 a second is 145.0 below 235.2, and 145.8 below the evidence's 236, against a bar of at least 140.
   - The five kinds fell by 166.2 a second. The rest of the fleet ran 21.2 a second above its since-boot rate in this window, none of it this milestone's: secrets GETs +7.4, App `PUT`s +3.4, middleware GETs +1.2, CloudNativePG Cluster GETs +1.1.
   - From 05:45:39Z to 05:52:43Z the fleet answered 63.2 a second.
