@@ -709,8 +709,8 @@ func TestSandboxGroupEnvironmentPG(t *testing.T) {
 	}
 
 	for name, read := range map[string]func() (SandboxGroup, error){
-		"get by id":     func() (SandboxGroup, error) { return st.SandboxGroup(ctx, ws, placed.ID) },
-		"set limit":     func() (SandboxGroup, error) { return st.SetSandboxGroupLimit(ctx, ws, placed.ID, 4) },
+		"get by id": func() (SandboxGroup, error) { return st.SandboxGroup(ctx, ws, placed.ID) },
+		"set limit": func() (SandboxGroup, error) { return st.SetSandboxGroupLimit(ctx, ws, placed.ID, 4) },
 		"set default": func() (SandboxGroup, error) {
 			g, _, err := st.SetDefaultSandboxGroup(ctx, ws, placed.ID)
 			return g, err
