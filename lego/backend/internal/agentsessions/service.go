@@ -723,11 +723,15 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if err := s.refuseGitHubCLIBinding(ctx, workspaceID, nil, req.AgentConfig.GitHubCLI, CodeSessionGitHubCLILocked, sessionGitHubCLIField); err != nil {
 		return View{}, err
 	}
-	if err := s.admitDispatch(ctx, workspaceID); err != nil {
-		return View{}, err
-	}
+	// The ceiling parse is a pure function of the requested amount and the
+	// environment resolved above (metered or not), so its refusals answer on
+	// their own merits before the admission gate a valid create meets, as
+	// jobs.Create's no-deploy refusal does.
 	ceiling, err := parseSessionCeiling(req.MaxSpendUSD, agentsession.PlatformRouteMeters(req.AgentConfig.Agent, env.ModelKeySet()))
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.admitDispatch(ctx, workspaceID); err != nil {
 		return View{}, err
 	}
 	admission, err := s.trustAdmissionFor(ctx, workspaceID, req.AgentConfig.Agent, env.ModelKeySet())
