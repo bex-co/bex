@@ -1,4 +1,4 @@
-# w2 · m1172 — Sandbox and cron usage reaches Stripe: a meter-event value keeps to Stripe's 15 significant digits
+# w2 · m1177 — Sandbox and cron usage reaches Stripe: a meter-event value keeps to Stripe's 15 significant digits
 
 **Worker:** worker2 **Goal:** every usage value bex sends to Stripe keeps to Stripe's limit of 15 significant digits, as well as bex's own cap of 12 decimal places. Sandbox CPU and memory hours, which Stripe has refused since 2026-11-21, then bill. The reconciler checks them with the same rule, and the rows refused before the fix are resolved, so `BillingPermanentReject` clears. **Status:** todo
 
@@ -44,6 +44,6 @@ Total: **7 tasks, ~4h25m**.
 - **Expected outcome:** sandbox and cron hours of any size reach Stripe. The reject queue empties and stays empty, and the alert stops firing.
 - **Why now:**
   - Sandbox usage has gone unbilled since 2026-11-21, and every day adds about 75 rows to resolve.
-  - The affected Subscriptions' period ends 2026-12-16 00:00 UTC. Usage that reaches Stripe after its cycle invoice finalizes is billed on no invoice; with [w2/m1173](../m1173/README.md) t003's 72-hour grace, that is about 2026-12-19 00:00 UTC. t004 therefore depends only on the fix being live, not on t003's 48-hour check.
+  - The affected Subscriptions' period ends 2026-12-16 00:00 UTC. Usage that reaches Stripe after its cycle invoice finalizes is billed on no invoice; with [w2/m1178](../m1178/README.md) t003's 72-hour grace, that is about 2026-12-19 00:00 UTC. t004 therefore depends only on the fix being live, not on t003's 48-hour check.
 - **Render parity is omitted:** REST, GraphQL, MCP and the dashboard change nothing. The usage page already shows these hours; only the Stripe invoice changes, to match it.
 - **Decision state:** t004's default needs no decision: it acknowledges, which sends nothing to Stripe. Retrying rows of a still-open period re-emits on the live key, which the runbook reserves for a guarded live repair (w4/m81 t005). t004 retries only if the user's approval is recorded in this README before it runs.
