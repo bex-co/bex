@@ -73,7 +73,8 @@ type DatastoreKind = keyof typeof METADATA_COPY;
  * label, hint, disabled input and pencil above a divider, then the facts grid
  * with real labels and 20px value placeholders in the ready `dl` spacing. A
  * Postgres database's card, its Info page's General, ends with its read
- * replicas (w3/116) and its Connection Pool switch (w6/m1096).
+ * replicas (w3/116), its Datadog API Key switch (w6/m1098) and its Connection
+ * Pool switch (w6/m1096).
  */
 export function DatastoreMetadataPreview({ kind }: { kind: DatastoreKind }) {
   const { t } = useTranslations();
@@ -108,6 +109,7 @@ export function DatastoreMetadataPreview({ kind }: { kind: DatastoreKind }) {
         {kind === "postgres" ? (
           <MetadataListFooter>
             <DatabaseReadReplicasPreview />
+            <DatabaseDatadogPreview />
             <DatabaseConnectionPoolPreview />
           </MetadataListFooter>
         ) : null}
@@ -136,6 +138,26 @@ function DatabaseReadReplicasPreview() {
       <div className="flex h-5 items-center">
         <Skeleton className="h-3.5 w-48" />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The General card's Datadog API Key field (DatabaseDatadogField, w6/m1098):
+ * its label as the ready field draws it, and one placeholder where the switch
+ * and its Configured or Not configured go, which are data.
+ */
+function DatabaseDatadogPreview() {
+  const { t } = useTranslations();
+  return (
+    <div className="mt-4 flex items-center justify-between gap-4 border-t pt-4">
+      <span className="text-sm font-medium">
+        {t("databases.datadogKeyLabel")}
+      </span>
+      <Skeleton
+        data-preview="datadog-api-key-switch"
+        className="h-5 w-36 shrink-0 rounded-full"
+      />
     </div>
   );
 }

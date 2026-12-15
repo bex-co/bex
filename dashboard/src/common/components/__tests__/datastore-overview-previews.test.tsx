@@ -124,14 +124,27 @@ function replicaField(card: Element): Element | null {
 }
 
 /**
+ * A Postgres General card's Datadog API Key field (w6/m1098): the row its
+ * label heads, or null on a card without one.
+ */
+function datadogField(card: Element): Element | null {
+  const label = [...card.querySelectorAll("span")].find(
+    (span) => span.textContent === "Datadog API Key",
+  );
+  return label?.parentElement ?? null;
+}
+
+/**
  * The card without its data: the replica list, which the ready card lists
- * (or says there are none) where the preview holds one line, and the
- * Connection Pool switch, whose position the preview leaves to a placeholder
+ * (or says there are none) where the preview holds one line, the Datadog API
+ * Key switch with its Configured or Not configured (w6/m1098), and the
+ * Connection Pool switch, whose positions the preview leaves to placeholders
  * (w6/m1096).
  */
 function withoutReplicaList(card: Element): Element {
   const clone = card.cloneNode(true) as Element;
   replicaField(clone)?.lastElementChild?.remove();
+  datadogField(clone)?.lastElementChild?.remove();
   clone
     .querySelector('[role="switch"], [data-preview="connection-pool-switch"]')
     ?.remove();
@@ -213,6 +226,10 @@ describe("datastore Details and Connections previews (w4/298)", () => {
       expect(shape(withoutReplicaList(pending))).toBe(
         shape(withoutReplicaList(ready)),
       );
+      // Postgres's General has Render's Datadog API Key row in both frames
+      // (w6/m1098); Key Value's has none.
+      expect(datadogField(pending) == null).toBe(name !== "Postgres");
+      expect(datadogField(ready) == null).toBe(name !== "Postgres");
 
       // Inert, with no entity value: the name input is empty and disabled.
       expect(pending.hasAttribute("inert")).toBe(true);

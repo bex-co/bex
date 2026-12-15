@@ -33,6 +33,10 @@ vi.mock(
   "@/features/databases/components/database-connection-pool-field",
   () => ({ DatabaseConnectionPoolField: () => null }),
 );
+// And the Datadog API Key switch (database-datadog.test.tsx).
+vi.mock("@/features/databases/components/database-datadog", () => ({
+  DatabaseDatadogField: () => null,
+}));
 
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { DatabaseExpiryHint } from "@/features/databases/components/database-expiry";

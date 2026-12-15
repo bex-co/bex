@@ -86,10 +86,11 @@ export interface DatabaseDetailView extends DatabaseView {
    */
   highAvailabilityRequested?: boolean;
   /**
-   * The Datadog site the database's metrics go to (`US1`…), null when it is
-   * not monitored (w2/130). The API key is never readable.
+   * Whether a Datadog API key is set (GraphQL `hasDatadogAPIKey`), which Info
+   * › General's Datadog API Key toggle reads (w6/m1098). The key is never
+   * readable. Absent on legacy fixtures.
    */
-  datadogSite?: string | null;
+  hasDatadogAPIKey?: boolean;
   /** Render's diskAutoscalingEnabled read field. */
   diskAutoscalingEnabled: boolean;
   poolerEnabled: boolean;

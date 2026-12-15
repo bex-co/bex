@@ -235,6 +235,7 @@ export function CreateSelectField({
   id,
   label,
   description,
+  optional,
   value,
   onValueChange,
   disabled = false,
@@ -243,6 +244,7 @@ export function CreateSelectField({
   id: string;
   label: string;
   description?: ReactNode;
+  optional?: boolean;
   value: string;
   onValueChange: (value: string) => void;
   /** Locks the choice. */
@@ -250,7 +252,12 @@ export function CreateSelectField({
   children: ReactNode;
 }) {
   return (
-    <CreateField label={label} htmlFor={id} description={description}>
+    <CreateField
+      label={label}
+      htmlFor={id}
+      optional={optional}
+      description={description}
+    >
       {/* Its own box: before hydration Radix adds a hidden native <select>
           beside the trigger, which must not take the row's gap. */}
       <div>

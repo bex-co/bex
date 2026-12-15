@@ -2495,79 +2495,116 @@ const jaDatabases: Record<string, TranslationEntry> = {
   "databases.datadogKeyLabel": {
     message: "Datadog API キー",
     description:
-      "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
+      "Datadog API Key field label on the create form, the Add Datadog API Key dialog, Info's General row and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogKeyDescription": {
+  "databases.datadogKeyHelp": {
     message:
-      "任意。このデータベースのメトリクスを Datadog アカウントに送信します。",
-    description: "Create form hint under the Datadog API key field (w2/130)",
-  },
-  "databases.datadogKeyPlaceholder": {
-    message: "Datadog API キーを貼り付け",
+      "Datadog にメトリクスを送信するための API キーです。設定すると Datadog モニタリングが有効になります。",
     description:
-      "Datadog API key input placeholder (w2/130); the key is never shown after saving",
+      "Help under the Datadog API Key field on the create form and Customize recovery (Render's words, w6/m1098)",
   },
   "databases.datadogSiteLabel": {
-    message: "Datadog サイト",
-    description: "Datadog site select label (w2/130; Render's datadogSite)",
-  },
-  "databases.datadogSiteDescription": {
-    message: "Datadog アカウントのサイト。既定は US1 です。",
+    message: "Datadog リージョン",
     description:
-      "Hint under the Datadog site select (w2/130): the default is US1",
+      "Datadog site select label on the create form, the Add Datadog API Key dialog and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOff": {
-    message: "Datadog にメトリクスを送信していません",
+  "databases.datadogSiteHelp": {
+    message: "Datadog にメトリクスを送信するためのリージョンキーです。",
     description:
-      "Info page Datadog row when the database sends no metrics to Datadog (w2/130)",
+      "Help under the Datadog Region select on the create form and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOn": {
-    message: "Datadog にメトリクスを送信中（{site}）",
+  "databases.datadogSiteDefault": {
+    message: "{site}（デフォルト）",
     description:
-      "Info page Datadog row when monitored; {site} is the Datadog site code such as US1 (w2/130)",
-  },
-  "databases.datadogEdit": {
-    message: "編集",
-    description: "Info page Datadog row: edit button (w2/130)",
-  },
-  "databases.datadogSave": {
-    message: "保存",
-    description: "Info page Datadog row: save button (w2/130)",
-  },
-  "databases.datadogRemove": {
-    message: "削除",
-    description:
-      "Info page Datadog row: stop sending metrics to Datadog (w2/130)",
-  },
-  "databases.datadogCancel": {
-    message: "キャンセル",
-    description: "Info page Datadog row: cancel button (w2/130)",
-  },
-  "databases.datadogSaved": {
-    message: "Datadog の監視を保存しました",
-    description: "Toast after saving a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogRemoved": {
-    message: "Datadog の監視を削除しました",
-    description:
-      "Toast after removing a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogSaveError": {
-    message: "Datadog の監視を保存できませんでした。",
-    description:
-      "Fallback error when saving a database's Datadog monitoring fails (w2/130)",
-  },
-  "databases.datadogReplaceHint": {
-    message:
-      "保存済みのキーは表示されません。置き換えるには新しいキーを入力してください。",
-    description:
-      "Info page hint: a saved Datadog key is never shown, and a new one replaces it (w2/130)",
+      "The default Datadog site's option; {site} is its id, US1 (Render's \"US1 (default)\", w6/m1098)",
   },
   "databases.datadogRecoveryHint": {
     message:
-      "空のままにすると、このデータベースの Datadog キーとサイトをコピーします。",
+      "空のままにすると、このデータベースの Datadog API キーとリージョンをコピーします。",
     description:
-      "Customize recovery hint: an empty Datadog key copies the source's key and site (w2/130)",
+      "Customize recovery hint: an empty Datadog API key copies the source's key and region (w6/m1098)",
+  },
+  "databases.datadogConfigured": {
+    message: "設定済み",
+    description:
+      "Info › General's Datadog API Key toggle when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogNotConfigured": {
+    message: "未設定",
+    description:
+      "Info › General's Datadog API Key toggle when no key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddTitle": {
+    message: "Datadog API キーを追加",
+    description:
+      "Title of the dialog the Datadog API Key toggle opens (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddBody": {
+    message:
+      "Datadog 連携を有効にすると、Postgres インスタンスのホストとディスクに関するメトリクスをさらに取得できます。",
+    description:
+      "Add Datadog API Key dialog body, before its Read the docs link (Render's words, w6/m1098)",
+  },
+  "databases.datadogReadDocs": {
+    message: "ドキュメントを読む",
+    description:
+      "Add Datadog API Key dialog link to the Datadog docs (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyRequired": {
+    message: "API キーは必須です",
+    description:
+      "Add Datadog API Key dialog: submitted without a key (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyTooLong": {
+    message: "API キーは {max} 文字以内で入力してください",
+    description:
+      "Add Datadog API Key dialog: the key is longer than {max} characters (w6/m1098)",
+  },
+  "databases.datadogAddErrorTitle": {
+    message: "エラー:",
+    description:
+      "Add Datadog API Key dialog: the title before the server's refusal (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddError": {
+    message: "Datadog API キーの追加中にエラーが発生しました。",
+    description:
+      "Add Datadog API Key dialog: the fallback when the server's refusal has no message (w6/m1098)",
+  },
+  "databases.datadogAddWarning": {
+    message:
+      "Datadog を有効にするには Postgres インスタンスの再起動が必要で、短時間のダウンタイムが発生します。レプリカも再起動されます。",
+    description:
+      "Add Datadog API Key dialog warning about the restart (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddSubmit": {
+    message: "Datadog を有効にする",
+    description:
+      "Add Datadog API Key dialog submit button (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveTitle": {
+    message: "Datadog API キーを削除",
+    description:
+      "Title and confirm button of the confirmation the Datadog API Key toggle opens when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveBody": {
+    message: "Datadog API キーを削除すると、{restart}。",
+    description:
+      "Remove Datadog API key confirmation body; {restart} is databases.datadogRemoveRestart, in bold (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveRestart": {
+    message: "データベースが再起動されます",
+    description:
+      "The bold end of databases.datadogRemoveBody (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoved": {
+    message: "Datadog API キーを削除しました。",
+    description:
+      "Toast after the Datadog API key is removed (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveError": {
+    message: "Datadog API キーの削除中にエラーが発生しました。",
+    description:
+      "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
 };
 

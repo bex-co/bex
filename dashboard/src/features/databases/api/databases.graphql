@@ -86,9 +86,9 @@ query Database($id: String!) {
     poolerEnabled
     backupsEnabled
     ipAllowList
-    # The Datadog site the database's metrics go to, null when it is not
-    # monitored (w2/130). The API key is never readable.
-    datadogSite
+    # Whether a Datadog API key is set, which Info › General's Datadog API
+    # Key toggle reads, as Render's does (w6/m1098). The key is never readable.
+    hasDatadogAPIKey
     dataCenter {
       id
       name
@@ -760,8 +760,8 @@ query DatabaseEvents(
   }
 }
 
-# Render's Datadog API key row on the Info page (w2/130): a key monitors the
-# database, an empty key stops it, and a site alone moves a monitored database.
+# Render's Datadog API Key toggle on Info › General (w6/m1098): its Add Datadog
+# API Key dialog sends a key and site, and its removal an empty key and site.
 mutation UpdateDatabaseDatadog(
   $id: String!
   $datadogAPIKey: String
@@ -773,6 +773,6 @@ mutation UpdateDatabaseDatadog(
     datadogSite: $datadogSite
   ) {
     id
-    datadogSite
+    hasDatadogAPIKey
   }
 }

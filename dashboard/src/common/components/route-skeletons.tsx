@@ -2556,6 +2556,20 @@ export function DatabaseCreatePageSkeleton({
             description={t("databases.fieldVersionDescription")}
           />
         </Region>
+        {/* Render's Datadog API Key and Datadog Region follow the version
+            (w6/m1098). */}
+        <Region name="datadog" className="space-y-8">
+          <CreateFieldSkeleton
+            label={t("databases.datadogKeyLabel")}
+            description={t("databases.datadogKeyHelp")}
+            optional
+          />
+          <CreateFieldSkeleton
+            label={t("databases.datadogSiteLabel")}
+            description={t("databases.datadogSiteHelp")}
+            optional
+          />
+        </Region>
         <Region name="plan-picker">
           <CreateFieldSkeleton
             label={t("databases.fieldPlan")}

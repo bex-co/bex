@@ -124,7 +124,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
       nextStorageIncreaseAt: null,
     });
     expect(d.ownerId).toBe("tea-1");
@@ -176,7 +176,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
       nextStorageIncreaseAt: null,
     });
     expect(d.externalHost).toBeNull();
@@ -220,7 +220,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
       nextStorageIncreaseAt: null,
     });
     expect(d.dataCenter).toEqual({ id: "xyz9", name: "Elsewhere, Mars" });
@@ -263,7 +263,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
       nextStorageIncreaseAt: null,
     });
     expect(d.statusReason).toBe(
@@ -308,7 +308,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
     };
     expect(
       toDatabaseDetailView({ ...base, nextStorageIncreaseAt: at })
@@ -486,7 +486,7 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
-      datadogSite: null,
+      hasDatadogAPIKey: false,
       nextStorageIncreaseAt: null,
     });
 

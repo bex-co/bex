@@ -1,86 +1,187 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { DatabaseDetailView } from "@/features/databases/types";
 
-const update = vi.fn();
+const add = vi.fn();
+const remove = vi.fn();
 vi.mock("@/features/databases/hooks/use-update-database-datadog", () => ({
-  useUpdateDatabaseDatadog: () => ({ update, busy: false }),
+  useUpdateDatabaseDatadog: () => ({ add, remove, busy: false }),
+}));
+const gate = vi.hoisted(() => ({
+  denied: false,
+  reason: undefined as string | undefined,
 }));
 vi.mock("@/features/capabilities/hooks/use-capability-gate", () => ({
-  useCapabilityGate: () => ({ denied: false, reason: undefined }),
+  useCapabilityGate: () => gate,
 }));
 
-import { DatabaseDatadog } from "@/features/databases/components/database-datadog";
+import { DatabaseDatadogField } from "@/features/databases/components/database-datadog";
 
-function db(datadogSite: string | null): DatabaseDetailView {
-  return {
-    id: "dpg-orders",
-    name: "orders",
-    status: "available",
-    plan: "basic-1gb",
-    version: "16",
-    diskSizeGB: 16,
-    createdAt: null,
-    public: false,
-    suspended: "not_suspended",
-    databaseName: "orders",
-    databaseUser: "orders_user",
-    highAvailabilityEnabled: false,
-    diskAutoscalingEnabled: false,
-    poolerEnabled: false,
-    readReplicas: [],
-    externalHost: null,
-    backupsEnabled: false,
-    datadogSite,
-  };
-}
-
-beforeEach(() => {
-  update.mockReset();
-  update.mockResolvedValue(true);
+beforeAll(() => {
+  // Radix Select's pointer handling, which jsdom lacks.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
 });
 
-describe("DatabaseDatadog", () => {
-  it("says a database without a key sends nothing, and names the site of one with a key", () => {
-    const { unmount } = render(<DatabaseDatadog database={db(null)} />);
-    expect(screen.getByText("Not sending metrics to Datadog")).toBeTruthy();
+const onChanged = vi.fn();
+
+function renderField(hasDatadogAPIKey: boolean) {
+  return render(
+    <DatabaseDatadogField
+      database={{ id: "dpg-orders", hasDatadogAPIKey }}
+      onChanged={onChanged}
+    />,
+  );
+}
+
+const toggle = () => screen.getByRole("switch", { name: "Datadog API Key" });
+
+beforeEach(() => {
+  add.mockReset();
+  add.mockResolvedValue(null);
+  remove.mockReset();
+  remove.mockResolvedValue(true);
+  onChanged.mockReset();
+  gate.denied = false;
+  gate.reason = undefined;
+});
+
+// w6/m1098: Render's Info › General › Datadog API Key.
+describe("DatabaseDatadogField", () => {
+  it("reads Configured or Not configured from hasDatadogAPIKey", () => {
+    const { unmount } = renderField(false);
+    expect(toggle()).not.toBeChecked();
+    expect(toggle()).toHaveAccessibleDescription("Not configured");
     unmount();
-    render(<DatabaseDatadog database={db("EU1")} />);
-    expect(screen.getByText("Sending metrics to Datadog (EU1)")).toBeTruthy();
+    renderField(true);
+    expect(toggle()).toBeChecked();
+    expect(toggle()).toHaveAccessibleDescription("Configured");
   });
 
-  it("sends the typed key once and never shows a saved one", async () => {
+  it("is disabled for a member who cannot change the database", () => {
+    gate.denied = true;
+    gate.reason = "Only Admins and Developers can change this database.";
+    renderField(false);
+    expect(toggle()).toBeDisabled();
+  });
+
+  it("opens Render's Add Datadog API Key and requires a key", async () => {
     const user = userEvent.setup();
-    render(<DatabaseDatadog database={db(null)} />);
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    const key = screen.getByLabelText("Datadog API key") as HTMLInputElement;
-    expect(key.type).toBe("password");
-    expect(key.value).toBe("");
-    // Nothing to save until a key is typed on an unmonitored database.
+    renderField(false);
+    await user.click(toggle());
+
+    const dialog = screen.getByRole("dialog", { name: "Add Datadog API Key" });
+    expect(dialog).toHaveTextContent(
+      "Enabling the Datadog integration will provide you with more metrics related to the Postgres instances host and disk.",
+    );
     expect(
-      (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-    await user.type(key, "dd-secret");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith("dpg-orders", {
-        apiKey: "dd-secret",
-        site: "US1",
-      }),
+      within(dialog).getByRole("link", { name: "Read the docs" }),
+    ).toHaveAttribute("href", "https://render.com/docs/datadog");
+    expect(dialog).toHaveTextContent(
+      "Enabling Datadog requires a restart of your Postgres instance and will result in some brief downtime. Replicas will also be restarted.",
     );
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Datadog API key")).toBeNull(),
+    expect(
+      within(dialog).getByRole("combobox", { name: "Datadog Region" }),
+    ).toHaveTextContent("US1 (default)");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Enable Datadog" }),
     );
-    expect(screen.queryByDisplayValue("dd-secret")).toBeNull();
+    expect(
+      within(dialog).getByText("An API key is required"),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByLabelText("Datadog API Key"));
+    await user.paste("k".repeat(101));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Enable Datadog" }),
+    );
+    expect(
+      within(dialog).getByText("An API key must be at most 100 characters"),
+    ).toBeInTheDocument();
+    expect(add).not.toHaveBeenCalled();
   });
 
-  it("removes the monitoring with an empty key", async () => {
+  it("sends the key and the chosen region, closes and re-reads the page", async () => {
     const user = userEvent.setup();
-    render(<DatabaseDatadog database={db("US3")} />);
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(update).toHaveBeenCalledWith("dpg-orders", { apiKey: "" });
+    renderField(false);
+    await user.click(toggle());
+    const dialog = screen.getByRole("dialog", { name: "Add Datadog API Key" });
+
+    await user.type(within(dialog).getByLabelText("Datadog API Key"), "dd-key");
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "Datadog Region" }),
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["US1 (default)", "US3", "US5", "EU"]);
+    await user.click(screen.getByRole("option", { name: "EU" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Enable Datadog" }),
+    );
+
+    expect(add).toHaveBeenCalledWith("dpg-orders", "dd-key", "EU1");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Add Datadog API Key" }),
+      ).toBeNull(),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a refusal in the dialog, linked as Render's is", async () => {
+    add.mockResolvedValue("invalid Datadog API key");
+    const user = userEvent.setup();
+    renderField(false);
+    await user.click(toggle());
+    const dialog = screen.getByRole("dialog", { name: "Add Datadog API Key" });
+    await user.type(within(dialog).getByLabelText("Datadog API Key"), "nope");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Enable Datadog" }),
+    );
+
+    expect(add).toHaveBeenCalledWith("dpg-orders", "nope", "US1");
+    expect(
+      await within(dialog).findByRole("link", {
+        name: "invalid Datadog API key",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "https://docs.datadoghq.com/api/latest/authentication/",
+    );
+    expect(within(dialog).getByText("Error:")).toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("removes the key only after Render's typed phrase", async () => {
+    const user = userEvent.setup();
+    renderField(true);
+    await user.click(toggle());
+
+    const confirm = screen.getByRole("alertdialog", {
+      name: "Remove Datadog API key",
+    });
+    expect(confirm).toHaveTextContent(
+      "Removing the Datadog API key will restart the database.",
+    );
+    expect(within(confirm).getByText("restart the database").tagName).toBe(
+      "STRONG",
+    );
+    const remove_ = within(confirm).getByRole("button", {
+      name: "Remove Datadog API key",
+    });
+    expect(remove_).toBeDisabled();
+    await user.type(
+      within(confirm).getByLabelText("Sudo Command"),
+      "sudo delete datadog",
+    );
+    expect(remove_).toBeDisabled();
+    await user.type(within(confirm).getByLabelText("Sudo Command"), " key");
+    await user.click(remove_);
+
+    expect(remove).toHaveBeenCalledWith("dpg-orders");
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

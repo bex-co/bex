@@ -49,8 +49,11 @@ const NO_PROJECT = "none";
  * because Render refuses "a lower tier plan than the original database"
  * (w6/m732). Both pickers start at the source's settings. bex-api places a
  * recovery sent without an environment in the source's, so No project is
- * offered only where the source has none. Render's Datadog API key and site
- * are offered too (w2/130): left empty, the copy takes the source's.
+ * offered only where the source has none. Render's recovery form also takes
+ * its create form's Datadog API Key and Datadog Region (`NewDatabase-*.js`,
+ * `isRecovery`; w6/m1098): a key is sent with the region, and an empty key
+ * sends neither, so the copy takes the source's, as Copy Existing Settings
+ * does.
  */
 export function CustomizeRecovery({
   databaseId,
@@ -151,8 +154,12 @@ export function CustomizeRecovery({
           site={datadogSite}
           onApiKeyChange={setDatadogApiKey}
           onSiteChange={setDatadogSite}
-          keyHint={t("databases.datadogRecoveryHint")}
+          keyHint={t("databases.datadogKeyHelp")}
+          siteHint={t("databases.datadogSiteHelp")}
         />
+        <p className="text-sm text-muted-foreground">
+          {t("databases.datadogRecoveryHint")}
+        </p>
         <p className="text-sm text-muted-foreground">
           {t("databases.recoveryAllowListCopied")}
         </p>

@@ -96,7 +96,8 @@ export function toDatabaseDetailView(
       d.highAvailabilityReady ?? d.highAvailabilityEnabled ?? false,
     highAvailabilityRequested:
       d.highAvailabilityRequested ?? d.highAvailabilityEnabled ?? false,
-    datadogSite: ("datadogSite" in d ? d.datadogSite : null) ?? null,
+    hasDatadogAPIKey:
+      ("hasDatadogAPIKey" in d ? d.hasDatadogAPIKey : null) ?? false,
     diskAutoscalingEnabled: d.diskAutoscalingEnabled ?? false,
     poolerEnabled: d.poolerEnabled ?? false,
     readReplicas: (d.readReplicas ?? [])

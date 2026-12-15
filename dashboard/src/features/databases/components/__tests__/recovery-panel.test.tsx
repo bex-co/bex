@@ -34,6 +34,7 @@ const customize: {
     plan: string;
     projectId: string | null;
     environmentId: string | null;
+    datadogSite?: string | null;
   } | null;
   projects: { id: string; name: string }[];
   environments: {
@@ -872,6 +873,40 @@ describe("RecoveryPanel Copy Existing Settings", () => {
       name: "recovered",
       targetTime: undefined,
       plan: "1c-2g",
+    });
+  });
+
+  // w6/m1098: Render's recovery form takes its create form's Datadog API Key
+  // and Datadog Region. A key goes with the region, which starts at the
+  // source's; Yes, and No with the key left empty, send neither, so the copy
+  // keeps the source's (the tests above).
+  it("restores with a new Datadog key and region", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    customize.source = { ...customize.source!, datadogSite: "EU1" };
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    const region = screen.getByRole("combobox", { name: "Datadog Region" });
+    expect(region).toHaveTextContent("EU");
+    expect(
+      screen.getByText(
+        "Leave empty to copy this database's Datadog API key and region.",
+      ),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Datadog API Key"), "dd-new");
+    await user.click(region);
+    await user.click(screen.getByRole("option", { name: "US3" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "basic-1gb",
+      datadogApiKey: "dd-new",
+      datadogSite: "US3",
     });
   });
 

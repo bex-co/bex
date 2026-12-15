@@ -355,6 +355,54 @@ describe("NewDatabasePage", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
+  // w6/m1098: Render's optional Datadog API Key and Datadog Region follow the
+  // version, with its help texts and site list; the region goes only with a
+  // key.
+  it("offers Render's Datadog fields after the version and sends the region only with a key", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "shop-db");
+    const key = screen.getByLabelText("Datadog API Key");
+    const region = screen.getByRole("combobox", { name: "Datadog Region" });
+    // A plain text field, as Render's is.
+    expect((key as HTMLInputElement).type).toBe("text");
+    expect(key).toHaveAccessibleDescription(
+      "The API key to use for sending metrics to Datadog. Setting this will enable Datadog monitoring.",
+    );
+    expect(
+      screen.getByText("The region key to use for sending metrics to Datadog."),
+    ).toBeInTheDocument();
+    expect(region).toHaveTextContent("US1 (default)");
+    const version = screen.getByRole("combobox", {
+      name: "PostgreSQL Version",
+    });
+    const plans = screen.getByRole("radiogroup");
+    expect(
+      version.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      region.compareDocumentPosition(plans) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // A region alone sends nothing. (The create fails, so the form stays.)
+    create.mockResolvedValueOnce(null);
+    await user.click(region);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["US1 (default)", "US3", "US5", "EU"]);
+    await user.click(screen.getByRole("option", { name: "US5" }));
+    await user.click(submitButton());
+    const keyless = create.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect("datadogApiKey" in keyless).toBe(false);
+    expect("datadogSite" in keyless).toBe(false);
+
+    await user.type(key, " dd-key ");
+    await user.click(submitButton());
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ datadogApiKey: "dd-key", datadogSite: "US5" }),
+    );
+  });
+
   // w4/553: as on Render, a new database is reachable from any address until
   // restricted; switching Public access off creates it private.
   it("creates a public database unless Public access is switched off", async () => {

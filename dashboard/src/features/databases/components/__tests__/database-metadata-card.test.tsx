@@ -41,6 +41,10 @@ vi.mock(
     DatabaseConnectionPoolField: () => <div data-testid="connection-pool" />,
   }),
 );
+// And the Datadog API Key switch (database-datadog.test.tsx).
+vi.mock("@/features/databases/components/database-datadog", () => ({
+  DatabaseDatadogField: () => <div data-testid="datadog" />,
+}));
 
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 
@@ -284,13 +288,14 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.getByText("Available")).toBeInTheDocument();
   });
 
-  // w3/116, w6/m1096: Render's card is titled General and ends with Read
-  // Replicas and then Connection Pool, so this one ends with the read
-  // replicas and then the Connection Pool switch, inside the card and after
-  // the facts grid.
-  it("is titled General and ends with the read replicas, then the connection pool", () => {
+  // w3/116, w6/m1096, w6/m1098: Render's card is titled General and ends
+  // with Read Replicas, …, Datadog API Key and then Connection Pool, so this
+  // one ends with the read replicas, the Datadog API Key switch and then the
+  // Connection Pool switch, inside the card and after the facts grid.
+  it("is titled General and ends with the read replicas, Datadog, then the connection pool", () => {
     renderCard(db());
     const replicas = screen.getByTestId("read-replicas");
+    const datadog = screen.getByTestId("datadog");
     const pool = screen.getByTestId("connection-pool");
     const card = replicas.closest('[data-slot="card"]');
     expect(card!.querySelector('[data-slot="card-title"]')).toHaveTextContent(
@@ -303,7 +308,11 @@ describe("DatabaseMetadataCard", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      replicas.compareDocumentPosition(pool) & Node.DOCUMENT_POSITION_FOLLOWING,
+      replicas.compareDocumentPosition(datadog) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      datadog.compareDocumentPosition(pool) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(facts.contains(replicas)).toBe(false);
   });

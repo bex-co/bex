@@ -2431,76 +2431,114 @@ const zhDatabases: Record<string, TranslationEntry> = {
   "databases.datadogKeyLabel": {
     message: "Datadog API 密钥",
     description:
-      "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
+      "Datadog API Key field label on the create form, the Add Datadog API Key dialog, Info's General row and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogKeyDescription": {
-    message: "可选。将此数据库的指标发送到你的 Datadog 账户。",
-    description: "Create form hint under the Datadog API key field (w2/130)",
-  },
-  "databases.datadogKeyPlaceholder": {
-    message: "粘贴 Datadog API 密钥",
+  "databases.datadogKeyHelp": {
+    message: "用于向 Datadog 发送指标的 API 密钥。设置后将启用 Datadog 监控。",
     description:
-      "Datadog API key input placeholder (w2/130); the key is never shown after saving",
+      "Help under the Datadog API Key field on the create form and Customize recovery (Render's words, w6/m1098)",
   },
   "databases.datadogSiteLabel": {
-    message: "Datadog 站点",
-    description: "Datadog site select label (w2/130; Render's datadogSite)",
-  },
-  "databases.datadogSiteDescription": {
-    message: "你的 Datadog 账户所在站点。默认为 US1。",
+    message: "Datadog 区域",
     description:
-      "Hint under the Datadog site select (w2/130): the default is US1",
+      "Datadog site select label on the create form, the Add Datadog API Key dialog and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOff": {
-    message: "未向 Datadog 发送指标",
+  "databases.datadogSiteHelp": {
+    message: "用于向 Datadog 发送指标的区域代码。",
     description:
-      "Info page Datadog row when the database sends no metrics to Datadog (w2/130)",
+      "Help under the Datadog Region select on the create form and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOn": {
-    message: "正在向 Datadog 发送指标（{site}）",
+  "databases.datadogSiteDefault": {
+    message: "{site}（默认）",
     description:
-      "Info page Datadog row when monitored; {site} is the Datadog site code such as US1 (w2/130)",
-  },
-  "databases.datadogEdit": {
-    message: "编辑",
-    description: "Info page Datadog row: edit button (w2/130)",
-  },
-  "databases.datadogSave": {
-    message: "保存",
-    description: "Info page Datadog row: save button (w2/130)",
-  },
-  "databases.datadogRemove": {
-    message: "移除",
-    description:
-      "Info page Datadog row: stop sending metrics to Datadog (w2/130)",
-  },
-  "databases.datadogCancel": {
-    message: "取消",
-    description: "Info page Datadog row: cancel button (w2/130)",
-  },
-  "databases.datadogSaved": {
-    message: "已保存 Datadog 监控",
-    description: "Toast after saving a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogRemoved": {
-    message: "已移除 Datadog 监控",
-    description:
-      "Toast after removing a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogSaveError": {
-    message: "无法保存 Datadog 监控。",
-    description:
-      "Fallback error when saving a database's Datadog monitoring fails (w2/130)",
-  },
-  "databases.datadogReplaceHint": {
-    message: "已保存的密钥不会显示。输入新密钥即可替换。",
-    description:
-      "Info page hint: a saved Datadog key is never shown, and a new one replaces it (w2/130)",
+      "The default Datadog site's option; {site} is its id, US1 (Render's \"US1 (default)\", w6/m1098)",
   },
   "databases.datadogRecoveryHint": {
-    message: "留空则复制此数据库的 Datadog 密钥和站点。",
+    message: "留空则复制此数据库的 Datadog API 密钥和区域。",
     description:
-      "Customize recovery hint: an empty Datadog key copies the source's key and site (w2/130)",
+      "Customize recovery hint: an empty Datadog API key copies the source's key and region (w6/m1098)",
+  },
+  "databases.datadogConfigured": {
+    message: "已配置",
+    description:
+      "Info › General's Datadog API Key toggle when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogNotConfigured": {
+    message: "未配置",
+    description:
+      "Info › General's Datadog API Key toggle when no key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddTitle": {
+    message: "添加 Datadog API 密钥",
+    description:
+      "Title of the dialog the Datadog API Key toggle opens (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddBody": {
+    message:
+      "启用 Datadog 集成后，你将获得更多关于 Postgres 实例主机和磁盘的指标。",
+    description:
+      "Add Datadog API Key dialog body, before its Read the docs link (Render's words, w6/m1098)",
+  },
+  "databases.datadogReadDocs": {
+    message: "阅读文档",
+    description:
+      "Add Datadog API Key dialog link to the Datadog docs (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyRequired": {
+    message: "需要 API 密钥",
+    description:
+      "Add Datadog API Key dialog: submitted without a key (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyTooLong": {
+    message: "API 密钥最多 {max} 个字符",
+    description:
+      "Add Datadog API Key dialog: the key is longer than {max} characters (w6/m1098)",
+  },
+  "databases.datadogAddErrorTitle": {
+    message: "错误：",
+    description:
+      "Add Datadog API Key dialog: the title before the server's refusal (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddError": {
+    message: "添加 Datadog API 密钥时出错。",
+    description:
+      "Add Datadog API Key dialog: the fallback when the server's refusal has no message (w6/m1098)",
+  },
+  "databases.datadogAddWarning": {
+    message:
+      "启用 Datadog 需要重启你的 Postgres 实例，会造成短暂停机。副本也会被重启。",
+    description:
+      "Add Datadog API Key dialog warning about the restart (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddSubmit": {
+    message: "启用 Datadog",
+    description:
+      "Add Datadog API Key dialog submit button (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveTitle": {
+    message: "移除 Datadog API 密钥",
+    description:
+      "Title and confirm button of the confirmation the Datadog API Key toggle opens when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveBody": {
+    message: "移除 Datadog API 密钥将{restart}。",
+    description:
+      "Remove Datadog API key confirmation body; {restart} is databases.datadogRemoveRestart, in bold (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveRestart": {
+    message: "重启数据库",
+    description:
+      "The bold end of databases.datadogRemoveBody (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoved": {
+    message: "已移除 Datadog API 密钥。",
+    description:
+      "Toast after the Datadog API key is removed (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveError": {
+    message: "移除 Datadog API 密钥时出错。",
+    description:
+      "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
 };
 

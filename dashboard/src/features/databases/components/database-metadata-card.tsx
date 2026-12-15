@@ -4,6 +4,7 @@ import { dataCenterLabel } from "@/common/lib/data-center";
 import { StatusWithReason } from "@/common/components/status-with-reason";
 import { RelativeAge } from "@/common/components/relative-time";
 import { DatabaseConnectionPoolField } from "@/features/databases/components/database-connection-pool-field";
+import { DatabaseDatadogField } from "@/features/databases/components/database-datadog";
 import { DatabaseExpiryValue } from "@/features/databases/components/database-expiry";
 import { DatabaseNameRow } from "@/features/databases/components/database-name-row";
 import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
@@ -22,8 +23,9 @@ import type { DatabaseDetailView } from "@/features/databases/types";
  * the database's other building blocks (name row, version value, status
  * badge, panels) rather than inline in the route, so it can be rendered on its
  * own in a test — mirrors keyvalue's KeyValueMetadataCard. Its facts are
- * followed by the read replicas (w3/116) and then the Connection Pool switch,
- * as Render's General card ends with Read Replicas, … and Connection Pool.
+ * followed by the read replicas (w3/116), the Datadog API Key switch
+ * (w6/m1098) and then the Connection Pool switch, as Render's General card
+ * ends with Read Replicas, …, Datadog API Key and Connection Pool.
  */
 export function DatabaseMetadataCard({
   database,
@@ -32,7 +34,8 @@ export function DatabaseMetadataCard({
 }: {
   database: DatabaseDetailView;
   onRenamed: () => void;
-  /** Called after a connection-pool change is accepted, to re-read the page. */
+  /** Called after a connection-pool or Datadog change is accepted, to re-read
+   *  the page. */
   onChanged: () => void;
 }) {
   const { t } = useTranslations();
@@ -63,6 +66,7 @@ export function DatabaseMetadataCard({
       footer={
         <>
           <DatabaseReadReplicas database={database} />
+          <DatabaseDatadogField database={database} onChanged={onChanged} />
           <DatabaseConnectionPoolField
             database={database}
             onChanged={onChanged}

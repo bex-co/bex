@@ -1,17 +1,17 @@
 # w6 · m1098 — The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do
 
-**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** todo
+**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** todo (t001–t003, t005 and t006 done; t004's production walk waits for the pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The New Postgres form has Render's Datadog API Key and site fields](t001.md) | 45m | w6/m1097/t002 |
-| t002 | [Info › General's Datadog API Key toggle opens "Add Datadog API Key" and removes with Render's confirmation](t002.md) | 1h30m | w6/m1097/t002 |
-| t003 | [Customize Recovery takes a Datadog API key and site](t003.md) | 45m | w6/m1097/t004 |
+| t001 | [The New Postgres form has Render's Datadog API Key and site fields](done/t001.md) — **DONE** | 45m | w6/m1097/t002 |
+| t002 | [Info › General's Datadog API Key toggle opens "Add Datadog API Key" and removes with Render's confirmation](done/t002.md) — **DONE** | 1h30m | w6/m1097/t002 |
+| t003 | [Customize Recovery takes a Datadog API key and site](done/t003.md) — **DONE** | 45m | w6/m1097/t004 |
 | t004 | [Render parity](t004.md) | 30m | t001, t002, t003 |
-| t005 | [Simplify](t005.md) | 15m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 10m | t005, t006 |
 
 ## Definition of done

@@ -205,6 +205,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         "project-environment",
         "physical-names",
         "version",
+        "datadog",
         "plan-picker",
         "storage",
         "high-availability",

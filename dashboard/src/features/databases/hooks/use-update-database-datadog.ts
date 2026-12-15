@@ -7,14 +7,17 @@ import { mutationErrorMessage } from "@/common/lib/graphql-error";
 
 export interface UseUpdateDatabaseDatadogResult {
   /**
-   * Sets the database's Datadog key and site, or stops the monitoring with an
-   * empty key (Render's "Pass empty string to remove"). Resolves whether it
-   * saved; the key is sent once and never read back.
+   * Render's Add Datadog API Key: sets the key and site, which restarts the
+   * database. Resolves null once saved, else the refusal the dialog shows (it
+   * toasts nothing, as Render's does not). The key is sent once and never
+   * read back.
    */
-  update: (
-    id: string,
-    input: { apiKey?: string; site?: string },
-  ) => Promise<boolean>;
+  add: (id: string, apiKey: string, site: string) => Promise<string | null>;
+  /**
+   * Render's Remove Datadog API key: an empty key and site, as Render's
+   * dashboard sends them. Toasts either way and resolves whether it removed.
+   */
+  remove: (id: string) => Promise<boolean>;
   busy: boolean;
 }
 
@@ -23,36 +26,45 @@ export function useUpdateDatabaseDatadog(): UseUpdateDatabaseDatadogResult {
   const [mutate] = useMutation(UpdateDatabaseDatadogDocument);
   const [busy, setBusy] = useState(false);
 
-  const update = useCallback(
-    async (id: string, input: { apiKey?: string; site?: string }) => {
+  const send = useCallback(
+    async (id: string, datadogAPIKey: string, datadogSite: string) => {
       setBusy(true);
       try {
-        await mutate({
-          variables: {
-            id,
-            datadogAPIKey: input.apiKey,
-            datadogSite: input.site,
-          },
-        });
-        toast.success(
-          t(
-            input.apiKey === ""
-              ? "databases.datadogRemoved"
-              : "databases.datadogSaved",
-          ),
-        );
-        return true;
-      } catch (error) {
-        toast.error(
-          mutationErrorMessage(error, t("databases.datadogSaveError")),
-        );
-        return false;
+        await mutate({ variables: { id, datadogAPIKey, datadogSite } });
       } finally {
         setBusy(false);
       }
     },
-    [mutate, t],
+    [mutate],
   );
 
-  return { update, busy };
+  const add = useCallback(
+    async (id: string, apiKey: string, site: string) => {
+      try {
+        await send(id, apiKey, site);
+        return null;
+      } catch (error) {
+        return mutationErrorMessage(error, t("databases.datadogAddError"));
+      }
+    },
+    [send, t],
+  );
+
+  const remove = useCallback(
+    async (id: string) => {
+      try {
+        await send(id, "", "");
+        toast.success(t("databases.datadogRemoved"));
+        return true;
+      } catch (error) {
+        toast.error(
+          mutationErrorMessage(error, t("databases.datadogRemoveError")),
+        );
+        return false;
+      }
+    },
+    [send, t],
+  );
+
+  return { add, remove, busy };
 }

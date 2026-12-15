@@ -2528,78 +2528,117 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
   },
   "databases.datadogKeyLabel": {
-    message: "Datadog API key",
+    message: "Datadog API Key",
     description:
-      "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
+      "Datadog API Key field label on the create form, the Add Datadog API Key dialog, Info's General row and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogKeyDescription": {
-    message: "Optional. Sends this database's metrics to your Datadog account.",
-    description: "Create form hint under the Datadog API key field (w2/130)",
-  },
-  "databases.datadogKeyPlaceholder": {
-    message: "Paste a Datadog API key",
+  "databases.datadogKeyHelp": {
+    message:
+      "The API key to use for sending metrics to Datadog. Setting this will enable Datadog monitoring.",
     description:
-      "Datadog API key input placeholder (w2/130); the key is never shown after saving",
+      "Help under the Datadog API Key field on the create form and Customize recovery (Render's words, w6/m1098)",
   },
   "databases.datadogSiteLabel": {
-    message: "Datadog site",
-    description: "Datadog site select label (w2/130; Render's datadogSite)",
-  },
-  "databases.datadogSiteDescription": {
-    message: "The site your Datadog account is on. Defaults to US1.",
+    message: "Datadog Region",
     description:
-      "Hint under the Datadog site select (w2/130): the default is US1",
+      "Datadog site select label on the create form, the Add Datadog API Key dialog and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOff": {
-    message: "Not sending metrics to Datadog",
+  "databases.datadogSiteHelp": {
+    message: "The region key to use for sending metrics to Datadog.",
     description:
-      "Info page Datadog row when the database sends no metrics to Datadog (w2/130)",
+      "Help under the Datadog Region select on the create form and Customize recovery (Render's words, w6/m1098)",
   },
-  "databases.datadogInfoOn": {
-    message: "Sending metrics to Datadog ({site})",
+  "databases.datadogSiteDefault": {
+    message: "{site} (default)",
     description:
-      "Info page Datadog row when monitored; {site} is the Datadog site code such as US1 (w2/130)",
-  },
-  "databases.datadogEdit": {
-    message: "Edit",
-    description: "Info page Datadog row: edit button (w2/130)",
-  },
-  "databases.datadogSave": {
-    message: "Save",
-    description: "Info page Datadog row: save button (w2/130)",
-  },
-  "databases.datadogRemove": {
-    message: "Remove",
-    description:
-      "Info page Datadog row: stop sending metrics to Datadog (w2/130)",
-  },
-  "databases.datadogCancel": {
-    message: "Cancel",
-    description: "Info page Datadog row: cancel button (w2/130)",
-  },
-  "databases.datadogSaved": {
-    message: "Datadog monitoring saved",
-    description: "Toast after saving a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogRemoved": {
-    message: "Datadog monitoring removed",
-    description:
-      "Toast after removing a database's Datadog monitoring (w2/130)",
-  },
-  "databases.datadogSaveError": {
-    message: "Could not save Datadog monitoring.",
-    description:
-      "Fallback error when saving a database's Datadog monitoring fails (w2/130)",
-  },
-  "databases.datadogReplaceHint": {
-    message: "A saved key is never shown. Enter a new one to replace it.",
-    description:
-      "Info page hint: a saved Datadog key is never shown, and a new one replaces it (w2/130)",
+      "The default Datadog site's option; {site} is its id, US1 (Render's \"US1 (default)\", w6/m1098)",
   },
   "databases.datadogRecoveryHint": {
-    message: "Leave empty to copy this database's Datadog key and site.",
+    message: "Leave empty to copy this database's Datadog API key and region.",
     description:
-      "Customize recovery hint: an empty Datadog key copies the source's key and site (w2/130)",
+      "Customize recovery hint: an empty Datadog API key copies the source's key and region (w6/m1098)",
+  },
+  "databases.datadogConfigured": {
+    message: "Configured",
+    description:
+      "Info › General's Datadog API Key toggle when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogNotConfigured": {
+    message: "Not configured",
+    description:
+      "Info › General's Datadog API Key toggle when no key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddTitle": {
+    message: "Add Datadog API Key",
+    description:
+      "Title of the dialog the Datadog API Key toggle opens (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddBody": {
+    message:
+      "Enabling the Datadog integration will provide you with more metrics related to the Postgres instances host and disk.",
+    description:
+      "Add Datadog API Key dialog body, before its Read the docs link (Render's words, w6/m1098)",
+  },
+  "databases.datadogReadDocs": {
+    message: "Read the docs",
+    description:
+      "Add Datadog API Key dialog link to the Datadog docs (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyRequired": {
+    message: "An API key is required",
+    description:
+      "Add Datadog API Key dialog: submitted without a key (Render's words, w6/m1098)",
+  },
+  "databases.datadogKeyTooLong": {
+    message: "An API key must be at most {max} characters",
+    description:
+      "Add Datadog API Key dialog: the key is longer than {max} characters (w6/m1098)",
+  },
+  "databases.datadogAddErrorTitle": {
+    message: "Error:",
+    description:
+      "Add Datadog API Key dialog: the title before the server's refusal (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddError": {
+    message: "An error occurred while adding the Datadog API key.",
+    description:
+      "Add Datadog API Key dialog: the fallback when the server's refusal has no message (w6/m1098)",
+  },
+  "databases.datadogAddWarning": {
+    message:
+      "Enabling Datadog requires a restart of your Postgres instance and will result in some brief downtime. Replicas will also be restarted.",
+    description:
+      "Add Datadog API Key dialog warning about the restart (Render's words, w6/m1098)",
+  },
+  "databases.datadogAddSubmit": {
+    message: "Enable Datadog",
+    description:
+      "Add Datadog API Key dialog submit button (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveTitle": {
+    message: "Remove Datadog API key",
+    description:
+      "Title and confirm button of the confirmation the Datadog API Key toggle opens when a key is set (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveBody": {
+    message: "Removing the Datadog API key will {restart}.",
+    description:
+      "Remove Datadog API key confirmation body; {restart} is databases.datadogRemoveRestart, in bold (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveRestart": {
+    message: "restart the database",
+    description:
+      "The bold end of databases.datadogRemoveBody (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoved": {
+    message: "Datadog API key removed.",
+    description:
+      "Toast after the Datadog API key is removed (Render's words, w6/m1098)",
+  },
+  "databases.datadogRemoveError": {
+    message: "An error occurred while removing the Datadog API key.",
+    description:
+      "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
 };
 

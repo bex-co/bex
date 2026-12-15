@@ -214,6 +214,7 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 
 - Info's first card is titled **General**, as Render's is (`databases.metaTitle`, all eight languages). Its facts are followed by the read replicas and then the **Connection pool** switch (`DatabaseConnectionPoolField`), with Render's help reworded to say where the pooled URLs are. The switch keeps bex's confirmation, its `can_create` gate and tooltip, and its plan rule: a plan that cannot pool says so under the label and refuses to turn pooling on, and a pooler left on can always be turned off.
 - **Connections** lists the pooled URLs while pooling is on: the internal and external pooled connection, then each read replica's. They come from the card's one Reveal, masked under its one password toggle, and a toggle of the pool remounts the card, so a stale pooled URL is never left copyable. Until the operator publishes the pooler, a note says pooling is starting.
+- General's **Datadog API Key** (w6/m1098) sits between the read replicas and Connection Pool, as Render's sits between Storage Autoscaling and Connection Pool: a switch reading Configured or Not configured, Render's Add Datadog API Key dialog to turn it on and `sudo delete datadog key` to turn it off ([ADR009 § Datadog monitoring](../ADR009-postgresql-management.md#datadog-monitoring-w6m1097)).
 - The Access control card holds only the IP allowlist and the credentials. Its own pooled reveal is gone, and the dashboard's `DatabasePooledConnection` query with it.
 
 ### Still apart

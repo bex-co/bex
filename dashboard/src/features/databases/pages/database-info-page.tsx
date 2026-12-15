@@ -2,8 +2,6 @@ import { lazy, Suspense } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { CardSkeleton } from "@/common/components/detail-skeletons";
 import { DeferredMount } from "@/common/components/deferred-mount";
-import { Card, CardContent } from "@/common/components/ui/card";
-import { DatabaseDatadog } from "@/features/databases/components/database-datadog";
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
 import { DatabaseDangerActions } from "@/features/databases/components/database-danger-actions";
@@ -30,9 +28,9 @@ const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
  * A Postgres database's Info page, at its bare URL and at `/info`, as on
  * Render (w3/m641, docs/render-artifacts/postgres-dashboard.md). Render's Info
  * holds General, Connections, Credentials, Networking and the delete card
- * (with Restart and Suspend), in that order; bex's General (its read replicas
- * and then its Connection Pool last, as Render's General lists them, w3/116,
- * w6/m1096), Connections (with the pooled URLs while pooling is on), Access
+ * (with Restart and Suspend), in that order; bex's General (its read replicas,
+ * Datadog API Key and then its Connection Pool last, as Render's General lists
+ * them, w3/116, w6/m1096, w6/m1098), Connections (with the pooled URLs while pooling is on), Access
  * control (credentials and the IP allow list), its Log Stream sections (the
  * Postgres's, then each read replica's, w2/m1102) and danger zone follow it,
  * and its SQL console, which Render has no counterpart for, sits before the
@@ -55,15 +53,6 @@ export function DatabaseInfoPage() {
           onRenamed={() => void router.invalidate()}
           onChanged={() => void refetch()}
         />
-      </section>
-      {/* Render's Datadog API key, a General field there; its own card here so
-          the Details card keeps the shape its skeleton mirrors (w2/130). */}
-      <section id="datadog" className="scroll-mt-6">
-        <Card>
-          <CardContent>
-            <DatabaseDatadog database={database} />
-          </CardContent>
-        </Card>
       </section>
       <section id="connection" className="scroll-mt-6">
         {/* A revealed snapshot belongs to one publication and pooling state:

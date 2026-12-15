@@ -135,9 +135,6 @@ vi.mock("@/features/databases/hooks/use-connection-info", () => ({
 vi.mock("@/features/databases/components/database-metadata-card", () => ({
   DatabaseMetadataCard: card("details"),
 }));
-vi.mock("@/features/databases/components/database-datadog", () => ({
-  DatabaseDatadog: card("datadog"),
-}));
 vi.mock("@/features/databases/components/connection-info-panel", () => ({
   ConnectionInfoPanel: card("connections"),
 }));
@@ -187,7 +184,6 @@ const ROUTES = {
 
 const INFO = [
   "details",
-  "datadog",
   "connections",
   "access-control",
   "sql-console",
