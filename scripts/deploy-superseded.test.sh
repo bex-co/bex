@@ -227,6 +227,84 @@ else
   fails=$((fails + 1))
 fi
 
+# Run deploy.yml's actual write-back against the same local origin. The other
+# clone advances main between the bot's commit and push, once or on every try.
+cat >"$tmp/write-back.sh" <<'SH'
+sleep() { :; }
+git() {
+  if [ "$1" = push ]; then
+    echo push >>attempts
+    if [ "$RACE" = always ] || [ "$(wc -l <attempts)" -eq 1 ]; then
+      case "$RACE" in
+        refused) echo 'push refused' >&2; return 1 ;;
+        manifest) echo 'replicas: 2' >>../wt/deploy/gitops/base/bex.yaml ;;
+        reshape) echo '  - controller=ghcr.io/x@'"$OP_DIGEST" >>../wt/deploy/gitops/base/bex.yaml ;;
+        *) echo docs >>../wt/notes.md ;;
+      esac
+      command git -C ../wt add -A
+      command git -C ../wt commit -qm 'concurrent change'
+      command git -C ../wt push -q origin main
+      # With the new commit already known, Git reports non-fast-forward.
+      if [ "$RACE" = known ]; then command git fetch -q origin main; fi
+    fi
+  fi
+  command git "$@"
+}
+SH
+awk '
+  /- name: pin image digests in GitOps/ { step=1 }
+  step && /^        run: \|$/ { body=1; next }
+  body && NF && !/^          / { exit }
+  body { sub(/^          /, ""); print }
+' "$(dirname "$SCRIPT")/../.github/workflows/deploy.yml" >>"$tmp/write-back.sh"
+
+write_back_case() (
+  local mode=$1 expected=$2 count=$3 rc=0
+  git reset -q --hard "$BASE"
+  git push -qf origin "$BASE":main
+  git clone -q "$tmp/origin.git" "$tmp/runner-$mode"
+  cd "$tmp/runner-$mode"
+  git switch -q --detach "$BASE"
+  mkdir scripts
+  cp "$SCRIPT" "$(dirname "$SCRIPT")/operator-pins.sh" scripts/
+  : >attempts
+  export GITHUB_SHA="$BASE" GITHUB_ENV="$PWD/env" RACE="$mode" PROXY_PIN=""
+  export IMAGE=ghcr.io/x DASHBOARD_IMAGE=ghcr.io/x AGENT_SANDBOX_IMAGE=ghcr.io/bex-co/bex-agent-sandbox
+  export OPENSANDBOX_CONTROLLER_IMAGE=ghcr.io/x/controller OPENSANDBOX_CONTROLLER_TAG=v0.2.0-bex-snapjobns-terminalpod
+  export OPENSANDBOX_IMAGE_COMMITTER_TAG=image-committer-v0.1.0-bex-freezefirst
+  digest="sha256:$(printf 'd%.0s' {1..64})"
+  export OP_DIGEST="$digest" DASH_DIGEST="$digest" OPENSANDBOX_DIGEST="$digest"
+  export CONTROLLER_DIGEST="$digest" COMMITTER_DIGEST="$digest" AGENT_DIGEST="$digest"
+  bash -e "$tmp/write-back.sh" >output 2>&1 || rc=$?
+  if [ "$rc" -ne "$expected" ] || [ "$(wc -l <attempts)" -ne "$count" ]; then
+    cat output >&2
+    echo "FAIL: $mode write-back exited $rc after $(wc -l <attempts) pushes, want $expected after $count" >&2
+    exit 1
+  fi
+  case "$mode" in
+    once|known)
+      [ "$(git rev-list --count "$BASE..origin/main")" = 2 ]
+      git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "controller=$IMAGE@$digest"
+      [ "$(grep -c '^OPERATOR_IMAGE=' env)" = 1 ]
+      # A repeat with all digests pinned still publishes rollout values.
+      : >env
+      bash -e "$tmp/write-back.sh" >output 2>&1
+      [ "$(wc -l <attempts)" -eq "$count" ]
+      grep -qxF "OPERATOR_IMAGE=$IMAGE@$digest" env
+      ;;
+    manifest) grep -q 'changed beyond its generated digest' output ;;
+    reshape) grep -qx 'SUPERSEDED=true' env ;;
+  esac
+  if [ "$rc" -ne 0 ]; then [ ! -s env ]; fi
+  echo "ok: write-back $mode (push attempts: $count)"
+)
+write_back_case once 0 2
+write_back_case known 0 2
+write_back_case manifest 1 1
+write_back_case reshape 0 1
+write_back_case refused 1 1
+write_back_case always 1 5
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: deploy-superseded.sh"
 else
