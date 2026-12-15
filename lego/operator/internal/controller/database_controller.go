@@ -745,7 +745,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))
-		if name != "shared_preload_libraries" && name != "max_connections" && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walSizeParameter(name) && !logicalReplicationParameter(p, name) {
+		if name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walSizeParameter(name) && !logicalReplicationParameter(p, name) {
 			pgParams[k] = v
 			delete(logDefaults, name)
 		}
@@ -756,14 +756,17 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	pgParams["ssl_min_protocol_version"] = postgresTLSMinProtocol
 	pgParams["ssl_max_protocol_version"] = postgresTLSMaxProtocol
 	pgParams["ssl_ciphers"] = postgresTLSCiphers
-	// max_connections is the plan's connection limit, Render's figure for the
-	// plan (tiers maxConnections, w6/134). It is the platform's: a legacy
-	// declared value of any spelling is dropped above, because PgBouncer's
-	// pool (maxConnections - 10) and the SNI proxies' route admission are
-	// sized from the same figure. Changing it needs a PostgreSQL restart,
-	// which CNPG rolls. PostgreSQL's default is 100, every current plan's, so
-	// an existing cluster adopts the setting on a reload, without one.
-	pgParams["max_connections"] = strconv.Itoa(int(p.plan.MaxConnections))
+	// max_connections is the plan's server figure, its connection limit plus
+	// PostgreSQL's three superuser-reserved slots, as Render's configuration
+	// file runs 103 on a 100-connection plan (tiers ServerMaxConnections,
+	// w6/m1152), so a tenant holds the plan's limit. It is the platform's
+	// (w6/134): a legacy declared value of any spelling is dropped above.
+	// PgBouncer's pool (maxConnections - 10) and the SNI proxies' route
+	// admission stay on the plan's limit. Changing it needs a PostgreSQL
+	// restart, which CNPG takes by itself once it is written, so a running
+	// Cluster keeps its figure until a restart it takes anyway
+	// (holdServerConnections).
+	pgParams[paramMaxConnections] = strconv.Itoa(int(p.plan.ServerMaxConnections()))
 	// The WAL the database keeps follows its storage (walSizeParameters,
 	// w6/m735), so a 1 GB database is not half WAL. A legacy declared value
 	// of any spelling is dropped above; all three reload, and a storage
@@ -1445,6 +1448,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 				delete(spec, "priorityClassName")
 			}
 			holdReadinessTiming(cluster, spec)
+			holdServerConnections(cluster, spec, 0)
 		}
 		// Mark CNPG-managed pods as tenant databases so the node log shipper can
 		// exclude platform/auth CNPG clusters. Propagate workspace identity through

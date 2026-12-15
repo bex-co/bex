@@ -23,3 +23,11 @@ No screenshot of Render's Postgres chart shows its header, and the repository ho
 - **The plot:** the limit series is passed to the chart as its limit, as the Key Value chart's is. Render's Key Value screenshot draws its 0 to 25 axis under "Limit 250", so the limit does not stretch the axis.
 
 So a `basic-1gb` database reads "Limit 100". bex's chart reads the same since w6/138, from GraphQL `databaseInstanceTypes.maxConnections` (`tiers.PostgresTier.MaxConnections`). Like bex's Key Value chart, it reads the current plan's figure and draws no limit line. Its "Limit" is plain text, as on bex's CPU, Memory and Key Value charts, where Render's links to the Plan page.
+
+## The server runs the limit plus 3 (w6/m1152, 2026-12-14)
+
+The limit every Render surface states is not the server's `max_connections`. On the `basic_256mb` read for [postgres-wal-settings.md](postgres-wal-settings.md#the-settings) on 2026-12-01, a plan Render sells with 100 connections, `pg_settings` reads `max_connections` 103 from Render's configuration file. That is the plan's 100 plus PostgreSQL's default `superuser_reserved_connections` of 3, so a Render tenant can hold the plan's 100 connections.
+
+bex's server runs the same figure from w6/m1152 (`tiers.PostgresTier.ServerMaxConnections`), while the chart's "Limit", GraphQL `databaseInstanceTypes.maxConnections` and the metrics stream's `render.postgres.connection.limit` keep stating 100, as Render's do ([ADR009 § Server connection limit](../ADR009-postgresql-management.md#server-connection-limit-w6134-2026-11-17)).
+
+**Unread:** Render's server figure for its 200- and 400-connection plans, and its `superuser_reserved_connections` itself. bex applies the same plus 3 to every plan, inferred from this one database; w6/296 reads the setting to confirm it.

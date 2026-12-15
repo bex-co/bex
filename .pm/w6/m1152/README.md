@@ -1,20 +1,20 @@
 # w6 · m1152 — A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart
 
-**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** todo
+**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** todo (t001–t004, t008 and t009 done; t005 walked on dev-6 except its `basic-256mb` session check, which waits for [w6/303](../303.md))
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `tiers` carries the server figure, the plan's limit plus PostgreSQL's 3 reserved slots, beside the plan's limit | 30m | — |
-| [t002](t002.md) | A new database, its HA standby and its read replicas start with 103 | 40m | t001 |
-| [t003](t003.md) | A running database keeps its figure until a restart it already takes, and no read replica runs a lower figure than its primary | 1h | t002 |
-| [t004](t004.md) | ADR009, ADR018 and the connection-limit capture cite Render's 103 | 20m | t001 |
+| [t001](done/t001.md) | `tiers` carries the server figure, the plan's limit plus PostgreSQL's 3 reserved slots, beside the plan's limit — **DONE** | 30m | — |
+| [t002](done/t002.md) | A new database, its HA standby and its read replicas start with 103 — **DONE** | 40m | t001 |
+| [t003](done/t003.md) | A running database keeps its figure until a restart it already takes, and no read replica runs a lower figure than its primary — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | ADR009, ADR018 and the connection-limit capture cite Render's 103 — **DONE** | 20m | t001 |
 | [t005](t005.md) | Walk it on dev-6: new, existing, plan change and read replica | 45m | t003 |
 | [t006](t006.md) | Check it on production with a disposable probe in `bex-canary` | 30m | t005 |
 | [t007](t007.md) | Render parity | 30m | t004, t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 ## Definition of done

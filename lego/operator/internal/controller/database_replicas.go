@@ -345,7 +345,8 @@ func readReplicaStatusesStale(db *appv1alpha1.Database, provisioned bool) bool {
 // cloned again on a later pass. Hibernation and restarts follow the
 // Database's at all times. The primary's connection preload reaches a replica
 // only once the replica's own instance runs a bex operand: preloadHeld
-// reports that it waits (holdConnectionPreload).
+// reports that it waits (holdConnectionPreload). The plan's max_connections
+// reaches a replica with a restart it takes anyway (replicaServerConnections).
 func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica string, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
 	cluster = &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -368,8 +369,10 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 	// The cluster is loaded already, so write it directly rather than through
 	// CreateOrUpdate, which would read it again.
 	live := cluster.DeepCopy()
+	server := tiers.Postgres.Resolve(db.Spec.Plan).ServerMaxConnections()
 	if src.settled {
 		spec := readReplicaClusterSpec(db, replica, src.spec, readReplicaPublicNames(db, r.DBDomain, replica))
+		replicaServerConnections(cluster, spec, server, clusterPodsRoll(cluster, spec, db.Spec.Suspended, db.Spec.RestartedAt))
 		if preloadHeld, err = r.holdConnectionPreload(ctx, cluster, spec); err != nil {
 			return cluster, false, false, err
 		}
@@ -377,6 +380,11 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 			return cluster, false, false, err
 		}
 		cluster.SetAnnotations(withEntry(cluster.GetAnnotations(), annotationReplicaMajor, src.major))
+	} else if spec, ok := cluster.Object["spec"].(map[string]any); ok && clusterPodsRoll(cluster, spec, db.Spec.Suspended, db.Spec.RestartedAt) {
+		// Hibernating, resuming or restarting with an unsettled primary: the
+		// replica's instance starts from this spec while its primary resumes
+		// on the plan's figure, so it takes that figure now.
+		replicaServerConnections(cluster, spec, server, true)
 	}
 	setLifecycleAnnotations(cluster, db.Spec.Suspended, db.Spec.RestartedAt)
 	cluster.SetLabels(withEntry(cluster.GetLabels(), labelReadReplicaOf, db.Name))

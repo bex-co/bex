@@ -122,7 +122,7 @@ func TestReadReplicaClusterSpec(t *testing.T) {
 		{[]string{"storage"}, primary["storage"]},
 		{[]string{"resources"}, primary["resources"]},
 		{[]string{"monitoring"}, monitoring},
-		{[]string{"postgresql", "parameters", "max_connections"}, "100"},
+		{[]string{"postgresql", "parameters", "max_connections"}, "103"},
 		{[]string{"certificates", "serverCASecret"}, replicaDB + "-ca"},
 		{[]string{"certificates", "serverAltDNSNames"}, stringsAsAny(public)},
 	} {

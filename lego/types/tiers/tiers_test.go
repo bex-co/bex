@@ -265,14 +265,35 @@ func TestPostgresMaxConnectionsMatchRender(t *testing.T) {
 		if tier.MaxConnections != want {
 			t.Errorf("tier %q: max connections %d, Render's is %d", id, tier.MaxConnections, want)
 		}
+		checkServerFigures(t, id, tier, want)
 	}
 	for alias, id := range postgresInputAliases {
-		if got, want := Postgres.Resolve(Postgres.CanonicalID(alias)), Postgres.Resolve(id); got.MaxConnections != want.MaxConnections || got.ID != id {
+		got, want := Postgres.Resolve(Postgres.CanonicalID(alias)), Postgres.Resolve(id)
+		if got.MaxConnections != want.MaxConnections || got.ID != id {
 			t.Errorf("alias %q resolves to %q (%d connections), want %q", alias, got.ID, got.MaxConnections, id)
 		}
+		checkServerFigures(t, "alias "+alias, got, want.MaxConnections)
 	}
 	if connlimit.PostgresPoolerMaxClientConn != 30000 {
 		t.Errorf("pooled clients %d, Render's PgBouncer max_client_conn is 30000", connlimit.PostgresPoolerMaxClientConn)
+	}
+}
+
+// checkServerFigures pins what a plan sold with limit runs (w6/m1152): its
+// server's max_connections is the limit plus PostgreSQL's three
+// superuser-reserved slots, Render's configured 103 on a 100-connection plan
+// (docs/render-artifacts/postgres-wal-settings.md), so a tenant holds the
+// plan's limit. PgBouncer's pool stays the limit less Render's reserved 10.
+func checkServerFigures(t *testing.T, name string, tier PostgresTier, limit int32) {
+	t.Helper()
+	if got := tier.ServerMaxConnections(); got != limit+3 {
+		t.Errorf("%s: server max_connections %d, want the plan's %d plus PostgreSQL's 3 reserved slots", name, got, limit)
+	}
+	if limit == 100 && tier.ServerMaxConnections() != 103 {
+		t.Errorf("%s: server max_connections %d, Render's configuration file runs 103", name, tier.ServerMaxConnections())
+	}
+	if got := tier.PoolerPoolSize(); got != limit-10 {
+		t.Errorf("%s: PgBouncer pool %d, want the plan's %d less Render's reserved 10", name, got, limit)
 	}
 }
 

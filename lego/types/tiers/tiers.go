@@ -105,10 +105,11 @@ type PostgresTier struct {
 	// is what makes point-in-time recovery available. Free plans keep it off
 	// (Render's Free is ephemeral); paid plans opt in.
 	Backup bool `json:"backup"`
-	// MaxConnections is Render's connection limit for the plan, PostgreSQL's
-	// max_connections: the client connections a database accepts before the
-	// server refuses the next (w6/m457). The operator sets it on the server,
-	// where no declared parameter can change it (w6/134). It comes from
+	// MaxConnections is Render's connection limit for the plan: the client
+	// connections a tenant holds before the server refuses the next (w6/m457).
+	// Every surface that states the limit, PgBouncer's pool and the SNI
+	// proxies' route admission read it. The server runs ServerMaxConnections,
+	// which no declared parameter can change (w6/134). It comes from
 	// connlimit.Postgres, never from tiers.yaml (w6/154).
 	MaxConnections int32 `json:"-"`
 }
@@ -365,6 +366,21 @@ const PostgresPoolerReservedConnections = 10
 // plan's max_connections minus PostgresPoolerReservedConnections.
 func (t PostgresTier) PoolerPoolSize() int32 {
 	return t.MaxConnections - PostgresPoolerReservedConnections
+}
+
+// PostgresSuperuserReservedConnections is PostgreSQL's default
+// superuser_reserved_connections: the max_connections slots only a superuser
+// may take.
+const PostgresSuperuserReservedConnections = 3
+
+// ServerMaxConnections is the max_connections the plan's server runs: the
+// plan's limit plus PostgreSQL's superuser-reserved slots, so a tenant holds
+// the plan's limit (w6/m1152). Render's configuration file runs 103 on a
+// 100-connection basic_256mb (docs/render-artifacts/postgres-wal-settings.md,
+// read 2026-12-01). The plus-3 rule is inferred from that one plan: Render's
+// figure for its 200- and 400-connection plans is unread (w6/296).
+func (t PostgresTier) ServerMaxConnections() int32 {
+	return t.MaxConnections + PostgresSuperuserReservedConnections
 }
 
 const (
