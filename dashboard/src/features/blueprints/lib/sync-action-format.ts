@@ -106,14 +106,31 @@ export function describeActionResource(
   };
 }
 
-/** Resolve a clickable detail-page href for a named build source. */
+/** Only the name in the sentence needs a link. An unlink names the former source. */
+export function syncBuildSourceName(
+  action: BlueprintPlanAction,
+  field?: BlueprintFieldChange,
+): string | null | undefined {
+  if (action.kind !== "service") return null;
+  if (action.operation === "create") return action.buildSource;
+  if (action.operation !== "update") return null;
+  const change =
+    field ?? action.changedFields?.find((f) => f.path === "buildSource");
+  return change?.path === "buildSource" ? change.to || change.from : null;
+}
+
+/** A service can use an existing source without managing it in this Blueprint. */
 export function resolveBuildSourceHref(
   name: string | null | undefined,
   resources?: readonly BlueprintResource[] | null,
+  workspaceSourceIds?: ReadonlyMap<string, string>,
 ): string | null {
   if (!name) return null;
   const matched = findBlueprintResource("build_source", name, resources);
-  return matched ? blueprintResourceHref("build_source", matched.id) : null;
+  return blueprintResourceHref(
+    "build_source",
+    matched?.id || workspaceSourceIds?.get(name),
+  );
 }
 
 /**

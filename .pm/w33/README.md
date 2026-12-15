@@ -107,7 +107,7 @@
 
 - [x] **037** — [Show the Maintenance Mode toggle and custom page together in a Blueprint sync](done/037.md) (~50m) ← Blueprint sync review, item 4, 2026-12-14 — **DONE 2026-12-15**. One service action shows the Maintenance Mode toggle and the new URL or return to the default page.
 
-- [ ] **038** — [Link workspace Build Sources referenced by Blueprint sync actions](038.md) (~50m) ← Blueprint sync review, item 5, 2026-12-14
+- [x] **038** — [Link workspace Build Sources referenced by Blueprint sync actions](done/038.md) (~50m) ← Blueprint sync review, item 5, 2026-12-14 — **DONE 2026-12-15**. The sync links visible workspace Build Sources on create, change and unlink without adding them to the managed list.
 
 - [x] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](done/030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268) — **DONE 2026-12-14**: unified `ChangeOrganizationRole` with `ListOrganizationMembers` via `organizationMemberViews` (non-nil `Workspaces`, non-nil `WorkspaceRoles`, `IsSelf`) and `mutatedMemberView` with `List` via `memberViews` (`IsOwner` via `TenantOwnerSubject` and `IsSelf` on both no-op and updated `ChangeRole` returns); closed `w34-routine/331` and `w34-routine/268`.
 

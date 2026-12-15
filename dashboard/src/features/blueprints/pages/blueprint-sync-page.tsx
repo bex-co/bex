@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Link, Navigate, useRouterState } from "@tanstack/react-router";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
@@ -15,6 +15,12 @@ import { BlueprintRegionsNote } from "@/features/blueprints/components/blueprint
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
+import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
+import {
+  resolveBuildSourceHref,
+  syncBuildSourceName,
+} from "../lib/sync-action-format";
 import {
   changingSyncActions,
   syncActionError,
@@ -29,6 +35,26 @@ import type {
   BlueprintManualEnvVar,
   BlueprintSyncDetailView,
 } from "@/features/blueprints/types";
+
+// One paginated lookup per sync, only for sources outside the Blueprint.
+// A skipped query can still hold cached rows while the workspace switches.
+function WorkspaceSourceActions(
+  props: ComponentProps<typeof BlueprintSyncActions>,
+) {
+  const { blueprint } = useBlueprintDetail();
+  const { currentWorkspaceId } = useWorkspace();
+  const enabled =
+    !!currentWorkspaceId && currentWorkspaceId === blueprint.ownerId;
+  const { buildSources, error } = useBuildSourcesList({ enabled });
+  const ids = new Map<string, string>();
+  if (enabled && !error) {
+    for (const source of buildSources) {
+      if (source.ownerId === currentWorkspaceId)
+        ids.set(source.name, source.id);
+    }
+  }
+  return <BlueprintSyncActions {...props} workspaceSourceIds={ids} />;
+}
 
 /** The page's heading: Render's `Sync: <short id>`, `Sync` with no commit. */
 function SyncHeading({ commitId }: { commitId: string }) {
@@ -132,6 +158,14 @@ function BlueprintSyncDetail({
   const { t } = useTranslations();
   const { blueprint, linkId } = useBlueprintDetail();
   const changes = changingSyncActions(sync.actions);
+  const Actions =
+    sync.actionsRecorded &&
+    changes.some(({ action }) => {
+      const name = syncBuildSourceName(action);
+      return name && !resolveBuildSourceHref(name, blueprint.resources);
+    })
+      ? WorkspaceSourceActions
+      : BlueprintSyncActions;
   // The run can repeat the failed action's message as a general error.
   // Keep it by the action, and always preserve located file diagnostics.
   const shown = new Set(
@@ -155,7 +189,7 @@ function BlueprintSyncDetail({
       {showActions ? (
         <Card data-testid="blueprint-sync-actions">
           <CardContent className="space-y-4">
-            <BlueprintSyncActions
+            <Actions
               state={sync.state}
               actions={sync.actions}
               actionsRecorded={sync.actionsRecorded}

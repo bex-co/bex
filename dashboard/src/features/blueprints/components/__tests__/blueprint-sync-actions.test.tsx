@@ -127,6 +127,51 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     expect(screen.queryByRole("link", { name: "api" })).toBeNull();
   });
 
+  it("links shared sources on create, change and unlink without treating them as managed", () => {
+    const change = (from: string, to: string) =>
+      makeAction({
+        operation: "update",
+        changedFields: [{ path: "buildSource", from, to }],
+      });
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        resources={[
+          { type: "build_source", name: "managed", id: "bsr-managed" },
+        ]}
+        workspaceSourceIds={
+          new Map([
+            ["shared", "bsr-shared"],
+            ["former", "bsr-former"],
+            ["managed", "bsr-other"],
+          ])
+        }
+        actions={[
+          makeAction({ buildSource: "shared" }),
+          change("managed", "shared"),
+          change("former", ""),
+          change("shared", "managed"),
+          change("former", "missing"),
+          makeAction({ kind: "build_source", name: "shared" }),
+        ]}
+      />,
+    );
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "/build-sources/bsr-shared",
+      "/build-sources/bsr-shared",
+      "/build-sources/bsr-former",
+      "/build-sources/bsr-managed",
+    ]);
+    expect(screen.getByText("missing").tagName).toBe("STRONG");
+    expect(
+      screen.getByText("shared", { selector: "strong" }),
+    ).toBeInTheDocument();
+  });
+
   it("links every existing resource kind to its detail page", () => {
     const resources: BlueprintResource[] = [
       { id: "srv-web", name: "web", type: "web_service" },

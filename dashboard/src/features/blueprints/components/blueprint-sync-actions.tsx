@@ -27,6 +27,7 @@ import {
   formatPaidPlanLabel,
   maintenanceModeChanges,
   resolveBuildSourceHref,
+  syncBuildSourceName,
   type SyncActionDisplayRow,
 } from "@/features/blueprints/lib/sync-action-format";
 import { blueprintResourceHref } from "../lib/resource-href";
@@ -274,7 +275,7 @@ function renderFieldUpdateSentence(
   field: BlueprintFieldChange,
   resourceNode: ReactNode,
   resourceHref: string | null,
-  resources: readonly BlueprintResource[] | null | undefined,
+  buildSourceHref: string | null,
   t: TranslateFn,
 ): ReactNode {
   const rawPath = field.path;
@@ -423,17 +424,15 @@ function renderFieldUpdateSentence(
 
   if (normalizedPath === "buildSource") {
     if (to) {
-      const bsHref = resolveBuildSourceHref(to, resources);
       return renderSlots(t, "blueprints.syncActionUpdateBuildSource", {
         resource: resourceNode,
-        buildSource: <ResourceName name={to} href={bsHref} />,
+        buildSource: <ResourceName name={to} href={buildSourceHref} />,
       });
     }
     if (from) {
-      const bsHref = resolveBuildSourceHref(from, resources);
       return renderSlots(t, "blueprints.syncActionRemoveBuildSource", {
         resource: resourceNode,
-        buildSource: <ResourceName name={from} href={bsHref} />,
+        buildSource: <ResourceName name={from} href={buildSourceHref} />,
       });
     }
   }
@@ -535,9 +534,11 @@ function renderFieldUpdateSentence(
 function ActionRow({
   row,
   resources,
+  workspaceSourceIds,
 }: {
   row: SyncActionDisplayRow;
   resources?: readonly BlueprintResource[] | null;
+  workspaceSourceIds?: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslations();
   const { action, state } = row.syncAction;
@@ -554,6 +555,11 @@ function ActionRow({
   );
   const paidPlan =
     action.operation === "create" ? formatPaidPlanLabel(action.plan) : null;
+  const buildSourceHref = resolveBuildSourceHref(
+    syncBuildSourceName(action, row.fieldChange),
+    resources,
+    workspaceSourceIds,
+  );
 
   let sentence: ReactNode;
   if (row.envChange) {
@@ -569,14 +575,15 @@ function ActionRow({
       row.fieldChange,
       resourceNode,
       href,
-      resources,
+      buildSourceHref,
       t,
     );
   } else if (action.operation === "create" && action.buildSource) {
-    const bsHref = resolveBuildSourceHref(action.buildSource, resources);
     sentence = renderSlots(t, "blueprints.syncActionCreateWithBuildSource", {
       resource: resourceNode,
-      buildSource: <ResourceName name={action.buildSource} href={bsHref} />,
+      buildSource: (
+        <ResourceName name={action.buildSource} href={buildSourceHref} />
+      ),
     });
   } else {
     sentence = renderSlots(
@@ -632,12 +639,14 @@ export function BlueprintSyncActions({
   actionsRecorded,
   hasErrors,
   resources,
+  workspaceSourceIds,
 }: {
   state: string;
   actions: readonly BlueprintSyncAction[];
   actionsRecorded: boolean;
   hasErrors: boolean;
   resources?: readonly BlueprintResource[] | null;
+  workspaceSourceIds?: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslations();
   if (!actionsRecorded) {
@@ -652,7 +661,12 @@ export function BlueprintSyncActions({
     return (
       <ul aria-label={t("blueprints.plannedActions")} className="space-y-3">
         {rows.map((row) => (
-          <ActionRow key={row.key} row={row} resources={resources} />
+          <ActionRow
+            key={row.key}
+            row={row}
+            resources={resources}
+            workspaceSourceIds={workspaceSourceIds}
+          />
         ))}
       </ul>
     );

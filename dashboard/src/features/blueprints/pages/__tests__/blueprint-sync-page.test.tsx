@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { of } from "rxjs";
+import { WorkspaceContext } from "@/features/workspaces/context/context";
 import { BlueprintSyncPage } from "@/features/blueprints/pages/blueprint-sync-page";
 import type { BlueprintSyncDetailView } from "@/features/blueprints/types";
 
@@ -14,6 +18,7 @@ vi.mock("@tanstack/react-router", () => ({
   useRouterState: () => false,
 }));
 
+const managedSource = { id: "bsr-owned", type: "build_source", name: "owned" };
 const BLUEPRINT = {
   id: "exs-1",
   name: "app",
@@ -26,7 +31,7 @@ const BLUEPRINT = {
   manifest: "",
   status: "active",
   lastSync: null,
-  resources: [],
+  resources: [managedSource],
   createdAt: null,
   updatedAt: null,
 };
@@ -92,6 +97,190 @@ vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
     approve,
   }),
 }));
+
+describe("BlueprintSyncPage workspace Build Sources", () => {
+  function review(
+    sources: (owner: string, cursor?: string) => ApolloLink.Result,
+  ) {
+    const requests: ApolloLink.Operation["variables"][] = [];
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(({ variables }) => {
+        requests.push(variables);
+        return of(sources(variables.ownerId, variables.cursor));
+      }),
+    });
+    const page = (currentWorkspaceId: string) => (
+      <ApolloProvider client={client}>
+        <WorkspaceContext.Provider
+          value={{
+            currentWorkspaceId,
+            currentWorkspace: null,
+            workspaces: [],
+            setCurrentWorkspaceId: vi.fn(),
+            loading: false,
+            error: undefined,
+            refetch: vi.fn(),
+          }}
+        >
+          <BlueprintSyncPage syncId={waitingSync.id} />
+        </WorkspaceContext.Provider>
+      </ApolloProvider>
+    );
+    const { rerender } = render(page("tea-2"));
+    return {
+      requests,
+      select: (workspace: string) => rerender(page(workspace)),
+    };
+  }
+
+  const source = (ownerId: string, name: string, id: string) => ({
+    __typename: "BuildSource",
+    ownerId,
+    name,
+    id,
+    cursor: id,
+    projectId: null,
+    createdAt: null,
+    updatedAt: null,
+    dataCenter: null,
+    git: null,
+    image: null,
+    serviceLinks: [],
+    latestBuild: null,
+  });
+  const row = waitingSync.actions[0];
+  const shared = { ...row, action: { ...row.action, buildSource: "shared" } };
+
+  beforeEach(() => {
+    read = { sync: { ...waitingSync, actions: [shared] }, error: undefined };
+  });
+
+  it("waits for workspace adoption, pages once for the sync and drops the old links on switch", async () => {
+    read.sync = {
+      ...waitingSync,
+      actions: [
+        shared,
+        { ...shared, action: { ...shared.action, name: "worker" } },
+      ],
+    };
+    const { requests, select } = review((owner, cursor) => ({
+      data: {
+        buildSources: cursor
+          ? [source(owner, "shared", "bsr-visible")]
+          : [
+              source("tea-2", "shared", "bsr-wrong"),
+              ...Array.from({ length: 99 }, (_, i) =>
+                source(owner, "source-" + i, "bsr-" + i),
+              ),
+            ],
+      },
+    }));
+    expect(requests).toHaveLength(0);
+    select("tea-1");
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: "shared" })).toHaveLength(2),
+    );
+    for (const link of screen.getAllByRole("link", { name: "shared" }))
+      expect(link).toHaveAttribute("href", "/build-sources/bsr-visible");
+    expect(requests).toEqual([
+      { ownerId: "tea-1" },
+      { ownerId: "tea-1", cursor: "bsr-98" },
+    ]);
+    select("tea-2");
+    expect(screen.queryByRole("link", { name: "shared" })).toBeNull();
+    expect(screen.getAllByText("shared", { selector: "strong" })).toHaveLength(
+      2,
+    );
+    expect(requests).toHaveLength(2);
+    expect(BLUEPRINT.resources).toEqual([managedSource]);
+  });
+
+  it("links a changed source while ignoring a same-name match from another workspace", async () => {
+    read.sync = {
+      ...waitingSync,
+      actions: [
+        shared,
+        {
+          ...row,
+          action: {
+            ...row.action,
+            name: "worker",
+            operation: "update",
+            changedFields: [{ path: "buildSource", from: "owned", to: "next" }],
+          },
+        },
+      ],
+    };
+    const { select } = review((owner) => ({
+      data: {
+        buildSources: [
+          source("tea-2", "shared", "bsr-hidden"),
+          source(owner, "next", "bsr-next"),
+        ],
+      },
+    }));
+    select("tea-1");
+    expect(await screen.findByRole("link", { name: "next" })).toHaveAttribute(
+      "href",
+      "/build-sources/bsr-next",
+    );
+    expect(screen.getByText("shared").tagName).toBe("STRONG");
+  });
+
+  it("looks up the former source on unlink even when no create names it", async () => {
+    read.sync = {
+      ...waitingSync,
+      actions: [
+        {
+          ...row,
+          action: {
+            ...row.action,
+            operation: "update",
+            changedFields: [{ path: "buildSource", from: "former", to: null }],
+          },
+        },
+      ],
+    };
+    const { select } = review((owner) => ({
+      data: { buildSources: [source(owner, "former", "bsr-old")] },
+    }));
+    select("tea-1");
+    expect(await screen.findByRole("link", { name: "former" })).toHaveAttribute(
+      "href",
+      "/build-sources/bsr-old",
+    );
+  });
+
+  it("keeps a denied lookup as bold text, even if the response carries data", async () => {
+    const { requests, select } = review((owner) => ({
+      data: { buildSources: [source(owner, "shared", "bsr-unreadable")] },
+      errors: [{ message: "unavailable" }],
+    }));
+    select("tea-1");
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(screen.getByText("shared").tagName).toBe("STRONG");
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("skips unrecorded, unrelated and already managed sources", () => {
+    read.sync = { ...waitingSync, actionsRecorded: false, actions: [shared] };
+    const { requests, select } = review(() => ({ data: { buildSources: [] } }));
+    select("tea-1");
+    read.sync = waitingSync;
+    select("tea-1");
+    read.sync = {
+      ...waitingSync,
+      actions: [{ ...row, action: { ...row.action, buildSource: "owned" } }],
+    };
+    select("tea-1");
+    expect(screen.getByRole("link", { name: "owned" })).toHaveAttribute(
+      "href",
+      "/build-sources/bsr-owned",
+    );
+    expect(requests).toHaveLength(0);
+  });
+});
 
 describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
   beforeEach(() => {
