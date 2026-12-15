@@ -1,6 +1,6 @@
 # w1 · m691 — A service's Shell always opens on a named instance, picked as Render's picker picks it
 
-**Worker:** worker1 **Goal:** the Shell page attaches to one named instance, chosen, kept in the URL and announced as Render's Shell does, and its `ssh` command names that instance. **Status:** blocked (t001–t005 and t007–t009 done; the user chose A on 2026-12-14 for t006's paid part of § Production walk, which waits for the QA user's sign-in in the checkout the walk runs from, [§ Parked](#parked-2026-12-15-no-qa-sign-in-in-this-checkout); then t010)
+**Worker:** worker1 **Goal:** the Shell page attaches to one named instance, chosen, kept in the URL and announced as Render's Shell does, and its `ssh` command names that instance. **Status:** done (2026-12-15: t001–t005 and t007–t009 shipped in `0a10ed6847`; t006's paid part held on production pin `8332ebf9be91`, [§ Paid part](#paid-part-2026-12-15-pin-8332ebf9be91), and t010 closed it)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | [t003](done/t003.md) | The URL `/services/{id}/shell/{suffix}`, which Render's link and bex's own SSH into instance links open — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | The "{instance} is not available. Now connected to {instance}." toast — **DONE** | 45m | t002 |
 | [t005](done/t005.md) | The `ssh` command names the selected instance — **DONE** | 30m | t002 |
-| [t006](t006.md) | Walk a 2-instance and a 1-instance service on dev-1 and production | 45m | t003, t004, t005 |
+| [t006](done/t006.md) | Walk a 2-instance and a 1-instance service on dev-1 and production — **DONE** | 45m | t003, t004, t005 |
 | [t007](done/t007.md) | Render parity — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, about 6h15m**.
 
@@ -190,6 +190,66 @@ The Shell opens only on a paid service, and a worker may not spend money. So the
 
 **Cleanup:** the fixture was deleted by its recorded id after a name check. Then REST `GET /v1/services/{id}` answered 404, GraphQL `server` answered `NOT_FOUND`, and the workspace no longer listed it. The QA session was logged out (`qa-login.sh --logout`), and Kratos `whoami` and bex-api then answered 401. The browser's language was set back to English.
 
+### Paid part (2026-12-15, pin `8332ebf9be91`)
+
+**Where:** production, as the QA user (an Admin) in `bex-canary`, in headless Chromium 160 driven by a Playwright script, 2026-12-15 07:30–09:23Z. Production serves m691 together with w1/m692's reconnecting Shell.
+
+**One pin.** Production's newest pin was `8332ebf9be91` (`24477b2f38`) before the walk and after it. bex-api and the SSH gateway ran its `bex-operator@sha256:82f2faa1…` image, and the dashboard its `bex-dashboard@sha256:5db92efd…`, read from the cluster.
+
+**Fixtures**, created with GraphQL `createService` at 07:31:36Z: three Starter web services from `docker.io/library/nginx:alpine` on port 80 in Oregon, whose busybox `ash` is the Shell's `/bin/sh`.
+
+- **A:** `qa-20261215-m691-a` (disposable, `srv-dcgepm2ra4rs73999j1g`), two instances.
+- **B:** `qa-20261215-m691-b` (disposable, `srv-dcgepmara4rs73999j3g`), one instance.
+- **C:** `qa-20261215-m691-c` (disposable, `srv-dcgepmara4rs73999j5g`), one instance whose health check, `/qa-never-healthy`, nginx answers 404, so its first release never went live.
+- **A2:** `qa-20261215-m691-a2` (disposable, `srv-dcgfr4giqnes73dt4f30`), two instances, created at 08:42:58Z once the first three were gone, for the restart at 390 px in the seven languages other than English and for Logs' and Metrics' links in all eight.
+- An SSH key made for the run, `qa-20261215-m691`, added with GraphQL `createSSHKey`.
+- **Cost:** Starter instances at $4.90 a month each at list price: four for 69 minutes (07:31:36 to 08:40:02Z) and two for A2's 38 minutes (08:42:58 to 09:21:18Z), about 4 cents in all, inside the user's $1, and no fixture lived two hours. No plan or payment method changed.
+
+**How each shell was read.** The terminal draws with WebGL, so the script read the gateway's frames: it clicked into the terminal, pressed Enter, typed `hostname` at the second prompt and took the line that came back. On production a pod's hostname is its instance id (`renderenv.PublicInstanceID`, stamped by the operator's webhook). Nothing but Enter and `hostname` was typed in a shell.
+
+**Steps 1 to 4, in eight languages at 1440 and 390 px: 16 runs, all 620 checks passed.** Each run read A's and B's instances from GraphQL `serviceInstances` first and compared everything with that list.
+
+1. **DoD 1 holds.** A's bare `/services/{A}/shell` moved to `/shell/{first suffix}` and its shell printed the first listed instance's id. A's URL for the second stayed put, and its shell printed the second's id. The picker offered the two suffixes and nothing else.
+2. **DoD 2 holds.** Picking the first instance replaced the URL with its suffix, left `history.length` unchanged, and opened a new shell that printed its id; the `ssh` command followed the pick. B's URL stayed `/services/{B}/shell`, its picker was disabled and named B's instance, and hovering it showed Render's tooltip in each language ("This service only has one instance. If it scales up, you can SSH into different instances."). C had no picker and opened no socket. Its page said why in each language: "Run commands inside your service without setting up SSH. Redeploy your service to enable SSH access." over the refusal's "The service has no running instance yet." C's frames are under step 6.
+3. **DoD 3 holds.** `/web/{A}/shell/{suffix}`, `/services/{A}/shell/{whole instance id}`, `/services/{A}/shell?instance={instance id}`, and the 20-character forms `/shell/{A}-{20 characters}` and `/shell/{20 characters}` each opened the second instance with no toast and landed on `/services/{A}/shell/{suffix}`. The 20-character id was computed from the pod's name, as w4/m736 derives it, and began with the listed suffix.
+   - **Logs' and Metrics' SSH into instance (eight languages at 1440 and 390 px, on A2; English also on A):** for each of the two instances, a Logs row's menu and the Memory chart's instance card (opened with the arrow keys and Enter) opened a new tab on `/services/{id}/shell/{that suffix}`, with no toast, whose shell printed that instance's id. Logs needed traffic first: requests to the service's `onbex.co` URL just before each run gave both instances a fresh row.
+   - **Events' SSH into instance** was not checked: it is offered only on a `server_failed` row whose instance still runs, and no fixture had one.
+4. **DoD 4 holds.**
+   - A's URL with B's suffix opened A's first instance, moved the URL to its suffix, and showed one toast, Render's two lines in each language: "{B's suffix} is not available. Now connected to {A's first}."
+   - GraphQL `createShellSession` for A naming B's instance was refused: "bad request: instance does not belong to this service".
+   - **Restart (sixteen times, every language at 1440 and 390 px; at 390 px in the seven languages other than English on A2):** with the Shell open on the second instance, GraphQL `restartServer`. About 58 seconds later the rolling restart stopped that instance. The Shell showed "{second} is not available. Now connected to {first}." and asked for a ticket there. Within a second the restart stopped the first instance too, and a second toast, "{first} is not available. Now connected to {new}.", moved the Shell to a new instance. In each run the Shell ended on a listed instance whose shell printed its id, the URL named it, and the last ticket requested named it. The first run, English at 1440 px, recorded only the first toast and no tickets; its Shell also ended on a new, listed instance named by the URL.
+5. **DoD 5 holds.** The page's Copy button put `ssh srv-dcgepm2ra4rs73999j1g-kl3tr@ssh.bex.co` on the clipboard for A's second instance. Run with the run's key (OpenSSH 10, `ssh … hostname`), it printed `srv-dcgepm2ra4rs73999j1g-kl3tr`. B's copied command, `ssh srv-dcgepmara4rs73999j3g@ssh.bex.co`, named the service alone and printed B's only instance id. A's other instance id, run three times, printed itself each time.
+
+**Step 6, the frames: 144 runs, 143 accepted.** Eight languages at 1440 and 390 px, for A, B and C, three ways in, in a browser whose selected workspace was `bex-canary`:
+
+- a direct load with every read the browser sends held. The server draws the page, so this samples the page before its reads return;
+- a real hover over the sidebar's Shell link from the service's Logs page, at 390 px after opening the sidebar sheet, with the reads of the hover and the click held (`ServerActions`, `ServiceInstances`), then a click;
+- an in-app navigation from `bex-canary`'s Services page, which listed the fixture, with the service's `Server` read held, and the `Projects` and `Services` reads batched with it: the route's frame.
+
+Each sample was taken on a visible page, with its read confirmed held before and after. Then the reads were released and the finished page was measured: the picker, the `ssh` command and the terminal for A and B, the refusal with its reason for C. The boxes compared were the tab heading, its description, "Web Shell" and its header, the `ssh` line, the Shell's box, the picker's row, the picker, Maximize, the divider, the terminal's box and C's refusal.
+
+- **The frame against the finished page:** 0 px for every box in all 143 accepted runs, and no box was in one and not the other. C's frames draw the refused Shell as its page does, with no picker bar and no Maximize, so its page does not move from its frame ([w1/201](../../done/201.md)).
+- **Movement after the sample:** none in 119 runs. The other 24 were every held navigation at 1440 px, and each moved only the top bar's breadcrumb menu sideways when the project's name arrived, with scores up to 0.0002. No shift in any run was marked `hadRecentInput`, so none was left out of these totals.
+- The window never scrolled sideways.
+- **From another workspace's page,** before the sweep: navigating to C from the overview of a workspace whose list has no row for C, the frame cannot know that C has no live release. It draws the full Shell, with the picker's bar and a disabled Maximize, where the page then draws the refused one. Every box stayed where it was. That is the frame's rule for a service it does not know yet (`ServiceShellSkeleton`: "Unknown access draws the terminal").
+
+**Rejected runs.** None of these count.
+
+- **An overloaded session check:** a first attempt ran two sweeps side by side. bex-api began answering `429 AUTH_OVERLOADED` ("authentication upstream overloaded; retry shortly"), its limit on uncached session checks for one credential, and some runs started before A's restart had finished. Both sweeps were stopped, and everything above was run again one run at a time. After that no request was shed (the script counted none).
+- **The first Spanish run at 1440 px** failed one check, the script's own: both restart toasts arrived within one poll, and the script read the newest first as the first. The toast for the instance on screen was there. The check was corrected and the run repeated, with its own restart.
+- **The Logs check's first passes** opened the menu of the wrong row: at 390 px a row stayed focused from the instance before. Each instance now loads the page afresh.
+- **The Japanese hover on A at 1440 px:** its reads had already returned when it sampled, so it sampled the page, not a frame. Its boxes matched the page too.
+- **One English hover on B at 390 px** timed out loading the Logs page (`net::ERR_TIMED_OUT`). It was run again after the sweep, held, at 0 px.
+- **The first link runs on A2** found no row menu: the script never filled in the menu's localized label. At 390 px the current instances' rows had also left the list's rendered window after seven restarts, so the script now sends ten requests before each run. One English run at 1440 px then timed out waiting for the Metrics card's link to open a tab, and was run again.
+- **The frame script's first trials** measured the outgoing page's hidden copy, and later started from the overview of another workspace (above). Both were fixed before the sweep.
+
+**Not checked:**
+
+- Events' SSH into instance (above).
+- What a stopped instance's toast looks like when it was the last in the list: a rolling restart always lists another.
+
+**Cleanup:** at 08:40Z, each fixture was deleted by its recorded id after a name check (GraphQL `deleteService`), and the run's key with `deleteSSHKey`. Then REST `GET /v1/services/{id}` answered 404 and GraphQL `server` answered `NOT_FOUND` for each, the workspace listed none of them, and the account had no key of that name. By 08:42Z the cluster had no pod of theirs. A2 was deleted the same way at 09:21Z, and then answered 404 and `NOT_FOUND` too; its pods were gone by 09:23Z. Each of the run's two QA sessions was logged out (`qa-login.sh --logout`), and bex-api and Kratos `whoami` then answered 401.
+
 ## Unblock (2026-12-03, pin `97dadfd94331`): the pin gate only
 
 - **Affected:** w1/m691 t006 (the free part of [§ Production walk](#production-walk-t006)) and t010.
@@ -219,3 +279,12 @@ The Shell opens only on a paid service, and a worker may not spend money. So the
   - **Register the run's SSH key before opening any Shell.** The header draws the `ssh` command only for a caller with a key (`RequiresSshKey`, `dashboard/src/features/services/components/service-shell-page.tsx:336`). GraphQL `createSSHKey` and `deleteSSHKey` add and remove it.
   - **Read `hostname` from the WebSocket, not the page.** The terminal draws with WebGL (`dashboard/src/common/components/shell-terminal.tsx:136`), so its text is not in the DOM. The frames the gateway sends carry the output.
   - **Events' SSH into instance** is offered only on a `server_failed` row whose instance is still running (`dashboard/src/features/events/lib/instance-debug-links.ts:80`). A fixture made on the day of the walk has no event from before w4/m736. The 20-character form can still be checked through the Shell URL, computed from the pod's name as w4/m736 derives it. DoD 3 names Logs and Metrics only.
+
+## Unblock (2026-12-15, `/pm`): the QA user's sign-in
+
+- **Affected:** t006 (its paid part), then t010.
+- **Source:** verified evidence. The QA user's `QA_EMAIL` and `QA_PASSWORD` are kept in a 0600 file outside the repository, and `/loopx w1` now passes them to `scripts/qa-login.sh` as environment variables, which the script reads first. Run so at 07:30Z, it exited 0 and printed only its `ok` and `logout` lines. `scripts/fetch-app-kubeconfig.sh` took `HCLOUD_TOKEN` the same way.
+- **Pin:** production's newest pin is still `8332ebf9be91` (`24477b2f38`). It carries `0a10ed6847` and `fb1d118078`, and bex-api, the SSH gateway and the dashboard run its images (`bex-operator@sha256:82f2faa1…`, `bex-dashboard@sha256:5db92efd…`).
+- **Remaining gates:** none. The user's decision of 2026-12-14 ([§ Unblock](#unblock-2026-12-14-pm-the-users-paid-walk-decision)) still covers the fixtures.
+- **Next:** the paid part of [§ Production walk](#production-walk-t006) as written, with the preparation notes above, then t010.
+- **Outcome (2026-12-15):** the paid part held ([§ Paid part](#paid-part-2026-12-15-pin-8332ebf9be91)), and t010 closed the milestone.
