@@ -229,8 +229,8 @@ func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 	return f
 }
 
-// podReader reads pods as the resolve verb reads a sandbox's pod.
-func podReader(t *testing.T, pods ...client.Object) client.Reader {
+// podReader supplies a fake Kubernetes client seeded with pods or quotas.
+func podReader(t *testing.T, pods ...client.Object) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {

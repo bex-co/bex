@@ -251,16 +251,24 @@ func TestProxyCachesAnswers(t *testing.T) {
 	}
 }
 
-// Nothing listening on an exposed port is the edge's own 502.
-func TestProxyNoListenerIs502(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+// A connected client's local port stays reserved without a listener. Closing
+// a temporary listener instead lets another server claim its port mid-test.
+func nonListeningPort(t *testing.T, srv *httptest.Server) int {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn.LocalAddr().(*net.TCPAddr).Port
+}
+
+// Nothing listening on an exposed port is the edge's own 502.
+func TestProxyNoListenerIs502(t *testing.T) {
+	r := &fakeResolver{targets: make(map[int]sandboxhost.Target)}
 	srv := edge(t, &Proxy{Resolver: r})
+	port := nonListeningPort(t, srv)
+	r.set(port, running())
 	code, body := get(t, srv, host(port))
 	if code != http.StatusBadGateway || !strings.Contains(body, "0.0.0.0") {
 		t.Fatalf("no listener = %d %q, want 502 naming the bind address", code, body)
@@ -372,15 +380,11 @@ func TestProxyWebSocketAndHideClosesIt(t *testing.T) {
 // is counted under one result: a 502 is not also a forward.
 func TestProxyReleasesClosedSocketsAndCountsOnce(t *testing.T) {
 	port, _ := sandboxServer(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	silent := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running(), silent: *running()}}
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
 	m := NewMetrics()
 	srv := edge(t, &Proxy{Resolver: r, Metrics: m})
+	silent := nonListeningPort(t, srv)
+	r.set(silent, running())
 
 	c := dialWS(t, srv, host(port))
 	echo(t, c, "up")

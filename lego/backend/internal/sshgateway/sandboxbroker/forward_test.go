@@ -227,9 +227,11 @@ const wsHandshake = "GET %s HTTP/1.1\r\nHost: api.example.com\r\nConnection: Upg
 // t002: a WebSocket handshake through the MITM gets its 101, the stream stays
 // open both ways, and the credential is injected when it covers the path.
 func TestBrokerMITMWebSocket(t *testing.T) {
+	const idle = 750 * time.Millisecond
+	const interval = 50 * time.Millisecond
 	up := &gatewaytest.WebSocketEcho{}
 	h := newForwardHarness(t, up, false, []sandbox.BrokerCredential{headerCred("qa-ws", "/raw")}, func(b *Broker) {
-		b.IdleTimeout = 300 * time.Millisecond
+		b.IdleTimeout = idle
 	})
 
 	for _, tc := range []struct{ path, wantToken string }{
@@ -262,8 +264,8 @@ func TestBrokerMITMWebSocket(t *testing.T) {
 			}
 			// Traffic longer than the idle timeout keeps the stream open, and
 			// what follows the 101 is the stream's, even if it reads as HTTP.
-			for i := range 5 {
-				time.Sleep(100 * time.Millisecond)
+			for i := range int(idle/interval) + 1 {
+				time.Sleep(interval)
 				msg := fmt.Sprintf("GET /next-%d HTTP/1.1\r\nHost: api.example.com\r\n\r\n", i)
 				if _, err := io.WriteString(conn, msg); err != nil {
 					t.Fatal(err)
@@ -279,7 +281,7 @@ func TestBrokerMITMWebSocket(t *testing.T) {
 				t.Fatal("idle stream still delivering bytes")
 			}
 			if waited := time.Since(start); waited > 3*time.Second {
-				t.Fatalf("idle stream closed after %s, want about the 300ms idle timeout", waited)
+				t.Fatalf("idle stream closed after %s, want about the %s idle timeout", waited, idle)
 			}
 		})
 	}

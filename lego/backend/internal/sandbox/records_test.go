@@ -245,7 +245,7 @@ func (f *groupFixture) deletedByOpenSandbox(t *testing.T) (short, fresh Sandbox)
 	if err := json.Unmarshal([]byte(body), &short); code != http.StatusCreated || err != nil || short.CreatedAt == nil {
 		t.Fatalf("create 60 s sandbox = %d %s", code, body)
 	}
-	fresh = f.mustCreate(t, "")
+	fresh = f.mustCreate(t, "") // waits for both pending creates before either box is removed
 	for _, sb := range []Sandbox{short, fresh} {
 		substrate := f.os.idOf(sb.ID)
 		f.os.mu.Lock()
@@ -335,6 +335,7 @@ func TestSuspendAndResumeMoveTheRecordedDeadline(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
 		t.Fatalf("create = %d %s", code, body)
 	}
+	f.settleCreates()
 	expires := func() time.Time {
 		t.Helper()
 		var at *time.Time

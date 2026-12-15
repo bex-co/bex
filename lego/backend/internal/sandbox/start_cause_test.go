@@ -31,7 +31,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -127,30 +126,37 @@ func TestTheCauseRidesTheStartFailure(t *testing.T) {
 	}
 }
 
-// podEnv is an OpenSandbox server that holds every create for hold before it
-// answers the pod-ready timeout, and a Kubernetes API holding pods.
-func podEnv(t *testing.T, hold time.Duration, objects ...client.Object) (*Service, *int32) {
+// Wait for two pod reads while the create is in flight. The final read after
+// a 504 cannot satisfy this check, even on a slow runner.
+func podEnv(t *testing.T, pods client.WithWatch, beforeTimeout func()) *Service {
 	t.Helper()
 	prev := startPoll
 	startPoll = 5 * time.Millisecond
 	t.Cleanup(func() { startPoll = prev })
-	var reads int32
-	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	pods := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithInterceptorFuncs(interceptor.Funcs{
+	var reads atomic.Int32
+	observed := make(chan struct{})
+	pods = interceptor.NewClient(pods, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			atomic.AddInt32(&reads, 1)
-			return c.List(ctx, list, opts...)
+			err := c.List(ctx, list, opts...)
+			if reads.Add(1) == 2 {
+				close(observed)
+			}
+			return err
 		},
-	}).Build()
+	})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = io.WriteString(w, `[]`)
 			return
 		}
-		time.Sleep(hold)
+		select {
+		case <-observed:
+			if beforeTimeout != nil {
+				beforeTimeout()
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("pod reads = %d, want at least two while the create waited", reads.Load())
+		}
 		w.WriteHeader(http.StatusGatewayTimeout)
 		_, _ = io.WriteString(w, `{"code":"KUBERNETES::POD_READY_TIMEOUT","message":"Last state: Pending"}`)
 	}))
@@ -161,7 +167,7 @@ func podEnv(t *testing.T, hold time.Duration, objects ...client.Object) (*Servic
 		Templates:       map[string]Template{"node": {Image: "node:20", CPU: "1", Memory: "1Gi"}},
 		DefaultTemplate: "node",
 		Pods:            pods,
-	}, &reads
+	}
 }
 
 // sessionPod is turn 1's pod of session ags-wait in tea-a's sandbox namespace.
@@ -183,8 +189,12 @@ func waitingCreate(t *testing.T, svc *Service, poolFull func()) error {
 // The pod is read while the create waits, and the pool-full hook fires before
 // the create ends, so the session can say it waits right away.
 func TestATimeoutWhoseUnschedulablePodWasSeenIsPoolFull(t *testing.T) {
-	svc, reads := podEnv(t, 60*time.Millisecond, sessionPod(unschedulablePod()))
 	var hooked atomic.Int32
+	svc := podEnv(t, podReader(t, sessionPod(unschedulablePod())), func() {
+		if hooked.Load() != 1 {
+			t.Error("pool-full hook must fire before the create times out")
+		}
+	})
 	err := waitingCreate(t, svc, func() { hooked.Add(1) })
 	if StartCauseOf(err) != StartCausePoolFull {
 		t.Fatalf("create = %v (cause %q), want SANDBOX_START_FAILED pool_full", err, StartCauseOf(err))
@@ -192,20 +202,18 @@ func TestATimeoutWhoseUnschedulablePodWasSeenIsPoolFull(t *testing.T) {
 	if hooked.Load() != 1 {
 		t.Fatalf("pool-full hook fired %d times, want once", hooked.Load())
 	}
-	if atomic.LoadInt32(reads) < 2 {
-		t.Fatalf("pod reads = %d, want reads while the create waited", *reads)
-	}
 }
 
 // The server deletes the pod when its wait ends: the last read that found it
 // names the cause, not the read after the 504 that finds nothing.
 func TestTheLastPodSeenNamesTheCauseAfterTheServerDeletesIt(t *testing.T) {
 	pod := sessionPod(scheduledPod(corev1.ConditionTrue, "ErrImagePull"))
-	svc, _ := podEnv(t, 60*time.Millisecond, pod)
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		_ = svc.Pods.(client.Client).Delete(context.Background(), pod)
-	}()
+	pods := podReader(t, pod)
+	svc := podEnv(t, pods, func() {
+		if err := pods.Delete(t.Context(), pod); err != nil {
+			t.Errorf("delete observed pod: %v", err)
+		}
+	})
 	if err := waitingCreate(t, svc, nil); StartCauseOf(err) != StartCauseImagePull {
 		t.Fatalf("create = %v, want cause image_pull", err)
 	}
@@ -214,7 +222,7 @@ func TestTheLastPodSeenNamesTheCauseAfterTheServerDeletesIt(t *testing.T) {
 // A pod placed on a machine was admitted by the quota, so a full plan budget
 // does not turn it into SANDBOX_CAPACITY_LIMIT.
 func TestAPodSeenOnAMachineNeverBlamesThePlan(t *testing.T) {
-	svc, _ := podEnv(t, 40*time.Millisecond, sessionPod(scheduledPod(corev1.ConditionFalse)))
+	svc := podEnv(t, podReader(t, sessionPod(scheduledPod(corev1.ConditionFalse))), nil)
 	quotaCPU, _ := store.SandboxComputeLimits("")
 	svc.Templates["node"] = Template{Image: "node:20", CPU: quotaCPU.String(), Memory: "1Gi"}
 	err := waitingCreate(t, svc, nil)
@@ -230,13 +238,13 @@ func TestNoPodAndAFullQuotaIsTheQuota(t *testing.T) {
 			Hard: corev1.ResourceList{corev1.ResourceLimitsMemory: resource.MustParse("100Gi")},
 			Used: corev1.ResourceList{corev1.ResourceLimitsMemory: resource.MustParse("98Gi")},
 		}}
-	svc, _ := podEnv(t, 20*time.Millisecond, quota)
+	svc := podEnv(t, podReader(t, quota), nil)
 	if err := waitingCreate(t, svc, nil); StartCauseOf(err) != StartCauseQuota {
 		t.Fatalf("create = %v (cause %q), want quota", err, StartCauseOf(err))
 	}
 	// With room on every key and no pod, nothing names the cause.
 	quota.Status.Used[corev1.ResourceLimitsMemory] = resource.MustParse("1Gi")
-	svc, _ = podEnv(t, 20*time.Millisecond, quota)
+	svc = podEnv(t, podReader(t, quota), nil)
 	if err := waitingCreate(t, svc, nil); StartCauseOf(err) != StartCauseUnknown {
 		t.Fatalf("create = %v (cause %q), want unknown", err, StartCauseOf(err))
 	}
@@ -245,8 +253,7 @@ func TestNoPodAndAFullQuotaIsTheQuota(t *testing.T) {
 // A read the API refuses (no grant yet in the namespace) degrades to
 // unknown, never to an error of its own.
 func TestARefusedReadIsUnknown(t *testing.T) {
-	svc, _ := podEnv(t, 30*time.Millisecond)
-	svc.Pods = fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+	pods := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
 		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
 			return errors.New(`pods is forbidden: User "system:serviceaccount:bex-system:bex-api" cannot list resource "pods"`)
 		},
@@ -254,7 +261,7 @@ func TestARefusedReadIsUnknown(t *testing.T) {
 			return errors.New("forbidden")
 		},
 	}).Build()
-	err := waitingCreate(t, svc, nil)
+	err := waitingCreate(t, podEnv(t, pods, nil), nil)
 	if !IsStartFailure(err) || StartCauseOf(err) != StartCauseUnknown {
 		t.Fatalf("create = %v (cause %q), want SANDBOX_START_FAILED unknown", err, StartCauseOf(err))
 	}
@@ -262,10 +269,9 @@ func TestARefusedReadIsUnknown(t *testing.T) {
 
 // A Render sandbox create's 503 carries the cause too, as params.cause.
 func TestARenderSandboxTimeoutAnswersTheCause(t *testing.T) {
-	svc, _ := podEnv(t, 40*time.Millisecond)
 	// The Render create mints the public id, so find its pod by any label: the
 	// fake's pod carries a public id the test sets on the first read.
-	svc.Pods = fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+	pods := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
 		List: func(_ context.Context, _ client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			var o client.ListOptions
 			o.ApplyOptions(opts)
@@ -277,7 +283,7 @@ func TestARenderSandboxTimeoutAnswersTheCause(t *testing.T) {
 			return nil
 		},
 	}).Build()
-	rec := restCreate(t, svc)
+	rec := restCreate(t, podEnv(t, pods, nil))
 	var body struct {
 		Code   string         `json:"code"`
 		Params map[string]any `json:"params"`
