@@ -19,252 +19,495 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
-	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w2/130: Render's datadogAPIKey and datadogSite are stored, the key never
-// read back, and removed with the database.
+// The keys these tests send, Datadog's 32-character shape and plainly no
+// credential. Neither may appear in any answer, error or audit row (w6/m1097).
+var (
+	datadogKey      = strings.Repeat("a", 32)
+	datadogOtherKey = strings.Repeat("b", 32)
+)
 
-type memDatadogStore struct {
-	rows map[string]store.PostgresDatadog
+// datadogSurface drives one API surface: create, update and the GraphQL
+// hasDatadogAPIKey read, each answering the raw text a client would see.
+type datadogSurface struct {
+	name string
+	// create creates a database named name with the given key and site
+	// (nil omits it) and returns its id, or the refusal's text.
+	create func(t *testing.T, svc *Service, name string, key, site *string) (id, refusal string)
+	// update sends key and site (nil omits it) to the database and returns
+	// the refusal's text, "" on success.
+	update func(t *testing.T, svc *Service, id string, key, site *string) string
 }
 
-func (m *memDatadogStore) PutPostgresDatadog(_ context.Context, in store.PostgresDatadog) error {
-	m.rows[in.PostgresID] = in
-	return nil
-}
-func (m *memDatadogStore) GetPostgresDatadog(_ context.Context, id string) (store.PostgresDatadog, bool, error) {
-	r, ok := m.rows[id]
-	return r, ok, nil
-}
-func (m *memDatadogStore) ListPostgresDatadog(context.Context, string) ([]store.PostgresDatadog, error) {
-	return nil, nil
-}
-func (m *memDatadogStore) DeletePostgresDatadog(_ context.Context, ids ...string) error {
-	for _, id := range ids {
-		delete(m.rows, id)
+func datadogFields(key, site *string, keyName string) map[string]any {
+	out := map[string]any{}
+	if key != nil {
+		out[keyName] = *key
 	}
-	return nil
-}
-
-type memDatadogKV map[string]map[string]string
-
-func (k memDatadogKV) Get(_ context.Context, p string) (map[string]string, error) {
-	if v, ok := k[p]; ok {
-		return v, nil
+	if site != nil {
+		out["datadogSite"] = *site
 	}
-	return nil, core.ErrNotFound
-}
-func (k memDatadogKV) Put(_ context.Context, p string, d map[string]string) error {
-	k[p] = d
-	return nil
-}
-func (k memDatadogKV) Delete(_ context.Context, p string) error       { delete(k, p); return nil }
-func (k memDatadogKV) List(context.Context, string) ([]string, error) { return nil, nil }
-
-func withDatadog(svc *Service) (*memDatadogStore, memDatadogKV) {
-	st := &memDatadogStore{rows: map[string]store.PostgresDatadog{}}
-	kv := memDatadogKV{}
-	svc.Datadog = &metricsstream.Monitors{Store: st, Secret: kv}
-	return st, kv
+	return out
 }
 
-const datadogTestKey = "super-secret-datadog-key"
+func datadogSurfaces() []datadogSurface {
+	return []datadogSurface{
+		{
+			name: "REST",
+			create: func(t *testing.T, svc *Service, name string, key, site *string) (string, string) {
+				body := datadogFields(key, site, "datadogAPIKey")
+				body["name"], body["plan"] = name, "basic-256mb"
+				raw, _ := json.Marshal(body)
+				res := serveREST(svc, http.MethodPost, "/v1/postgres", string(raw))
+				if res.Code != http.StatusCreated {
+					return "", res.Body.String()
+				}
+				var out struct{ ID string }
+				_ = json.Unmarshal(res.Body.Bytes(), &out)
+				assertNoDatadogKey(t, "REST create answer", res.Body.String())
+				return out.ID, ""
+			},
+			update: func(t *testing.T, svc *Service, id string, key, site *string) string {
+				raw, _ := json.Marshal(datadogFields(key, site, "datadogAPIKey"))
+				res := serveREST(svc, http.MethodPatch, "/v1/postgres/"+id, string(raw))
+				assertNoDatadogKey(t, "REST update answer", res.Body.String())
+				if res.Code != http.StatusOK {
+					return res.Body.String()
+				}
+				return ""
+			},
+		},
+		{
+			name: "GraphQL",
+			create: func(t *testing.T, svc *Service, name string, key, site *string) (string, string) {
+				vars := datadogFields(key, site, "datadogAPIKey")
+				vars["name"] = name
+				res := datadogGQL(t, svc, `mutation($name:String!, $datadogAPIKey:String, $datadogSite:String) {
+					createDatabase(name:$name, plan:"basic-256mb", datadogAPIKey:$datadogAPIKey, datadogSite:$datadogSite) { id hasDatadogAPIKey }
+				}`, vars)
+				if len(res.Errors) > 0 {
+					return "", fmt.Sprint(res.Errors[0].Extensions["code"], " ", res.Errors[0].Message)
+				}
+				return res.Data.(map[string]any)["createDatabase"].(map[string]any)["id"].(string), ""
+			},
+			update: func(t *testing.T, svc *Service, id string, key, site *string) string {
+				if key == nil {
+					// Render's mutation always carries a key; a site alone
+					// is REST's and MCP's form only.
+					return "skip"
+				}
+				vars := datadogFields(key, site, "datadogAPIKey")
+				vars["id"] = id
+				res := datadogGQL(t, svc, `mutation($id:String!, $datadogAPIKey:String!, $datadogSite:String) {
+					updateDatabaseDatadogAPIKey(id:$id, datadogAPIKey:$datadogAPIKey, datadogSite:$datadogSite) { id hasDatadogAPIKey }
+				}`, vars)
+				if len(res.Errors) > 0 {
+					return fmt.Sprint(res.Errors[0].Extensions["code"], " ", res.Errors[0].Message)
+				}
+				return ""
+			},
+		},
+		{
+			name: "MCP",
+			create: func(t *testing.T, svc *Service, name string, key, site *string) (string, string) {
+				args := datadogFields(key, site, "datadogAPIKey")
+				args["name"], args["plan"] = name, "basic-256mb"
+				res := datadogMCP(t, svc, "create_postgres", args)
+				if res.IsError {
+					return "", res.Content[0].(*mcp.TextContent).Text
+				}
+				raw, _ := json.Marshal(res.StructuredContent)
+				var out struct{ ID string }
+				_ = json.Unmarshal(raw, &out)
+				return out.ID, ""
+			},
+			update: func(t *testing.T, svc *Service, id string, key, site *string) string {
+				args := datadogFields(key, site, "datadogAPIKey")
+				args["postgresId"] = id
+				res := datadogMCP(t, svc, "update_postgres", args)
+				if res.IsError {
+					return res.Content[0].(*mcp.TextContent).Text
+				}
+				return ""
+			},
+		},
+	}
+}
 
-func createdID(t *testing.T, body string) string {
+func datadogGQL(t *testing.T, svc *Service, query string, vars map[string]any) *graphql.Result {
 	t.Helper()
-	var v struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(body), &v); err != nil || v.ID == "" {
-		t.Fatalf("no id in %s: %v", body, err)
-	}
-	return v.ID
-}
-
-func TestPostgresDatadogRefusesWith503WhenTheStoreIsNotConfigured(t *testing.T) {
-	svc, cl := newService()
-	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"dd","datadogAPIKey":"`+datadogTestKey+`"}`)
-	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), datadogTestKey) {
-		t.Fatalf("create = %d %s", w.Code, w.Body.String())
-	}
-	var list appv1alpha1.DatabaseList
-	if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 0 {
-		t.Fatalf("a refused create left databases: %v %d", err, len(list.Items))
-	}
-}
-
-func TestPostgresDatadogCreateStoresTheKeyAndNeverEchoesIt(t *testing.T) {
-	svc, _ := newService()
-	st, kv := withDatadog(svc)
-
-	w := serveREST(svc, http.MethodPost, "/v1/postgres",
-		`{"name":"dd","datadogAPIKey":"`+datadogTestKey+`","datadogSite":"eu1"}`)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("create = %d %s", w.Code, w.Body.String())
-	}
-	id := createdID(t, w.Body.String())
-	if strings.Contains(strings.ToLower(w.Body.String()), "datadog") || strings.Contains(w.Body.String(), datadogTestKey) {
-		t.Fatalf("create answer carries the monitoring: %s", w.Body.String())
-	}
-	if row := st.rows[id]; row.Site != "EU1" {
-		t.Fatalf("stored site = %+v", row)
-	}
-	if kv[metricsstream.PostgresSecretPath("", id)][metricsstream.SecretKey] != datadogTestKey {
-		t.Fatalf("the key is not in the secret store: %v", kv)
-	}
-	if got := serveREST(svc, http.MethodGet, "/v1/postgres/"+id, ""); strings.Contains(got.Body.String(), datadogTestKey) || strings.Contains(strings.ToLower(got.Body.String()), "datadog") {
-		t.Fatalf("a read echoes the monitoring: %s", got.Body.String())
-	}
-
-	// Deleting the database removes its key and site.
-	if d := serveREST(svc, http.MethodDelete, "/v1/postgres/"+id, ""); d.Code/100 != 2 {
-		t.Fatalf("delete = %d %s", d.Code, d.Body.String())
-	}
-	if len(st.rows) != 0 || len(kv) != 0 {
-		t.Fatalf("delete left rows %v, secrets %v", st.rows, kv)
-	}
-}
-
-func TestPostgresDatadogCreateRefusals(t *testing.T) {
-	svc, cl := newService()
-	withDatadog(svc)
-	for body, want := range map[string]string{
-		`{"name":"a","datadogSite":"US1"}`:                      "POSTGRES_DATADOG_KEY_REQUIRED",
-		`{"name":"b","datadogAPIKey":"k","datadogSite":"moon"}`: "POSTGRES_DATADOG_SITE_UNKNOWN",
-	} {
-		w := serveREST(svc, http.MethodPost, "/v1/postgres", body)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
-			t.Errorf("%s = %d %s, want 400 %s", body, w.Code, w.Body.String(), want)
-		}
-	}
-	var list appv1alpha1.DatabaseList
-	if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 0 {
-		t.Fatalf("a refused create left databases: %v %d", err, len(list.Items))
-	}
-}
-
-func TestPostgresDatadogPatchSetsMovesAndRemoves(t *testing.T) {
-	svc, cl := newService()
-	st, kv := withDatadog(svc)
-	seedDatabase(t, cl, "dpg-dd")
-	path := metricsstream.PostgresSecretPath("", "dpg-dd")
-
-	// A site alone on an unmonitored database has no key to move.
-	if w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dd", `{"datadogSite":"US3"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("site alone = %d %s", w.Code, w.Body.String())
-	}
-	before := getDatabase(t, cl, "dpg-dd")
-	w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dd", `{"datadogAPIKey":"`+datadogTestKey+`"}`)
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), datadogTestKey) {
-		t.Fatalf("set = %d %s", w.Code, w.Body.String())
-	}
-	if st.rows["dpg-dd"].Site != "US1" || kv[path][metricsstream.SecretKey] != datadogTestKey {
-		t.Fatalf("after set: %+v %v", st.rows, kv)
-	}
-	if after := getDatabase(t, cl, "dpg-dd"); after.ResourceVersion != before.ResourceVersion {
-		t.Fatal("a monitoring change rewrote the Database CR")
-	}
-	if w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dd", `{"datadogSite":"US5"}`); w.Code != http.StatusOK {
-		t.Fatalf("site move = %d %s", w.Code, w.Body.String())
-	}
-	if st.rows["dpg-dd"].Site != "US5" || kv[path][metricsstream.SecretKey] != datadogTestKey {
-		t.Fatalf("after move: %+v %v", st.rows, kv)
-	}
-	// A dry run changes nothing.
-	if w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dd", `{"datadogAPIKey":"","dryRun":true}`); w.Code != http.StatusOK || len(st.rows) != 1 {
-		t.Fatalf("dry run = %d %s rows=%v", w.Code, w.Body.String(), st.rows)
-	}
-	// Render: "Pass empty string to remove".
-	if w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dd", `{"datadogAPIKey":""}`); w.Code != http.StatusOK {
-		t.Fatalf("remove = %d %s", w.Code, w.Body.String())
-	}
-	if len(st.rows) != 0 || len(kv) != 0 {
-		t.Fatalf("after remove: %v %v", st.rows, kv)
-	}
-}
-
-func TestPostgresDatadogGraphQLSetsAndReadsTheSiteNeverTheKey(t *testing.T) {
-	svc, cl := newService()
-	withDatadog(svc)
-	seedDatabase(t, cl, "dpg-dd")
 	schema, err := pgGQLSchema(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	do := func(q string) *graphql.Result {
-		return graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: q})
+	res := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"), RequestString: query, VariableValues: vars})
+	raw, _ := json.Marshal(res)
+	assertNoDatadogKey(t, "GraphQL answer", string(raw))
+	return res
+}
+
+func datadogMCP(t *testing.T, svc *Service, tool string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	session, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+	res, err := session.CallTool(ctxAs("user-a"), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if r := do(`mutation { updateDatabaseDatadogAPIKey(id:"dpg-dd", datadogAPIKey:"` + datadogTestKey + `", datadogSite:"EU1") { id datadogSite } }`); len(r.Errors) != 0 {
-		t.Fatalf("update: %v", r.Errors)
-	}
-	r := do(`{ database(id:"dpg-dd") { datadogSite } }`)
-	if len(r.Errors) != 0 {
-		t.Fatalf("read: %v", r.Errors)
-	}
-	out, _ := json.Marshal(r.Data)
-	if !strings.Contains(string(out), `"datadogSite":"EU1"`) || strings.Contains(string(out), datadogTestKey) {
-		t.Fatalf("read = %s", out)
-	}
-	if r := do(`mutation { updateDatabaseDatadogAPIKey(id:"dpg-dd", datadogAPIKey:"") { datadogSite } }`); len(r.Errors) != 0 {
-		t.Fatalf("remove: %v", r.Errors)
-	}
-	out, _ = json.Marshal(do(`{ database(id:"dpg-dd") { datadogSite } }`).Data)
-	if !strings.Contains(string(out), `"datadogSite":null`) {
-		t.Fatalf("after remove = %s", out)
-	}
-	if r := do(`mutation { createDatabase(name:"gq", plan:"basic-256mb", datadogAPIKey:"k", datadogSite:"US3") { id datadogSite } }`); len(r.Errors) != 0 {
-		t.Fatalf("create: %v", r.Errors)
+	raw, _ := json.Marshal(res)
+	assertNoDatadogKey(t, "MCP "+tool+" answer", string(raw))
+	return res
+}
+
+func assertNoDatadogKey(t *testing.T, where, text string) {
+	t.Helper()
+	for _, key := range []string{datadogKey, datadogOtherKey} {
+		if strings.Contains(text, key) {
+			t.Fatalf("%s carries the Datadog API key: %s", where, text)
+		}
 	}
 }
 
-func TestPostgresDatadogRecoveryCopiesTheSourceUnlessToldNotTo(t *testing.T) {
-	for _, c := range []struct {
-		name, body string
-		wantKey    string
-		wantSite   string // "" means no monitoring on the recovery
-	}{
-		{"copied", `{"restoreName":"r1"}`, datadogTestKey, "US3"},
-		{"own key, source site", `{"restoreName":"r2","datadogApiKey":"other"}`, "other", "US3"},
-		{"own key and site", `{"restoreName":"r3","datadogApiKey":"other","datadogSite":"EU1"}`, "other", "EU1"},
-		{"copy stopped", `{"restoreName":"r4","datadogApiKey":""}`, "", ""},
-		{"site only, key copied", `{"restoreName":"r5","datadogSite":"US5"}`, datadogTestKey, "US5"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			svc, _ := backedUpSource(t, "basic-256mb")
-			st, kv := withDatadog(svc)
-			if err := svc.Datadog.Set(context.Background(), "tea-a", "dpg-src", ptr(datadogTestKey), ptr("US3")); err != nil {
-				t.Fatal(err)
+// datadogKeySecrets reads the key Secrets the database has, by name.
+func datadogKeySecrets(t *testing.T, cl client.Client, id string) map[string]string {
+	t.Helper()
+	var list corev1.SecretList
+	if err := cl.List(context.Background(), &list, client.MatchingLabels{labelDatadogAPIKeyOf: id}); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, sec := range list.Items {
+		if len(sec.OwnerReferences) != 1 || sec.OwnerReferences[0].Name != id {
+			t.Fatalf("key Secret %s is not owned by %s: %+v", sec.Name, id, sec.OwnerReferences)
+		}
+		out[sec.Name] = string(sec.Data[appv1alpha1.DatadogAPIKeySecretKey])
+	}
+	return out
+}
+
+func hasDatadogAPIKey(t *testing.T, svc *Service, id string) bool {
+	t.Helper()
+	res := datadogGQL(t, svc, `query($id:String!) { database(id:$id) { hasDatadogAPIKey } }`, map[string]any{"id": id})
+	if len(res.Errors) > 0 {
+		t.Fatalf("database read: %v", res.Errors)
+	}
+	return res.Data.(map[string]any)["database"].(map[string]any)["hasDatadogAPIKey"].(bool)
+}
+
+// TestDatadogMonitoringOnEverySurface pins w6/m1097 t002: REST, GraphQL and
+// MCP set a key at a site, change it, move it and remove it, each change
+// restarting the database, as Render's PATCH "Restarts Postgres on change".
+// The key lives only in a Secret the database owns, and only
+// hasDatadogAPIKey says whether one is set.
+func TestDatadogMonitoringOnEverySurface(t *testing.T) {
+	for _, surface := range datadogSurfaces() {
+		t.Run(surface.name, func(t *testing.T) {
+			svc, cl := newService()
+			sink := &webhookAuditSink{}
+			svc.Audit = sink
+			// Render's dashboard id for EU1 is EU.
+			key, eu := datadogKey, "EU"
+			id, refusal := surface.create(t, svc, "watched", &key, &eu)
+			if refusal != "" {
+				t.Fatalf("create with a key: %s", refusal)
 			}
-			w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery", c.body)
-			if w.Code != http.StatusOK {
-				t.Fatalf("recovery = %d %s", w.Code, w.Body.String())
+			d := getDatabase(t, cl, id)
+			if d.Spec.Datadog == nil || d.Spec.Datadog.Site != "EU1" || d.Spec.RestartedAt != "" {
+				t.Fatalf("created spec = %+v restartedAt=%q, want site EU1 and no restart", d.Spec.Datadog, d.Spec.RestartedAt)
 			}
-			id := createdID(t, w.Body.String())
-			if strings.Contains(w.Body.String(), datadogTestKey) {
-				t.Fatalf("recovery echoes the key: %s", w.Body.String())
+			secrets := datadogKeySecrets(t, cl, id)
+			if len(secrets) != 1 || secrets[d.Spec.Datadog.APIKeySecretName] != datadogKey {
+				t.Fatalf("key Secrets after create = %v, want the key in %s", secrets, d.Spec.Datadog.APIKeySecretName)
 			}
-			row, monitored := st.rows[id]
-			if c.wantSite == "" {
-				if monitored || kv[metricsstream.PostgresSecretPath("tea-a", id)] != nil {
-					t.Fatalf("recovery was monitored: %+v", row)
+			if !hasDatadogAPIKey(t, svc, id) {
+				t.Fatal("hasDatadogAPIKey = false after create with a key")
+			}
+
+			// The same key again changes nothing and restarts nothing.
+			if refusal := surface.update(t, svc, id, &key, &eu); refusal != "" {
+				t.Fatalf("same key again: %s", refusal)
+			}
+			if again := getDatabase(t, cl, id); again.Spec.RestartedAt != "" {
+				t.Fatalf("the same key restarted the database: %q", again.Spec.RestartedAt)
+			}
+
+			// A new key: a new Secret, the old one gone, and a restart.
+			other, us5 := datadogOtherKey, "us5"
+			if refusal := surface.update(t, svc, id, &other, &us5); refusal != "" {
+				t.Fatalf("new key: %s", refusal)
+			}
+			d = getDatabase(t, cl, id)
+			if d.Spec.Datadog == nil || d.Spec.Datadog.Site != "US5" || d.Spec.RestartedAt == "" {
+				t.Fatalf("after a new key spec = %+v restartedAt=%q, want US5 and a restart", d.Spec.Datadog, d.Spec.RestartedAt)
+			}
+			secrets = datadogKeySecrets(t, cl, id)
+			if len(secrets) != 1 || secrets[d.Spec.Datadog.APIKeySecretName] != datadogOtherKey {
+				t.Fatalf("key Secrets after a new key = %v", secrets)
+			}
+
+			// A site alone moves the key (REST and MCP), and restarts again.
+			restarted := d.Spec.RestartedAt
+			us3 := "US3"
+			if refusal := surface.update(t, svc, id, nil, &us3); refusal != "skip" {
+				if refusal != "" {
+					t.Fatalf("site alone: %s", refusal)
 				}
-				return
+				d = getDatabase(t, cl, id)
+				if d.Spec.Datadog.Site != "US3" || d.Spec.RestartedAt == restarted {
+					t.Fatalf("after a site alone spec = %+v restartedAt=%q", d.Spec.Datadog, d.Spec.RestartedAt)
+				}
 			}
-			if row.Site != c.wantSite || kv[metricsstream.PostgresSecretPath("tea-a", id)][metricsstream.SecretKey] != c.wantKey {
-				t.Fatalf("recovery monitoring = %+v key %q", row, kv[metricsstream.PostgresSecretPath("tea-a", id)][metricsstream.SecretKey])
+
+			// An unknown site is refused by name and changes nothing.
+			before := getDatabase(t, cl, id)
+			ap1 := "AP1"
+			if refusal := surface.update(t, svc, id, &key, &ap1); !strings.Contains(refusal, "POSTGRES_DATADOG_SITE_UNKNOWN") && !strings.Contains(refusal, "datadogSite must be one of US1, US3, US5, EU1") {
+				t.Fatalf("site AP1 = %q, want the named refusal", refusal)
+			}
+			if after := getDatabase(t, cl, id); after.ResourceVersion != before.ResourceVersion {
+				t.Fatal("a refused site changed the database")
+			}
+
+			// An empty key removes it, with a restart, and its Secret.
+			empty := ""
+			restarted = before.Spec.RestartedAt
+			if refusal := surface.update(t, svc, id, &empty, &empty); refusal != "" {
+				t.Fatalf("empty key: %s", refusal)
+			}
+			d = getDatabase(t, cl, id)
+			if d.Spec.Datadog != nil || d.Spec.RestartedAt == restarted {
+				t.Fatalf("after removal spec = %+v restartedAt=%q, want none and a restart", d.Spec.Datadog, d.Spec.RestartedAt)
+			}
+			if secrets := datadogKeySecrets(t, cl, id); len(secrets) != 0 {
+				t.Fatalf("key Secrets after removal = %v", secrets)
+			}
+			if hasDatadogAPIKey(t, svc, id) {
+				t.Fatal("hasDatadogAPIKey = true after removal")
+			}
+
+			raw, _ := json.Marshal(sink.events)
+			assertNoDatadogKey(t, "audit rows", string(raw))
+
+			// A create refuses an unknown site before writing anything.
+			if _, refusal := surface.create(t, svc, "refused", &key, &ap1); !strings.Contains(refusal, "POSTGRES_DATADOG_SITE_UNKNOWN") && !strings.Contains(refusal, "datadogSite must be one of") {
+				t.Fatalf("create with AP1 = %q, want the named refusal", refusal)
+			}
+			var list appv1alpha1.DatabaseList
+			if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 1 {
+				t.Fatalf("databases after a refused create = %d (%v), want 1", len(list.Items), err)
 			}
 		})
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
+// TestDatadogCreateWithoutAKeyIsUnchanged: a create that sends no key, or an
+// empty one, has no monitoring and no key Secret, and omitting the site with
+// a key reports to US1, Render's default.
+func TestDatadogCreateDefaults(t *testing.T) {
+	svc, cl := newService()
+	plain := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"plain","plan":"basic-256mb"}`)
+	empty := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"empty","plan":"basic-256mb","datadogAPIKey":"","datadogSite":""}`)
+	keyed := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"keyed","plan":"basic-256mb","datadogAPIKey":"`+datadogKey+`"}`)
+	for _, res := range []*struct {
+		code int
+		body string
+	}{{plain.Code, plain.Body.String()}, {empty.Code, empty.Body.String()}, {keyed.Code, keyed.Body.String()}} {
+		if res.code != http.StatusCreated {
+			t.Fatalf("create = %d %s", res.code, res.body)
+		}
+	}
+	var list appv1alpha1.DatabaseList
+	if err := cl.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list.Items {
+		switch d.Spec.Name {
+		case "plain", "empty":
+			if d.Spec.Datadog != nil || len(datadogKeySecrets(t, cl, d.Name)) != 0 {
+				t.Fatalf("%s has monitoring: %+v", d.Spec.Name, d.Spec.Datadog)
+			}
+		case "keyed":
+			if d.Spec.Datadog == nil || d.Spec.Datadog.Site != appv1alpha1.DatadogDefaultSite {
+				t.Fatalf("keyed monitoring = %+v, want US1", d.Spec.Datadog)
+			}
+		}
+	}
+}
+
+// TestDatadogUpdateRefusals: a site with no key to move, a key no Datadog key
+// looks like, and a database one of whose own roles is datadog are each
+// refused by name, while an empty site alone and an omitted pair change
+// nothing.
+func TestDatadogUpdateRefusals(t *testing.T) {
+	svc, cl := newService()
+	seedDatabase(t, cl, "dpg-plain")
+	cases := []struct{ body, want string }{
+		{`{"datadogSite":"US3"}`, "POSTGRES_DATADOG_KEY_REQUIRED"},
+		{`{"datadogAPIKey":"has space"}`, "POSTGRES_DATADOG_API_KEY_INVALID"},
+		{`{"datadogAPIKey":"` + strings.Repeat("a", 257) + `"}`, "POSTGRES_DATADOG_API_KEY_INVALID"},
+	}
+	for _, tc := range cases {
+		res := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-plain", tc.body)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), tc.want) {
+			t.Fatalf("PATCH %s = %d %s, want 400 %s", tc.body, res.Code, res.Body.String(), tc.want)
+		}
+	}
+	before := getDatabase(t, cl, "dpg-plain")
+	if res := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-plain", `{"datadogSite":""}`); res.Code != http.StatusOK {
+		t.Fatalf("empty site alone = %d %s", res.Code, res.Body.String())
+	}
+	if after := getDatabase(t, cl, "dpg-plain"); after.ResourceVersion != before.ResourceVersion {
+		t.Fatal("an empty site alone changed the database")
+	}
+
+	seedDatabaseSpec(t, cl, "dpg-roles", appv1alpha1.DatabaseSpec{Name: "roles", Plan: "basic-256mb",
+		Users: []appv1alpha1.DatabaseUser{{Name: appv1alpha1.DatadogMonitorRole}}}, false)
+	res := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-roles", `{"datadogAPIKey":"`+datadogKey+`"}`)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "POSTGRES_DATADOG_ROLE_TAKEN") {
+		t.Fatalf("key on a database with a datadog role = %d %s", res.Code, res.Body.String())
+	}
+	if len(datadogKeySecrets(t, cl, "dpg-roles")) != 0 {
+		t.Fatal("a refused key left a Secret")
+	}
+}
+
+// TestDatadogUsernameIsReservedOnCreate: a new database cannot take the
+// username datadog on any surface, nor a new credential, as Render refuses
+// it, because the agent's role takes the name (w6/m1097).
+func TestDatadogUsernameIsReservedOnCreate(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
+		svc, _ := newService()
+		_, code := admissionCreateCall(t, svc, surface, CreatePostgresRequest{Name: "named", Plan: "basic-256mb", DatabaseUser: "datadog"})
+		if code != "POSTGRES_IDENTIFIER_RESERVED" {
+			t.Fatalf("%s create with databaseUser datadog = %q, want POSTGRES_IDENTIFIER_RESERVED", surface, code)
+		}
+	}
+	svc, cl := newService()
+	res := datadogGQL(t, svc, `mutation { createDatabase(name:"named", plan:"basic-256mb", databaseUser:"datadog") { id } }`, nil)
+	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "POSTGRES_IDENTIFIER_RESERVED" {
+		t.Fatalf("GraphQL create with databaseUser datadog = %+v", res.Errors)
+	}
+	var list appv1alpha1.DatabaseList
+	if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 0 {
+		t.Fatalf("a refused create wrote %d databases (%v)", len(list.Items), err)
+	}
+	err := ValidateRoleIdentifier("name", "datadog")
+	if err == nil || !strings.Contains(err.Error(), "reserved for Datadog monitoring") {
+		t.Fatalf("credential named datadog = %v", err)
+	}
+}
+
+// TestRecoveryCopiesDatadogByRendersRule pins w6/m1097 t004 on REST, GraphQL
+// and MCP: an omitted key copies the source's key and site, a given key
+// replaces it, and an empty key copies none.
+func TestRecoveryCopiesDatadogByRendersRule(t *testing.T) {
+	type recoverCall func(t *testing.T, svc *Service, fields map[string]any) string
+	surfaces := map[string]recoverCall{
+		"REST": func(t *testing.T, svc *Service, fields map[string]any) string {
+			body := map[string]any{"restoreName": "restored"}
+			for k, v := range fields {
+				body[k] = v
+			}
+			raw, _ := json.Marshal(body)
+			res := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery", string(raw))
+			assertNoDatadogKey(t, "REST recovery answer", res.Body.String())
+			if res.Code != http.StatusOK {
+				t.Fatalf("recovery = %d %s", res.Code, res.Body.String())
+			}
+			var out struct{ ID string }
+			_ = json.Unmarshal(res.Body.Bytes(), &out)
+			return out.ID
+		},
+		"GraphQL": func(t *testing.T, svc *Service, fields map[string]any) string {
+			vars := map[string]any{}
+			for k, v := range fields {
+				if k == "datadogApiKey" {
+					k = "datadogAPIKey"
+				}
+				vars[k] = v
+			}
+			res := datadogGQL(t, svc, `mutation($datadogAPIKey:String, $datadogSite:String) {
+				recoverDatabase(id:"dpg-src", name:"restored", datadogAPIKey:$datadogAPIKey, datadogSite:$datadogSite) { id }
+			}`, vars)
+			if len(res.Errors) > 0 {
+				t.Fatalf("recoverDatabase: %v", res.Errors)
+			}
+			return res.Data.(map[string]any)["recoverDatabase"].(map[string]any)["id"].(string)
+		},
+		"MCP": func(t *testing.T, svc *Service, fields map[string]any) string {
+			args := map[string]any{"postgresId": "dpg-src", "name": "restored"}
+			for k, v := range fields {
+				args[k] = v
+			}
+			res := datadogMCP(t, svc, "recover_postgres", args)
+			if res.IsError {
+				t.Fatalf("recover_postgres: %v", res.Content[0].(*mcp.TextContent).Text)
+			}
+			raw, _ := json.Marshal(res.StructuredContent)
+			var out struct{ ID string }
+			_ = json.Unmarshal(raw, &out)
+			return out.ID
+		},
+	}
+	cases := []struct {
+		name     string
+		fields   map[string]any
+		wantKey  string
+		wantSite string
+	}{
+		{"omitted copies the source's", nil, datadogKey, "EU1"},
+		{"given replaces it", map[string]any{"datadogApiKey": datadogOtherKey}, datadogOtherKey, "EU1"},
+		{"given with a site", map[string]any{"datadogApiKey": datadogOtherKey, "datadogSite": "US3"}, datadogOtherKey, "US3"},
+		{"empty copies none", map[string]any{"datadogApiKey": ""}, "", ""},
+	}
+	for name, call := range surfaces {
+		for _, tc := range cases {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				svc, src := backedUpSource(t, "basic-256mb")
+				ctx := context.Background()
+				// The source has monitoring at EU, its key in its own Secret.
+				change, err := resolveDatadog(src.Name, nil, new(datadogKey), new("EU1"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.writeDatadogAPIKey(ctx, src, change); err != nil {
+					t.Fatal(err)
+				}
+				change.apply(src)
+				if err := svc.Client.Update(ctx, src); err != nil {
+					t.Fatal(err)
+				}
+				id := call(t, svc, tc.fields)
+				d := getDatabase(t, svc.Client, id)
+				secrets := datadogKeySecrets(t, svc.Client, id)
+				if tc.wantKey == "" {
+					if d.Spec.Datadog != nil || len(secrets) != 0 {
+						t.Fatalf("recovery monitoring = %+v secrets=%v, want none", d.Spec.Datadog, secrets)
+					}
+					return
+				}
+				if d.Spec.Datadog == nil || d.Spec.Datadog.Site != tc.wantSite || d.Spec.RestartedAt != "" {
+					t.Fatalf("recovery monitoring = %+v restartedAt=%q, want site %s", d.Spec.Datadog, d.Spec.RestartedAt, tc.wantSite)
+				}
+				if len(secrets) != 1 || secrets[d.Spec.Datadog.APIKeySecretName] != tc.wantKey {
+					t.Fatalf("recovery key Secrets = %d, want the key in its own %s", len(secrets), d.Spec.Datadog.APIKeySecretName)
+				}
+				if d.Spec.Datadog.APIKeySecretName == src.Spec.Datadog.APIKeySecretName {
+					t.Fatal("the recovery shares the source's key Secret")
+				}
+			})
+		}
+	}
+}

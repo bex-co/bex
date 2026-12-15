@@ -1279,7 +1279,6 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		&logstreams.WorkspacePurger{Service: &logstreams.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&notifications.SlackPurger{Secret: deps.Secrets},
 		&metricsstream.WorkspacePurger{Service: &metricsstream.Service{Base: base, Store: st, Secret: deps.Secrets}},
-		&metricsstream.Monitors{Store: st, Secret: deps.Secrets},
 		&postgres.WorkspacePurger{Service: &postgres.Service{Base: base}},
 		&keyvalue.WorkspacePurger{Service: &keyvalue.Service{Base: base}},
 	}

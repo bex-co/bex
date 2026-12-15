@@ -148,9 +148,10 @@ type RecoverRequest struct {
 	Plan          string `json:"plan,omitempty"`
 	Version       string `json:"version,omitempty"`
 	EnvironmentID string `json:"environmentId,omitempty"`
-	// DatadogAPIKey and DatadogSite are Render's recovery fields (w2/130): the
-	// copy defaults to the source's key and site, and an empty string stops
-	// that copy. Judged AFTER source-database authorization (w36/m843 t005).
+	// DatadogAPIKey and DatadogSite are Render's recovery fields, spelled as
+	// its POST /recovery route spells them: each defaults to the source's, and
+	// an empty key copies none (recoveryDatadog). Judged after the source's
+	// authorization (w36/m843 t005).
 	DatadogAPIKey *string `json:"datadogApiKey,omitempty"`
 	DatadogSite   *string `json:"datadogSite,omitempty"`
 }
@@ -483,7 +484,9 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err := RefuseRecoveryFailed(src); err != nil {
 		return PostgresView{}, err
 	}
-	if err := s.checkDatadog(req.DatadogAPIKey, req.DatadogSite, true); err != nil {
+	newID := id.New(id.Postgres)
+	datadog, err := s.recoveryDatadog(ctx, src, newID, req)
+	if err != nil {
 		return PostgresView{}, err
 	}
 	if req.Name == "" {
@@ -610,7 +613,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	newDB := &appv1alpha1.Database{
 		// A recovered database belongs to the same workspace as its source, so it
 		// lands in the same namespace (ADR043 D8).
-		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.Postgres), Namespace: src.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: newID, Namespace: src.Namespace},
 		Spec: appv1alpha1.DatabaseSpec{
 			Name:         req.Name,
 			DatabaseName: src.Spec.EffectiveDatabaseName(src.Name),
@@ -630,6 +633,10 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			},
 		},
 	}
+	if err := refuseDatadogRoleConflict(newDB, datadog); err != nil {
+		return PostgresView{}, err
+	}
+	datadog.apply(newDB)
 	if tenantID != "" {
 		newDB.Labels = core.TenantLabels(tenantID)
 	}
@@ -668,35 +675,32 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	}); err != nil {
 		return PostgresView{}, err
 	}
-	if err := s.recoverDatadog(ctx, src, newDB, req); err != nil {
+	// As on create: the key's Secret is owned by the new database.
+	if err := s.writeDatadogAPIKey(ctx, newDB, datadog); err != nil {
 		return PostgresView{}, s.rollbackCreate(ctx, newDB, err)
 	}
 	s.RecordDatabaseEffect(ctx, newDB, core.DatabaseCreated)
 	return s.view(newDB), nil
 }
 
-// recoverDatadog gives a recovered database its Datadog monitoring: the
-// request's key and site, else a copy of the source's. An empty datadogApiKey
-// stops the copy, as Render's recover-postgres documents.
-func (s *Service) recoverDatadog(ctx context.Context, src, newDB *appv1alpha1.Database, req RecoverRequest) error {
-	tenantID := src.Labels[core.LabelTenant]
-	switch {
-	case req.DatadogAPIKey != nil && *req.DatadogAPIKey == "":
-		return nil
-	case req.DatadogAPIKey != nil:
-		site := req.DatadogSite
-		if site == nil {
-			current, err := s.Datadog.Site(ctx, src.Name)
-			if err != nil {
-				return err
-			}
-			site = &current
+// recoveryDatadog is a recovery's Datadog monitoring, by Render's rule: the
+// key "Defaults to the API key of the original database. Use an empty string
+// to prevent copying", and the site defaults to the original's too (pinned
+// OpenAPI, recover-postgres). A copied key is read from the source's Secret
+// and written into the copy's own.
+func (s *Service) recoveryDatadog(ctx context.Context, src *appv1alpha1.Database, newID string, req RecoverRequest) (*datadogChange, error) {
+	key, site := req.DatadogAPIKey, req.DatadogSite
+	if key == nil {
+		copied, err := s.datadogAPIKeyOf(ctx, src)
+		if err != nil {
+			return nil, err
 		}
-		return s.Datadog.Set(ctx, tenantID, newDB.Name, req.DatadogAPIKey, site)
-	case s.Datadog == nil:
-		return nil
+		key = &copied
 	}
-	return s.Datadog.Copy(ctx, tenantID, src.Name, newDB.Name, req.DatadogSite)
+	if site == nil && src.Spec.Datadog != nil {
+		site = &src.Spec.Datadog.Site
+	}
+	return resolveDatadog(newID, nil, key, site)
 }
 
 // recoveryPlans are the catalog plans a recovery of a database on sourcePlan

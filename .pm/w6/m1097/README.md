@@ -1,21 +1,21 @@
 # w6 · m1097 — A Postgres with a Datadog API key reports to Datadog, as Render's does: `datadogAPIKey` and `datadogSite` on REST, GraphQL and MCP, and the agent
 
-**Worker:** worker6 **Goal:** a paid Postgres given a Datadog API key runs a Datadog agent that reports the database's Postgres, disk, network and host metrics to the customer's Datadog site, tagged with the database id, as Render's Postgres monitoring does. Every API surface takes the key and site where Render's does, stores the key write-only and never reads it back. **Status:** todo
+**Worker:** worker6 **Goal:** a paid Postgres given a Datadog API key runs a Datadog agent that reports the database's Postgres, disk, network and host metrics to the customer's Datadog site, tagged with the database id, as Render's Postgres monitoring does. Every API surface takes the key and site where Render's does, stores the key write-only and never reads it back. **Status:** todo (t001–t007, t009 and t010 done; t008 waits for production to run the milestone's commits)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Read Render's contract and design the agent: placement, egress, key storage, role](t001.md) | 1h15m | — |
-| t002 | [REST, GraphQL and MCP take `datadogAPIKey` and `datadogSite`; `hasDatadogAPIKey` reads back; `datadog` is a reserved username](t002.md) | 2h | t001 |
-| t003 | [The operator runs a Datadog agent beside the database and restarts it when the key changes](t003.md) | 3h | t001 |
-| t004 | [A recovery copies the source's key and site unless told not to](t004.md) | 45m | t002 |
-| t005 | [Walk it on dev-6 against a recording intake, with the unmodified Render CLI](t005.md) | 1h15m | t003, t004 |
-| t006 | [Ledgers stop calling Postgres Datadog monitoring a non-goal](t006.md) | 40m | t005 |
-| t007 | [w6/272's trial-key check covers the Postgres agent too](t007.md) | 10m | t005 |
+| t001 | [Read Render's contract and design the agent: placement, egress, key storage, role](done/t001.md) — **DONE** | 1h15m | — |
+| t002 | [REST, GraphQL and MCP take `datadogAPIKey` and `datadogSite`; `hasDatadogAPIKey` reads back; `datadog` is a reserved username](done/t002.md) — **DONE** | 2h | t001 |
+| t003 | [The operator runs a Datadog agent beside the database and restarts it when the key changes](done/t003.md) — **DONE** | 3h | t001 |
+| t004 | [A recovery copies the source's key and site unless told not to](done/t004.md) — **DONE** | 45m | t002 |
+| t005 | [Walk it on dev-6 against a recording intake, with the unmodified Render CLI](done/t005.md) — **DONE** | 1h15m | t003, t004 |
+| t006 | [Ledgers stop calling Postgres Datadog monitoring a non-goal](done/t006.md) — **DONE** | 40m | t005 |
+| t007 | [w6/272's trial-key check covers the Postgres agent too](done/t007.md) — **DONE** | 10m | t005 |
 | t008 | [Render parity](t008.md) | 30m | t006, t007 |
-| t009 | [Simplify](t009.md) | 15m | t008 |
-| t010 | [Test coverage](t010.md) | 30m | t008 |
+| t009 | [Simplify](done/t009.md) — **DONE** | 15m | t008 |
+| t010 | [Test coverage](done/t010.md) — **DONE** | 30m | t008 |
 | t011 | [Closeout](t011.md) | 10m | t009, t010 |
 
 ## Definition of done

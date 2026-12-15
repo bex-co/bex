@@ -183,12 +183,13 @@ func TestPostgresAuthzBeforeValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("REST POST /v1/postgres/{id}/recovery: authz beats datadogApiKey and datadogSite", func(t *testing.T) {
+	t.Run("REST POST /v1/postgres/{id}/recovery: authz beats an unknown datadogSite and an invalid datadogApiKey", func(t *testing.T) {
+		bodies := []string{
+			`{"restoreName":"r","datadogSite":"AP1"}`,
+			`{"restoreName":"r","datadogApiKey":"two words"}`,
+		}
 		_, muxDeny, _, _, sinkDeny := newEnv(t, denyAllRelations{})
-		for _, body := range []string{
-			`{"restoreName":"r","datadogApiKey":"k"}`,
-			`{"restoreName":"r","datadogSite":"US1"}`,
-		} {
+		for _, body := range bodies {
 			sinkDeny.events = nil
 			rec := doReqWithCtx(t, muxDeny, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", body)
 			if rec.Code != http.StatusForbidden {
@@ -198,14 +199,16 @@ func TestPostgresAuthzBeforeValidation(t *testing.T) {
 		}
 
 		_, muxAllow, _, _, _ := newEnv(t, allowAllRelations{})
-		rec := doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-00000000000000000000/recovery", `{"restoreName":"r","datadogApiKey":"k"}`)
+		rec := doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-00000000000000000000/recovery", bodies[0])
 		if rec.Code != http.StatusNotFound {
-			t.Fatalf("nonexistent recovery with datadogApiKey => %d %s, want 404", rec.Code, rec.Body.String())
+			t.Fatalf("nonexistent recovery with datadogSite AP1 => %d %s, want 404", rec.Code, rec.Body.String())
 		}
-		// An authorized caller on an existing database is judged on the fields.
-		rec = doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", `{"restoreName":"r","datadogSite":"moon"}`)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "POSTGRES_DATADOG_SITE_UNKNOWN") {
-			t.Fatalf("authorized recovery with an unknown datadogSite => %d %s, want 400", rec.Code, rec.Body.String())
+		// An authorized caller on an existing database reads the named 400.
+		for body, code := range map[string]string{bodies[0]: "POSTGRES_DATADOG_SITE_UNKNOWN", bodies[1]: "POSTGRES_DATADOG_API_KEY_INVALID"} {
+			rec = doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
+				t.Fatalf("authorized recovery %s => %d %s, want 400 %s", body, rec.Code, rec.Body.String(), code)
+			}
 		}
 	})
 

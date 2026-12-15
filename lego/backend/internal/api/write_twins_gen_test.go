@@ -670,6 +670,8 @@ var writeFieldsNotDriven = map[string]string{
 	"MCP update_environment networkIsolationEnabled":                                      "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment protectedStatus":                                              "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment serviceIds":                                                   "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
+	"MCP update_postgres datadogAPIKey":                                                   "write-only: no read shows the key, and a change restarts the database (w6/m1097, datadog_test.go)",
+	"MCP update_postgres datadogSite":                                                     "set with the write-only key, and a change restarts the database (w6/m1097, datadog_test.go)",
 	"MCP update_postgres enableHighAvailability":                                          "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_postgres parameterOverrides":                                              "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_postgres readReplicas":                                                    "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",

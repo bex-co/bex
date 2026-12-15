@@ -177,14 +177,15 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	if persisted.Spec.Recovery == nil || persisted.Spec.Recovery.SourceDatabase != db.Name || persisted.Spec.Recovery.TargetTime != "2026-09-10T00:00:00Z" {
 		t.Fatalf("wrong recovery intent: %+v", persisted.Spec.Recovery)
 	}
-	// Render's Datadog recovery fields are judged: an unknown site is a named
-	// 400, and a key on a platform with no store for it answers 503 (w2/130).
+	// Render's Datadog recovery fields are judged: an unknown site and a key
+	// no Datadog key looks like are named 400s that never echo the key
+	// (w2/130, w6/m1097).
 	res = do(t, h, "POST", path+"/recovery", testToken, `{"restoreName":"unsupported","datadogSite":"moon"}`)
 	if res.Code != 400 || !strings.Contains(res.Body.String(), "datadogSite") {
 		t.Fatalf("datadogSite: %d %s", res.Code, res.Body.String())
 	}
-	res = do(t, h, "POST", path+"/recovery", testToken, `{"restoreName":"unsupported","datadogApiKey":"value"}`)
-	if res.Code != 503 || strings.Contains(res.Body.String(), "value") {
+	res = do(t, h, "POST", path+"/recovery", testToken, `{"restoreName":"unsupported","datadogApiKey":"secret value"}`)
+	if res.Code != 400 || !strings.Contains(res.Body.String(), "must be a Datadog API key") || strings.Contains(res.Body.String(), "secret value") {
 		t.Fatalf("datadogApiKey: %d %s", res.Code, res.Body.String())
 	}
 }

@@ -48,12 +48,6 @@ type Settings interface {
 	ListPlacementNames(ctx context.Context, workspaceID string) (store.PlacementNames, error)
 }
 
-// MonitorSource lists the Postgres with Datadog monitoring (empty workspaceID:
-// every workspace's).
-type MonitorSource interface {
-	ListPostgresDatadog(ctx context.Context, workspaceID string) ([]store.PostgresDatadog, error)
-}
-
 // Tokens reads a stream's token from OpenBao (SecretPath).
 type Tokens interface {
 	Get(ctx context.Context, path string) (map[string]string, error)
@@ -119,13 +113,7 @@ type Exporter struct {
 	// Datastores adds the workspace's Postgres and Key Value series; nil
 	// streams services only.
 	Datastores Datastores
-	// Monitors lists the Postgres with Datadog monitoring (w2/130), whose
-	// series also go to their own Datadog account; nil sends none.
-	Monitors MonitorSource
-	// DatadogIntake is the API origin of a monitored Postgres's site; nil is
-	// DatadogIntakeURL. Tests point it at a local receiver.
-	DatadogIntake func(site string) string
-	Query         Query
+	Query      Query
 	// LockWaits counts a Postgres's slow lock waits from its log lines in Loki;
 	// nil streams no slow-lock series.
 	LockWaits metrics.LockWaitsSource
@@ -222,69 +210,7 @@ func (e *Exporter) Tick(ctx context.Context) {
 			}
 		}()
 	}
-	for ws, monitored := range e.monitoredByWorkspace(ctx) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			e.pushMonitored(ctx, ws, monitored)
-		}()
-	}
 	wg.Wait()
-}
-
-// monitoredByWorkspace groups the Postgres with Datadog monitoring by workspace.
-func (e *Exporter) monitoredByWorkspace(ctx context.Context) map[string][]store.PostgresDatadog {
-	if e.Monitors == nil || e.Datastores == nil {
-		return nil
-	}
-	rows, err := e.Monitors.ListPostgresDatadog(ctx, "")
-	if err != nil {
-		e.Metrics.failure("settings")
-		log.Printf("metrics-exporter: read postgres datadog: %v", err)
-		return nil
-	}
-	out := map[string][]store.PostgresDatadog{}
-	for _, r := range rows {
-		out[r.WorkspaceID] = append(out[r.WorkspaceID], r)
-	}
-	return out
-}
-
-// pushMonitored sends each monitored Postgres's series (and its read
-// replicas') to its own Datadog account, with its own key. A database's key
-// or delivery failure holds up no other.
-func (e *Exporter) pushMonitored(ctx context.Context, workspaceID string, monitored []store.PostgresDatadog) {
-	only := map[string]bool{}
-	for _, m := range monitored {
-		only[m.PostgresID] = true
-	}
-	byID, err := e.collectDatastores(ctx, workspaceID, only)
-	if err != nil {
-		log.Printf("metrics-exporter: workspace %s: %v", workspaceID, err)
-		return
-	}
-	for _, m := range monitored {
-		resources := byID[m.PostgresID]
-		if len(resources) == 0 {
-			continue
-		}
-		data, err := e.Tokens.Get(ctx, PostgresSecretPath(workspaceID, m.PostgresID))
-		if err != nil || data[SecretKey] == "" {
-			e.Metrics.failure("token")
-			log.Printf("metrics-exporter: workspace %s postgres %s: read datadog key", workspaceID, m.PostgresID)
-			continue
-		}
-		if _, ok := datadogSites[m.Site]; !ok {
-			continue
-		}
-		intake := DatadogIntakeURL
-		if e.DatadogIntake != nil {
-			intake = e.DatadogIntake
-		}
-		if err := e.deliver(ctx, ProviderDatadog, intake(m.Site), data[SecretKey], resources); err != nil {
-			log.Printf("metrics-exporter: workspace %s postgres %s (DATADOG): %v", workspaceID, m.PostgresID, err)
-		}
-	}
 }
 
 func (e *Exporter) token(ctx context.Context, row store.MetricsStreamSetting) (string, error) {
@@ -317,19 +243,13 @@ func (e *Exporter) push(ctx context.Context, row store.MetricsStreamSetting) err
 	if err != nil {
 		return err
 	}
-	return e.deliver(ctx, row.Provider, row.URL, token, resources)
-}
-
-// deliver encodes resources for provider and posts them to its intake at url.
-func (e *Exporter) deliver(ctx context.Context, provider, rawURL, token string, resources []Resource) error {
 	if len(resources) == 0 {
 		return nil
 	}
 	now := e.now()
 	var body []byte
-	var err error
 	contentType := "application/x-protobuf"
-	if provider == ProviderDatadog {
+	if row.Provider == ProviderDatadog {
 		contentType = "application/json"
 		if body, err = EncodeDatadog(resources, now); err != nil {
 			return err
@@ -337,12 +257,12 @@ func (e *Exporter) deliver(ctx context.Context, provider, rawURL, token string, 
 	} else {
 		body = EncodeOTLP(resources, e.startedAt, now)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, DeliveryURL(provider, rawURL), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, DeliveryURL(row.Provider, row.URL), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", contentType)
-	for _, h := range AuthHeader(provider, token) {
+	for _, h := range AuthHeader(row.Provider, token) {
 		req.Header.Set(h.Key, h.Value)
 	}
 	resp, err := e.HTTP.Do(req)
@@ -357,7 +277,7 @@ func (e *Exporter) deliver(ctx context.Context, provider, rawURL, token string, 
 		return fmt.Errorf("the destination answered %d", resp.StatusCode)
 	}
 	if e.Metrics != nil {
-		e.Metrics.sends.WithLabelValues(provider).Inc()
+		e.Metrics.sends.WithLabelValues(row.Provider).Inc()
 		n := 0
 		for _, r := range resources {
 			for _, m := range r.Metrics {
@@ -406,36 +326,18 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 	if e.Datastores == nil {
 		return out, nil
 	}
-	byID, err := e.collectDatastores(ctx, workspaceID, nil)
-	if err != nil {
-		log.Printf("metrics-exporter: workspace %s: %v", workspaceID, err)
-		return out, nil
-	}
-	for _, id := range slices.Sorted(maps.Keys(byID)) {
-		out = append(out, byID[id]...)
-	}
-	return out, nil
-}
-
-// collectDatastores reads the series of the workspace's Postgres and Key
-// Values (only those named in only, when it is set), each with its read
-// replicas', keyed by the datastore's id.
-func (e *Exporter) collectDatastores(ctx context.Context, workspaceID string, only map[string]bool) (map[string][]Resource, error) {
 	stores, err := e.Datastores.Datastores(ctx, workspaceID)
 	if err != nil {
 		e.Metrics.failure("services")
-		return nil, fmt.Errorf("list datastores: %v", err)
+		log.Printf("metrics-exporter: workspace %s: list datastores: %v", workspaceID, err)
+		return out, nil
 	}
 	names, err := e.Settings.ListPlacementNames(ctx, workspaceID)
 	if err != nil {
 		// Project and environment are optional attributes; push without them.
 		log.Printf("metrics-exporter: workspace %s: read placement names: %v", workspaceID, err)
 	}
-	out := map[string][]Resource{}
 	for _, d := range stores {
-		if only != nil && !only[d.ID] {
-			continue
-		}
 		g := names.Grouping(d.ProjectID, d.EnvironmentID)
 		for _, target := range append([]Datastore{d}, d.Replicas...) {
 			resources, err := e.collect(ctx, target.ID, target.Name, g, target.Queries, nil, target.ReplicaIDs)
@@ -444,7 +346,7 @@ func (e *Exporter) collectDatastores(ctx context.Context, workspaceID string, on
 				log.Printf("metrics-exporter: workspace %s datastore %s: %v", workspaceID, target.ID, err)
 				continue
 			}
-			out[d.ID] = append(out[d.ID], e.withSlowLocks(ctx, workspaceID, target, resources)...)
+			out = append(out, e.withSlowLocks(ctx, workspaceID, target, resources)...)
 		}
 	}
 	return out, nil

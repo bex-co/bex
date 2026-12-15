@@ -338,6 +338,11 @@ type clusterParams struct {
 	// pg_create_subscription, and its 13-15 subscriptions' publishers are
 	// externalClusters (database_subscription.go). nil projects none of it.
 	logicalReplication *appv1alpha1.DatabaseLogicalReplication
+	// datadog is the Database's Datadog monitoring, which adds the agent's
+	// monitor role; datadogRetired keeps that role as absent once it is off
+	// (datadogRole).
+	datadog        *appv1alpha1.DatabaseDatadog
+	datadogRetired bool
 	// holdLogicalWorkers runs a recovered copy with no logical replication
 	// worker, so the subscriptions its source's backup carried do not start
 	// (holdsRecoveredSubscriptions).
@@ -812,7 +817,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		spec["plugins"] = []any{barmanCloudPlugin(p.backupServerName, true)}
 	}
 	managed := map[string]any{"services": primaryServices(appv1alpha1.DatabasePrivateHost(p.name), p.pooled)}
-	if roles := managedRoles(p.owner, p.users, p.deletedUsers); roles != nil {
+	if roles := withDatadogRole(managedRoles(p.owner, p.users, p.deletedUsers), p); roles != nil {
 		if lr := p.logicalReplication; lr != nil {
 			markPublisherRole(roles, lr.PublisherRole)
 			if lr.SubscriberRole != "" && hasPgCreateSubscription(p) {
@@ -1206,6 +1211,12 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		serverTLSSecret, serverCASecret = databasePublicTLSName(&db), databasePublicCAName(&db)
 	}
 	monitoring, monitoringRequeue := r.preparePostgresMonitoring(ctx, &db, cluster)
+	// The Datadog agent's Secret comes before the Cluster that names it. A
+	// failure only delays the monitoring: the database itself goes on.
+	if err := r.reconcileDatadogAgentSecret(ctx, &db, cluster); err != nil {
+		logf.FromContext(ctx).Error(err, "reconciling the Datadog agent's Secret", "name", db.Name)
+		monitoringRequeue = soonerRequeue(monitoringRequeue, settleRequeue)
+	}
 	preloadHeld, err := r.reconcileCluster(ctx, &db, cluster, clusterParams{
 		name: db.Name, plan: plan, storageGB: storageGB, storageClass: postgresStorageClass(r.PostgresStorageClass, r.StorageClass),
 		version: db.Spec.Version, runningVersion: db.Status.CurrentVersion, dbname: dbname, owner: owner, store: backups.store, namespace: db.Namespace,
@@ -1378,6 +1389,10 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		params.currentImage, _, _ = unstructured.NestedString(cluster.Object, "spec", "imageName")
 		params.dataVersion = clusterDataMajor(cluster)
 		params.holdLogicalWorkers = holdsRecoveredSubscriptions(db, cluster, params.creating)
+		if !appv1alpha1.OwnsDatadogRole(db) {
+			params.datadog = db.Spec.Datadog
+		}
+		params.datadogRetired = db.Spec.Datadog == nil && clusterManagesDatadogRole(cluster) && !appv1alpha1.OwnsDatadogRole(db)
 		spec := cnpgClusterSpec(params)
 		if params.monitoringConfigMap != "" {
 			spec["monitoring"] = map[string]any{
@@ -1435,7 +1450,13 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		if region := regionOf(db); region != "" {
 			inheritedLabels[labelRegion] = region
 		}
-		spec["inheritedMetadata"] = map[string]any{"labels": inheritedLabels}
+		inherited := map[string]any{"labels": inheritedLabels}
+		if db.Spec.Datadog != nil {
+			annotations := map[string]any{}
+			datadogInheritedMetadata(db, db.Name, inheritedLabels, annotations)
+			inherited["annotations"] = annotations
+		}
+		spec["inheritedMetadata"] = inherited
 		if err := projectUnstructuredSpec(cluster, spec); err != nil {
 			return err
 		}

@@ -89,3 +89,30 @@ webhooks:
         name: webhook-service
         path: /mutate-v1-pod-instance-id
         port: 443
+  # Render's Postgres Datadog agent (w6/m1097): the Database controller marks
+  # the instance Pods of a Database with Datadog monitoring through the CNPG
+  # Cluster's inheritedMetadata, and this adds the agent to each one CNPG
+  # creates. Only instance Pods so marked reach it. Ignore: an outage costs
+  # the agent until the next restart, never the database's Pod.
+  - name: mpod-datadog-agent.bex.co
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Ignore
+    reinvocationPolicy: Never
+    objectSelector:
+      matchLabels:
+        app.bex.co/datadog-agent: enabled
+        cnpg.io/podRole: instance
+    timeoutSeconds: 5
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+    clientConfig:
+      service:
+        namespace: system
+        name: webhook-service
+        path: /mutate-v1-pod-datadog-agent
+        port: 443

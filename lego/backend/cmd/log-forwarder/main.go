@@ -127,9 +127,7 @@ func main() {
 			Tokens:     tokens,
 			Workloads:  metricsstream.K8sWorkloads{Client: kube},
 			Datastores: metricsstream.K8sWorkloads{Client: kube},
-			// Postgres with Datadog monitoring also go to their own account (w2/130).
-			Monitors: pg,
-			Query:    metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
+			Query:      metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
 			// Slow locks are counted from the Postgres log lines in Loki (ADR129 D13).
 			LockWaits: metrics.NewLokiLockWaitsSource(cfg.LokiURL, &http.Client{Timeout: 30 * time.Second}),
 			// Deliveries dial public addresses only, as the log senders do (ADR129 D3).

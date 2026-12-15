@@ -376,6 +376,10 @@ func main() {
 	// admission (w4/386). failurePolicy Ignore, so an outage leaves the
 	// variable empty instead of blocking pods.
 	bexwebhook.RegisterInstanceID(mgr)
+	// Render's Postgres Datadog agent (w6/m1097): added to the instance Pods
+	// of a Database with Datadog monitoring at admission. failurePolicy
+	// Ignore, so an outage costs the agent, never the database's Pod.
+	bexwebhook.RegisterDatadogAgent(mgr)
 
 	// Admission-time tenant-image signature verification (w7/m11): active only
 	// when BEX_TENANT_SIGNING_KEY_SECRET is set AND the Secret contains cosign.pub.

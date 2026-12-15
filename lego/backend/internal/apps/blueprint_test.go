@@ -4646,4 +4646,17 @@ func TestValidateBlueprintRefusesReservedPostgresIdentifiers(t *testing.T) {
 			t.Errorf("databases[].%s %q refusal = %q, want it to say reserved by PostgreSQL", tc.field, tc.value, msg)
 		}
 	}
+	// w6/m1097: nor the role Datadog monitoring's agent reads the database as.
+	manifest := "databases:\n  - name: main\n    plan: free\n    user: datadog\n"
+	v, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	for _, e := range v.Errors {
+		msg += e.Error
+	}
+	if !strings.Contains(msg, "reserved for Datadog monitoring") {
+		t.Errorf("databases[].user datadog refusal = %q, want it reserved for Datadog monitoring", msg)
+	}
 }

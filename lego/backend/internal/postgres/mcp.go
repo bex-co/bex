@@ -95,7 +95,10 @@ type createPostgresArgs struct {
 	// present it wins over ipAllowList.
 	IPAllowListEntries     []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"allowlist entries as {cidrBlock, description} objects; use instead of ipAllowList to keep per-entry descriptions"`
 	EnableHighAvailability bool                    `json:"enableHighAvailability,omitempty" jsonschema:"provision a replicated cluster (primary + standby) for high availability; requires a plan with at least 1 CPU"`
-	DryRun                 bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
+	// DatadogAPIKey and DatadogSite are REST's create fields (w6/m1097).
+	DatadogAPIKey *string `json:"datadogAPIKey,omitempty" jsonschema:"a Datadog organization API key: a Datadog agent runs beside the database and reports its Postgres, disk, network, CPU and memory metrics, tagged database-id:<id>. Write-only: no read returns it"`
+	DatadogSite   *string `json:"datadogSite,omitempty" jsonschema:"the Datadog site the metrics go to: US1 (the default), US3, US5 or EU1 (EU)"`
+	DryRun        bool    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
 }
 
 // diskSizeGBValue applies the w2/m91 alias policy: Render's diskSizeGb wins
@@ -233,6 +236,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			EnableHighAvailability: in.EnableHighAvailability,
 			ReadReplicas:           in.ReadReplicas,
 			ConnectionPool:         in.ConnectionPool,
+			DatadogAPIKey:          in.DatadogAPIKey,
+			DatadogSite:            in.DatadogSite,
 			DryRun:                 in.DryRun,
 		})
 		if err != nil {
@@ -373,6 +378,10 @@ type recoverPostgresArgs struct {
 	Plan          string `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
 	Version       string `json:"version,omitempty" jsonschema:"must match the source database's PostgreSQL major version if supplied (omit to inherit; major-version upgrades are performed on the recovered copy afterward)"`
 	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
+	// DatadogAPIKey and DatadogSite are REST's recovery fields, spelled as
+	// REST spells them there (w6/m1097).
+	DatadogAPIKey *string `json:"datadogApiKey,omitempty" jsonschema:"the Datadog API key the new database reports with; omit to copy the source's, or send an empty string to copy none"`
+	DatadogSite   *string `json:"datadogSite,omitempty" jsonschema:"the Datadog site (US1, US3, US5 or EU1); omit to copy the source's, or send an empty string for US1"`
 }
 
 // exportsResult wraps the export list in an object, bex's choice for this
@@ -403,6 +412,8 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 			Plan:          in.Plan,
 			Version:       in.Version,
 			EnvironmentID: in.EnvironmentID,
+			DatadogAPIKey: in.DatadogAPIKey,
+			DatadogSite:   in.DatadogSite,
 		})
 		if err != nil {
 			return nil, renderPostgres{}, err
@@ -467,7 +478,10 @@ type updatePostgresArgs struct {
 	ReadReplicas *[]ReadReplicaInput `json:"readReplicas,omitempty" jsonschema:"replaces the named read replica set with these {name} entries; [] removes every replica, omission leaves them unchanged"`
 	// PasswordEncryption is REST's postgresPATCHInput.passwordEncryption (w2/106).
 	PasswordEncryption *string `json:"passwordEncryption,omitempty" jsonschema:"scram-sha-256 switches the default for future password changes to SCRAM on the primary and its read replicas, a configuration reload without a restart, and changes nothing on a database already there; existing passwords keep their format until they are next set. Any other value is refused; omission leaves it unchanged"`
-	DryRun             bool    `json:"dryRun,omitempty" jsonschema:"if true, validate and return the resolved preview without any writes"`
+	// DatadogAPIKey and DatadogSite are REST's PATCH fields (w6/m1097).
+	DatadogAPIKey *string `json:"datadogAPIKey,omitempty" jsonschema:"a Datadog organization API key to report the database's metrics with; an empty string removes it. Adding, changing or removing it RESTARTS the database. Write-only: no read returns it"`
+	DatadogSite   *string `json:"datadogSite,omitempty" jsonschema:"the Datadog site (US1, US3, US5 or EU1); with a key, omitted keeps the current site (US1 for a new key); alone, it moves the current key and restarts the database"`
+	DryRun        bool    `json:"dryRun,omitempty" jsonschema:"if true, validate and return the resolved preview without any writes"`
 }
 
 type userArgs struct {
@@ -509,7 +523,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		// The disk-autoscaling cap is interpolated from the shared plan catalog
 		// rather than written out, so the number an agent reads cannot drift from
 		// the number the operator enforces (pinned by the adapter-parity test).
-		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, read replicas, and the switch of future passwords to SCRAM (passwordEncryption). Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
+		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, read replicas, the switch of future passwords to SCRAM (passwordEncryption), and Datadog monitoring (datadogAPIKey, datadogSite; a change restarts the database). Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
 		InputSchema: mcputil.InputSchema[updatePostgresArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		patch := PostgresPatch{
@@ -526,6 +540,8 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 			Public:                 in.Public,
 			ReadReplicas:           in.ReadReplicas,
 			PasswordEncryption:     in.PasswordEncryption,
+			DatadogAPIKey:          in.DatadogAPIKey,
+			DatadogSite:            in.DatadogSite,
 		}
 		// The protected-environment phrase reaches the dry-run too: it is the
 		// real call stopped before its first write (w5/m116).

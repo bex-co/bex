@@ -73,6 +73,34 @@ spec:
                 maxLength: 63
                 pattern: ^[a-z_][a-z0-9_]{0,62}$
                 type: string
+              datadog:
+                description: |-
+                  Datadog, when set, runs a Datadog agent beside every instance that
+                  reports the database's metrics to the customer's Datadog site, Render's
+                  Postgres monitoring (DatabaseDatadog, w6/m1097). Absent: no agent, and
+                  the Cluster is what it was before the field existed.
+                properties:
+                  apiKeySecretName:
+                    description: |-
+                      APIKeySecretName names the Secret in the Database's namespace whose
+                      DatadogAPIKeySecretKey entry holds the key. bex-api names it after the
+                      key's digest (DatadogAPIKeySecretName), so a new key is a new name, and
+                      a new name restarts the database, as Render restarts it.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  site:
+                    description: Site is Render's Datadog site id (DatadogSites).
+                    enum:
+                    - US1
+                    - US3
+                    - US5
+                    - EU1
+                    type: string
+                required:
+                - apiKeySecretName
+                - site
+                type: object
               defaultUser:
                 description: |-
                   DefaultUser names the member of Users that is the database's "default"

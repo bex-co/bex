@@ -42,7 +42,6 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/datacenters"
@@ -137,55 +136,11 @@ type Service struct {
 	// Postgres and its read replicas, and of a replica an update removed
 	// (w22/m1041). nil removes none.
 	LogStreamOverrides core.LogStreamOverrideRemover
-	// Datadog keeps each database's Datadog API key and site (w2/130):
-	// Render's datadogAPIKey and datadogSite. nil refuses the fields with 503.
-	Datadog DatadogMonitor
 }
 
-// DatadogMonitor is the seam to a database's Datadog monitoring;
-// metricsstream.Monitors is the single implementation. The API key goes in
-// and never comes back out.
-type DatadogMonitor interface {
-	Set(ctx context.Context, workspaceID, postgresID string, apiKey, site *string) error
-	Copy(ctx context.Context, workspaceID, sourceID, targetID string, site *string) error
-	Site(ctx context.Context, postgresID string) (string, error)
-	Remove(ctx context.Context, workspaceID string, postgresIDs ...string) error
-}
-
-// checkDatadog judges a request's datadogAPIKey and datadogSite before any
-// write: the site must be one of Datadog's, a site needs a key unless
-// siteAlone (an update of a monitored database), and a key needs the platform
-// to store it. Neither value is echoed in an error.
-func (s *Service) checkDatadog(apiKey, site *string, siteAlone bool) error {
-	if site != nil {
-		if _, ok := metricsstream.CanonicalDatadogSite(*site); !ok {
-			return core.NewBadRequestError("POSTGRES_DATADOG_SITE_UNKNOWN",
-				"datadogSite must be one of "+metricsstream.DatadogSiteCodes(), nil)
-		}
-		if apiKey == nil && !siteAlone {
-			return core.NewBadRequestError("POSTGRES_DATADOG_KEY_REQUIRED",
-				"datadogSite needs a datadogAPIKey", nil)
-		}
-	}
-	if (apiKey != nil || site != nil) && s.Datadog == nil {
-		return core.Unavailable("Postgres Datadog monitoring is not configured on this platform")
-	}
-	return nil
-}
-
-// removeDatadog drops the monitoring of d's id, which is gone. A failure is
-// logged, not returned: the delete it follows has happened.
-func (s *Service) removeDatadog(ctx context.Context, d *appv1alpha1.Database) {
-	if s.Datadog == nil {
-		return
-	}
-	if err := s.Datadog.Remove(ctx, d.Labels[core.LabelTenant], d.Name); err != nil {
-		log.Printf("postgres %s: remove datadog monitoring: %v", d.Name, err)
-	}
-}
-
-// rollbackCreate deletes a database created a moment ago whose Datadog
-// monitoring could not be stored, and answers cause.
+// rollbackCreate deletes a database created a moment ago whose Datadog API
+// key could not be stored, and answers cause: without its key the agent
+// cannot start, so no such database is left behind.
 func (s *Service) rollbackCreate(ctx context.Context, d *appv1alpha1.Database, cause error) error {
 	if err := s.Client.Delete(ctx, d); err != nil {
 		log.Printf("postgres %s: roll back after datadog failure: %v", d.Name, err)
@@ -364,6 +319,13 @@ type PostgresView struct {
 	// dashboard: the default major, not the newest a new database may run
 	// (Render's versionUpgradeAvailable).
 	VersionUpgradeAvailable string `json:"-"`
+	// HasDatadogAPIKey is whether Datadog monitoring is on (w6/m1097).
+	// GraphQL only, as on Render: no REST or MCP read carries it, and nothing
+	// reads the key back.
+	HasDatadogAPIKey bool `json:"-"`
+	// DatadogSite is the site its metrics go to, "" when it has none
+	// (GraphQL only, a bex extension the dashboard reads).
+	DatadogSite string `json:"-"`
 	// NextStorageIncreaseAt is when storage may next grow (RFC 3339), empty
 	// when an increase is allowed now. GraphQL only: the dashboard's storage
 	// control renders the server's cooldown from it instead of letting an
@@ -372,9 +334,6 @@ type PostgresView struct {
 	// storage reads the database's current usage for GraphQL's storage
 	// fields (w3/m656), only when a query selects one; nil without a source.
 	storage *storageUsage
-	// datadog reads the database's Datadog site for GraphQL's datadogSite.
-	// nil when monitoring is not configured. The API key is never read.
-	datadog func(context.Context) string
 }
 
 // ReadReplicaView is one named read replica as returned in the Render-shaped
@@ -471,9 +430,10 @@ type CreatePostgresRequest struct {
 	// w9/105, w8/415).
 	Region     string `json:"region,omitempty"`
 	DiskSizeGB int32  `json:"diskSizeGB,omitempty"`
-	// Datadog fields are Render's datadogAPIKey and datadogSite (w2/130): the
-	// database's metrics go to that Datadog account. Pointers distinguish an
-	// omitted field from an empty string, and the credential is never echoed.
+	// DatadogAPIKey and DatadogSite are Render's Postgres monitoring
+	// (datadog.go): a key runs a Datadog agent beside the database, reporting
+	// to the site (US1 when omitted). The key is written into a Secret and
+	// never read back.
 	DatadogAPIKey *string `json:"datadogAPIKey,omitempty"`
 	DatadogSite   *string `json:"datadogSite,omitempty"`
 	// EnableDiskAutoscaling is Render's create/update input field.
@@ -561,8 +521,17 @@ func ValidateDatabaseIdentifier(field, name string) error {
 	return validatePhysicalIdentifier(field, name, appv1alpha1.ReservedPostgresDatabaseName)
 }
 
-// ValidateRoleIdentifier is ValidateDatabaseIdentifier for a role.
+// ValidateRoleIdentifier is ValidateDatabaseIdentifier for a role. It also
+// refuses datadog, the role Datadog monitoring's agent reads the database as,
+// as Render refuses it for a new database's user (w6/m1097).
 func ValidateRoleIdentifier(field, name string) error {
+	if name == appv1alpha1.DatadogMonitorRole {
+		return core.NewBadRequestError(
+			"POSTGRES_IDENTIFIER_RESERVED",
+			fmt.Sprintf("%s is reserved for Datadog monitoring; choose another name", field),
+			map[string]any{"field": field},
+		)
+	}
 	return validatePhysicalIdentifier(field, name, appv1alpha1.ReservedPostgresRole)
 }
 
@@ -881,6 +850,8 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		BlueprintID:               id.BlueprintPublicID(d.Labels[core.LabelBlueprint]),
 		LastUpgradeRun:            upgradeRunOf(d),
 		VersionUpgradeAvailable:   InPlaceUpgradeTarget(),
+		HasDatadogAPIKey:          d.Spec.Datadog != nil,
+		DatadogSite:               datadogSiteOf(d),
 		NextStorageIncreaseAt:     nextIncrease,
 	}
 }
@@ -894,16 +865,6 @@ func (s *Service) view(d *appv1alpha1.Database) PostgresView {
 	v.DataCenter = resourcemeta.ResourceDataCenter(d)
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.PostgresDashboardRoute, v.ID)
 	v.storage = s.storageUsage(d.Namespace, d.Labels[core.LabelTenant], d.Name)
-	if s.Datadog != nil {
-		name := d.Name
-		v.datadog = func(ctx context.Context) string {
-			site, err := s.Datadog.Site(ctx, name)
-			if err != nil {
-				log.Printf("postgres %s: read datadog site: %v", name, err)
-			}
-			return site
-		}
-	}
 	return v
 }
 
@@ -1192,9 +1153,6 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := req.validatePhysicalIdentifiers(); err != nil {
 		return PostgresView{}, err
 	}
-	if err := s.checkDatadog(req.DatadogAPIKey, req.DatadogSite, false); err != nil {
-		return PostgresView{}, err
-	}
 	if req.ParameterOverrides != nil {
 		return PostgresView{}, parameterOverridesRetiredError()
 	}
@@ -1248,6 +1206,14 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := CheckNewDatabase(d.Spec); err != nil {
 		return PostgresView{}, err
 	}
+	datadog, err := resolveDatadog(d.Name, nil, req.DatadogAPIKey, req.DatadogSite)
+	if err != nil {
+		return PostgresView{}, err
+	}
+	if err := refuseDatadogRoleConflict(d, datadog); err != nil {
+		return PostgresView{}, err
+	}
+	datadog.apply(d)
 	// Stamp both the tenant label (ownerId scoping — pgView/ListPostgres read
 	// this) and the workspace label (so the database controller can propagate
 	// it to CNPG pod metadata for same-workspace NetworkPolicy selectors,
@@ -1296,10 +1262,10 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, req.Plan == core.FreePlanID, create); err != nil {
 		return PostgresView{}, err
 	}
-	if req.DatadogAPIKey != nil && *req.DatadogAPIKey != "" {
-		if err := s.Datadog.Set(ctx, tenantID, d.Name, req.DatadogAPIKey, req.DatadogSite); err != nil {
-			return PostgresView{}, s.rollbackCreate(ctx, d, err)
-		}
+	// The key's Secret is owned by the database, so it is written once the
+	// database exists.
+	if err := s.writeDatadogAPIKey(ctx, d, datadog); err != nil {
+		return PostgresView{}, s.rollbackCreate(ctx, d, err)
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCreated)
 	return s.view(d), nil
@@ -1398,7 +1364,6 @@ func (s *Service) deleteDatabase(ctx context.Context, d *appv1alpha1.Database, o
 		gone = append(gone, core.ReadReplicaID(d.Name, r.Name))
 	}
 	s.removeLogStreamOverrides(ctx, d, gone...)
-	s.removeDatadog(ctx, d)
 	return nil
 }
 
@@ -1804,7 +1769,10 @@ func (s *Service) fetchToChange(ctx context.Context, name string, dryRun bool) (
 // "only the fields you pass are changed" semantics (nil = leave unchanged,
 // mirroring the pointer fields on the CLI's generated PostgresPATCHInput).
 type PostgresPatch struct {
-	Name                   *string
+	Name *string
+	// DatadogAPIKey and DatadogSite set, move or remove the database's
+	// Datadog monitoring (resolveDatadog): an empty key removes it, and any
+	// change restarts the database, as Render's PATCH does.
 	DatadogAPIKey          *string
 	DatadogSite            *string
 	Plan                   *string
@@ -1842,6 +1810,10 @@ type PostgresPatch struct {
 	// (w2/106): SCRAM switches the default for future password changes to
 	// scram-sha-256 (switchToSCRAM), and any other value is refused by name.
 	PasswordEncryption *string
+
+	// datadog is DatadogAPIKey and DatadogSite resolved against the database
+	// (updatePostgres), which apply sets.
+	datadog *datadogChange
 }
 
 // validate checks every field present in the patch (plan enum, CIDR syntax)
@@ -2028,6 +2000,7 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	if patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas) {
 		d.Spec.ReadReplicas = readReplicaSpecs(*patch.ReadReplicas)
 	}
+	patch.datadog.apply(d)
 }
 
 func sameReplicaNames(current []appv1alpha1.DatabaseReadReplica, requested []ReadReplicaInput) bool {
@@ -2225,6 +2198,15 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	if err != nil {
 		return PostgresView{}, err
 	}
+	if patch.datadog, err = resolveDatadog(d.Name, d.Spec.Datadog, patch.DatadogAPIKey, patch.DatadogSite); err != nil {
+		return PostgresView{}, err
+	}
+	if err := refuseDatadogRoleConflict(d, patch.datadog); err != nil {
+		return PostgresView{}, err
+	}
+	if patch.datadog != nil {
+		patch.datadog.restartAt = s.Now()
+	}
 	candidate := d.DeepCopy()
 	patch.apply(candidate)
 	var view PostgresView
@@ -2236,23 +2218,34 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 		// The stamp measures only what the caller asked beyond the plan floor in
 		// effect after the write, like the wait check below.
 		baseline := DatabaseStorageBaseline(d, plan)
+		// A new key's Secret is there before the database names it, so the
+		// instances the change restarts find it.
+		if !dryRun {
+			if err := s.writeDatadogAPIKey(ctx, d, patch.datadog); err != nil {
+				return PostgresView{}, err
+			}
+		}
 		view, err = s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
 			patch.apply(d)
 			if !dryRun && patch.DiskSizeGB != nil && *patch.DiskSizeGB > baseline {
 				StampStorageIncrease(d, s.Now())
 			}
 		}, dryRun)
+		if !dryRun && patch.datadog != nil {
+			// Whichever key the database names now stays: the new one, or the
+			// old one when the write failed.
+			kept := d.Spec.Datadog
+			if err != nil {
+				kept = before.Datadog
+			}
+			s.pruneDatadogAPIKeys(ctx, d, kept)
+		}
 		if err != nil {
 			return PostgresView{}, err
 		}
 		if !dryRun {
 			s.recordUpdateEffects(ctx, d, before)
 			s.removeLogStreamOverrides(ctx, d, removedReplicaIDs(d, before.ReadReplicas)...)
-		}
-	}
-	if !dryRun && (patch.DatadogAPIKey != nil || patch.DatadogSite != nil) {
-		if err := s.Datadog.Set(ctx, d.Labels[core.LabelTenant], d.Name, patch.DatadogAPIKey, patch.DatadogSite); err != nil {
-			return PostgresView{}, err
 		}
 	}
 	// A dry run returns the view of the unchanged CR, so echo the requested
@@ -2334,9 +2327,6 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		return err
 	}
 	if err := patch.validate(); err != nil {
-		return err
-	}
-	if err := s.checkDatadog(patch.DatadogAPIKey, patch.DatadogSite, true); err != nil {
 		return err
 	}
 	// Protection reaches identity and availability, not only lifecycle (w4/m127).

@@ -402,19 +402,6 @@ func TestRecoverEnvironmentID(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("an unconfigured platform refuses the datadog recovery fields with 503", func(t *testing.T) {
-		svc, _ := seedSourceInEnv(t, true)
-		for _, payload := range []string{
-			`{"restoreName":"restored","datadogApiKey":"k"}`,
-			`{"restoreName":"restored","datadogSite":"US1"}`,
-		} {
-			w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery", payload)
-			if w.Code != http.StatusServiceUnavailable {
-				t.Fatalf("POST /recovery %s = %d %s, want 503", payload, w.Code, w.Body.String())
-			}
-		}
-	})
 }
 
 // w34-routine/061 (Postgres slice): CreatePostgres and Recover with an explicit

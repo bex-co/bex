@@ -17,6 +17,7 @@ limitations under the License.
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding"
 	"encoding/base64"
@@ -92,17 +93,9 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"ipAllowList":               gqlutil.StrsField(func(v PostgresView) any { return core.AllowListCIDRs(v.IPAllowList) }),
 		"ipAllowListEntries":        gqlutil.Typed(graphql.NewList(gqlutil.IPAllowEntryType), func(v PostgresView) any { return v.IPAllowList }),
 		// datadogSite is the Datadog site the database's metrics go to ("US1"),
-		// null when it is not monitored. The API key is never readable.
-		"datadogSite": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (any, error) {
-			v := p.Source.(PostgresView)
-			if v.datadog == nil {
-				return nil, nil
-			}
-			if site := v.datadog(p.Context); site != "" {
-				return site, nil
-			}
-			return nil, nil
-		}},
+		// null when it is not monitored (w2/130, bex extension). The API key is
+		// never readable.
+		"datadogSite":    gqlutil.OptionalStrField(func(v PostgresView) any { return v.DatadogSite }),
 		"poolerEnabled":  gqlutil.BoolField(func(v PostgresView) any { return v.PoolerEnabled }),
 		"connectionPool": gqlutil.StrField(func(v PostgresView) any { return v.ConnectionPool }),
 		"backupsEnabled": gqlutil.BoolField(func(v PostgresView) any { return v.BackupsEnabled }),
@@ -132,9 +125,12 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// the server's cooldown from it (w2/m317's 6-hour rule) instead of
 		// walking an edit into POSTGRES_STORAGE_INCREASE_TOO_SOON.
 		"nextStorageIncreaseAt": gqlutil.OptionalStrField(func(v PostgresView) any { return v.NextStorageIncreaseAt }),
-		"storageTotal":          {Type: graphql.String, Resolve: resolveStorageTotal},
-		"storageUsed":           {Type: graphql.String, Resolve: resolveStorageUsed},
-		"storageUsedPercent":    {Type: graphql.Float, Resolve: resolveStorageUsedPercent},
+		// hasDatadogAPIKey: whether Datadog monitoring is on, Render's
+		// DatabaseFields read; the key itself is never read back (w6/m1097).
+		"hasDatadogAPIKey":   gqlutil.BoolField(func(v PostgresView) any { return v.HasDatadogAPIKey }),
+		"storageTotal":       {Type: graphql.String, Resolve: resolveStorageTotal},
+		"storageUsed":        {Type: graphql.String, Resolve: resolveStorageUsed},
+		"storageUsedPercent": {Type: graphql.Float, Resolve: resolveStorageUsedPercent},
 	},
 })
 
@@ -736,7 +732,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"enableHighAvailability": gqlutil.Arg(graphql.Boolean),
 				"readReplicas":           gqlutil.Arg(graphql.NewList(graphql.NewNonNull(readReplicaInputGQLType))),
 				"connectionPool":         gqlutil.Arg(graphql.String),
-				// Render's datadogAPIKey and datadogSite (w2/130).
+				// Render's Datadog monitoring (w6/m1097): the key is never read back.
 				"datadogAPIKey": gqlutil.Arg(graphql.String),
 				"datadogSite":   gqlutil.Arg(graphql.String),
 				// dryRun, when true, returns the resolved spec without any writes (w2/m29).
@@ -824,14 +820,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"updateDatabaseHighAvailability": gqlutil.PatchMutation(postgresGQLType, "enabled",
 			func(enabled bool) PostgresPatch { return PostgresPatch{EnableHighAvailability: &enabled} },
 			s.UpdatePostgres, s.UpdatePostgresDryRun),
-		// updateDatabasePasswordEncryption is REST's PATCH passwordEncryption
-		// (w2/106): scram-sha-256 switches the default for future password
-		// changes to SCRAM, a no-op on a database already there; any other
-		// value is POSTGRES_PASSWORD_ENCRYPTION_UNSUPPORTED.
 		// updateDatabaseDatadogAPIKey is Render's dashboard mutation for a
 		// database's Datadog monitoring (REST's PATCH datadogAPIKey and
-		// datadogSite, w2/130): an empty datadogAPIKey removes it, and a
-		// datadogSite alone moves a monitored database to another site.
+		// datadogSite, w2/130, w6/m1097): an empty datadogAPIKey removes it,
+		// a datadogSite alone moves a monitored database to another site, and
+		// any change restarts the database.
 		"updateDatabaseDatadogAPIKey": &graphql.Field{
 			Type: postgresGQLType,
 			Args: graphql.FieldConfigArgument{
@@ -848,6 +841,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return s.UpdatePostgres(p.Context, p.Args["id"].(string), patch)
 			},
 		},
+		// updateDatabasePasswordEncryption is REST's PATCH passwordEncryption
+		// (w2/106): scram-sha-256 switches the default for future password
+		// changes to SCRAM, a no-op on a database already there; any other
+		// value is POSTGRES_PASSWORD_ENCRYPTION_UNSUPPORTED.
 		"updateDatabasePasswordEncryption": gqlutil.PatchMutation(postgresGQLType, "passwordEncryption",
 			func(v string) PostgresPatch { return PostgresPatch{PasswordEncryption: &v} },
 			s.UpdatePostgres, s.UpdatePostgresDryRun),
@@ -932,7 +929,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"plan":          gqlutil.Arg(graphql.String),
 				"version":       gqlutil.Arg(graphql.String),
 				"environmentId": gqlutil.Arg(graphql.String),
-				// Render's datadogApiKey and datadogSite on recovery (w2/130).
+				// Each defaults to the source's; an empty key copies none
+				// (w6/m1097). Render's dashboard spells it datadogAPIKey here
+				// and REST datadogApiKey; both are taken, datadogAPIKey first.
+				"datadogAPIKey": gqlutil.Arg(graphql.String),
 				"datadogApiKey": gqlutil.Arg(graphql.String),
 				"datadogSite":   gqlutil.Arg(graphql.String),
 			},
@@ -943,7 +943,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Plan:          gqlutil.Str(p.Args, "plan"),
 					Version:       gqlutil.Str(p.Args, "version"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
-					DatadogAPIKey: gqlutil.StrPtr(p.Args, "datadogApiKey"),
+					DatadogAPIKey: cmp.Or(gqlutil.StrPtr(p.Args, "datadogAPIKey"), gqlutil.StrPtr(p.Args, "datadogApiKey")),
 					DatadogSite:   gqlutil.StrPtr(p.Args, "datadogSite"),
 				})
 			},

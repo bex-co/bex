@@ -338,6 +338,13 @@ type DatabaseSpec struct {
 	// before.
 	// +optional
 	LogicalReplication *DatabaseLogicalReplication `json:"logicalReplication,omitempty"`
+
+	// Datadog, when set, runs a Datadog agent beside every instance that
+	// reports the database's metrics to the customer's Datadog site, Render's
+	// Postgres monitoring (DatabaseDatadog, w6/m1097). Absent: no agent, and
+	// the Cluster is what it was before the field existed.
+	// +optional
+	Datadog *DatabaseDatadog `json:"datadog,omitempty"`
 }
 
 // LogicalReplicationAllTablesPublication is the `FOR ALL TABLES` publication

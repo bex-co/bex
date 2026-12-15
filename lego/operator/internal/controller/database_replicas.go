@@ -207,6 +207,11 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 			spec[key] = runtime.DeepCopyJSONValue(value)
 		}
 	}
+	// A replica's agent reports under the replica's own id (w6/m1097).
+	if annotations, ok, _ := unstructured.NestedMap(spec, "inheritedMetadata", "annotations"); ok && annotations[appv1alpha1.AnnotationDatadogDatabaseID] != nil {
+		annotations[appv1alpha1.AnnotationDatadogDatabaseID] = appv1alpha1.ReadReplicaID(db.Name, replica)
+		_ = unstructured.SetNestedMap(spec, annotations, "inheritedMetadata", "annotations")
+	}
 	// A hot standby needs the primary's settings: max_connections and its
 	// siblings no lower, and the same preloaded libraries for the same image.
 	// pg_failover_slots stays with the primary's own standby: a replica is no
