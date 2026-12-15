@@ -122,6 +122,20 @@ export interface UseMetricsResult {
 }
 
 /**
+ * The Network card's reads, each sent in a request of its own (w22/m1176).
+ * Requests and Response Times count the access log in the log store, which
+ * takes seconds on a busy service over a long range, and bex-api answers a
+ * batch only once its slowest member is done; Outbound Bandwidth adds up
+ * several traffic sources. Alone, none of them holds the Application card's
+ * CPU, memory and instance reads, which stay in one batch.
+ */
+const READ_ALONE: ReadonlySet<MetricId> = new Set([
+  "http_requests",
+  "http_latency",
+  "bandwidth",
+]);
+
+/**
  * Reads one bex-api metric for one App via GraphQL, polling by default so the
  * page reflects a live cluster. Mirrors the REST/MCP adapters' shared Core
  * read (docs/ADR010-observability.md) — this hook is presentation only.
@@ -197,6 +211,7 @@ export function useMetrics(
     skipPollAttempt: skipPollWhenHidden,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
+    context: READ_ALONE.has(metric) ? { unbatched: true } : undefined,
   });
 
   const unavailable = isMetricsUnavailable(error);

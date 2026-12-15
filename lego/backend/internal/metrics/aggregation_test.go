@@ -232,7 +232,7 @@ func TestHostBreakdownReadsTheRequestLogStoreOnly(t *testing.T) {
 }
 
 func TestLokiHostBreakdownQuery(t *testing.T) {
-	q := lokiRequestQueryFor(RequestMetricsRequest{Namespace: "tea-x", App: "web", Metric: MetricHTTPRequests, GroupBy: groupByHost, Resolution: time.Minute})
+	q := lokiRequestQueryFor(RequestMetricsRequest{Namespace: "tea-x", App: "web", Metric: MetricHTTPRequests, GroupBy: groupByHost, Resolution: time.Minute}, "")
 	if !strings.HasPrefix(q, "sum by (request_host) (count_over_time(") || !strings.Contains(q, `request_host="RequestHost"`) {
 		t.Errorf("host breakdown query = %s", q)
 	}

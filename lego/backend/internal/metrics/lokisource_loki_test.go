@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
@@ -431,6 +432,187 @@ func TestLokiRequestMetricsClipToWindowOnLoki(t *testing.T) {
 		}
 		if strings.Join(byCode.Hosts, ",") != "edge.example.com" || strings.Join(byCode.StatusCodes, ",") != "502" {
 			t.Errorf("statusCode-narrowed = %+v, want hosts [edge.example.com] codes [502]", byCode)
+		}
+	})
+}
+
+// TestLokiRequestReadsMatchOneClippedReadOnLoki is w22/m1176 executed by the
+// pinned Loki: a window that straddles several steps is read as whole buckets
+// with no clip and no parser stage, plus its two clipped edge buckets, and
+// every point equals what one clipped read of the whole window (the read before
+// w22/m1176) answers. The same lines read with a host filter that every line
+// matches, which needs the JSON stage, give the same values as the read
+// without it.
+func TestLokiRequestReadsMatchOneClippedReadOnLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	ns := fmt.Sprintf("m1176-%d", time.Now().UnixNano())
+	const host = "web.example.com"
+
+	// Inside the results cache's freshness horizon, as above, and over six
+	// minute buckets; the window starts and ends mid-bucket.
+	bucket := time.Now().Add(-8 * time.Minute).Truncate(time.Minute)
+	start := bucket.Add(10*time.Second + 123456789)
+	end := bucket.Add(4*time.Minute + 50*time.Second + 987654321)
+	type stream struct {
+		Stream map[string]string `json:"stream"`
+		Values [][2]string       `json:"values"`
+	}
+	var streams []stream
+	push := func(at time.Time, status string, duration int64) {
+		msg, _ := json.Marshal(map[string]any{
+			"RequestHost": host, "RequestPath": "/", "RequestMethod": "GET",
+			"DownstreamStatus": status, "Duration": duration,
+		})
+		streams = append(streams, stream{
+			Stream: map[string]string{"namespace": ns, "app": "web", "type": "request", "status": status, "method": "GET"},
+			Values: [][2]string{{strconv.FormatInt(at.UnixNano(), 10), string(msg)}},
+		})
+	}
+	lines, inWindow := 0, 0
+	for at, i := bucket.Add(-30*time.Second), int64(0); at.Before(bucket.Add(5*time.Minute + 30*time.Second)); at, i = at.Add(7*time.Second), i+1 {
+		status := "200"
+		if i%5 == 0 {
+			status = "404"
+		}
+		push(at, status, 1_000_000+(i%11)*250_000)
+		lines++
+		if !at.Before(start) && !at.After(end) {
+			inWindow++
+		}
+	}
+	// Outliers a nanosecond outside the window, in the edge buckets.
+	push(start.Add(-1), "200", int64(5*time.Second))
+	push(end.Add(1), "200", int64(5*time.Second))
+	lines += 2
+	body, _ := json.Marshal(map[string]any{"streams": streams})
+	hc := &http.Client{Timeout: 10 * time.Second}
+	resp, err := hc.Post(base+"/loki/api/v1/push", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("push: HTTP %d", resp.StatusCode)
+	}
+
+	source := NewLokiRequestMetricsSource(base, hc)
+	window := func(req RequestMetricsRequest) RequestMetricsRequest {
+		req.Namespace, req.App, req.Resolution, req.Start, req.End = ns, "web", time.Minute, start, end
+		return req
+	}
+	// points is a read as label set → timestamp → value, the store's labels
+	// named as the source names them.
+	points := func(series []MetricSeries) map[string]map[string]float64 {
+		out := map[string]map[string]float64{}
+		for _, s := range series {
+			labels := maps.Clone(s.Labels)
+			for store, name := range map[string]string{"status": "code", lokiLabelRequestHost: groupByHost} {
+				if v, ok := labels[store]; ok {
+					delete(labels, store)
+					labels[name] = v
+				}
+			}
+			key := labelSetKey(labels)
+			if out[key] == nil {
+				out[key] = map[string]float64{}
+			}
+			for _, p := range s.Points {
+				out[key][p.Timestamp] = p.Value
+			}
+		}
+		return out
+	}
+	read := func(t *testing.T, req RequestMetricsRequest) map[string]map[string]float64 {
+		t.Helper()
+		series, err := source(context.Background(), window(req))
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return points(series)
+	}
+	// oneClippedRead is the read before w22/m1176: the whole window in one
+	// call, every line clipped to [start, end].
+	oneClippedRead := func(t *testing.T, req RequestMetricsRequest) map[string]map[string]float64 {
+		t.Helper()
+		req = window(req)
+		step := stepSeconds(req.Resolution)
+		from, to := lokiStepBounds(req.Start, req.End, step)
+		series, err := lokiQueryRange(context.Background(), hc, base, lokiRead{lokiRequestQueryFor(req, lokiEntryWindow(req.Start, req.End)), from, to}, step)
+		if err != nil {
+			t.Fatalf("one clipped read: %v", err)
+		}
+		return points(series)
+	}
+
+	all := RequestMetricsRequest{Metric: MetricHTTPRequests, Start: bucket.Add(-time.Minute), End: bucket.Add(6 * time.Minute)}
+	all.Namespace, all.App, all.Resolution = ns, "web", time.Minute
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		series, err := source(context.Background(), all)
+		var n float64
+		for _, s := range series {
+			for _, p := range s.Points {
+				n += p.Value
+			}
+		}
+		if err == nil && n == float64(lines) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Loki never returned the %d pushed lines: %v, %v", lines, n, err)
+		}
+	}
+	if n := len(lokiRequestReads(window(RequestMetricsRequest{Metric: MetricHTTPRequests}))); n != 3 {
+		t.Fatalf("the window plans %d calls, want the whole buckets and both edges", n)
+	}
+
+	reads := []struct {
+		name string
+		req  RequestMetricsRequest
+	}{
+		{"count", RequestMetricsRequest{Metric: MetricHTTPRequests}},
+		{"count by status", RequestMetricsRequest{Metric: MetricHTTPRequests, GroupBy: "status"}},
+		{"count by host", RequestMetricsRequest{Metric: MetricHTTPRequests, GroupBy: groupByHost}},
+		{"count of a host", RequestMetricsRequest{Metric: MetricHTTPRequests, Hosts: []string{host}}},
+		{"p90", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.9}},
+		{"p50 by status", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.5, GroupBy: "status"}},
+		{"p90 of a host", RequestMetricsRequest{Metric: MetricHTTPLatency, Quantile: 0.9, Hosts: []string{host}}},
+	}
+	got := map[string]map[string]map[string]float64{}
+	for _, r := range reads {
+		t.Run(r.name+" equals one clipped read", func(t *testing.T) {
+			got[r.name] = read(t, r.req)
+			if want := oneClippedRead(t, r.req); !maps.EqualFunc(got[r.name], want, maps.Equal) {
+				t.Errorf("points = %v, want %v", got[r.name], want)
+			}
+			if len(got[r.name]) == 0 {
+				t.Error("no series for the populated window")
+			}
+		})
+	}
+	t.Run("a host every line matches reads the same as no filter", func(t *testing.T) {
+		if !maps.EqualFunc(got["count"], got["count of a host"], maps.Equal) {
+			t.Errorf("count %v, of the host %v", got["count"], got["count of a host"])
+		}
+		if !maps.EqualFunc(got["p90"], got["p90 of a host"], maps.Equal) {
+			t.Errorf("p90 %v, of the host %v", got["p90"], got["p90 of a host"])
+		}
+	})
+	t.Run("the edges leave out the outliers", func(t *testing.T) {
+		var n float64
+		for _, p := range got["count"][labelSetKey(nil)] {
+			n += p
+		}
+		if n != float64(inWindow) {
+			t.Errorf("count over the window = %v, want the %d lines inside it", n, inWindow)
+		}
+		for ts, v := range got["p90"][labelSetKey(nil)] {
+			if v >= 5 {
+				t.Errorf("p90 at %s = %v s: an outlier outside the window was read", ts, v)
+			}
 		}
 	})
 }

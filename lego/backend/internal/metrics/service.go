@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -980,20 +981,35 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	}
 	// Latency, several quantiles: one Metrics read per percentile, each series
 	// tagged so the overlaid p50/p90/p99 stay distinguishable on every surface.
+	// The reads run at once, at most maxConcurrentQuantileReads of them, so
+	// the overlay waits for its slowest percentile rather than for all of them
+	// in turn (w22/m1176). The first failure fails the read.
+	reads := make([][]MetricSeries, len(quants))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxConcurrentQuantileReads)
+	for i, quant := range quants {
+		g.Go(func() (err error) {
+			qq := q
+			qq.Quantile, qq.QuantileSet = quant, true
+			reads[i], err = s.Metrics(gctx, qq)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
 	var out []QuantileSeries
-	for _, quant := range quants {
-		qq := q
-		qq.Quantile, qq.QuantileSet = quant, true
-		series, err := s.Metrics(ctx, qq)
-		if err != nil {
-			return nil, err
-		}
-		for _, ser := range series {
+	for i, quant := range quants {
+		for _, ser := range reads[i] {
 			out = append(out, QuantileSeries{MetricSeries: tagQuantile(ser, quant), Quantile: quant, HasQuantile: true})
 		}
 	}
 	return out, nil
 }
+
+// maxConcurrentQuantileReads bounds the percentile reads one latency read runs
+// at once: the dashboard's All overlay reads four (p50, p75, p90, p99).
+const maxConcurrentQuantileReads = 4
 
 // normalizeQuantiles keeps only valid percentiles (0 <= q <= 1, the range
 // checkQuantileRange accepts: 0 is the minimum and 1 the maximum, w34-routine/547),

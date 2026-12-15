@@ -119,7 +119,7 @@ func TestLokiPathFilterWildcardsAndEscaping(t *testing.T) {
 		reqQ := lokiRequestQueryFor(func(r RequestMetricsRequest) RequestMetricsRequest {
 			r.Metric = MetricHTTPRequests
 			return r
-		}(baseReq))
+		}(baseReq), "")
 		if !strings.Contains(reqQ, `| request_path=~"^/api/.*$"`) {
 			t.Errorf("http_requests query missing wildcard path matcher: %s", reqQ)
 		}
@@ -127,7 +127,7 @@ func TestLokiPathFilterWildcardsAndEscaping(t *testing.T) {
 			r.Metric = MetricHTTPLatency
 			r.Quantile = 0.95
 			return r
-		}(baseReq))
+		}(baseReq), "")
 		if !strings.Contains(latQ, `| request_path=~"^/api/.*$"`) {
 			t.Errorf("http_latency query missing wildcard path matcher: %s", latQ)
 		}
@@ -634,7 +634,7 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 			if !slices.Equal(r.Paths, []string{pattern}) {
 				t.Errorf("%s %s paths = %v, want [%q]", surface, r.Metric, r.Paths, pattern)
 			}
-			if q := lokiRequestQueryFor(r); !strings.Contains(q, `request_path=~"^/api/.*$"`) {
+			if q := lokiRequestQueryFor(r, ""); !strings.Contains(q, `request_path=~"^/api/.*$"`) {
 				t.Errorf("%s %s LogQL = %s, want anchored wildcard regex", surface, r.Metric, q)
 			}
 		}

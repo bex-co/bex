@@ -25,7 +25,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -36,8 +38,13 @@ import (
 
 // A request source that echoes the quantile it saw as the point value, so a test
 // can map each returned series back to the percentile that produced it.
+// The percentiles are read at once (w22/m1176), so calls lists them in the
+// order they reached the source.
 func echoQuantileSource(calls *[]float64) RequestMetricsSource {
+	var mu sync.Mutex
 	return func(_ context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		*calls = append(*calls, r.Quantile)
 		return []MetricSeries{{Unit: unitSeconds, Points: []MetricPoint{{Value: r.Quantile}}}}, nil
 	}
@@ -342,5 +349,72 @@ func TestExplicitBoundaryPercentilesReadAsAsked(t *testing.T) {
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("GraphQL parameters %s = %v, want %v", tc.parameters, got, tc.want)
 		}
+	}
+}
+
+// TestMetricsWithQuantilesReadsPercentilesAtOnce is w22/m1176: the All overlay's
+// percentile reads overlap, so it waits for its slowest one rather than for each
+// in turn, and no more than maxConcurrentQuantileReads run at once. Each read
+// holds until a second one is running beside it, which reads made one after
+// another never see.
+func TestMetricsWithQuantilesReadsPercentilesAtOnce(t *testing.T) {
+	var mu sync.Mutex
+	inFlight, most := 0, 0
+	overlap := make(chan struct{})
+	var once sync.Once
+	svc := newService(nil, func(ctx context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
+		mu.Lock()
+		inFlight++
+		most = max(most, inFlight)
+		if inFlight > 1 {
+			once.Do(func() { close(overlap) })
+		}
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+		}()
+		select {
+		case <-overlap:
+		case <-time.After(2 * time.Second):
+			return nil, errors.New("no other percentile read ran beside this one")
+		}
+		time.Sleep(10 * time.Millisecond)
+		return []MetricSeries{{Unit: unitSeconds, Points: []MetricPoint{{Value: r.Quantile}}}}, nil
+	}, sampleApp("web"))
+
+	quantiles := []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.99}
+	out, err := svc.MetricsWithQuantiles(context.Background(), MetricQuery{App: "web", Metric: MetricHTTPLatency, Quantiles: quantiles})
+	if err != nil {
+		t.Fatalf("overlay: %v", err)
+	}
+	if most > maxConcurrentQuantileReads {
+		t.Errorf("%d percentile reads ran at once, want at most %d", most, maxConcurrentQuantileReads)
+	}
+	// The overlay keeps the percentiles in order, each series its own value.
+	if len(out) != len(quantiles) {
+		t.Fatalf("%d series, want %d", len(out), len(quantiles))
+	}
+	for i, qs := range out {
+		if qs.Quantile != quantiles[i] || qs.Points[0].Value != quantiles[i] || qs.Labels["quantile"] != strconv.FormatFloat(quantiles[i], 'g', -1, 64) {
+			t.Errorf("series %d = quantile %v, value %v, label %q, want %v", i, qs.Quantile, qs.Points[0].Value, qs.Labels["quantile"], quantiles[i])
+		}
+	}
+}
+
+// TestMetricsWithQuantilesOnePercentileFailing: when one of three percentile
+// reads fails the overlay answers that error, never the two that answered.
+func TestMetricsWithQuantilesOnePercentileFailing(t *testing.T) {
+	refused := errors.New("p90 read failed")
+	svc := newService(nil, func(_ context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
+		if r.Quantile == 0.9 {
+			return nil, refused
+		}
+		return []MetricSeries{{Unit: unitSeconds, Points: []MetricPoint{{Value: r.Quantile}}}}, nil
+	}, sampleApp("web"))
+	out, err := svc.MetricsWithQuantiles(context.Background(), MetricQuery{App: "web", Metric: MetricHTTPLatency, Quantiles: []float64{0.5, 0.9, 0.99}})
+	if !errors.Is(err, refused) || out != nil {
+		t.Errorf("overlay = %v, %v; want the p90 read's error and no series", out, err)
 	}
 }

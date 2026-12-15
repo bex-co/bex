@@ -1521,12 +1521,15 @@ func TestLokiRequestQueryFor(t *testing.T) {
 	cases := []struct {
 		name string
 		req  RequestMetricsRequest
+		// clip renders the read with lokiEntryWindow's clip, as an edge
+		// bucket's read is (w4/m175).
+		clip bool
 		want string
 	}{
 		{
 			name: "requests host filter",
 			req:  with(func(r *RequestMetricsRequest) { r.Metric = MetricHTTPRequests; r.Hosts = []string{"web.example.com"} }),
-			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" [60s]))`,
+			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost" | request_host="web.example.com" [60s]))`,
 		},
 		{
 			name: "requests path filter, group by status, 5xx",
@@ -1534,7 +1537,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.GroupBy, r.StatusCodes = MetricHTTPRequests, "status", []string{"5xx"}
 				r.Paths = []string{"/api"}
 			}),
-			want: `sum by (status) (count_over_time({namespace="default", app="web", type="request", status=~"5.."} | json request_host="RequestHost", request_path="RequestPath" | request_path="/api" [60s]))`,
+			want: `sum by (status) (count_over_time({namespace="default", app="web", type="request", status=~"5.."} | json request_path="RequestPath" | request_path="/api" [60s]))`,
 		},
 		{
 			name: "requests multi-value status codes ORed (classes and exact)",
@@ -1542,7 +1545,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric = MetricHTTPRequests
 				r.StatusCodes = []string{"4xx", "500", "502"}
 			}),
-			want: `sum(count_over_time({namespace="default", app="web", type="request", status=~"^(4..|500|502)$"} | json request_host="RequestHost", request_path="RequestPath" [60s]))`,
+			want: `sum(count_over_time({namespace="default", app="web", type="request", status=~"^(4..|500|502)$"} [60s]))`,
 		},
 		{
 			name: "latency multi-value status classes ORed",
@@ -1550,7 +1553,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile = MetricHTTPLatency, 0.9
 				r.StatusCodes = []string{"4xx", "5xx"}
 			}),
-			want: `quantile_over_time(0.9, {namespace="default", app="web", type="request", status=~"^(4..|5..)$"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | unwrap latency_ns [60s]) by () / 1000000000`,
+			want: `quantile_over_time(0.9, {namespace="default", app="web", type="request", status=~"^(4..|5..)$"} | json latency_ns="Duration" | unwrap latency_ns [60s]) by () / 1000000000`,
 		},
 		{
 			name: "latency host+path, p90",
@@ -1567,7 +1570,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile = MetricHTTPLatency, 0.95
 				r.Hosts = []string{"web.example.com"}
 			}),
-			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
+			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
 		},
 		{
 			// The service resolves the default before the read, so a 0 is
@@ -1577,7 +1580,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile = MetricHTTPLatency, 0
 				r.Hosts = []string{"web.example.com"}
 			}),
-			want: `quantile_over_time(0, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
+			want: `quantile_over_time(0, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
 		},
 		{
 			name: "latency group by status",
@@ -1585,7 +1588,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "status"
 				r.Hosts = []string{"web.example.com"}
 			}),
-			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
+			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
 		},
 		{
 			name: "latency group by code",
@@ -1593,7 +1596,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "code"
 				r.Hosts = []string{"web.example.com"}
 			}),
-			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
+			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
 		},
 		{
 			name: "latency group by method",
@@ -1601,7 +1604,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "method"
 				r.Hosts = []string{"web.example.com"}
 			}),
-			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (method) / 1000000000`,
+			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost" | request_host="web.example.com" | unwrap latency_ns [60s]) by (method) / 1000000000`,
 		},
 		{
 			name: "requests clipped to the entry-time window (w4/m175)",
@@ -1610,7 +1613,8 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Paths = []string{"/api"}
 				r.Start, r.End = time.Unix(1791852980, 123456789), time.Unix(1791853000, 0)
 			}),
-			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost", request_path="RequestPath" | request_path="/api" | label_format bex_ts_s="{{ unixEpoch (__timestamp__) }}", bex_ts_ns="{{ (__timestamp__).Nanosecond }}" | (bex_ts_s > 1791852980 or (bex_ts_s == 1791852980 and bex_ts_ns >= 123456789)) and (bex_ts_s < 1791853000 or (bex_ts_s == 1791853000 and bex_ts_ns <= 0)) | drop bex_ts_s, bex_ts_ns [60s]))`,
+			clip: true,
+			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_path="RequestPath" | request_path="/api" | label_format bex_ts_s="{{ unixEpoch (__timestamp__) }}", bex_ts_ns="{{ (__timestamp__).Nanosecond }}" | (bex_ts_s > 1791852980 or (bex_ts_s == 1791852980 and bex_ts_ns >= 123456789)) and (bex_ts_s < 1791853000 or (bex_ts_s == 1791853000 and bex_ts_ns <= 0)) | drop bex_ts_s, bex_ts_ns [60s]))`,
 		},
 		{
 			name: "requests two paths ORed, host ANDed (w4/401)",
@@ -1627,7 +1631,29 @@ func TestLokiRequestQueryFor(t *testing.T) {
 				r.Metric = MetricHTTPRequests
 				r.Hosts = []string{"a.example.com", "b.example.com"}
 			}),
-			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost", request_path="RequestPath" | request_host="a.example.com" or request_host="b.example.com" [60s]))`,
+			want: `sum(count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost" | request_host="a.example.com" or request_host="b.example.com" [60s]))`,
+		},
+		{
+			// w22/m1176: status and method are stream labels, so a read with
+			// no host or path filter parses no line.
+			name: "requests unfiltered: no parser stage",
+			req:  with(func(r *RequestMetricsRequest) { r.Metric = MetricHTTPRequests }),
+			want: `sum(count_over_time({namespace="default", app="web", type="request"} [60s]))`,
+		},
+		{
+			name: "requests unfiltered, group by method: no parser stage",
+			req:  with(func(r *RequestMetricsRequest) { r.Metric, r.GroupBy = MetricHTTPRequests, "method" }),
+			want: `sum by (method) (count_over_time({namespace="default", app="web", type="request"} [60s]))`,
+		},
+		{
+			name: "requests by host extracts only the host",
+			req:  with(func(r *RequestMetricsRequest) { r.Metric, r.GroupBy = MetricHTTPRequests, groupByHost }),
+			want: `sum by (request_host) (count_over_time({namespace="default", app="web", type="request"} | json request_host="RequestHost" [60s]))`,
+		},
+		{
+			name: "latency unfiltered extracts only the duration",
+			req:  with(func(r *RequestMetricsRequest) { r.Metric, r.Quantile = MetricHTTPLatency, 0.9 }),
+			want: `quantile_over_time(0.9, {namespace="default", app="web", type="request"} | json latency_ns="Duration" | unwrap latency_ns [60s]) by () / 1000000000`,
 		},
 		{
 			name: "bandwidth has no host/path axis",
@@ -1636,7 +1662,11 @@ func TestLokiRequestQueryFor(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := lokiRequestQueryFor(tc.req); got != tc.want {
+		window := ""
+		if tc.clip {
+			window = lokiEntryWindow(tc.req.Start, tc.req.End)
+		}
+		if got := lokiRequestQueryFor(tc.req, window); got != tc.want {
 			t.Errorf("%s:\n got  %s\n want %s", tc.name, got, tc.want)
 		}
 	}
@@ -1647,9 +1677,12 @@ func TestLokiRequestQueryFor(t *testing.T) {
 // the store's `status` group label onto Prometheus's `code` vocabulary so a
 // filtered group-by series legends identically to the unfiltered one.
 func TestLokiRequestMetricsSourceRoundTrip(t *testing.T) {
-	var gotQuery string
+	var mu sync.Mutex
+	var gotQueries []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.Query().Get("query")
+		mu.Lock()
+		gotQueries = append(gotQueries, r.URL.Query().Get("query"))
+		mu.Unlock()
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"status":"200"},"values":[[1000000,"1.5"]]}]}}`))
 	}))
 	defer ts.Close()
@@ -1669,8 +1702,10 @@ func TestLokiRequestMetricsSourceRoundTrip(t *testing.T) {
 	if series[0].Points[0].Value != 1.5 {
 		t.Errorf("value should parse from the matrix: %+v", series[0].Points)
 	}
-	if !strings.Contains(gotQuery, "sum by (status)") || !strings.Contains(gotQuery, `request_host="web.example.com"`) {
-		t.Errorf("query missing group-by/host: %s", gotQuery)
+	for _, q := range gotQueries {
+		if !strings.Contains(q, "sum by (status)") || !strings.Contains(q, `request_host="web.example.com"`) {
+			t.Errorf("query missing group-by/host: %s", q)
+		}
 	}
 }
 

@@ -9,7 +9,8 @@
 #
 # Single-binary mode on a filesystem PVC — the same "buy, don't build, keep it
 # single-replica" posture as prometheus.yaml: no object store (S3/minio), no
-# read/write/backend split, no caches. The log-shipper DaemonSet
+# read/write/backend split, no memcached (the results cache is in-process,
+# below). The log-shipper DaemonSet
 # (log-shipper.yaml) tails App pod logs into it, labelled namespace/app/pod/
 # container so bex-api can select on the App's namespace+name.
 #
@@ -87,6 +88,26 @@ spec:
           compactor:
             retention_enabled: true
             delete_request_store: filesystem
+          # Metric reads are answered from the results cache (w22/m1176): the
+          # in-process cache, 100 MB inside the container's memory limit below,
+          # not the chart's memcached. bex-api reads a request chart's whole
+          # step buckets with a query that names no time
+          # (lego/backend/internal/metrics/lokisource.go), so each poll repeats
+          # it and Loki computes only what is newer than it has cached. Nothing
+          # newer than max_cache_freshness_per_query (10m) is cached, and a
+          # result is kept 12 hours, the chart's own results-cache validity. So
+          # a request line that reaches Loki more than 10 minutes late (the
+          # shipper retrying through an outage) can be missing from a chart
+          # read before it arrived for up to 12 hours; the Logs tab has it at
+          # once. A restart empties the cache.
+          query_range:
+            cache_results: true
+            results_cache:
+              cache:
+                embedded_cache:
+                  enabled: true
+                  max_size_mb: 100
+                  ttl: 12h
           # Silence the chart's structured-metadata requirement for schema v13.
           pattern_ingester: { enabled: false }
         singleBinary:
@@ -104,17 +125,26 @@ spec:
           persistence:
             enabled: true
             size: 20Gi
+          # CPU: 3 cores (w22/m1176). At 1 core, the Metrics page's reads of
+          # the busiest services ran at the limit (0.96 cores, 2026-12-15) and
+          # a 7-day read outlasted GraphQL's 25 s. The querier runs 4 split
+          # queries at once (querier.max_concurrent), and a platform node has
+          # 4 cores: 3 runs three of them together and leaves the node one.
+          # The request stays 100m, so under contention the node's other pods
+          # keep their share. Memory: the 7-day peak to 2026-12-15 was 615 MB,
+          # and the results cache adds up to 100 MB.
           resources:
             requests: { cpu: 100m, memory: 256Mi }
-            limits: { cpu: "1", memory: 1Gi }
+            limits: { cpu: "3", memory: 1536Mi }
           # w1/m19 t003: platform pool
           nodeSelector:
             bex.co/pool: platform
           tolerations:
             - { key: bex.co/platform, operator: Equal, value: "true", effect: NoSchedule }
-        # Single-binary minimal: no gateway, no caches, no canary/tests, no
-        # self-monitoring, no bundled minio — this exists solely to answer
-        # bex-api's query_range calls.
+        # Single-binary minimal: no gateway, no memcached caches (the results
+        # cache is in-process, above), no canary/tests, no self-monitoring, no
+        # bundled minio — this exists solely to answer bex-api's query_range
+        # calls.
         gateway: { enabled: false }
         chunksCache: { enabled: false }
         resultsCache: { enabled: false }

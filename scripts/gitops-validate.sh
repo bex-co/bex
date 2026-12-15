@@ -2364,6 +2364,11 @@ if [ -f "$LOKI_APP" ]; then
   loki_limits="$(yq -o=json -I=0 '.loki.limits_config | pick(["ingestion_rate_mb", "ingestion_burst_size_mb", "per_stream_rate_limit", "per_stream_rate_limit_burst", "max_global_streams_per_user", "max_line_size"])' <<<"$loki_vals")"
   [ "$loki_limits" = '{"ingestion_rate_mb":8,"ingestion_burst_size_mb":16,"per_stream_rate_limit":"3MB","per_stream_rate_limit_burst":"15MB","max_global_streams_per_user":5000,"max_line_size":"256KB"}' ] \
     || { echo "FAIL: loki.yaml's explicit ingestion limits changed ($loki_limits); re-measure and update loki.yaml, this guard and ADR010 § Per-instance line cap together (w3/m506)" >&2; fail=1; }
+  # Metric reads answer from the in-process results cache, bounded in memory
+  # (w22/m1176): bex-api's whole-bucket request reads repeat on every poll.
+  loki_cache="$(yq -o=json -I=0 '.loki.query_range | {"cache_results": .cache_results, "embedded": .results_cache.cache.embedded_cache.enabled, "max_size_mb": .results_cache.cache.embedded_cache.max_size_mb}' <<<"$loki_vals")"
+  [ "$loki_cache" = '{"cache_results":true,"embedded":true,"max_size_mb":100}' ] \
+    || { echo "FAIL: loki.yaml must answer metric reads from its in-process results cache, bounded at 100 MB ($loki_cache); change loki.yaml, its memory limit, this guard and ADR010 § Durability & retention together (w22/m1176)" >&2; fail=1; }
 fi
 
 # Metrics retention (w7/m427): production Prometheus keeps the longest plan

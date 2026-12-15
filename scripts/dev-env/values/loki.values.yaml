@@ -35,6 +35,15 @@ loki:
   compactor:
     retention_enabled: true
     delete_request_store: filesystem
+  # The prod results cache (loki.yaml, w22/m1176).
+  query_range:
+    cache_results: true
+    results_cache:
+      cache:
+        embedded_cache:
+          enabled: true
+          max_size_mb: 100
+          ttl: 12h
   pattern_ingester: { enabled: false }
 singleBinary:
   replicas: 1
@@ -43,7 +52,7 @@ singleBinary:
     size: 2Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }
-    limits: { cpu: "1", memory: 1Gi }
+    limits: { cpu: "3", memory: 1536Mi }
 # No platform nodeSelector/tolerations — dev-__N__'s kind node is unlabeled.
 gateway: { enabled: false }
 chunksCache: { enabled: false }

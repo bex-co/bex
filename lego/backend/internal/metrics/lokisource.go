@@ -29,6 +29,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -48,20 +50,22 @@ const lokiLatencyNanoDivisor = "1000000000"
 
 // NewLokiRequestMetricsSource returns the production RequestLogMetrics source,
 // backed by a LogQL metric query_range over the App's request-log streams. base
-// is BEX_LOKI_URL; hc nil => http.DefaultClient (mirrors NewLokiSource). It is
-// only ever called with Host or Path set (the service guards that), so an empty
-// query (an unsupported metric) yields no series rather than an error.
+// is BEX_LOKI_URL; hc nil => http.DefaultClient (mirrors NewLokiSource). The
+// service sends it every http_requests and http_latency read it can serve: a
+// host/path filter or a per-host breakdown, and the unfiltered count and
+// latency too (w4/m119, w4/605). Any other metric yields no series rather than
+// an error.
 func NewLokiRequestMetricsSource(base string, hc *http.Client) RequestMetricsSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
-		query := lokiRequestQueryFor(req)
-		if query == "" {
+		reads := lokiRequestReads(req)
+		if len(reads) == 0 {
 			return []MetricSeries{}, nil
 		}
-		series, err := lokiQueryRange(ctx, hc, base, query, req.Start, req.End, req.Resolution)
+		series, err := lokiReadAll(ctx, hc, base, reads, stepSeconds(req.Resolution))
 		if err != nil {
 			return nil, err
 		}
@@ -83,16 +87,108 @@ func NewLokiRequestMetricsSource(base string, hc *http.Client) RequestMetricsSou
 	}
 }
 
+// lokiRead is one LogQL metric query_range of a request read: the query and
+// its first and last evaluation points, in nanoseconds on the step grid.
+type lokiRead struct {
+	query    string
+	from, to int64
+}
+
+// lokiRequestReads plans a request read as the query_range calls that answer
+// it (w22/m1176). The points are the step-rounded ones lokiStepBounds names,
+// each counting (t-step, t]. The points whose whole bucket lies inside
+// [start, end] are read by one query that names no time: its bounds sit on the
+// step grid, so a poll a few seconds later sends the same call until the
+// window crosses a step, and Loki's results cache answers what it has
+// already read. Only the first point's bucket, which reaches back before
+// start, and the last one's when end is not on the grid, keep the per-line
+// window clip (w4/m175), each read on its own, a step of lines apiece. A
+// window with no whole bucket inside it is read clipped, in one call.
+func lokiRequestReads(req RequestMetricsRequest) []lokiRead {
+	clipped := lokiRequestQueryFor(req, lokiEntryWindow(req.Start, req.End))
+	if clipped == "" {
+		return nil
+	}
+	step := stepSeconds(req.Resolution)
+	from, to := lokiStepBounds(req.Start, req.End, step)
+	stepNs := step * int64(time.Second)
+	if stepNs <= 0 || req.Start.IsZero() || req.End.IsZero() {
+		return []lokiRead{{clipped, from, to}}
+	}
+	// lo is the first point whose bucket starts at or after start, hi the
+	// last one at or before end.
+	lo, hi := from+stepNs, req.End.UnixNano()/stepNs*stepNs
+	if lo > hi {
+		return []lokiRead{{clipped, from, to}}
+	}
+	reads := []lokiRead{{clipped, from, from}, {lokiRequestQueryFor(req, ""), lo, hi}}
+	if to > hi {
+		reads = append(reads, lokiRead{clipped, to, to})
+	}
+	return reads
+}
+
+// lokiReadAll runs a request read's query_range calls at once and joins
+// their series by label set. The reads cover disjoint points in time order,
+// so each joined series stays oldest-first; the series are ordered by their
+// labels, as Loki orders one call's.
+func lokiReadAll(ctx context.Context, hc *http.Client, base string, reads []lokiRead, step int64) ([]MetricSeries, error) {
+	results := make([][]MetricSeries, len(reads))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, r := range reads {
+		g.Go(func() (err error) {
+			results[i], err = lokiQueryRange(gctx, hc, base, r, step)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	if len(results) == 1 {
+		return results[0], nil
+	}
+	var out []MetricSeries
+	index := map[string]int{}
+	for _, series := range results {
+		for _, s := range series {
+			key := labelSetKey(s.Labels)
+			if i, ok := index[key]; ok {
+				out[i].Points = append(out[i].Points, s.Points...)
+				continue
+			}
+			index[key] = len(out)
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b MetricSeries) int {
+		return strings.Compare(labelSetKey(a.Labels), labelSetKey(b.Labels))
+	})
+	if out == nil {
+		out = []MetricSeries{}
+	}
+	return out, nil
+}
+
+// labelSetKey is a series' labels as one comparable string, sorted by name.
+func labelSetKey(labels map[string]string) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(labels[k])
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
 // lokiQueryRange runs one LogQL metric query_range. Loki takes nanosecond
-// bounds (like NewLokiSource), rounded up to the step, and a step in seconds;
-// the reply is a Prometheus-shaped matrix.
-func lokiQueryRange(ctx context.Context, hc *http.Client, base, query string, start, end time.Time, resolution time.Duration) ([]MetricSeries, error) {
-	step := stepSeconds(resolution)
-	from, to := lokiStepBounds(start, end, step)
+// bounds (like NewLokiSource), on the step grid, and a step in seconds; the
+// reply is a Prometheus-shaped matrix.
+func lokiQueryRange(ctx context.Context, hc *http.Client, base string, r lokiRead, step int64) ([]MetricSeries, error) {
 	u := fmt.Sprintf("%s/loki/api/v1/query_range?%s", base, url.Values{
-		"query": {query},
-		"start": {strconv.FormatInt(from, 10)},
-		"end":   {strconv.FormatInt(to, 10)},
+		"query": {r.query},
+		"start": {strconv.FormatInt(r.from, 10)},
+		"end":   {strconv.FormatInt(r.to, 10)},
 		"step":  {strconv.FormatInt(step, 10)},
 	}.Encode())
 	return queryRangeMatrix(ctx, hc, u, "loki")
@@ -143,13 +239,13 @@ func lokiRequestSelector(namespace, app string, statusCodes []string) string {
 	return "{" + strings.Join(matchers, ", ") + "}"
 }
 
-func lokiRequestQueryFor(req RequestMetricsRequest) string {
+func lokiRequestQueryFor(req RequestMetricsRequest, entryWindow string) string {
 	selector := lokiRequestSelector(req.Namespace, req.App, req.StatusCodes)
 	window := stepSeconds(req.Resolution)
 
 	switch req.Metric {
 	case MetricHTTPLatency:
-		pipeline := lokiRequestPipeline(req, true)
+		pipeline := lokiRequestPipeline(req, true, entryWindow)
 		// Aggregate samples inside the quantile, retaining only the requested
 		// group. Otherwise every parsed path/stream gets its own percentile and
 		// host-only reads can exceed Loki's series limit. The service resolves
@@ -160,7 +256,7 @@ func lokiRequestQueryFor(req RequestMetricsRequest) string {
 			strconv.FormatFloat(req.Quantile, 'g', -1, 64), selector, pipeline, window, lokiGroupLabel(req.GroupBy), lokiLatencyNanoDivisor)
 	case MetricHTTPRequests:
 		// count_over_time: request lines in the step bucket (unit: count).
-		inner := fmt.Sprintf("count_over_time(%s%s [%ds])", selector, lokiRequestPipeline(req, false), window)
+		inner := fmt.Sprintf("count_over_time(%s%s [%ds])", selector, lokiRequestPipeline(req, false, entryWindow), window)
 		if g := lokiGroupLabel(req.GroupBy); g != "" {
 			return fmt.Sprintf("sum by (%s) (%s)", g, inner)
 		}
@@ -171,22 +267,36 @@ func lokiRequestQueryFor(req RequestMetricsRequest) string {
 }
 
 // lokiRequestPipeline renders the LogQL pipeline that extracts the access-log
-// fields the read filters on and applies the host/path line filters. latency adds
-// the numeric Duration field the quantile read unwraps.
-func lokiRequestPipeline(req RequestMetricsRequest, latency bool) string {
-	fields := []string{lokiLabelRequestHost + `="RequestHost"`, lokiLabelRequestPath + `="RequestPath"`}
+// fields the read needs, applies the host/path line filters, and ends with
+// entryWindow, lokiEntryWindow's clip or "". It extracts only what is read
+// (w22/m1176): the numeric Duration field a latency read unwraps, RequestHost
+// for a host filter or a per-host breakdown, RequestPath for a path filter.
+// A count with neither has no parser stage at all, since status and method
+// are stream labels.
+func lokiRequestPipeline(req RequestMetricsRequest, latency bool, entryWindow string) string {
+	hostFilter := lokiOrFilter(lokiLabelRequestHost, req.Hosts)
+	pathFilter := lokiPathFilter(lokiLabelRequestPath, req.Paths)
+	var fields []string
 	if latency {
-		fields = append([]string{`latency_ns="Duration"`}, fields...)
+		fields = append(fields, `latency_ns="Duration"`)
 	}
-	p := " | json " + strings.Join(fields, ", ")
-	if f := lokiOrFilter(lokiLabelRequestHost, req.Hosts); f != "" {
-		p += " | " + f
+	if hostFilter != "" || lokiGroupLabel(req.GroupBy) == lokiLabelRequestHost {
+		fields = append(fields, lokiLabelRequestHost+`="RequestHost"`)
 	}
-	if f := lokiPathFilter(lokiLabelRequestPath, req.Paths); f != "" {
-		p += " | " + f
+	if pathFilter != "" {
+		fields = append(fields, lokiLabelRequestPath+`="RequestPath"`)
+	}
+	var p string
+	if len(fields) > 0 {
+		p = " | json " + strings.Join(fields, ", ")
+	}
+	for _, f := range []string{hostFilter, pathFilter} {
+		if f != "" {
+			p += " | " + f
+		}
 	}
 	// Last, so the timestamp templates run only on lines the filters kept.
-	return p + lokiEntryWindow(req.Start, req.End)
+	return p + entryWindow
 }
 
 // lokiOrFilter renders one label filter: a single value keeps the plain
@@ -279,6 +389,8 @@ const (
 // numeric label filter parses float64, which cannot hold a Unix-nanosecond
 // value exactly, while each half is exact. Both temporary labels are dropped
 // before any aggregation, so they never become series dimensions. A zero bound leaves that side open.
+// lokiRequestReads applies it only to the edge buckets, the ones that reach
+// past the window.
 func lokiEntryWindow(start, end time.Time) string {
 	var conds []string
 	if !start.IsZero() {

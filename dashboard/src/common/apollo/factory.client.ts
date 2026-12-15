@@ -47,7 +47,9 @@ function createTerminatingLink() {
     // whose answer is wanted before its batch's slowest member also goes alone
     // (`unbatched`): a create page's plan catalog or Git connection, which
     // the page's loading frame draws from while the environments load
-    // (w1/182, w1/189). A Stripe read always goes alone (STRIPE_READS).
+    // (w1/182, w1/189), or a Metrics page's request, latency and bandwidth
+    // chart (useMetrics, w22/m1176). A Stripe read always goes alone
+    // (STRIPE_READS).
     (operation) => {
       const context = operation.getContext();
       return (

@@ -198,7 +198,9 @@ func NewLokiLockWaitsSource(base string, hc *http.Client) LockWaitsSource {
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req LockWaitsRequest) ([]MetricSeries, error) {
-		series, err := lokiQueryRange(ctx, hc, base, lokiLockWaitQuery(req), req.Start, req.End, req.Resolution)
+		step := stepSeconds(req.Resolution)
+		from, to := lokiStepBounds(req.Start, req.End, step)
+		series, err := lokiQueryRange(ctx, hc, base, lokiRead{lokiLockWaitQuery(req), from, to}, step)
 		if err != nil {
 			return nil, err
 		}
