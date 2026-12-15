@@ -118,6 +118,13 @@ OPERATIONS = [
     "metrics.get_disk_capacity",
     "metrics.get_active_connections",
     "metrics.get_replication_lag",
+    "metrics.get_postgres_database_size",
+    "metrics.get_postgres_load",
+    "metrics.get_postgres_replication_slot_active",
+    "metrics.get_postgres_replication_slot_lag",
+    "metrics.get_postgres_replication_slot_retained_wal",
+    "metrics.get_postgres_transaction_id_exhaustion",
+    "metrics.get_postgres_transaction_id_exhaustion_limit",
     "metrics.list_application_filter_values",
     "metrics.list_http_filter_values",
     "metrics.list_path_filter_values",
@@ -144,6 +151,7 @@ SERVICE_METRICS = [
 POSTGRES_METRICS = [
     "get_cpu", "get_cpu_limit", "get_memory", "get_memory_limit", "get_disk_usage", "get_disk_capacity",
     "get_active_connections", "get_replication_lag",
+    "get_postgres_database_size", "get_postgres_load", "get_postgres_replication_slot_active", "get_postgres_replication_slot_lag", "get_postgres_replication_slot_retained_wal", "get_postgres_transaction_id_exhaustion", "get_postgres_transaction_id_exhaustion_limit",
 ]
 KEY_VALUE_METRICS = ["get_cpu", "get_cpu_limit", "get_memory", "get_memory_limit", "get_active_connections"]
 LOG_LABELS = ["host", "instance", "level", "method", "statusCode", "type"]
