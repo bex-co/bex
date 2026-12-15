@@ -1,6 +1,6 @@
-# w9 · m1147 — The sweep deletes what no one owns, the registry's size is forecast, and a firing warning reaches the board
+# w9 · m1171 — The sweep deletes what no one owns, the registry's size is forecast, and a firing warning reaches the board
 
-**Worker:** worker9 **Goal:** carry out ADR130 past [m1146](../m1146/README.md)'s report mode:
+**Worker:** worker9 **Goal:** carry out ADR130 past [m1170](../m1170/README.md)'s report mode:
 
 - the sweep deletes the images of gone sandboxes;
 - Zot's size is forecast from each repository's plan count and bytes per build, with alerts on the forecast and on days to full;
@@ -13,8 +13,8 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Switch the per-sandbox sweep from report to delete after a clean week](t001.md) | 1h | w9/m1146/t008 |
-| t002 | [Forecast the registry's size and alert on the forecast and on days to full](t002.md) | 2h30m | w9/m1146/t005 |
+| t001 | [Switch the per-sandbox sweep from report to delete after a clean week](t001.md) | 1h | w9/m1170/t008 |
+| t002 | [Forecast the registry's size and alert on the forecast and on days to full](t002.md) | 2h30m | w9/m1170/t005 |
 | t003 | [A firing warning that no board item owns is filed by a w9 routine](t003.md) | 2h | — |
 | t004 | [Decide whether `snapshots/` needs its own volume](t004.md) | 45m | t001, t002 |
 | t005 | [Production: a planted orphan is deleted, the forecast reads true, and the routine ran](t005.md) | 45m | t001, t002, t003 |
@@ -31,10 +31,10 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 
 ## Source + Goal linkage
 
-- **Source:** the same investigation and request as [m1146](../m1146/README.md) (2026-12-14). Its README holds the measurements.
+- **Source:** the same investigation and request as [m1170](../m1170/README.md) (2026-12-14). Its README holds the measurements.
 - **Goal linkage:** ADR130 D2–D5. Build and deploy pushes in every workspace depend on this volume ([ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Render's kept-build counts per plan stay as they are.
 - **Expected outcome:** a leak is deleted within a sweep round after its grace. The volume's need is known before it arrives, from the forecast rather than from 70% and 85% alerts. No warning fires for days unowned, as `ZotRegistryFillingUp` did from about 2026-12-07.
-- **Why now:** m1146 restores headroom, but by hand. Without these three, the next leak or plan upgrade repeats the same week.
+- **Why now:** m1170 restores headroom, but by hand. Without these three, the next leak or plan upgrade repeats the same week.
   - Deletion waits for a week of report mode so that a false positive is seen before it costs anyone an image.
   - [ADR010](../../../docs/ADR010-observability.md) already asks that a silence name its `.pm` item, after four alerts fired for weeks. t003 makes that a routine instead of a habit.
 - **Render parity is omitted:** nothing changes on REST, GraphQL, MCP or the dashboard.
