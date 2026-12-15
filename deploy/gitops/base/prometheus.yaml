@@ -102,12 +102,15 @@ spec:
             - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/(docker|containers|kubelet/(pods|plugins)|containerd/[^/]*snapshot[^/]*))($|/)
             - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$
         # Object-state series for the rule pack (pods/deployments/nodes/cronjobs/
-        # statefulsets), on the platform pool like the server. The one exported
-        # node label supplies expected coverage even when an exporter vanishes.
+        # statefulsets), on the platform pool like the server. The exported
+        # node label supplies expected coverage even when an exporter vanishes;
+        # the pod's App label ties a disk backup to its service and that
+        # service's node (DiskBackupPending, w10/m1179).
         kube-state-metrics:
           enabled: true
           metricLabelsAllowlist:
             - nodes=[bex.co/pool]
+            - pods=[app.bex.co/app]
           # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031).
           rbac:
             extraRules:

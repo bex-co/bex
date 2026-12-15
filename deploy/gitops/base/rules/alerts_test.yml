@@ -620,6 +620,98 @@ tests:
               summary: "Backup default/kvbak-red-never has not succeeded in >26h"
               description: "The nightly kvbak-red-never has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n default get cronjob kvbak-red-never; kubectl -n default get jobs -l batch.kubernetes.io/cronjob-name=kvbak-red-never. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md"
 
+  # DiskBackupPending (w10/m1179): a tenant disk backup still Pending 30 minutes
+  # after it was created warns inside its night, naming the service and the node
+  # its newest serving pod runs on. At eval_time T, time() is T and a pod's age
+  # is T minus its kube_pod_created value.
+  - name: a disk backup Pending over 30m names its service and node
+    interval: 1m
+    input_series:
+      # Stuck beside a running service: created at 0, so 20m old at 20m and 40m
+      # old at 40m.
+      - series: 'kube_pod_labels{namespace="tea-a", pod="dskbak-tea-a-forum-29955050-nvmv2", label_app_bex_co_app="tea-a-forum"}'
+        values: "1x60"
+      - series: 'kube_pod_status_phase{namespace="tea-a", pod="dskbak-tea-a-forum-29955050-nvmv2", phase="Pending"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-a", pod="dskbak-tea-a-forum-29955050-nvmv2"}'
+        values: "0x60"
+      # The service mid-rollout: the newest serving pod is on tenant-node-1, an
+      # older one still on tenant-node-2, and a newer hook Job pod carrying the
+      # same App label on tenant-node-9 is not a serving pod.
+      - series: 'kube_pod_labels{namespace="tea-a", pod="tea-a-forum-5f6db8bdd4-7mkhs", label_app_bex_co_app="tea-a-forum"}'
+        values: "1x60"
+      - series: 'kube_pod_info{namespace="tea-a", pod="tea-a-forum-5f6db8bdd4-7mkhs", node="tenant-node-1", created_by_kind="ReplicaSet", created_by_name="tea-a-forum-5f6db8bdd4"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-a", pod="tea-a-forum-5f6db8bdd4-7mkhs"}'
+        values: "-3600x60"
+      - series: 'kube_pod_labels{namespace="tea-a", pod="tea-a-forum-7c9d8b6f5e-old00", label_app_bex_co_app="tea-a-forum"}'
+        values: "1x60"
+      - series: 'kube_pod_info{namespace="tea-a", pod="tea-a-forum-7c9d8b6f5e-old00", node="tenant-node-2", created_by_kind="ReplicaSet", created_by_name="tea-a-forum-7c9d8b6f5e"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-a", pod="tea-a-forum-7c9d8b6f5e-old00"}'
+        values: "-86400x60"
+      - series: 'kube_pod_labels{namespace="tea-a", pod="tea-a-forum-predeploy-hook0", label_app_bex_co_app="tea-a-forum"}'
+        values: "1x60"
+      - series: 'kube_pod_info{namespace="tea-a", pod="tea-a-forum-predeploy-hook0", node="tenant-node-9", created_by_kind="Job", created_by_name="tea-a-forum-predeploy"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-a", pod="tea-a-forum-predeploy-hook0"}'
+        values: "-60x60"
+      # A suspended service has no serving pod: the alert still fires, without
+      # a node.
+      - series: 'kube_pod_labels{namespace="tea-a", pod="dskbak-tea-a-cms-29955030-qqqqq", label_app_bex_co_app="tea-a-cms"}'
+        values: "1x60"
+      - series: 'kube_pod_status_phase{namespace="tea-a", pod="dskbak-tea-a-cms-29955030-qqqqq", phase="Pending"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-a", pod="dskbak-tea-a-cms-29955030-qqqqq"}'
+        values: "0x60"
+      # Pending only 25 minutes at 40m: quiet.
+      - series: 'kube_pod_labels{namespace="tea-b", pod="dskbak-tea-b-api-29955080-yyyyy", label_app_bex_co_app="tea-b-api"}'
+        values: "1x60"
+      - series: 'kube_pod_status_phase{namespace="tea-b", pod="dskbak-tea-b-api-29955080-yyyyy", phase="Pending"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-b", pod="dskbak-tea-b-api-29955080-yyyyy"}'
+        values: "900x60"
+      # Old but running: quiet.
+      - series: 'kube_pod_labels{namespace="tea-b", pod="dskbak-tea-b-worker-29955000-rrrrr", label_app_bex_co_app="tea-b-worker"}'
+        values: "1x60"
+      - series: 'kube_pod_status_phase{namespace="tea-b", pod="dskbak-tea-b-worker-29955000-rrrrr", phase="Pending"}'
+        values: "0x60"
+      - series: 'kube_pod_status_phase{namespace="tea-b", pod="dskbak-tea-b-worker-29955000-rrrrr", phase="Running"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="tea-b", pod="dskbak-tea-b-worker-29955000-rrrrr"}'
+        values: "0x60"
+      # Outside a tenant namespace: not a tenant disk backup, quiet.
+      - series: 'kube_pod_labels{namespace="bex-system", pod="dskbak-drill-29955000-zzzzz", label_app_bex_co_app="drill"}'
+        values: "1x60"
+      - series: 'kube_pod_status_phase{namespace="bex-system", pod="dskbak-drill-29955000-zzzzz", phase="Pending"}'
+        values: "1x60"
+      - series: 'kube_pod_created{namespace="bex-system", pod="dskbak-drill-29955000-zzzzz"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DiskBackupPending
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: DiskBackupPending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tea-a
+              pod: dskbak-tea-a-forum-29955050-nvmv2
+              service: tea-a-forum
+              node: tenant-node-1
+            exp_annotations:
+              summary: "The disk backup of tea-a-forum has been Pending for over 30m (its node: tenant-node-1)"
+              description: "tea-a/dskbak-tea-a-forum-29955050-nvmv2 has not started 30 minutes after it was created. While the service runs, the backup must run on the node holding its volume, tenant-node-1; at the Job's 6h deadline the night's snapshot is lost. The backup requests no CPU or memory, so look for a full pod count, a taint, or a volume that cannot attach. Debug: kubectl -n tea-a describe pod dskbak-tea-a-forum-29955050-nvmv2 (the scheduler's reason is in its events); kubectl describe node tenant-node-1. Runbook: docs/ADR082-persistent-disks.md#d5--snapshots-daily-file-level-backups-to-object-storage"
+          - exp_labels:
+              severity: warning
+              namespace: tea-a
+              pod: dskbak-tea-a-cms-29955030-qqqqq
+              service: tea-a-cms
+            exp_annotations:
+              summary: "The disk backup of tea-a-cms has been Pending for over 30m"
+              description: "tea-a/dskbak-tea-a-cms-29955030-qqqqq has not started 30 minutes after it was created. While the service runs, the backup must run on the node holding its volume; at the Job's 6h deadline the night's snapshot is lost. The backup requests no CPU or memory, so look for a full pod count, a taint, or a volume that cannot attach. Debug: kubectl -n tea-a describe pod dskbak-tea-a-cms-29955030-qqqqq (the scheduler's reason is in its events). Runbook: docs/ADR082-persistent-disks.md#d5--snapshots-daily-file-level-backups-to-object-storage"
+
   # TraefikHigh5xxRate: a tiny denominator (1 request total) must NOT fire even at
   # 100% 5xx — the traffic floor guards against alerting on noise.
   - name: 5xx ratio ignores tiny denominators

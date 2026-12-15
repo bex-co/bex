@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -661,24 +662,31 @@ func TestDiskSnapshotAffinityRequiresTheServiceNodeOnlyWhileItRuns(t *testing.T)
 	}
 }
 
-// The pod must fit on a bin-packed node beside the service even when its CPU
-// requests are full, so it reserves no CPU, while the limits still let the
-// stream run at speed.
-func TestDiskSnapshotReservesNoCPUButKeepsItsLimits(t *testing.T) {
+// The pod must fit beside the service on a bin-packed node whose CPU and
+// memory are fully requested (three backups sat Pending on a node 99.4% memory
+// requested until their deadline, w10/m1179), so no container of it reserves
+// either, while the limits still let the stream run at speed. Every snapshot
+// Job shares the one helper, so a restore and a purge reserve nothing too.
+func TestDiskSnapshotReservesNoCPUOrMemoryButKeepsItsLimits(t *testing.T) {
 	r := &AppReconciler{BackupHelperImage: "test-operator"}
-	res := r.diskSnapshotJobSpec(diskApp("svc", &appv1alpha1.DiskSpec{}), nil, "backup", nil).Template.Spec.Containers[0].Resources
-	cpu, ok := res.Requests[corev1.ResourceCPU]
-	if !ok || !cpu.IsZero() {
-		t.Fatalf("cpu request = %v (present=%v), want an explicit 0 so no LimitRange default replaces it", cpu.String(), ok)
-	}
-	if got := res.Requests.Memory().String(); got != "64Mi" {
-		t.Fatalf("memory request = %s, want 64Mi", got)
-	}
-	if got := res.Limits.Cpu().String(); got != "100m" {
-		t.Fatalf("cpu limit = %s, want 100m", got)
-	}
-	if got := res.Limits.Memory().String(); got != "256Mi" {
-		t.Fatalf("memory limit = %s, want 256Mi", got)
+	for _, command := range []string{"backup", "restore", "purge"} {
+		t.Run(command, func(t *testing.T) {
+			pod := r.diskSnapshotJobSpec(diskApp("svc", &appv1alpha1.DiskSpec{}), nil, command, nil).Template.Spec
+			for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
+				for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+					if q, ok := c.Resources.Requests[name]; !ok || !q.IsZero() {
+						t.Fatalf("%s %s request = %s (present=%v), want an explicit 0 so no LimitRange default replaces it", c.Name, name, q.String(), ok)
+					}
+				}
+			}
+			res := pod.Containers[0].Resources
+			if got := res.Limits.Cpu().String(); got != "100m" {
+				t.Fatalf("cpu limit = %s, want 100m", got)
+			}
+			if got := res.Limits.Memory().String(); got != "256Mi" {
+				t.Fatalf("memory limit = %s, want 256Mi", got)
+			}
+		})
 	}
 }
 

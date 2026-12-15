@@ -7225,6 +7225,36 @@ dashboards:
               }
              ],
              "id": 13
+            },
+            {
+             "id": 14,
+             "type": "timeseries",
+             "title": "Disk backups Pending",
+             "description": "How long each tenant disk-backup pod (dskbak-*) has been Pending. A running service's backup can only run on the node holding its volume, and DiskBackupPending (warning) names the service and that node above the 30m line; the Job's 6h deadline loses the night's snapshot (w10/m1179). Empty is healthy.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 46 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 1800 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "(time() - max by (namespace, pod) (kube_pod_created{namespace=~\"tea-.*\", pod=~\"dskbak-.*\"})) and on (namespace, pod) (kube_pod_status_phase{namespace=~\"tea-.*\", pod=~\"dskbak-.*\", phase=\"Pending\"} == 1)",
+                 "legendFormat": "{{namespace}}/{{pod}}"
+                }
+              ]
             }
           ]
         }

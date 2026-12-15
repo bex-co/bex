@@ -430,7 +430,8 @@ def verify_filesystem_collector(resources, prometheus, environment):
     assert not any(obj["kind"] == "Ingress" and "node-exporter" in str(obj) for obj in objects)
     ksm = next(obj for obj in objects if obj["kind"] == "Deployment"
                and obj["metadata"]["name"] == "prometheus-kube-state-metrics")
-    assert "--metric-labels-allowlist=nodes=[bex.co/pool]" in ksm["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--metric-labels-allowlist=nodes=[bex.co/pool],pods=[app.bex.co/app]" in ksm["spec"]["template"]["spec"]["containers"][0]["args"], \
+        "kube-state-metrics emits kube_pod_labels only for an allowlisted label, and DiskBackupPending reads app.bex.co/app"
 
     jobs = [job for job in prometheus["scrape_configs"] if job["job_name"] == "tenant-node-filesystem"]
     assert len(jobs) == 1

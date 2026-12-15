@@ -548,6 +548,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `platform` | `CertificateExpiringSoon` | an **issued** (Ready) Certificate expires in <14d and hasn't renewed — joined on `ready_status == 1` because cert-manager exports expiry `0` for a never-issued cert (which made "0 − now < 14d" page for weeks), with the same tenant custom-domain carve-out as `CertificateNotReady` | warning |
 | `platform` | `TenantCustomDomainCertExpiringSoon` | a tenant **custom-domain** cert was issued but is not renewing (<14d left) — the domain's DNS moved after issuance; the info-tier twin of the row above, `null`-routed | info |
 | `bex` | `BackupCronJobStale` | `etcd-backup`/`openbao-backup` last succeeded >26h ago (silent rot) | critical |
+| `bex` | `DiskBackupPending` | a tenant disk-backup pod (`dskbak-*`) is still Pending 30m after it was created; it names the service and the node its serving pod runs on, the only node the backup can use (w10/m1179) | warning |
 | `bex` | `PlatformDatabaseBackupStale` | a platform CNPG primary's reported last archived WAL timestamp is older than 26h | critical |
 | `bex` | `PlatformDatabaseBackupTargetMissing` | an expected platform database has no successful primary scrape for 10m | warning |
 | `bex` | `PlatformDatabaseBackupTelemetryMissing` | an expected platform database has a successful primary scrape but no current archiver timestamp for 10m | warning |
@@ -792,7 +793,7 @@ Responding: a heartbeat issue naming Watchdog means Prometheus or Alertmanager i
 
 ### Tenant capacity
 
-`TenantPodUnschedulable` pages when a tenant serving or datastore pod (owned by a ReplicaSet, StatefulSet or CNPG Cluster in a `tea-*` namespace) has been unschedulable for 10m. Tenants only see their service stuck Deploying; the cause is a tenant pool at its cluster-autoscaler maximum (`infra/clusterapi/overlays/hetzner-caph/cluster.yaml`) or a failed scale-up. Job pods are excluded: builds have `BuildQueuedTooLong`, backups their staleness alerts. First checks: `kubectl -n <ns> describe pod <pod>` (the scheduler's reason), cluster-autoscaler logs, and the Cluster capacity dashboard's "Unschedulable tenant pods" panel.
+`TenantPodUnschedulable` pages when a tenant serving or datastore pod (owned by a ReplicaSet, StatefulSet or CNPG Cluster in a `tea-*` namespace) has been unschedulable for 10m. Tenants only see their service stuck Deploying; the cause is a tenant pool at its cluster-autoscaler maximum (`infra/clusterapi/overlays/hetzner-caph/cluster.yaml`) or a failed scale-up. Job pods are excluded: builds have `BuildQueuedTooLong`, backups their staleness alerts, and a disk backup still Pending after 30m has `DiskBackupPending`, a warning that names its service and the node holding its volume while the night's 6h deadline can still be met (w10/m1179). That alert reads the pod's `app.bex.co/app` label, which kube-state-metrics exports for it. First checks: `kubectl -n <ns> describe pod <pod>` (the scheduler's reason), cluster-autoscaler logs, and the Cluster capacity dashboard's "Unschedulable tenant pods" panel.
 
 ### Static hosting path
 

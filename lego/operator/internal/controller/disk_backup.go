@@ -384,12 +384,17 @@ func (r *AppReconciler) diskSnapshotJobSpec(app *appv1alpha1.App, labels map[str
 	return spec
 }
 
-// diskSnapshotResources reserves no CPU and little memory, keeping the full
-// limits. A running service's snapshot must schedule onto that service's node,
-// and bin-packing fills nodes to the last few millicores (a 2026-11-05 backup
-// could not fit even a 10m request), so the stream runs on spare capacity up
-// to its limits instead of failing to schedule at all. The explicit zero is
-// kept: a LimitRange default applies only when a request is absent.
+// diskSnapshotResources reserves no CPU and no memory, keeping the full limits.
+// A running service's snapshot must schedule onto that service's node, and
+// bin-packing fills nodes to the last few millicores and mebibytes (a
+// 2026-11-05 backup could not fit even a 10m request, and 64Mi of memory kept
+// three backups off a node 99.4% requested until their deadline on 2026-12-15,
+// w10/m1179), so the stream runs on spare capacity up to its limits instead of
+// failing to schedule at all. Under memory pressure the kubelet evicts it
+// before the service it sits beside, and the Job tries again. A restore runs
+// with the service scaled down, so its node has the service's memory to spare.
+// The explicit zeros are kept: a LimitRange default applies only when a
+// request is absent.
 //
 // A backup's memory limit also covers what its uploader buffers: the parts grow
 // with the disk so a large volume stays under S3's part limit
@@ -406,7 +411,7 @@ func diskSnapshotResources(isBackup bool, capacityGB int64) corev1.ResourceRequi
 	res := backupResources("100m", memory.String(), diskSnapshotEphemeralBudget())
 	res.Requests = res.Requests.DeepCopy()
 	res.Requests[corev1.ResourceCPU] = resource.MustParse("0")
-	res.Requests[corev1.ResourceMemory] = resource.MustParse("64Mi")
+	res.Requests[corev1.ResourceMemory] = resource.MustParse("0")
 	return res
 }
 

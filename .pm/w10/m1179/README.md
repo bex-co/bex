@@ -1,16 +1,16 @@
 # w10 · m1179 — A nightly disk backup fits on its service's node, however full that node is
 
-**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** todo
+**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** todo (t001, t002, t004, t005 done 2026-12-15; t003, the production check, waits for the first nightly window after the rollout)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A disk-backup Job requests no memory, as it already requests no CPU | 45m | — |
-| [t002](t002.md) | A backup Job still Pending after 30 minutes raises a warning naming the service and node | 30m | — |
+| [t001](done/t001.md) | A disk-backup Job requests no memory, as it already requests no CPU — **DONE** | 45m | — |
+| [t002](done/t002.md) | A backup Job still Pending after 30 minutes raises a warning naming the service and node — **DONE** | 30m | — |
 | [t003](t003.md) | Production: the next 02:00 UTC window backs up every disk, including on the full node | 30m | t001, t002 |
-| [t004](t004.md) | Simplify | 20m | t003 |
-| [t005](t005.md) | Test coverage | 40m | t003 |
+| [t004](done/t004.md) | Simplify — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 40m | t003 |
 | [t006](t006.md) | Closeout | 10m | t004, t005 |
 
 Total: **6 tasks, ~2h55m**.

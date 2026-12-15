@@ -1362,6 +1362,47 @@ groups:
           summary: "Backup {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded in >26h"
           description: "The nightly {{ $labels.cronjob }} has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n {{ $labels.namespace }} get cronjob {{ $labels.cronjob }}; kubectl -n {{ $labels.namespace }} get jobs -l batch.kubernetes.io/cronjob-name={{ $labels.cronjob }}. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md"
 
+      # A running service's disk backup can only run on the node holding its
+      # single-attach volume (ADR082 D5), so a full node or a stuck mount keeps
+      # the pod Pending until the Job's 6h deadline fails it: three did on
+      # 2026-12-15 (w10/m1179). BackupCronJobStale sees that a day later and
+      # TenantPodUnschedulable leaves Job pods out, so this names the pod inside
+      # its own window. The age is the pod's own, so a Prometheus restart does
+      # not restart the clock. The service is the pod's app.bex.co/app label
+      # (kube-state-metrics exports it), and its node is where the service's
+      # own pod runs: the one node the backup can use.
+      - record: bex:disk_backup_pod_pending_over_30m
+        expr: |
+          max by (namespace, pod, service) (
+            label_replace(kube_pod_labels{namespace=~"tea-.*", pod=~"dskbak-.*"}, "service", "$1", "label_app_bex_co_app", "(.+)")
+            and on(namespace, pod) (kube_pod_status_phase{namespace=~"tea-.*", pod=~"dskbak-.*", phase="Pending"} == 1)
+            and on(namespace, pod) (time() - kube_pod_created{namespace=~"tea-.*", pod=~"dskbak-.*"} > 1800)
+          )
+      # The service's node is its newest pod's, the one a rollout leaves
+      # running, and topk keeps exactly one so the join never fails the rule.
+      # A service with no running pod (suspended) leaves its backup free to go
+      # anywhere, and the alert without a node.
+      - alert: DiskBackupPending
+        expr: |
+          bex:disk_backup_pod_pending_over_30m
+            * on(namespace, service) group_left(node)
+              (
+                topk by (namespace, service) (1,
+                  label_replace(kube_pod_labels{namespace=~"tea-.*", label_app_bex_co_app!=""}, "service", "$1", "label_app_bex_co_app", "(.+)")
+                  * on(namespace, pod) group_left(node)
+                    kube_pod_info{namespace=~"tea-.*", created_by_kind="ReplicaSet", node!=""}
+                  * on(namespace, pod) group_left()
+                    kube_pod_created{namespace=~"tea-.*"}
+                ) > bool 0
+              )
+          or on(namespace, pod) bex:disk_backup_pod_pending_over_30m
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The disk backup of {{ $labels.service }} has been Pending for over 30m{{ with $labels.node }} (its node: {{ . }}){{ end }}"
+          description: "{{ $labels.namespace }}/{{ $labels.pod }} has not started 30 minutes after it was created. While the service runs, the backup must run on the node holding its volume{{ with $labels.node }}, {{ . }}{{ end }}; at the Job's 6h deadline the night's snapshot is lost. The backup requests no CPU or memory, so look for a full pod count, a taint, or a volume that cannot attach. Debug: kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }} (the scheduler's reason is in its events){{ with $labels.node }}; kubectl describe node {{ . }}{{ end }}. Runbook: docs/ADR082-persistent-disks.md#d5--snapshots-daily-file-level-backups-to-object-storage"
+
       # Grafana reports a datasource error only when a panel queries it,
       # so the analytics readers can fail for days unseen (a bex-db CA
       # renewal did, w2/m170). The prod-only probe connects exactly as
