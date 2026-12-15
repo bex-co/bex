@@ -1599,6 +1599,7 @@ export type Database = {
   externalHost: Maybe<Scalars['String']['output']>;
   externalPoolHost: Maybe<Scalars['String']['output']>;
   externalUrlHost: Maybe<Scalars['String']['output']>;
+  hasDatadogAPIKey: Maybe<Scalars['Boolean']['output']>;
   highAvailabilityEnabled: Maybe<Scalars['Boolean']['output']>;
   highAvailabilityReady: Maybe<Scalars['Boolean']['output']>;
   highAvailabilityRequested: Maybe<Scalars['Boolean']['output']>;
@@ -3855,6 +3856,7 @@ export type MutationPurgeServiceCacheArgs = {
 
 
 export type MutationRecoverDatabaseArgs = {
+  datadogAPIKey?: InputMaybe<Scalars['String']['input']>;
   datadogApiKey?: InputMaybe<Scalars['String']['input']>;
   datadogSite?: InputMaybe<Scalars['String']['input']>;
   environmentId?: InputMaybe<Scalars['String']['input']>;
