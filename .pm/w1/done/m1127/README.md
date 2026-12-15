@@ -1,6 +1,6 @@
 # w1 · m1127 — Edge Caching shows when it was last purged and by whom, with Render's dialogs
 
-**Worker:** worker1 **Goal:** a paid web service's Edge Caching section reads as Render's: its description, Cacheable File Types, a Last purged row (time and who, or Never) beside Purge cache, and Render's enable and purge dialogs. **Status:** blocked (t001–t003 and t005–t007 done in `29aeec6e94`; t004 waits for its production walk, then t008)
+**Worker:** worker1 **Goal:** a paid web service's Edge Caching section reads as Render's: its description, Cacheable File Types, a Last purged row (time and who, or Never) beside Purge cache, and Render's enable and purge dialogs. **Status:** done (t001–t003 and t005–t007 in `29aeec6e94`; t004's production walk on pin `e65ee82b85b8` on 2026-12-15, then t008 closed out)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | The section reads the newest edge cache enable or purge event, with its trigger — **DONE** | 45m | — |
 | [t002](done/t002.md) | Render's description, Cacheable File Types, and the Last purged row beside Purge cache — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Render's enable and purge dialogs, after checking bex's request logs skip cached hits — **DONE** | 45m | t002 |
-| [t004](t004.md) | Eight locales and loading frames | 45m | t003 |
+| [t004](done/t004.md) | Eight locales and loading frames — **DONE** | 45m | t003 |
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 4h30m**.
 
@@ -30,5 +30,13 @@ Total: **8 tasks, about 4h30m**.
 - **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team can see whether and when the cache was purged and who did it, and knows before enabling that cached hits skip its logs.
-- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../m1125/README.md) and [w1/m1126](../../done/m1126/README.md).
+- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../../blocked/m1125/README.md) and [w1/m1126](../../done/m1126/README.md).
 - **Render parity:** included: the dashboard changes, and t001 may add a system purge event, which reaches REST, GraphQL and MCP's event lists. t001 found that Render's section reads a deploy's purge from its `DeployStarted`, so bex reads `deploy_started` too and no event was added (2026-12-14).
+
+## Unblock (2026-12-15, `/loopx w1`)
+
+- **Affected:** t004 (its production walk) and t008.
+- **Source:** verified evidence, no user decision. The newest pin on `origin/main` is `02e4a6c9e7` (`chore(deploy): pin platform images to e65ee82b85b8`), and `git merge-base --is-ancestor 29aeec6e94 e65ee82b85b8` succeeds. Production's `dashboard` Deployment runs the image that pin names (`bex-dashboard@sha256:cc677e70a5c8…`).
+- **Remaining gates:** none. The walk needs one Starter fixture, which the user's rule of 2026-12-14 ([w4/850](../../../w4/done/850.md)) allows in `bex-canary`. `bex-canary` is a Scale workspace, and production does not yet carry `58ac6dad61`, so the Settings frame there still leaves out Log Stream and draws Networking's below-Scale view ([w1/m1125](../../blocked/m1125/README.md)'s gate); the walk compares the Edge Caching section within itself, so those do not touch it.
+- **Next:** t004's production walk as written, then t008 closes the milestone when DoD 3 holds.
+- **Outcome (same day):** the walk held, all 32 frame runs matched ([t004](done/t004.md)), and the milestone closed.
