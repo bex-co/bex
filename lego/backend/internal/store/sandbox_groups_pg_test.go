@@ -697,20 +697,19 @@ func TestSandboxGroupEnvironmentPG(t *testing.T) {
 	ws := lifecycleTenant(t, st, "sandbox-group-env").ID
 	env := sandboxGroupEnvironment(t, st, ws, "staging")
 
-	// The workspace's first group is its default, so the default-group read
-	// (which EnsureDefaultSandboxGroup answers without a lock) is covered too.
+	// A group created in an environment is not the default, which cannot be in
+	// one: the first created outside an environment is (round 14, w2/m1156).
 	placed, err := st.CreateSandboxGroup(ctx, ws, "Placed", SandboxGroupRegion, env.ID, 10, 5)
-	if err != nil || placed.EnvironmentID != env.ID || !placed.IsDefault {
-		t.Fatalf("create in an environment = %+v, %v, want environment %s on the default group", placed, err, env.ID)
+	if err != nil || placed.EnvironmentID != env.ID || placed.IsDefault {
+		t.Fatalf("create in an environment = %+v, %v, want environment %s and not the default", placed, err, env.ID)
 	}
 	loose, err := st.CreateSandboxGroup(ctx, ws, "Loose", SandboxGroupRegion, "", 10, 5)
-	if err != nil || loose.EnvironmentID != "" {
-		t.Fatalf("create in no environment = %+v, %v, want an empty environment", loose, err)
+	if err != nil || loose.EnvironmentID != "" || !loose.IsDefault {
+		t.Fatalf("create in no environment = %+v, %v, want an empty environment and the default", loose, err)
 	}
 
 	for name, read := range map[string]func() (SandboxGroup, error){
 		"get by id":     func() (SandboxGroup, error) { return st.SandboxGroup(ctx, ws, placed.ID) },
-		"default group": func() (SandboxGroup, error) { return st.EnsureDefaultSandboxGroup(ctx, ws, 1000) },
 		"set limit":     func() (SandboxGroup, error) { return st.SetSandboxGroupLimit(ctx, ws, placed.ID, 4) },
 		"set default": func() (SandboxGroup, error) {
 			g, _, err := st.SetDefaultSandboxGroup(ctx, ws, placed.ID)
@@ -720,6 +719,12 @@ func TestSandboxGroupEnvironmentPG(t *testing.T) {
 		if got, err := read(); err != nil || got.EnvironmentID != env.ID {
 			t.Errorf("%s returned environment %q (%v), want %s", name, got.EnvironmentID, err, env.ID)
 		}
+	}
+	// "set default" made the placed group the default, as an older placement
+	// has it; the default-group read (which EnsureDefaultSandboxGroup answers
+	// without a lock) carries its environment too.
+	if got, err := st.EnsureDefaultSandboxGroup(ctx, ws, 1000); err != nil || got.ID != placed.ID || got.EnvironmentID != env.ID {
+		t.Errorf("default group = %+v (%v), want %s in %s", got, err, placed.ID, env.ID)
 	}
 	list, err := st.SandboxGroups(ctx, ws)
 	if err != nil || len(list) != 2 {
@@ -810,9 +815,14 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 	}
 	// The workspace's first group, a, is its default: the environment that
 	// holds it stays, and so does the project, until another is the default.
+	// A group created in an environment is not the default; an older placement
+	// is a default made so afterwards.
 	defaultID := inDoomed[0].ID
-	if !inDoomed[0].IsDefault {
-		t.Fatalf("group a = %+v, want the workspace's default", inDoomed[0])
+	if inDoomed[0].IsDefault {
+		t.Fatalf("group a = %+v, want a group created in an environment not to be the default", inDoomed[0])
+	}
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, defaultID); err != nil {
+		t.Fatal(err)
 	}
 	if err := st.DeleteEnvironment(ctx, env.ID); !errors.Is(err, ErrContainsDefaultSandboxGroup) {
 		t.Fatalf("deleting the environment that holds the default group = %v, want ErrContainsDefaultSandboxGroup", err)

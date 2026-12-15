@@ -203,11 +203,6 @@ func TestBlueprintEnvironmentControlsLogRenderEventsPG(t *testing.T) {
 		t.Fatalf("PATCH /v1/environments/%s = %d %v", staging, status, body)
 	}
 
-	wantDefaultREST := []loggedEvent{
-		{"ChangeEnvironmentProtectionEvent", "environment:" + production, "production"},
-		{"ChangeEnvironmentProtectionEvent", "environment:" + blog, "production"},
-		{"ChangeEnvironmentProtectionEvent", "environment:" + staging, "staging"},
-	}
 	wantAll := []loggedEvent{
 		{"ChangeEnvironmentProtectionEvent", "environment:" + production, "production"},
 		{"UpdateEnvironmentIsolatedEvent", "environment:" + blog, "production"},
@@ -216,6 +211,9 @@ func TestBlueprintEnvironmentControlsLogRenderEventsPG(t *testing.T) {
 		{"ChangeEnvironmentProtectionEvent", "environment:" + staging, "staging"},
 		{"UpdateEnvironmentIsolatedEvent", "environment:" + staging, "staging"},
 	}
+	// UpdateEnvironmentIsolatedEvent is in Render's enum since its 2026-12-14
+	// document (round 14, w2/m1156), so the default list carries every row.
+	wantDefaultREST := wantAll
 	isControlEvent := func(event string) bool {
 		return event == "ChangeEnvironmentProtectionEvent" || event == "UpdateEnvironmentIsolatedEvent"
 	}
@@ -255,9 +253,7 @@ func TestBlueprintEnvironmentControlsLogRenderEventsPG(t *testing.T) {
 	if got := readREST(f.handler, "direction=forward&limit=1000"); !slices.Equal(got, wantDefaultREST) {
 		t.Errorf("REST default audit log =\n  %v\nwant\n  %v", got, wantDefaultREST)
 	}
-	// includeBexEvents=true reads through the unvalidated handler because
-	// UpdateEnvironmentIsolatedEvent is docs-only outside Render's closed enum
-	// (w22/060).
+	// includeBexEvents=true reads through the unvalidated handler.
 	plain, err := f.srv.Handler()
 	if err != nil {
 		t.Fatal(err)

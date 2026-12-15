@@ -100,7 +100,9 @@ func lockSandboxGroups(ctx context.Context, tx pgx.Tx, workspaceID string) error
 }
 
 // CreateSandboxGroup adds a group, placed in environmentID (a durable env- id;
-// empty places it in none). The workspace's first group becomes its default; a
+// empty places it in none). The first group created outside an environment
+// becomes the workspace's default, as on Render (a default cannot be in an
+// environment, round 14, w2/m1156); a
 // create past maxGroups (0 disables the cap) is ErrSandboxGroupLimit and a name
 // another group has is ErrSandboxGroupNameTaken. An environment that does not
 // exist is refused by the database; that it belongs to workspaceID is the
@@ -118,7 +120,15 @@ func (s *PGStore) CreateSandboxGroup(ctx context.Context, workspaceID, name, reg
 		if maxGroups > 0 && count >= maxGroups {
 			return ErrSandboxGroupLimit
 		}
-		g, err := insertSandboxGroup(ctx, tx, workspaceID, name, region, environmentID, concurrencyLimit, count == 0)
+		makeDefault := false
+		if environmentID == "" {
+			var hasDefault bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandbox_groups WHERE workspace_id = $1 AND is_default)`, workspaceID).Scan(&hasDefault); err != nil {
+				return err
+			}
+			makeDefault = !hasDefault
+		}
+		g, err := insertSandboxGroup(ctx, tx, workspaceID, name, region, environmentID, concurrencyLimit, makeDefault)
 		out = g
 		return err
 	})
@@ -180,13 +190,16 @@ func (s *PGStore) EnsureDefaultSandboxGroup(ctx context.Context, workspaceID str
 			return err
 		}
 		if count > 0 {
-			// Groups without a default cannot arise from these writes (the default
-			// is never deleted); if it ever happens, the oldest group takes the role.
+			// The first group created in an environment leaves the workspace with
+			// none (a default cannot be in an environment): the oldest group
+			// outside one takes the role, and with none the default is created.
 			out, err = scanSandboxGroup(tx.QueryRow(ctx, `
 				UPDATE sandbox_groups SET is_default = true, updated_at = now()
-				WHERE id = (SELECT id FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL ORDER BY created_at, id LIMIT 1)
+				WHERE id = (SELECT id FROM sandbox_groups WHERE workspace_id = $1 AND deleting_at IS NULL AND environment_id IS NULL ORDER BY created_at, id LIMIT 1)
 				RETURNING `+sandboxGroupColumns, workspaceID))
-			return err
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		out, err = insertSandboxGroup(ctx, tx, workspaceID, DefaultSandboxGroupName, SandboxGroupRegion, "", concurrencyLimit, true)
 		return err

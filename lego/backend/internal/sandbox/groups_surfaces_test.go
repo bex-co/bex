@@ -670,6 +670,7 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			return e.d.listGroups("", 0)
 		}},
 		{"putting a group in an environment", "", func(e env) outcome {
+			e.f.createGroup(t, "workspace-default") // the first group outside an environment is the default, which cannot be placed
 			g := e.f.createGroup(t, "mover")
 			return e.d.setGroupEnvironment(g.ID, e.f.environment(t, "staging", false))
 		}},

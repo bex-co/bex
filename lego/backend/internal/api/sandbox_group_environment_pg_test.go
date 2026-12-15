@@ -177,12 +177,17 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	}
 
 	// A sibling lets staging go: a project's only environment cannot be
-	// deleted (w1/181). Staging holds the workspace's default group (rest, its
-	// first) plus non-default groups (gql, mcp):
+	// deleted (w1/181). Staging holds the workspace's default group (rest, made so below) plus non-default groups (gql, mcp):
 	// - GraphQL and MCP cascading deletes refuse with 409 default_sandbox_group_not_deletable
 	//   before deleting anything (w22/030).
 	// - REST DELETE /v1/environments/{id} and /v1/projects/{id} count sandbox groups
 	//   as occupying resources and refuse with 409 ENVIRONMENT_NOT_EMPTY / PROJECT_NOT_EMPTY (w22/044).
+	// A group created in an environment is never the default, and adding the
+	// default to one is refused (round 14, w2/m1156): rest is made the default
+	// here, as an older placement has it.
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, restID); err != nil {
+		t.Fatal(err)
+	}
 	stagingRow, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging))
 	if err != nil {
 		t.Fatal(err)

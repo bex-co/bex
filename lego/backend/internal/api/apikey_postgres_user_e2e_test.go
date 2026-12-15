@@ -222,7 +222,7 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 			return ""
 		}},
 		{"REST /v1/postgres/{id}/credentials (Render)", true, func(id core.Identity, login string) string {
-			return restCode(rest(id, http.MethodPost, "/v1/postgres/"+dbID+"/credentials", `{"username":"`+login+`"}`), http.StatusAccepted, false)
+			return restCode(rest(id, http.MethodPost, "/v1/postgres/"+dbID+"/credentials", `{"username":"`+login+`"}`), http.StatusCreated, false)
 		}},
 	}
 	allowed := func(who string, id core.Identity) {

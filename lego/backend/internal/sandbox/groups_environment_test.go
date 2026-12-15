@@ -229,6 +229,12 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	env := f.environment(t, "doomed", false)
 	g := f.mustCreateGroupIn(t, "survivor", env)
 	box := f.mustCreate(t, g.ID)
+	// A group created in an environment is never the default, and adding the
+	// default to one is refused since round 14 (w2/m1156); an older placement
+	// is a default made so afterwards.
+	if _, _, err := f.st.SetDefaultSandboxGroup(context.Background(), f.ws, g.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	f.addSibling(t, env)
 	if err := f.st.DeleteEnvironment(context.Background(), ids.EnvironmentStorageID(env)); !errors.Is(err, store.ErrContainsDefaultSandboxGroup) {

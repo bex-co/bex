@@ -100,6 +100,7 @@ func TestPinnedCLIGroupEnvironmentCommandsReadBexAnswers(t *testing.T) {
 		}
 		bound[e["id"].(string)] = ids.EnvironmentPublicID(env.ID)
 	}
+	f.createGroup(t, "workspace-default") // the first group outside an environment is the default, which cannot be placed
 	group := f.createGroup(t, "mover")
 	bound[c.Group] = group.ID
 	pairs := make([]string, 0, 2*len(bound))

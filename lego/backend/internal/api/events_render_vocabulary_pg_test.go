@@ -35,7 +35,7 @@ import (
 // TestPGEventsRESTListsRenderVocabularyUnlessAsked is w22/m984 over real SQL.
 // Render's SDKs parse a listed event's type as a closed enum, so REST's list
 // answers only Render's types: bex's env_vars_changed, service_woken,
-// service_hibernated, a legacy auto_deploy_changed and edge_cache_enabled sit
+// service_hibernated and a legacy auto_deploy_changed sit
 // between Render's events here, and the default pages step over them with
 // every page full while more exist, through the conformance-checked server.
 // includeBexEvents=true pages every row, and GraphQL and both MCP tools list
@@ -104,7 +104,7 @@ func TestPGEventsRESTListsRenderVocabularyUnlessAsked(t *testing.T) {
 		id := ids.Derive(ids.Event, r.key)
 		everyID, everyType = append(everyID, id), append(everyType, r.eventType)
 		if r.eventType != events.TypeEnvVarsChanged && r.eventType != events.TypeServiceWoken && r.eventType != events.TypeServiceHibernated &&
-			r.eventType != events.TypeAutoDeployChanged && r.eventType != events.TypeEdgeCacheEnabled {
+			r.eventType != events.TypeAutoDeployChanged {
 			renderIDs, renderTypes = append(renderIDs, id), append(renderTypes, r.eventType)
 		}
 	}
