@@ -5,18 +5,27 @@
 # scripts/pm-board-validate.py fails a line whose owner is no longer open.
 #
 # <operationId> | <failure, as models_check.py prints it> | <owner>
-
+add-or-update-build-source-secret-file | HTTP 200, an answer the SDK does not parse | w2/139
+add-or-update-secret-file | HTTP 200, an answer the SDK does not parse | w2/139
 create-postgres | PostgresDetail: ValueError at $.version (a string; not a PostgresVersion) | w22/095
+create-postgres-user | HTTP 201, an answer the SDK does not parse | w2/139
 create-service | ServiceAndDeploy: KeyError at $.service.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
+delete-postgres-user | HTTP 204, an answer the SDK does not parse | w2/139
+get-bandwidth-sources | ValueError at $ | w2/139
 list-env-groups | EnvGroupMeta: KeyError at $[*].id (missing) | w22/096
+list-events | ServiceEventWithCursor: ValueError at $[*].event.type (a string; not a ServiceEventType; in ServiceEvent) | w2/139
+list-owner-audit-logs | AuditLogWithCursor: ValueError at $[*].auditLog.event (a string; not an AuditLogEvent; in AuditLog) | w2/139
 list-postgres | PostgresWithCursor: KeyError at $[*].postgres.version (missing; in Postgres) | w10/m373
 list-postgres | PostgresWithCursor: ValueError at $[*].postgres.version (a string; not a PostgresVersion; in Postgres) | w22/095
 list-services | ServiceWithCursor: KeyError at $[*].service.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
+list-snapshots | HTTP 200, an answer the SDK does not parse | w2/139
+purge-cache | HTTP 200, an answer the SDK does not parse | w2/139
 recover-postgres | PostgresDetail: KeyError at $.version (missing) | w10/m373
 retrieve-event | Event: ValueError at $.type (a string; not an EventType) | w22/095
 retrieve-postgres | PostgresDetail: KeyError at $.version (missing) | w10/m373
 retrieve-postgres | PostgresDetail: ValueError at $.version (a string; not a PostgresVersion) | w22/095
 retrieve-service | Service: KeyError at $.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
+unlink-service-from-env-group | HTTP 200, an answer the SDK does not parse | w2/139
 update-key-value | KeyValueDetail: ValueError at $.plan (a string; not a KeyValuePlan) | w22/095
 update-redis | RedisDetail: ValueError at $.plan (a string; not a RedisPlan) | w22/095
 update-service | Service: KeyError at $.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
