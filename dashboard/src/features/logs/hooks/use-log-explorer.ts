@@ -14,6 +14,8 @@ import type { LogLineListHandle } from "../components/log-line-list";
 import { logDisplaySetting, type LogDisplay } from "../lib/log-display";
 import { logOrderSetting } from "../lib/log-order";
 import { LOG_SCROLL_STEPS, type LogOrder } from "../lib/log-rows";
+import { compareLogTimestamps } from "../lib/map";
+import type { LogLine } from "../types";
 
 /** What one log explorer's toolbar, options and shortcuts drive (w3/m509). */
 export interface LogExplorer {
@@ -175,35 +177,51 @@ export function useLogExplorer({
 
 /**
  * Live tail's `Shift+L` (Render: "Clear logs (live tail view only)"): hides
- * every line shown so far, so only lines newer than the newest one shown
- * then appear. `restore`, pausing the tail or changing the filters
+ * every line shown so far. A new record can share the last line's timestamp.
+ * `restore`, pausing the tail or changing the filters
  * (`readerKey`) ends it, and the lines come back.
  */
-export function useClearedLines<T extends { timestamp: string }>(
+export function useClearedLines<T extends Pick<LogLine, "key" | "timestamp">>(
   lines: T[],
   live: boolean,
   readerKey: string,
 ) {
-  const [cut, setCut] = useState<{ at: number; reader: string } | null>(null);
+  const [cut, setCut] = useState<{
+    at: string;
+    keys: Set<string>;
+    reader: string;
+  } | null>(null);
   const active = cut !== null && live && cut.reader === readerKey;
   if (cut && !active) setCut(null);
-  const at = active ? cut.at : null;
-  // The lines are in time order: the ones after the cut are at the end.
+  // mergeLogLines sorts by time, but ties can come back in a different
+  // order. A line without a timestamp stays beside the preceding line.
   const shown = useMemo(() => {
-    if (at === null) return lines;
-    let start = lines.length;
-    while (start > 0 && !(Date.parse(lines[start - 1].timestamp) <= at)) {
-      start -= 1;
+    if (!active) return lines;
+    const visible: T[] = [];
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (
+        compareLogTimestamps(line.timestamp, cut.at) < 0 &&
+        Number.isFinite(Date.parse(line.timestamp))
+      )
+        break;
+      if (!cut.keys.has(line.key)) visible.push(line);
     }
-    return lines.slice(start);
-  }, [lines, at]);
+    return visible.reverse();
+  }, [lines, active, cut]);
   const clear = useCallback(() => {
-    let newest = -Infinity;
-    for (const line of lines) {
-      const time = Date.parse(line.timestamp);
-      if (time > newest) newest = time;
+    // Only the last instant and its unstamped neighbors need identities.
+    let at = "";
+    const keys = new Set<string>();
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const { timestamp, key } = lines[i];
+      if (Number.isFinite(Date.parse(timestamp))) {
+        if (at && compareLogTimestamps(timestamp, at) < 0) break;
+        at = timestamp;
+      }
+      keys.add(key);
     }
-    if (newest > -Infinity) setCut({ at: newest, reader: readerKey });
+    if (keys.size) setCut({ at, keys, reader: readerKey });
   }, [lines, readerKey]);
   const restore = useCallback(() => setCut(null), []);
   // Only a live tail clears: the explorer offers Options ▸ Clear logs and

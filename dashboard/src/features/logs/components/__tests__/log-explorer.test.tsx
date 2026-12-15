@@ -15,6 +15,7 @@ import { LogOptionsMenu } from "../log-explorer";
 import { LOG_MAXIMIZED_CLASS } from "../log-toolbar-layout";
 import { useClearedLines, useLogExplorer } from "../../hooks/use-log-explorer";
 import { logDisplaySetting } from "../../lib/log-display";
+import { fromRenderLog, mergeLogLines } from "../../lib/map";
 import { LogLineList } from "../log-line-list";
 import type { LogLine } from "../../types";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
@@ -560,6 +561,44 @@ describe("useClearedLines (w3/m509)", () => {
     expect(result.current.lines.map((line) => line.key)).toEqual(["c"]);
   });
 
+  it("keeps a later line in the same millisecond once through a tail replay", () => {
+    const record = (id: string, fraction: string) =>
+      fromRenderLog({
+        id,
+        timestamp: `2026-12-14T12:00:00.${fraction}Z`,
+        message: "busy",
+      });
+    const first = record("first", "123100");
+    const second = record("second", "123900");
+    const { result, rerender } = renderHook(
+      (list) => useClearedLines(list, true, "r"),
+      { initialProps: [first] },
+    );
+    act(() => result.current.clear!());
+    rerender(
+      mergeLogLines(
+        [first],
+        [second, first, record("older", "123099"), second],
+      ),
+    );
+    expect(result.current.lines).toEqual([second]);
+  });
+
+  it("hides only cleared IDs at the exact cut, even if history reorders them", () => {
+    const first = at("id:first", 1);
+    const next = at("id:next", 1);
+    const { result, rerender } = renderHook(
+      (list) => useClearedLines(list, true, "r"),
+      { initialProps: [first] },
+    );
+    act(() => result.current.clear!());
+    rerender([next, first]);
+    expect(result.current.lines).toEqual([next]);
+    act(() => result.current.clear!());
+    rerender([first, next]);
+    expect(result.current.lines).toEqual([]);
+  });
+
   it("brings the lines back on restore, a paused tail or a new reader", () => {
     const shown = [at("a", 1), at("b", 2)];
     const { result, rerender } = renderHook(
@@ -591,7 +630,7 @@ describe("useClearedLines (w3/m509)", () => {
   });
 
   it("keeps lines without a time that arrive after the cut", () => {
-    const shown = [at("a", 1)];
+    const shown = [at("a", 1), { key: "old", timestamp: "" }];
     const { result, rerender } = renderHook(
       ({ list }) => useClearedLines(list, true, "r"),
       { initialProps: { list: shown } },

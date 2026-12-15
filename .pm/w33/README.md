@@ -97,7 +97,7 @@
 
 ## Inbox
 
-- [ ] **036** — [Keep new live log lines that arrive within the same millisecond](036.md) (~50m) ← Log Explorer parity review, item 5, 2026-12-14
+- [x] **036** — [Keep new live log lines that arrive within the same millisecond](done/036.md) (~50m) ← Log Explorer parity review, item 5, 2026-12-14 — **DONE 2026-12-15**. Clearing Live tail keeps new IDs at the cutoff. A later record in the same millisecond appears live or alerts a paused reader.
 
 - [x] **033** — [Skip `generateValue` when a service already has the variable](done/033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14 — **DONE 2026-12-14**. Blueprints generate missing service variables once and preserve existing values.
 

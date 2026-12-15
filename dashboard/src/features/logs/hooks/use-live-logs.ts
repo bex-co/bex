@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "@/config/config";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { fromRenderLog, LogIdentity, type RenderLog } from "../lib/map";
+import {
+  compareLogTimestamps,
+  fromRenderLog,
+  LogIdentity,
+  type RenderLog,
+} from "../lib/map";
 import {
   LOG_TYPE_ALL,
   type LogFilters,
@@ -501,7 +506,6 @@ export function useNewLogsWatch({
     setWatch(current);
   }
   const { found, dismissed } = current;
-  const sinceMs = Date.parse(since);
 
   useEffect(() => {
     if (!enabled || !url || found || dismissed) return;
@@ -522,7 +526,7 @@ export function useNewLogsWatch({
       }
       // The tail may replay the snapshot's last second: only a line newer
       // than the frozen end is new.
-      if (Date.parse(line.timestamp) <= sinceMs) return;
+      if (compareLogTimestamps(line.timestamp, since) <= 0) return;
       es.close();
       setWatch((previous) =>
         previous.key === key ? { ...previous, found: true } : previous,
@@ -534,7 +538,7 @@ export function useNewLogsWatch({
       if (ev && typeof ev.data !== "undefined") es.close();
     };
     return () => es.close();
-  }, [enabled, found, dismissed, url, key, sinceMs, createEventSource]);
+  }, [enabled, found, dismissed, url, key, since, createEventSource]);
 
   const dismiss = useCallback(
     () =>

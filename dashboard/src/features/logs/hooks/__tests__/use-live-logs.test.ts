@@ -526,6 +526,38 @@ describe("useNewLogsWatch", () => {
     expect(streams).toHaveLength(1);
   });
 
+  it.each(["123100", "123"])(
+    "detects a new line within the frozen end's millisecond (.%s)",
+    (fraction) => {
+      const stamp = (digits: string) => `2026-12-14T12:00:00.${digits}Z`;
+      const { result, rerender } = renderHook(
+        (resetKey) =>
+          useNewLogsWatch(opts({ since: stamp(fraction), resetKey })),
+        { initialProps: "1h" },
+      );
+      const send = (digits: string) =>
+        act(() =>
+          streams.at(-1)!.frame(renderLog("busy", "bv1", stamp(digits))),
+        );
+      send("122999");
+      send(fraction + "000");
+      expect(result.current.available).toBe(false);
+      expect(streams[0].closed).toBe(false);
+      send("123900");
+      expect(result.current.available).toBe(true);
+      expect(streams[0].closed).toBe(true);
+      act(() => result.current.dismiss());
+      rerender("1h");
+      expect(result.current.available).toBe(false);
+      expect(streams).toHaveLength(1);
+      rerender("4h");
+      expect(streams).toHaveLength(2);
+      expect(result.current.available).toBe(false);
+      send("123900");
+      expect(result.current.available).toBe(true);
+    },
+  );
+
   it("hides on Dismiss until the range or a filter changes, and never watches while Live is on", () => {
     const { result, rerender } = renderHook(
       (props: Partial<UseNewLogsWatchOptions>) => useNewLogsWatch(opts(props)),
