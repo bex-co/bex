@@ -1,0 +1,39 @@
+# w36 · m1148 — Shell re-render cascades & background polling hygiene: stabilize `CapabilitiesProvider`, gate 15 hidden-tab timers, and fix idle poll storms
+
+**Worker:** worker36 **Goal:** stop `CapabilitiesProvider` from re-rendering all 92 mounted consumer files every 25s and double-firing on tab focus (while strictly preserving ADR087's fail-closed focus withdrawal and `use-resource-actions.ts`'s `checkedAt` receipt), stop `PaymentSetupGate` from firing 403/Stripe bursts for non-Billing roles, memoize the 6 unmemoized route/metrics Context providers, visibility-gate all 15 ungated background-tab timers/pollers (plus set a global Apollo default), fix idle 5s/duplicate poll storms, and add a static poll-hygiene guard so background-tab regressions cannot return. **Status:** todo
+
+## Tasks (in order)
+
+| id   | title                                                                                                                                              | est   | depends_on                     |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------ |
+| t001 | [Stabilize `CapabilitiesProvider`: split `checkedAt` receipt context, keep unchanged 25s polls referentially stable, coalesce focus+visibility bursts](t001.md) | 1h30m | —                              |
+| t002 | [Gate `PaymentSetupGate` on loaded billing capability and memoize the 6 unmemoized route/metrics Context providers](t002.md)                       | 45m   | w36/m1148/t001                 |
+| t003 | [Visibility-gate all 15 ungated background-tab timers/pollers (`useLiveRange`, 4 `setInterval`s, 10 Apollo pollers) + global Apollo default](t003.md) | 1h15m | —                              |
+| t004 | [Fix idle/buggy poll storms (`useAgentSessions`/`Tree`/`Session` 5s empty/null pin, `GlobalSearchDialog` 6 pollers, 15s insights/billing/limits)](t004.md) | 50m   | —                              |
+| t005 | [Add static poll-hygiene invariant test covering `pollInterval`, `startPolling`/wrappers, raw `setInterval`, and `apolloDefaultOptions`](t005.md)  | 35m   | w36/m1148/t003, w36/m1148/t004 |
+| t006 | [Simplify](t006.md)                                                                                                                                | 20m   | w36/m1148/t002, w36/m1148/t005 |
+| t007 | [Test coverage](t007.md)                                                                                                                           | 30m   | w36/m1148/t002, w36/m1148/t005 |
+| t008 | [Closeout](t008.md)                                                                                                                                | 10m   | w36/m1148/t006, w36/m1148/t007 |
+
+## Definition of done
+
+- When a 25s `CapabilitiesProvider` poll resolves with unchanged role/grants, mounted `useCapabilities()` consumers (98 call sites across 92 non-test files) perform **0** unnecessary re-renders, while `use-resource-actions.ts` still receives receipt updates via `useCapabilityReceipt()` before the 30s expiry (`resource-action-freshness.test.tsx:226-251` green).
+- Returning to a tab fires **at most 1** `"focus"` `ViewerCapabilitiesDocument` request (coalescing back-to-back `visibilitychange` + `focus` events without aborting the first in-flight check), while strictly preserving ADR087's fail-closed focus withdrawal (`use-capabilities.test.tsx:163-192` green).
+- Non-Billing roles (`Viewer`, `Contributor`, `Developer`) fire **0** `BillingReadiness` Stripe requests on cold load (`PaymentSetupGate` remains fail-open when capabilities are unavailable; `payment-setup-gate.test.tsx` green), and the 6 route/metrics Context providers (`blueprints`, `databases`, `keyvalue`, `sandbox-groups`, `services.$serviceId.metrics`, `webhook`) pass memoized values.
+- With `document.hidden === true`, all 15 previously ungated timers/pollers — including `useLiveRange` (10–20+ metrics queries/tick), `useRangeStart`, `useNow`, `RouterContent`, `SessionDetailHeader`, and all 10 Apollo pollers — fire **0** GraphQL requests and **0** timer-driven re-renders; `useLiveRange` and `useRangeStart` resample immediately on visibility restore only when a tick was skipped or elapsed ≥ interval. `apolloDefaultOptions.watchQuery.skipPollAttempt` is set to `skipPollWhenHidden`.
+- Workspaces with 0 agent sessions (and empty `mine: true` sidebar / null not-found session) poll at the idle 25s cadence rather than 5s forever; opening `GlobalSearchDialog` starts **0** background pollers; `useDatabaseInsights`, `useBillingOnboarding` default, and `useResourceLimits` align to `RESOURCE_POLL_INTERVAL_MS` (`25_000`) or `60_000` (outside Chrome's `26_000..32_000` QUIC idle band).
+- A static poll-hygiene invariant test passes in `yarn test` and rejects any new ungated `pollInterval` / `startPolling` / `useConvergingPoll` / `useBuildPolling` / `useSettlingPoll` / `setInterval` poller.
+- `cd dashboard && yarn lint && yarn test` passes.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm diagnoze where we need performance optimization for dashboard` (2026-12-14, item 3), independently verified and reshaped by adversarial verifier at `0f1c35c17e` (preserving ADR087 fail-closed focus withdrawal, splitting `checkedAt` for `use-resource-actions.ts`, dropping `InviteDialogs` because its `useEffect` is mandatory SSR hydration safety, and dropping Render-parity cadences on `use-service-jobs.ts:49` and `use-group-pages.ts:111`):
+  - `dashboard/src/features/capabilities/context/capabilities-provider.tsx:230-276,312-328,354-418` (98 `useCapabilities()` call sites across 92 files; sole `checkedAt` consumer is `use-resource-actions.ts:54`).
+  - `dashboard/src/features/onboarding/components/payment-setup-gate.tsx:46-53` fires unbatched `BillingReadiness` (`STRIPE_READS`) while `capabilities.loaded === false`, triggering audited 403s for Viewer/Contributor and ~400ms Stripe lookups for Developer.
+  - 6 unmemoized route/metrics Context providers (`routes/blueprints.$blueprintId.tsx:262`, `databases.$databaseId.tsx:249` + `use-database-lifecycle.ts:110`, `keyvalue.$keyValueId.tsx:211`, `sandbox-groups_.$sandboxGroupId.tsx:218`, `services.$serviceId.metrics.tsx:274`, `webhook.$webhookId.tsx:180` + `use-webhook.ts:77`).
+  - 15 verified ungated hidden-tab timers/pollers: 5 `setInterval`s (`use-live-range.ts:50-53`, `use-group-pages.ts:70`, `router/page.tsx:74`, `use-now.ts:31`, `session-detail-header.tsx:162`) and 10 Apollo pollers (`use-agent-repo-environment-builds.ts:41,95`, `use-agent-repo-environments.ts:36`, `database-version-upgrade.tsx:162`, `use-database.ts:40`, `use-recovery.ts:126`, `use-key-value.ts:37`, `router/data.ts:21`, `use-group-pages.ts:331,409`).
+  - Idle/buggy poll storms: `use-agent-sessions.ts:182-189`, `use-agent-session-tree.ts:38-44`, `use-agent-session.ts:46`, `global-search-dialog.tsx:139-147`, `use-database-insights.ts:72,84`, `use-billing-onboarding.ts:117`, `use-resource-limits.ts:77`.
+- **Goal linkage:** `docs/ADR008-vision.md` — cuts browser main-thread waste and eliminates hidden-tab GraphQL/Stripe/OpenFGA/Prometheus traffic hitting `bex-api`.
+- **Expected outcome:** Background tabs go completely quiet, 25s app-wide shell re-render pulses stop, duplicate focus aborts disappear, and non-Billing roles stop generating 403/Stripe chatter.
+- **Why now:** Directly lowers unnecessary `bex-api` and Stripe traffic alongside `w22/blocked/m1089`–`m1090`'s backend capacity work and closes regressions accumulated since `w9/m62`.
+- **Render parity:** Omitted — changes only background poll gating, idle cadence alignment, and React context identity; rendered output and API contracts are unchanged (same precedent as `w9/done/m62`).
