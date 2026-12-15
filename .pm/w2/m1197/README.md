@@ -1,0 +1,69 @@
+# w2 · m1197 — Usage reaches Stripe minutes after its meters settle, with 48 hours only as the outage ceiling
+
+**Worker:** worker2 **Goal:** a `usage_hourly` row goes to Stripe once every meter that can still write its hour has finished with it, instead of after a fixed 48 hours. 48 hours stays as the ceiling for an outage. A settled watermark per workspace and kind decides it:
+
+- the rollup meters through the coverage streams;
+- the disk and custom-domain meters through their cursors;
+- the sandbox meters through their own observation and accrual state.
+
+The emitter checks every 5 minutes. The switch is first run in shadow mode against today's export until a week shows no mismatch. Then a period's last hour reaches Stripe within minutes of the boundary, and its cycle invoice is whole without relying on Stripe's finalization grace. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [A settled watermark per workspace and kind, written by each rollup pass](t001.md) | 3h | w2/m1196/t001 |
+| t002 | [The sandbox kinds' settled predicates](t002.md) | 2h | — |
+| t003 | [The emitter exports a settled row within 5 minutes, behind `off`, `shadow` and `on`](t003.md) | 2h | t001, t002, w2/m1196/t002, w2/m1196/t003, w2/m1196/t004 |
+| t004 | [Monthly allowances stay exact: build seconds and egress wait for their whole workspace](t004.md) | 2h | t001 |
+| t005 | [An egress attack window declared, narrowed or withdrawn after export bills correctly](t005.md) | 1h30m | — |
+| t006 | [Alerts: the backlog counts exportable rows, and a stalled watermark warns](t006.md) | 1h | t001, t003 |
+| t007 | [ADR040, ADR023, ADR045 and the runbook describe the settled export](t007.md) | 1h30m | t003, t004, t005 |
+| t008 | [Production shadow: seven days with a rollout and no mismatch](t008.md) | 30m | t003, t004, t006 |
+| t009 | [Switch to `on`, and prove the next cycle invoice carries its period's last hour](t009.md) | 45m | t005, t007, t008 |
+| t010 | [Simplify](t010.md) | 15m | t009 |
+| t011 | [Test coverage](t011.md) | 1h | t009 |
+| t012 | [Closeout](t012.md) | 10m | t010, t011 |
+
+Total: **12 tasks, ~15h40m**.
+
+## Definition of done
+
+1. A row is exported when its kind's settled predicate holds for its hour, or when it reaches the 48-hour ceiling; any kind without a predicate waits for the ceiling. The predicates:
+   - rollup kinds: the workspace's watermark for that kind;
+   - disk: the disk cursor and no fillable disk hole at or before the hour;
+   - custom domains: `usage_meter_cursors`;
+   - sandbox kinds: their observation and accrual state.
+2. `build_seconds` and `egress_bytes` export only when their whole workspace is settled for that kind through the hour. A property test shows a late earlier row of another resource never changes an exported row's billed quantity.
+3. An egress attack window declared, extended, narrowed or withdrawn after its hours were exported is credited or debited on the next invoice.
+4. `BEX_STRIPE_EXPORT_SETTLED` (`off`, `shadow`, `on`) controls the switch. In `shadow`, each row records when it settled and its quantity then, and the export counts any mismatch. `on` exports settled rows every 5 minutes.
+5. On production, seven days of `shadow` including at least one bex-api rollout show zero mismatches. After `on`, the next cycle boundary's last hour reaches Stripe within 15 minutes of its end, and `stripe-billing-reconcile.sh report` over that period shows no `missed_invoice` row ([w2/m1178](../m1178/README.md) t006).
+6. ADR040 §3, ADR023, ADR045 finding 2 and the runbook describe the settled export and its ceiling. The runbook's staffed test no longer depends on `BEX_STRIPE_SEAL_HOURS=1`, which `ClampSealHours` silently raises to 48.
+
+## Source + Goal linkage
+
+- **Source:** the user's question on 2026-12-15 UTC whether the 48-hour delay is a bug, and the research that followed. A design read, an adversarial hunt for late writes and a production measurement checked the code and 30 days of data. `/pm to w2` filed it with its prerequisite [w2/m1196](../m1196/README.md).
+- **Why the delay is 48 hours.** ADR040 §3 chose it in July 2026 for Metronome, on the ground that "Metronome invoices monthly, a ≤48h export latency is immaterial". The pivot to Stripe (`w7/m50`) kept it.
+  - Stripe finalizes a cycle invoice one hour after the period and adds later usage to no invoice. So the last ~47 hours of every period go unbilled ([w2/m1178](../m1178/README.md)).
+  - The number itself is the rollup's catch-up horizon, `store.UsageCatchupWindow`, sized for "Prometheus's typical retention + a weekend outage".
+- **What the code shows.**
+  - The App and datastore meters never rewrite a window they wrote: they resume at their newest row + 1 h and stop at the first failure (`lego/backend/internal/usage/service.go:1252`, `:1300`; "no window already written is re-keyed", `:938`). A row's first write is therefore normally its last.
+  - The real exceptions: the disk re-meter, the custom-domain re-meter, the additive sandbox writers, two replicas metering concurrently (all fixed or guarded by [w2/m1196](../m1196/README.md)), and the allowance order.
+- **What production shows (30 days, read-only).**
+  - Rows are final when first metered, a median 28 minutes after their hour ends (p90 52, worst about 60), set by the unaligned tick.
+  - Sandbox compute and memory trail by seconds. Sandbox CPU is read 1–1.5 minutes after its window, with no window deferred or abandoned in 30 days. Sandbox snapshot storage accrues every 15 minutes.
+  - Every other kind is exported 48.0–49.0 hours after its window starts.
+  - The only long lag was the disk meter on 2026-11-17: two disk-hours were never metered. Under a single fleet-wide watermark it would have held every export for 48 hours, so the watermark is per kind.
+- **Simulation of the 2026-11-16 boundary** (the cycle invoice finalized about 01:00 UTC):
+  - Today's seal delivered 4,405 of 53,615 Stripe-bound rows (2,365 non-zero) after finalization.
+  - A settled export checked every 5 minutes would have sent every row in time; the last hour went at about 00:53.
+  - Checked hourly instead, it would have made it only by 8 seconds of luck, and across 720 simulated hours only 79% go out within 60 minutes (100% at 5 minutes).
+- **Riskiest path:** the monthly allowance (`UsageBefore`, `lego/backend/internal/store/billing.go:360`). It freezes an exported row's billed quantity using the workspace's earlier rows in `(window_start, resource_kind, service_id)` order. A late earlier row of another service, a datastore, a retired resource or a build-source carrier would make both rows spend the same allowance, always under-billing. Hence t004's workspace-wide condition.
+- **Goal linkage:** [ADR008](../../../docs/ADR008-vision.md) and [ADR040](../../../docs/ADR040-billing-metronome.md): each invoice bills the whole period the usage page shows, as Render's monthly bill does.
+- **Expected outcome:** usage reaches Stripe minutes after its hour instead of two days. The cycle invoice is whole at Stripe's default grace, and the 72-hour grace rule ([w2/m1178](../m1178/README.md) t003) becomes an outage backstop rather than the mechanism.
+- **Why now:** every cycle loses its last ~47 hours until this or [w2/m1178](../m1178/README.md) lands. The grace rule alone delays every customer's charge by up to 3 days and hides the previous invoice for that long ([w2/m1178](../m1178/README.md) t010).
+- **Dedupe:** `pm-search` for watermark, seal horizon, export latency and `SEAL_HOURS` (2026-12-15) found only [w2/m1178](../m1178/README.md), whose t002 this resolves.
+- **Render parity is omitted:** the export mechanism is internal, and REST, GraphQL, MCP and the dashboard keep their shapes. The invoice comes to match the usage page, which is the Render behavior.
+- **Decision state:**
+  - Switching to `on` (t009) changes when every customer's usage reaches Stripe, not what it costs. It is gated on the shadow week's evidence, recorded in this README, rather than on a user decision.
+  - t005's debit for a withdrawn attack window bills hours a customer was told were free. It follows the window's own rule ([w4/m709](../../w4/done/m709/README.md)): a withdrawn window bills as if it never existed.
