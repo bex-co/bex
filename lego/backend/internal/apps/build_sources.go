@@ -268,9 +268,11 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if targetTenantID != "" {
 		ctx = core.WithWorkspace(ctx, targetTenantID)
 	}
-	if err := s.RequireBillingMutation(ctx, targetTenantID); err != nil {
-		return BuildSourceView{}, err
-	}
+	// Validation first (authorization and its key grants already ran above):
+	// a bad name, git/image shape, env seeding, runtime, repo, docker
+	// context, image URL or owner, or region is a 400 on its own merits,
+	// never masked by the billing refusal a valid create meets below, as
+	// an invalid custom domain does (#488).
 	trimmedName, err := core.TrimmedLabel(req.Name)
 	if err != nil {
 		return BuildSourceView{}, err
@@ -318,6 +320,9 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		create.Image, create.RegistryCredentialID = req.Image.ImageURL, req.Image.RegistryCredentialID
 	}
 	if err := resourcemeta.CheckRequestedRegion(create.Region); err != nil {
+		return BuildSourceView{}, err
+	}
+	if err := s.RequireBillingMutation(ctx, targetTenantID); err != nil {
 		return BuildSourceView{}, err
 	}
 	native := req.Git != nil && blueprintNativeRuntime(req.Git.Runtime)
