@@ -17,6 +17,7 @@ import i18n, { switchLanguage } from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { KRATOS_PUBLIC_URL, useOryConfig } from "@/common/lib/ory/config";
 import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { oryRegistrationFormOverrides } from "@/common/lib/ory/registration-form-overrides";
 import {
   AuthWidgetSkeleton,
   LoginWidgetSkeleton,
@@ -32,7 +33,8 @@ import {
  * other languages; at 320 px the footer wraps too, and so do login's e-mail
  * label row and its submit button in es, ja, pt and ru (w7/093), so the
  * skeleton reserves the form's labels, login's "Recover Account" and the
- * submit's label as well. The skeleton lays out the same text in the same type
+ * submit's label as well, and sign-up's terms line above its submit (w7/109).
+ * The skeleton lays out the same text in the same type
  * as the ready card, so it wraps to the same lines at every width: these tests
  * pin that the text is the same.
  */
@@ -141,7 +143,7 @@ function codeFlowNodes() {
 
 /** Each card as its page draws it: Ory's flow component with the page's
  *  config (`useOryConfig`, so its language and its field labels) and the
- *  auth overrides. */
+ *  page's overrides (sign-up's add its terms line, w7/109). */
 function ReadyCard({ card, sso }: { card: Card; sso: boolean }) {
   const config = useOryConfig();
   const props = { config, components: oryAuthFormOverrides };
@@ -149,7 +151,13 @@ function ReadyCard({ card, sso }: { card: Card; sso: boolean }) {
     case "login":
       return <Login flow={loginFlow(sso)} {...props} />;
     case "registration":
-      return <Registration flow={registrationFlow(sso)} {...props} />;
+      return (
+        <Registration
+          flow={registrationFlow(sso)}
+          {...props}
+          components={oryRegistrationFormOverrides}
+        />
+      );
     case "recovery":
       return (
         <Recovery
@@ -204,6 +212,7 @@ function readyCopy(card: Card, sso: boolean) {
     ...formCopy(container, {
       labels: '[data-testid^="ory/form/node/input/label/"]',
       action: '[data-testid="ory/screen/login/action/recover-account"]',
+      terms: '[data-testid="sign-up-terms"]',
       submit: '[data-testid="ory/form/node/button/method"]',
     }),
   };
@@ -212,16 +221,18 @@ function readyCopy(card: Card, sso: boolean) {
 }
 
 /** A form's words: each field's label in order, the link beside a label
- *  (login's "Recover Account"), and the submit button's label (w7/093). */
+ *  (login's "Recover Account"), sign-up's terms line (w7/109), and the submit
+ *  button's label (w7/093). */
 function formCopy(
   container: HTMLElement,
-  selectors: { labels: string; action: string; submit: string },
+  selectors: { labels: string; action: string; terms: string; submit: string },
 ) {
   return {
     labels: Array.from(container.querySelectorAll(selectors.labels)).map(
       (label) => label.textContent,
     ),
     action: container.querySelector(selectors.action)?.textContent ?? null,
+    terms: container.querySelector(selectors.terms)?.textContent ?? null,
     submit: container.querySelector(selectors.submit)?.textContent ?? null,
   };
 }
@@ -240,6 +251,7 @@ function skeletonCopy(card: Card, sso: boolean) {
     ...formCopy(container, {
       labels: "[data-skeleton-field-label]",
       action: "[data-skeleton-field-action]",
+      terms: "[data-skeleton-sign-up-terms]",
       submit: "[data-skeleton-submit]",
     }),
   };
@@ -261,7 +273,7 @@ afterEach(async () => {
   await i18n.changeLanguage("en");
 });
 
-describe("the auth card skeletons reserve Ory's words in the page's language (w7/092, w7/093)", () => {
+describe("the auth card skeletons reserve Ory's words in the page's language (w7/092, w7/093, w7/109)", () => {
   it.each(SUPPORTED_LANGUAGES)(
     "%s: each card's title, subtitle, form words and footer are the ready card's",
     async (lang) => {
@@ -277,6 +289,9 @@ describe("the auth card skeletons reserve Ory's words in the page's language (w7
         );
         expect(ready.action !== null, `${card} label link`).toBe(
           card === "login",
+        );
+        expect(ready.terms !== null, `${card} terms line`).toBe(
+          card === "registration",
         );
         expect(ready.submit, `${card} submit`).toBeTruthy();
         expect(skeletonCopy(card, sso), `${lang} ${card} sso=${sso}`).toEqual(
@@ -294,6 +309,7 @@ describe("the auth card skeletons reserve Ory's words in the page's language (w7
       footer: "계정이 없으신가요? 가입",
       labels: ["이메일", "비밀번호"],
       action: "계정 복구",
+      terms: null,
       submit: "비밀번호로 로그인",
     });
     await switchLanguage("de");
@@ -351,5 +367,26 @@ describe("the auth card skeletons reserve Ory's words in the page's language (w7
       expect(line!.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(1);
       expect(line!.querySelector(".invisible")).not.toBeNull();
     }
+  });
+
+  it("reserves sign-up's terms line in its ready type, between the fields and the submit (w7/109)", () => {
+    const ready = render(<ReadyCard card="registration" sso={false} />);
+    const line = ready.container.querySelector('[data-testid="sign-up-terms"]');
+    const readyType = Array.from(line!.classList);
+    ready.unmount();
+    const { container } = render(skeleton("registration", false));
+    const terms = container.querySelector("[data-skeleton-sign-up-terms]");
+    expect(terms).toHaveClass(...readyType);
+    expect(terms!.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(1);
+    expect(terms!.querySelector(".invisible")).not.toBeNull();
+    expect(terms!.querySelector("a")).toBeNull();
+    expect(terms!.nextElementSibling).toBe(
+      container.querySelector("[data-skeleton-submit]"),
+    );
+    expect(terms!.previousElementSibling).toBe(
+      Array.from(container.querySelectorAll("[data-skeleton-field-label]"))
+        .at(-1)!
+        .closest(".flex-col"),
+    );
   });
 });

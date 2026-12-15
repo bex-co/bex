@@ -131,3 +131,12 @@ What the page does not say:
 - **Which GitLab and Bitbucket.** It names the providers, not self-managed GitLab or Bitbucket Data Center. bex offers gitlab.com and Bitbucket Cloud.
 - **The address a provider sign-up gets.** bex takes the provider's verified email: GitLab's `email_verified`, and Bitbucket's primary confirmed address (the only one Dex's connector accepts).
 - **The same account for login and deployment.** bex's Git connections are GitHub only (`.pm/DO_NOT_DO.md` rejects GitLab and Bitbucket Git connections), so the rule can only concern GitHub, which `w7/m468` does not change.
+
+## Sign-up terms (w7/109)
+
+Read 2026-12-14 for `w7/109` from Render's dashboard bundle (`dashboard.render.com/assets/index-CyDLP_q0.js`, the `/register` page).
+
+- **Words.** "By signing up you agree to our terms of service and privacy policy." Each phrase is a link: "terms of service" to `render.com/terms`, "privacy policy." (the period inside the link) to `render.com/privacy`. Both open in a new tab (`target="_blank"`).
+- **Place.** Inside the e-mail form, below the Email and Password fields and directly above "Create Account". It is in the form even when the user arrives from a provider and only has to confirm the e-mail.
+- **Type.** Render's `type-body-01` (14 px on a 20 px line) in its secondary text colour.
+- **What bex does.** The sign-up card shows the line above "Sign up" on both of Kratos's steps (e-mail and name, then the password). The links go to bex.co's Terms of Service and Privacy Policy in the reader's language, and the line is translated into all eight dashboard languages. The period sits outside the link. The card's loading skeleton keeps room for the line.

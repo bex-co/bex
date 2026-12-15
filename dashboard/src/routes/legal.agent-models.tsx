@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { AGENT_MODEL_TERMS_URL } from "@/features/legal/lib/agent-model-terms-url";
+import { AGENT_MODEL_TERMS_URL } from "@/features/legal/lib/bex-legal-url";
 
 // The agent model usage terms are a section of the bex.co Terms of Service
 // (ADR091 D8). This keeps links to the dashboard copy, published 2026-11-12,

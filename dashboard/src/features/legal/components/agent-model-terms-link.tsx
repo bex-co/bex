@@ -1,5 +1,5 @@
 import { useTranslations } from "@/common/hooks/use-translations";
-import { agentModelTermsUrl } from "@/features/legal/lib/agent-model-terms-url";
+import { agentModelTermsUrl } from "@/features/legal/lib/bex-legal-url";
 
 const LINK_CLASS = "underline underline-offset-4";
 

@@ -23,6 +23,10 @@ import {
   WebhookCreatorFrame,
 } from "@/features/webhooks/components/webhook-created-by-line";
 import { EnvironmentSectionHeader } from "@/features/environments/components/environment-section-header";
+import {
+  SIGN_UP_TERMS_CLASS,
+  SignUpTerms,
+} from "@/features/legal/components/sign-up-terms";
 import { EnvironmentEmptyCardSkeleton } from "@/features/environments/components/environment-empty-card";
 import { EnvironmentSettingsNavigation } from "@/features/environments/components/environment-settings-navigation";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
@@ -3125,8 +3129,8 @@ export function LoginWidgetSkeleton({
   );
 }
 
-/** Sign-up's first step: e-mail and name, then "Sign up" (Kratos asks for the
- *  password on the next one). */
+/** Sign-up's first step: e-mail and name, Render's terms line (w7/109), then
+ *  "Sign up" (Kratos asks for the password on the next one). */
 export function RegistrationWidgetSkeleton({
   ssoProviders,
 }: {
@@ -3137,6 +3141,14 @@ export function RegistrationWidgetSkeleton({
     <OryAuthCardSkeleton flow="registration" ssoProviders={ssoProviders}>
       <FieldSkeleton label={t("auth.profileEmailLabel")} />
       <FieldSkeleton label={t("auth.profileNameLabel")} />
+      <span
+        data-skeleton-sign-up-terms
+        className={cn("relative w-fit max-w-full", SIGN_UP_TERMS_CLASS)}
+      >
+        <ReservedText>
+          <SignUpTerms placeholder />
+        </ReservedText>
+      </span>
       <ReservedOryButton afterInput data-skeleton-submit>
         {t("oryCard.registrationSubmit")}
       </ReservedOryButton>

@@ -4,7 +4,7 @@ import { PricingWithTerms } from "@/features/legal/components/agent-model-terms-
 import {
   AGENT_MODEL_TERMS_URL,
   agentModelTermsUrl,
-} from "@/features/legal/lib/agent-model-terms-url";
+} from "@/features/legal/lib/bex-legal-url";
 
 describe("PricingWithTerms", () => {
   it("opens the terms on bex.co in a new tab", () => {

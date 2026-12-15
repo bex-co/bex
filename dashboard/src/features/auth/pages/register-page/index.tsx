@@ -2,7 +2,7 @@ import { useLoaderData, useSearch } from "@tanstack/react-router";
 import { Registration } from "@ory/elements-react/theme";
 import { useOryFlow, clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
 import { useOryConfig } from "@/common/lib/ory/config";
-import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { oryRegistrationFormOverrides } from "@/common/lib/ory/registration-form-overrides";
 import { stashAuthNext } from "@/features/auth/lib/auth-next";
 import { RegistrationWidgetSkeleton } from "@/common/components/route-skeletons";
 import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-providers";
@@ -32,7 +32,7 @@ export default function RegisterPage() {
         <Registration
           flow={flow}
           config={oryConfig}
-          components={oryAuthFormOverrides}
+          components={oryRegistrationFormOverrides}
           onSuccess={() => {
             clearStoredOryFlow("registration");
             // ADR075 D3/D8 (w6/m42, revised 2026-08-20): registration mints a
