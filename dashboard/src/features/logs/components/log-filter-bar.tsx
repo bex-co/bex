@@ -67,6 +67,7 @@ import {
   STRUCTURED_FILTER_KEYS,
   type LogFilters,
   type LogTypeFilter,
+  type StructuredFilterKey,
   LOG_METHODS,
   withoutInstanceFilter,
 } from "../types";
@@ -231,8 +232,18 @@ export function LogFilterBar({
       lineFilters,
     }),
   );
+  // The hosts a `host:` chip lists while it is typed (Render's Common filter
+  // values), read only then and from the lines the search and path match:
+  // the store samples them from request lines, a read of about a second that
+  // polling made every open tab pay (w22/m1131). The chip's own host is left
+  // out, so the hosts it could change to stay listed.
+  const [valueField, setValueField] = useState<StructuredFilterKey | null>(
+    null,
+  );
   const hosts = useLogLabelValues(resource, LOG_LABEL_HOST, {
-    skip: !servesRequests,
+    skip: !servesRequests || valueField !== LOG_LABEL_HOST,
+    lineFilters: lineFilters && { ...lineFilters, host: "" },
+    onDemand: true,
   });
   // The Request host hint names the service's verified domains, as Render's
   // `ServerVerifiedDomains` does, not the hosts requests used: a quiet
@@ -400,6 +411,7 @@ export function LogFilterBar({
           host: hosts,
         }}
         examples={hostHint ? { host: hostHint } : undefined}
+        onEditField={setValueField}
         inputRef={searchRef}
         // Uneditable until handlers attach: text typed into the server HTML
         // is wiped by hydration (w4/m219).

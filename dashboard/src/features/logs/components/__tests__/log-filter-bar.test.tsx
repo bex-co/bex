@@ -202,7 +202,8 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(screen.getByRole("option", { name: "500" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "200" })).toBeNull();
     expect(screen.queryByRole("option", { name: "404" })).toBeNull();
-    // Every picker narrows by the same search; the host hint does not.
+    // Every picker narrows by the same search (a host: chip's values too,
+    // read only while it is typed: log-filter-bar-discovery.test.tsx).
     for (const label of ["level", "method", "statusCode", "instance"]) {
       expect(discovered).toHaveBeenCalledWith(
         label,
@@ -211,10 +212,6 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
         }),
       );
     }
-    expect(discovered).not.toHaveBeenCalledWith(
-      "host",
-      expect.objectContaining({ lineFilters: expect.anything() }),
-    );
   });
 
   it("keeps a picked value the search's lines no longer carry", async () => {

@@ -1,17 +1,17 @@
 # w22 · m1131 — A web service's Logs tab reads host values only while a host filter is typed, as Render's Common filter values are, so a poll's label batch stops costing 1.3 s
 
-**Worker:** worker22 **Goal:** an open Logs tab stops asking Loki for a seven-day sample of request lines every 25 seconds. The host values are read when someone types a `host:` filter, as the datastore and project log views already do, and the other labels' batch answers in well under a quarter of a second. **Status:** todo
+**Worker:** worker22 **Goal:** an open Logs tab stops asking Loki for a seven-day sample of request lines every 25 seconds. The host values are read when someone types a `host:` filter, as the datastore and project log views already do, and the other labels' batch answers in well under a quarter of a second. **Status:** todo (t001, t002, t004, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The service log filter bar reads `host` only while a `host:` chip is being edited | 1h | — |
-| [t002](t002.md) | The Metrics page's Network card never holds a batch with its `host` read | 30m | — |
+| [t001](done/t001.md) | The service log filter bar reads `host` only while a `host:` chip is being edited — **DONE** | 1h | — |
+| [t002](done/t002.md) | The Metrics page's Network card never holds a batch with its `host` read — **DONE** | 30m | — |
 | [t003](t003.md) | Production: a QA session with a web service's Logs tab open, before and after | 45m | t001, t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~3h50m**.

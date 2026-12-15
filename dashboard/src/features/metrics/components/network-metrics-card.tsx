@@ -177,12 +177,17 @@ export function NetworkMetricsCard({
   );
   // Host: discovered from the App's request-log hosts via the logs
   // label-values read, the source the Logs tab uses, so it lists only hosts
-  // the App actually serves (w5/m58).
+  // the App actually serves (w5/m58). Read each time its menu opens, alone,
+  // as the Logs tab reads them while a host is typed: the store samples them
+  // from request lines, about a second a read, which a poll made every open
+  // page pay and every read batched with it wait for (w22/m1131).
   const [localHosts, setLocalHosts] = useState<string[]>([]);
   const hosts = proPlan ? (hostsProp ?? localHosts) : NO_VALUES;
   const setHosts = onHostsChange ?? setLocalHosts;
+  const [hostMenuOpen, setHostMenuOpen] = useState(false);
   const discoveredHosts = useLogLabelValues(resource, "host", {
-    skip: !servesRequests || !proPlan,
+    skip: !servesRequests || !proPlan || !hostMenuOpen,
+    onDemand: true,
   });
   // Path: Render's picker lists the paths picked this visit as its recent
   // searches, under the App's recent paths matching the box, read once the
@@ -346,6 +351,7 @@ export function NetworkMetricsCard({
                   allLabel={t("metrics.hostAll")}
                   filterPlaceholder={t("metrics.hostSearch")}
                   emptyText={t("metrics.filterNoResults")}
+                  onOpenChange={setHostMenuOpen}
                   className={proPlan ? FILTER_CLASS : "w-full"}
                 />
               )}

@@ -17,13 +17,14 @@ import {
 // w4/178: discovery refreshes while the page stays open, keeps its last
 // answer through a transient failure, and skips work while the tab is hidden.
 
-type Reply = { values?: string[]; fail?: boolean };
+type Reply = { values?: string[]; fail?: boolean; delayMs?: number };
 
 // Every operation is named in `operations`; a label read is counted and its
 // variables recorded, and anything else is refused.
 function transport(replies: Reply[]) {
   let calls = 0;
   const variables: Record<string, unknown>[] = [];
+  const contexts: Record<string, unknown>[] = [];
   const operations: string[] = [];
   const client = new ApolloClient({
     cache: new InMemoryCache(),
@@ -36,18 +37,23 @@ function transport(replies: Reply[]) {
             return;
           }
           variables.push(operation.variables);
+          contexts.push(operation.getContext());
           const reply = replies[Math.min(calls, replies.length - 1)];
           calls++;
-          if (reply.fail) {
-            observer.error(new Error("log store unavailable"));
-            return;
-          }
-          observer.next({ data: { logLabelValues: reply.values ?? [] } });
-          observer.complete();
+          const answer = () => {
+            if (reply.fail) {
+              observer.error(new Error("log store unavailable"));
+              return;
+            }
+            observer.next({ data: { logLabelValues: reply.values ?? [] } });
+            observer.complete();
+          };
+          if (reply.delayMs) setTimeout(answer, reply.delayMs);
+          else answer();
         }),
     ),
   });
-  return { client, calls: () => calls, variables, operations };
+  return { client, calls: () => calls, variables, contexts, operations };
 }
 
 function Probe() {
@@ -188,6 +194,90 @@ describe("useLogLabelDiscovery line filters", () => {
     });
     await tick(RESOURCE_POLL_INTERVAL_MS * 3);
     expect(calls()).toBe(1);
+  });
+});
+
+// w22/m1131: a read made only while its values are shown (a `host:` chip
+// being typed, the Metrics page's Host menu): `host` is sampled from request
+// lines, about a second a read, so it is never polled, asks again each time
+// it is shown, and goes alone rather than holding the reads batched with it.
+describe("useLogLabelDiscovery on demand", () => {
+  function OnDemandProbe({ shown }: { shown: boolean }) {
+    const { values, resolved } = useLogLabelDiscovery("srv-1", "host", {
+      skip: !shown,
+      onDemand: true,
+    });
+    return (
+      <p data-testid="probe">
+        {resolved ? "resolved" : "unresolved"}:{values.join(",")}
+      </p>
+    );
+  }
+
+  function mountOnDemand(client: ApolloClient, shown: boolean) {
+    const ui = (next: boolean) => (
+      <ApolloProvider client={client}>
+        <OnDemandProbe shown={next} />
+      </ApolloProvider>
+    );
+    const view = render(ui(shown));
+    return (next: boolean) => view.rerender(ui(next));
+  }
+
+  it("reads nothing until shown, then once, alone, and is never polled", async () => {
+    const { client, calls, contexts } = transport([
+      { values: ["web.onbex.co"] },
+    ]);
+    const show = mountOnDemand(client, false);
+    await tick(RESOURCE_POLL_INTERVAL_MS * 2);
+    expect(calls()).toBe(0);
+    show(true);
+    await tick(0);
+    expect(probe()).toBe("resolved:web.onbex.co");
+    expect(calls()).toBe(1);
+    expect(contexts[0]).toMatchObject({ unbatched: true });
+    await tick(RESOURCE_POLL_INTERVAL_MS * 3);
+    expect(calls()).toBe(1);
+  });
+
+  it("asks again each time it is shown, over the last answer", async () => {
+    const { client, calls } = transport([
+      { values: ["web.onbex.co"] },
+      { values: ["new.example.com", "web.onbex.co"], delayMs: 1000 },
+    ]);
+    const show = mountOnDemand(client, true);
+    await tick(0);
+    expect(probe()).toBe("resolved:web.onbex.co");
+    show(false);
+    await tick(RESOURCE_POLL_INTERVAL_MS);
+    expect(calls()).toBe(1);
+    show(true);
+    await tick(0);
+    expect(calls()).toBe(2);
+    // The last answer while the new one is read.
+    expect(probe()).toBe("resolved:web.onbex.co");
+    await tick(1000);
+    expect(probe()).toBe("resolved:new.example.com,web.onbex.co");
+  });
+
+  it("keeps the last answer when asking again fails", async () => {
+    const { client } = transport([
+      { values: ["web.onbex.co"] },
+      { fail: true },
+    ]);
+    const show = mountOnDemand(client, true);
+    await tick(0);
+    show(false);
+    show(true);
+    await tick(0);
+    expect(probe()).toBe("resolved:web.onbex.co");
+  });
+
+  it("stays unresolved when it has never answered", async () => {
+    const { client } = transport([{ fail: true }]);
+    mountOnDemand(client, true);
+    await tick(0);
+    expect(probe()).toBe("unresolved:");
   });
 });
 

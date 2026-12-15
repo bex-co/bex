@@ -63,6 +63,13 @@ export interface LogLineFilters {
   host: string;
 }
 
+/** How a label read is made: see useLogLabelDiscovery. */
+interface LogLabelReadOptions {
+  skip?: boolean;
+  lineFilters?: LogLineFilters;
+  onDemand?: boolean;
+}
+
 /**
  * Discovered values for one log label (level/instance/method/statusCode) of an
  * App — bex-api's `logLabelValues` query, backed by the durable store's
@@ -74,6 +81,13 @@ export interface LogLineFilters {
  * the text is matched as its rows are (display text). Such a read scans those
  * lines, so it is made once per search rather than polled.
  *
+ * `onDemand` reads only while the caller shows the values (`skip` false):
+ * never polled, each lift of `skip` shows the last answer and asks again, and
+ * the read goes in a request of its own. For `host`, which the store samples
+ * from a thousand request lines (about a second): polled, it cost an open
+ * Logs tab that read every 25 s, and bex-api answered the labels batched with
+ * it only once it was done (w22/m1131).
+ *
  * Errors degrade to an empty list with `resolved: false`: without the store
  * (local dev, `BEX_LOKI_URL` unset) discovery 503s, so the dropdown offers no
  * discovered values — the static fallbacks the filter bar merges in keep it
@@ -83,15 +97,13 @@ export interface LogLineFilters {
 export function useLogLabelDiscovery(
   resource: string,
   label: string,
-  {
-    skip = false,
-    lineFilters,
-  }: { skip?: boolean; lineFilters?: LogLineFilters } = {},
+  { skip = false, lineFilters, onDemand = false }: LogLabelReadOptions = {},
 ): LogLabelDiscovery {
   const text = lineFilters?.text || undefined;
   const path = lineFilters?.path ? [lineFilters.path] : undefined;
   const host = lineFilters?.host ? [lineFilters.host] : undefined;
-  const narrowed = text !== undefined || path !== undefined || host !== undefined;
+  const narrowed =
+    text !== undefined || path !== undefined || host !== undefined;
   // Discovery keeps up with traffic while the page stays open: a method or
   // status first seen after load becomes selectable on the next visible poll
   // instead of after a reload (w4/178). Apollo's cache-first default would
@@ -109,8 +121,11 @@ export function useLogLabelDiscovery(
     },
     errorPolicy: "all",
     skip,
-    pollInterval: narrowed ? 0 : RESOURCE_POLL_INTERVAL_MS,
+    pollInterval: narrowed || onDemand ? 0 : RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
+    ...(onDemand
+      ? { fetchPolicy: "cache-and-network", context: { unbatched: true } }
+      : {}),
   });
 
   const answered =
@@ -132,7 +147,7 @@ export function useLogLabelDiscovery(
 export function useLogLabelValues(
   resource: string,
   label: string,
-  options: { skip?: boolean } = {},
+  options: LogLabelReadOptions = {},
 ): string[] {
   return useLogLabelDiscovery(resource, label, options).values;
 }

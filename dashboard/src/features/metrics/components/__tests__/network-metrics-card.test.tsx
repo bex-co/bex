@@ -42,9 +42,20 @@ vi.mock("@/features/metrics/hooks/use-metrics-filter-values", () => ({
   },
 }));
 // Host discovery reuses the logs label-values read (also Apollo) — stub it the
-// same way so the Host dropdown has options without an ApolloProvider (w5/m58).
+// same way so the Host dropdown has options without an ApolloProvider (w5/m58),
+// and record how it was asked: only while its menu is open (w22/m1131).
+const hostDiscovery = vi.hoisted(() => ({
+  options: [] as ({ skip?: boolean; onDemand?: boolean } | undefined)[],
+}));
 vi.mock("@/features/logs/hooks/use-log-label-values", () => ({
-  useLogLabelValues: () => ["web.onbex.co", "www.example.com"],
+  useLogLabelValues: (
+    _resource: string,
+    _label: string,
+    options?: { skip?: boolean; onDemand?: boolean },
+  ) => {
+    hostDiscovery.options.push(options);
+    return options?.skip ? [] : ["web.onbex.co", "www.example.com"];
+  },
 }));
 // The Path picker's suggestions read (Apollo), stubbed at the hook boundary:
 // what it was asked for, and what it answers (w6/m870).
@@ -178,6 +189,7 @@ describe("NetworkMetricsCard", () => {
     workspace.plan = undefined;
     discovery.codes = ["404"];
     discovery.options = [];
+    hostDiscovery.options = [];
     pathSuggestions.paths = ["/api/users", "/health"];
     pathSuggestions.calls = [];
     mockUseMetrics.mockReset();
@@ -562,6 +574,27 @@ describe("NetworkMetricsCard", () => {
     expect(optionNames("Host")).toEqual(["web.onbex.co", "www.example.com"]);
     await user.type(screen.getByPlaceholderText("Search hosts"), "www");
     expect(optionNames("Host")).toEqual(["www.example.com"]);
+  });
+
+  // w22/m1131: a host is sampled from request lines, about a second a read,
+  // so the card reads them while its Host menu is open, and never polls them.
+  it("reads the hosts only while the Host menu is open, on demand", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockReturnValue(emptyResult());
+
+    renderCard();
+    expect(hostDiscovery.options.length).toBeGreaterThan(0);
+    expect(hostDiscovery.options.every((o) => o?.skip)).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Host: All" }));
+    expect(hostDiscovery.options.at(-1)).toEqual({
+      skip: false,
+      onDemand: true,
+    });
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Host" })).toBeNull();
+    expect(hostDiscovery.options.at(-1)?.skip).toBe(true);
   });
 
   it("ORs several picked hosts on requests and latency but never bandwidth (w5/m58, w6/m870)", async () => {
