@@ -395,7 +395,7 @@ func (s AutomationSchedule) Advance(due, now time.Time) (fireAt time.Time, next 
 		}
 		if missed == maxMissedTicks {
 			// Too many to walk: find the latest tick directly.
-			latest := c.latestAtOrBefore(now)
+			latest := c.latestAtOrBefore(now, cur)
 			if latest.Before(cur) {
 				latest = cur
 			}
@@ -410,22 +410,27 @@ func (s AutomationSchedule) Advance(due, now time.Time) (fireAt time.Time, next 
 	}
 }
 
-// latestAtOrBefore finds the last tick <= now by looking back over doubling
-// windows, so the walk stays short however long the outage was.
-func (c *compiledSchedule) latestAtOrBefore(now time.Time) time.Time {
-	for w := minScheduleInterval; w < 400*24*time.Hour; w *= 2 {
-		t, ok := c.next(now.Add(-w))
-		if !ok || t.After(now) {
-			continue
+// latestAtOrBefore finds the last tick <= now at or after from (itself a
+// tick <= now) by binary search over next, so the walk stays short however
+// long the outage was. Walking forward from the first tick of a window
+// instead can stop at the walk cap mid-season and return a tick that is
+// not the latest (a dense season that ended months ago, revisited after a
+// long pause).
+func (c *compiledSchedule) latestAtOrBefore(now, from time.Time) time.Time {
+	lo, hi := from, now
+	for hi.Sub(lo) > time.Minute {
+		mid := lo.Add(hi.Sub(lo) / 2)
+		if n, ok := c.next(mid); ok && !n.After(now) {
+			lo = n
+		} else {
+			hi = mid
 		}
-		for range maxMissedTicks {
-			n, ok := c.next(t)
-			if !ok || n.After(now) {
-				break
-			}
-			t = n
-		}
-		return t
 	}
-	return time.Time{}
+	for {
+		n, ok := c.next(lo)
+		if !ok || n.After(now) || !n.After(lo) {
+			return lo
+		}
+		lo = n
+	}
 }

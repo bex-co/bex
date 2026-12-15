@@ -428,6 +428,26 @@ func TestAutomationScheduleAdvance(t *testing.T) {
 			t.Fatalf("next = %v", next)
 		}
 	})
+	t.Run("cap across a season gap finds the latest tick", func(t *testing.T) {
+		// A dense Jun+Jul season (17568 five-minute ticks), revisited the
+		// October after next: more than maxMissedTicks ticks separate due
+		// from the latest tick <= now, and the season's end is months
+		// before now. The capped walk must still land on the season's
+		// last tick, not stop mid-season at the cap.
+		seasonal := AutomationSchedule{Frequency: "custom", Cron: "*/5 * * 6,7 *", Timezone: "UTC"}
+		fire, next, missed := seasonal.Advance(
+			time.Date(2025, 6, 1, 0, 0, 0, 0, utc),
+			time.Date(2026, 10, 1, 12, 0, 0, 0, utc))
+		if missed != maxMissedTicks {
+			t.Fatalf("missed = %d, want cap %d", missed, maxMissedTicks)
+		}
+		if want := time.Date(2026, 7, 31, 23, 55, 0, 0, utc); !fire.Equal(want) {
+			t.Fatalf("fire = %v, want the latest tick %v", fire, want)
+		}
+		if next == nil || !next.Equal(time.Date(2027, 6, 1, 0, 0, 0, 0, utc)) {
+			t.Fatalf("next = %v", next)
+		}
+	})
 	t.Run("once", func(t *testing.T) {
 		run := d(1, 10, 0)
 		s := AutomationSchedule{Frequency: "once", RunAt: &run, Timezone: "UTC"}
