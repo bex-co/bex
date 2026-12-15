@@ -1,6 +1,6 @@
 # w22 · m1172 — An agent session's sandbox clones without file contents, so its first model request comes about 40 s sooner
 
-**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** in progress (t001, t002, t003, t005, t006 done; t004 waits for production's pin to carry them, then measures for 7 days)
+**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** blocked (t001, t002, t003, t005, t006 done in `9bcfb28684`; t004 waits for production's pin and the agent image to carry it, then measures for 7 days)
 
 ## Tasks (in order)
 
@@ -24,12 +24,12 @@ Total: **7 tasks, ~5h50m**.
 
 ## Progress (2026-12-15)
 
-- **t001, t002, t003, t005, t006 done.**
+- **t001, t002, t003, t005, t006 done** (`9bcfb28684`).
   - The first clone is `git clone --filter=blob:none`; a remote that answers `filter '…' not supported` gets a full clone in the same attempt (`cloneWithRetry`).
   - A fresh clone's baseline comes from its own refs: a dispatch makes exactly the requests a bare `git clone --filter=blob:none` makes, where it made two more `ls-remote` calls (four requests) before.
   - A checkout that was already there reads both branches in one `ls-remote` and fetches what it lacks in one fetch from `origin`.
   - `hasCommit` is `git rev-list --no-walk --missing=allow-any`, which never fetches. Found while doing t001: in a blobless clone the old `cat-file -e` fetched a missing commit with its whole history, and the delivery check asks about the live base head after every turn, so every turn whose base moved would have downloaded the repository's history again.
-  - The driver times `clone`, `checkout`, `setup` and `first_model_request` in consecutive phases. `first_model_request` ends when the agent is handed the prompt, which the driver can see; the agent sends its model request right after. The status of the turn each sandbox was started for carries them as `boot` (a later turn in the same sandbox has no boot, and a checkout that was already there has no `clone`, so definition of done point 3 counts `clone` against fresh clones), and bex-api exports `bex_agent_session_boot_seconds{phase}` after the turn's terminal CAS, with every series created at startup. [ADR047 § w22/m1172](../../../docs/ADR047-cloud-coding-agent-sessions.md#w22m1172--a-session-clones-without-file-contents-and-its-boot-is-timed-by-phase-2026-12-15) records the design.
+  - The driver times `clone`, `checkout`, `setup` and `first_model_request` in consecutive phases. `first_model_request` ends when the agent is handed the prompt, which the driver can see; the agent sends its model request right after. The status of the turn each sandbox was started for carries them as `boot` (a later turn in the same sandbox has no boot, and a checkout that was already there has no `clone`, so definition of done point 3 counts `clone` against fresh clones), and bex-api exports `bex_agent_session_boot_seconds{phase}` after the turn's terminal CAS, with every series created at startup. [ADR047 § w22/m1172](../../../../docs/ADR047-cloud-coding-agent-sessions.md#w22m1172--a-session-clones-without-file-contents-and-its-boot-is-timed-by-phase-2026-12-15) records the design.
 - **t005 and t006.** `/simplify` shared the commit-push test helper and the origin/<branch> read with the delivery check, ran the clone's local reads together, and passes the boot timer explicitly. Tests cover the blobless clone and a remote that refuses the filter, a dispatch's requests, a later turn's clone of an existing session branch, an unnamed and a missing base branch, a checkout that was already there (one `ls-remote`, one fetch), the agent's commit, rebase onto a moved base and push over smart HTTP, a delivery check that fetches nothing, the boot phases of a dispatching, a later and a failed turn, and bex-api's histogram (series at zero before the first boot, unknown phases and impossible values refused, a failed turn's ended phases observed once). Each failed with its change put back.
 - **t001 step 2, measured on this repository** (889 MiB pack, served over smart HTTP and with the agent image's git 2.39.5):
 
@@ -56,8 +56,8 @@ Total: **7 tasks, ~5h50m**.
   - Every turn gets a fresh sandbox, so later turns pay it again (64 to 68 s).
   - 0 of 900 sessions in 30 days booted from a snapshot. ADR111 builds one only for a repository environment with setup steps (D3, `lego/backend/internal/agentsessions/repo_environment_builds.go`), production has none, and a snapshot is refused once the agent image changes, which it does on every deploy.
   - `git-setup.ts` runs a plain `git clone`, then 2 to 3 `ls-remote` calls for the delivery baseline, each a token mint (p50 0.38 s).
-- **How Devin does it:** Devin builds a snapshot when a repository is added and only pulls the latest code at session start ([ADR111](../../../docs/ADR111-agent-repo-environment-snapshots.md) quotes its documentation).
-- **Goal linkage:** pillar 5, [ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md). Every turn of every session waits for this before the agent does anything.
+- **How Devin does it:** Devin builds a snapshot when a repository is added and only pulls the latest code at session start ([ADR111](../../../../docs/ADR111-agent-repo-environment-snapshots.md) quotes its documentation).
+- **Goal linkage:** pillar 5, [ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md). Every turn of every session waits for this before the agent does anything.
 - **Expected outcome:** the agent starts about 35 to 40 s sooner on every turn, and the boot is timed by phase.
 - **Why now:** it is the largest avoidable wait on the agent path, paid on every turn, and the fix is local to the driver.
 - **Follow-up, filed only after t004 measures:** if sandbox running → first model request stays above 15 s at p50, file a clone-only snapshot for every repository a session or automation uses, rebuilt when the agent image changes, as Devin does. That amends ADR111 D3, which refuses Build now with `AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD`, and touches REST, GraphQL, MCP and the dashboard, so it is its own milestone with a Devin parity task.
