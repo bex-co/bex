@@ -2367,6 +2367,21 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		(patch.EnableHighAvailability != nil && *patch.EnableHighAvailability != d.Spec.HighAvailability) ||
 		(patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas)) ||
 		(patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler)
+	// Admission first: the storage step and wait and the plan-capacity
+	// rules are pure functions of the stored database and the patch, so an
+	// invalid billed PATCH is refused on its own merits under enforcement
+	// rather than masked by the billing refusal a valid one meets below —
+	// as UpdateDisk's validation answers before its gates in apps. The
+	// lookups after the gates (the one-free rule, name availability) stay
+	// behind them.
+	if err := checkPostgresPatchAdmission(d, patch); err != nil {
+		return err
+	}
+	if patch.DiskSizeGB != nil {
+		if err := CheckStorageIncreaseWait(d, patchPlanID(d, patch), *patch.DiskSizeGB, s.Now()); err != nil {
+			return err
+		}
+	}
 	switch {
 	case planChanged:
 		if err := s.RequirePlanBilling(ctx, d.Labels[core.LabelTenant], tiers.Postgres.CanonicalID(*patch.Plan)); err != nil {
@@ -2379,14 +2394,6 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		}
 	case billedChange:
 		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
-			return err
-		}
-	}
-	if err := checkPostgresPatchAdmission(d, patch); err != nil {
-		return err
-	}
-	if patch.DiskSizeGB != nil {
-		if err := CheckStorageIncreaseWait(d, patchPlanID(d, patch), *patch.DiskSizeGB, s.Now()); err != nil {
 			return err
 		}
 	}
