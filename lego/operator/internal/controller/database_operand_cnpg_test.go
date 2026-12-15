@@ -40,9 +40,10 @@ import (
 // build of 1.30.1, whose instance manager keeps an extension whose library the
 // cluster preloads (0001, w21/m606), updates installed extensions after
 // major upgrades (0002, w3/m724) and carries pg_ivm's views across them
-// (0003, w8/m110). It must equal
+// (0003, w8/m110), and whose Cluster reconcile reads its RoleBinding and
+// primary Lease before creating them (0004, w22/m1199). It must equal
 // deploy/gitops/base/cnpg-operator.yaml's pin.
-const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.4-8465e401ab1963cf6d6c1b988c5e3b46b75d9bf8@sha256:76731a8c2bc94ce6ca82645b28dca7b86f4ee666747e1d0bfcfd0f594840d7a8"
+const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.5-c4dd82c28d681088e3af28676f122bb5fdeb8ad1@sha256:23b4e2047db406b2972c7f332adeca15e70d77dc80252268ede6fc987bc87234"
 
 // upstreamCNPGImage is the release that build patches, its runtime base. The
 // matrix accepts it only to show what the patch changes: on it, the owner's
