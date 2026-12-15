@@ -276,6 +276,14 @@ func (s *PGStore) EnqueuePushNotifications(ctx context.Context, items []PushNoti
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	batch := &pgx.Batch{}
+	// Take the singleton cursor lock first. Even a stale page locks the row
+	// before checking the WHERE clause. This orders overlapping pages and
+	// keeps identical inserts from racing on the second unique key (event_id).
+	// A failed insert rolls the cursor back with the rest of the batch.
+	batch.Queue(`
+		INSERT INTO push_watermark (id, at, key) VALUES (true, $1, $2)
+		ON CONFLICT (id) DO UPDATE SET at = EXCLUDED.at, key = EXCLUDED.key
+		WHERE (push_watermark.at, push_watermark.key) < (EXCLUDED.at, EXCLUDED.key)`, at, key)
 	for _, item := range items {
 		n := item.Notification
 		batch.Queue(`
@@ -298,8 +306,6 @@ func (s *PGStore) EnqueuePushNotifications(ctx context.Context, items []PushNoti
 				n.TenantID, n.Subject, deviceID, n.SourceEventKey, n.DeliverAt)
 		}
 	}
-	// Never let a stale concurrent dispatcher move the durable cursor backward.
-	batch.Queue(`UPDATE push_watermark SET at = $1, key = $2 WHERE id AND (at, key) < ($1, $2)`, at, key)
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return safePushStoreError(ctx, err)
 	}

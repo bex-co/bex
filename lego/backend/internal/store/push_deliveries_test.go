@@ -138,7 +138,7 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	store := NewPGStore(pool)
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	subject := "push-queue-" + stamp
@@ -177,43 +177,52 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 		t.Fatalf("active destinations = %+v", own)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if _, _, err := store.EnsurePushWatermark(ctx, now.Add(-time.Minute)); err != nil {
+	cursor, _, err := store.EnsurePushWatermark(ctx, now.Add(-time.Minute))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !now.After(cursor) {
+		now = cursor.Add(time.Microsecond)
 	}
 	item := PushNotificationBatchItem{
 		Notification: validPushNotificationForTest(tenant.ID, subject, app.ID, now),
 		DeviceIDs:    []string{"device-0", "device-1"},
 	}
-	start := make(chan struct{})
-	var wait sync.WaitGroup
-	errors := make([]error, 2)
-	for index := range errors {
-		wait.Add(1)
-		go func(index int) {
-			defer wait.Done()
-			<-start
-			errors[index] = store.EnqueuePushNotifications(ctx, []PushNotificationBatchItem{item}, now, "dep-test:ended")
-		}(index)
+	enqueueTogether := func(batches ...[]PushNotificationBatchItem) {
+		t.Helper()
+		start := make(chan struct{})
+		var wait sync.WaitGroup
+		errs := make([]error, len(batches))
+		for i, batch := range batches {
+			wait.Go(func() {
+				<-start
+				errs[i] = store.EnqueuePushNotifications(ctx, batch, now, batch[len(batch)-1].Notification.SourceEventKey)
+			})
+		}
+		close(start)
+		wait.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent enqueue %d: %v", i, err)
+			}
+		}
 	}
-	close(start)
-	wait.Wait()
-	if errors[0] != nil || errors[1] != nil {
-		t.Fatalf("concurrent enqueue errors = %v", errors)
+	checkCounts := func(want int) {
+		t.Helper()
+		var logical, deliveries int
+		if err := pool.QueryRow(ctx, `SELECT
+				(SELECT count(*) FROM push_notifications WHERE tenant_id = $1 AND subject = $2),
+				(SELECT count(*) FROM push_deliveries WHERE tenant_id = $1 AND subject = $2)`,
+			tenant.ID, subject).Scan(&logical, &deliveries); err != nil {
+			t.Fatal(err)
+		}
+		if logical != want || deliveries != 2*want {
+			t.Fatalf("logical=%d deliveries=%d, want %d/%d", logical, deliveries, want, 2*want)
+		}
 	}
-	var logicalCount, deliveryCount int
-	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM push_notifications WHERE tenant_id = $1 AND subject = $2`, tenant.ID, subject,
-	).Scan(&logicalCount); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM push_deliveries WHERE tenant_id = $1 AND subject = $2`, tenant.ID, subject,
-	).Scan(&deliveryCount); err != nil {
-		t.Fatal(err)
-	}
-	if logicalCount != 1 || deliveryCount != 2 {
-		t.Fatalf("logical=%d deliveries=%d, want 1/2", logicalCount, deliveryCount)
-	}
+	single := []PushNotificationBatchItem{item}
+	enqueueTogether(single, single)
+	checkCounts(1)
 
 	unread, err := store.CountUnreadPushNotifications(ctx, tenant.ID, subject, nil)
 	if err != nil || unread != 1 {
@@ -259,8 +268,9 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 
 	// Two replicas lease disjoint device rows.
 	claimed := make([][]DuePushDelivery, 2)
-	errors = make([]error, 2)
-	start = make(chan struct{})
+	errors := make([]error, 2)
+	start := make(chan struct{})
+	var wait sync.WaitGroup
 	for index := range claimed {
 		wait.Add(1)
 		go func(index int) {
@@ -321,5 +331,39 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 	remaining, err := store.ClaimDuePushDeliveries(ctx, now, now.Add(3*time.Minute), 10)
 	if err != nil || len(remaining) != 1 || remaining[0].DeviceID != reclaimed[1].DeviceID {
 		t.Fatalf("remaining retryable = %+v error=%v", remaining, err)
+	}
+
+	// Replicas can see the same page or a partially overlapping page, with
+	// recipients and devices in different orders. Race fresh keys each time.
+	for round := range 3 {
+		event := func(name string) PushNotificationBatchItem {
+			n := item.Notification
+			n.SourceEventKey = fmt.Sprintf("overlap-%d-%s", round, name)
+			n.EventID = ids.Derive(ids.Event, tenant.ID, subject, n.SourceEventKey)
+			return PushNotificationBatchItem{Notification: n, DeviceIDs: item.DeviceIDs}
+		}
+		a, b, c := event("a"), event("b"), event("c")
+		page := []PushNotificationBatchItem{a, b}
+		reversed := b
+		reversed.DeviceIDs = []string{"device-1", "device-0"}
+		enqueueTogether(page, page, []PushNotificationBatchItem{reversed, a},
+			[]PushNotificationBatchItem{c, b}, []PushNotificationBatchItem{reversed, c})
+		checkCounts(1 + 3*(round+1))
+		at, key, err := store.EnsurePushWatermark(ctx, now)
+		if err != nil || !at.Equal(now) || key != c.Notification.SourceEventKey {
+			t.Fatalf("cursor after overlapping batches = %v %q, err %v", at, key, err)
+		}
+	}
+
+	// Reusing the same event ID for a different source is a real conflict.
+	// It must roll back the cursor and keep driver details private.
+	conflict := item.Notification
+	conflict.SourceEventKey = "another-source"
+	err = store.EnqueuePushNotifications(ctx, []PushNotificationBatchItem{{Notification: conflict}}, now.Add(time.Minute), conflict.SourceEventKey)
+	if err == nil || err.Error() != "push delivery store operation failed" {
+		t.Fatalf("expected a redacted conflict error, got %v", err)
+	}
+	if at, _, err := store.EnsurePushWatermark(ctx, now); err != nil || !at.Equal(now) {
+		t.Fatalf("failed batch moved cursor to %v, err %v", at, err)
 	}
 }
