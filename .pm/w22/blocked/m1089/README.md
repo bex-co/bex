@@ -1,6 +1,6 @@
 # w22 · m1089 — bex-api stops being CPU-throttled: a limit sized to its bursts, pprof on loopback, and the replica that spends 2.4× the CPU explained
 
-**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** blocked (t001, t002, t005, t006 done)
+**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** blocked (t001, t002, t003, t005, t006 done; t004's table written 2026-12-15, its seven-day alert check waits)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-api's CPU limit fits its bursts: `limits.cpu` 200m → 1, a request that covers what it uses — **DONE** | 30m | — |
 | [t002](done/t002.md) | bex-api serves pprof on its pod's loopback, as the operator does, and the throttling alert says how to reach it — **DONE** | 40m | — |
-| [t003](t003.md) | Profile the replica that spends 2.4× its sibling's CPU at the same request rate, and name what it runs | 45m | t002 |
+| [t003](done/t003.md) | Profile the replica that spends 2.4× its sibling's CPU at the same request rate, and name what it runs — **DONE** | 45m | t002 |
 | [t004](t004.md) | Production before and after: throttling, same-route latency on both replicas, and the App projection pass | 45m | t001 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t003, t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t003, t004 |
@@ -52,3 +52,59 @@ Total: **7 tasks, ~3h35m**.
   1. t003: take a 60 s CPU profile from each replica at the same time (`kubectl -n bex-system port-forward pod/<bex-api> 6060`, then `go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=60`) and name what the busier one runs.
   2. t004: write the before and after table from the 24 hours after the rollout, excluding each pod's first 15 minutes (the pin's rollout restarts them again).
   3. Park again until 2026-12-20T23:00Z for definition of done point 2, seven days without `BexPlatformContainerCPUThrottled` for a bex-api pod, then t007.
+
+## Gate cleared, t003 profiled, t004's table, parked again (2026-12-14)
+
+- **Gate (verified evidence):** production pin `011ba2f04197` (`f45500bd95`, 2026-12-14T20:38Z) carries `a0c8b6849a` (`git merge-base --is-ancestor a0c8b6849a 011ba2f04197`), as do the two pins before it. Production runs it: both `bex-system/bex-api` pods (ReplicaSet `7788cb4c74`, started 20:45Z) run that pin's `bex-operator` digest with `BEX_PPROF_ADDR=127.0.0.1:6060`, `limits.cpu: 1` and `requests.cpu: 100m`, and pprof answered over `kubectl port-forward`. Every port-forward was stopped afterwards, and the profiles stay out of the repository.
+
+### t003: what the busier replica runs (definition of done point 5)
+
+- **How:** a 60 s CPU profile from each replica at the same time, 2026-12-14T23:57:50Z to 23:58:53Z (`/debug/pprof/profile?seconds=60` over `kubectl -n bex-system port-forward pod/<bex-api> <port>:6060`, read with `go tool pprof -top -cum`). Over the 3 hours before, `vw92c` used 0.120 cores and `9rrq6` 0.093, at 0.46 and 0.47 requests a second, and neither was throttled in more than 0.3% of its periods.
+- **Both replicas run the same work, and most of it is one loop.** The profiles hold 5.98 s and 4.51 s of samples (1.33×):
+
+  | Where the samples are | `vw92c` (busier) | `9rrq6` |
+  | --- | --- | --- |
+  | `store.(*NamespaceReconciler).ReconcileOnce` → `ensureNamespace` → `applyObject` (a client `Create`, then a `Get` after `AlreadyExists`) | 2.00 s (33%) | 1.58 s (35%) |
+  | The HTTP/2 client goroutines that carry bex-api's API server requests, almost all of them this loop's (`http2.(*clientStream).doRequest`, `(*ClientConn).readLoop`) | 2.44 s (41%) | 1.82 s (40%) |
+  | Scheduler and runtime | 0.62 s (10%) | 0.36 s (8%) |
+  | Every other background loop (the App projection pass `store.(*Reconciler).timedReconcileOnce` 0.22 s and 0.16 s, `apps.(*CheckedDeployWorker).tick` 0.08 s and 0.07 s, the rest under 0.03 s each) | 0.43 s (7%) | 0.33 s (7%) |
+  | GC | 0.25 s (4%) | 0.28 s (6%) |
+  | Serving HTTP (`net/http.(*conn).serve`) | 0.08 s (1.3%) | 0.05 s (1.1%) |
+
+  The top flat frame on both is `internal/runtime/syscall/linux.Syscall6` (25% and 23%), under `crypto/tls.(*Conn).Write` and `Read` on the API server connection.
+
+- **The loop:** every 60 s, each replica re-applies every managed object in the cluster's 174 managed tenant namespaces (340 ResourceQuotas, 170 LimitRanges, 765 NetworkPolicies, 680 RoleBindings and the Namespaces themselves). Each object costs a `Create` that the API server refuses as `AlreadyExists`, then a `Get`, and each namespace adds three NetworkPolicy `List`s and one RoleBinding `List`. Goroutine dumps every 8 s or so, from 2026-12-15T00:02:49Z to 00:11Z, found the pass in flight in 25 of 60 samples on `vw92c` and 23 of 60 on `9rrq6`: about 23 to 25 s of every minute on each replica.
+- **Why one replica spends more:** it does not run a different loop. Diffing the two profiles puts 1.04 s of the 1.47 s gap in this loop's API server traffic, 0.26 s in the scheduler and 0.10 s in the other loops. The busier replica pays more for the same calls: its pass stays in flight longer, and its App projection pass is slower too (0.99 s against 0.70 s since 20:45Z). The gap follows the pod, not the request rate or the node. The lighter pod's node runs 1.9 times the container CPU of the busier pod's (0.94 against 0.50 cores). It also changes from one rollout to the next: 2.0× in pair `6f8878db8d` (0.126 against 0.063 cores) and 1.2 to 1.3× in the three pairs since. Each replica holds a single long-lived HTTP/2 connection to one of the three API servers, and the two pods of today's pair hold theirs to different ones (Cilium's conntrack on each node). That is the likeliest difference, but this run did not measure the three API servers' latencies.
+- **Follow-up:** [w22/m1129](../../m1129/README.md) already owns the fix. A pass will read each managed kind once and write only what is missing or differs, and that milestone's definition of done counts the requests. So no new item is filed. After it, a pass is about five `List`s a replica, so the API server a replica is pinned to stops mattering for this loop.
+
+### t004: before and after (definition of done points 1, 3 and 4)
+
+- **Window:** 2026-12-13T22:37Z, when Argo applied the limit, to 2026-12-14T22:37Z. Five pairs of pods ran in it as pins rolled. Ten more ReplicaSets came and went within 15 minutes while rollouts stepped through, and count for nothing. Each pod's first 15 minutes are left out, as in the before sample, and so are the two pods that started before the window, which ran the old 200m spec until 23:38Z.
+- **Reproduce:** `kubectl -n monitoring port-forward svc/prometheus-server 19090:80`. Sum `increase(…[5m])` per pod at a 5-minute step over the window, and drop each sample whose 5 minutes start within 15 minutes of the pod's `kube_pod_start_time`. The series are `container_cpu_cfs_throttled_periods_total` over `container_cpu_cfs_periods_total{container="api"}`, `bex_api_http_request_duration_seconds_{sum,count,bucket}` by `route` (`GET /metrics` is a route of it), and `bex_controlplane_reconcile_pass_seconds_{sum,count}`.
+
+| Point | Measure | Before (2026-12-13, throttled / unthrottled) | After: all pods | After: worst pod | Bound | Holds |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `api` throttled CFS periods | 5-minute samples: median 11.7%, p90 60%; one replica 84% over 3 h | 5-minute samples: median 0.13%, p90 0.55%, none at 5% | 0.64% (`6f8878db8d-8tj75`), worst 5-minute sample 1.9% | ≤ 5% per replica | **yes** |
+| 3 | `/v1/agent-session-model-credentials` mean | 0.119 s / 0.069 s | 0.087 s (3,700 requests) | 0.119 s (`7788cb4c74-vw92c`) | ≤ 0.07 s | **no**: alike on both replicas, slower on both (below) |
+| 3 | `/v1/agent-session-credentials` p95 | 0.849 s / 0.489 s | 0.495 s (858 requests) | 0.875 s (`7788cb4c74-vw92c`, 37 requests) | ≤ 0.5 s | **yes** for all pods together and 9 of 10 pods (below) |
+| 3 | `GET /metrics` mean | 0.120 s / 0.012 s | 0.016 s (10,571 scrapes) | 0.025 s (`5475fc5f89-2m2wt`) | ≤ 0.015 s | **no**: alike on both replicas, larger answer (below) |
+| 4 | App projection pass mean | 2.7 s / 0.85 s | 0.802 s (6,032 passes) | 1.024 s (`5475fc5f89-2m2wt`) | ≤ 1 s per replica | **9 of 10 pods**; one by 0.024 s (below) |
+
+Per pair, busier pod first:
+
+| Pair | Hours counted | Throttled | Model-credentials mean | Agent-session-credentials p95 | `GET /metrics` mean | Projection pass mean | CPU (cores) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `587474c5d7` | 1.6 | 0.16% / 0.07% | 0.070 / 0.064 s | 0.487 / 0.487 s | 0.006 / 0.004 s | 0.757 / 0.524 s | 0.085 / 0.058 |
+| `6f8878db8d` | 6.3 / 6.0 | 0.64% / 0.05% | 0.075 / 0.064 s | 0.497 / 0.490 s | 0.015 / 0.007 s | 0.916 / 0.544 s | 0.126 / 0.063 |
+| `5475fc5f89` | 6.2 | 0.38% / 0.09% | 0.105 / 0.089 s | 0.495 / 0.494 s | 0.025 / 0.023 s | 1.024 / 0.689 s | 0.118 / 0.089 |
+| `fbcb755d` | 6.5 | 0.17% / 0.14% | 0.093 / 0.096 s | 0.498 / 0.492 s | 0.018 / 0.014 s | 0.998 / 0.692 s | 0.113 / 0.095 |
+| `7788cb4c74` | 1.6 | 0.23% / 0.09% | 0.119 / 0.108 s | 0.875 / 0.487 s | 0.012 / 0.012 s | 0.992 / 0.704 s | 0.126 / 0.099 |
+
+- **Model-credentials mean, a miss with its cause elsewhere:** throttling is gone, and the replicas answer alike, but both got slower as the day went on. The means were 0.064 to 0.075 s until 07:18Z, 0.089 to 0.105 s after it, and 0.108 to 0.119 s after 20:45Z. The profile shows this is not bex-api's CPU, since serving HTTP is about 1% of both profiles. The mint waits on bex-db's spend-ceiling query, which scans every recorded model request of the workspace that holds almost all of them, so its cost grows each day. [w22/m1130](../../m1130/README.md) owns that fix, with its own bound of 0.05 s.
+- **Agent-session-credentials on `vw92c`:** 2 of its 37 requests in 1.6 hours took over 0.5 s. It is the busier replica, the same one t003 names, and too few requests to tell its tail apart from the upstreams the route calls. The other nine pods and all pods together keep 95% within 0.5 s.
+- **`GET /metrics`, a miss with its cause in the answer's size:** the replicas answer it alike, about 6 µs a sample before and after. Each answer is larger now, though. Today's `vw92c` has served 89 distinct routes, against 29 for the before pair, so a scrape carries 2,900 to 4,900 samples instead of about 1,150. That is traffic, not throttling.
+- **Projection pass on `5475fc5f89-2m2wt`:** 1.024 s. The busier pod of every pair runs the pass at 0.76 to 1.02 s and its sibling at 0.52 to 0.70 s, which is the same per-replica gap t003 names.
+- **Point 2, not yet:** `BexPlatformContainerCPUThrottled` fired after the rollout only for `5f56b89dd7-vqnpt`, a pod of the old spec (`limits.cpu` 0.2) that drained until 23:38Z. That alert fired until 23:43Z and was pending until 23:47Z. No pod with the new limit had fired by 2026-12-15T00:12Z.
+- **Gate now:** date gate 2026-12-20T23:00Z, seven days after the rollout. Then:
+  1. t004 step 3: read `ALERTS{alertname="BexPlatformContainerCPUThrottled",pod=~"bex-api-.*"}` from 2026-12-13T23:47Z, after the old-spec pod's alert ended, to the gate. Record point 2 with its date. Re-read points 3 and 4 over the seven days with the method above, and say which misses the 24-hour table explains.
+  2. t007: close the milestone against this record. The misses above have their causes named, and m1129 and m1130 own their fixes.
