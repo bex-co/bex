@@ -183,6 +183,12 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
+- [ ] **112** — [loopx re-dispatches a worker killed by an API error, and its guard stops calling week-old marks live loops](112.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, items 6–7.
+- [ ] **111** — **BLOCKED (an open-source Kratos release that ships the settings-profile hook `verify_new_address`; v26.2.0 is the latest and lacks it. Ory's paid OEL build has it since v26.2.6, and using OEL is the user's decision)** — [Enable Kratos's `verify_new_address` once an open-source release ships it](blocked/111.md) (~1–2h) ← `/recap-fix-by-the-way` 2026-12-14, item 4.
+- [ ] **110** — [ADR018 records Render's sign-up hCaptcha as a divergence awaiting the user's sign-off](110.md) (~20m) ← `/recap-fix-by-the-way` 2026-12-14, item 3.
+- [ ] **109** — [Render's sign-up page says "By signing up you agree to our terms of service and privacy policy."; bex's says nothing](109.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, item 3.
+- [ ] **108** — [`ship-gates.sh` and its guards diff from the merge-base, so a checkout behind `origin/main` is not gated on main's newer changes](108.md) (~45m) ← `/recap-fix-by-the-way` 2026-12-14, item 2.
+- [ ] **107** — [Kratos submits sent over plain HTTP redirect to HTTPS, so one budget per client per Traefik replica remains](107.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, item 1.
 - [x] **105** — [An account email change leaves the Stripe Customer's email on the old address](done/105.md) — **DONE 2026-12-13**. Kratos's after-save profile hook (`response.ignore`) tells bex-api, which moves the Stripe Customer of each workspace whose billing email is the owner's account email to the new one. Proven on Kratos v26.2.0, in dev-7 against a Stripe stand-in, and by a real-Postgres test.
 - [x] **104** — [ADR018's account rows: fix the stale verification row and record the `#AUTH-UPSTREAM` divergences awaiting sign-off](done/104.md) — **DONE 2026-12-13**. The verification row is current, and email change, re-authentication, password change, password reset and CLI tokens are each recorded as awaiting the user's sign-off ← same brainstorm, item 5, widened by `#AUTH-DECLINED`, 2026-12-13.
 - [x] **103** — [Return Render’s Postgres minorVersion and refresh the public OpenAPI pin](done/103.md) — **DONE 2026-12-12** OpenAPI round 13, observed minor on all reads ← w7/m905 drift check, 2026-12-12.
