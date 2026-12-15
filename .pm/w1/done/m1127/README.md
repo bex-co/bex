@@ -30,13 +30,13 @@ Total: **8 tasks, about 4h30m**.
 - **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team can see whether and when the cache was purged and who did it, and knows before enabling that cached hits skip its logs.
-- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../../blocked/m1125/README.md) and [w1/m1126](../../done/m1126/README.md).
+- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../m1125/README.md) and [w1/m1126](../../done/m1126/README.md).
 - **Render parity:** included: the dashboard changes, and t001 may add a system purge event, which reaches REST, GraphQL and MCP's event lists. t001 found that Render's section reads a deploy's purge from its `DeployStarted`, so bex reads `deploy_started` too and no event was added (2026-12-14).
 
 ## Unblock (2026-12-15, `/loopx w1`)
 
 - **Affected:** t004 (its production walk) and t008.
 - **Source:** verified evidence, no user decision. The newest pin on `origin/main` is `02e4a6c9e7` (`chore(deploy): pin platform images to e65ee82b85b8`), and `git merge-base --is-ancestor 29aeec6e94 e65ee82b85b8` succeeds. Production's `dashboard` Deployment runs the image that pin names (`bex-dashboard@sha256:cc677e70a5c8…`).
-- **Remaining gates:** none. The walk needs one Starter fixture, which the user's rule of 2026-12-14 ([w4/850](../../../w4/done/850.md)) allows in `bex-canary`. `bex-canary` is a Scale workspace, and production does not yet carry `58ac6dad61`, so the Settings frame there still leaves out Log Stream and draws Networking's below-Scale view ([w1/m1125](../../blocked/m1125/README.md)'s gate); the walk compares the Edge Caching section within itself, so those do not touch it.
+- **Remaining gates:** none. The walk needs one Starter fixture, which the user's rule of 2026-12-14 ([w4/850](../../../w4/done/850.md)) allows in `bex-canary`. `bex-canary` is a Scale workspace, and production does not yet carry `58ac6dad61`, so the Settings frame there still leaves out Log Stream and draws Networking's below-Scale view ([w1/m1125](../m1125/README.md)'s gate); the walk compares the Edge Caching section within itself, so those do not touch it.
 - **Next:** t004's production walk as written, then t008 closes the milestone when DoD 3 holds.
 - **Outcome (same day):** the walk held, all 32 frame runs matched ([t004](done/t004.md)), and the milestone closed.

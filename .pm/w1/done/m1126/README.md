@@ -30,7 +30,7 @@ Total: **8 tasks, about 4h**.
 - **Not a duplicate of:** [w4/m727](../../../w4/done/m727/README.md) (Free notices on Events, Deploys and General only); [w5/m928](../../../w5/blocked/m928/README.md) owns which plan the gates read (running or saved) and is unshipped. This milestone changes only how a gate looks, so the two can land in either order; whichever lands second keeps the other's predicate.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); an upgrade path where Free blocks a setting.
 - **Expected outcome:** a Free user sees Render's explanation and a one-click way to upgrade on each paid-only setting.
-- **Why now:** it shares the Settings page and its frames with [w1/m1125](../../blocked/m1125/README.md) and [w1/m1127](../m1127/README.md).
+- **Why now:** it shares the Settings page and its frames with [w1/m1125](../m1125/README.md) and [w1/m1127](../m1127/README.md).
 - **Render parity:** included: the dashboard changes; no API change.
 
 ## Triage (2026-12-14, `/loopx w1`)
@@ -41,6 +41,6 @@ Total: **8 tasks, about 4h**.
 
 - **Affected:** t004 (its production walk) and t008.
 - **Source:** verified evidence, no user decision. The newest pin on `origin/main` is `02e4a6c9e7` (`chore(deploy): pin platform images to e65ee82b85b8`), and `git merge-base --is-ancestor e258d21c03 e65ee82b85b8` succeeds. Production's `dashboard` Deployment runs the image that pin names (`bex-dashboard@sha256:cc677e70a5c8…`).
-- **Remaining gates:** none. The walk needs one Free fixture, so it spends nothing. `bex-canary` is a Scale workspace, and production does not yet carry `58ac6dad61`, so its Settings frame still leaves out Log Stream and draws Networking's below-Scale view ([w1/m1125](../../blocked/m1125/README.md)'s gate); the walk tells those apart from this milestone's sections.
+- **Remaining gates:** none. The walk needs one Free fixture, so it spends nothing. `bex-canary` is a Scale workspace, and production does not yet carry `58ac6dad61`, so its Settings frame still leaves out Log Stream and draws Networking's below-Scale view ([w1/m1125](../m1125/README.md)'s gate); the walk tells those apart from this milestone's sections.
 - **Next:** t004's production walk as written, then t008 closes the milestone when DoD 3 holds.
 - **Outcome (same day):** the walk held in all 16 runs ([t004](done/t004.md)), and the milestone closed.
