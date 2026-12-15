@@ -22,12 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
-	"slices"
-	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -37,252 +36,194 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// service_refs.go keeps Blueprint fromService port/hostport references true to
-// the port their target actually serves (w6/m148, ADR089 § Port slice
-// decisions). The apply resolves each one from the target's current serving
-// port and records it here; ServiceRefPropagator rewrites the literal when that
-// port changes or is first discovered.
+const (
+	// Legacy records are inert. Disconnect still removes them.
+	serviceRefsAnnotation = "app.bex.co/service-refs"
+	serviceRefsLabel      = "app.bex.co/has-service-refs"
 
-// serviceRefsAnnotation records, on a consumer App, every port-carrying
-// fromService reference its Blueprint declared: a sorted JSON list of
-// serviceRefRecord. A host-only reference names the immutable slug, so it is
-// never recorded.
-const serviceRefsAnnotation = "app.bex.co/service-refs"
+	initialPortsAnnotation = "app.bex.co/pending-first-ports"
+	initialPortsLabel      = "app.bex.co/awaiting-first-ports"
+)
 
-// serviceRefsLabel marks the Apps that carry serviceRefsAnnotation, so the
-// propagator lists only them (bex-api's client is uncached).
-const serviceRefsLabel = "app.bex.co/has-service-refs"
-
-// serviceRefRecord is one recorded reference: the consumer's env key, the
-// target App's CR name in the same namespace, and the property (port or
-// hostport).
-type serviceRefRecord struct {
-	Key      string `json:"key"`
-	Target   string `json:"target"`
-	Property string `json:"property"`
+// A newly created image may not yet have served a port. Only a literal
+// seeded with the default for that reason can need a one-time correction.
+type initialPort struct {
+	Key      string    `json:"key"`
+	Target   string    `json:"target"`
+	UID      types.UID `json:"uid"`
+	Property string    `json:"property"`
 }
 
-// env is the variable the record resolves to against target (using target's
-// promoted serving port, configured port, or Render's default 10000 while
-// unpromoted, w6/188).
-func (r serviceRefRecord) env(target *appv1alpha1.App) (appv1alpha1.EnvVar, bool) {
-	// Recorded references carry a port; platform copies never are recorded.
-	return hostRef{key: r.Key, property: r.Property}.env(target, "")
-}
-
-// serviceRefsOf reads a consumer's recorded references. A malformed annotation
-// is an error, never an empty list: silently dropping it would stop updates.
-func serviceRefsOf(app *appv1alpha1.App) ([]serviceRefRecord, error) {
-	raw := app.Annotations[serviceRefsAnnotation]
-	if raw == "" {
-		return nil, nil
-	}
-	var refs []serviceRefRecord
-	if err := json.Unmarshal([]byte(raw), &refs); err != nil {
-		return nil, fmt.Errorf("service %s: malformed %s annotation: %w", app.Name, serviceRefsAnnotation, err)
-	}
-	return refs, nil
-}
-
-// encodeServiceRefs is the canonical annotation value: sorted by key, so an
-// unchanged Blueprint re-records an identical string and writes nothing.
-func encodeServiceRefs(refs []serviceRefRecord) string {
+func encodeInitialPorts(refs []initialPort) string {
 	if len(refs) == 0 {
 		return ""
 	}
-	slices.SortFunc(refs, func(a, b serviceRefRecord) int { return strings.Compare(a.Key, b.Key) })
-	b, _ := json.Marshal(refs) // a slice of plain strings cannot fail to marshal
+	b, _ := json.Marshal(refs) // all fields are strings
 	return string(b)
 }
 
-// stampServiceRefs records every applied service's port-carrying references on
-// its App after both apply passes, when every target exists. It writes only
-// metadata, and only when the recorded set changed, so it never opens a deploy
-// and an unchanged re-sync stays a no-op.
-func (s *Service) stampServiceRefs(ctx context.Context, st parsedStack, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App) error {
-	for _, svc := range st.services {
+func setInitialPorts(a *appv1alpha1.App, value string) {
+	if value == "" {
+		delete(a.Annotations, initialPortsAnnotation)
+		delete(a.Labels, initialPortsLabel)
+		return
+	}
+	metav1.SetMetaDataAnnotation(&a.ObjectMeta, initialPortsAnnotation, value)
+	metav1.SetMetaDataLabel(&a.ObjectMeta, initialPortsLabel, "true")
+}
+
+// Once both apply passes have resolved forward references, remember only
+// targets awaiting their first serving port. A sync dropping a reference
+// also cancels its outstanding discovery.
+func (s *Service) recordInitialPorts(ctx context.Context, st parsedStack, serviceApps map[string]*appv1alpha1.App, lookup func(string) *appv1alpha1.App) error {
+	for i := range st.services {
+		svc := &st.services[i]
 		applied := serviceApps[svc.req.Name]
 		if applied == nil {
 			continue
 		}
-		var refs []serviceRefRecord
+		var refs []initialPort
 		for _, ref := range svc.hostRefs {
 			if !ref.carriesPort() {
 				continue
 			}
-			target := lookupTarget(ref.target)
-			if target == nil { // unreachable: the apply refused unknown targets before any write
+			target := lookup(ref.target)
+			if target == nil {
 				return fmt.Errorf("blueprint apply: service %q: fromService target %q does not exist", svc.req.Name, ref.target)
 			}
-			refs = append(refs, serviceRefRecord{Key: ref.key, Target: target.Name, Property: ref.property})
+			if _, pending := serviceRefPort(target); pending {
+				refs = append(refs, initialPort{Key: ref.key, Target: target.Name, UID: target.UID, Property: ref.property})
+			}
 		}
-		// The apply passes never write the annotation, so the applied object's
-		// copy is current: a steady-state re-sync reads nothing more.
-		want := encodeServiceRefs(refs)
-		if applied.Annotations[serviceRefsAnnotation] == want {
+		want := encodeInitialPorts(refs)
+		_, labeled := applied.Labels[initialPortsLabel]
+		if applied.Annotations[initialPortsAnnotation] == want && labeled == (want != "") {
 			continue
 		}
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
 		}
-		// Locked: the operator writes status to the App the apply just
-		// changed, so a conflict re-reads and records again rather than
-		// failing the apply.
 		if err := rollout.PatchAppLocked(ctx, s.Client, applied.DeepCopy(), func(a *appv1alpha1.App) error {
-			if want == "" {
-				delete(a.Annotations, serviceRefsAnnotation)
-				delete(a.Labels, serviceRefsLabel)
-				return nil
-			}
-			metav1.SetMetaDataAnnotation(&a.ObjectMeta, serviceRefsAnnotation, want)
-			metav1.SetMetaDataLabel(&a.ObjectMeta, serviceRefsLabel, "true")
+			setInitialPorts(a, want)
 			return nil
 		}); err != nil {
-			return fmt.Errorf("blueprint apply: recording %q's service references: %w", svc.req.Name, err)
+			return fmt.Errorf("blueprint apply: recording %q's pending ports: %w", svc.req.Name, err)
 		}
 	}
 	return nil
 }
 
-// ServiceRefPropagator keeps every recorded fromService port reference equal
-// to its target's serving port (w6/m148, ADR089 D4): the first discovery of an
-// image-port service's ports, a later SetPort, and a promotion that moves the
-// primary all reach the consumer without a Blueprint sync. Each change goes
-// through the tracked, optimistically locked patch, so it opens one ordinary
-// config_change deploy — or is held for a suspended consumer's next deploy —
-// and two bex-api replicas cannot both apply it.
-type ServiceRefPropagator struct {
-	Svc *Service
-	// Interval between ticks; non-positive means 20s.
-	Interval time.Duration
+// InitialServicePorts finishes first provisioning for image targets whose
+// primary port was unknown at apply. Settled consumers never enter the scan.
+type InitialServicePorts struct{ Svc *Service }
 
-	// missing is the consumer→target pairs whose target was gone last tick,
-	// so a vanished target is logged once per episode, not every tick.
-	missing map[string]bool
-}
-
-// Run drives the loop until ctx is canceled.
-func (p *ServiceRefPropagator) Run(ctx context.Context) {
+func (p *InitialServicePorts) Run(ctx context.Context) {
 	if p == nil || p.Svc == nil || p.Svc.Client == nil {
 		return
 	}
-	interval := p.Interval
-	if interval <= 0 {
-		interval = 20 * time.Second
-	}
-	core.Poll(ctx, "service references", interval, p.tick)
+	core.Poll(ctx, "initial service ports", 20*time.Second, p.tick)
 }
 
-func (p *ServiceRefPropagator) tick(ctx context.Context) error {
+func (p *InitialServicePorts) tick(ctx context.Context) error {
 	var consumers appv1alpha1.AppList
-	if err := p.Svc.Client.List(ctx, &consumers, client.HasLabels{serviceRefsLabel}); err != nil {
+	if err := p.Svc.Client.List(ctx, &consumers, client.HasLabels{initialPortsLabel}); err != nil {
 		return err
 	}
-	consumers.Items = core.ServiceApps(consumers.Items)
-	// Resolve each target once per tick: several consumers often reference
-	// one private service, and a listed consumer may itself be a target.
-	cache := map[client.ObjectKey]*appv1alpha1.App{}
-	for i := range consumers.Items {
-		cache[client.ObjectKeyFromObject(&consumers.Items[i])] = &consumers.Items[i]
+	type result struct {
+		target *appv1alpha1.App
+		err    error
 	}
-	missing := map[string]bool{}
+	consumers.Items = core.ServiceApps(consumers.Items)
+	cache := make(map[client.ObjectKey]result, len(consumers.Items))
 	for i := range consumers.Items {
+		a := &consumers.Items[i]
+		cache[client.ObjectKeyFromObject(a)] = result{target: a}
+	}
+	lookup := func(key client.ObjectKey) (*appv1alpha1.App, error) {
+		if got, ok := cache[key]; ok {
+			return got.target, got.err
+		}
+		target := &appv1alpha1.App{}
+		err := p.Svc.Client.Get(ctx, key, target)
+		if apierrors.IsNotFound(err) {
+			target, err = nil, nil
+		}
+		cache[key] = result{target, err}
+		return target, err
+	}
+	for i := range consumers.Items {
+		consumer := &consumers.Items[i]
 		if ctx.Err() != nil {
 			return nil
 		}
-		consumer := &consumers.Items[i]
 		if consumer.DeletionTimestamp != nil {
 			continue
 		}
-		lookup := func(name string) *appv1alpha1.App {
-			key := client.ObjectKey{Namespace: consumer.Namespace, Name: name}
-			target, seen := cache[key]
-			if !seen {
-				target = &appv1alpha1.App{}
-				if err := p.Svc.Client.Get(ctx, key, target); err != nil {
-					target = nil
-				}
-				cache[key] = target
-			}
-			if target == nil {
-				pair := consumer.Namespace + "/" + consumer.Name + "->" + name
-				if missing[pair] = true; !p.missing[pair] {
-					log.Printf("service references: %s references %s, which is unavailable; keeping its last value", consumer.Name, name)
-				}
-			}
-			return target
-		}
-		if _, err := p.Svc.propagateServiceRefs(ctx, consumer, lookup); err != nil {
-			log.Printf("service references: %s/%s: %v", consumer.Namespace, consumer.Name, err)
+		if err := p.finish(ctx, consumer, lookup); err != nil {
+			log.Printf("initial service ports: %s/%s: %v", consumer.Namespace, consumer.Name, err)
 		}
 	}
-	p.missing = missing
 	return nil
 }
 
-// errServiceRefsCurrent ends a locked patch whose re-read found nothing left
-// to write, so the losing replica of a race sends no empty patch.
-var errServiceRefsCurrent = errors.New("service references already current")
+var errInitialPortsChanged = errors.New("initial port discovery superseded")
 
-// propagateServiceRefs patches consumer's recorded references to their
-// targets' current values and reports whether it wrote. A target that is
-// missing, or whose port is still unknown, leaves its variable untouched, and
-// so does a variable no longer a literal on spec.Env: a write outside the
-// Blueprint moved it into the store or deleted it, and the next sync, not
-// this loop, writes the file's value back (w4/m741).
-func (s *Service) propagateServiceRefs(ctx context.Context, consumer *appv1alpha1.App, lookup func(string) *appv1alpha1.App) (bool, error) {
-	desired := func(a *appv1alpha1.App) (map[string]string, error) {
-		refs, err := serviceRefsOf(a)
-		if err != nil {
-			return nil, err
+func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.App, lookup func(client.ObjectKey) (*appv1alpha1.App, error)) error {
+	raw := consumer.Annotations[initialPortsAnnotation]
+	var refs []initialPort
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &refs); err != nil {
+			return err
 		}
-		want := map[string]string{}
-		for _, ref := range refs {
-			if !slices.ContainsFunc(a.Spec.Env, func(e appv1alpha1.EnvVar) bool { return e.Name == ref.Key && e.ValueFrom == nil }) {
-				continue
-			}
-			if target := lookup(ref.Target); target != nil {
-				if env, ok := ref.env(target); ok {
-					want[env.Name] = env.Value
-				}
-			}
-		}
-		return want, nil
 	}
-	want, err := desired(consumer)
-	if err != nil || !envDiffers(consumer.Spec.Env, want) {
-		return false, err
-	}
-	err = s.rollouts().PatchLocked(ctx, s.Client, consumer, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
-		// A conflict re-reads a: decide again from what the winner left.
-		want, err := desired(a)
+	var pending []initialPort
+	type correction struct{ seeded, serving string }
+	ready := map[string]correction{}
+	for _, ref := range refs {
+		target, err := lookup(client.ObjectKey{Namespace: consumer.Namespace, Name: ref.Target})
 		if err != nil {
 			return err
 		}
-		if !envDiffers(a.Spec.Env, want) {
-			return errServiceRefsCurrent
+		if target == nil || target.UID != ref.UID || target.DeletionTimestamp != nil || !target.Spec.HasImagePorts() {
+			continue
 		}
-		declared := make([]appv1alpha1.EnvVar, 0, len(want))
-		for _, key := range slices.Sorted(maps.Keys(want)) {
-			declared = append(declared, appv1alpha1.EnvVar{Name: key, Value: want[key]})
+		// PORT from a linked group can appear before the image serves.
+		// Only promotion completes a discovery already in progress.
+		if target.Status.ServingNetwork == nil {
+			pending = append(pending, ref)
+			continue
 		}
-		a.Spec.Env = mergeBlueprintEnv(a.Spec.Env, declared)
-		resourcemeta.Touch(a, s.Now())
+		host := hostRef{property: ref.Property}
+		ready[ref.Key] = correction{
+			seeded:  host.addressValue(target, appv1alpha1.DefaultPort),
+			serving: host.addressValue(target, target.Status.ServingNetwork.PrimaryPort),
+		}
+	}
+	if len(pending) > 0 && len(pending) == len(refs) {
+		return nil
+	}
+	// Consume the marker in the same locked patch as both literals, even
+	// when the first promotion confirmed the default. A concurrent sync,
+	// disconnect or second replica takes precedence on a conflict.
+	err := p.Svc.rollouts().PatchLocked(ctx, p.Svc.Client, consumer, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
+		if a.Annotations[initialPortsAnnotation] != raw {
+			return errInitialPortsChanged
+		}
+		setInitialPorts(a, encodeInitialPorts(pending))
+		changed := false
+		for i, e := range a.Spec.Env {
+			if fix, ok := ready[e.Name]; ok && e.ValueFrom == nil && e.Value == fix.seeded && e.Value != fix.serving {
+				a.Spec.Env[i].Value = fix.serving
+				changed = true
+			}
+		}
+		if changed {
+			resourcemeta.Touch(a, p.Svc.Now())
+		}
 		return nil
 	})
-	if errors.Is(err, errServiceRefsCurrent) {
-		return false, nil
+	if errors.Is(err, errInitialPortsChanged) {
+		return nil
 	}
-	return err == nil, err
-}
-
-// envDiffers reports whether any wanted literal is absent or different.
-func envDiffers(env []appv1alpha1.EnvVar, want map[string]string) bool {
-	for key, value := range want {
-		i := slices.IndexFunc(env, func(e appv1alpha1.EnvVar) bool { return e.Name == key })
-		if i < 0 || env[i].ValueFrom != nil || env[i].Value != value {
-			return true
-		}
-	}
-	return false
+	return err
 }

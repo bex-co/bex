@@ -168,39 +168,47 @@ func TestBlueprintDetachPlanAcrossSurfaces(t *testing.T) {
 	}
 }
 
+func syncBlueprintOnSurface(t *testing.T, svc *Service, surface, bpID, manifest string) map[string]any {
+	t.Helper()
+	var result map[string]any
+	switch surface {
+	case "REST":
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		body, _ := json.Marshal(map[string]any{"ownerId": connOwner, "bexYaml": manifest})
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bpID+"/sync?ownerId="+connOwner, strings.NewReader(string(body))).WithContext(ownershipCtx()))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("sync:%d %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+	case "GraphQL":
+		query := fmt.Sprintf(`mutation {syncBlueprint(id:%q,ownerId:%q,bexYaml:%q){detachedResources{id name type}}}`, bpID, connOwner, manifest)
+		response := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ownershipCtx(), RequestString: query})
+		if len(response.Errors) > 0 {
+			t.Fatal(response.Errors)
+		}
+		result = response.Data.(map[string]any)["syncBlueprint"].(map[string]any)
+	case "MCP":
+		call := detachSurfaceMCP(t, svc)
+		var refused bool
+		result, refused = call("sync_blueprint", map[string]any{"id": bpID, "bexYaml": manifest})
+		if refused {
+			t.Fatal("MCP sync refused")
+		}
+	default:
+		t.Fatalf("unknown surface %q", surface)
+	}
+	return result
+}
+
 func TestBlueprintDetachSyncResultAcrossSurfaces(t *testing.T) {
 	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			svc, fs, bp := detachSurfaceFixture(t)
-			var result map[string]any
-			switch surface {
-			case "REST":
-				mux := http.NewServeMux()
-				svc.RegisterREST(mux)
-				body, _ := json.Marshal(map[string]any{"ownerId": connOwner, "bexYaml": detachReplacementManifest})
-				rec := httptest.NewRecorder()
-				validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bp.ID+"/sync?ownerId="+connOwner, strings.NewReader(string(body))).WithContext(ownershipCtx()))
-				if rec.Code != http.StatusOK {
-					t.Fatalf("sync:%d %s", rec.Code, rec.Body.String())
-				}
-				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-					t.Fatal(err)
-				}
-			case "GraphQL":
-				query := fmt.Sprintf(`mutation {syncBlueprint(id:%q,ownerId:%q,bexYaml:%q){detachedResources{id name type}}}`, bp.ID, connOwner, detachReplacementManifest)
-				response := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ownershipCtx(), RequestString: query})
-				if len(response.Errors) > 0 {
-					t.Fatal(response.Errors)
-				}
-				result = response.Data.(map[string]any)["syncBlueprint"].(map[string]any)
-			case "MCP":
-				call := detachSurfaceMCP(t, svc)
-				var refused bool
-				result, refused = call("sync_blueprint", map[string]any{"id": bp.ID, "bexYaml": detachReplacementManifest})
-				if refused {
-					t.Fatal("MCP sync refused")
-				}
-			}
+			result := syncBlueprintOnSurface(t, svc, surface, bp.ID, detachReplacementManifest)
 			rows, ok := result["detachedResources"].([]any)
 			if !ok || len(rows) != 1 {
 				t.Fatalf("sync detach result:%+v", result)

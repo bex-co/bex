@@ -6,7 +6,7 @@
 
 - [x] **m1144** — [Ask for manual secrets only when creating a Blueprint](done/m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14 — **DONE 2026-12-14**. Only the initial setup prompts for manual values. Later syncs skip manual entries on added and recreated resources too.
 
-- [ ] **m1145** — [Refresh Blueprint port references only on sync](m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14
+- [x] **m1145** — [Refresh Blueprint port references only on sync](done/m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14 — **DONE 2026-12-14**. A port edit waits for sync. A new image can finish resolving its first serving port once.
 
 - [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
 

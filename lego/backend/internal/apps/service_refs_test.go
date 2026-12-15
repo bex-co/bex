@@ -18,7 +18,10 @@ package apps
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,42 +63,114 @@ func envValue(app *appv1alpha1.App, key string) (string, bool) {
 	return "", false
 }
 
-// The live bug w6/m148 fixes: a port edited after creation (w4/m121) was
-// ignored by the next Blueprint sync, whose consumer kept <slug>:3000.
+// Changing a target updates its own address. Even consumers carrying the
+// previous release's tracking metadata keep their last sync until apply.
 func TestBlueprintPortReferencesFollowAnEditedTargetPort(t *testing.T) {
-	ctx := context.Background()
-	service, client := newService(nil)
-	// These fixtures pin configured-port pservs; image-port discovery for a
-	// prebuilt pserv (w6/095) is covered by the propagator tests below.
-	service.PrivateImagePortsDisabled = true
-	manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
-	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name                        string
+		external, suspended, legacy bool
+	}{
+		{name: "declared"},
+		{name: "external", external: true},
+		{name: "legacy", legacy: true},
+		{name: "legacy suspended", suspended: true, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := &recordingStore{}
+			service, cl := newService(st, managedApp("web", "srv-web"))
+			service.PrivateImagePortsDisabled = true
+			manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
+			if tc.external {
+				consumer, target, _ := strings.Cut(manifest, "  - name: api")
+				if _, err := service.DeployStack(ctx, DeployRequest{Manifest: "services:\n  - name: api" + target}); err != nil {
+					t.Fatal(err)
+				}
+				manifest = consumer
+			}
+			sync := func() {
+				t.Helper()
+				if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sync()
+			api := getApp(t, cl, "api")
+			slug := api.Spec.PlatformSubdomain(api.Name)
+			web := getApp(t, cl, "web")
+			if web.Annotations[serviceRefsAnnotation] != "" || web.Labels[serviceRefsLabel] != "" {
+				t.Error("configured target recorded for perpetual refresh")
+			}
+			checkPortEnv(t, web, slug, "10000")
+			if tc.legacy {
+				web.Labels[serviceRefsLabel] = "true"
+				web.Annotations[serviceRefsAnnotation] = fmt.Sprintf(`[{"key":"API_HOSTPORT","target":%q,"property":"hostport"},{"key":"API_PORT","target":%q,"property":"port"}]`, api.Name, api.Name)
+				web.Spec.Suspended = tc.suspended
+				if err := cl.Update(ctx, web); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.deployCalls = nil
+			if _, err := service.SetPort(ctx, "api", 8080); err != nil {
+				t.Fatal(err)
+			}
+			if got := getApp(t, cl, "api").InternalAddress(); got != slug+":8080" {
+				t.Fatalf("target now serves %q", got)
+			}
+			before := len(st.deployCalls)
+			worker := &InitialServicePorts{Svc: service}
+			for range 2 {
+				if err := worker.tick(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unchanged := func() {
+				t.Helper()
+				got := getApp(t, cl, "web")
+				if got.ResourceVersion != web.ResourceVersion || !reflect.DeepEqual(got.Spec, web.Spec) || len(st.deployCalls) != before {
+					t.Fatalf("consumer changed before sync: %s -> %s, deploys %+v", web.ResourceVersion, got.ResourceVersion, st.deployCalls[before:])
+				}
+			}
+			unchanged()
+			for _, surface := range blueprintValidationSurfaces(t, service) {
+				out := surface.validate(t, manifest)
+				if out["valid"] != true {
+					t.Fatalf("%s: %+v", surface.name, out)
+				}
+				action := planAction(t, decodeRawPlanActions(t, out["plan"]), "web")
+				if action.Operation != BlueprintPlanUpdate || !slices.Equal(changedPaths(action), []string{"envVars"}) {
+					t.Fatalf("%s plan: %+v", surface.name, action)
+				}
+			}
+			unchanged()
+			sync()
+			got := getApp(t, cl, "web")
+			checkPortEnv(t, got, slug, "8080")
+			deploys := st.deployCalls[before:]
+			if tc.suspended {
+				if !got.Spec.Suspended || len(deploys) != 0 {
+					t.Fatalf("suspended consumer redeployed: %+v", deploys)
+				}
+			} else if len(deploys) != 1 || deploys[0].AppID != "srv-web" || deploys[0].Trigger != store.TriggerBlueprintSync {
+				t.Fatalf("want one Blueprint deploy, got %+v", deploys)
+			}
+			if action := planAction(t, planActionsForTest(ctx, t, service, manifest), "web"); action.Operation != BlueprintPlanNoop {
+				t.Fatalf("repeat plan: %+v", action)
+			}
+			sync()
+			if getApp(t, cl, "web").ResourceVersion != got.ResourceVersion || len(st.deployCalls) != before+len(deploys) {
+				t.Fatal("repeat sync changed the consumer")
+			}
+		})
 	}
-	api := getApp(t, client, "api")
-	slug := api.Spec.PlatformSubdomain(api.Name)
-	web := getApp(t, client, "web")
-	for key, want := range map[string]string{"API_HOST": slug, "API_HOSTPORT": slug + ":10000", "API_PORT": "10000"} {
-		if got, _ := envValue(web, key); got != want {
-			t.Fatalf("first apply %s = %q, want %q", key, got, want)
+}
+
+func checkPortEnv(t *testing.T, app *appv1alpha1.App, slug, port string) {
+	t.Helper()
+	for key, want := range map[string]string{"API_HOST": slug, "API_HOSTPORT": slug + ":" + port, "API_PORT": port} {
+		if got, _ := envValue(app, key); got != want {
+			t.Fatalf("%s=%q, want %q", key, got, want)
 		}
-	}
-	if _, err := service.SetPort(ctx, "api", 8080); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatal(err)
-	}
-	web = getApp(t, client, "web")
-	for key, want := range map[string]string{"API_HOST": slug, "API_HOSTPORT": slug + ":8080", "API_PORT": "8080"} {
-		if got, _ := envValue(web, key); got != want {
-			t.Fatalf("after SetPort + resync %s = %q, want %q", key, got, want)
-		}
-	}
-	refs, err := serviceRefsOf(web)
-	want := []serviceRefRecord{{Key: "API_HOSTPORT", Target: api.Name, Property: serviceRefPropertyHostPort}, {Key: "API_PORT", Target: api.Name, Property: serviceRefPropertyPort}}
-	if err != nil || !reflect.DeepEqual(refs, want) {
-		t.Fatalf("recorded refs = %+v (%v), want %+v", refs, err, want)
 	}
 }
 
@@ -152,23 +227,24 @@ services:
 // after its first build and promotion, so a first apply resolves hostport and
 // port to Render's default 10000 (matching InternalAddress and Render's create
 // response, w9/104) — never empty — or to the target's explicit PORT env var
-// when declared. Both port-carrying references are recorded for the propagator.
+// when declared. Only unresolved ports await first promotion.
 // A second, unchanged sync writes nothing at all.
 func TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		pserv    string
 		wantPort string
+		pending  bool
 	}{
 		{
 			name:     "docker without PORT defaults to 10000",
 			pserv:    "    runtime: docker\n    repo: https://github.com/example/api\n",
-			wantPort: "10000",
+			wantPort: "10000", pending: true,
 		},
 		{
 			name:     "prebuilt image without PORT defaults to 10000",
 			pserv:    "    runtime: image\n    image: {url: 'redis:6-alpine'}\n",
-			wantPort: "10000",
+			wantPort: "10000", pending: true,
 		},
 		{
 			name:     "docker with explicit PORT resolves to PORT",
@@ -189,18 +265,9 @@ func TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort(t *testin
 			}
 			slug := api.Spec.PlatformSubdomain(api.Name)
 			web := getApp(t, client, "web")
-			for key, want := range map[string]string{
-				"API_HOST":     slug,
-				"API_HOSTPORT": slug + ":" + tc.wantPort,
-				"API_PORT":     tc.wantPort,
-			} {
-				got, ok := envValue(web, key)
-				if !ok || got != want {
-					t.Fatalf("first apply %s = %q (present=%v), want %q", key, got, ok, want)
-				}
-			}
-			if raw := web.Annotations[serviceRefsAnnotation]; !strings.Contains(raw, `"key":"API_HOSTPORT"`) || !strings.Contains(raw, `"key":"API_PORT"`) || strings.Contains(raw, "API_HOST\"") {
-				t.Fatalf("recorded refs = %s, want the two port-carrying references only", raw)
+			checkPortEnv(t, web, slug, tc.wantPort)
+			if raw := web.Annotations[initialPortsAnnotation]; (raw != "") != tc.pending {
+				t.Fatalf("unexpected pending ports: %s", raw)
 			}
 			before := web.ResourceVersion
 			if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
@@ -209,13 +276,12 @@ func TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort(t *testin
 			if after := getApp(t, client, "web"); after.ResourceVersion != before {
 				t.Fatalf("an unchanged sync rewrote the consumer: %s -> %s", before, after.ResourceVersion)
 			}
-			// A propagator tick before the operator reconciles the target's
-			// Status.EnvPort or promotes ServingNetwork must also be a no-op.
-			if err := (&ServiceRefPropagator{Svc: service}).tick(ctx); err != nil {
+			// Before promotion discovery must leave the provisional value alone.
+			if err := (&InitialServicePorts{Svc: service}).tick(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if after := getApp(t, client, "web"); after.ResourceVersion != before {
-				t.Fatalf("pre-reconcile propagator tick rewrote the consumer: %s -> %s", before, after.ResourceVersion)
+				t.Fatalf("discovery rewrote the consumer before promotion: %s -> %s", before, after.ResourceVersion)
 			}
 		})
 	}
@@ -272,15 +338,14 @@ services:
 	}
 }
 
-// Dropping the references from the Blueprint clears the record, so the
-// propagator stops rewriting variables the file no longer owns.
-func TestBlueprintServiceRefsRecordFollowsTheFile(t *testing.T) {
+// A sync which removes a reference cancels discovery for it.
+func TestBlueprintDroppingReferencesCancelsPortDiscovery(t *testing.T) {
 	ctx := context.Background()
 	service, client := newService(nil)
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")}); err != nil {
 		t.Fatal(err)
 	}
-	if getApp(t, client, "web").Annotations[serviceRefsAnnotation] == "" {
+	if getApp(t, client, "web").Annotations[initialPortsAnnotation] == "" {
 		t.Fatal("references were not recorded")
 	}
 	without := `
@@ -297,213 +362,206 @@ services:
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: without}); err != nil {
 		t.Fatal(err)
 	}
-	if raw, ok := getApp(t, client, "web").Annotations[serviceRefsAnnotation]; ok {
+	if raw, ok := getApp(t, client, "web").Annotations[initialPortsAnnotation]; ok {
 		t.Fatalf("record kept after the file dropped its references: %s", raw)
 	}
 }
 
-// propagatorFixture is a store-managed consumer recording hostport and port
-// references to target, plus the propagator over a recording store.
-func propagatorFixture(t *testing.T, target *appv1alpha1.App, env ...appv1alpha1.EnvVar) (*ServiceRefPropagator, client.Client, *recordingStore) {
-	t.Helper()
-	consumer := sampleApp("web")
-	consumer.Labels = map[string]string{store.LabelManagedBy: store.ManagedByValue, store.LabelAppID: "srv-web", serviceRefsLabel: "true"}
-	consumer.Annotations = map[string]string{serviceRefsAnnotation: encodeServiceRefs([]serviceRefRecord{
-		{Key: "API_HOSTPORT", Target: target.Name, Property: serviceRefPropertyHostPort},
-		{Key: "API_PORT", Target: target.Name, Property: serviceRefPropertyPort},
-	})}
-	consumer.Spec.Env = env
-	st := &recordingStore{}
-	svc, cl := newService(st, consumer, target)
-	return &ServiceRefPropagator{Svc: svc}, cl, st
+// The default is a provisional address only until first promotion. Even when
+// the first image serves 10000, discovery is finished for this reference.
+func TestBlueprintImagePortDiscoveryEndsAtFirstPromotion(t *testing.T) {
+	for _, port := range []int32{10000, 8123} {
+		t.Run(strconv.Itoa(int(port)), func(t *testing.T) {
+			ctx := context.Background()
+			st := &recordingStore{}
+			svc, cl := newService(st, managedApp("web", "srv-web"))
+			manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
+			sync := func() {
+				t.Helper()
+				if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sync()
+			st.deployCalls = nil
+			api := getApp(t, cl, "api")
+			slug := api.Spec.PlatformSubdomain(api.Name)
+			web := getApp(t, cl, "web")
+			checkPortEnv(t, web, slug, "10000")
+			worker := &InitialServicePorts{Svc: svc}
+			publish := func(candidate int32, promote bool) {
+				t.Helper()
+				a := getApp(t, cl, "api")
+				a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "api:1", Revision: fmt.Sprint(candidate), PrimaryPort: candidate, Ports: []int32{candidate}}
+				if promote {
+					a.Status.ServingNetwork = a.Status.ImageNetwork.DeepCopy()
+				}
+				if err := cl.Update(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if err := worker.tick(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			publish(6379, false)
+			if got := getApp(t, cl, "web"); got.ResourceVersion != web.ResourceVersion || len(st.deployCalls) != 0 {
+				t.Fatal("an unpromoted first candidate changed the consumer")
+			}
+			if action := planAction(t, planActionsForTest(ctx, t, svc, manifest), "web"); action.Operation != BlueprintPlanNoop {
+				t.Fatalf("candidate leaked into plan: %+v", action)
+			}
+			// The operator can read a linked group's PORT after creation
+			// but before a listener has been promoted.
+			pending := getApp(t, cl, "api")
+			pending.Status.EnvPort = port
+			if err := cl.Update(ctx, pending); err != nil {
+				t.Fatal(err)
+			}
+			if err := worker.tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := getApp(t, cl, "web"); got.ResourceVersion != web.ResourceVersion {
+				t.Fatal("PORT alone completed discovery before promotion")
+			}
+			publish(port, true)
+			web = getApp(t, cl, "web")
+			checkPortEnv(t, web, slug, fmt.Sprint(port))
+			wantDeploys := 0
+			if port != 10000 {
+				wantDeploys = 1
+			}
+			if len(st.deployCalls) != wantDeploys {
+				t.Fatalf("first discovery: %+v, want %d deploys", st.deployCalls, wantDeploys)
+			}
+			publish(7000, false)
+			if action := planAction(t, planActionsForTest(ctx, t, svc, manifest), "web"); action.Operation != BlueprintPlanNoop {
+				t.Fatalf("replacement candidate leaked into plan: %+v", action)
+			}
+			publish(7000, true)
+			if getApp(t, cl, "web").ResourceVersion != web.ResourceVersion || len(st.deployCalls) != wantDeploys {
+				t.Fatal("later promotion rewrote the consumer outside a sync")
+			}
+			if action := planAction(t, planActionsForTest(ctx, t, svc, manifest), "web"); action.Operation != BlueprintPlanUpdate {
+				t.Fatalf("promoted target not reflected by plan: %+v", action)
+			}
+			sync()
+			checkPortEnv(t, getApp(t, cl, "web"), slug, "7000")
+			sync()
+			if len(st.deployCalls) != wantDeploys+1 || st.deployCalls[wantDeploys].Trigger != store.TriggerBlueprintSync {
+				t.Fatalf("sync and replay: %+v", st.deployCalls)
+			}
+		})
+	}
 }
 
-func imageTarget(name string) *appv1alpha1.App {
-	a := sampleApp(name)
-	a.Spec.Type, a.Spec.PortMode, a.Spec.Repo, a.Spec.Image = appv1alpha1.TypePrivateService, appv1alpha1.PortModeImageV1, "https://github.com/example/api", ""
-	return a
+func TestBlueprintSyncRefreshesPortsAcrossSurfaces(t *testing.T) {
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			svc, _ := connectionService(t)
+			st := &recordingStore{}
+			svc.Store = st
+			svc.PrivateImagePortsDisabled = true
+			manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
+			svc.GitFetcher = multiPathFetcher{byPath: map[string]string{pathSite: manifest}}
+			bp := connectA(t, svc)
+			target := getTenantApp(t, svc.Client, connOwner, "api")
+			slug := target.Spec.PlatformSubdomain(target.Name)
+			web := func() *appv1alpha1.App { return getTenantApp(t, svc.Client, connOwner, "web") }
+			checkPortEnv(t, web(), slug, "10000")
+			target.Spec.Port = 8080
+			if err := svc.Client.Update(ownershipCtx(), target); err != nil {
+				t.Fatal(err)
+			}
+			st.deployCalls = nil
+			syncBlueprintOnSurface(t, svc, surface, bp.ID, manifest)
+			checkPortEnv(t, web(), slug, "8080")
+			syncBlueprintOnSurface(t, svc, surface, bp.ID, manifest)
+			if len(st.deployCalls) != 1 || st.deployCalls[0].Trigger != store.TriggerBlueprintSync {
+				t.Fatalf("sync and replay: %+v", st.deployCalls)
+			}
+		})
+	}
 }
 
-// w6/188: a consumer starts with Render's default 10000 on first apply. While
-// the target is pending or only has an unpromoted first-deploy ImageNetwork
-// candidate (e.g. FROM redis:6-alpine EXPOSE 6379 before unbound-primary
-// detection finds redis.conf's port 10000), the propagator writes nothing. Once
-// ServingNetwork is promoted, a port matching 10000 opens no deploy and a
-// different serving port updates both variables in one config_change deploy.
-func TestServiceRefPropagatorWaitsForPromotionThenWritesOnce(t *testing.T) {
+// A pending correction belongs to exactly one target and to the provisional
+// literals the sync wrote. It cannot undo an edit, revive a removed key or
+// race another API replica into a second deploy.
+func TestInitialPortsRespectLaterEditsAndStaleReads(t *testing.T) {
+	for _, scenario := range []string{"two replicas", "edited", "missing", "replacement", "suspended"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			st := &recordingStore{}
+			svc, cl := newService(st, managedApp("web", "srv-web"))
+			manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatal(err)
+			}
+			st.deployCalls = nil
+			web := getApp(t, cl, "web")
+			target := getApp(t, cl, "api")
+			worker := &InitialServicePorts{Svc: svc}
+			target.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Revision: "r1", PrimaryPort: 8123, Ports: []int32{8123}}
+			expectedDeploys := 0
+			switch scenario {
+			case "edited":
+				web.Spec.Env = []appv1alpha1.EnvVar{{Name: "API_PORT", Value: "1234"}}
+			case "missing":
+				target = nil
+			case "replacement":
+				target.UID = "other"
+			case "suspended":
+				web.Spec.Suspended = true
+			case "two replicas":
+				expectedDeploys = 1
+			}
+			if err := cl.Update(ctx, web); err != nil {
+				t.Fatal(err)
+			}
+			stale := web.DeepCopy()
+			for _, snapshot := range []*appv1alpha1.App{web.DeepCopy(), stale} {
+				if err := worker.finish(ctx, snapshot, func(client.ObjectKey) (*appv1alpha1.App, error) { return target, nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := getApp(t, cl, "web")
+			if got.Annotations[initialPortsAnnotation] != "" || got.Labels[initialPortsLabel] != "" || len(st.deployCalls) != expectedDeploys {
+				t.Fatalf("pending=%q, deploys=%+v", got.Annotations[initialPortsAnnotation], st.deployCalls)
+			}
+			if scenario == "two replicas" || scenario == "suspended" {
+				checkPortEnv(t, got, target.Spec.PlatformSubdomain(target.Name), "8123")
+				if got.Spec.Suspended != web.Spec.Suspended {
+					t.Fatal("discovery changed suspension")
+				}
+			} else if !reflect.DeepEqual(got.Spec, web.Spec) {
+				t.Fatalf("discovery overwrote the consumer: %+v", got.Spec.Env)
+			}
+		})
+	}
+}
+
+// A target declared after its consumer can gain PORT in the same sync.
+// The consumer's pending record must reflect the snapshot that supplied
+// its provisional literal, even if the target has changed by the last pass.
+func TestInitialPortDiscoveryUsesTheResolvedSnapshot(t *testing.T) {
 	ctx := context.Background()
-	target := imageTarget("api")
-	p, cl, st := propagatorFixture(t, target,
-		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:10000"},
-		appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(st.deployCalls) != 0 {
-		t.Fatalf("pending target opened %d deploys", len(st.deployCalls))
-	}
-	// Unpromoted EXPOSE candidate must not flap the consumer off 10000.
-	candidate := getApp(t, cl, "api")
-	candidate.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r1", PrimaryPort: 6379, Ports: []int32{6379}}
-	if err := cl.Update(ctx, candidate); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:10000" || len(st.deployCalls) != 0 {
-		t.Fatalf("unpromoted candidate rewrote consumer: API_HOSTPORT=%q deploys=%d", hp, len(st.deployCalls))
-	}
-	// Promoting on 10000 (the redash-redis case) opens zero deploys.
-	servedDefault := getApp(t, cl, "api")
-	servedDefault.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r1", PrimaryPort: 10000, Ports: []int32{6379, 10000}}
-	servedDefault.Status.ServingNetwork = servedDefault.Status.ImageNetwork.DeepCopy()
-	if err := cl.Update(ctx, servedDefault); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:10000" || len(st.deployCalls) != 0 {
-		t.Fatalf("promoting on default 10000 rewrote consumer: API_HOSTPORT=%q deploys=%d", hp, len(st.deployCalls))
-	}
-	// Promoting on a non-default port (e.g. ClickHouse 8123) updates once.
-	promoted := getApp(t, cl, "api")
-	promoted.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i2", Revision: "r2", PrimaryPort: 8123, Ports: []int32{8123, 9000}}
-	promoted.Status.ServingNetwork = promoted.Status.ImageNetwork.DeepCopy()
-	if err := cl.Update(ctx, promoted); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 { // a second tick finds nothing to do
-		if err := p.tick(ctx); err != nil {
+	svc, cl := newService(nil)
+	manifest := serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")
+	for _, file := range []string{manifest, manifest + "    envVars:\n      - {key: PORT, value: '8123'}\n"} {
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: file}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	web := getApp(t, cl, "web")
-	if hp, _ := envValue(web, "API_HOSTPORT"); hp != "api:8123" {
-		t.Fatalf("API_HOSTPORT = %q, want api:8123", hp)
-	}
-	if port, _ := envValue(web, "API_PORT"); port != "8123" {
-		t.Fatalf("API_PORT = %q, want 8123", port)
-	}
-	if len(st.deployCalls) != 1 || st.deployCalls[0].Trigger != store.TriggerConfigChange {
-		t.Fatalf("deploys = %+v, want exactly one config_change", st.deployCalls)
-	}
-}
-
-// A configured target's port edit reaches the consumer without a Blueprint
-// sync, as one config_change deploy; other variables keep their order.
-func TestServiceRefPropagatorFollowsSetPort(t *testing.T) {
-	ctx := context.Background()
-	target := sampleApp("api")
-	target.Spec.Type = appv1alpha1.TypePrivateService
-	p, cl, st := propagatorFixture(t, target,
-		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:10000"},
-		appv1alpha1.EnvVar{Name: "APP_ENV", Value: "prod"},
-		appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
-	if err := p.tick(ctx); err != nil || len(st.deployCalls) != 0 {
-		t.Fatalf("an unchanged target patched the consumer: %v / %d deploys", err, len(st.deployCalls))
-	}
-	edited := getApp(t, cl, "api")
-	edited.Spec.Port = 8080
-	if err := cl.Update(ctx, edited); err != nil {
+	api := getApp(t, cl, "api")
+	slug := api.Spec.PlatformSubdomain(api.Name)
+	checkPortEnv(t, getApp(t, cl, "web"), slug, "10000")
+	api.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Revision: "r1", PrimaryPort: 8123, Ports: []int32{8123}}
+	if err := cl.Update(ctx, api); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.tick(ctx); err != nil {
+	if err := (&InitialServicePorts{Svc: svc}).tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := []appv1alpha1.EnvVar{{Name: "API_HOSTPORT", Value: "api:8080"}, {Name: "APP_ENV", Value: "prod"}, {Name: "API_PORT", Value: "8080"}}
-	if got := getApp(t, cl, "web").Spec.Env; !reflect.DeepEqual(got, want) {
-		t.Fatalf("env = %+v, want %+v", got, want)
-	}
-	if len(st.deployCalls) != 1 {
-		t.Fatalf("deploys = %d, want 1", len(st.deployCalls))
-	}
-}
-
-// During a port-set replacement the consumer keeps the serving primary; only
-// promotion (ServingNetwork moving) changes it (ADR089 D4).
-func TestServiceRefPropagatorIgnoresAnUnpromotedCandidate(t *testing.T) {
-	ctx := context.Background()
-	target := imageTarget("api")
-	target.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Image: "a", Revision: "r1", PrimaryPort: 8123, Ports: []int32{8123}}
-	target.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "b", Revision: "r2", PrimaryPort: 7000, Ports: []int32{7000}}
-	p, cl, st := propagatorFixture(t, target,
-		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:8123"}, appv1alpha1.EnvVar{Name: "API_PORT", Value: "8123"})
-	if err := p.tick(ctx); err != nil || len(st.deployCalls) != 0 {
-		t.Fatalf("a candidate's port leaked before promotion: %v / %d deploys", err, len(st.deployCalls))
-	}
-	promoted := getApp(t, cl, "api")
-	promoted.Status.ServingNetwork = promoted.Status.ImageNetwork.DeepCopy()
-	if err := cl.Update(ctx, promoted); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:7000" {
-		t.Fatalf("after promotion API_HOSTPORT = %q, want api:7000", hp)
-	}
-}
-
-// Two replicas racing on the same change open at most one deploy: the loser's
-// optimistic lock fails, it re-reads, and finds nothing left to write.
-func TestServiceRefPropagatorRaceOpensOneDeploy(t *testing.T) {
-	ctx := context.Background()
-	target := sampleApp("api")
-	target.Spec.Type, target.Spec.Port = appv1alpha1.TypePrivateService, 8080
-	p, cl, st := propagatorFixture(t, target,
-		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:10000"}, appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
-	stale := getApp(t, cl, "web") // both replicas read this version
-	lookup := func(string) *appv1alpha1.App { return getApp(t, cl, "api") }
-	if wrote, err := p.Svc.propagateServiceRefs(ctx, getApp(t, cl, "web"), lookup); err != nil || !wrote {
-		t.Fatalf("first replica: wrote=%t err=%v", wrote, err)
-	}
-	if wrote, err := p.Svc.propagateServiceRefs(ctx, stale, lookup); err != nil || wrote {
-		t.Fatalf("second replica on a stale read: wrote=%t err=%v, want a no-op", wrote, err)
-	}
-	if len(st.deployCalls) != 1 {
-		t.Fatalf("deploys = %d, want 1", len(st.deployCalls))
-	}
-}
-
-// A vanished target keeps the consumer's last value; nothing is guessed.
-func TestServiceRefPropagatorKeepsTheLastValueForAMissingTarget(t *testing.T) {
-	ctx := context.Background()
-	target := sampleApp("api")
-	target.Spec.Type = appv1alpha1.TypePrivateService
-	p, cl, st := propagatorFixture(t, target, appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:9999"})
-	if err := cl.Delete(ctx, getApp(t, cl, "api")); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:9999" || len(st.deployCalls) != 0 {
-		t.Fatalf("missing target rewrote the consumer: %q / %d deploys", hp, len(st.deployCalls))
-	}
-}
-
-// A variable changed or deleted outside the Blueprint has left spec.Env (w4/m741):
-// the propagator leaves it to the next sync instead of writing the file's
-// value back between syncs, while a reference still on spec.Env follows its
-// target as before.
-func TestServiceRefPropagatorLeavesAVariableMovedOffSpecEnv(t *testing.T) {
-	ctx := context.Background()
-	target := sampleApp("api")
-	target.Spec.Type, target.Spec.Port = appv1alpha1.TypePrivateService, 8080
-	p, cl, st := propagatorFixture(t, target, appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
-	if err := p.tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	web := getApp(t, cl, "web")
-	if port, _ := envValue(web, "API_PORT"); port != "8080" {
-		t.Errorf("API_PORT = %q, want the target's 8080", port)
-	}
-	if _, ok := envValue(web, "API_HOSTPORT"); ok {
-		t.Errorf("the propagator wrote API_HOSTPORT back onto spec.Env: %+v", web.Spec.Env)
-	}
-	if len(st.deployCalls) != 1 {
-		t.Errorf("deploys = %d, want 1", len(st.deployCalls))
-	}
+	checkPortEnv(t, getApp(t, cl, "web"), slug, "8123")
 }

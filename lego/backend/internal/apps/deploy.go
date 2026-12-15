@@ -783,10 +783,8 @@ func (p parsedService) ownedEnvNames() []string {
 // hostRef is a deferred fromService host/hostport/port reference: the env key,
 // the sibling render.yaml name it targets, and the property. The hostname is
 // the sibling's slug, minted at create (docs/ADR041-service-addresses.md D3),
-// or a static site's public hostname (takesStaticHost); the port is the sibling's current serving port, which an image-port private
-// service only knows after its first build. Both resolve at apply, and a
-// port-carrying reference is recorded on its consumer (serviceRefsAnnotation)
-// so bex-api keeps it current when that port changes (w6/m148). refType and
+// or a static site's public hostname (takesStaticHost). The port is resolved
+// at sync, with one-time discovery for a new image (w33/m1145). refType and
 // index are the authored fromService.type and envVars entry, which check and
 // locate a reference to an existing workspace App (hostReferenceProblems).
 type hostRef struct {
@@ -819,33 +817,34 @@ func (ref hostRef) carriesPort() bool {
 //     else Render's default 10000 (matching Render's create response, w9/104,
 //     and InternalAddress).
 //
+// pending is true only for the fallback while the first image is unserved.
 // An unpromoted first-deploy ImageNetwork candidate is never propagated before
 // promotion: a service like render-examples/redis (FROM redis:6-alpine EXPOSE
 // 6379, listening on redis.conf port 10000) or RabbitMQ (EXPOSE 4369 before
 // HTTP selection finds 15672) would otherwise flap consumers onto an unserved
 // declared port.
-func serviceRefPort(target *appv1alpha1.App) int32 {
+func serviceRefPort(target *appv1alpha1.App) (port int32, pending bool) {
 	if !target.Spec.HasImagePorts() {
 		if target.Status.EnvPort == 0 && target.Status.ActiveRevision == "" {
 			if port := provisionalEnvPort(target, createSeed{}); port > 0 {
-				return port
+				return port, false
 			}
 		}
-		return target.ServingPort()
+		return target.ServingPort(), false
 	}
 	if target.Status.ServingNetwork != nil {
-		return target.Status.ServingNetwork.PrimaryPort
+		return target.Status.ServingNetwork.PrimaryPort, false
 	}
 	if port, ok := target.ConfiguredImagePort(); ok && port > 0 {
-		return port
+		return port, false
 	}
 	// Before the operator reconciles a newly created App and stamps
 	// Status.EnvPort, a literal PORT on Spec.Env already names the port it
 	// will select (as materializeNewApp reports via provisionalEnvPort).
 	if port := provisionalEnvPort(target, createSeed{}); port > 0 {
-		return port
+		return port, false
 	}
-	return appv1alpha1.DefaultPort
+	return appv1alpha1.DefaultPort, target.Status.ActiveRevision == ""
 }
 
 // env materializes the reference from target's slug and serviceRefPort, or from
@@ -864,16 +863,19 @@ func (ref hostRef) env(target *appv1alpha1.App, baseDomain string) (appv1alpha1.
 		value, ok := renderenv.Value(target, name, baseDomain)
 		return appv1alpha1.EnvVar{Name: ref.key, Value: value}, ok
 	}
+	port, _ := serviceRefPort(target)
+	return appv1alpha1.EnvVar{Name: ref.key, Value: ref.addressValue(target, port)}, true
+}
+
+func (ref hostRef) addressValue(target *appv1alpha1.App, port int32) string {
 	slug := target.Spec.PlatformSubdomain(target.Name)
-	port := serviceRefPort(target)
-	value := slug
 	switch ref.property {
 	case serviceRefPropertyHostPort:
-		value = fmt.Sprintf("%s:%d", slug, port)
+		return fmt.Sprintf("%s:%d", slug, port)
 	case serviceRefPropertyPort:
-		value = strconv.Itoa(int(port))
+		return strconv.Itoa(int(port))
 	}
-	return appv1alpha1.EnvVar{Name: ref.key, Value: value}, true
+	return slug
 }
 
 type parsedDatabase struct {
@@ -1229,14 +1231,15 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// (referencedFirst, w8/306). A reference cycle's back edge resolves from
 	// the sibling's predicted slug, and the post-create patch pass below
 	// re-applies only a value the created sibling resolves differently (w8/316).
-	// The port half is the target's current serving port (App.ServicePort),
-	// never a parse-time default (w6/m148).
+	// Keep the plan's snapshot for existing targets. A later apply pass can
+	// see a new PORT or a promotion before we record the first port, but
+	// discovery must use the same snapshot as the consumer's literal.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	lookupTarget := func(target string) *appv1alpha1.App {
-		if app := serviceApps[target]; app != nil {
+		if app := appsByName[target]; app != nil {
 			return app
 		}
-		return appsByName[target] // nil: a sibling this first apply has not created yet
+		return serviceApps[target] // nil: a sibling this first apply has not created yet
 	}
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
@@ -1264,7 +1267,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.applyDeferredGroupLinks(groupLinks); err != nil {
 		return res, err
 	}
-	if err := s.stampServiceRefs(ctx, st, serviceApps, lookupTarget); err != nil {
+	if err := s.recordInitialPorts(ctx, st, serviceApps, lookupTarget); err != nil {
 		return res, err
 	}
 	// Auto-register a blueprint row when called with a repo (w2/m15): lets
@@ -2034,10 +2037,6 @@ func resolveServiceRefs(svc *parsedService, dbRefs map[string]databaseRef, kvCRN
 			laterRefs = append(laterRefs, ref) // forward ref — sibling not created yet
 			continue
 		}
-		// Resolve against the target's promoted serving port, or Render's
-		// default 10000 before first promotion (w6/188); serviceRefsAnnotation
-		// records port-carrying refs so ServiceRefPropagator updates them if
-		// the target later promotes a different port.
 		env, ok := ref.env(target, baseDomain)
 		if !ok && strings.HasPrefix(ref.property, platformEnvRefProperty) {
 			// A copied platform variable the target instance lacks (a

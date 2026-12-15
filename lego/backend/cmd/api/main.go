@@ -776,7 +776,7 @@ func main() {
 	// Custom-domain verification sweep (w5/m137): promotes a pending domain
 	// once its traffic DNS propagates. No-op store-less.
 	go srv.DomainVerification.Run(ctx)
-	go srv.ServiceRefs.Run(ctx)
+	go srv.InitialServicePorts.Run(ctx)
 	// GitHub repository ids (w10/m490): a push matches a service or Blueprint
 	// by the id, which survives a rename. No-op store-less or GitHub-less.
 	go srv.RepoIdentities.Run(ctx)

@@ -208,17 +208,16 @@ func TestAServiceASyncStopsDeclaringHasOrdinaryVariables(t *testing.T) {
 	}
 }
 
-// The release also ends the fromService port records: the propagator would
-// otherwise keep rewriting those variables and put back one the owner moved
-// or deleted. What the Blueprint stamped for other reasons stays.
+// Disconnect cancels first-port discovery and drops inert legacy records.
 func TestADisconnectDropsTheServicesReferenceRecords(t *testing.T) {
 	svc, _ := ownershipService(t)
 	ctx := ownershipCtx()
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
 		Name: "web", Namespace: "tea-a",
-		Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelBlueprint: "blp-a", serviceRefsLabel: "true", core.LabelServiceName: "web"},
+		Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelBlueprint: "blp-a", serviceRefsLabel: "true", initialPortsLabel: "true", core.LabelServiceName: "web"},
 		Annotations: map[string]string{
 			core.AnnotationBlueprintEnv: "PEER_PORT",
+			initialPortsAnnotation:      `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
 			serviceRefsAnnotation:       `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
 			initialDeployHookAnnotation: "make migrate",
 		},
@@ -233,13 +232,15 @@ func TestADisconnectDropsTheServicesReferenceRecords(t *testing.T) {
 	if err := svc.Client.Get(ctx, client.ObjectKeyFromObject(app), &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{core.LabelBlueprint, serviceRefsLabel} {
+	for _, label := range []string{core.LabelBlueprint, serviceRefsLabel, initialPortsLabel} {
 		if _, ok := got.Labels[label]; ok {
 			t.Errorf("label %s survived the release", label)
 		}
 	}
-	if _, ok := got.Annotations[serviceRefsAnnotation]; ok {
-		t.Errorf("the port references survived the release: %s", got.Annotations[serviceRefsAnnotation])
+	for _, key := range []string{serviceRefsAnnotation, initialPortsAnnotation} {
+		if _, ok := got.Annotations[key]; ok {
+			t.Errorf("%s survived the release", key)
+		}
 	}
 	if declared, ok := got.Annotations[core.AnnotationBlueprintEnv]; !ok || declared != "" {
 		t.Errorf("declared env after the release = %q (recorded %v), want recorded and empty", declared, ok)

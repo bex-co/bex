@@ -152,7 +152,7 @@ Remaining divergences, named in ADR018: discovered ports are TCP only (UDP and a
 
 ### D4 — Addresses and Blueprint references follow the resolved primary port
 
-`internalAddress`, dashboard Service Address, and `fromService` `port`/`hostport` must agree with the serving port. A stable hostname alone does not make `hostname:3000` correct.
+`internalAddress` and dashboard Service Address follow the serving port. Blueprint `fromService` `port` and `hostport` sample it at sync (D4, amended by w33/m1145).
 
 Initial Blueprint planning can validate a reference before a Git image has been built, but cannot invent its resolved port. Build independently where possible and defer applying consumers' port-dependent runtime values until resolution succeeds. Surface unresolved dependencies and cycles instead of starting callers with an incorrect default. Existing `host` references keep the same slug identity.
 
@@ -240,7 +240,7 @@ The hosted acceptance remains pending the operator deployment: deploy Render's R
 
 These decisions split D3/D4 (ports and references) from D2 (capabilities). They ship in w6/m148. D2's capability policy for customer workspaces is w6/m149.
 
-**Status, 2026-10-20:** D3 and D4 shipped in w6/m148 (`94533d795`) as the default in every workspace, and were verified live on production on 2026-10-20 (evidence (w6/m148 evidence, purged 2026-11-04)). The live checks covered a multi-port private service in a customer workspace under the strict policy, agreement between REST, GraphQL, MCP and the dashboard, `fromService` propagation on first discovery and on `setPort`, cross-workspace denial, and the unchanged ClickHouse Blueprint in `bex`. Still open from the 2026-09-30 checkpoint: port discovery for prebuilt-image and native-runtime private services (out of scope), and the CMS checker snapshot (w6/081). The remaining Render divergences are named in [ADR018](ADR018-render-parity.md)'s Open ports row and in [ADR049](ADR049-render-yaml-parity.md) § `fromService` port references follow the real port.
+**Status, 2026-10-20:** D3 and D4 shipped in w6/m148 (`94533d795`) as the default in every workspace, and were verified live on production on 2026-10-20 (evidence (w6/m148 evidence, purged 2026-11-04)). The live checks covered a multi-port private service in a customer workspace under the strict policy, agreement between REST, GraphQL, MCP and the dashboard, `fromService` propagation on first discovery and on `setPort` (the latter superseded by w33/m1145), cross-workspace denial, and the unchanged ClickHouse Blueprint in `bex`. Still open from the 2026-09-30 checkpoint: port discovery for prebuilt-image and native-runtime private services (out of scope), and the CMS checker snapshot (w6/081). The remaining Render divergences are named in [ADR018](ADR018-render-parity.md)'s Open ports row and in [ADR049](ADR049-render-yaml-parity.md) § `fromService` port references follow the real port.
 
 1. **The gate is split.**
    - Image-derived ports (`portMode` `image-v1`, or `image-configured-v1` with an explicit port) become the creation default for new Git-built Docker private services in **every** workspace. **Amended 2026-10-29 (w6/095, Render parity):** prebuilt `image:` private services take the same default; their metadata read is anonymous or uses the workspace registry credential bound to the service (a Bearer challenge is answered at the registry's https realm).
@@ -257,12 +257,12 @@ These decisions split D3/D4 (ports and references) from D2 (capabilities). They 
 
    Ports below 1024 are **not** excluded. containerd 2.x's CRI default sets `ip_unprivileged_port_start=0` inside every pod, and a `strict-v1` root process binds `:80` on production (measured 2026-10-19, [container-privileges.md](render-artifacts/container-privileges.md)). w6/m149/t006 removed the old 1024 floor from every surface.
 
-4. **References: backend-resolved literals, propagated by bex-api.**
+4. **Blueprint references resolve at sync (amended 2026-12-14, w33/m1145).**
    - A Blueprint `fromService` `port`/`hostport` stays a literal environment value, so it remains visible in the Environment view (w4/m120) and goes through the normal release machinery.
    - **Amended 2026-11-29 (w6/188, Render parity):** at apply, its value comes from the target's promoted serving port (`ServingNetwork.PrimaryPort` for an image-port service, `ServingPort()` for a configured service), else its explicitly configured port (`PORT` env or configured mode), else Render's default `10000` (`serviceRefPort`), matching `InternalAddress` and Render's create response (item 6, w9/104). Before w6/188, a reference to an unread image-port target was omitted (empty), so Render's `redash` template started its first deploys with `REDIS_HOSTPORT` empty (`None:6379` / `localhost:6379`) even though `redash-redis` (`render-examples/redis`) listens on `10000`.
-   - The consumer records each such reference in the `app.bex.co/service-refs` annotation.
-   - A bex-api loop (`ServiceRefPropagator`) compares each recorded reference with `serviceRefPort(target)`. It ignores an unpromoted `ImageNetwork` candidate (on the first deploy as well as replacements, so `FROM redis:6-alpine`'s `EXPOSE 6379` never flaps `redash`'s consumers before unbound-primary detection promotes `10000`, and RabbitMQ's `EXPOSE 4369` never leaks before HTTP selection promotes `15672`). On a difference once promoted (e.g., ClickHouse serving `8123`, or a later `SetPort`), it rewrites the literal through the tracked patch path, opening one `config_change` deploy with normal history.
-   - Suspended consumers are left until they resume.
+   - [Render documents sync-time refresh](https://render.com/docs/blueprint-spec#referencing-service-properties). A port edit or replacement image promotion changes the target's address. The next Blueprint sync updates the consumer's literals together and opens one deployment if they changed.
+   - For the first deployment of an image with no configured port, bex can correct the provisional `10000` once the image serves. Only a promoted `ServingNetwork` completes discovery. The first promotion retires the record even when the primary is `10000`. See [ADR049](ADR049-render-yaml-parity.md#fromservice-port-references-follow-the-real-port-w6m148-2026-10-20).
+   - A suspended consumer saves the sync's new literals without deploying or resuming.
    - An operator-resolved `valueFrom` reference was rejected: release identity is a pure function of the spec and is tied to backend-opened deploys, so an operator-only re-roll would bypass deploy history.
 5. **Cycles need no special rule.** A service's own port never depends on its consumers' environment, so mutual `hostport` references converge independently.
 6. **Read surfaces.** REST and MCP `serviceDetails.openPorts` (Render's required `serverPort[]`) and GraphQL `Service.openPorts` report the serving set:

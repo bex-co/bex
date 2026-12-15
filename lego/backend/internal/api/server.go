@@ -149,10 +149,8 @@ type Server struct {
 	// claim once its traffic DNS points at the service — Render's automatic
 	// verification (w5/m137). nil / store-off ⇒ no-op.
 	DomainVerification *apps.DomainVerificationWorker
-	// ServiceRefs keeps Blueprint fromService port/hostport references equal to
-	// their targets' serving ports (w6/m148). main.go starts it with the serve
-	// context.
-	ServiceRefs *apps.ServiceRefPropagator
+	// InitialServicePorts completes a Blueprint's first image-port discovery.
+	InitialServicePorts *apps.InitialServicePorts
 	// RepoIdentities resolves GitHub's repository id for services and
 	// Blueprints that have none, so their pushes match by it (w10/m490).
 	// main.go starts it with the serve context; store-off ⇒ no-op.
@@ -1674,7 +1672,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		CheckedDeploys:        &apps.CheckedDeployWorker{Svc: appsSvc},
 		DeferredDeploys:       &deploys.DeferredDeployWorker{Svc: deploysSvc},
 		DomainVerification:    &apps.DomainVerificationWorker{Svc: appsSvc},
-		ServiceRefs:           &apps.ServiceRefPropagator{Svc: appsSvc},
+		InitialServicePorts:   &apps.InitialServicePorts{Svc: appsSvc},
 		RepoIdentities:        &apps.RepoIdentityBackfill{Svc: appsSvc},
 		AgentSessionCompleter: agentCompleter,
 		Postgres:              pg,

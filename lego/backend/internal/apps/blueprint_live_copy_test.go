@@ -113,7 +113,7 @@ func TestBlueprintReferencesAServiceOutsideTheFile(t *testing.T) {
 		t.Fatalf("consumer: %v", err)
 	}
 	source := getApp(t, svc.Client, "shared-api")
-	slug, port := source.Spec.PlatformSubdomain(source.Name), strconv.Itoa(int(serviceRefPort(source)))
+	slug, port := source.Spec.PlatformSubdomain(source.Name), strconv.Itoa(int(source.ServicePort()))
 	env := specEnv(getApp(t, svc.Client, "consumer"))
 	if env["API_HOST"] != slug || env["API_PORT"] != port || env["API_HOSTPORT"] != slug+":"+port {
 		t.Fatalf("consumer address env = %v, want host %s and port %s", env, slug, port)
