@@ -44,6 +44,14 @@ spec:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 1Gi }
+  # w22/m1130 t004: per-statement calls and time. Setting a pg_stat_statements
+  # parameter makes CNPG preload the library and create the extension in every
+  # database. A changed preload list restarts both instances (the standby
+  # first, then a switchover). How to read it:
+  # docs/runbooks/bex-db-statements.md.
+  postgresql:
+    parameters:
+      pg_stat_statements.track: top
   bootstrap:
     initdb:
       database: bex
