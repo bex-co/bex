@@ -31,6 +31,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Non-interactive shells can miss the local toolchain. Preserve an explicit
+# PATH choice and diagnose a missing parser before any YAML comparisons.
+if ! command -v yq >/dev/null 2>&1 && [[ -n ${HOME:-} && -x "$HOME/.local/toolchains/bin/yq" ]]; then
+  export PATH="$PATH:$HOME/.local/toolchains/bin"
+fi
+if ! command -v yq >/dev/null 2>&1 || ! [[ "$(yq --version 2>/dev/null)" =~ version[[:space:]]v?4\. ]]; then
+  echo "clusterapi-validate: yq v4 is required" >&2
+  exit 2
+fi
+
 # Overridable so scripts/clusterapi-validate.test.sh can drive the build-pool
 # guards below against mutated fixture copies and prove they turn red.
 OVERLAY="${OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/cluster.yaml}"
@@ -436,7 +446,8 @@ mib() { echo $(($1 / 1024 / 1024)); }
 # empty effect matches every effect.
 tolerates_taint() {
   local file="$1" expr="$2" key="$3" value="$4" effect="$5" n
-  n="$(yq -N "[${expr} // [] | .[] | select(
+  # Collect once across all YAML documents so the comparison gets one count.
+  n="$(yq -N ea "[${expr} // [] | .[] | select(
         (((.key // \"\") == \"\" and (.operator // \"Equal\") == \"Exists\") or .key == \"$key\")
         and ((.operator // \"Equal\") == \"Exists\" or (.value // \"\") == \"$value\")
         and ((.effect // \"\") == \"\" or .effect == \"$effect\")

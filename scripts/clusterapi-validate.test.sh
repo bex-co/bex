@@ -29,6 +29,30 @@ fails=0
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# Isolate tool discovery from both the runner's PATH and its home directory.
+mkdir -p "$tmp/bin" "$tmp/home/.local/toolchains/bin"
+for tool in dirname grep tr; do
+  ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
+done
+require_yq_error() {
+  local output rc=0
+  output="$(HOME="$tmp/home" PATH="$tmp/bin" "$BASH" "$SCRIPT" 2>&1)" || rc=$?
+  if [ "$rc" -ne 2 ] || [ "$output" != 'clusterapi-validate: yq v4 is required' ]; then
+    echo "FAIL: $1 should stop before reading manifests (exit $rc): $output" >&2
+    exit 1
+  fi
+  echo "ok: $1"
+}
+require_yq_error "missing yq"
+cat >"$tmp/home/.local/toolchains/bin/yq" <<'SH'
+#!/bin/sh
+echo "$1" >"$HOME/probe"
+echo 'yq version v3.4.1'
+SH
+chmod +x "$tmp/home/.local/toolchains/bin/yq"
+require_yq_error "unsupported local yq"
+[ "$(cat "$tmp/home/probe")" = --version ] || { echo 'FAIL: local yq was never probed' >&2; exit 1; }
+
 # fixture <name> — a fresh overlay + sandbox overlay + gitops copy; echoes the fixture dir.
 fixture() {
   local dir="$tmp/$1"
@@ -68,7 +92,16 @@ assert() {
 }
 
 # ── GREEN: the canonical tree, read through the same overrides ───────────────
-assert "canonical tree passes" 0 "$(fixture green)"
+# The mutations below also call yq directly. Keep a configured binary first.
+if ! command -v yq >/dev/null 2>&1 && [[ -n ${HOME:-} && -x "$HOME/.local/toolchains/bin/yq" ]]; then
+  export PATH="$PATH:$HOME/.local/toolchains/bin"
+fi
+HOME="$tmp/home" assert "canonical tree passes with PATH yq ahead of local yq" 0 "$(fixture green)"
+
+# A companion document must not turn a single number into a list of counts.
+d="$(fixture multi-document)"
+printf '\n---\nkind: ConfigMap\nmetadata:\n  name: unrelated\n' >>"$d/gitops/build-image-prewarm.yaml"
+assert "prewarm tolerations in a multi-document file" 0 "$d"
 
 # ── RED (w6/m149): unprivileged ports must stay enabled ──────────────────────
 # bex-api accepts ports below 1024 because containerd 2.x enables unprivileged
