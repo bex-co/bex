@@ -856,6 +856,30 @@ func TestCreateBillingAndPaymentGatesAcrossSurfaces(t *testing.T) {
 	})
 }
 
+// A service with no successful deploy yet is a 409 on its own merits, never
+// masked by the billing refusal a deployable service meets: the generation
+// check is a pure read of the fetched App, in the same pre-write ladder as
+// the empty-command and plan refusals above, so it runs before
+// RequirePlanBilling and neither billing gate is consulted.
+func TestCreateWithoutSuccessfulDeployMeetsNoBillingGate(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" })
+	bill := &recordingBillingGate{err: core.ErrBillingEnforced}
+	pay := &recordingPaymentGate{err: core.NewPaymentRequiredError()}
+	h.svc.Billing = bill
+	h.svc.Payment = pay
+
+	rec := h.do(t, http.MethodPost, jobsPath, `{"startCommand":"echo hi"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no successful deploy") {
+		t.Fatalf("REST = %d %s, want 409 naming the missing deploy", rec.Code, rec.Body.String())
+	}
+	if len(bill.calls) != 0 || len(pay.calls) != 0 {
+		t.Fatalf("undeployed create consulted a billing gate: bill=%v pay=%v", bill.calls, pay.calls)
+	}
+	if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+		t.Fatalf("refused create wrote jobs=%d appJobs=%d", len(h.store.jobs), len(h.appJobs(t)))
+	}
+}
+
 // TestReconcileRecordsJobRunEndedFailureDetails pins w38/m1052 end-to-end
 // through jobs.Service.reconcile: observing a failed AppJob threads its
 // Reason, ExitCode, MemoryLimit, and sanitized EvictionReason into the

@@ -309,13 +309,16 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 	if err != nil {
 		return JobView{}, err
 	}
-	if err := s.RequirePlanBilling(ctx, tenantOf(a), plan.tier); err != nil {
-		return JobView{}, err
-	}
 	// The base service's most recent successful build: the release serving now.
+	// A pure read of the fetched App, so it refuses on its own merits before
+	// the billing gates a deployable service meets, in the same pre-write
+	// ladder as the command and plan refusals above.
 	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
 	if !ok {
 		return JobView{}, errNoSuccessfulDeploy
+	}
+	if err := s.RequirePlanBilling(ctx, tenantOf(a), plan.tier); err != nil {
+		return JobView{}, err
 	}
 	j, err := s.Store.CreateJob(ctx, store.Job{
 		ID: ids.New(ids.Job), ServiceName: jobKey(a, serviceID), TenantID: tenantOf(a),
