@@ -43,6 +43,13 @@ export interface ScheduleDraft {
   weekdays: Weekday[];
   /** "YYYY-MM-DDTHH:mm" wall time in `timezone`, for once. */
   runAt: string;
+  /**
+   * Whether `runAt`'s wall reading came from a stored instant in a
+   * repeated hour's second occurrence (see scheduleToDraft), so saving
+   * the form untouched keeps that occurrence. Editing `runAt` or
+   * `timezone` clears it.
+   */
+  runAtSecondOccurrence?: boolean;
   cron: string;
   timezone: string;
   /** "YYYY-MM-DD" last day the schedule may fire (in `timezone`), or "". */
@@ -142,13 +149,46 @@ function wallAsUtc(w: WallParts): number {
   return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
 }
 
-/** The instant (epoch ms) a wall-clock reading denotes in `zone`. */
-function zonedWallToInstant(w: WallParts, zone: string): number {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The zone's UTC offset at an instant, in ms (wall reading minus instant). */
+function zoneOffsetMs(ms: number, zone: string): number {
+  return wallAsUtc(wallPartsAt(ms, zone)) - ms;
+}
+
+/**
+ * Every instant whose wall reading in `zone` is `w`, earliest first: one
+ * normally, two in a repeated (fall-back) hour, none in a skipped
+ * (spring-forward) one.
+ */
+function wallOccurrences(w: WallParts, zone: string): number[] {
   const asUtc = wallAsUtc(w);
-  // Two passes settle the offset across a DST change.
-  let guess = asUtc - (wallAsUtc(wallPartsAt(asUtc, zone)) - asUtc);
-  guess = asUtc - (wallAsUtc(wallPartsAt(guess, zone)) - guess);
-  return guess;
+  const offsets = [
+    zoneOffsetMs(asUtc - DAY_MS, zone),
+    zoneOffsetMs(asUtc + DAY_MS, zone),
+  ];
+  const found = new Set<number>();
+  for (const off of offsets) {
+    const candidate = asUtc - off;
+    if (wallAsUtc(wallPartsAt(candidate, zone)) === asUtc) {
+      found.add(candidate);
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * The instant (epoch ms) a wall-clock reading denotes in `zone`, mirroring
+ * bex-api's wallToInstant (automation_schedule.go): the first occurrence
+ * when the reading occurs twice, and the reading shifted forward by the
+ * gap when it does not exist (the pre-transition offset applied). A
+ * two-pass offset guess instead lands a skipped reading an hour early,
+ * before the transition.
+ */
+function zonedWallToInstant(w: WallParts, zone: string): number {
+  const occurrences = wallOccurrences(w, zone);
+  if (occurrences.length > 0) return occurrences[0];
+  return wallAsUtc(w) - zoneOffsetMs(wallAsUtc(w) - DAY_MS, zone);
 }
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
@@ -181,7 +221,12 @@ function parseDay(text: string): WallParts | null {
 export function runAtInstant(draft: ScheduleDraft): string | null {
   const wall = parseWall(draft.runAt);
   if (!wall || !isKnownZone(draft.timezone)) return null;
-  return new Date(zonedWallToInstant(wall, draft.timezone)).toISOString();
+  const occurrences = wallOccurrences(wall, draft.timezone);
+  const ms =
+    draft.runAtSecondOccurrence && occurrences.length > 1
+      ? occurrences[1]
+      : zonedWallToInstant(wall, draft.timezone);
+  return new Date(ms).toISOString();
 }
 
 /**
@@ -308,7 +353,13 @@ export function scheduleToDraft(schedule: ScheduleView): ScheduleDraft {
   if (schedule.runAt) {
     const ms = Date.parse(schedule.runAt);
     if (!Number.isNaN(ms) && isKnownZone(schedule.timezone)) {
-      draft.runAt = wallToString(wallPartsAt(ms, schedule.timezone));
+      const wall = wallPartsAt(ms, schedule.timezone);
+      draft.runAt = wallToString(wall);
+      // A stored instant in a repeated hour's second occurrence shares
+      // its wall reading with the first; carry which one it is so saving
+      // the form untouched does not move the run an hour earlier.
+      draft.runAtSecondOccurrence =
+        wallOccurrences(wall, schedule.timezone)[1] === ms;
     }
   }
   if (schedule.cron) draft.cron = schedule.cron;
