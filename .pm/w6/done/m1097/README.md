@@ -1,6 +1,6 @@
 # w6 · m1097 — A Postgres with a Datadog API key reports to Datadog, as Render's does: `datadogAPIKey` and `datadogSite` on REST, GraphQL and MCP, and the agent
 
-**Worker:** worker6 **Goal:** a paid Postgres given a Datadog API key runs a Datadog agent that reports the database's Postgres, disk, network and host metrics to the customer's Datadog site, tagged with the database id, as Render's Postgres monitoring does. Every API surface takes the key and site where Render's does, stores the key write-only and never reads it back. **Status:** blocked (t001–t007, t009 and t010 done; t008 waits for production to run `de2451a975`)
+**Worker:** worker6 **Goal:** a paid Postgres given a Datadog API key runs a Datadog agent that reports the database's Postgres, disk, network and host metrics to the customer's Datadog site, tagged with the database id, as Render's Postgres monitoring does. Every API surface takes the key and site where Render's does, stores the key write-only and never reads it back. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,10 +13,10 @@
 | t005 | [Walk it on dev-6 against a recording intake, with the unmodified Render CLI](done/t005.md) — **DONE** | 1h15m | t003, t004 |
 | t006 | [Ledgers stop calling Postgres Datadog monitoring a non-goal](done/t006.md) — **DONE** | 40m | t005 |
 | t007 | [w6/272's trial-key check covers the Postgres agent too](done/t007.md) — **DONE** | 10m | t005 |
-| t008 | [Render parity](t008.md) | 30m | t006, t007 |
+| t008 | [Render parity](done/t008.md) — **DONE** | 30m | t006, t007 |
 | t009 | [Simplify](done/t009.md) — **DONE** | 15m | t008 |
 | t010 | [Test coverage](done/t010.md) — **DONE** | 30m | t008 |
-| t011 | [Closeout](t011.md) | 10m | t009, t010 |
+| t011 | [Closeout](done/t011.md) — **DONE** | 10m | t009, t010 |
 
 ## Definition of done
 
@@ -44,4 +44,18 @@
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), row "Postgres CRUD + connection-info", and [ADR129](../../../../docs/ADR129-telemetry-streams.md).
 - **Expected outcome:** a customer who monitors Postgres in Datadog on Render keeps doing so on bex with the same key, site, metrics and tag. Render's CLI, dashboard flow and API calls for it stop failing with a 400.
 - **Why now:** the refusal's only ground went on 2026-12-10. w6 already holds the telemetry code this builds on (m1002–m1006, the forwarder's public-only egress) and the Datadog key gate (w6/272), which t007 extends rather than duplicates. t003 changes `database_controller.go`, which m1094 and m1095 also change, so it belongs in the same serial queue.
-- **Render parity task included (t008):** the milestone changes REST, GraphQL and MCP. The dashboard half is [m1098](../m1098/README.md).
+- **Render parity task included (t008):** the milestone changes REST, GraphQL and MCP. The dashboard half is [m1098](../../blocked/m1098/README.md).
+
+## Unblock record (2026-12-15)
+
+- **Source:** verified evidence. `git merge-base --is-ancestor de2451a975 8332ebf9be91` holds. The newest `chore(deploy): pin platform images to 8332ebf9be91` (`24477b2f38`) names `bex-operator@sha256:82f2faa1…`, and production's `bex-api` and `bex-controller-manager` Pods run that digest, with the webhook `mpod-datadog-agent.bex.co` registered.
+- **Next:** t008 step 3, the production check with the unmodified Render CLI v2.43.0 in `bex-canary`, then t011.
+
+## Closeout (2026-12-15, `/loopx w6`)
+
+- **Fields on every surface:** t002, and t008 steps 1 and 2 (`TestDatadogMonitoringOnEverySurface`): Render's spellings on REST, GraphQL and MCP, the same named 400 for an unsupported site, and an empty key on update removes the monitoring.
+- **The key is never read back:** t005 on dev-6 (reads, CR, logs, events, audit rows) and t008 step 3 on production (CLI answers, REST, MCP, CR, Pod spec, events, `bex-api` and operator logs). `hasDatadogAPIKey` read `true` and then `false` on production.
+- **The agent:** t005 on dev-6, against a recording intake: Postgres, disk and network series and `system.cpu.*`/`system.mem.*`, tagged `database-id:<dpg-…>`, stopping on removal, with a restart for each change. On production, t008 step 3: all five checks `[OK]`, Datadog's US1 intake reached, and removal restarted the database without the agent or its role. The unmodified CLI's `postgres create` and `postgres update` passed with `--datadog-api-key` and `--datadog-site` on both.
+- **Reserved username `datadog`:** t002.
+- **Ledgers:** t006.
+- **Still apart, filed:** w6/289 (the CPU and memory series describe the node, not the plan) and w6/290 (Render's other reserved usernames).
