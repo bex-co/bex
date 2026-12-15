@@ -1082,6 +1082,13 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if restoredImage != "" {
 		tmpl.Image = restoredImage
 	}
+	// Every pure validation has passed; the payment and billing gates judge
+	// before group admission resolves or creates a group, takes a slot, or
+	// lists live sandboxes — as both resume verbs already judge billing
+	// before admitResume — so a refused create changes nothing.
+	if err := s.requireCreateGates(ctx, ws); err != nil {
+		return Sandbox{}, err
+	}
 	// Mint the tenant-facing id here: OpenSandbox accepts no client-supplied id,
 	// so bex stamps its own and carries it as durable metadata (metadataPublicID).
 	publicID := ids.New(ids.Sandbox)
@@ -1163,6 +1170,9 @@ func (s *Service) withRules(ctx context.Context, workspace string, box Sandbox) 
 // when set, is called once while the create waits, as soon as its pod is seen
 // waiting for room on the sandbox pool.
 func (s *Service) createResolved(ctx context.Context, workspace, template string, tmpl Template, plan Plan, timeout int, policy *NetworkPolicy, env, extraMetadata map[string]string, poolFull func()) (Sandbox, error) {
+	if err := s.requireCreateGates(ctx, workspace); err != nil {
+		return Sandbox{}, err
+	}
 	spec, err := s.resolveCreate(ctx, workspace, template, tmpl, plan, timeout, policy, env, extraMetadata)
 	if err != nil {
 		return Sandbox{}, err
@@ -1190,21 +1200,26 @@ type createSpec struct {
 	volumes []osVolume
 }
 
-// resolveCreate applies the payment and billing gates and builds the create's
-// request. Its metadata carries the sandbox's creation time.
+// requireCreateGates judges a create's payment and billing gates. Both
+// create entries call it after authorization and pure validation, before
+// any admission or store side effect: create before admitCreate, and the
+// agent-session synchronous create before resolveCreate.
+func (s *Service) requireCreateGates(ctx context.Context, workspace string) error {
+	if err := s.RequirePaymentMethod(ctx, workspace); err != nil {
+		return err
+	}
+	// codex #6: enforce the billing lifecycle gate — a delinquent/enforced
+	// workspace must not start new sandbox compute, not just lack a payment method.
+	return s.RequireBillingMutation(ctx, workspace)
+}
+
+// resolveCreate builds the create's request. Its metadata carries the
+// sandbox's creation time.
 func (s *Service) resolveCreate(ctx context.Context, workspace, template string, tmpl Template, plan Plan, timeout int, policy *NetworkPolicy, env, extraMetadata map[string]string) (createSpec, error) {
 	cpu, mem := tmpl.limits()
 	weight, err := computeWeightMilli(cpu, mem)
 	if err != nil {
 		return createSpec{}, fmt.Errorf("sandbox template resources: %w", err)
-	}
-	if err := s.RequirePaymentMethod(ctx, workspace); err != nil {
-		return createSpec{}, err
-	}
-	// codex #6: enforce the billing lifecycle gate — a delinquent/enforced
-	// workspace must not start new sandbox compute, not just lack a payment method.
-	if err := s.RequireBillingMutation(ctx, workspace); err != nil {
-		return createSpec{}, err
 	}
 	key := ""
 	if s.Keys != nil {
