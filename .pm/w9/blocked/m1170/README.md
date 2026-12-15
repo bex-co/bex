@@ -1,6 +1,6 @@
 # w9 · m1170 — The registry holds no sandbox image whose sandbox is gone, and the Zot volume has headroom again
 
-**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** todo (t001–t007, t009 and t010 done; t008 waits for production to run t004, t006 and t007)
+**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** blocked (pin must carry `a3c9a90efe`, then t008; t001–t007, t009 and t010 done)
 
 ## Tasks (in order)
 
@@ -23,11 +23,11 @@
 - On production, `zot-pvc-zot-0` is 200Gi and under 50% used (kubelet stats summary), and none of the rootfs repositories t001 listed are in Zot's catalog.
 - The path t003 names no longer leaves an image. On production, a disposable sandbox ended along that path has no `snapshots/<ws>-sandbox/<id>-sandbox` repository once the grace has passed.
 - The sweep runs in report mode on production. `bex_sandbox_registry_bytes{owner_state="unowned"}` reads under 1 GiB, and the sweep names no repository that has an owner.
-- ADR130 (registry storage ownership and capacity, written by t005) is accepted. [ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4, [ADR104](../../../docs/ADR104-sandbox-render-parity.md) D11 and [ADR023](../../../docs/ADR023-usage-metering.md) § Sandbox snapshot storage each point at it.
+- ADR130 (registry storage ownership and capacity, written by t005) is accepted. [ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) D4, [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) D11 and [ADR023](../../../../docs/ADR023-usage-metering.md) § Sandbox snapshot storage each point at it.
 
 ## Source + Goal linkage
 
-- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../m1171/README.md) holds the rest of the plan.
+- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../../m1171/README.md) holds the rest of the plan.
 - **Measured on production 2026-12-14.** All reads were read-only: the kubelet stats summary, Zot's catalog and manifests through a loopback port-forward (the build-plane push credential was held in memory only), and `SELECT`s on the bex database. No repository, sandbox or workspace name is recorded here.
   - **Volume:** 72.7 of 98.3 GiB used (73.9%). It was 41.2 GiB on 2026-11-18. Reachable content, deduplicated, is 69.8 GiB, so GC is reclaiming what is unreferenced: the space is held by content that something still references.
   - **By kind** (each blob shared across repositories is split between them):
@@ -52,10 +52,10 @@
   - the `live-` retention rule could never match (w8-routine/m156);
   - deleted workspaces left their images behind (w22/017).
   - t005's ADR states the rule all of these break: every repository has an owner that deletes it, and the registry's size is forecast instead of grown when an alert fires.
-- **Goal linkage:** a full registry fails every build and deploy push with 500 in every workspace ([ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Retention is not the lever: Render keeps 5, 15 or 30 builds by plan for rollbacks (render.com/docs/rollbacks, ADR060 D4). This milestone frees space by deleting what nobody owns, and adds the capacity the kept builds need.
+- **Goal linkage:** a full registry fails every build and deploy push with 500 in every workspace ([ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Retention is not the lever: Render keeps 5, 15 or 30 builds by plan for rollbacks (render.com/docs/rollbacks, ADR060 D4). This milestone frees space by deleting what nobody owns, and adds the capacity the kept builds need.
 - **Expected outcome:** after t001 and t002 the volume is at roughly (72.7 − 21) / 200 ≈ 26%. Any later leak is named by the sweep within one round, and alerts while it holds over 1 GiB.
 - **Why now:** at about 1.2 GiB a day, the volume reaches `ZotRegistryAlmostFull` (85%, critical) around 2026-12-23. Even without the leak, 100 GiB is too small: projected forward, the app repositories that have not yet reached their plan's count reach about 150 GiB (an upper bound, since later builds share base layers). That is why t002 grows the volume.
 - **Render parity is omitted:** nothing changes on REST, GraphQL, MCP or the dashboard. The builds each plan keeps stay as Render's.
 - **Decision state:**
   - t001 and t002 are production writes. They were scheduled by the user's `/pm them to w9` (2026-12-14), which filed them together with the rest of the plan.
-  - Whether an agent session's retained image is billed stays as [w22/005](../../w22/done/005.md) decided (absorbed). t004 and t006 change only whether it is deleted.
+  - Whether an agent session's retained image is billed stays as [w22/005](../../../w22/done/005.md) decided (absorbed). t004 and t006 change only whether it is deleted.
