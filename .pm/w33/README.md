@@ -12,6 +12,12 @@
 
 - [ ] **m1187** — [Open a matching deploy log line in context](m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14
 
+- [ ] **m1196** — [Show which Postgres read replicas a Blueprint sync removes and adds](m1196/README.md) (7 tasks) ← Blueprint sync review, item 1, 2026-12-14
+
+- [ ] **m1197** — [Name each service variable and group link in Blueprint sync review](m1197/README.md) (8 tasks) ← Blueprint sync review, item 2, 2026-12-14
+
+- [ ] **m1198** — [Follow Blueprint syncs started in another browser or by a push](m1198/README.md) (10 tasks) ← Blueprint sync review, item 3, 2026-12-14
+
 - [x] **m1144** — [Ask for manual secrets only when creating a Blueprint](done/m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14 — **DONE 2026-12-14**. Only the initial setup prompts for manual values. Later syncs skip manual entries on added and recreated resources too.
 
 - [x] **m1145** — [Refresh Blueprint port references only on sync](done/m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14 — **DONE 2026-12-14**. A port edit waits for sync. A new image can finish resolving its first serving port once.
@@ -98,6 +104,10 @@
 - [ ] **034** — [Preserve external service references when replicating a Blueprint](034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14
 
 - [ ] **035** — [Copy an explicitly configured `WEB_CONCURRENCY` consistently](035.md) (~35m) ← transferred from [w34-routine/405](../w34-routine/done/405.md), w33 Blueprint environment brainstorm, item 5, 2026-12-14
+
+- [ ] **037** — [Show the Maintenance Mode toggle and custom page together in a Blueprint sync](037.md) (~50m) ← Blueprint sync review, item 4, 2026-12-14
+
+- [ ] **038** — [Link workspace Build Sources referenced by Blueprint sync actions](038.md) (~50m) ← Blueprint sync review, item 5, 2026-12-14
 
 - [x] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](done/030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268) — **DONE 2026-12-14**: unified `ChangeOrganizationRole` with `ListOrganizationMembers` via `organizationMemberViews` (non-nil `Workspaces`, non-nil `WorkspaceRoles`, `IsSelf`) and `mutatedMemberView` with `List` via `memberViews` (`IsOwner` via `TenantOwnerSubject` and `IsSelf` on both no-op and updated `ChangeRole` returns); closed `w34-routine/331` and `w34-routine/268`.
 
