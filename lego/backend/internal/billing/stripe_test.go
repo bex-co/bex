@@ -325,8 +325,8 @@ func TestStripeMeterEventMapping(t *testing.T) {
 		{"sandbox memory before the switch skipped", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: sandboxSwitch.Add(-time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "", "", true},
 		{"sandbox cpu before the switch skipped", Event{EventType: "sandbox_cpu_seconds", Timestamp: sandboxSwitch.Add(-time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "", "", true},
 		{"sandbox memory with no window skipped", Event{EventType: "sandbox_memory_gb_seconds", Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "", "", true},
-		{"sandbox cpu billed on the weighted meter", Event{EventType: "sandbox_cpu_seconds", Timestamp: sandboxSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "sandbox_compute_seconds", "563128.491620111725", false},
-		{"sandbox memory billed on the weighted meter", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: sandboxSwitch.Add(48 * time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "sandbox_compute_seconds", "1069944.134078212383", false},
+		{"sandbox cpu billed on the weighted meter", Event{EventType: "sandbox_cpu_seconds", Timestamp: sandboxSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "sandbox_compute_seconds", "563128.491620112", false},
+		{"sandbox memory billed on the weighted meter", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: sandboxSwitch.Add(48 * time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "sandbox_compute_seconds", "1069944.13407821", false},
 		// w6/m566: an agent session's sandbox kept the weighted charge until its
 		// own switch, and its CPU and memory before it, recorded beside it
 		// marked unbilled, are never sent, whatever their hour. From it the
@@ -334,8 +334,8 @@ func TestStripeMeterEventMapping(t *testing.T) {
 		// sandbox's do: the priced amount ÷ sandbox.usdPerWeightedSecond.
 		{"agent sandbox cpu before its switch skipped", Event{EventType: "sandbox_cpu_seconds", Timestamp: agentSwitch.Add(-time.Hour), Unbilled: true, Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "", "", true},
 		{"agent sandbox memory before its switch skipped", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: agentSwitch.Add(-time.Hour), Unbilled: true, Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "", "", true},
-		{"agent sandbox cpu from its switch billed on the weighted meter", Event{EventType: "sandbox_cpu_seconds", Timestamp: agentSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "sandbox_compute_seconds", "563128.491620111725", false},
-		{"agent sandbox memory from its switch billed on the weighted meter", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: agentSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "28800"}}, "sandbox_compute_seconds", "4279776.536312849533", false},
+		{"agent sandbox cpu from its switch billed on the weighted meter", Event{EventType: "sandbox_cpu_seconds", Timestamp: agentSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "sandbox_compute_seconds", "563128.491620112", false},
+		{"agent sandbox memory from its switch billed on the weighted meter", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: agentSwitch, Properties: map[string]string{"resource_kind": "sandbox", "value": "28800"}}, "sandbox_compute_seconds", "4279776.53631285", false},
 		// ADR112 D8: the object storage meters are shadow meters. They are skipped,
 		// never sent to Stripe under their own names (the default branch would),
 		// whatever the quantity.
@@ -1441,6 +1441,69 @@ func TestHeldMetersHoldEachUnconfirmedPrice(t *testing.T) {
 	for _, key := range HeldMeters(false, false).LookupKeys {
 		if _, ok := billableMeterNames[key]; !ok {
 			t.Errorf("held lookup key %s is not a catalog meter", key)
+		}
+	}
+}
+
+// w2/m1177: scaleDown never sends more than Stripe's 15 significant digits, at
+// the largest plausible hourly quantity of each re-based meter.
+func TestScaleDownKeepsTo15SignificantDigits(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bytes   string
+		divisor int64
+		want    string
+	}{
+		{"10 TiB of egress in an hour", "10995116277760", pricing.BytesPerGiB, "10240"},
+		{"egress with a long tail", "10995116277761", pricing.BytesPerGiB, "10240.0000000009"},
+		{"16 TB disk for an hour", "57600000", secondsPerHour, "16000"},
+		{"a third of a GB-hour", "1200", secondsPerHour, "0.333333333333"},
+		{"20 GB-hours of storage plus a second", "72001", secondsPerHour, "20.000277777778"},
+	} {
+		got := scaleDown(tc.bytes, tc.divisor)
+		if got != tc.want {
+			t.Errorf("%s: scaleDown(%s, %d) = %q, want %q", tc.name, tc.bytes, tc.divisor, got, tc.want)
+		}
+		digits := len(strings.TrimLeft(strings.ReplaceAll(got, ".", ""), "0"))
+		if digits > 15 {
+			t.Errorf("%s: %q has %d significant digits", tc.name, got, digits)
+		}
+	}
+}
+
+// w2/m1177: every usage kind stripeMeterEvent scales is sent, never skipped for
+// its size, with at most 15 significant digits, however large the quantity.
+func TestStripeMeterEventScaledKindsKeepTo15SignificantDigits(t *testing.T) {
+	billed := pricing.Default.SandboxUsageBilledFrom().Add(48 * time.Hour)
+	scaled := []Event{
+		{EventType: "instance_seconds", Properties: map[string]string{"tier": "starter", "resource_kind": "key_value"}},
+		{EventType: "cron_instance_seconds", Properties: map[string]string{"tier": "starter", "resource_kind": "service"}},
+		{EventType: "cron_instance_seconds", Properties: map[string]string{"tier": "pro-ultra", "resource_kind": "service"}},
+		{EventType: "egress_bytes"},
+		{EventType: "storage_gb_seconds"},
+		{EventType: "storage_capacity_gb_seconds", Properties: map[string]string{"tier": "basic-1gb", "resource_kind": "postgres"}},
+		{EventType: "disk_gb_seconds"},
+		{EventType: "sandbox_cpu_seconds", Timestamp: billed, Properties: map[string]string{"resource_kind": "sandbox"}},
+		{EventType: "sandbox_memory_gb_seconds", Timestamp: billed, Properties: map[string]string{"resource_kind": "sandbox"}},
+		{EventType: "sandbox_snapshot_gb_seconds", Properties: map[string]string{"resource_kind": "sandbox"}},
+		{EventType: "custom_domain_seconds", Properties: map[string]string{"resource_kind": "custom_domains"}},
+	}
+	for _, base := range scaled {
+		for _, quantity := range []string{"1", "7", "238", "3600", "86400", "28800000", "777777777"} {
+			e := base
+			e.Properties = map[string]string{"value": quantity}
+			for k, v := range base.Properties {
+				e.Properties[k] = v
+			}
+			name, val, skip := stripeMeterEvent(e)
+			label := fmt.Sprintf("%s(%s) tier %q", e.EventType, quantity, base.Properties["tier"])
+			if skip || name == "" {
+				t.Errorf("%s was skipped (%q, %q): its usage would go unbilled", label, name, val)
+				continue
+			}
+			if digits := len(strings.TrimLeft(strings.ReplaceAll(val, ".", ""), "0")); digits > 15 {
+				t.Errorf("%s = %q has %d significant digits; Stripe refuses more than 15", label, val, digits)
+			}
 		}
 	}
 }

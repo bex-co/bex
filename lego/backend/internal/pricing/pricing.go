@@ -204,7 +204,7 @@ const CustomDomainMeter = "custom_domain_hours"
 const KeyValueCostMeter = "key_value_cost_microusd"
 
 // KeyValueCostMicroUSD rates seconds (an integer string) of Key Value tier as
-// micro-USD, rounded to six decimals; ok is false for a free or unpriced tier.
+// micro-USD rounded to six decimals (and to 15 significant digits); ok is false for a free or unpriced tier.
 // The arithmetic is exact rational on the rate's shortest decimal spelling (its
 // pricing.yaml literal), never a float product.
 func (s *Sheet) KeyValueCostMicroUSD(tier, seconds string) (string, bool) {
@@ -215,8 +215,8 @@ func (s *Sheet) KeyValueCostMicroUSD(tier, seconds string) (string, bool) {
 }
 
 // scaleUnits multiplies a decimal/integer string quantity by exact rational
-// factor and renders the result rounded to places decimals without trailing
-// zeros. ok is false when factor is nil or quantity is unreadable.
+// factor and renders the result as a Stripe meter value: at most places
+// decimals (meterDecimal). ok is false when factor is nil or quantity is unreadable.
 func scaleUnits(factor *big.Rat, quantity string, places int) (string, bool) {
 	if factor == nil {
 		return "", false
@@ -225,7 +225,7 @@ func scaleUnits(factor *big.Rat, quantity string, places int) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return TrimDecimal(n.Mul(n, factor), places), true
+	return meterDecimal(n.Mul(n, factor), places), true
 }
 
 // SandboxMicroUSD prices what the sandbox meters billed at the rates the bill
@@ -303,8 +303,8 @@ func (s *Sheet) SandboxUsageBilledAt(window time.Time) bool {
 
 // SandboxUsageWeightedUnits converts quantity (an integer string) of
 // sandbox_cpu_seconds or sandbox_memory_gb_seconds into the number of weighted
-// sandbox_compute_seconds units that cost the same, to the 12 decimals Stripe
-// accepts in a meter event. Both kinds are exported on that one Stripe meter
+// sandbox_compute_seconds units that cost the same, as a meter value of at most 15
+// significant digits (StripeMeterDecimal). Both kinds are exported on that one Stripe meter
 // (the catalog is at Stripe's 20 items per Subscription). The arithmetic is
 // exact rational on the rates' shortest decimal spellings; ok is false for
 // another kind or an unpriced sheet.
@@ -312,7 +312,7 @@ func (s *Sheet) SandboxUsageWeightedUnits(kind, quantity string) (string, bool) 
 	if s == nil {
 		return "", false
 	}
-	return scaleUnits(s.sandboxUsageUnits[kind], quantity, 12)
+	return scaleUnits(s.sandboxUsageUnits[kind], quantity, MaxMeterDecimals)
 }
 
 // CronMinimumMicroUSD is what a cron job active in a calendar month is charged
@@ -353,14 +353,15 @@ func (s *Sheet) CronInstanceMicroUSD(tier string, seconds int64) *big.Rat {
 
 // CronComputeUnits converts seconds (an integer string) of a cron job's tier
 // into the number of instance_seconds.service.<tier> compute units that cost
-// the same, rounded to the 12 decimals Stripe accepts in a meter event.
+// the same, as a meter value of at most 15 significant
+// digits (StripeMeterDecimal).
 // Exporting onto the existing tier compute meter keeps the catalog within
 // Stripe's 20 items per Subscription (w4/m715).
 func (s *Sheet) CronComputeUnits(tier, seconds string) (string, bool) {
 	if s == nil {
 		return "", false
 	}
-	return scaleUnits(s.cronComputeUnits[tier], seconds, 12)
+	return scaleUnits(s.cronComputeUnits[tier], seconds, MaxMeterDecimals)
 }
 
 // ServiceInstanceMicroUSD prices seconds of an App service's instance tier in
@@ -380,8 +381,31 @@ func instanceMicroUSD(rate *big.Rat, seconds int64) *big.Rat {
 	return new(big.Rat).Mul(rate, big.NewRat(seconds, 1))
 }
 
-// TrimDecimal renders r rounded to places decimals without trailing zeros.
-func TrimDecimal(r *big.Rat, places int) string {
+// MaxMeterDecimals and MaxMeterDigits bound a Stripe meter-event value: bex
+// keeps at most 12 decimal places (its own cap), and Stripe refuses a value of
+// more than 15 significant digits (meter_event_value_too_many_digits, added in
+// the 2026-04-22.dahlia API version).
+const (
+	MaxMeterDecimals = 12
+	MaxMeterDigits   = 15
+)
+
+// StripeMeterDecimal renders r as a meter-event value: rounded half-up to
+// min(12, 15 - integer digits) decimal places, without trailing zeros. A value
+// whose integer part alone exceeds 15 digits is rendered whole (no decimals)
+// for Stripe to judge; it is never dropped.
+func StripeMeterDecimal(r *big.Rat) string {
+	return meterDecimal(r, MaxMeterDecimals)
+}
+
+// meterDecimal is StripeMeterDecimal with a meter's own decimal cap (at most
+// MaxMeterDecimals), such as Key Value's six micro-USD decimals.
+func meterDecimal(r *big.Rat, maxPlaces int) string {
+	places := MaxMeterDigits
+	if whole := new(big.Int).Quo(new(big.Int).Abs(r.Num()), r.Denom()); whole.Sign() != 0 {
+		places -= len(whole.String())
+	}
+	places = max(0, min(maxPlaces, places))
 	out := strings.TrimRight(strings.TrimRight(r.FloatString(places), "0"), ".")
 	if out == "" || out == "-0" {
 		return "0"

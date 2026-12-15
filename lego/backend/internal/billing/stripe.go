@@ -697,15 +697,16 @@ func stripeMeterEvent(e Event) (eventName, value string, skip bool) {
 	}
 }
 
-// scaleDown divides an integer-string quantity by divisor and rounds to the 12
-// decimal places Stripe permits in a meter-event payload. Rational arithmetic
+// scaleDown divides an integer-string quantity by divisor and renders it as a
+// meter value of at most 15 significant digits and 12 decimals
+// (pricing.StripeMeterDecimal). Rational arithmetic
 // avoids float64 tails that Stripe permanently rejects.
 func scaleDown(intStr string, divisor int64) string {
 	n, ok := new(big.Int).SetString(intStr, 10)
 	if !ok || divisor <= 0 {
 		return "0"
 	}
-	return pricing.TrimDecimal(new(big.Rat).SetFrac(n, big.NewInt(divisor)), 12)
+	return pricing.StripeMeterDecimal(new(big.Rat).SetFrac(n, big.NewInt(divisor)))
 }
 
 // permanentStripeError reports whether err is a non-retryable client error

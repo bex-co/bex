@@ -1244,3 +1244,98 @@ func TestCronInstancePricingAndComputeUnits(t *testing.T) {
 		t.Error("sheet without cronJob.billedFrom must not switch")
 	}
 }
+
+// meterSignificantDigits counts the digits Stripe counts in a meter value
+// (meter_event_value_too_many_digits): everything but the sign, the point and
+// the leading zeros.
+func meterSignificantDigits(v string) int {
+	return len(strings.TrimLeft(strings.NewReplacer(".", "", "-", "").Replace(v), "0"))
+}
+
+// w2/m1177: Stripe refuses a meter value of more than 15 significant digits; bex
+// also caps decimals at 12. Production refused 1317 sandbox rows for it.
+func TestStripeMeterDecimalKeepsTo15SignificantDigits(t *testing.T) {
+	for _, tc := range []struct {
+		num, den int64
+		want     string
+	}{
+		{0, 1, "0"},
+		{1, 3, "0.333333333333"},
+		{2, 3, "0.666666666667"},
+		{999999999999999, 1000000000000000, "1"},
+		{1, 1, "1"},
+		{3, 2, "1.5"},
+		{1000000000000, 3, "333333333333.333"},
+		{123456789012345678, 1, "123456789012345678"},
+		{-1, 3, "-0.333333333333"},
+	} {
+		if got := StripeMeterDecimal(big.NewRat(tc.num, tc.den)); got != tc.want {
+			t.Errorf("StripeMeterDecimal(%d/%d) = %q, want %q", tc.num, tc.den, got, tc.want)
+		}
+	}
+	// A half-up carry that adds an integer digit leaves only trailing zeros.
+	carry, _ := new(big.Rat).SetString("999.9999999999995")
+	if got := StripeMeterDecimal(carry); got != "1000" {
+		t.Errorf("carry across a digit = %q, want 1000", got)
+	}
+	// The three values Stripe refused on production, 18 digits and more, as the
+	// rule now renders them from the same quantities.
+	for _, tc := range []struct{ kind, quantity, want string }{
+		{"sandbox_cpu_seconds", "9", "8446.92737430168"},
+		{"sandbox_cpu_seconds", "238", "223374.301675978"},
+		{"sandbox_memory_gb_seconds", "4178", "620864.804469274"},
+		// Stripe accepted this one (15 digits) and it is unchanged.
+		{"sandbox_cpu_seconds", "87", "81653.6312849162"},
+		// A full 8c-16g hour of CPU and of memory.
+		{"sandbox_cpu_seconds", "28800", "27030167.5977654"},
+		{"sandbox_memory_gb_seconds", "57600", "8559553.0726257"},
+	} {
+		got, ok := Default.SandboxUsageWeightedUnits(tc.kind, tc.quantity)
+		if !ok || got != tc.want {
+			t.Errorf("SandboxUsageWeightedUnits(%s, %s) = %q,%v want %q", tc.kind, tc.quantity, got, ok, tc.want)
+		}
+	}
+}
+
+// Every scaled sandbox, cron and Key Value value, at sizes up to a full hour of
+// the largest tier and well past it, has at most 15 significant digits and 12
+// decimals.
+func TestScaledMeterValuesStayWithinStripeLimits(t *testing.T) {
+	check := func(label, got string, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Errorf("%s not convertible", label)
+			return
+		}
+		if d := meterSignificantDigits(got); d > MaxMeterDigits {
+			t.Errorf("%s = %q has %d significant digits", label, got, d)
+		}
+		if i := strings.IndexByte(got, '.'); i >= 0 && len(got)-i-1 > MaxMeterDecimals {
+			t.Errorf("%s = %q has more than %d decimals", label, got, MaxMeterDecimals)
+		}
+	}
+	for _, secs := range []string{"1", "2", "7", "86", "3600", "28800", "57600", "86400", "9999999"} {
+		for _, kind := range []string{"sandbox_cpu_seconds", "sandbox_memory_gb_seconds"} {
+			got, ok := Default.SandboxUsageWeightedUnits(kind, secs)
+			check(kind+" "+secs, got, ok)
+		}
+		for tier, rate := range Default.compute {
+			if rate <= 0 {
+				continue
+			}
+			if got, ok := Default.CronComputeUnits(tier, secs); ok {
+				check("cron "+tier+" "+secs, got, ok)
+			}
+		}
+		for _, tier := range []string{"starter", "standard", "pro", "50g"} {
+			got, ok := Default.KeyValueCostMicroUSD(tier, secs)
+			check("keyvalue "+tier+" "+secs, got, ok)
+		}
+	}
+	// A cron hour of the largest paid tier, and one past the point where the old
+	// 12-decimal rule first exceeded 15 digits (about 985 s of starter).
+	got, ok := Default.CronComputeUnits("starter", "3600")
+	if !ok || got != "3604.11428571498" {
+		t.Errorf("CronComputeUnits(starter, 3600) = %q,%v want 3604.11428571498", got, ok)
+	}
+}

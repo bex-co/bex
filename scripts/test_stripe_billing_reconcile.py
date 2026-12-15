@@ -67,6 +67,51 @@ class ReconcileTest(TestCase):
             str(RECONCILE.normalized_value(row("storage_gb_seconds", 1, "storage_gb_hours"))),
         )
 
+    def test_meter_values_keep_to_15_significant_digits(self):
+        # w2/m1177: Stripe refuses more than 15 significant digits. These are
+        # the exporter's own outputs (pricing.StripeMeterDecimal) for the same
+        # quantities; pricing_test.go pins the same literals.
+        for kind, quantity, want in [
+            ("sandbox_cpu_seconds", 9, "8446.92737430168"),
+            ("sandbox_cpu_seconds", 238, "223374.301675978"),
+            ("sandbox_memory_gb_seconds", 4178, "620864.804469274"),
+            ("sandbox_cpu_seconds", 87, "81653.6312849162"),
+            ("sandbox_cpu_seconds", 28800, "27030167.5977654"),
+            ("sandbox_memory_gb_seconds", 57600, "8559553.0726257"),
+        ]:
+            with self.subTest(kind=kind, quantity=quantity):
+                got = RECONCILE.normalized_value(row(kind, quantity, "sandbox_compute_seconds"))
+                self.assertEqual(RECONCILE.Decimal(want), got)
+        self.assertEqual(
+            RECONCILE.Decimal("1000"),
+            RECONCILE.meter_value(RECONCILE.Decimal("999.9999999999995")),
+        )
+        self.assertEqual(
+            RECONCILE.Decimal("10240.0000000009"),
+            RECONCILE.meter_value(RECONCILE.Decimal("10240.00000000093132")),
+        )
+        self.assertEqual(
+            RECONCILE.Decimal("0.333333333333"),
+            RECONCILE.meter_value(RECONCILE.Decimal(1) / RECONCILE.Decimal(3)),
+        )
+
+    def test_sandbox_rows_match_stripe_double_precision_sums(self):
+        # A CPU row and a memory row on the one weighted meter: Stripe sums in
+        # double precision and may differ from the exact sum in the last digits.
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [
+                row("sandbox_cpu_seconds", 238, "sandbox_compute_seconds", transaction="tx-1"),
+                row("sandbox_memory_gb_seconds", 4178, "sandbox_compute_seconds", transaction="tx-2"),
+            ],
+        }
+        exact = RECONCILE.Decimal("223374.301675978") + RECONCILE.Decimal("620864.804469274")
+        result = RECONCILE.compare(local, {"sandbox_compute_seconds": str(exact + RECONCILE.Decimal("0.0004"))}, [])
+        self.assertNotIn("quantity_mismatch", {p["type"] for p in result["problems"]})
+        result = RECONCILE.compare(local, {"sandbox_compute_seconds": str(exact + RECONCILE.Decimal("5"))}, [])
+        self.assertIn("quantity_mismatch", {p["type"] for p in result["problems"]})
+
     def test_capacity_rows_rebase_like_used_bytes(self):
         # w4/m713: a Postgres's provisioned capacity exports on storage_gb_hours
         # rebased as GB-seconds/3600, exactly like the used bytes it replaces.
@@ -143,12 +188,12 @@ class ReconcileTest(TestCase):
             set(ratios),
         )
         for tier, want in [
-            ("starter", "3604.114285714977"),
+            ("starter", "3604.11428571498"),
             ("standard", "3658.17599999976"),
-            ("pro", "3654.465882352928"),
+            ("pro", "3654.46588235293"),
             ("pro-plus", "3649.16571428571"),
-            ("pro-max", "3651.168000000004"),
-            ("pro-ultra", "3651.168000000004"),
+            ("pro-max", "3651.168"),
+            ("pro-ultra", "3651.168"),
         ]:
             with self.subTest(tier=tier):
                 got = RECONCILE.normalized_value(
@@ -285,7 +330,9 @@ class ReconcileTest(TestCase):
             "livemode": False,
             "rows": [row("egress_bytes", 1, "egress_gib")],
         }
-        result = RECONCILE.compare(local, {"egress_gib": "0.000000001"}, [])
+        # 1 byte is 9.3e-10 GiB: a summary that far off is within Stripe's
+        # double-precision slack, so mismatch at a visibly different value.
+        result = RECONCILE.compare(local, {"egress_gib": "0.001"}, [])
         self.assertFalse(result["ok"])
         kinds = {problem["type"] for problem in result["problems"]}
         self.assertEqual({"quantity_mismatch", "missing_invoice_line"}, kinds)

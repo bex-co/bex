@@ -16,7 +16,25 @@ from pathlib import Path
 
 BYTES_PER_GIB = Decimal(1073741824)
 SECONDS_PER_HOUR = Decimal(3600)
-STRIPE_METER_PRECISION = Decimal("1e-12")
+# A meter-event value keeps to bex's 12 decimals and to Stripe's 15 significant
+# digits (meter_event_value_too_many_digits); pricing.StripeMeterDecimal.
+STRIPE_METER_DECIMALS = 12
+STRIPE_METER_DIGITS = 15
+# Stripe sums meter values in double precision; settle.go accepts a summary
+# short of the sent total by 1e-6 + 1e-9 x sent. Compare with the same slack.
+SUMMARY_ABS_TOLERANCE = Decimal("1e-6")
+SUMMARY_REL_TOLERANCE = Decimal("1e-9")
+
+
+def meter_value(value: Decimal) -> Decimal:
+    """Round value as bex-api renders a meter event: half-up to
+    min(12, 15 - integer digits) decimal places."""
+    whole = int(abs(value))
+    digits = len(str(whole)) if whole else 0
+    places = max(0, min(STRIPE_METER_DECIMALS, STRIPE_METER_DIGITS - digits))
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def pricing_sheet_path() -> Path:
@@ -96,6 +114,53 @@ def cron_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
     return ratios
 
 
+_cached_sandbox_ratios: dict[str, Decimal] | None = None
+
+
+def sandbox_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
+    """Per-kind rate / sandbox.usdPerWeightedSecond: the number of weighted
+    sandbox_compute_seconds units one sandbox_cpu_seconds or
+    sandbox_memory_gb_seconds unit exports as (pricing.Sheet.
+    SandboxUsageWeightedUnits). Each literal goes through the float64 shortest
+    spelling first, like the exporter."""
+    global _cached_sandbox_ratios
+    if sheet is None and _cached_sandbox_ratios is not None:
+        return _cached_sandbox_ratios
+    try:
+        text = (sheet if sheet is not None else pricing_sheet_path()).read_text()
+    except OSError as exc:
+        raise ValueError(f"cannot read the pricing sheet for sandbox ratios: {exc}") from exc
+    keys = {
+        ("sandbox", "usdPerWeightedSecond"): "weighted",
+        ("sandboxUsage", "usdPerCPUSecond"): "sandbox_cpu_seconds",
+        ("sandboxUsage", "usdPerMemoryGBSecond"): "sandbox_memory_gb_seconds",
+    }
+    rates: dict[str, Decimal] = {}
+    section: str | None = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if not raw[:1].isspace() and line.endswith(":"):
+            section = line.strip()[:-1]
+            continue
+        key, _, rest = line.strip().partition(":")
+        name = keys.get((section, key))
+        if name is not None and rest.strip():
+            rates[name] = Decimal(repr(float(rest.strip().split()[0])))
+    ratios: dict[str, Decimal] = {}
+    base = rates.get("weighted")
+    if base:
+        with localcontext() as ctx:
+            ctx.prec = 60
+            for kind in ("sandbox_cpu_seconds", "sandbox_memory_gb_seconds"):
+                if kind in rates:
+                    ratios[kind] = rates[kind] / base
+    if sheet is None:
+        _cached_sandbox_ratios = ratios
+    return ratios
+
+
 def decimal(value: object) -> Decimal:
     try:
         return Decimal(str(value))
@@ -122,9 +187,20 @@ def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Dec
             return value
         with localcontext() as ctx:
             ctx.prec = 60
-            return (value * ratio).quantize(STRIPE_METER_PRECISION, rounding=ROUND_HALF_UP)
+            return meter_value(value * ratio)
+    if row["kind"] in ("sandbox_cpu_seconds", "sandbox_memory_gb_seconds"):
+        # Both export on sandbox_compute_seconds as weighted units
+        # (SandboxUsageWeightedUnits), not as raw CPU-seconds or GB-seconds.
+        ratio = sandbox_compute_ratios().get(row["kind"])
+        if ratio is None:
+            return value
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return meter_value(value * ratio)
     if row["kind"] == "egress_bytes":
-        return (value / BYTES_PER_GIB).quantize(STRIPE_METER_PRECISION, rounding=ROUND_HALF_UP)
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return meter_value(value / BYTES_PER_GIB)
     if row["kind"] in (
         "storage_gb_seconds",
         "storage_capacity_gb_seconds",
@@ -140,7 +216,9 @@ def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Dec
         # extra custom domains on custom_domain_hours (docs/ADR030 §16), and
         # a suspended sandbox's image on sandbox_snapshot_gb_hours. Without
         # the rebase a clean hour compares as 3,600x the Stripe summary.
-        return (value / SECONDS_PER_HOUR).quantize(STRIPE_METER_PRECISION, rounding=ROUND_HALF_UP)
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return meter_value(value / SECONDS_PER_HOUR)
     return value
 
 
@@ -186,7 +264,7 @@ def compare(local: dict, summaries: dict[str, object], invoice_lines: list[dict]
     for event_name in sorted(set(expected) | set(summaries)):
         provider = decimal(summaries.get(event_name, 0))
         local_value = expected.get(event_name, Decimal(0))
-        matched = provider == local_value
+        matched = abs(provider - local_value) <= SUMMARY_ABS_TOLERANCE + SUMMARY_REL_TOLERANCE * local_value
         dimensions.append(
             {
                 "eventName": event_name,
