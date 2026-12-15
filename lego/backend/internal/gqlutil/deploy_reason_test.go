@@ -337,6 +337,17 @@ func TestDashboardWordsEveryDeployReason(t *testing.T) {
 		}
 		dir = parent
 	}
+	// The platform error's {support} is a link the dashboard draws with the
+	// common catalog's sentence form of "contact support" (w2/m1124).
+	common, err := os.ReadFile(filepath.Join(dir, "dashboard", "src", "common", "locales", "en.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentence := regexp.MustCompile(`"common\.contactSupportSentence": \{\s*message:\s*"([^"]*)"`).FindSubmatch(common)
+	if sentence == nil {
+		t.Fatal("the dashboard's common catalog does not word common.contactSupportSentence")
+	}
+	support := strings.NewReplacer("{support}", string(sentence[1]))
 	for code, tmpl := range appv1alpha1.DeployReasonTemplates() {
 		// Prettier single-quotes a message that has a double quote in it
 		// (w8/386's "successfully").
@@ -347,7 +358,8 @@ func TestDashboardWordsEveryDeployReason(t *testing.T) {
 			t.Errorf("the dashboard does not word %s", code)
 			continue
 		}
-		if got := strings.NewReplacer(`\"`, `"`, `\'`, `'`).Replace(string(m[1]) + string(m[2])); got != tmpl {
+		got := support.Replace(strings.NewReplacer(`\"`, `"`, `\'`, `'`).Replace(string(m[1]) + string(m[2])))
+		if got != tmpl {
 			t.Errorf("%s: the dashboard says %q, the API %q", code, got, tmpl)
 		}
 	}
