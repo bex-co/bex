@@ -93,7 +93,7 @@
 
 - [ ] **036** — [Keep new live log lines that arrive within the same millisecond](036.md) (~50m) ← Log Explorer parity review, item 5, 2026-12-14
 
-- [ ] **033** — [Skip `generateValue` when a service already has the variable](033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14
+- [x] **033** — [Skip `generateValue` when a service already has the variable](done/033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14 — **DONE 2026-12-14**. Blueprints generate missing service variables once and preserve existing values.
 
 - [ ] **034** — [Preserve external service references when replicating a Blueprint](034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14
 

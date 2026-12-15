@@ -967,6 +967,13 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return err
 	}
+	// Match the plan's service-level names. Retained literals (including
+	// empty ones) and references already supply a value. specEnv indexes
+	// both without resolving a Secret or including linked groups.
+	var existing map[string]string
+	if len(generates) > 0 {
+		existing = specEnv(a)
+	}
 	var seedErr, quota error
 	changed := false
 	env, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
@@ -978,6 +985,9 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 			}
 			if _, ok := current[key]; ok {
 				return nil // seed-once: an already-set key keeps its live value
+			}
+			if _, ok := existing[key]; write.GenerateValue && ok {
+				return nil
 			}
 			v, err := resolveValue(key, write)
 			if err != nil {

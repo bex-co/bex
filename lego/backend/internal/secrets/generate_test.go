@@ -24,7 +24,12 @@ import (
 	"errors"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestSetEnvVarsGenerateValue(t *testing.T) {
@@ -138,5 +143,72 @@ func TestSeedEnvVarsNoStore(t *testing.T) {
 	svc := &Service{Base: newService(newFakeSecretStore(), sampleApp("web")).Base} // Store nil
 	if err := svc.SeedEnvVars(context.Background(), "web", map[string]string{"K": "v"}, nil); !errors.Is(err, core.ErrSecretsUnavailable) {
 		t.Errorf("SeedEnvVars no store => ErrSecretsUnavailable, got %v", err)
+	}
+}
+
+// Blueprint generation checks names, including retained variables and
+// unresolved references, without reading their values or projecting a copy.
+func TestSeedEnvVarsSkipsServiceVariables(t *testing.T) {
+	a := retainedApp("web")
+	a.Labels[core.LabelTenant] = "tea-a"
+	a.Spec.Env = append(a.Spec.Env, appv1alpha1.EnvVar{Name: "EMPTY"}, secretRef("REF", "missing", "value"))
+	store := newVersionedFakeSecretStore()
+	path := envPath("web")
+	store.m[path] = map[string]string{"DASHBOARD": "edited"}
+	svc := newService(store, a)
+	sink := &recordingAuditSink{}
+	svc.Authz, svc.Audit = &fakeChecker{allow: true}, sink
+	ctx := auditCtx()
+	svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && key.Name == "missing" {
+				t.Fatal("generation dereferenced a Secret to check its name")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	keys := []string{"MESSAGE", "KEEPME", "EMPTY", "REF", "DASHBOARD"}
+	seed := func(names []string) {
+		t.Helper()
+		if err := svc.SeedEnvVars(ctx, "web", nil, names); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := getApp(t, svc.Client, "web")
+	seed(keys)
+	if store.casCalls != 0 || store.puts != 0 || len(sink.events) != 0 || getApp(t, svc.Client, "web").ResourceVersion != before.ResourceVersion {
+		t.Errorf("existing keys caused %d CAS attempts, %d writes, %d audit events", store.casCalls, store.puts, len(sink.events))
+	}
+	var projected corev1.SecretList
+	if err := svc.Client.List(ctx, &projected); err != nil || len(projected.Items) != 0 {
+		t.Errorf("unexpected projection: %d secrets, err=%v", len(projected.Items), err)
+	}
+	keys = append(keys, "ABSENT")
+	seed(keys)
+	minted := store.m[path]["ABSENT"]
+	if len(minted) != 44 || len(store.m[path]) != 2 || store.m[path]["DASHBOARD"] != "edited" || store.casCalls != 1 || len(sink.events) == 0 {
+		t.Fatal("expected one audited generation for the missing key only")
+	}
+	sink.events = nil
+	version := getApp(t, svc.Client, "web").ResourceVersion
+	seed(keys)
+	if store.casCalls != 1 || store.m[path]["ABSENT"] != minted || len(sink.events) != 0 || getApp(t, svc.Client, "web").ResourceVersion != version {
+		t.Fatal("repeat seed changed the service")
+	}
+}
+
+func TestSeedEnvVarsPreservesConcurrentWrite(t *testing.T) {
+	store := newVersionedFakeSecretStore()
+	svc := newService(store, retainedApp("web"))
+	path := envPath("web")
+	store.afterGet = func() {
+		store.m[path] = map[string]string{"TOKEN": "concurrent"}
+		store.versions[path]++
+	}
+	if err := svc.SeedEnvVars(context.Background(), "web", nil, []string{"TOKEN", "MESSAGE"}); err != nil {
+		t.Fatal(err)
+	}
+	if store.casCalls != 1 || store.puts != 0 || store.m[path]["TOKEN"] != "concurrent" {
+		t.Fatalf("lost CAS race: %d attempts, %d writes", store.casCalls, store.puts)
 	}
 }

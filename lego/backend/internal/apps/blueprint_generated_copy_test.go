@@ -503,3 +503,63 @@ func planAction(t *testing.T, actions []BlueprintPlanAction, name string) Bluepr
 	t.Fatalf("no plan action for %q in %+v", name, actions)
 	return BlueprintPlanAction{}
 }
+
+// Switching a source literal to generateValue can plan a no-op. Applying
+// that plan, or changing its image at the same time, must keep the literal
+// as the sole source and copy exactly what the service sees.
+func TestBlueprintGenerateKeepsExistingSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		changeImage bool
+	}{
+		{name: "retained literal", value: "kept"},
+		{name: "empty literal"},
+		{name: "unrelated image change", value: "kept", changeImage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, sec := newCopyEnvService()
+			svc.EnvNames = sec
+			ctx := context.Background()
+			apply := func(file string) {
+				t.Helper()
+				if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: file}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			apply(strings.Replace(generatedCopyManifest, "generateValue: true", "value: '"+tc.value+"'", 1))
+			source := getApp(t, svc.Client, "database")
+			next := generatedCopyManifest
+			want := BlueprintPlanNoop
+			if tc.changeImage {
+				next = strings.Replace(next, "mysql:8", "mysql:8.1", 1)
+				want = BlueprintPlanUpdate
+			}
+			action := planAction(t, planActionsForTest(ctx, t, svc, next), "database")
+			if action.Operation != want || slices.Contains(changedPaths(action), "envVars") {
+				t.Fatalf("source plan: %+v", action)
+			}
+			apply(next)
+			got := getApp(t, svc.Client, "database")
+			if tc.changeImage && got.Spec.Image != "mysql:8.1" {
+				t.Fatal("image change did not apply")
+			}
+			if !tc.changeImage && got.Spec.RestartedAt != source.Spec.RestartedAt {
+				t.Error("applying the unchanged source restarted it")
+			}
+			if value, ok := envValue(got, "PASSWORD"); !ok || value != tc.value {
+				t.Error("source literal was replaced")
+			}
+			env, err := sec.Store.Get(ctx, "services/database/env")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := env["PASSWORD"]; ok {
+				t.Error("apply generated a second value behind the source literal")
+			}
+			copy, err := sec.GetEnvVar(ctx, "consumer", "DB_PASSWORD")
+			if err != nil || copy.Value != tc.value {
+				t.Fatalf("consumer did not copy the effective source value: %v", err)
+			}
+		})
+	}
+}
