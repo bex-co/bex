@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BuildLogPanel } from "../build-log-panel";
 import type { UseBuildLogsResult } from "../../hooks/use-build-logs";
@@ -60,9 +60,9 @@ const panel = () => (
   />
 );
 const search = () => screen.getByRole("textbox", { name: "Search logs" });
-const typeAndPause = async (value: string) => {
+const submit = (value: string) => {
   fireEvent.change(search(), { target: { value } });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+  fireEvent.keyDown(search(), { key: "Enter" });
 };
 const expectShown = (all: string[], want: string[]) => {
   for (const message of all) {
@@ -103,7 +103,7 @@ describe("BuildLogPanel search box (w4/834)", () => {
     render(panel());
     searchResult = ({ text }) =>
       text === term ? want.map((message) => line(message)) : logState.lines;
-    await typeAndPause(term);
+    submit(term);
 
     expectShown(all, want);
   });
@@ -160,7 +160,7 @@ describe("BuildLogPanel search box (w4/834)", () => {
       level === "error" && text === "boot"
         ? [logState.lines[1]]
         : logState.lines;
-    await typeAndPause("level:error boot");
+    submit("level:error boot");
     expect(search()).toHaveValue("boot");
     expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
     expectShown(all, [all[1]]);
@@ -170,7 +170,7 @@ describe("BuildLogPanel search box (w4/834)", () => {
     );
     searchResult = ({ text }) =>
       text === "instance:abc" ? [logState.lines[2]] : logState.lines;
-    await typeAndPause("instance:abc");
+    submit("instance:abc");
     expect(search()).toHaveValue("instance:abc");
     expect(
       screen.queryByRole("button", { name: /^instance:/ }),
@@ -182,11 +182,11 @@ describe("BuildLogPanel search box (w4/834)", () => {
     logState.lines = [line("go build ./...")];
     const view = render(panel());
     searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
-    await typeAndPause("nowhere");
+    submit("nowhere");
     expect(screen.getByText("No matching logs")).toBeInTheDocument();
 
     logState.lines = [];
-    await typeAndPause("");
+    submit("");
     view.rerender(panel());
     expect(screen.getByText("No build logs yet")).toBeInTheDocument();
     expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();

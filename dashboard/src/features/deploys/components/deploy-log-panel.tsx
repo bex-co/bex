@@ -292,6 +292,7 @@ export function DeployLogPanel({
           </DropdownMenu>
         ) : null}
         <LogSearchBox
+          key={JSON.stringify([resource, deployId ?? startTime, typeChoice])}
           {...search.box(shown)}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server

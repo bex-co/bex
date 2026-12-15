@@ -95,7 +95,9 @@ function search(value: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Search logs" }), {
     target: { value },
   });
-  act(() => vi.advanceTimersByTime(350));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Search logs" }), {
+    key: "Enter",
+  });
 }
 
 function useDeployReader(text: string, open?: EventSourceFactory) {
@@ -184,6 +186,34 @@ describe.each(["deploy", "source"] as const)("%s build search", (kind) => {
       ),
     );
   const useReader = deploy ? useDeployReader : useSourceReader;
+  it("discards an unfinished expression when switching builds", () => {
+    const { rerender } = panel();
+    const input = () => screen.getByRole("textbox", { name: "Search logs" });
+    fireEvent.change(input(), { target: { value: "/[/" } });
+    act(() => vi.advanceTimersByTime(900));
+    expect(reads.some((v) => v.text)).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(
+      deploy ? (
+        <DeployLogPanel
+          {...windowProps}
+          resource="srv-web"
+          hasPreDeploy
+          deployId="dep-next"
+        />
+      ) : (
+        <BuildLogPanel
+          {...windowProps}
+          buildSourceId="bds-one"
+          buildId="bld-next"
+        />
+      ),
+    );
+    expect(input()).toHaveValue("");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(reads.some((v) => v.text)).toBe(false);
+  });
+
   it("finds the colored line 20 via RE2 without paging, handles errors and clears", () => {
     panel();
     expect(screen.queryByText("418")).toBeNull();

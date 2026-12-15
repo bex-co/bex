@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -208,6 +207,7 @@ describe("DeployLogPanel", () => {
 
     searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
     await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
+    await user.keyboard("{Enter}");
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(/keep searching/),
     );
@@ -325,6 +325,7 @@ describe("DeployLogPanel", () => {
     const user = userEvent.setup();
     searchResult = ({ text }) => (text === "nowhere" ? [] : logState.lines);
     await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
+    await user.keyboard("{Enter}");
 
     expect(await screen.findByText("No matching logs")).toBeInTheDocument();
     expect(
@@ -333,6 +334,7 @@ describe("DeployLogPanel", () => {
 
     logState.lines = [];
     await user.clear(screen.getByPlaceholderText("Search logs"));
+    await user.keyboard("{Enter}");
     view.rerender(
       <DeployLogPanel
         resource="web"
@@ -459,6 +461,7 @@ describe("DeployLogPanel", () => {
         ? want.map((message) => line(message, "app"))
         : logState.lines;
     await user.type(screen.getByPlaceholderText("Search logs"), term);
+    await user.keyboard("{Enter}");
     await waitFor(() => {
       for (const message of all.filter((m) => !want.includes(m))) {
         expect(screen.queryByText(message)).not.toBeInTheDocument();
@@ -509,6 +512,7 @@ describe("DeployLogPanel", () => {
     searchResult = ({ text }) =>
       text === "feed-reserve" ? logState.lines.slice(0, 1) : logState.lines;
     await user.type(screen.getByPlaceholderText("Search logs"), "feed-reserve");
+    await user.keyboard("{Enter}");
 
     await waitFor(() => {
       expect(screen.queryByText("unrelated line")).not.toBeInTheDocument();
@@ -581,7 +585,7 @@ describe("DeployLogPanel", () => {
       text === "==> Deploying" ? logState.lines.slice(0, 1) : logState.lines;
     await user.type(
       screen.getByPlaceholderText("Search logs"),
-      "==> Deploying",
+      "==> Deploying{Enter}",
     );
     await waitFor(() => {
       expect(
@@ -914,7 +918,7 @@ describe("DeployLogPanel search box (w4/825)", () => {
 
     if (keys === "paste") {
       fireEvent.change(search(), { target: { value: "instance:r9x2p" } });
-      await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+      fireEvent.keyDown(search(), { key: "Enter" });
     } else {
       await user.click(search());
       await user.keyboard(keys);
@@ -927,7 +931,7 @@ describe("DeployLogPanel search box (w4/825)", () => {
     expect(screen.queryByText("one")).not.toBeInTheDocument();
   });
 
-  it("lifts a pasted level: out of the text after the pause, leaving the words to search", async () => {
+  it("lifts a pasted level: out of the text on Enter, leaving the words to search", async () => {
     logState.lines = [
       leveled("worker boot failed", "app", "error"),
       leveled("worker boot ok", "app", "info"),
@@ -939,7 +943,7 @@ describe("DeployLogPanel search box (w4/825)", () => {
         ? [logState.lines[0]]
         : logState.lines;
     fireEvent.change(search(), { target: { value: "level:error boot" } });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    fireEvent.keyDown(search(), { key: "Enter" });
 
     expect(search()).toHaveValue("boot");
     expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
@@ -954,7 +958,7 @@ describe("DeployLogPanel search box (w4/825)", () => {
     render(panel());
     await pickType(user, "Build logs");
     fireEvent.change(search(), { target: { value: "instance:abc" } });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    fireEvent.keyDown(search(), { key: "Enter" });
 
     expect(search()).toHaveValue("instance:abc");
     expect(
@@ -979,7 +983,7 @@ describe("DeployLogPanel search box (w4/825)", () => {
         ? want.map((message) => line(message, "build"))
         : logState.lines;
     fireEvent.change(search(), { target: { value: term } });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    fireEvent.keyDown(search(), { key: "Enter" });
 
     for (const message of all) {
       if (want.includes(message)) {
@@ -1169,7 +1173,7 @@ describe("DeployLogPanel without instance IDs (w35/m935)", () => {
     searchResult = ({ text }) =>
       text === "instance:bv612" ? [logState.lines[1]] : logState.lines;
     fireEvent.change(search, { target: { value: "instance:bv612" } });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    fireEvent.keyDown(search, { key: "Enter" });
     expect(search).toHaveValue("instance:bv612");
     expect(
       screen.queryByRole("button", { name: /^instance:/ }),

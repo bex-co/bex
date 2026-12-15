@@ -61,9 +61,8 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-instance-types", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-lifecycle-gate", async () => {
-  const { mockAllowedLifecycleGate } = await import(
-    "@/test/mocks/lifecycle-gate"
-  );
+  const { mockAllowedLifecycleGate } =
+    await import("@/test/mocks/lifecycle-gate");
   return mockAllowedLifecycleGate();
 });
 
@@ -223,6 +222,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     const router = await renderAt(mount, `${mount.logs}range=7d`);
 
     fireEvent.change(await searchBox(), { target: { value: "checkpoint" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({
         text: "checkpoint",
@@ -260,6 +260,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     );
 
     fireEvent.change(await searchBox(), { target: { value: "" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await user.click(
       screen.getByRole("button", { name: "Remove instance filter" }),
     );
@@ -282,6 +283,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     expect(queries[0]).toMatchObject({ text: "404" });
 
     fireEvent.change(await searchBox(), { target: { value: "500" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ text: "500" }),
     );
@@ -332,7 +334,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     expect(router.state.location.search).toMatchObject({ text: "first" });
   });
 
-  it("Back within the debounce drops the typed text rather than re-writing it", async () => {
+  it("Back before submission drops the typed text rather than re-writing it", async () => {
     const router = await renderAt(mount, `${mount.logs}text=first`);
     expect(await searchBox()).toHaveValue("first");
     await act(async () => {
@@ -393,6 +395,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
 
     // First write replaces Render's keys with bex's canonical ones.
     fireEvent.change(await searchBox(), { target: { value: "vacuum" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({
         text: "vacuum",

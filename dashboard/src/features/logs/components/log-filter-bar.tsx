@@ -176,6 +176,7 @@ interface LogFilterBarProps {
    */
   requestLogsLocked?: boolean;
   /** The search box, which the explorer's `/` shortcut focuses (w3/m509). */
+  searchVersion?: number;
   searchRef?: (input: HTMLInputElement | null) => void;
   /** The explorer's Maximize and Options buttons (w3/m509), at the bar's
    *  end, in `LOG_FILTER_ACTIONS_CLASS`'s wrapper. */
@@ -195,6 +196,7 @@ export function LogFilterBar({
   servesRequests = true,
   displayInstanceId = true,
   requestLogsLocked = false,
+  searchVersion,
   searchRef,
   actions,
 }: LogFilterBarProps) {
@@ -393,10 +395,9 @@ export function LogFilterBar({
       ) : null}
 
       <LogSearchBox
-        text={filters.text}
-        onTextChange={(text) => onChange({ text })}
+        key={JSON.stringify([resource, filters.type, searchVersion])}
+        onCommit={onChange}
         filters={filters}
-        onFilterChange={(key, value) => onChange({ [key]: value })}
         fields={searchFields(
           servesRequests &&
             (filters.type === LOG_TYPE_REQUEST ||

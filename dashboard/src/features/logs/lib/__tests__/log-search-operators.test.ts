@@ -30,12 +30,24 @@ describe("parseSearchOperators", () => {
     expect(
       parseSearchOperators("  boom  color:red  level:  STATUS_CODE:500 "),
     ).toEqual({
-      text: "boom color:red level:",
+      text: "boom  color:red  level:",
       filters: { statusCode: "500" },
     });
     expect(parseSearchOperators("plain words")).toEqual({
       text: "plain words",
       filters: {},
+    });
+  });
+
+  it("keeps literal whitespace and regex terms intact", () => {
+    const text = "  method:GET  200  ";
+    expect(parseSearchOperators(text, ["level"])).toEqual({
+      text,
+      filters: {},
+    });
+    expect(parseSearchOperators("level:info /foo  level:error bar/")).toEqual({
+      text: "/foo  level:error bar/",
+      filters: { level: "info" },
     });
   });
 

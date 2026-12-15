@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServiceLogsPage } from "@/routes/services.$serviceId.logs";
 import type { LogLine } from "../../types";
@@ -128,7 +128,7 @@ describe("ServiceLogsPage cron instance visibility (w35/m935)", () => {
 
     // Typing instance:abc stays plain search text instead of turning into a chip.
     fireEvent.change(search, { target: { value: "instance:up" } });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    fireEvent.keyDown(search, { key: "Enter" });
     expect(search).toHaveValue("instance:up");
     expect(
       screen.queryByRole("button", { name: /^instance:/ }),

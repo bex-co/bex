@@ -124,8 +124,12 @@ describe("DatastoreLogViewer window per committed reader (w4/319)", () => {
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "qa_a662_error_delta" },
     });
-    await settle(300); // the search debounce
+    await settle(750);
+    expect(server.requests).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await settle();
     const search = server.requests.at(-1)!;
+    expect(server.requests).toHaveLength(2);
     expect(search.variables.text).toBe("qa_a662_error_delta");
     expect(endOf(search)).toBeGreaterThanOrEqual(T0 + 15_000);
     expect(endOf(search) - Date.parse(String(search.variables.startTime))).toBe(
@@ -144,7 +148,8 @@ describe("DatastoreLogViewer window per committed reader (w4/319)", () => {
     // Clearing the search is a new reader too.
     vi.setSystemTime(T0 + 60_000);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
-    await settle(300);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await settle();
     expect(endOf(server.requests.at(-1)!)).toBeGreaterThanOrEqual(T0 + 60_000);
   });
 
@@ -203,7 +208,8 @@ describe("DatastoreLogViewer window per committed reader (w4/319)", () => {
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "epsilon" },
     });
-    await settle(300);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await settle();
     const search = server.requests.at(-1)!;
     expect(search.variables.text).toBe("epsilon");
     expect(search.variables.startTime).toBe(custom.startTime);

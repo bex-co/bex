@@ -429,7 +429,9 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     fireEvent.change(screen.getByLabelText("Search logs"), {
       target: { value: "boom" },
     });
-    expect(onChange).toHaveBeenCalledWith({ text: "boom" });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ text: "boom" });
   });
 
   // Live tail is the range picker's first entry (w3/m537), and the presets

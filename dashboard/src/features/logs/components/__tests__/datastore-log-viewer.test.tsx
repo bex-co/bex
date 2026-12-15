@@ -246,6 +246,7 @@ describe("DatastoreLogViewer", () => {
       fireEvent.change(screen.getByRole("textbox"), {
         target: { value: "PASSWORD" },
       });
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       expect(screen.getByText("No matching logs")).toBeInTheDocument();
       // The service viewer's copy, shared since w5/m125.
       expect(
@@ -258,6 +259,7 @@ describe("DatastoreLogViewer", () => {
       fireEvent.change(screen.getByRole("textbox"), {
         target: { value: "PASSWORDS" },
       });
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       expect(screen.getByText("No matching logs")).toBeInTheDocument();
     },
   );
@@ -1251,7 +1253,7 @@ describe("DatastoreLogViewer search box (w4/824)", () => {
     expect(lastRead()).toMatchObject({ level: "" });
   });
 
-  it("lifts a pasted level: out of the text after the pause, in one URL write", async () => {
+  it("lifts a pasted level: out of the text on Enter, in one URL write", async () => {
     const onFiltersChange = vi.fn();
     render(
       <DatastoreLogViewer
@@ -1266,6 +1268,13 @@ describe("DatastoreLogViewer search box (w4/824)", () => {
       target: { value: "level:warning BGSAVE status_code:500" },
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(onFiltersChange).not.toHaveBeenCalled();
+    expect(lastRead()).toMatchObject({ text: "", level: "" });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(lastRead()).toMatchObject({
+      text: "BGSAVE status_code:500",
+      level: "warning",
+    });
     expect(search()).toHaveValue("BGSAVE status_code:500");
     expect(onFiltersChange).toHaveBeenCalledTimes(1);
     expect(onFiltersChange).toHaveBeenCalledWith({

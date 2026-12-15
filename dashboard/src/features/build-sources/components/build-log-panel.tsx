@@ -148,6 +148,7 @@ export function BuildLogPanel({
       ) : null}
       <div className={DEPLOY_LOG_TOOLBAR_CLASS}>
         <LogSearchBox
+          key={JSON.stringify([buildSourceId, buildId])}
           {...search.box(lines)}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server

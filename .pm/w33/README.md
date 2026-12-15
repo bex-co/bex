@@ -6,7 +6,7 @@
 
 - [x] **m1184** — [Search deploy and Build Source logs before paging](done/m1184/README.md) (9 tasks) ← Log Explorer parity review, item 1, 2026-12-14 — **DONE 2026-12-14**. Search runs before paging and on the live feed. Both viewers found the colored marker on line 20 of 500. See the milestone for desktop, phone and API checks.
 
-- [ ] **m1185** — [Submit log searches with Enter](m1185/README.md) (7 tasks) ← Log Explorer parity review, item 2, 2026-12-14
+- [x] **m1185** — [Submit log searches with Enter](done/m1185/README.md) (7 tasks) ← Log Explorer parity review, item 2, 2026-12-14 — **DONE 2026-12-15**. Enter submits one search using the current reader’s fields. Typing alone leaves the URL, history and live connection unchanged.
 
 - [ ] **m1186** — [Share a Project log search in a link](m1186/README.md) (7 tasks) ← Log Explorer parity review, item 3, 2026-12-14
 

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { parseSearchOperators } from "../lib/log-search-operators";
+import { useCallback, useState } from "react";
 import {
   APP_LOG_LEVELS,
   hasLogSearch,
   EMPTY_LOG_FILTERS,
+  type LogFilters,
   type LogLine,
   type StructuredFilterKey,
 } from "../types";
@@ -34,30 +34,10 @@ function knownValues(
 /** Keep the committed query independent of the rows it returns. Only the
  * suggestions need those rows, and only while a chip is being edited. */
 export function useLogLineSearch(fields: readonly StructuredFilterKey[]) {
-  // `text` is the box's as typed; `committedText` is what filters.
-  const [text, setText] = useState("");
-  const [committedText, setCommittedText] = useState("");
-  const [level, setLevel] = useState("");
-  const [instance, setInstance] = useState("");
-  const pendingText = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(pendingText.current), []);
-  const onTextChange = (value: string) => {
-    setText(value);
-    clearTimeout(pendingText.current);
-    pendingText.current = setTimeout(() => {
-      const typed = parseSearchOperators(value, fields);
-      const { level: typedLevel, instance: typedInstance } = typed.filters;
-      const next = typedLevel || typedInstance ? typed.text : value;
-      if (next !== value) setText(next);
-      setCommittedText(next);
-      if (typedLevel) setLevel(typedLevel);
-      if (typedInstance) setInstance(typedInstance);
-    }, 300);
-  };
-
-  const filters = useMemo(
-    () => ({ ...EMPTY_LOG_FILTERS, text: committedText, level, instance }),
-    [committedText, level, instance],
+  const [filters, setFilters] = useState(EMPTY_LOG_FILTERS);
+  const setInstance = useCallback(
+    (instance: string) => setFilters((previous) => ({ ...previous, instance })),
+    [],
   );
   const [valueField, setValueField] = useState<StructuredFilterKey | null>(
     null,
@@ -67,11 +47,9 @@ export function useLogLineSearch(fields: readonly StructuredFilterKey[]) {
     narrowed: hasLogSearch(filters),
     setInstance,
     box: (lines: LogLine[]) => ({
-      text,
-      onTextChange,
+      onCommit: (patch: Partial<LogFilters>) =>
+        setFilters((previous) => ({ ...previous, ...patch })),
       filters,
-      onFilterChange: (key: StructuredFilterKey, value: string) =>
-        key === "instance" ? setInstance(value) : setLevel(value),
       fields,
       values: valueField ? knownValues(lines) : undefined,
       onEditField: setValueField,

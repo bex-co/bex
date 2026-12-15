@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useUrlEcho } from "@/common/hooks/use-url-echo";
+import { useMemo, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -27,10 +28,7 @@ import {
   type EventSourceFactory,
 } from "../hooks/use-live-logs";
 import { mergeLogLines } from "../lib/map";
-import {
-  parseSearchOperators,
-  searchFields,
-} from "../lib/log-search-operators";
+import { searchFields } from "../lib/log-search-operators";
 import { useLogLabelValues } from "../hooks/use-log-label-values";
 import {
   DEFAULT_DATASTORE_LOG_RANGE,
@@ -53,6 +51,7 @@ import type { LogRowMenuItems } from "./log-row-menu";
 import { useLogHistory } from "../hooks/use-log-history";
 import {
   EMPTY_LOG_FILTERS,
+  hasLogSearch,
   LOG_LEVELS,
   LOG_PAGE_SIZE,
   LOG_TYPE_ALL,
@@ -70,6 +69,10 @@ const KEY_VALUE_LEVELS = LOG_LEVELS.filter((level) => level !== "error");
 // alone (its `log-filters-*.js`, w4/824). A link naming an instance still
 // narrows the read, and shows as its chip.
 const SEARCH_FIELDS = searchFields(false, { instances: false });
+
+function searchKey({ text, instance, level }: DatastoreLogFilters) {
+  return JSON.stringify([text, instance, level]);
+}
 
 // The Logs tab of a managed datastore — Postgres (`dpg-`) or Key Value (`red-`).
 // The two are one viewer: the same window/text/instance/level filters (the
@@ -203,74 +206,25 @@ function DatastoreLogs({
   );
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
-  const urlText = urlFilters?.text ?? "";
-  // The level and instance are the search box's chips, discrete picks a
-  // hosted viewer reads straight from the URL, like the range.
-  const [localPicks, setLocalPicks] = useState({ instance: "", level: "" });
-  const { instance, level } = urlFilters ?? localPicks;
-  // The tab opens as the one-shot reader it always was, and tails on Live
-  // tail only.
   const live = isLiveTail(range);
-  // `text` is the input; `committedText` is what the query and the URL carry —
-  // it trails typing by one 300ms debounce, and is committed together with
-  // its URL write, so the URL echoing back always equals it.
-  const [text, setText] = useState(urlText);
-  const [committedText, setCommittedText] = useState(urlText);
-
-  // Adopt a URL text this viewer did not write — back/forward, a pasted link —
-  // during render, so the very next query already carries it. Our own write
-  // echoing back equals the committed text and is left alone, so it can't
-  // clobber text typed since.
-  // The adopted value is also used for the rest of this render pass, so no
-  // hook below ever pairs the new URL's instance with the stale text.
-  const [seenUrlText, setSeenUrlText] = useState(urlText);
-  let queryText = committedText;
-  if (seenUrlText !== urlText) {
-    setSeenUrlText(urlText);
-    if (urlText !== committedText) {
-      setText(urlText);
-      setCommittedText(urlText);
-      queryText = urlText;
-    }
+  // Adopt back/forward before issuing a read. An echo of our own patch
+  // leaves any text typed since submission alone.
+  const url = urlFilters ?? { text: "", instance: "", level: "" };
+  const echo = useUrlEcho(searchKey(url));
+  const [local, setLocal] = useState(url);
+  const [searchVersion, setSearchVersion] = useState(0);
+  const active = echo.foreign ? url : local;
+  if (echo.foreign) {
+    setLocal(url);
+    setSearchVersion(searchVersion + 1);
   }
-
-  // Writes happen only from user input, never on mount — navigating during
-  // hydration re-enters TanStack Start's reload loop (w7/m42). The debounce
-  // timer reads the freshest props through `latest`, and drops its commit when
-  // the input has since moved on (an adopted back/forward included).
-  const hosted = Boolean(urlFilters);
-  const latest = useRef({ text, urlText, onFiltersChange, hosted });
-  useEffect(() => {
-    latest.current = { text, urlText, onFiltersChange, hosted };
-  });
-  const pendingText = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(pendingText.current), []);
-  const changeText = (value: string) => {
-    setText(value);
-    clearTimeout(pendingText.current);
-    pendingText.current = setTimeout(() => {
-      const current = latest.current;
-      if (current.text !== value) return;
-      // A typed or pasted `level:warning` becomes its chip and only the
-      // remaining words search, as on a service's tab (w4/538); the URL
-      // takes both in one write.
-      const typed = parseSearchOperators(value, SEARCH_FIELDS);
-      const typedLevel = typed.filters.level;
-      const next = typedLevel ? typed.text : value;
-      if (next !== value) setText(next);
-      setCommittedText(next);
-      const patch: Partial<DatastoreLogFilters> = {};
-      if (next !== current.urlText) patch.text = next;
-      if (typedLevel && current.hosted) patch.level = typedLevel;
-      if (typedLevel && !current.hosted) {
-        setLocalPicks((previous) => ({ ...previous, level: typedLevel }));
-      }
-      if (Object.keys(patch).length > 0) current.onFiltersChange?.(patch);
-    }, 300);
-  };
-  const changePick = (patch: { instance: string } | { level: string }) => {
-    if (urlFilters) onFiltersChange?.(patch);
-    else setLocalPicks((previous) => ({ ...previous, ...patch }));
+  echo.showing(searchKey(active));
+  const { text: queryText, instance, level } = active;
+  const changeSearch = (patch: Partial<DatastoreLogFilters>) => {
+    const next = { ...active, ...patch };
+    if (searchKey(active) === searchKey(next)) return;
+    setLocal(next);
+    onFiltersChange?.(patch);
   };
 
   // A relative range is resampled whenever the reader's predicate changes —
@@ -346,7 +300,7 @@ function DatastoreLogs({
   });
   // Render's row menu (w3/m528): View in context while a search or a pick
   // narrows the tab. A datastore has no Shell.
-  const narrowed = Boolean(queryText || instance || level);
+  const narrowed = hasLogSearch(queryFilters);
   const rowMenu = useMemo<LogRowMenuItems>(
     () => ({
       contextHref:
@@ -370,7 +324,6 @@ function DatastoreLogs({
   // for the newest line, to say when it was captured and jump to it (w4/m884,
   // Render's `mostRecentLog`). A sandbox's tab, and a viewer embedded with its
   // own empty copy (the version upgrade page's), keep theirs.
-  const searched = Boolean(text || instance || level);
   const newest = useMostRecentLog(
     { resource, type: LOG_TYPE_ALL, retentionResource: resource },
     {
@@ -378,7 +331,7 @@ function DatastoreLogs({
       skip:
         isSandbox ||
         Boolean(emptyBody) ||
-        searched ||
+        narrowed ||
         !isPresetRange(range) ||
         lines.length > 0 ||
         history.loading ||
@@ -417,7 +370,7 @@ function DatastoreLogs({
     body = (
       <LogEmptyState
         reason="empty"
-        filtered={searched}
+        filtered={narrowed}
         emptyTitle={copy.emptyTitle}
         emptyBody={copy.emptyBody}
         pages={history}
@@ -493,14 +446,9 @@ function DatastoreLogs({
           the range first and the search on a row of its own. */}
       <div className="flex flex-wrap items-center gap-3">
         <LogSearchBox
-          text={text}
-          onTextChange={changeText}
-          filters={{ ...EMPTY_LOG_FILTERS, level, instance }}
-          onFilterChange={(key, value) =>
-            changePick(
-              key === "instance" ? { instance: value } : { level: value },
-            )
-          }
+          key={JSON.stringify([resource, sandbox, searchVersion])}
+          filters={queryFilters}
+          onCommit={changeSearch}
           fields={SEARCH_FIELDS}
           values={{
             level: kind === "keyvalue" ? KEY_VALUE_LEVELS : LOG_LEVELS,

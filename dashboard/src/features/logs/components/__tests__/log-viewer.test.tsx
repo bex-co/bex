@@ -512,7 +512,7 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
     expect(onFiltersChange).not.toHaveBeenCalled();
   });
 
-  it("reports a debounced filter change upward for the URL write", async () => {
+  it("reports a submitted filter change upward for the URL write", async () => {
     const onFiltersChange = vi.fn();
     render(<LogViewer resource="web" onFiltersChange={onFiltersChange} />);
     onFiltersChange.mockClear();
@@ -521,10 +521,10 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
       target: { value: "boom" },
     });
 
-    // The URL write rides the same 300ms debounce as the query refetch.
     expect(onFiltersChange).not.toHaveBeenCalledWith(
       expect.objectContaining({ text: "boom" }),
     );
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
     await waitFor(() =>
       expect(onFiltersChange).toHaveBeenCalledWith({
         ...WEB_OPENING,
@@ -548,6 +548,7 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
         lineFilters: expect.objectContaining({ text: "boom" }),
       }),
     );
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
     await waitFor(() =>
       expect(discoverySpy).toHaveBeenCalledWith(
         "web",
@@ -618,6 +619,23 @@ describe("LogViewer zero-result empty state (w6/m47, w6/m111)", () => {
     expect(
       screen.queryByText("No logs in this time range"),
     ).not.toBeInTheDocument();
+  });
+
+  it("discards a draft when Clear filters removes only a chip", () => {
+    const write = vi.fn();
+    render(
+      <LogViewer
+        resource="web"
+        urlFilters={{ ...WEB_OPENING, level: "warn" }}
+        onFiltersChange={write}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Search logs"), {
+      target: { value: "unfinished" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByLabelText("Search logs")).toHaveValue("");
+    expect(write).toHaveBeenCalledExactlyOnceWith(WEB_OPENING);
   });
 
   it("reports the unfiltered zero-result view as an empty range, never a never-logged service", () => {
@@ -721,6 +739,7 @@ describe("LogViewer opening log type (w3/101)", () => {
       fireEvent.change(screen.getByLabelText("Search logs"), {
         target: { value: "boom" },
       });
+      fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
       await waitFor(() =>
         expect(historyFilters()).toEqual({
           ...EMPTY_LOG_FILTERS,
@@ -963,6 +982,7 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
   const tail = () => useLiveLogsSpy.mock.calls.at(-1)?.[0];
   const type = (value: string) =>
     fireEvent.change(search(), { target: { value } });
+  const submit = () => fireEvent.keyDown(search(), { key: "Enter" });
   const settle = (ms = 300) => act(() => vi.advanceTimersByTime(ms));
 
   it("means Application logs and no search once a clean Live tail link is followed", () => {
@@ -1051,6 +1071,34 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     );
   });
 
+  it("keeps a partial regex local until Enter and submits a single patch", () => {
+    const write = vi.fn();
+    render(
+      <LogViewer resource="web" range={LIVE_TAIL} onFiltersChange={write} />,
+    );
+    type("/[");
+    settle(1200);
+    expect(write).not.toHaveBeenCalled();
+    expect(historyFilters()).toEqual(WEB_OPENING);
+    expect(tail()).toMatchObject({ enabled: true, text: "" });
+    type("level:error /[a-z]+  boom/");
+    submit();
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      ...WEB_OPENING,
+      level: "error",
+      text: "/[a-z]+  boom/",
+    });
+    expect(historyFilters()).toEqual(write.mock.calls[0][0]);
+    expect(tail()).toMatchObject({
+      enabled: true,
+      requestFilters: { level: "error" },
+      text: "/[a-z]+  boom/",
+    });
+    type("method:GET");
+    submit();
+    expect(historyFilters()).toMatchObject({ method: "", text: "method:GET" });
+  });
+
   it("keeps text typed since its own write when that write echoes back", () => {
     // A route-like host: every reported state comes back as the next URL.
     function Host() {
@@ -1067,13 +1115,13 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     type("a");
     settle(299);
     expect(historyFilters()).toMatchObject({ text: "" });
-    settle(1);
+    submit();
     // "a" is committed and written; its echo arrives while "ab" is a draft.
     expect(historyFilters()).toMatchObject({ text: "a" });
     type("ab");
     settle(100);
     expect(search().value).toBe("ab");
-    settle(200);
+    submit();
     expect(historyFilters()).toMatchObject({ text: "ab" });
     expect(search().value).toBe("ab");
   });
@@ -1082,9 +1130,15 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
   // become the structured filters (chips and query params); only the
   // remaining words search text.
   it("turns Render's search operators into structured filters", () => {
-    render(<LogViewer resource="web" range={LIVE_TAIL} />);
+    render(
+      <LogViewer
+        resource="web"
+        range={LIVE_TAIL}
+        urlFilters={{ ...EMPTY_LOG_FILTERS, type: "request" }}
+      />,
+    );
     type("status_code:/2../ method:/(GET|POST)/ host:web.onbex.co qa-alpha");
-    settle();
+    submit();
     expect(historyFilters()).toMatchObject({
       statusCode: "/2../",
       method: "/(GET|POST)/",
@@ -1102,14 +1156,14 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     });
     // An unknown name stays text.
     type("color:red");
-    settle();
+    submit();
     expect(historyFilters()).toMatchObject({
       text: "color:red",
       statusCode: "/2../",
     });
   });
 
-  it("cancels a draft timer when the destination changes another field", () => {
+  it("drops a draft when the destination changes another field", () => {
     const { rerender } = render(<LogViewer resource="web" />);
     type("boom");
     settle(200);
@@ -1121,6 +1175,7 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     );
     // The destination replaced the draft, so nothing commits "boom" later.
     settle(300);
+    expect(search()).toHaveValue("");
     expect(historyFilters()).toEqual({ ...EMPTY_LOG_FILTERS, type: "request" });
   });
 
@@ -1149,9 +1204,9 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     );
     const { rerender } = render(view(""));
     type("a");
-    settle(); // reported, not yet echoed
+    submit(); // reported, not yet echoed
     type("");
-    settle(); // cleared before the echo
+    submit(); // cleared before the echo
     expect(onFiltersChange.mock.calls).toEqual([
       [{ ...WEB_OPENING, text: "a" }],
       [WEB_OPENING],
@@ -1174,7 +1229,7 @@ describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
     );
     const { rerender } = render(view(""));
     type("a");
-    settle();
+    submit();
     rerender(view("a")); // own write acknowledged
     rerender(view("")); // Back to the earlier entry: not an echo
     expect(search().value).toBe("");
@@ -1212,7 +1267,8 @@ describe("LogViewer search committed while paused (w4/306)", () => {
     act(() => vi.advanceTimersByTime(4_700));
     useHistorySpy.mockClear();
     search("QA_A497_THIRD_LITERAL");
-    act(() => vi.advanceTimersByTime(300)); // the commit debounce, T0+15s
+    act(() => vi.advanceTimersByTime(300));
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
 
     const searched = queries().filter(
       (q) => q.text === "QA_A497_THIRD_LITERAL",
@@ -1234,6 +1290,7 @@ describe("LogViewer search committed while paused (w4/306)", () => {
     act(() => vi.advanceTimersByTime(5_000));
     search("");
     act(() => vi.advanceTimersByTime(300));
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
     expect(queries().at(-1)).toMatchObject({ text: "", endTime: at(50_300) });
   });
 
@@ -1250,6 +1307,7 @@ describe("LogViewer search committed while paused (w4/306)", () => {
     expect(queries().at(-1)?.endTime).toBe(at(0));
     const calls = useHistorySpy.mock.calls.length;
     act(() => vi.advanceTimersByTime(300));
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
     expect(queries().at(-1)).toMatchObject({
       text: "QA_A",
       endTime: at(10_500),
@@ -1314,6 +1372,7 @@ describe("LogViewer search committed while paused (w4/306)", () => {
     act(() => vi.advanceTimersByTime(60_000));
     search("QA");
     act(() => vi.advanceTimersByTime(300));
+    fireEvent.keyDown(screen.getByLabelText("Search logs"), { key: "Enter" });
     expect(queries().at(-1)).toMatchObject({
       text: "QA",
       startTime: custom.startTime,

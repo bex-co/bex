@@ -18,24 +18,22 @@ function Box({
   initial = {},
   fields = SEARCH_FIELDS,
   values,
-  onFilterChange = () => undefined,
+  onCommit = () => undefined,
 }: {
   initial?: Partial<LogFilters>;
   fields?: readonly StructuredFilterKey[];
   values?: Partial<Record<StructuredFilterKey, readonly string[]>>;
-  onFilterChange?: (key: StructuredFilterKey, value: string) => void;
+  onCommit?: (patch: Partial<LogFilters>) => void;
 }) {
   const [filters, setFilters] = useState({ ...EMPTY_LOG_FILTERS, ...initial });
   return (
     <>
       <LogSearchBox
-        text={filters.text}
-        onTextChange={(text) => setFilters((f) => ({ ...f, text }))}
-        filters={filters}
-        onFilterChange={(key, value) => {
-          onFilterChange(key, value);
-          setFilters((f) => ({ ...f, [key]: value }));
+        onCommit={(patch) => {
+          onCommit(patch);
+          setFilters((f) => ({ ...f, ...patch }));
         }}
+        filters={filters}
         fields={fields}
         values={values}
         placeholder="Search logs"
@@ -53,6 +51,58 @@ const fieldNames = () =>
     .map((option) => option.textContent?.split(":")[0]);
 
 describe("LogSearchBox Add a filter (w4/m887)", () => {
+  it("submits plain Enter once, preserving composition, chip selection and text", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+    render(<Box onCommit={onCommit} />);
+    const input = search();
+    expect(input).toHaveAttribute("enterkeyhint", "search");
+    await user.type(input, "lev");
+    await user.keyboard("{ArrowDown}{Enter}");
+    const chip = screen.getByRole("textbox", {
+      name: "Value of the level filter",
+    });
+    await user.type(chip, "error");
+    fireEvent.keyDown(chip, { key: "Enter", isComposing: true });
+    expect(chip).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ level: "error" });
+    onCommit.mockClear();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("lev");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    await user.keyboard("{Shift>}{Enter}{/Shift}{Escape}");
+    await user.click(input);
+    await user.tab();
+    expect(onCommit).not.toHaveBeenCalled();
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ text: "lev" });
+  });
+
+  it("leaves a field inside a typed expression in the text", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+    render(<Box onCommit={onCommit} />);
+    await user.type(search(), "/foo  level:error bar/{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({
+      text: "/foo  level:error bar/",
+    });
+  });
+
+  it("submits even while suggestions are visible if none is highlighted", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+    render(<Box onCommit={onCommit} />);
+    await user.type(search(), "lev");
+    expect(menu()).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(menu()).toBeNull();
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ text: "lev" });
+  });
+
   it("opens on focus and narrows to the fields whose name holds the text, as Render's does", async () => {
     const user = userEvent.setup();
     render(<Box />);
@@ -157,12 +207,9 @@ describe("LogSearchBox Add a filter (w4/m887)", () => {
 describe("LogSearchBox chips (w4/m887)", () => {
   it("lists a chip's known values under it, narrowed as typed, and sets the one picked", async () => {
     const user = userEvent.setup();
-    const onFilterChange = vi.fn();
+    const onCommit = vi.fn();
     render(
-      <Box
-        values={{ method: ["GET", "POST", "PATCH"] }}
-        onFilterChange={onFilterChange}
-      />,
+      <Box values={{ method: ["GET", "POST", "PATCH"] }} onCommit={onCommit} />,
     );
     await user.click(search());
     await user.keyboard("method:");
@@ -187,7 +234,7 @@ describe("LogSearchBox chips (w4/m887)", () => {
       "Press enter to search",
     );
     await user.keyboard("{Enter}");
-    expect(onFilterChange).toHaveBeenCalledWith("method", "PATCH");
+    expect(onCommit).toHaveBeenCalledWith({ method: "PATCH" });
     expect(
       screen.getByRole("button", { name: "method: PATCH" }),
     ).toBeInTheDocument();
@@ -205,19 +252,19 @@ describe("LogSearchBox chips (w4/m887)", () => {
 
   it("keeps what was typed when focus leaves the chip, and drops a chip left empty", async () => {
     const user = userEvent.setup();
-    const onFilterChange = vi.fn();
-    render(<Box onFilterChange={onFilterChange} />);
+    const onCommit = vi.fn();
+    render(<Box onCommit={onCommit} />);
     await user.click(search());
     await user.keyboard("host:");
     await user.click(screen.getByRole("button", { name: "elsewhere" }));
     expect(screen.queryByRole("button", { name: /^host/ })).toBeNull();
-    expect(onFilterChange).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
 
     await user.click(search());
     await user.keyboard("host:*.onbex.co");
     await user.click(screen.getByRole("button", { name: "elsewhere" }));
-    expect(onFilterChange).toHaveBeenCalledTimes(1);
-    expect(onFilterChange).toHaveBeenCalledWith("host", "*.onbex.co");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith({ host: "*.onbex.co" });
     expect(
       screen.getByRole("button", { name: "host: *.onbex.co" }),
     ).toBeInTheDocument();
@@ -225,10 +272,8 @@ describe("LogSearchBox chips (w4/m887)", () => {
 
   it("edits a chip on a click, Esc leaving it as it was and Backspace in it empty removing it", async () => {
     const user = userEvent.setup();
-    const onFilterChange = vi.fn();
-    render(
-      <Box initial={{ level: "error" }} onFilterChange={onFilterChange} />,
-    );
+    const onCommit = vi.fn();
+    render(<Box initial={{ level: "error" }} onCommit={onCommit} />);
     await user.click(screen.getByRole("button", { name: "level: error" }));
     const value = screen.getByRole("textbox", {
       name: "Value of the level filter",
@@ -239,43 +284,41 @@ describe("LogSearchBox chips (w4/m887)", () => {
       screen.getByRole("button", { name: "level: error" }),
     ).toBeInTheDocument();
     expect(search()).toHaveFocus();
-    expect(onFilterChange).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "level: error" }));
     await user.keyboard(
       "{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}",
     );
-    expect(onFilterChange).toHaveBeenCalledExactlyOnceWith("level", "");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ level: "" });
     expect(screen.queryByRole("button", { name: /^level/ })).toBeNull();
     expect(search()).toHaveFocus();
   });
 
   it("removes the last chip added on Backspace in an empty box", async () => {
     const user = userEvent.setup();
-    const onFilterChange = vi.fn();
-    render(<Box onFilterChange={onFilterChange} />);
+    const onCommit = vi.fn();
+    render(<Box onCommit={onCommit} />);
     await user.click(search());
     await user.keyboard("path:/api{Enter}level:warn{Enter}");
-    expect(onFilterChange.mock.calls).toEqual([
-      ["path", "/api"],
-      ["level", "warn"],
+    expect(onCommit.mock.calls).toEqual([
+      [{ path: "/api" }],
+      [{ level: "warn" }],
     ]);
     // Added last, removed first, whatever the filters' own order.
     await user.keyboard("{Backspace}");
-    expect(onFilterChange).toHaveBeenLastCalledWith("level", "");
+    expect(onCommit).toHaveBeenLastCalledWith({ level: "" });
     await user.keyboard("{Backspace}");
-    expect(onFilterChange).toHaveBeenLastCalledWith("path", "");
+    expect(onCommit).toHaveBeenLastCalledWith({ path: "" });
   });
 
   it("removes a chip on its ✕ and takes the keyboard back to the text", () => {
-    const onFilterChange = vi.fn();
-    render(
-      <Box initial={{ statusCode: "5xx" }} onFilterChange={onFilterChange} />,
-    );
+    const onCommit = vi.fn();
+    render(<Box initial={{ statusCode: "5xx" }} onCommit={onCommit} />);
     fireEvent.click(
       screen.getByRole("button", { name: "Remove status_code filter" }),
     );
-    expect(onFilterChange).toHaveBeenCalledWith("statusCode", "");
+    expect(onCommit).toHaveBeenCalledWith({ statusCode: "" });
     expect(search()).toHaveFocus();
   });
 });

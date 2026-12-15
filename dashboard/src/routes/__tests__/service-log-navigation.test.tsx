@@ -200,9 +200,15 @@ describe("service Logs follows navigation it did not write (w4/m204)", () => {
     expect(await searchBox()).toHaveValue("");
   });
 
-  it("keeps its own debounced write: typing lands in the URL and stays in the box", async () => {
+  it("keeps its own write: submitted text lands in the URL and stays in the box", async () => {
     const router = renderAt("/services/srv-one/logs?range=live");
+    fireEvent.change(await searchBox(), { target: { value: "/[" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+    expect(router.state.location.search.text).toBeUndefined();
+    expect(reads.at(-1)).toMatchObject({ text: "" });
+    expect(tails.at(-1)).toMatchObject({ text: "" });
     fireEvent.change(await searchBox(), { target: { value: "boom" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
         range: "live",
@@ -222,6 +228,7 @@ describe("service Logs follows navigation it did not write (w4/m204)", () => {
     expect(await searchBox()).toHaveValue("");
     expect(tails.at(-1)).toMatchObject({ enabled: false });
     fireEvent.change(await searchBox(), { target: { value: "boom" } });
+    fireEvent.keyDown(await searchBox(), { key: "Enter" });
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
         range: "4h",

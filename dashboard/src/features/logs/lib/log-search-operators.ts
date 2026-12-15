@@ -79,6 +79,22 @@ const SEARCH_OPERATORS = new Map(
   SEARCH_FIELDS.map((key) => [SEARCH_FIELD_NAMES[key], key]),
 );
 
+// A space inside a slash-delimited expression never starts another field,
+// including while the closing slash is still being typed.
+const SEARCH_TERM = /\/(?:\\.|[^\\/])*(?:\/(?=\s|$)|$)|\S+/g;
+
+/** When typing a colon, only the word immediately before it can start a chip. */
+export function trailingSearchField(
+  text: string,
+  offered: readonly StructuredFilterKey[],
+) {
+  const word = text.match(SEARCH_TERM)?.at(-1);
+  if (!word || !text.endsWith(word)) return;
+  const field = SEARCH_OPERATORS.get(word.toLowerCase());
+  if (field && offered.includes(field))
+    return { field, rest: text.slice(0, -word.length).trimEnd() };
+}
+
 const OPERATOR_TERM = /^([A-Za-z_]+):(\S+)$/;
 
 /**
@@ -95,12 +111,17 @@ export function parseSearchOperators(
   filters: Partial<Pick<LogFilters, StructuredFilterKey>>;
 } {
   const filters: Partial<Pick<LogFilters, StructuredFilterKey>> = {};
-  const rest: string[] = [];
-  for (const term of text.trim().split(/\s+/)) {
-    const match = OPERATOR_TERM.exec(term);
+  // Keep the original slices between operators, including whitespace inside
+  // literals and slash-delimited expressions. A field inside a regex is text.
+  let rest = "";
+  let from = 0;
+  for (const term of text.matchAll(SEARCH_TERM)) {
+    const match = OPERATOR_TERM.exec(term[0]);
     const key = match && SEARCH_OPERATORS.get(match[1].toLowerCase());
-    if (match && key && fields.includes(key)) filters[key] = match[2];
-    else if (term) rest.push(term);
+    if (!match || !key || !fields.includes(key)) continue;
+    filters[key] = match[2];
+    rest += text.slice(from, term.index).trimEnd();
+    from = term.index + term[0].length;
   }
-  return { text: rest.join(" "), filters };
+  return { text: from ? (rest + text.slice(from)).trim() : text, filters };
 }

@@ -1,6 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -353,32 +352,40 @@ describe("ProjectLogViewer", () => {
     ).toBeInTheDocument();
   });
 
-  it("turns a typed level: operator into a chip and the rest into text", async () => {
-    vi.useFakeTimers();
-    try {
-      viewer(LOG_TYPE_APP);
-      fireEvent.change(screen.getByRole("textbox", { name: "Search logs" }), {
-        target: { value: "level:error timeout" },
+  it.each([LOG_TYPE_APP, LOG_TYPE_REQUEST] as const)(
+    "submits only the fields offered on %s",
+    (type) => {
+      viewer(type, LIVE_TAIL);
+      const input = screen.getByRole("textbox", { name: "Search logs" });
+      fireEvent.change(input, { target: { value: "method:GET" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      const request = type === LOG_TYPE_REQUEST;
+      const text = request ? "" : "method:GET";
+      expect(input).toHaveValue(text);
+      expect(useHistorySpy.mock.calls.at(-1)![1]).toMatchObject({
+        method: request ? "GET" : "",
+        text,
       });
-      await act(async () => vi.advanceTimersByTime(300));
-      const filters = useHistorySpy.mock.calls.at(-1)![1];
-      expect(filters).toMatchObject({ level: "error", text: "timeout" });
-      expect(
-        screen.getByRole("button", { name: "level: error" }),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("textbox", { name: "Search logs" })).toHaveValue(
-        "timeout",
-      );
-      // Application Logs carry no request line, so a request operator is
-      // not sent.
-      fireEvent.change(screen.getByRole("textbox", { name: "Search logs" }), {
-        target: { value: "method:GET" },
-      });
-      await act(async () => vi.advanceTimersByTime(300));
-      expect(useHistorySpy.mock.calls.at(-1)![1].method).toBe("");
-    } finally {
-      vi.useRealTimers();
-    }
+      expect(useLiveLogsSpy.mock.calls.at(-1)![0]).toMatchObject({ text });
+    },
+  );
+
+  it("turns a typed level: operator into a chip and the rest into text", () => {
+    viewer(LOG_TYPE_APP);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search logs" }), {
+      target: { value: "level:error timeout" },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search logs" }), {
+      key: "Enter",
+    });
+    const filters = useHistorySpy.mock.calls.at(-1)![1];
+    expect(filters).toMatchObject({ level: "error", text: "timeout" });
+    expect(
+      screen.getByRole("button", { name: "level: error" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Search logs" })).toHaveValue(
+      "timeout",
+    );
   });
 
   // Render's project views pass their log type's fields (`ProjectLogs-*.js`:
@@ -692,7 +699,7 @@ describe("ProjectLogViewer row menu and paused watch (w3/m528)", () => {
       screen.getByRole("textbox", { name: "Search logs" }),
       "first",
     );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    await user.keyboard("{Enter}");
     await openMenu();
     expect(
       screen.getByRole("menuitem", { name: "View in context" }),

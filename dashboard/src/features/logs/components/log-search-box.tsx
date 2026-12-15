@@ -5,6 +5,8 @@ import { instanceSlug } from "@/common/lib/instance-slug";
 import { cn } from "@/common/lib/utils/utils";
 import type { en } from "@/i18n";
 import {
+  parseSearchOperators,
+  trailingSearchField,
   SEARCH_FIELD_EXAMPLES,
   SEARCH_FIELD_NAMES,
 } from "../lib/log-search-operators";
@@ -24,12 +26,12 @@ interface Editing {
 }
 
 interface LogSearchBoxProps {
-  /** The free text, as typed. */
-  text: string;
-  onTextChange: (text: string) => void;
-  /** Every structured filter's value ("" = none): each one set is a chip. */
-  filters: Pick<LogFilters, StructuredFilterKey>;
-  onFilterChange: (key: StructuredFilterKey, value: string) => void;
+  /** Remount on external navigation to replace even an unsubmitted draft. */
+  filters: Pick<LogFilters, "text" | StructuredFilterKey>;
+  /** A chip edit, or the text and all supported operators together on Enter. */
+  onCommit: (
+    patch: Partial<Pick<LogFilters, "text" | StructuredFilterKey>>,
+  ) => void;
   /** The fields "Add a filter" offers, in Render's order (`searchFields`). */
   fields: readonly StructuredFilterKey[];
   /** Each field's known values, listed under its chip while it is edited. */
@@ -60,10 +62,8 @@ interface LogSearchBoxProps {
  * a filter set anywhere else shows here too. Esc leaves the box.
  */
 export function LogSearchBox({
-  text,
-  onTextChange,
+  onCommit,
   filters,
-  onFilterChange,
   fields,
   values,
   examples,
@@ -80,6 +80,7 @@ export function LogSearchBox({
   const valuesId = `${id}-values`;
   const textRef = useRef<HTMLInputElement | null>(null);
   const chipRef = useRef<HTMLInputElement | null>(null);
+  const [text, setText] = useState(filters.text);
   const [menuOpen, setMenuOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -89,8 +90,6 @@ export function LogSearchBox({
   // once.
   const editingNow = useRef<Editing | null>(null);
   const edit = (next: Editing | null) => {
-    const field = next?.field ?? null;
-    if (field !== (editingNow.current?.field ?? null)) onEditField?.(field);
     editingNow.current = next;
     setEditing(next);
     setValueHighlight(-1);
@@ -123,8 +122,11 @@ export function LogSearchBox({
 
   const editingField = editing?.field ?? null;
   useEffect(() => {
-    if (editingField) chipRef.current?.focus();
-  }, [editingField]);
+    if (!editingField) return;
+    chipRef.current?.focus();
+    onEditField?.(editingField);
+    return () => onEditField?.(null);
+  }, [editingField, onEditField]);
 
   const setTextRef = (node: HTMLInputElement | null) => {
     textRef.current = node;
@@ -138,7 +140,7 @@ export function LogSearchBox({
   };
 
   const pickField = (field: StructuredFilterKey, rest: string) => {
-    if (rest !== text) onTextChange(rest);
+    if (rest !== text) setText(rest);
     edit({ field, draft: "" });
     closeMenu();
   };
@@ -150,7 +152,7 @@ export function LogSearchBox({
     const { field } = current;
     const next = (value ?? current.draft).trim();
     edit(null);
-    if (next !== filters[field]) onFilterChange(field, next);
+    if (next !== filters[field]) onCommit({ [field]: next });
     if (next) {
       setOrder((keys) => [...keys.filter((key) => key !== field), field]);
     }
@@ -158,11 +160,12 @@ export function LogSearchBox({
   };
   const removeChip = (field: StructuredFilterKey) => {
     if (editingNow.current?.field === field) edit(null);
-    if (filters[field] !== "") onFilterChange(field, "");
+    if (filters[field] !== "") onCommit({ [field]: "" });
     textRef.current?.focus();
   };
 
   const onTextKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
     const modified =
       event.shiftKey || event.metaKey || event.altKey || event.ctrlKey;
@@ -174,20 +177,25 @@ export function LogSearchBox({
       if (arrow) {
         setHighlight(wrapIndex(highlight, event.key, items.length));
       } else if (event.key === "Enter") {
+        if (modified || event.repeat) return;
         const item = items[highlight];
-        if (item) pickField(item, text);
-        else closeMenu();
+        if (item) {
+          pickField(item, text);
+        } else {
+          const parsed = parseSearchOperators(text, fields);
+          setText(parsed.text);
+          closeMenu();
+          onCommit({ text: parsed.text, ...parsed.filters });
+        }
         return;
-      } else if (event.key === ":") {
-        // A field's name and `:` picks it, out of the words typed.
-        const named = (word: string) =>
-          offered.find((key) => SEARCH_FIELD_NAMES[key] === word.toLowerCase());
-        const words = text.trim().split(/\s+/);
-        const at = words.findIndex(named);
-        if (at >= 0) {
+      } else if (
+        event.key === ":" &&
+        event.currentTarget.selectionStart === text.length
+      ) {
+        const picked = trailingSearchField(text, offered);
+        if (picked) {
           event.preventDefault();
-          const [word] = words.splice(at, 1);
-          pickField(named(word)!, words.join(" "));
+          pickField(picked.field, picked.rest);
           return;
         }
       }
@@ -208,6 +216,7 @@ export function LogSearchBox({
   const onChipKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const current = editingNow.current;
     if (!current) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
     if (arrow && valueItems.length > 0) {
       event.preventDefault();
@@ -311,6 +320,7 @@ export function LogSearchBox({
         })}
         <input
           ref={setTextRef}
+          enterKeyHint="search"
           value={text}
           // Uneditable until handlers attach: text typed into the server HTML
           // is wiped by hydration (w4/m219).
@@ -325,7 +335,7 @@ export function LogSearchBox({
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => {
-            onTextChange(event.target.value);
+            setText(event.target.value);
             setHighlight(-1);
           }}
           onFocus={() => setMenuOpen(true)}

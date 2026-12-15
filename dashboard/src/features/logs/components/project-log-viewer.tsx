@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Boxes, Database, LockKeyhole, ScrollText } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -28,10 +28,7 @@ import {
   reachesRetentionFloor,
   type LogRange,
 } from "../lib/log-range";
-import {
-  parseSearchOperators,
-  searchFields,
-} from "../lib/log-search-operators";
+import { searchFields } from "../lib/log-search-operators";
 import { mergeLogLines } from "../lib/map";
 import { resourceLabels } from "../lib/resource-labels";
 import {
@@ -40,7 +37,7 @@ import {
   LOG_TEXT_MODE_DISPLAY,
   LOG_TYPE_APP,
   LOG_TYPE_REQUEST,
-  STRUCTURED_FILTER_KEYS,
+  hasLogSearch,
   lineFilterKey,
   withoutRequestFilters,
   type LogFilters,
@@ -63,14 +60,8 @@ import {
   LOG_MAXIMIZED_LIST_CLASS,
 } from "./log-toolbar-layout";
 import { LogTruncationNotice } from "./log-truncation-notice";
-import {
-  COMMIT_DELAY_MS,
-  StreamDisconnected,
-  StreamStatus,
-} from "./log-viewer";
+import { StreamDisconnected, StreamStatus } from "./log-viewer";
 import { LogThemeFrame } from "./log-theme-frame";
-
-type Picks = Partial<Pick<LogFilters, StructuredFilterKey>>;
 
 /** Render's code for a view over more resources than one log read covers. */
 const TOO_MANY_RESOURCES = "too_many_resources";
@@ -120,38 +111,12 @@ export function ProjectLogViewer({
 }: ProjectLogViewerProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
-  const [draft, setDraft] = useState("");
-  const [committed, setCommitted] = useState<{ text: string; picks: Picks }>({
-    text: "",
-    picks: {},
-  });
-
-  // Typed text commits after a pause; Render's field operators become chips
-  // and only the remaining words search text (w4/538), as on a service's tab.
-  useEffect(() => {
-    if (draft === committed.text) return;
-    const id = setTimeout(() => {
-      const parsed = parseSearchOperators(draft);
-      setCommitted((previous) => ({
-        text: parsed.text,
-        picks: { ...previous.picks, ...parsed.filters },
-      }));
-      if (Object.keys(parsed.filters).length > 0) setDraft(parsed.text);
-    }, COMMIT_DELAY_MS);
-    return () => clearTimeout(id);
-  }, [draft, committed.text]);
-
+  const [search, setSearch] = useState(EMPTY_LOG_FILTERS);
   const queryFilters = useMemo<LogFilters>(() => {
-    const filters = {
-      ...EMPTY_LOG_FILTERS,
-      ...committed.picks,
-      type: logType,
-      text: committed.text,
-    };
+    const filters = { ...search, type: logType };
     // Application Logs carry no request line, so no request filter.
     return logType === LOG_TYPE_APP ? withoutRequestFilters(filters) : filters;
-  }, [committed, logType]);
-  const picks = STRUCTURED_FILTER_KEYS.filter((key) => queryFilters[key]);
+  }, [search, logType]);
   // The values a chip being typed lists (Render's "Common filter values"),
   // read across the view's resources while one is.
   const [valueField, setValueField] = useState<StructuredFilterKey | null>(
@@ -197,7 +162,7 @@ export function ProjectLogViewer({
     resource: "",
     project: scope,
     type: logType,
-    text: committed.text,
+    text: queryFilters.text,
     textMode: LOG_TEXT_MODE_DISPLAY,
     instance: queryFilters.instance,
     requestFilters: queryFilters,
@@ -238,7 +203,7 @@ export function ProjectLogViewer({
   // Render's row menu (w3/m528): View in context while a search or filter
   // narrows the view. A project view offers no SSH, as Render's
   // (`servicePath: null`).
-  const narrowed = picks.length > 0 || committed.text !== "";
+  const narrowed = hasLogSearch(queryFilters);
   const contextLink = narrowed ? contextHref : undefined;
   const rowMenu = useMemo<LogRowMenuItems>(
     () => ({ contextHref: contextLink }),
@@ -413,14 +378,10 @@ export function ProjectLogViewer({
           skeleton (ProjectLogViewPageSkeleton) holds the same two rows. */}
       <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
         <LogSearchBox
-          text={draft}
-          onTextChange={setDraft}
+          key={JSON.stringify([scope, logType])}
           filters={queryFilters}
-          onFilterChange={(key, value) =>
-            setCommitted((previous) => ({
-              ...previous,
-              picks: { ...previous.picks, [key]: value },
-            }))
+          onCommit={(patch) =>
+            setSearch((previous) => ({ ...previous, ...patch }))
           }
           fields={searchFields(logType === LOG_TYPE_REQUEST)}
           values={valueField ? { [valueField]: discovered.values } : undefined}

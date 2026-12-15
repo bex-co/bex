@@ -1,8 +1,4 @@
 import {
-  parseSearchOperators,
-  searchFields,
-} from "@/features/logs/lib/log-search-operators";
-import {
   useCallback,
   useEffect,
   useId,
@@ -49,7 +45,6 @@ import {
   liveTailUnsupported,
   type LogFilters,
   type LogLine,
-  type StructuredFilterKey,
   withOpeningLogType,
   withoutInstanceFilter,
   withoutRequestFilters,
@@ -97,7 +92,7 @@ interface LogViewerProps {
    */
   urlFilters?: LogFilters;
   /**
-   * URL sync (w7/m42): fired with the debounced filter state after each
+   * URL sync (w7/m42): fired with the committed filter state after each
    * real change (never at mount — that state was just derived from the URL) so
    * the route can mirror the state into the query string.
    */
@@ -169,7 +164,9 @@ export function LogViewer({
   const requestLogsLocked = useRequestLogsLocked(
     servesRequests ? resource : "",
   );
-  let shown = urlEcho.foreign ? viewFromUrl(urlFilters, servesRequests) : state;
+  let shown = urlEcho.foreign
+    ? viewFromUrl(urlFilters, servesRequests, state.searchVersion + 1)
+    : state;
   if (requestLogsLocked && shown.filters.type === LOG_TYPE_REQUEST) {
     shown = { ...shown, filters: { ...shown.filters, type: LOG_TYPE_APP } };
   }
@@ -185,29 +182,9 @@ export function LogViewer({
     : { ...shown.committed, path: "", host: "" };
   urlEcho.showing(logStateKey({ ...filters, ...committed }));
 
-  // An adopted URL sets each draft and its committed value together, which
-  // cancels a timer still pending for text typed before the navigation.
-  const {
-    text: committedText,
-    path: committedPath,
-    host: committedHost,
-  } = committed;
-  const { text: draftText, path: draftPath, host: draftHost } = filters;
-  const operatorFields = useMemo(
-    () => searchFields(servesRequests, { instances: displayInstanceId }),
-    [servesRequests, displayInstanceId],
-  );
-  useEffect(() => {
-    if (draftText === committedText) return;
-    const id = setTimeout(
-      () =>
-        setState((previous) =>
-          commitDraft(previous, "text", draftText, operatorFields),
-        ),
-      COMMIT_DELAY_MS,
-    );
-    return () => clearTimeout(id);
-  }, [draftText, committedText, operatorFields]);
+  // Only the independent path and host controls commit after a pause.
+  const { path: committedPath, host: committedHost } = committed;
+  const { text: committedText, path: draftPath, host: draftHost } = filters;
   useEffect(() => {
     if (draftPath === committedPath) return;
     const id = setTimeout(
@@ -293,6 +270,14 @@ export function LogViewer({
       setState((previous) => ({
         ...previous,
         filters: { ...previous.filters, ...patch },
+        // Pasted operators and the accompanying text are a single search.
+        committed:
+          patch.text === undefined
+            ? previous.committed
+            : {
+                path: patch.path ?? previous.committed.path,
+                host: patch.host ?? previous.committed.host,
+              },
       })),
     [setState],
   );
@@ -471,7 +456,13 @@ export function LogViewer({
               variant="outline"
               size="sm"
               onClick={() =>
-                patchFilters({ ...EMPTY_LOG_FILTERS, type: filters.type })
+                setState((previous) =>
+                  viewFromUrl(
+                    { ...EMPTY_LOG_FILTERS, type: filters.type },
+                    false,
+                    previous.searchVersion + 1,
+                  ),
+                )
               }
             >
               {t("logs.clearFilters")}
@@ -557,6 +548,7 @@ export function LogViewer({
         displayInstanceId={displayInstanceId}
         requestLogsLocked={requestLogsLocked}
         searchRef={attachSearch}
+        searchVersion={shown.searchVersion}
         actions={
           <LogExplorerActions
             explorer={explorer}
@@ -590,24 +582,26 @@ export function LogViewer({
   );
 }
 
-// How long a free-text draft waits before it reaches the queries and the URL,
-// so a keystroke doesn't refetch history and reopen the stream.
-export const COMMIT_DELAY_MS = 300;
-// `filters` is what the controls show; its free-text fields are drafts.
-// `committed` is the text and path the queries and the URL carry.
+const COMMIT_DELAY_MS = 300;
 interface LogViewState {
   filters: LogFilters;
-  committed: { text: string; path: string; host: string };
+  committed: Pick<LogFilters, "path" | "host">;
+  searchVersion: number;
 }
 
 // A web service opens on Application logs when the URL names no type
 // (w3/101). Only an adopted URL goes through this, never the URL's key: All
 // logs writes no type, and must still read as the view's own write.
-function viewFromUrl(url: LogFilters, servesRequests: boolean): LogViewState {
+function viewFromUrl(
+  url: LogFilters,
+  servesRequests: boolean,
+  searchVersion = 0,
+): LogViewState {
   const filters = withOpeningLogType(url, servesRequests);
   return {
     filters,
-    committed: { text: filters.text, path: filters.path, host: filters.host },
+    searchVersion,
+    committed: { path: filters.path, host: filters.host },
   };
 }
 
@@ -622,32 +616,9 @@ function logStateKey(filters: LogFilters) {
 
 function commitDraft(
   state: LogViewState,
-  field: "text" | "path" | "host",
+  field: "path" | "host",
   value: string,
-  operatorFields?: readonly StructuredFilterKey[],
 ): LogViewState {
-  if (field === "text") {
-    // Render's `status_code:/4../`-style operators become the matching
-    // structured filters (chips) and only the remaining words search text
-    // (w4/538).
-    const parsed = parseSearchOperators(value, operatorFields);
-    if (Object.keys(parsed.filters).length > 0) {
-      const filters = {
-        ...state.filters,
-        ...parsed.filters,
-        text: parsed.text,
-      };
-      return {
-        ...state,
-        filters,
-        committed: {
-          text: parsed.text,
-          path: filters.path,
-          host: filters.host,
-        },
-      };
-    }
-  }
   return { ...state, committed: { ...state.committed, [field]: value } };
 }
 

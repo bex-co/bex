@@ -149,7 +149,7 @@ describe("DeployLogPanel source buckets over the real merge", () => {
     const view = renderPanel();
     await userEvent.type(
       screen.getByPlaceholderText(SEARCH_PLACEHOLDER),
-      MARKER,
+      MARKER + "{Enter}",
     );
     await waitFor(() => expect(count("GET /qa-r83")).toBe(0));
     expect(count(MARKER)).toBe(1);
@@ -169,7 +169,8 @@ describe("DeployLogPanel source buckets over the real merge", () => {
     await choose("Application logs");
     const user = userEvent.setup();
     await user.type(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), MARKER);
-    // Search is debounced: the non-matching app line leaves once it applies.
+    expect(count("GET /qa-r83")).toBe(1);
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(count("GET /qa-r83")).toBe(0));
     expect(count(MARKER)).toBe(1);
   });

@@ -248,6 +248,7 @@ async function search(text: string) {
   const input = screen.getByPlaceholderText(/search/i);
   await user.clear(input);
   await user.type(input, text);
+  await user.keyboard("{Enter}");
 }
 
 const count = (text: string) => screen.queryAllByText(text).length;
