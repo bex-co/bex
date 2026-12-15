@@ -1,6 +1,6 @@
 # w9 · m1032 — A cold miss streams to its clients while the cache fills, and the fill does not wait for the slowest client
 
-**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** blocked (t001-t006 done in `be32ae2dfd`, t008 in `af50a5df40`; t007's live check passed for announced bodies on 2026-12-14 and repeats the chunked case once production carries `af50a5df40`)
+**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** done (t001-t006 in `be32ae2dfd`, t008 in `af50a5df40`; t007's live check passed on production pin `8332ebf9be91` on 2026-12-15 for chunked and announced bodies)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t008](done/t008.md) | An unannounced body fills at the origin's pace too — **DONE** | 2h | t004 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
-| [t007](t007.md) | Closeout | 20m | t005, t006, t008 |
+| [t007](done/t007.md) | Closeout — **DONE** | 20m | t005, t006, t008 |
 
 ## Definition of done
 
@@ -82,3 +82,31 @@
 ## Parked (2026-12-14)
 
 t008 shipped in `af50a5df40`. t007 waits for a production pin carrying it, then repeats run C on a fresh disposable service: a chunked 300 MB cold miss with a 200 KiB/s leader and a joiner 2 s later. It passes when the joiner's first byte comes in seconds, at the fill's end, from one origin request while the leader is still reading, and runs F and S still pass.
+
+## Unblock (2026-12-15, after t008)
+
+- **Affected:** w9/m1032 t007. **Source:** verified evidence, no user decision.
+- **Finding:** production's newest pin, `chore(deploy): pin platform images to 8332ebf9be91` (`24477b2f38`), carries `af50a5df40`: `git merge-base --is-ancestor af50a5df40 8332ebf9be91` exits 0. The gate `pin must carry af50a5df40` holds.
+- **Next:** t007 repeats run C on a fresh disposable service in `bex-canary` as the QA user: a chunked 300 MB cold miss with a 200 KiB/s leader and a joiner 2 s later, plus the announced (`Content-Length`) case. It passes when the joiner's first byte comes in seconds, at the fill's end, from one origin request while the leader is still reading, and the announced runs F and S still pass. It then deletes the service and closes the milestone if the definition of done holds.
+
+## Production check (t007, 2026-12-15): chunked and announced bodies pass
+
+- **Pin.** `8332ebf9be91` (`24477b2f38`) carries `af50a5df40`. Every `bex-system` Deployment and both tier pods of the fixture ran `bex-operator@sha256:82f2faa1c369…`, that pin's digest, with m851's bounds (4 GiB store, 512 MiB objects, 1 GiB fill budget).
+- **Fixture.** As the QA user over REST, `loopx-w9-m1032-web2` (disposable, `srv-dcgbn5oiqnes73dt3v8g`) in `bex-canary`, set up as the first check's (whoami `v1.10.1` with `/whoami -verbose`, `cache.profile = origin-controlled-all`), with the same probes: a Python `http.client` client per row on a workstation, a fresh `k=` per run, a 200 KiB/s slow client that stops at 60 s, and a `Range` probe for the last byte. First byte is the first 16 KiB of body. The app's log line for a request, written when it has sent its last byte, times when the fill ended.
+
+| run (300 MB, cold) | client | `CF-Cache-Status` | first byte | last byte | app requests |
+| --- | --- | --- | --- | --- | --- |
+| C, **chunked** | slow leader, 200 KiB/s | `MISS`, chunked | 0.78 s | stopped at 60 s with 12.1 MB | 1, finished about 6 s after the request |
+| C | last-byte probe, +1 s | `HIT` 206 | 5.0 s | | 0 |
+| C | fast joiner, +2 s | `HIT`, `Age: 0`, `Content-Length: 314572800` | **4.24 s** (header 4.04 s) | 26.1 s, whole body | 0 |
+| C | `Range` probe, +2.6 min | `HIT`, `Age: 157` | | | 0 |
+| F, announced | fast leader | `MISS` | 0.69 s | 20.5 s (314,572,799 bytes) | 1, finished about 4.3 s after the request |
+| F | last-byte probe, +0.5 s | `HIT` 206 | 4.33 s | | 0 |
+| S, announced | slow leader, 200 KiB/s | `MISS` | 0.73 s | stopped at 60 s with 12.1 MB | 1, finished about 4.4 s after the request |
+| S | last-byte probe, +1 s | `HIT` 206 | 4.21 s | | 0 |
+| S | fast joiner, +2 s | `HIT`, `Age: 1` | 0.69 s | 20.6 s, whole body, same SHA-256 as F | 0 |
+
+- **Chunked bodies now hold the definition of done.** The leader of run C still read at 200 KiB/s, yet the fill ended about 6 s after its request, at the origin's pace, against 30 s and no stored copy in the first check. Both clients that collapsed onto it were answered `HIT` at that moment, about 6 s after the leader's request: the joiner's first byte came 4.24 s after its own request and it got the whole body from the store. The app saw one request for the run, and the entry was still a `HIT` 2.6 minutes later.
+- **Announced bodies still pass.** A cold miss's first body byte (0.69-0.78 s) comes as fast as a hit's (0.69 s) measured the same way, each fill ends about 4.3 s after its request whatever its leader reads, and run S's joiner read the file as it grew (header 0.52 s, `Age: 1`). Each run reached the app once, and no tier pod restarted.
+- **Failure modes** (a failed or purged fill stores nothing and ends each reader's response detectably) are held by t004's and t008's tests; `make test` passed for t008.
+- **Cleanup.** `DELETE` 204, then `GET` 404; no pod, Deployment, Service or Ingress of the fixture was left. The QA session was logged out (`--logout` ok, then 401), and the jar, state file, kubeconfig and probe were deleted.
