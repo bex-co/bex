@@ -18,7 +18,10 @@ export function deriveServiceType(type: string): ServiceTypeKey {
   return TYPE_KEY[type] ?? "unknown";
 }
 
-/** Maps a resolved type key to its i18n badge label (mirrors STATUS_LABEL). */
+/**
+ * Maps a resolved type key to its i18n badge label (mirrors STATUS_LABEL): the
+ * words Render's userFacingType reads, as in "Delete Web Service".
+ */
 export const SERVICE_TYPE_LABEL: Record<ServiceTypeKey, keyof typeof en> = {
   web: "services.typeWeb",
   private: "services.typePrivate",
@@ -61,12 +64,13 @@ export function sudoServiceTypeWords(s: Pick<ServiceView, "type">): string {
 
 /**
  * Render's exact sudo confirmation phrase for a service verb: `sudo delete
- * web service api`, or `sudo subdomain web service api` for either direction
- * of the platform-subdomain switch (Render's bundle builds it from the
- * service's userFacingType, not the action; w4/m965).
+ * web service api`, `sudo suspend static site docs` (w1/m1200), or `sudo
+ * subdomain web service api` for either direction of the platform-subdomain
+ * switch (Render's bundle builds it from the service's userFacingType, not
+ * the action; w4/m965).
  */
 export function serviceSudoPhrase(
-  verb: "delete" | "subdomain",
+  verb: "delete" | "suspend" | "subdomain",
   s: Pick<ServiceView, "type" | "name">,
 ): string {
   return `sudo ${verb} ${sudoServiceTypeWords(s)} ${s.name}`;

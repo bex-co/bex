@@ -15,8 +15,10 @@ vi.mock("sonner", () => ({
   },
 }));
 
-import { useDeleteService } from "@/features/services/hooks/use-delete-service";
-import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
+import {
+  useDeleteService,
+  type DeleteServiceResult,
+} from "@/features/services/hooks/use-delete-service";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 
 beforeEach(() => {
@@ -31,7 +33,7 @@ describe("useDeleteService", () => {
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useDeleteService());
-    let outcome: ProtectedActionResult | undefined;
+    let outcome: DeleteServiceResult | undefined;
     await act(async () => {
       outcome = await result.current.remove("web", "web");
     });
@@ -71,19 +73,42 @@ describe("useDeleteService", () => {
     expect(cache.gc).toHaveBeenCalled();
   });
 
-  it("surfaces a mutation failure as an error toast and error result", async () => {
-    const mutate = vi.fn().mockRejectedValue(new Error("forbidden"));
+  it("answers a failure with Render's sentence for the dialog, and no toast", async () => {
+    const mutate = vi.fn().mockRejectedValue(new Error("network down"));
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useDeleteService());
-    let outcome: ProtectedActionResult | undefined;
+    let outcome: DeleteServiceResult | undefined;
     await act(async () => {
       outcome = await result.current.remove("web", "web");
     });
 
-    expect(outcome).toEqual({ status: "error" });
-    expect(toastError).toHaveBeenCalledWith("Couldn't delete web");
+    expect(outcome).toEqual({
+      status: "error",
+      message: "Unable to fully delete the service. Try again?",
+    });
+    expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("answers the server's own refusal in its words", async () => {
+    const mutate = vi
+      .fn()
+      .mockRejectedValue(
+        codedGraphQLError("FORBIDDEN", {}, "Your role can't delete this."),
+      );
+    mockUseMutation.mockReturnValue([mutate]);
+
+    const { result } = renderHook(() => useDeleteService());
+    let outcome: DeleteServiceResult | undefined;
+    await act(async () => {
+      outcome = await result.current.remove("web", "web");
+    });
+
+    expect(outcome).toEqual({
+      status: "error",
+      message: "Your role can't delete this.",
+    });
   });
 
   it("tracks deleting only for the duration of the in-flight mutation", async () => {
@@ -99,7 +124,7 @@ describe("useDeleteService", () => {
     const { result } = renderHook(() => useDeleteService());
     expect(result.current.deleting).toBe(false);
 
-    let pending!: Promise<ProtectedActionResult>;
+    let pending!: Promise<DeleteServiceResult>;
     act(() => {
       pending = result.current.remove("web", "web");
     });
@@ -121,7 +146,7 @@ describe("useDeleteService", () => {
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useDeleteService());
-    let outcome: ProtectedActionResult | undefined;
+    let outcome: DeleteServiceResult | undefined;
     await act(async () => {
       outcome = await result.current.remove("web", "web");
     });

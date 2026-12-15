@@ -65,13 +65,6 @@ const VERBS: [string, () => () => Promise<unknown>][] = [
     },
   ],
   [
-    "a service's delete",
-    () => {
-      const hook = renderHook(() => useDeleteService()).result;
-      return () => hook.current.remove(service.id, service.name);
-    },
-  ],
-  [
     "turning a service's maintenance mode on",
     () => {
       const hook = renderHook(() => useMaintenanceMode()).result;
@@ -153,5 +146,32 @@ describe("a raced admin-only refusal", () => {
     });
     expect(toastError).toHaveBeenCalledOnce();
     expect(toastError).not.toHaveBeenCalledWith(ADMIN_ONLY_REASON);
+  });
+});
+
+// A service's delete answers its refusal for the dialog to show, as Render's
+// delete dialog shows its failure in place (w1/m1200), not as a toast.
+describe("a raced admin-only refusal of a service's delete", () => {
+  it("reads Render's admin-only reason in the dialog", async () => {
+    refusal = codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", {
+      environmentId: "evm-1",
+    });
+    const hook = renderHook(() => useDeleteService()).result;
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await hook.current.remove(service.id, service.name);
+    });
+    expect(outcome).toEqual({ status: "error", message: ADMIN_ONLY_REASON });
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("keeps any other refusal's words", async () => {
+    refusal = codedGraphQLError("FORBIDDEN", {}, "forbidden");
+    const hook = renderHook(() => useDeleteService()).result;
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await hook.current.remove(service.id, service.name);
+    });
+    expect(outcome).toEqual({ status: "error", message: "Forbidden" });
   });
 });

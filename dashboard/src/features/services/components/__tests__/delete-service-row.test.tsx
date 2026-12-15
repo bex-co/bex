@@ -94,7 +94,7 @@ describe("DeleteServiceRow — the service's delete decision (w4/724)", () => {
       render(<DeleteServiceRow service={svc()} />);
       expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "web");
 
-      const button = screen.getByRole("button", { name: "Delete Service" });
+      const button = screen.getByRole("button", { name: "Delete Web Service" });
       expect(button).toBeDisabled();
       await user.hover(button.parentElement!);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
@@ -107,7 +107,7 @@ describe("DeleteServiceRow — the service's delete decision (w4/724)", () => {
   it("keeps Delete for an Admin, and for anyone outside a protected environment", () => {
     render(<DeleteServiceRow service={svc()} />);
     expect(
-      screen.getByRole("button", { name: "Delete Service" }),
+      screen.getByRole("button", { name: "Delete Web Service" }),
     ).toBeEnabled();
   });
 });
@@ -117,11 +117,13 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     const user = userEvent.setup();
     render(<DeleteServiceRow service={svc()} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
 
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete Service",
+      name: "Delete Web Service",
     });
     expect(confirm).toBeDisabled(); // nothing typed yet
 
@@ -141,7 +143,9 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     const user = userEvent.setup();
     render(<DeleteServiceRow service={svc()} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
     await user.type(
       within(dialog).getByLabelText("Sudo Command"),
@@ -149,7 +153,7 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     );
 
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete Service",
+      name: "Delete Web Service",
     });
     expect(confirm).toBeDisabled();
     await user.click(confirm);
@@ -160,11 +164,13 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     const user = userEvent.setup();
     render(<DeleteServiceRow service={svc()} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
     await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
     await user.click(
-      within(dialog).getByRole("button", { name: "Delete Service" }),
+      within(dialog).getByRole("button", { name: "Delete Web Service" }),
     );
 
     expect(remove).toHaveBeenCalledWith("web", "web", undefined);
@@ -179,11 +185,13 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
     const input = within(dialog).getByLabelText("Sudo Command");
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete Service",
+      name: "Delete Web Service",
     });
     await user.type(input, "Customer API");
     expect(confirm).toBeDisabled();
@@ -202,27 +210,87 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(screen.getByRole("button", { name: "Delete Cron Job" }));
     const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Delete Cron Job" }),
+    ).toBeInTheDocument();
     expect(
       within(dialog).getByText("sudo delete cron job reporter"),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Are you sure you want to delete this cron job?",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("stays put when the delete fails (no redirect)", async () => {
-    remove.mockResolvedValue({ status: "error" });
+  it("stays put when the delete fails, and says why in the dialog", async () => {
+    remove.mockResolvedValue({
+      status: "error",
+      message: "Unable to fully delete the service. Try again?",
+    });
     const user = userEvent.setup();
     render(<DeleteServiceRow service={svc()} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
     await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
     await user.click(
-      within(dialog).getByRole("button", { name: "Delete Service" }),
+      within(dialog).getByRole("button", { name: "Delete Web Service" }),
     );
 
     expect(remove).toHaveBeenCalledWith("web", "web", undefined);
     expect(mockNavigate).not.toHaveBeenCalled();
+    // Render shows the failure in its dialog, which stays open to retry.
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Unable to fully delete the service. Try again?",
+    );
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+  });
+
+  it("opens the service's project after the delete, as Render does", async () => {
+    const user = userEvent.setup();
+    render(<DeleteServiceRow service={svc({ projectId: "prj-1" })} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete Web Service" }),
+    );
+
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/project/$projectId",
+      params: { projectId: "prj-1" },
+      replace: true,
+    });
+  });
+
+  it("reads Render's title and two sentences, naming the service", async () => {
+    const user = userEvent.setup();
+    render(<DeleteServiceRow service={svc({ name: "Customer API" })} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Delete Web Service" }),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "All resources for Customer API will stop working immediately. This action cannot be undone.",
+    );
+    expect(within(dialog).getByText("Customer API").tagName).toBe("STRONG");
+    expect(
+      within(dialog).getByText(
+        "Are you sure you want to delete this web service?",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("requires the backend's exact protected-environment phrase before retrying", async () => {
@@ -235,11 +303,13 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     const user = userEvent.setup();
     render(<DeleteServiceRow service={svc()} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete Service" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
     const dialog = await screen.findByRole("alertdialog");
     await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
     await user.click(
-      within(dialog).getByRole("button", { name: "Delete Service" }),
+      within(dialog).getByRole("button", { name: "Delete Web Service" }),
     );
 
     expect(remove).toHaveBeenNthCalledWith(1, "web", "web", undefined);
@@ -251,7 +321,7 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     ).toBeInTheDocument();
     const protectedInput = within(dialog).getByLabelText("Sudo Command");
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete Service",
+      name: "Delete Web Service",
     });
     await user.type(protectedInput, "sudo delete service we");
     expect(confirm).toBeDisabled();

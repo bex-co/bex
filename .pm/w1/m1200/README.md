@@ -1,21 +1,21 @@
 # w1 · m1200 — Delete or suspend, a member's view without permission, and a static site's Publish Directory read as Render's
 
-**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../blocked/m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** todo
+**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../blocked/m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** todo (t001–t005 and t008–t010 done; t006's dev-1 walk, t007, the production walk, and t011 remain)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's button group, dialogs, no-permission card and Publish Directory row in the Settings artifact | 30m | — |
-| [t002](t002.md) | Delete or suspend is Render's button group: Delete _Type_, then Suspend _Type_ or Resume _Type_, with no card and no sentences | 1h | t001 |
-| [t003](t003.md) | The Delete _Type_ and Suspend _Type_ dialogs are Render's, and Resume resumes on click | 1h | t002 |
-| [t004](t004.md) | A member who may not change settings sees Render's "Build & Deploy" card in place of each of Build and Deploy | 1h15m | t001 |
-| [t005](t005.md) | A static site's Publish Directory is a row of Build, and the Static Site section goes | 1h | t001 |
+| [t001](done/t001.md) | Record Render's button group, dialogs, no-permission card and Publish Directory row in the Settings artifact — **DONE** | 30m | — |
+| [t002](done/t002.md) | Delete or suspend is Render's button group: Delete _Type_, then Suspend _Type_ or Resume _Type_, with no card and no sentences — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | The Delete _Type_ and Suspend _Type_ dialogs are Render's, and Resume resumes on click — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | A member who may not change settings sees Render's "Build & Deploy" card in place of each of Build and Deploy — **DONE** | 1h15m | t001 |
+| [t005](done/t005.md) | A static site's Publish Directory is a row of Build, and the Static Site section goes — **DONE** | 1h | t001 |
 | [t006](t006.md) | Index, loading frames, anchors and eight locales, walked on dev-1 | 1h | t003, t004, t005 |
 | [t007](t007.md) | Production walk as the QA user in `bex-canary` | 45m | t006 |
-| [t008](t008.md) | Render parity | 20m | t006 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 45m | t008 |
+| [t008](done/t008.md) | Render parity — **DONE** | 20m | t006 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
 | [t011](t011.md) | Closeout | 10m | t007, t009, t010 |
 
 Total: **11 tasks, about 8h**.

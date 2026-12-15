@@ -73,7 +73,9 @@ const CONVERGED: Record<LifecycleAction, (s: ServiceView) => boolean> = {
  * Resume service does, it toasts "<name> has been resumed." and opens the
  * deploy the mutation answers, staying put when it answers none (a Free web
  * service resumes without one, w5/m773); a failure toasts Render's "An error
- * occurred while resuming <name>. Please try again."
+ * occurred while resuming <name>. Please try again." A suspend toasts Render's
+ * "<name> has been suspended." or "An error occurred while suspending <name>.
+ * Please try again." (w1/m1200).
  */
 export function useServiceLifecycle(
   opts: UseServiceLifecycleOptions,
@@ -113,19 +115,19 @@ export function useServiceLifecycle(
     },
   };
 
-  // Render's resume toasts set the name in bold.
+  // Render's suspend and resume toasts set the name in bold.
   const named = (key: string, name: string): ReactNode =>
     createElement(NamedToast, {
       text: t(key, { name: PLACEHOLDER_SENTINEL }),
       name,
     });
   const succeeded: Record<LifecycleAction, (name: string) => ReactNode> = {
-    suspend: (name) => t("services.toastSuspendSuccess", { name }),
+    suspend: (name) => named("services.toastSuspended", name),
     resume: (name) => named("services.toastResumed", name),
     restart: (name) => t("services.toastRestartSuccess", { name }),
   };
   const failed: Record<LifecycleAction, (name: string) => ReactNode> = {
-    suspend: (name) => t("services.toastError", { name }),
+    suspend: (name) => named("services.toastSuspendError", name),
     resume: (name) => named("services.toastResumeError", name),
     restart: (name) => t("services.toastError", { name }),
   };

@@ -10,25 +10,37 @@ import {
   type ProtectedActionResult,
 } from "@/features/services/lib/protected-confirmation";
 
+/**
+ * A delete's outcome. A failure carries the sentence its dialog shows, as
+ * Render's delete dialog shows "Unable to fully delete the service. Try
+ * again?" in place of a toast (w1/m1200).
+ */
+export type DeleteServiceResult =
+  | Exclude<ProtectedActionResult, { status: "error" }>
+  | { status: "error"; message: string };
+
 export interface UseDeleteServiceResult {
   /** Fires deleteService and surfaces an authoritative protected retry phrase. */
   remove: (
     id: string,
     name: string,
     confirmation?: string,
-  ) => Promise<ProtectedActionResult>;
+  ) => Promise<DeleteServiceResult>;
   /** True while the delete is in flight (disables the confirm control). */
   deleting: boolean;
 }
 
 /**
- * Wires the danger-zone delete to bex-api's `deleteService`, which tears down
+ * Wires Settings' Delete <Type> to bex-api's `deleteService`, which tears down
  * the App's Deployment/Service/Ingress (the delete half of Create/Suspend/Delete,
  * w2/m4). Destructive and irreversible, so callers gate it behind a typed-name
  * confirm. On success the deleted `Service` is evicted from the normalized cache
  * so the services list drops the row immediately — no stale row flashes before
  * the list's own refetch lands. It marks the delete on the surrounding detail
- * layout, clearing the mark on refusal (see service-deleting.ts, w4/340).
+ * layout, clearing the mark on refusal (see service-deleting.ts, w4/340). A
+ * refusal answers its sentence for the dialog to show: the admin-only reason,
+ * the server's own words, or Render's "Unable to fully delete the service. Try
+ * again?".
  */
 export function useDeleteService(): UseDeleteServiceResult {
   const { t } = useTranslations();
@@ -59,10 +71,10 @@ export function useDeleteService(): UseDeleteServiceResult {
             confirmation: requiredConfirmation,
           } as const;
         }
-        toast.error(
-          adminOnlyErrorMessage(err, t("services.deleteError", { name }), t),
-        );
-        return { status: "error" } as const;
+        return {
+          status: "error",
+          message: adminOnlyErrorMessage(err, t("services.deleteFailed"), t),
+        } as const;
       } finally {
         setDeleting(false);
       }

@@ -37,7 +37,9 @@ import { CustomDomainsSection } from "@/features/services/components/custom-doma
 import { CronDeploySection } from "@/features/services/components/cron-deploy-section";
 import { DeleteOrSuspendSection } from "@/features/services/components/delete-or-suspend-section";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
-import { StaticSiteSection } from "@/features/services/components/static-site-section";
+import { PublishDirectoryRow } from "@/features/services/components/static-site-section";
+import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
 import { ServiceNotificationsRow } from "@/features/services/components/service-notifications-row";
 import { DisplayNameRow } from "@/features/services/components/display-name-row";
@@ -105,10 +107,11 @@ function RouteComponent() {
 /**
  * The Settings tab (w5/m7, w1/m11.5, w5/m13): Render's sections in Render's
  * order (w1/m1125): General, then Build (a repo-backed service's opens with
- * Source, Branch and Runtime, as Render's does, w3-routine/241) and Deploy,
- * and so on to one "Delete or suspend" section. Which sections a service has,
- * and their order, is serviceSettingsSections: the navigation and the
- * pending skeleton draw the same list (w5/m124).
+ * Source, Branch and Runtime, as Render's does, w3-routine/241; a static
+ * site's holds Publish Directory, w1/m1200) and Deploy, and so on to "Delete
+ * or suspend", Render's bare button group (w1/m1200). Which sections a
+ * service has, and their order, is serviceSettingsSections: the navigation
+ * and the pending skeleton draw the same list (w5/m124).
  */
 export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   const { service, loading, refetch, ownerId } = useServer(serviceId, {
@@ -132,6 +135,19 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   );
   const cron = service ? isCron(service) : false;
   const staticSite = service ? isStaticSite(service) : false;
+  const imageSource = service
+    ? isImageSettingsSource(service, service.type)
+    : false;
+  // A member whose role may not change settings sees Render's card in place
+  // of each of Build and Deploy (w1/m1200); while the role is checked, the
+  // rows are drawn held, as before.
+  const settingsDenied = useSettingsDenied();
+  const noPermissionCard = (
+    <SettingsNoPermissionCard
+      imageSource={imageSource}
+      reason={settingsDenied.reason}
+    />
+  );
   useScrollToHashedSection(sections);
   // What the Source card, or a repo-backed service's Source rows, show and edit.
   const sourceProps: ServiceSourceCardProps | null = service
@@ -237,6 +253,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         );
       case "deploy": {
         if (!service) return null;
+        if (settingsDenied.denied) return noPermissionCard;
         // A linked service's command copy depends on its source: hold the
         // card's skeleton until the source arrives rather than flip labels.
         if (
@@ -299,9 +316,11 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       }
       case "source":
         if (!sourceProps) return null;
+        if (settingsDenied.denied) return noPermissionCard;
         return <ServiceSourceCard {...sourceProps} />;
       case "build":
         if (!service?.repo || !sourceProps) return null;
+        if (settingsDenied.denied) return noPermissionCard;
         return (
           <BuildSection
             serviceId={serviceId}
@@ -329,6 +348,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                 />
               ) : null
             }
+            publishDirectoryRow={
+              staticSite ? (
+                <PublishDirectoryRow
+                  key={serviceId}
+                  serviceId={serviceId}
+                  service={service}
+                  refetch={refetch}
+                />
+              ) : null
+            }
             rootDir={service.rootDir}
             runtime={service.runtime}
             builder={service.builder}
@@ -352,15 +381,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             staticSite={staticSite}
             cron={cron}
             live={hasServed(service)}
-          />
-        );
-      case "static-site":
-        if (!service) return null;
-        return (
-          <StaticSiteSection
-            serviceId={serviceId}
-            service={service}
-            refetch={refetch}
           />
         );
       case "domains":
@@ -469,7 +489,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
           />
         );
       case "delete-or-suspend":
-        // Delete (type-to-confirm on the immutable id) then Suspend or Resume.
+        // Render's Delete <Type>, then Suspend <Type> or Resume <Type>.
         if (!service) return null;
         return (
           <DeleteOrSuspendSection
@@ -489,9 +509,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
     <div className={cn("service-settings-layout", SECTIONED_GRID_CLASS)}>
       <ServiceSettingsNavigation
         sections={sections}
-        imageSource={
-          service ? isImageSettingsSource(service, service.type) : false
-        }
+        imageSource={imageSource}
         className={SECTION_NAVIGATION_STICKY_CLASS}
       />
 
@@ -511,11 +529,13 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * router scrolls to a hash as it navigates, but a section that waits for the
  * service read is not on the page yet: a cron job's Compute section, where its
  * Compute URL and the header's plan badge send it (w3/m554). An anchor from
- * before w1/m1125 names a row inside a section (SETTINGS_ROW_ANCHORS): a
- * repo-backed service's `#source` and `#registry-credential` rows of Build,
- * and the `#danger-zone` and `#suspend` rows of "Delete or suspend" (the
- * header's suspended notice links the latter). The row is scrolled to when
- * it is drawn, else its section.
+ * before w1/m1125 or w1/m1200 names a row inside a section
+ * (SETTINGS_ROW_ANCHORS): a repo-backed service's `#source`,
+ * `#registry-credential` and, for a static site, `#static-site` (Publish
+ * Directory) rows of Build, and the `#danger-zone` and `#suspend` buttons of
+ * "Delete or suspend" (the header's suspended notice links the latter). The
+ * row is scrolled to when it is drawn, else its section (Build's
+ * no-permission card, for a member who may not change settings).
  */
 function useScrollToHashedSection(sections: readonly string[]) {
   const hash = useLocation({ select: (location) => location.hash });

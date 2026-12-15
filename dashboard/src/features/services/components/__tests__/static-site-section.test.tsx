@@ -9,7 +9,7 @@ import {
 import {
   RoutesEditor,
   HeadersEditor,
-  StaticSiteSection,
+  PublishDirectoryRow,
 } from "@/features/services/components/static-site-section";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
@@ -623,7 +623,7 @@ describe("publish directory row (w21/050)", () => {
     await user.click(
       screen.getByRole("button", { name: "Edit publish directory" }),
     );
-    const input = screen.getByRole("textbox", { name: "Publish directory" });
+    const input = screen.getByRole("textbox", { name: "Publish Directory" });
     await user.clear(input);
     await user.type(input, value);
     return input;
@@ -632,7 +632,7 @@ describe("publish directory row (w21/050)", () => {
   it("marks a path that leaves the repository and holds Save", async () => {
     const user = userEvent.setup();
     render(
-      <StaticSiteSection
+      <PublishDirectoryRow
         serviceId="srv-1"
         service={service({})}
         refetch={vi.fn(async () => [])}
@@ -648,7 +648,7 @@ describe("publish directory row (w21/050)", () => {
   it("still saves a directory inside the repository", async () => {
     const user = userEvent.setup();
     render(
-      <StaticSiteSection
+      <PublishDirectoryRow
         serviceId="srv-1"
         service={service({})}
         refetch={vi.fn(async () => [])}
@@ -660,10 +660,28 @@ describe("publish directory row (w21/050)", () => {
     expect(setPublishPath).toHaveBeenCalledWith("build/out");
   });
 
+  it("reads Render's label and help, its examples as inline code, and lands #static-site", () => {
+    render(
+      <PublishDirectoryRow
+        serviceId="srv-1"
+        service={service({})}
+        refetch={vi.fn(async () => [])}
+      />,
+    );
+    const row = document.getElementById("static-site")!;
+    expect(row).toHaveTextContent("Publish Directory");
+    expect(row).toHaveTextContent(
+      "The relative path of the directory containing built assets to publish. Examples: ./build, dist and frontend/build.",
+    );
+    expect(
+      Array.from(row.querySelectorAll("code"), (code) => code.textContent),
+    ).toEqual(expect.arrayContaining(["./build", "dist", "frontend/build"]));
+  });
+
   it("does not judge an image-backed site's path against a checkout", async () => {
     const user = userEvent.setup();
     render(
-      <StaticSiteSection
+      <PublishDirectoryRow
         serviceId="srv-1"
         service={service({ repo: null, rootDir: null })}
         refetch={vi.fn(async () => [])}

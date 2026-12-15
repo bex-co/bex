@@ -197,12 +197,12 @@ function renderDetail() {
 async function confirmDelete() {
   const user = userEvent.setup();
   await user.click(
-    await screen.findByRole("button", { name: "Delete Service" }),
+    await screen.findByRole("button", { name: "Delete Web Service" }),
   );
   const dialog = await screen.findByRole("alertdialog");
   await user.type(within(dialog).getByLabelText("Sudo Command"), PHRASE);
   await user.click(
-    within(dialog).getByRole("button", { name: "Delete Service" }),
+    within(dialog).getByRole("button", { name: "Delete Web Service" }),
   );
 }
 
@@ -237,13 +237,15 @@ describe("service detail delete (w4/340)", () => {
 
   // w3/m706: a service deleted elsewhere after a refused delete is a real
   // dead id. The page stays and draws Render's deleted variant, named from the
-  // Service the real Apollo cache still holds; nothing toasts but the refusal.
+  // Service the real Apollo cache still holds; nothing toasts, and the refusal
+  // reads in the delete dialog, as Render's does (w1/m1200).
   it("draws Service deleted in place for a not-found that follows a refused delete", async () => {
     refuseDelete = true;
     const { client, router, releaseHome } = renderDetail();
     await confirmDelete();
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("Couldn't delete web"),
+    const dialog = screen.getByRole("alertdialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Unable to fully delete the service. Try again?",
     );
     expect(router.state.location.pathname).toBe("/services/srv-1/settings");
 
@@ -263,7 +265,7 @@ describe("service detail delete (w4/340)", () => {
     await act(async () => releaseHome());
     expect(router.state.location.pathname).toBe("/services/srv-1/settings");
     expect(screen.queryByText("home page")).not.toBeInTheDocument();
-    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
   });
 });

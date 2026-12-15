@@ -66,6 +66,11 @@ export interface BuildSectionProps {
    * the service has one (hasRegistryCredentialRow).
    */
   registryCredentialRow?: ReactNode;
+  /**
+   * A static site's Publish Directory row, drawn after Build Command as on
+   * Render (w1/m1200; PublishDirectoryRow).
+   */
+  publishDirectoryRow?: ReactNode;
   /** spec.rootDir; empty/null builds from the repo root. */
   rootDir: string | null;
   /** Render runtime; docker enables Dockerfile Path and uses Docker Command. */
@@ -235,6 +240,7 @@ export function BuildSection({
   serviceId,
   sourceRows,
   registryCredentialRow,
+  publishDirectoryRow,
   rootDir,
   runtime = null,
   builder = null,
@@ -467,6 +473,8 @@ export function BuildSection({
             onSave={(value) => setBuildCommand(serviceId, value)}
           />
         )}
+
+        {publishDirectoryRow}
 
         {dockerfileBuild && (
           <EditableFieldRow

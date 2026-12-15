@@ -511,10 +511,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "{name} 的操作",
     description: "Accessible label for the per-row actions trigger",
   },
-  "services.actionSuspend": {
-    message: "暂停",
-    description: "Row action: park the service",
-  },
   "services.actionResume": {
     message: "恢复",
     description: "Row action: bring a suspended service back",
@@ -563,10 +559,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.confirmCancel": {
     message: "取消",
     description: "Confirmation dialog cancel button",
-  },
-  "services.toastSuspendSuccess": {
-    message: "正在暂停 {name}……",
-    description: "Toast shown after a suspend request is accepted",
   },
   "services.toastResumed": {
     message: "{name} 已恢复。",
@@ -3969,20 +3961,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Service-type badge: built output served from the object-store origin",
   },
-  "services.staticTitle": {
-    message: "静态站点",
-    description:
-      "Settings section title for a static site's publish dir + edge rules",
-  },
-  "services.staticDescription": {
-    message: "发布的输出目录，以及提供服务时应用的边缘规则。",
-    description: "Static Site settings section description",
-  },
-  "services.staticEdgeRulesHint": {
-    message: "重定向/重写和响应头有各自的专属页面：",
-    description:
-      "Settings hint pointing at the dedicated Redirects/Rewrites + Headers pages",
-  },
   "services.staticCancel": {
     message: "取消",
     description: "Cancel an inline edit",
@@ -4012,8 +3990,9 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.publishPathHint": {
     message:
-      "作为站点根目录提供服务的构建输出目录（例如 dist、build、public）。修改后将重新发布站点。",
-    description: "Help text under the publish directory field",
+      "包含要发布的构建产物的目录的相对路径。示例：{build}、{dist} 和 {frontend}。",
+    description:
+      "Settings \u2192 Build: Render's Publish Directory help ({build}, {dist} and {frontend} are the example paths ./build, dist and frontend/build, drawn as inline code, w1/m1200)",
   },
   "services.publishPathSaved": {
     message: "发布目录已更新",
@@ -4436,58 +4415,10 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardDescription": {
-    message:
-      "暂停服务会将其关闭并停止处理流量。服务的 URL 和证书会保留，你可以随时恢复。",
-    description:
-      "Settings tab suspend section description, for the types served at a public host",
-  },
-  "services.suspendCardDescriptionNoUrl": {
-    message: "暂停服务会将其关闭并停止运行，你可以随时恢复。",
-    description:
-      "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardDescription": {
-    message: "恢复服务将使其重新上线并开始处理流量。",
-    description: "Settings tab resume section description",
-  },
-  "services.resumeCardDescriptionCrashLoop": {
-    message:
-      "该服务在 24 小时内反复启动失败、无法变为健康状态，因此已被暂停。常见原因是配置错误、应用代码缺陷或计算套餐过小。请先修复问题，再恢复服务使其重新上线。",
-    description:
-      "Settings tab resume section description for a service the platform suspended for a crash loop (stuck_crashlooping)",
-  },
-  "services.resumeCardDescriptionCron": {
-    message: "恢复此定时任务会恢复计划运行。",
-    description: "Settings tab resume section description for a cron job",
-  },
   "services.deleteOrSuspendTitle": {
     message: "删除或暂停",
     description:
       "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
-  },
-  "services.dangerZoneDescription": {
-    message: "删除服务将永久移除该服务、其部署及其 URL，且无法撤销。",
-    description:
-      "Settings tab delete section description, for the types served at a public host",
-  },
-  "services.dangerZoneDescriptionNoUrl": {
-    message: "删除服务将永久移除该服务及其部署，且无法撤销。",
-    description:
-      "Settings tab delete section description, for private services, background workers and cron jobs — none of which have a URL to remove",
-  },
-  "services.deleteButton": {
-    message: "删除服务",
-    description: "Danger-zone button that opens the delete-confirm dialog",
-  },
-  "services.deleteConfirmTitle": {
-    message: "删除 {name}？",
-    description: "Delete-confirm dialog title",
-  },
-  "services.deleteConfirmBody": {
-    message: "此操作无法撤销。确定要删除此 {type} 吗？",
-    description:
-      "Delete-confirm dialog body ({type} = lowercase Render type words, e.g. 'web service')",
   },
   "services.deleteConfirmPrompt": {
     message: "在下方输入 {phrase} 以确认。",
@@ -4498,18 +4429,69 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "取消",
     description: "Delete-confirm dialog cancel button",
   },
-  "services.deleteConfirm": {
-    message: "删除服务",
+  "services.deleteServiceType": {
+    message: "删除{type}",
     description:
-      "Delete-confirm dialog submit button (armed once the name matches)",
+      "Settings' Delete or suspend group: Render's Delete <Type> button, its dialog's title and its confirm ({type} = the service-type label, e.g. 'Web Service', w1/m1200)",
+  },
+  "services.deleteConfirmResources": {
+    message: "{name} 的所有资源将立即停止工作。此操作无法撤销。",
+    description:
+      "Delete <Type> dialog: Render's first sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.deleteConfirmQuestion": {
+    message: "确定要删除此 {type} 吗？",
+    description:
+      "Delete <Type> dialog: Render's second sentence ({type} = lowercase Render type words, e.g. 'web service', w1/m1200)",
+  },
+  "services.deleteFailed": {
+    message: "无法完全删除该服务。要重试吗？",
+    description:
+      "Delete <Type> dialog: Render's failure sentence, shown in the dialog when the server gives no reason of its own (w1/m1200)",
+  },
+  "services.suspendServiceType": {
+    message: "暂停{type}",
+    description:
+      "Settings' Delete or suspend group: Render's Suspend <Type> button, its dialog's title and its confirm ({type} = the service-type label, w1/m1200)",
+  },
+  "services.resumeServiceType": {
+    message: "恢复{type}",
+    description:
+      "Settings' Delete or suspend group: Render's Resume <Type> button, shown while the service is suspended; it resumes on the click ({type} = the service-type label, w1/m1200)",
+  },
+  "services.suspendNotBilled": {
+    message: "已暂停的服务不会产生费用。",
+    description:
+      "Tooltip on Settings' Suspend <Type> button, Render's words (w1/m1200)",
+  },
+  "services.suspendConfirmBody": {
+    message: "请确认要暂停 {name}。",
+    description:
+      "Suspend <Type> dialog: Render's sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.suspendConfirmPrompt": {
+    message: "在下方输入 {phrase} 以确认。",
+    description:
+      "Suspend <Type> dialog: the instruction naming Render's exact 'sudo suspend <type> <name>' phrase (rendered bold by SudoCommandField, w1/m1200)",
+  },
+  "services.toastSuspended": {
+    message: "{name} 已暂停。",
+    description:
+      "Toast after a suspend succeeds, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.toastSuspendError": {
+    message: "暂停 {name} 时出错，请重试。",
+    description:
+      "Toast after a suspend fails with no reason of the server's own, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.buildAndDeployTitle": {
+    message: "构建与部署",
+    description:
+      "Settings: the title of Render's no-permission card that stands in place of each of Build and Deploy for a member whose role may not change settings (w1/m1200)",
   },
   "services.deleteSuccess": {
     message: "已删除 {name}",
     description: "Toast on a successful service delete",
-  },
-  "services.deleteError": {
-    message: "无法删除 {name}",
-    description: "Toast on a failed service delete",
   },
   "services.newServiceButton": {
     message: "新建服务",

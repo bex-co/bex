@@ -2083,6 +2083,13 @@ type SettingsService = ComponentProps<
 >["service"];
 
 /** The index-th card a Settings skeleton draws for a section. */
+function settingsRegion(
+  service: SettingsService,
+  region: string,
+): Element | null {
+  const { container } = render(<ServiceSettingsSkeleton service={service} />);
+  return container.querySelector(`[data-skeleton-region="${region}"]`);
+}
 function settingsCard(
   service: SettingsService,
   region: string,
@@ -2182,69 +2189,59 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(staticCard?.textContent).not.toContain("Compute Plan");
   });
 
+  // Render's Delete or suspend is a bare button group (w1/m1200): the frame
+  // reserves the two buttons, labelled with the type, and no card or sentence.
   it.each([
     [
       "a running web service",
       { type: "web_service" },
-      "Suspend",
-      "stop it from serving traffic",
-      "removes it, its deployment, and its URL",
+      "Delete Web Service",
+      "Suspend Web Service",
     ],
     [
       "a running static site",
       { type: "static_site" },
-      "Suspend",
-      "stop it from serving traffic",
-      "removes it, its deployment, and its URL",
+      "Delete Static Site",
+      "Suspend Static Site",
     ],
     [
       "a running cron job",
       { type: "cron_job" },
-      "Suspend",
-      "cancels a run in progress",
-      "removes it and its deployment.",
+      "Delete Cron Job",
+      "Suspend Cron Job",
     ],
     [
       "a running worker",
       { type: "background_worker" },
-      "Suspend",
-      "stop it from running",
-      "removes it and its deployment.",
+      "Delete Background Worker",
+      "Suspend Background Worker",
     ],
     [
       "a suspended web service",
       { type: "web_service", suspended: true },
-      "Resume",
-      "start serving traffic again",
-      "removes it, its deployment, and its URL",
+      "Delete Web Service",
+      "Resume Web Service",
     ],
     [
       "a suspended cron job",
       { type: "cron_job", suspended: true },
-      "Resume",
-      "resumes scheduled runs",
-      "removes it and its deployment.",
+      "Delete Cron Job",
+      "Resume Cron Job",
     ],
   ])(
-    "reserves the ready Delete or suspend rows and touch buttons for %s",
-    (_, shape, verb, suspendFragment, deleteFragment) => {
-      const card = settingsCard(
+    "reserves Render's Delete or suspend buttons, with no card, for %s",
+    (_, shape, deleteLabel, suspendLabel) => {
+      const region = settingsRegion(
         { ...imageSource, ...shape },
         "delete-or-suspend",
       );
-      expect(card?.querySelector('[data-slot="card-title"]')).toHaveTextContent(
-        "Delete or suspend",
+      expect(region?.querySelector('[data-slot="card"]')).toBeNull();
+      const group = region?.querySelector<HTMLElement>(
+        '[data-skeleton-row="delete-or-suspend"]',
       );
-      const [remove, suspend] = [
-        ...(card?.querySelectorAll<HTMLElement>("[data-skeleton-row]") ?? []),
-      ];
-      expect(remove.dataset.skeletonRow).toBe("delete");
-      expect(remove).toHaveTextContent(deleteFragment);
-      expect(remove).toHaveTextContent("Delete Service");
-      expect(suspend.dataset.skeletonRow).toBe("suspend");
-      expect(suspend).toHaveTextContent(suspendFragment);
-      expect(suspend).toHaveTextContent(verb);
-      expect(card?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
+      expect(group).toHaveClass("inline-flex", "flex-wrap", "gap-4");
+      expect(group?.textContent).toBe(`${deleteLabel}${suspendLabel}`);
+      expect(group?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
     },
   );
 
@@ -2380,7 +2377,11 @@ describe("service settings structural card skeletons (w3/175)", () => {
       "delete-or-suspend",
     ] as const;
     for (const section of webSections) {
-      const card = settingsCard(web, section);
+      // Delete or suspend has no card (w1/m1200): its buttons are the region's.
+      const card =
+        section === "delete-or-suspend"
+          ? settingsRegion(web, section)
+          : settingsCard(web, section);
       const touchControls = card?.querySelectorAll(
         ".max-lg\\:h-11, .max-lg\\:min-h-11, .max-lg\\:size-11",
       );

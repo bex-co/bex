@@ -3,6 +3,7 @@ import {
   hasRegistryCredentialRow,
   logStreamPlan,
   serviceSettingsSections,
+  SETTINGS_ROW_ANCHORS,
 } from "@/features/services/lib/settings-sections";
 
 const REPO = "https://github.com/acme/app";
@@ -55,7 +56,6 @@ describe("serviceSettingsSections", () => {
         "general",
         "build",
         "deploy",
-        "static-site",
         "domains",
         "networking",
         "notifications",
@@ -104,6 +104,7 @@ describe("serviceSettingsSections", () => {
       for (const gone of [
         "deploy-hook",
         "registry-credential",
+        "static-site",
         "suspend",
         "danger-zone",
       ]) {
@@ -122,6 +123,17 @@ describe("serviceSettingsSections", () => {
         "service-log-stream",
       );
     }
+  });
+});
+
+// Anchors that name a row since w1/m1125 and w1/m1200 land in its section:
+// a static site's old Static Site section is Build's Publish Directory row.
+describe("SETTINGS_ROW_ANCHORS", () => {
+  it("sends #static-site to Build, where Publish Directory is a row", () => {
+    expect(SETTINGS_ROW_ANCHORS["static-site"]).toBe("build");
+    expect(
+      serviceSettingsSections({ type: "static_site", repo: REPO }),
+    ).toContain(SETTINGS_ROW_ANCHORS["static-site"]);
   });
 });
 

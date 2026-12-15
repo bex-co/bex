@@ -1,9 +1,21 @@
-import { Loader2 } from "lucide-react";
+import { useState } from "react";
+import { Loader2, Pause, Play } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Button } from "@/common/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { isCron, publiclyRoutable } from "@/features/services/lib/service-type";
+import { PLACEHOLDER_SENTINEL } from "@/common/lib/i18n-placeholder";
+import {
+  deriveServiceType,
+  SERVICE_TYPE_LABEL,
+  serviceSudoPhrase,
+} from "@/features/services/lib/service-type";
 import type { ServiceView, LifecycleAction } from "@/features/services/types";
 import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -14,20 +26,10 @@ import {
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import {
-  projectionReason,
-  type ResourceActionId,
-} from "@/features/capabilities/lib/resource-actions";
-import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
-import { useState } from "react";
+import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 import { cn } from "@/common/lib/utils/utils";
+import { NamedToast } from "@/features/services/components/named-toast";
 import { ResumeServiceButton } from "@/features/services/components/resume-service-button";
-import type { en } from "@/i18n";
-
-const ACTION_LABEL: Record<"suspend" | "resume", keyof typeof en> = {
-  suspend: "services.actionSuspend",
-  resume: "services.actionResume",
-};
 
 export interface SuspendServiceRowProps {
   service: ServiceView;
@@ -40,16 +42,60 @@ export interface SuspendServiceRowProps {
 }
 
 /**
- * The suspend (or, while suspended, resume) row of Settings' "Delete or
- * suspend" section, after the delete row as on Render (w1/m1125). It carries
- * the `#suspend` anchor of the card it replaced. Gated by serverActions
- * (w6/m143).
+ * Render's Suspend <Type>, or while suspended Resume <Type>, the second button
+ * of Settings' "Delete or suspend" group (w1/m1200). It carries the `#suspend`
+ * anchor the header's suspended notice and the Shell's Resume link use.
+ *
+ * Suspend is Render's critical-ghost button with the suspend icon, in a tooltip
+ * reading "You will not be billed for suspended services." while it is enabled
+ * and idle. It opens Render's "Suspend <Type>" dialog, "Please confirm you
+ * would like to suspend <name>.", whose confirm waits for the exact "sudo
+ * suspend <type words> <name>"; a protected environment's server-issued phrase
+ * replaces it in the same dialog when the server asks. Resume is Render's
+ * secondary button, which resumes on the click (ResumeServiceButton). Both
+ * follow serverActions (w6/m143), and a confirmation is rechecked before it
+ * dispatches (w4/m159).
  */
 export function SuspendServiceRow({
   service,
   pending,
   onRun,
 }: SuspendServiceRowProps) {
+  const { t } = useTranslations();
+  const typeLabel = t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)]);
+  return (
+    <span
+      id="suspend"
+      data-slot="suspend-row"
+      className={cn("inline-flex", SECTION_NAVIGATION_TARGET_CLASS)}
+    >
+      {service.suspended ? (
+        <ResumeServiceButton
+          service={service}
+          pending={pending}
+          onRun={onRun}
+          variant="secondary"
+          icon={<Play aria-hidden="true" />}
+          label={t("services.resumeServiceType", { type: typeLabel })}
+        />
+      ) : (
+        <SuspendServiceButton
+          service={service}
+          pending={pending}
+          onRun={onRun}
+          label={t("services.suspendServiceType", { type: typeLabel })}
+        />
+      )}
+    </span>
+  );
+}
+
+function SuspendServiceButton({
+  service,
+  pending,
+  onRun,
+  label,
+}: SuspendServiceRowProps & { label: string }) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const serverActions = useServerActions(service.id, service.suspended);
@@ -61,26 +107,25 @@ export function SuspendServiceRow({
     recheckBeforeDispatch,
     isIntentCurrent,
   } = useBoundActionConfirm({ resourceId: service.id });
-  const [storedProtectedConfirm, setProtectedConfirm] = useState<{
+  const [typed, setTyped] = useState("");
+  // The phrase a protected environment issued for the open confirmation; it
+  // replaces Render's own until the dialog closes.
+  const [storedRequired, setRequired] = useState<{
     binding: ActionConfirmBinding;
     confirmation: string;
   } | null>(null);
-  const protectedConfirm =
-    storedProtectedConfirm?.binding === confirmBinding
-      ? storedProtectedConfirm
+  const requiredConfirmation =
+    storedRequired?.binding === confirmBinding
+      ? storedRequired.confirmation
       : null;
   const [checking, setChecking] = useState(false);
   const busy = pending !== null || checking;
-  const isSuspended = service.suspended;
-  const isCronJob = isCron(service);
-  const hasUrl = publiclyRoutable(service.type);
-  const actionId: ResourceActionId = isSuspended ? "resume" : "suspend";
 
   const permissionReason = projectionReason(
     serverActions,
     currentWorkspaceId,
     service.id,
-    actionId,
+    "suspend",
     t,
   );
   // An open confirmation survives a routine permission refresh but cannot
@@ -88,36 +133,33 @@ export function SuspendServiceRow({
   // action's own success re-asks the projection (the state changed), so its
   // new answer says nothing about the call in flight (w4/m578).
   const confirmBlocked = blockedReason ?? (busy ? undefined : permissionReason);
-  const confirmOpen = confirmBinding?.action === "suspend" && !protectedConfirm;
+  const expected =
+    requiredConfirmation ?? serviceSudoPhrase("suspend", service);
 
   function closeConfirm() {
     clearConfirm();
-    setProtectedConfirm(null);
+    setRequired(null);
+    setTyped("");
   }
 
-  async function runAction(
-    binding: ActionConfirmBinding | null,
-    confirmation?: string,
-  ) {
-    if (
-      !binding ||
-      busy ||
-      (binding.action !== "suspend" && binding.action !== "resume")
-    )
-      return;
+  async function runSuspend() {
+    const binding = confirmBinding;
+    if (!binding || busy || binding.action !== "suspend") return;
+    if (typed !== expected) return;
     setChecking(true);
     try {
       const { ok } = await recheckBeforeDispatch(binding);
       if (!ok) return;
-      const result = confirmation
-        ? await onRun(binding.action, service, confirmation)
-        : await onRun(binding.action, service);
+      const result = requiredConfirmation
+        ? await onRun("suspend", service, requiredConfirmation)
+        : await onRun("suspend", service);
       // The mutation already ran: follow its result unless the context
       // changed. A protected re-prompt still rechecks before it dispatches.
       if (!isIntentCurrent(binding)) return;
       if (result.status === "confirmation_required") {
-        setProtectedConfirm({ binding, confirmation: result.confirmation });
-      } else if (result.status === "success" || !confirmation) {
+        setRequired({ binding, confirmation: result.confirmation });
+        setTyped("");
+      } else if (result.status === "success" || !requiredConfirmation) {
         closeConfirm();
       }
     } finally {
@@ -125,102 +167,81 @@ export function SuspendServiceRow({
     }
   }
 
-  return (
-    <div
-      id="suspend"
-      data-slot="suspend-row"
-      className={cn("space-y-3", SECTION_NAVIGATION_TARGET_CLASS)}
+  const button = (
+    <Button
+      variant="ghost"
+      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+      onClick={() => {
+        if (permissionReason) return;
+        openConfirm("suspend");
+      }}
+      disabled={busy || !!permissionReason}
     >
-      <p className="text-muted-foreground text-sm">
-        {t(
-          isSuspended
-            ? isCronJob
-              ? "services.resumeCardDescriptionCron"
-              : service.crashLoopSuspended
-                ? "services.resumeCardDescriptionCrashLoop"
-                : "services.resumeCardDescription"
-            : isCronJob
-              ? "services.suspendCronDescription"
-              : hasUrl
-                ? "services.suspendCardDescription"
-                : "services.suspendCardDescriptionNoUrl",
-        )}
-      </p>
-      <div>
-        {isSuspended ? (
-          <ResumeServiceButton
-            service={service}
-            pending={pending}
-            onRun={onRun}
-          />
-        ) : (
-          <PermissionTooltip reason={permissionReason}>
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (permissionReason) return;
-                openConfirm("suspend");
-              }}
-              disabled={busy || !!permissionReason}
-            >
-              {busy && pending === "suspend" ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
-              {t("services.actionSuspend")}
-            </Button>
-          </PermissionTooltip>
-        )}
-      </div>
+      {busy && pending === "suspend" ? (
+        <Loader2 className="animate-spin" />
+      ) : (
+        <Pause aria-hidden="true" />
+      )}
+      {label}
+    </Button>
+  );
+
+  return (
+    <>
+      {permissionReason ? (
+        <PermissionTooltip reason={permissionReason}>
+          {button}
+        </PermissionTooltip>
+      ) : busy ? (
+        button
+      ) : (
+        // Render's dark tooltip, shown while the button is enabled and idle.
+        <Tooltip>
+          <TooltipTrigger asChild>{button}</TooltipTrigger>
+          <TooltipContent className="min-w-[200px] text-center">
+            {t("services.suspendNotBilled")}
+          </TooltipContent>
+        </Tooltip>
+      )}
 
       <ConfirmDialog
-        open={confirmOpen}
+        open={confirmBinding?.action === "suspend"}
         onOpenChange={(open) => !open && closeConfirm()}
-        title={t("services.confirmSuspendTitle", { name: service.name })}
-        description={t(
-          isCronJob
-            ? "services.suspendCronDescription"
-            : service.type === "static_site"
-              ? "services.confirmSuspendBodyStatic"
-              : hasUrl
-                ? "services.confirmSuspendBody"
-                : "services.confirmSuspendBodyNoUrl",
-          { name: service.name },
-        )}
+        title={label}
+        description={
+          requiredConfirmation ? (
+            t("services.protectedConfirmationBody", { name: service.name })
+          ) : (
+            <NamedToast
+              text={t("services.suspendConfirmBody", {
+                name: PLACEHOLDER_SENTINEL,
+              })}
+              name={service.name}
+            />
+          )
+        }
         cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("services.actionSuspend")}
+        confirmLabel={label}
         pending={busy}
         closeOnConfirm={false}
-        confirmDisabled={!!confirmBlocked}
-        onConfirm={() => void runAction(confirmBinding)}
+        confirmDisabled={!!confirmBlocked || typed !== expected}
+        onConfirm={() => void runSuspend()}
       >
+        <SudoCommandField
+          id="service-suspend-confirm"
+          promptKey={
+            requiredConfirmation
+              ? "services.protectedConfirmationPrompt"
+              : "services.suspendConfirmPrompt"
+          }
+          phrase={expected}
+          value={typed}
+          onValueChange={setTyped}
+          hideLabel
+          autoFocus
+        />
         <ConfirmGateStatus reason={confirmBlocked} />
       </ConfirmDialog>
-
-      <ProtectedConfirmationDialog
-        key={
-          protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
-        }
-        open={protectedConfirm !== null}
-        resourceName={service.name}
-        requiredConfirmation={protectedConfirm?.confirmation ?? ""}
-        actionLabel={
-          protectedConfirm &&
-          (protectedConfirm.binding.action === "suspend" ||
-            protectedConfirm.binding.action === "resume")
-            ? t(ACTION_LABEL[protectedConfirm.binding.action])
-            : ""
-        }
-        busy={busy}
-        confirmDisabled={!!blockedReason}
-        onOpenChange={(open) => !open && closeConfirm()}
-        onConfirm={(confirmation) =>
-          protectedConfirm
-            ? runAction(protectedConfirm.binding, confirmation)
-            : Promise.resolve()
-        }
-      >
-        <ConfirmGateStatus reason={blockedReason} />
-      </ProtectedConfirmationDialog>
-    </div>
+    </>
   );
 }

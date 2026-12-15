@@ -17,6 +17,8 @@ import type { ServiceView } from "@/features/services/types";
 import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log-streams";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import * as definitions from "@/graphql/definitions";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
 // The Settings page is a client of useServer plus each section's own data
 // hooks (CustomDomainsSection/InstanceTypeRow/...); mock all of them
@@ -45,9 +47,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } = await import(
-    "@/test/mocks/resource-actions"
-  );
+  const { mockAllowedResourceActions } =
+    await import("@/test/mocks/resource-actions");
   return mockAllowedResourceActions("app");
 });
 
@@ -588,8 +589,8 @@ describe("settings skeleton parity", () => {
   // Render's order (docs/render-artifacts/service-settings-page.md,
   // w1/m1125). A repo-backed service's Source opens its Build section; any
   // other source has a section of its own (w3-routine/241). Deploy follows as
-  // a section of its own for every type, and one "Delete or suspend" ends
-  // every page.
+  // a section of its own for every type, a static site's Publish Directory is
+  // a row of Build (w1/m1200), and one "Delete or suspend" ends every page.
   const W = ["general", "source", "deploy"];
   const R = ["general", "build", "deploy"];
   const END = ["delete-or-suspend"];
@@ -644,7 +645,7 @@ describe("settings skeleton parity", () => {
     [
       "static_site",
       "repo",
-      [...R, "static-site", "domains", "networking", "notifications", ...END],
+      [...R, "domains", "networking", "notifications", ...END],
     ],
   ] as const)(
     "renders a %s from %s as its skeleton previews it",
@@ -685,10 +686,16 @@ describe("settings skeleton parity", () => {
         ),
       ];
       const regions = drawn.map((region) => region.dataset.skeletonRegion);
-      // Every region draws its card, not just a named placeholder.
+      // Every region draws its card, not just a named placeholder, but
+      // Delete or suspend, which is Render's bare button group (w1/m1200).
       expect(
         drawn
-          .filter((region) => !region.querySelector('[data-slot="card"]'))
+          .filter(
+            (region) =>
+              !region.querySelector(
+                '[data-slot="card"], [data-skeleton-row="delete-or-suspend"]',
+              ),
+          )
           .map((region) => region.dataset.skeletonRegion),
       ).toEqual([]);
       const navigation = container.querySelector(
@@ -717,6 +724,140 @@ describe("settings skeleton parity", () => {
       "#health-checks",
     ]);
     expect(document.getElementById("deploy-hook")).toBeNull();
+  });
+});
+
+// Render draws its ProtectedElements card in place of each of Build and
+// Deploy for a member whose role may not change a service's settings
+// (w1/m1200): "Build & Deploy" ("Deploy" for an image-backed service) and a
+// lock whose tooltip carries the role's reason, with no rows.
+describe("a member without permission to change settings", () => {
+  const contributor = () =>
+    mockCapabilities({ role: "CONTRIBUTOR", canCreate: false });
+
+  async function cardsIn(ids: string[]) {
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll('[data-slot="settings-no-permission"]'),
+      ).toHaveLength(ids.length),
+    );
+    return ids.map((id) => document.getElementById(id)!);
+  }
+
+  it.each([
+    [
+      "a repo-backed web service",
+      { repo: "https://github.com/acme/app", runtime: "node" },
+      ["build", "deploy"],
+      "Build & Deploy",
+    ],
+    [
+      "an image-backed web service",
+      { repo: null, imagePath: "docker.io/library/nginx:1" },
+      ["source", "deploy"],
+      "Deploy",
+    ],
+    [
+      "a repo-backed cron job",
+      {
+        type: "cron_job",
+        url: null,
+        repo: "https://github.com/acme/app",
+        runtime: "node",
+        schedule: "*/15 * * * *",
+        command: "npm run report",
+      },
+      ["build", "deploy"],
+      "Build & Deploy",
+    ],
+  ] as const)(
+    "shows %s's Contributor the card in place of Build and Deploy",
+    async (_, overrides, ids, title) => {
+      vi.mocked(useCapabilities).mockReturnValue(contributor());
+      serverState.service = svc(overrides as Partial<ServiceView>);
+      renderSettings();
+
+      const user = userEvent.setup();
+      for (const section of await cardsIn([...ids])) {
+        const card = section.querySelector(
+          '[data-slot="settings-no-permission"]',
+        )!;
+        expect(within(section).getByRole("heading").textContent).toBe(title);
+        // The card holds only its title and the lock: no rows.
+        expect(card.querySelector('[data-slot="card-content"]')).toBeNull();
+        expect(within(section).queryByRole("textbox")).toBeNull();
+        const lock = within(section).getByRole("img", { name: CREATE_REASON });
+        await user.hover(lock.parentElement!);
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          CREATE_REASON,
+        );
+        await user.unhover(lock.parentElement!);
+      }
+      expect(screen.queryByText("Root Directory")).toBeNull();
+      expect(screen.queryByText("Deploy Hook")).toBeNull();
+      // The index still lists Build (or Image) and Deploy.
+      expect(await sectionHrefs()).toEqual(
+        expect.arrayContaining(ids.map((id) => `#${id}`)),
+      );
+    },
+  );
+
+  it("draws the held rows while the role is still checked, and the rows for a Developer", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canCreate: false, loaded: false, loading: true }),
+    );
+    serverState.service = svc({ repo: "https://github.com/acme/app" });
+    const page = renderSettings();
+    expect(await screen.findByText("Root Directory")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-slot="settings-no-permission"]'),
+    ).toBeNull();
+    page.unmount();
+
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER" }),
+    );
+    renderSettings();
+    expect(await screen.findByText("Root Directory")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-slot="settings-no-permission"]'),
+    ).toBeNull();
+  });
+
+  it("lands an old #source link on Build's card", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(contributor());
+    const { scroll } = await loadAtHash(
+      "source",
+      svc({ repo: "https://github.com/acme/app" }),
+    );
+    await waitFor(() =>
+      expect(scroll.mock.contexts).toContain(document.getElementById("build")),
+    );
+  });
+
+  it("draws the same card in the loading frame once the role is known", () => {
+    vi.mocked(useCapabilities).mockReturnValue(contributor());
+    const { container } = render(
+      <ServiceSettingsSkeleton
+        service={svc({ repo: "https://github.com/acme/app" })}
+      />,
+    );
+    const cards = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-skeleton-region] > [data-slot="settings-no-permission"]',
+      ),
+    ];
+    expect(
+      cards.map(
+        (card) =>
+          card.closest<HTMLElement>("[data-skeleton-region]")!.dataset
+            .skeletonRegion,
+      ),
+    ).toEqual(["build", "deploy"]);
+    expect(cards.map((card) => card.textContent)).toEqual([
+      "Build & Deploy",
+      "Build & Deploy",
+    ]);
   });
 });
 
@@ -1465,13 +1606,14 @@ describe("ServiceSettingsPage", () => {
     expect(document.getElementById("service-log-stream")).toBeNull();
   });
 
-  // Render's last section: one "Delete or suspend", its delete row then its
-  // suspend row (Resume while suspended), whatever the service's state.
+  // Render's last section: "Delete or suspend", a bare button group, Delete
+  // <Type> then Suspend <Type> (Resume <Type> while suspended), with no card,
+  // heading or sentence; only the index names it (w1/m1200).
   it.each([
-    ["a running", false, "Suspend"],
-    ["a suspended", true, "Resume"],
+    ["a running", false, "Suspend Web Service"],
+    ["a suspended", true, "Resume Web Service"],
   ])(
-    "ends %s service's page with Delete or suspend, delete first",
+    "ends %s service's page with Render's Delete or suspend buttons, delete first",
     async (_, suspended, verb) => {
       serverState.service = svc({ suspended });
       renderSettings();
@@ -1483,24 +1625,40 @@ describe("ServiceSettingsPage", () => {
       expect(links.at(-1)).toHaveAttribute("href", "#delete-or-suspend");
       expect(links.at(-1)).toHaveTextContent("Delete or suspend");
       const section = document.getElementById("delete-or-suspend")!;
-      expect(
-        within(section).getByRole("heading", { name: "Delete or suspend" }),
-      ).toBeInTheDocument();
-      const rows = section.querySelectorAll<HTMLElement>(
-        '[data-slot="card-content"] > *',
-      );
-      expect([...rows].map((row) => row.id)).toEqual([
+      expect(section.querySelector('[data-slot="card"]')).toBeNull();
+      expect(within(section).queryByRole("heading")).toBeNull();
+      const group = section.querySelector<HTMLElement>(
+        '[data-slot="delete-or-suspend"]',
+      )!;
+      expect(group).toHaveClass("inline-flex", "flex-wrap", "gap-4");
+      expect([...group.children].map((child) => child.id)).toEqual([
         "danger-zone",
         "suspend",
       ]);
       expect(
-        within(rows[0]).getByRole("button", { name: "Delete Service" }),
-      ).toBeInTheDocument();
-      expect(
-        within(rows[1]).getByRole("button", { name: verb }),
-      ).toBeInTheDocument();
+        within(group)
+          .getAllByRole("button")
+          .map((b) => b.textContent),
+      ).toEqual(["Delete Web Service", verb]);
+      // Nothing but the two buttons: no sentence beside them.
+      expect(group.textContent).toBe(`Delete Web Service${verb}`);
     },
   );
+
+  it("names each type in its Delete and Suspend buttons", async () => {
+    serverState.service = svc({
+      type: "background_worker",
+      url: null,
+    });
+    renderSettings();
+
+    expect(
+      await screen.findByRole("button", { name: "Delete Background Worker" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Suspend Background Worker" }),
+    ).toBeInTheDocument();
+  });
 
   it("gives a repo-backed service no separate image Deploy card", async () => {
     serverState.service = svc({
@@ -2019,9 +2177,7 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    expect(
-      await screen.findByText("Static Site", { selector: ":not(a)" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Publish Directory")).toBeInTheDocument();
     expect(screen.queryByText("Compute Plan")).not.toBeInTheDocument();
   });
 
@@ -2094,27 +2250,64 @@ describe("ServiceSettingsPage", () => {
     expect(scroll.mock.calls).toHaveLength(calls);
   });
 
-  it("links the static edge-rule editors' dedicated pages from Settings (w5/m48)", async () => {
+  // Render puts a static site's Publish Directory in Build, after Build
+  // Command (w1/m1200); Settings has no Static Site section, and Redirects/
+  // Rewrites and Headers are pages of the service's sidebar (w5/m48).
+  it("draws a static site's Publish Directory in Build after Build Command, with no Static Site section", async () => {
     serverState.service = svc({
       type: "static_site",
       repo: "https://github.com/acme/docs",
       branch: "main",
+      buildCommand: "npm run build",
       publishPath: "dist",
       routes: [],
       headers: [],
     });
     renderSettings();
 
-    expect(
-      await screen.findByRole("link", { name: "Redirects/Rewrites" }),
-    ).toHaveAttribute("href", "/services/app/redirects");
-    expect(screen.getByRole("link", { name: "Headers" })).toHaveAttribute(
-      "href",
-      "/services/app/headers",
+    const row = await waitFor(() => {
+      const found = document.getElementById("static-site");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(row.tagName).not.toBe("SECTION");
+    const build = document.getElementById("build")!;
+    expect(build.contains(row)).toBe(true);
+    expect(within(row).getByText("Publish Directory")).toBeInTheDocument();
+    // Its row follows Build Command's, and Build Filters follow it.
+    const text = build.textContent ?? "";
+    expect(text.indexOf("Build Command")).toBeLessThan(
+      text.indexOf("Publish Directory"),
     );
-    // The editors themselves moved off Settings.
+    expect(text.indexOf("Publish Directory")).toBeLessThan(
+      text.indexOf("Build Filters"),
+    );
+    expect(await sectionHrefs()).not.toContain("#static-site");
+    expect(screen.queryByText("Static Site", { selector: "h2" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Redirects/Rewrites" }),
+    ).toBeNull();
+    // The editors themselves are not on Settings.
     expect(screen.queryByText("Add rule")).not.toBeInTheDocument();
     expect(screen.queryByText("Add header")).not.toBeInTheDocument();
+  });
+
+  it("lands an old #static-site link on the Publish Directory row", async () => {
+    const { scroll } = await loadAtHash(
+      "static-site",
+      svc({
+        type: "static_site",
+        repo: "https://github.com/acme/docs",
+        publishPath: "dist",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(scroll.mock.contexts).toContain(
+        document.getElementById("static-site"),
+      ),
+    );
+    expect(document.getElementById("static-site")?.tagName).toBe("DIV");
   });
 
   // w4/498: an image cron's image was nowhere on the page.

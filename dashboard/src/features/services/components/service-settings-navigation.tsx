@@ -1,6 +1,5 @@
 import {
   Bell,
-  FileText,
   Globe2,
   GitBranch,
   Hammer,
@@ -47,10 +46,6 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
   source: {
     labelKey: "services.buildTitle",
     icon: GitBranch,
-  },
-  "static-site": {
-    labelKey: "services.staticTitle",
-    icon: FileText,
   },
   domains: {
     labelKey: "services.domainsTitle",

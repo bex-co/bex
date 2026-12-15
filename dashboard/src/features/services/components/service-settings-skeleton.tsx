@@ -2,12 +2,13 @@ import { safeHttpHref } from "@/common/lib/external-url";
 import type { ReactNode } from "react";
 import type { DataCenterRef } from "@/common/lib/data-center";
 import {
-  ArrowRightLeft,
   ChevronDown,
   Eraser,
+  Pause,
+  Play,
   Plus,
   RotateCw,
-  Tags,
+  Trash2,
 } from "lucide-react";
 import {
   Card,
@@ -60,12 +61,16 @@ import {
   RUNTIME_DEFS,
 } from "@/features/services/lib/runtime";
 import {
+  deriveServiceType,
   isCronType,
   isDockerBuild,
   isStaticSiteType,
-  publiclyRoutable,
   runsBuildCommand,
+  SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
+import { PublishDirectoryHint } from "@/features/services/components/static-site-section";
+import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
   hasRuntimeRow,
@@ -96,7 +101,6 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
   suspended?: boolean;
-  crashLoopSuspended?: boolean;
   preDeployCommand?: string | null;
   pushDeliveryMethod?: string | null;
   autoDeploy?: boolean | null;
@@ -896,6 +900,14 @@ function BuildSectionSkeleton({
             optional={staticSite}
           />
         ) : null}
+        {staticSite ? (
+          // PublishDirectoryRow, after Build Command as on Render (w1/m1200).
+          <EditableFieldRowSkeleton
+            label={t("services.publishPathLabel")}
+            hint={<PublishDirectoryHint />}
+            valuePrefix={rootDirPrefix(service.rootDir) || undefined}
+          />
+        ) : null}
         {showDockerfile ? (
           <>
             <EditableFieldRowSkeleton
@@ -911,49 +923,6 @@ function BuildSectionSkeleton({
           </>
         ) : null}
         {cron ? null : <BuildFiltersSkeleton service={service} />}
-      </CardContent>
-    </Card>
-  );
-}
-
-function StaticSiteCardSkeleton({
-  service,
-}: {
-  service: SettingsSkeletonService;
-}) {
-  const { t } = useTranslations();
-  const prefix = rootDirPrefix(service.rootDir);
-  return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t("services.staticTitle")}
-        description={t("services.staticDescription")}
-      />
-      <CardContent className="space-y-8">
-        <EditableFieldRowSkeleton
-          label={t("services.publishPathLabel")}
-          hint={t("services.publishPathHint")}
-          valuePrefix={prefix || undefined}
-        />
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span className="relative">
-            <ReservedText>{t("services.staticEdgeRulesHint")}</ReservedText>
-          </span>
-          <span className="relative inline-flex items-center gap-1">
-            <span className="invisible inline-flex items-center gap-1">
-              <ArrowRightLeft className="size-3.5" />
-              {t("services.navRedirects")}
-            </span>
-            <SkeletonSpan />
-          </span>
-          <span className="relative inline-flex items-center gap-1">
-            <span className="invisible inline-flex items-center gap-1">
-              <Tags className="size-3.5" />
-              {t("services.navHeaders")}
-            </span>
-            <SkeletonSpan />
-          </span>
-        </div>
       </CardContent>
     </Card>
   );
@@ -1468,76 +1437,39 @@ function MaintenanceCardSkeleton({
 }
 
 /**
- * DeleteOrSuspendSection: the delete row, then the suspend (or resume) row,
- * each its description and button (w1/m1125).
+ * DeleteOrSuspendSection: Render's bare button group, Delete <Type> then
+ * Suspend <Type> or Resume <Type>, with no card (w1/m1200).
  */
-function DeleteOrSuspendCardSkeleton({
+function DeleteOrSuspendSkeleton({
   service,
 }: {
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
-  const isSuspended = Boolean(service.suspended);
-  const cron = isCronType(service.type);
-  const hasUrl = publiclyRoutable(service.type);
-  const suspendKey = isSuspended
-    ? cron
-      ? "services.resumeCardDescriptionCron"
-      : service.crashLoopSuspended
-        ? "services.resumeCardDescriptionCrashLoop"
-        : "services.resumeCardDescription"
-    : cron
-      ? "services.suspendCronDescription"
-      : hasUrl
-        ? "services.suspendCardDescription"
-        : "services.suspendCardDescriptionNoUrl";
-
+  const suspended = Boolean(service.suspended);
+  const type = t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)]);
   return (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="relative w-fit">
-          <ReservedText>{t("services.deleteOrSuspendTitle")}</ReservedText>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="space-y-3" data-skeleton-row="delete">
-          <p className="relative w-fit text-sm">
-            <ReservedText>
-              {t(
-                hasUrl
-                  ? "services.dangerZoneDescription"
-                  : "services.dangerZoneDescriptionNoUrl",
-              )}
-            </ReservedText>
-          </p>
-          <div>
-            <ReservedButton
-              variant="destructive"
-              className={TOUCH_TARGET_HEIGHT}
-            >
-              {t("services.deleteButton")}
-            </ReservedButton>
-          </div>
-        </div>
-        <div className="space-y-3" data-skeleton-row="suspend">
-          <p className="relative w-fit text-sm">
-            <ReservedText>{t(suspendKey)}</ReservedText>
-          </p>
-          <div>
-            <ReservedButton
-              variant={isSuspended ? "default" : "outline"}
-              className={TOUCH_TARGET_HEIGHT}
-            >
-              {t(
-                isSuspended
-                  ? "services.actionResume"
-                  : "services.actionSuspend",
-              )}
-            </ReservedButton>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <div
+      className="inline-flex flex-wrap gap-4"
+      data-skeleton-row="delete-or-suspend"
+    >
+      <ReservedButton variant="destructive" className={TOUCH_TARGET_HEIGHT}>
+        <Trash2 />
+        {t("services.deleteServiceType", { type })}
+      </ReservedButton>
+      <ReservedButton
+        variant={suspended ? "secondary" : "ghost"}
+        className={TOUCH_TARGET_HEIGHT}
+      >
+        {suspended ? <Play /> : <Pause />}
+        {t(
+          suspended
+            ? "services.resumeServiceType"
+            : "services.suspendServiceType",
+          { type },
+        )}
+      </ReservedButton>
+    </div>
   );
 }
 
@@ -1555,6 +1487,19 @@ export function SettingsSectionSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { type } = service;
+  // Build and Deploy are Render's no-permission card for a member whose role
+  // is known to lack can_create, as the page draws them (w1/m1200).
+  const settingsDenied = useSettingsDenied();
+  if (
+    settingsDenied.denied &&
+    (section === "build" || section === "source" || section === "deploy")
+  ) {
+    return (
+      <SettingsNoPermissionCard
+        imageSource={isImageSettingsSource(service, type)}
+      />
+    );
+  }
   switch (section) {
     case "general":
       return <GeneralCardSkeleton service={service} />;
@@ -1592,8 +1537,6 @@ export function SettingsSectionSkeleton({
       );
     case "build":
       return <BuildSectionSkeleton service={service} />;
-    case "static-site":
-      return <StaticSiteCardSkeleton service={service} />;
     case "domains":
       return <DomainsCardSkeleton service={service} />;
     case "networking":
@@ -1609,7 +1552,7 @@ export function SettingsSectionSkeleton({
     case "service-log-stream":
       return <LogStreamCardSkeleton />;
     case "delete-or-suspend":
-      return <DeleteOrSuspendCardSkeleton service={service} />;
+      return <DeleteOrSuspendSkeleton service={service} />;
     default: {
       const unrendered: never = section;
       return unrendered;

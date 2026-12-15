@@ -522,10 +522,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "{name} 작업",
     description: "Accessible label for the per-row actions trigger",
   },
-  "services.actionSuspend": {
-    message: "일시 중지",
-    description: "Row action: park the service",
-  },
   "services.actionResume": {
     message: "재개",
     description: "Row action: bring a suspended service back",
@@ -576,10 +572,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.confirmCancel": {
     message: "취소",
     description: "Confirmation dialog cancel button",
-  },
-  "services.toastSuspendSuccess": {
-    message: "{name} 일시 중지 중…",
-    description: "Toast shown after a suspend request is accepted",
   },
   "services.toastResumed": {
     message: "{name} 서비스가 재개되었습니다.",
@@ -4054,21 +4046,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Service-type badge: built output served from the object-store origin",
   },
-  "services.staticTitle": {
-    message: "Static Site",
-    description:
-      "Settings section title for a static site's publish dir + edge rules",
-  },
-  "services.staticDescription": {
-    message:
-      "게시되는 출력 디렉터리와 이를 제공할 때 적용되는 엣지 규칙입니다.",
-    description: "Static Site settings section description",
-  },
-  "services.staticEdgeRulesHint": {
-    message: "리디렉션/리라이트와 응답 헤더에는 별도의 페이지가 있습니다:",
-    description:
-      "Settings hint pointing at the dedicated Redirects/Rewrites + Headers pages",
-  },
   "services.staticCancel": {
     message: "취소",
     description: "Cancel an inline edit",
@@ -4099,8 +4076,9 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.publishPathHint": {
     message:
-      "사이트 루트로 제공되는 빌드 출력 디렉터리입니다(예: dist, build, public). 변경하면 사이트가 다시 게시됩니다.",
-    description: "Help text under the publish directory field",
+      "게시할 빌드된 에셋이 들어 있는 디렉터리의 상대 경로입니다. 예: {build}, {dist}, {frontend}.",
+    description:
+      "Settings \u2192 Build: Render's Publish Directory help ({build}, {dist} and {frontend} are the example paths ./build, dist and frontend/build, drawn as inline code, w1/m1200)",
   },
   "services.publishPathSaved": {
     message: "게시 디렉터리를 업데이트했습니다",
@@ -4538,63 +4516,10 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardDescription": {
-    message:
-      "서비스를 일시 중지하면 서비스가 종료되고 트래픽 처리가 중단됩니다. URL과 인증서는 유지되며 언제든지 재개할 수 있습니다.",
-    description:
-      "Settings tab suspend section description, for the types served at a public host",
-  },
-  "services.suspendCardDescriptionNoUrl": {
-    message:
-      "서비스를 일시 중지하면 서비스가 종료되고 실행이 중단됩니다. 언제든지 재개할 수 있습니다.",
-    description:
-      "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardDescription": {
-    message:
-      "서비스를 재개하면 다시 온라인 상태가 되어 트래픽 처리를 재개합니다.",
-    description: "Settings tab resume section description",
-  },
-  "services.resumeCardDescriptionCrashLoop": {
-    message:
-      "이 서비스는 24시간 넘게 시작과 정상 상태 전환에 반복적으로 실패하여 일시 중지되었습니다. 설정 오류, 애플리케이션 코드의 버그, 또는 컴퓨팅 플랜이 작은 것이 원인인 경우가 많습니다. 원인을 해결한 다음 서비스를 재개하여 다시 온라인 상태로 만드세요.",
-    description:
-      "Settings tab resume section description for a service the platform suspended for a crash loop (stuck_crashlooping)",
-  },
-  "services.resumeCardDescriptionCron": {
-    message: "이 Cron Job을 재개하면 예약된 실행이 다시 시작됩니다.",
-    description: "Settings tab resume section description for a cron job",
-  },
   "services.deleteOrSuspendTitle": {
     message: "삭제 또는 일시 중지",
     description:
       "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
-  },
-  "services.dangerZoneDescription": {
-    message:
-      "서비스를 삭제하면 서비스와 배포, URL이 영구적으로 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
-    description:
-      "Settings tab delete section description, for the types served at a public host",
-  },
-  "services.dangerZoneDescriptionNoUrl": {
-    message:
-      "서비스를 삭제하면 서비스와 배포가 영구적으로 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
-    description:
-      "Settings tab delete section description, for private services, background workers and cron jobs — none of which have a URL to remove",
-  },
-  "services.deleteButton": {
-    message: "서비스 삭제",
-    description: "Danger-zone button that opens the delete-confirm dialog",
-  },
-  "services.deleteConfirmTitle": {
-    message: "{name} 삭제",
-    description: "Delete-confirm dialog title",
-  },
-  "services.deleteConfirmBody": {
-    message:
-      "이 작업은 되돌릴 수 없습니다. 정말 이 서비스({type})를 삭제하시겠습니까?",
-    description:
-      "Delete-confirm dialog body ({type} = lowercase Render type words, e.g. 'web service')",
   },
   "services.deleteConfirmPrompt": {
     message: "확인하려면 아래에 다음을 입력하세요: {phrase}",
@@ -4605,18 +4530,71 @@ const koServices: Record<string, TranslationEntry> = {
     message: "취소",
     description: "Delete-confirm dialog cancel button",
   },
-  "services.deleteConfirm": {
-    message: "서비스 삭제",
+  "services.deleteServiceType": {
+    message: "{type} 삭제",
     description:
-      "Delete-confirm dialog submit button (armed once the name matches)",
+      "Settings' Delete or suspend group: Render's Delete <Type> button, its dialog's title and its confirm ({type} = the service-type label, e.g. 'Web Service', w1/m1200)",
+  },
+  "services.deleteConfirmResources": {
+    message:
+      "{name}의 모든 리소스가 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
+    description:
+      "Delete <Type> dialog: Render's first sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.deleteConfirmQuestion": {
+    message: "이 {type}을(를) 삭제하시겠습니까?",
+    description:
+      "Delete <Type> dialog: Render's second sentence ({type} = lowercase Render type words, e.g. 'web service', w1/m1200)",
+  },
+  "services.deleteFailed": {
+    message: "서비스를 완전히 삭제하지 못했습니다. 다시 시도하시겠습니까?",
+    description:
+      "Delete <Type> dialog: Render's failure sentence, shown in the dialog when the server gives no reason of its own (w1/m1200)",
+  },
+  "services.suspendServiceType": {
+    message: "{type} 일시 중지",
+    description:
+      "Settings' Delete or suspend group: Render's Suspend <Type> button, its dialog's title and its confirm ({type} = the service-type label, w1/m1200)",
+  },
+  "services.resumeServiceType": {
+    message: "{type} 재개",
+    description:
+      "Settings' Delete or suspend group: Render's Resume <Type> button, shown while the service is suspended; it resumes on the click ({type} = the service-type label, w1/m1200)",
+  },
+  "services.suspendNotBilled": {
+    message: "일시 중지된 서비스에는 요금이 청구되지 않습니다.",
+    description:
+      "Tooltip on Settings' Suspend <Type> button, Render's words (w1/m1200)",
+  },
+  "services.suspendConfirmBody": {
+    message: "{name}을(를) 일시 중지할지 확인하세요.",
+    description:
+      "Suspend <Type> dialog: Render's sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.suspendConfirmPrompt": {
+    message: "확인하려면 아래에 다음을 입력하세요: {phrase}",
+    description:
+      "Suspend <Type> dialog: the instruction naming Render's exact 'sudo suspend <type> <name>' phrase (rendered bold by SudoCommandField, w1/m1200)",
+  },
+  "services.toastSuspended": {
+    message: "{name} 서비스가 일시 중지되었습니다.",
+    description:
+      "Toast after a suspend succeeds, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.toastSuspendError": {
+    message:
+      "{name} 서비스를 일시 중지하는 중 오류가 발생했습니다. 다시 시도하세요.",
+    description:
+      "Toast after a suspend fails with no reason of the server's own, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.buildAndDeployTitle": {
+    message: "빌드 및 배포",
+    description:
+      "Settings: the title of Render's no-permission card that stands in place of each of Build and Deploy for a member whose role may not change settings (w1/m1200)",
   },
   "services.deleteSuccess": {
     message: "{name} 삭제 완료",
     description: "Toast on a successful service delete",
-  },
-  "services.deleteError": {
-    message: "{name} 삭제 실패",
-    description: "Toast on a failed service delete",
   },
   "services.newServiceButton": {
     message: "새 서비스",

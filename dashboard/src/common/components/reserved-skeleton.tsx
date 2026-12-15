@@ -29,7 +29,8 @@ export function ReservedButton({
   children,
   ...props
 }: Omit<React.ComponentProps<"span">, "className" | "children"> & {
-  variant: "outline" | "destructive" | "default" | "ghost" | "link";
+  variant:
+    "outline" | "destructive" | "default" | "secondary" | "ghost" | "link";
   size?: "sm" | "icon";
   /** The ready button's own size classes, beyond its variant's. */
   className?: string;

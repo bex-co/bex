@@ -1773,7 +1773,7 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
     );
     expect(within(dialog).getAllByText("backend/ $")).toHaveLength(2);
     expect(
-      within(dialog).queryByLabelText("Publish directory"),
+      within(dialog).queryByLabelText("Publish Directory"),
     ).not.toBeInTheDocument();
     expect(
       within(dialog).queryByLabelText("Dockerfile Path"),
@@ -1848,7 +1848,7 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
     expect(within(dialog).getByLabelText("Build Command")).toHaveValue(
       "npm run build",
     );
-    expect(within(dialog).getByLabelText("Publish directory")).toHaveValue(
+    expect(within(dialog).getByLabelText("Publish Directory")).toHaveValue(
       "dist",
     );
     expect(within(dialog).getByText("apps/docs/ $")).toBeInTheDocument();
@@ -1862,7 +1862,7 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
 
     // Blank Build Command stays allowed on a static site; blank Publish Directory does not.
     await user.clear(within(dialog).getByLabelText("Build Command"));
-    const publishInput = within(dialog).getByLabelText("Publish directory");
+    const publishInput = within(dialog).getByLabelText("Publish Directory");
     await user.clear(publishInput);
     expect(
       within(dialog).getByRole("button", { name: "Update Fields" }),

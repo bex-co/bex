@@ -528,10 +528,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Acciones de {name}",
     description: "Accessible label for the per-row actions trigger",
   },
-  "services.actionSuspend": {
-    message: "Suspender",
-    description: "Row action: park the service",
-  },
   "services.actionResume": {
     message: "Reanudar",
     description: "Row action: bring a suspended service back",
@@ -582,10 +578,6 @@ const esServices: Record<string, TranslationEntry> = {
   "services.confirmCancel": {
     message: "Cancelar",
     description: "Confirmation dialog cancel button",
-  },
-  "services.toastSuspendSuccess": {
-    message: "Suspendiendo {name}…",
-    description: "Toast shown after a suspend request is accepted",
   },
   "services.toastResumed": {
     message: "{name} se ha reanudado.",
@@ -4123,22 +4115,6 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Service-type badge: built output served from the object-store origin",
   },
-  "services.staticTitle": {
-    message: "Static Site",
-    description:
-      "Settings section title for a static site's publish dir + edge rules",
-  },
-  "services.staticDescription": {
-    message:
-      "El directorio de salida publicado y las reglas de borde que se aplican al servirlo.",
-    description: "Static Site settings section description",
-  },
-  "services.staticEdgeRulesHint": {
-    message:
-      "Las redirecciones/reescrituras y los encabezados de respuesta tienen sus propias páginas:",
-    description:
-      "Settings hint pointing at the dedicated Redirects/Rewrites + Headers pages",
-  },
   "services.staticCancel": {
     message: "Cancelar",
     description: "Cancel an inline edit",
@@ -4169,8 +4145,9 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.publishPathHint": {
     message:
-      "El directorio de salida del build que se sirve como raíz del sitio (p. ej. dist, build, public). Cambiarlo vuelve a publicar el sitio.",
-    description: "Help text under the publish directory field",
+      "La ruta relativa del directorio que contiene los recursos compilados que se publican. Ejemplos: {build}, {dist} y {frontend}.",
+    description:
+      "Settings \u2192 Build: Render's Publish Directory help ({build}, {dist} and {frontend} are the example paths ./build, dist and frontend/build, drawn as inline code, w1/m1200)",
   },
   "services.publishPathSaved": {
     message: "Directorio de publicación actualizado",
@@ -4621,63 +4598,10 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardDescription": {
-    message:
-      "Suspender tu servicio lo apaga y deja de servir tráfico. Su URL y sus certificados se conservan, y puedes reanudarlo en cualquier momento.",
-    description:
-      "Settings tab suspend section description, for the types served at a public host",
-  },
-  "services.suspendCardDescriptionNoUrl": {
-    message:
-      "Suspender tu servicio lo apaga y deja de ejecutarse. Puedes reanudarlo en cualquier momento.",
-    description:
-      "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardDescription": {
-    message:
-      "Reanudar tu servicio lo vuelve a poner en línea y empieza a servir tráfico de nuevo.",
-    description: "Settings tab resume section description",
-  },
-  "services.resumeCardDescriptionCrashLoop": {
-    message:
-      "Suspendimos este servicio porque no logró iniciarse ni estar en buen estado de forma repetida durante 24 horas. Suele deberse a un error de configuración, un fallo en el código de la aplicación o un plan de cómputo demasiado pequeño. Corrige la causa y luego reanúdalo para volver a ponerlo en línea.",
-    description:
-      "Settings tab resume section description for a service the platform suspended for a crash loop (stuck_crashlooping)",
-  },
-  "services.resumeCardDescriptionCron": {
-    message: "Reanudar este Cron Job reanuda las ejecuciones programadas.",
-    description: "Settings tab resume section description for a cron job",
-  },
   "services.deleteOrSuspendTitle": {
     message: "Eliminar o suspender",
     description:
       "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
-  },
-  "services.dangerZoneDescription": {
-    message:
-      "Eliminar un servicio lo quita de forma permanente, junto con su despliegue y su URL. Esta acción no se puede deshacer.",
-    description:
-      "Settings tab delete section description, for the types served at a public host",
-  },
-  "services.dangerZoneDescriptionNoUrl": {
-    message:
-      "Eliminar un servicio lo quita de forma permanente, junto con su despliegue. Esta acción no se puede deshacer.",
-    description:
-      "Settings tab delete section description, for private services, background workers and cron jobs — none of which have a URL to remove",
-  },
-  "services.deleteButton": {
-    message: "Eliminar servicio",
-    description: "Danger-zone button that opens the delete-confirm dialog",
-  },
-  "services.deleteConfirmTitle": {
-    message: "¿Eliminar {name}?",
-    description: "Delete-confirm dialog title",
-  },
-  "services.deleteConfirmBody": {
-    message:
-      "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar este servicio ({type})?",
-    description:
-      "Delete-confirm dialog body ({type} = lowercase Render type words, e.g. 'web service')",
   },
   "services.deleteConfirmPrompt": {
     message: "Escribe {phrase} a continuación para confirmar.",
@@ -4688,18 +4612,71 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Cancelar",
     description: "Delete-confirm dialog cancel button",
   },
-  "services.deleteConfirm": {
-    message: "Eliminar servicio",
+  "services.deleteServiceType": {
+    message: "Eliminar {type}",
     description:
-      "Delete-confirm dialog submit button (armed once the name matches)",
+      "Settings' Delete or suspend group: Render's Delete <Type> button, its dialog's title and its confirm ({type} = the service-type label, e.g. 'Web Service', w1/m1200)",
+  },
+  "services.deleteConfirmResources": {
+    message:
+      "Todos los recursos de {name} dejarán de funcionar de inmediato. Esta acción no se puede deshacer.",
+    description:
+      "Delete <Type> dialog: Render's first sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.deleteConfirmQuestion": {
+    message: "¿Seguro que quieres eliminar este {type}?",
+    description:
+      "Delete <Type> dialog: Render's second sentence ({type} = lowercase Render type words, e.g. 'web service', w1/m1200)",
+  },
+  "services.deleteFailed": {
+    message:
+      "No se pudo eliminar el servicio por completo. ¿Intentarlo de nuevo?",
+    description:
+      "Delete <Type> dialog: Render's failure sentence, shown in the dialog when the server gives no reason of its own (w1/m1200)",
+  },
+  "services.suspendServiceType": {
+    message: "Suspender {type}",
+    description:
+      "Settings' Delete or suspend group: Render's Suspend <Type> button, its dialog's title and its confirm ({type} = the service-type label, w1/m1200)",
+  },
+  "services.resumeServiceType": {
+    message: "Reanudar {type}",
+    description:
+      "Settings' Delete or suspend group: Render's Resume <Type> button, shown while the service is suspended; it resumes on the click ({type} = the service-type label, w1/m1200)",
+  },
+  "services.suspendNotBilled": {
+    message: "No se te cobrará por los servicios suspendidos.",
+    description:
+      "Tooltip on Settings' Suspend <Type> button, Render's words (w1/m1200)",
+  },
+  "services.suspendConfirmBody": {
+    message: "Confirma que quieres suspender {name}.",
+    description:
+      "Suspend <Type> dialog: Render's sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.suspendConfirmPrompt": {
+    message: "Escribe {phrase} a continuación para confirmar.",
+    description:
+      "Suspend <Type> dialog: the instruction naming Render's exact 'sudo suspend <type> <name>' phrase (rendered bold by SudoCommandField, w1/m1200)",
+  },
+  "services.toastSuspended": {
+    message: "{name} se ha suspendido.",
+    description:
+      "Toast after a suspend succeeds, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.toastSuspendError": {
+    message: "Se produjo un error al suspender {name}. Inténtalo de nuevo.",
+    description:
+      "Toast after a suspend fails with no reason of the server's own, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.buildAndDeployTitle": {
+    message: "Build y despliegue",
+    description:
+      "Settings: the title of Render's no-permission card that stands in place of each of Build and Deploy for a member whose role may not change settings (w1/m1200)",
   },
   "services.deleteSuccess": {
     message: "{name} eliminado",
     description: "Toast on a successful service delete",
-  },
-  "services.deleteError": {
-    message: "No se pudo eliminar {name}",
-    description: "Toast on a failed service delete",
   },
   "services.newServiceButton": {
     message: "Nuevo servicio",

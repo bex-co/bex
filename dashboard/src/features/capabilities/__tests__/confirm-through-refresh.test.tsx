@@ -347,8 +347,9 @@ const onRun = vi.fn();
 
 const consumers: Consumer[] = [
   {
+    // Render's Suspend <Type>, armed by its sudo phrase (w1/m1200).
     name: "Settings → Suspend (SuspendServiceRow)",
-    confirmLabel: "Suspend",
+    confirmLabel: "Suspend Web Service",
     render: () => {
       onRun.mockReset().mockResolvedValue({ status: "success" });
       renderWithProvider(
@@ -357,7 +358,13 @@ const consumers: Consumer[] = [
       return { dispatched: () => onRun.mock.calls.length };
     },
     open: async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Suspend" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Suspend Web Service" }),
+      );
+      await flush();
+      fireEvent.change(within(dialog()).getByLabelText("Sudo Command"), {
+        target: { value: "sudo suspend web service web" },
+      });
     },
   },
   {
@@ -568,35 +575,30 @@ describe("drafts survive a routine refresh", () => {
       <SuspendServiceRow service={svc()} pending={null} onRun={onRun} />,
     );
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Suspend" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Suspend Web Service" }),
+    );
     await flush();
-    fireEvent.click(confirmButton("Suspend"));
-    await flush();
-    const protectedDialog = screen.getByRole("dialog");
-    const field = within(protectedDialog).getByRole("textbox");
-    fireEvent.change(field, { target: { value: "sudo suspend web" } });
-    const action = within(protectedDialog).getByRole("button", {
-      name: "Suspend",
+    fireEvent.change(within(dialog()).getByLabelText("Sudo Command"), {
+      target: { value: "sudo suspend web service web" },
     });
-    expect(action).toBeEnabled();
+    fireEvent.click(confirmButton("Suspend Web Service"));
+    await flush();
+    // Settings asks for the server's phrase in the same dialog (w1/m1200).
+    const field = within(dialog()).getByLabelText("Sudo Command");
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "sudo suspend web" } });
+    expect(confirmButton("Suspend Web Service")).toBeEnabled();
 
     await expireWithPollHeld();
-    expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveValue(
+    expect(within(dialog()).getByLabelText("Sudo Command")).toHaveValue(
       "sudo suspend web",
     );
-    expect(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Suspend",
-      }),
-    ).toBeDisabled();
+    expect(confirmButton("Suspend Web Service")).toBeDisabled();
     expect(onRun).toHaveBeenCalledTimes(1);
 
     await settleHeld("resolve");
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Suspend",
-      }),
-    );
+    fireEvent.click(confirmButton("Suspend Web Service"));
     await flush();
     expect(onRun).toHaveBeenCalledTimes(2);
     expect(onRun).toHaveBeenLastCalledWith(

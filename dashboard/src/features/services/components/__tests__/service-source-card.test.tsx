@@ -1104,7 +1104,7 @@ describe("ServiceSourceCard", () => {
     ).not.toBeInTheDocument();
 
     const build = screen.getByLabelText("Build Command");
-    const publish = screen.getByLabelText("Publish directory");
+    const publish = screen.getByLabelText("Publish Directory");
     const deploy = screen.getByRole("button", { name: "Deploy" });
     expect(build).toHaveValue("npm run build");
     expect(publish).toHaveValue("dist");

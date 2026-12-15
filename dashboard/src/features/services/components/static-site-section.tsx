@@ -1,20 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import {
-  Plus,
-  Trash2,
-  ArrowRightLeft,
-  Tags,
-  ArrowUp,
-  ArrowDown,
-} from "lucide-react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/common/components/ui/card";
+import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import {
   Table,
   TableHeader,
@@ -33,12 +18,13 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { publishDirectoryError } from "@/features/services/lib/publish-directory";
-import { useServiceBase } from "@/features/services/lib/service-base";
 import { useStaticSiteMutations } from "@/features/services/hooks/use-static-site";
 import type { StaticRuleSaveResult } from "@/features/services/hooks/use-static-site";
 import { rootDirPrefix } from "@/features/services/lib/format";
@@ -223,14 +209,15 @@ function useEdgeRuleEditor<T extends { id?: string }>({
 }
 
 /**
- * The Static Site section of the service Settings tab (w1/m21): the published
- * output directory (publishPath), over bex-api's static-site GraphQL
- * (docs/ADR029-static-sites.md). The two edge-rule editors — redirects/rewrites
- * (routes) and custom response headers — moved to their own Manage pages
- * (w5/m48/t002, Render's sidebar placement); this card links to them. A
- * publishPath change republishes. Rendered only when the service is a static_site.
+ * A static site's Publish Directory, a row of Settings' Build after Build
+ * Command, as on Render (w1/m1200; once the Static Site section of w1/m21,
+ * whose `#static-site` anchor it carries). Render's label and help, the
+ * `<rootDir>/` prefix when a Root Directory is set (w5/m48/t004), and a save
+ * that republishes over bex-api's static-site GraphQL
+ * (docs/ADR029-static-sites.md). Redirects/Rewrites and Headers are pages of
+ * the service's own sidebar (w5/m48/t002).
  */
-export function StaticSiteSection({
+export function PublishDirectoryRow({
   serviceId,
   service,
   refetch,
@@ -240,92 +227,63 @@ export function StaticSiteSection({
   refetch: () => Promise<ServiceView[]>;
 }) {
   const { t } = useTranslations();
-  const base = useServiceBase();
   const { setPublishPath, busy } = useStaticSiteMutations(serviceId, refetch);
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("services.staticTitle")}</CardTitle>
-        <CardDescription>{t("services.staticDescription")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-8">
-        <PublishPathRow
-          publishPath={service.publishPath}
-          rootDir={service.rootDir}
-          repoBacked={Boolean(service.repo)}
-          onSave={setPublishPath}
-          busy={busy}
-        />
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span>{t("services.staticEdgeRulesHint")}</span>
-          <Link
-            to={`${base}/$serviceId/redirects`}
-            params={{ serviceId }}
-            className="text-foreground inline-flex items-center gap-1 hover:underline"
-          >
-            <ArrowRightLeft className="size-3.5" />
-            {t("services.navRedirects")}
-          </Link>
-          <Link
-            to={`${base}/$serviceId/headers`}
-            params={{ serviceId }}
-            className="text-foreground inline-flex items-center gap-1 hover:underline"
-          >
-            <Tags className="size-3.5" />
-            {t("services.navHeaders")}
-          </Link>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The publish-directory row: shows the current value, with an inline edit that
- *  republishes on save (mirrors BuildDeploySection's Root Directory row). When a
- *  Root Directory is set, the value carries Render's `<rootDir>/` prefix
- *  affordance (w5/m48/t004) — the path is resolved from there, not the repo root. */
-function PublishPathRow({
-  publishPath,
-  rootDir,
-  repoBacked,
-  onSave,
-  busy,
-}: {
-  publishPath: string | null;
-  rootDir?: string | null;
-  /** A repo-backed site resolves the path in the checkout, where `..` can leave it. */
-  repoBacked: boolean;
-  onSave: (v: string) => Promise<boolean>;
-  busy: boolean;
-}) {
-  const { t } = useTranslations();
-  const current = publishPath ?? "";
+  const current = service.publishPath ?? "";
+  const rootDir = service.rootDir;
+  const repoBacked = Boolean(service.repo);
   const prefix = rootDirPrefix(rootDir);
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
 
   return (
-    <EditableFieldRow
-      label={t("services.publishPathLabel")}
-      hint={t("services.publishPathHint")}
-      value={current}
-      placeholder={t("services.publishPathPlaceholder")}
-      editLabel={t("services.publishPathEdit")}
-      valuePrefix={prefix || undefined}
-      mono
-      busy={busy}
-      disabled={createDenied}
-      disabledReason={createReason}
-      // A publish directory is required, so an empty value is never savable.
-      dirty={(value) => value !== "" && value !== current}
-      // A path that can never publish is marked before Save (w21/050).
-      validate={(draft) => {
-        const reason = publishDirectoryError(draft, { rootDir, repoBacked });
-        return reason ? t(reason) : null;
-      }}
-      onSave={onSave}
-    />
+    <div id="static-site" className={SECTION_NAVIGATION_TARGET_CLASS}>
+      <EditableFieldRow
+        label={t("services.publishPathLabel")}
+        hint={<PublishDirectoryHint />}
+        value={current}
+        placeholder={t("services.publishPathPlaceholder")}
+        editLabel={t("services.publishPathEdit")}
+        valuePrefix={prefix || undefined}
+        mono
+        busy={busy}
+        disabled={createDenied}
+        disabledReason={createReason}
+        // A publish directory is required, so an empty value is never savable.
+        dirty={(value) => value !== "" && value !== current}
+        // A path that can never publish is marked before Save (w21/050).
+        validate={(draft) => {
+          const reason = publishDirectoryError(draft, { rootDir, repoBacked });
+          return reason ? t(reason) : null;
+        }}
+        onSave={setPublishPath}
+      />
+    </div>
+  );
+}
+
+/**
+ * Render's Publish Directory help, its three examples as inline code:
+ * "The relative path of the directory containing built assets to publish.
+ * Examples: ./build, dist and frontend/build."
+ */
+export function PublishDirectoryHint() {
+  const { t } = useTranslations();
+  const example = (path: string) => (
+    <code className="bg-muted rounded px-1 py-0.5 font-mono text-xs">
+      {path}
+    </code>
+  );
+  return (
+    <>
+      {withNodes(
+        {
+          build: example("./build"),
+          dist: example("dist"),
+          frontend: example("frontend/build"),
+        },
+        (values) => t("services.publishPathHint", values),
+      )}
+    </>
   );
 }
 

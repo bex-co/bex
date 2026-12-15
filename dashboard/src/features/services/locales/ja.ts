@@ -524,10 +524,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{name} の操作",
     description: "Accessible label for the per-row actions trigger",
   },
-  "services.actionSuspend": {
-    message: "一時停止",
-    description: "Row action: park the service",
-  },
   "services.actionResume": {
     message: "再開",
     description: "Row action: bring a suspended service back",
@@ -578,10 +574,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.confirmCancel": {
     message: "キャンセル",
     description: "Confirmation dialog cancel button",
-  },
-  "services.toastSuspendSuccess": {
-    message: "{name} を一時停止しています…",
-    description: "Toast shown after a suspend request is accepted",
   },
   "services.toastResumed": {
     message: "{name} を再開しました。",
@@ -4078,22 +4070,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Service-type badge: built output served from the object-store origin",
   },
-  "services.staticTitle": {
-    message: "Static Site",
-    description:
-      "Settings section title for a static site's publish dir + edge rules",
-  },
-  "services.staticDescription": {
-    message:
-      "公開される出力ディレクトリと、配信時に適用されるエッジルールです。",
-    description: "Static Site settings section description",
-  },
-  "services.staticEdgeRulesHint": {
-    message:
-      "リダイレクト/リライトとレスポンスヘッダーには、それぞれ専用のページがあります:",
-    description:
-      "Settings hint pointing at the dedicated Redirects/Rewrites + Headers pages",
-  },
   "services.staticCancel": {
     message: "キャンセル",
     description: "Cancel an inline edit",
@@ -4124,8 +4100,9 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.publishPathHint": {
     message:
-      "サイトのルートとして配信されるビルド出力ディレクトリです（例: dist, build, public）。変更するとサイトが再公開されます。",
-    description: "Help text under the publish directory field",
+      "公開するビルド済みアセットを含むディレクトリの相対パスです。例: {build}、{dist}、{frontend}。",
+    description:
+      "Settings \u2192 Build: Render's Publish Directory help ({build}, {dist} and {frontend} are the example paths ./build, dist and frontend/build, drawn as inline code, w1/m1200)",
   },
   "services.publishPathSaved": {
     message: "公開ディレクトリを更新しました",
@@ -4566,63 +4543,10 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardDescription": {
-    message:
-      "サービスを一時停止すると、サービスがシャットダウンし、トラフィックの処理を停止します。URL と証明書は保持され、いつでも再開できます。",
-    description:
-      "Settings tab suspend section description, for the types served at a public host",
-  },
-  "services.suspendCardDescriptionNoUrl": {
-    message:
-      "サービスを一時停止すると、サービスがシャットダウンし、実行を停止します。いつでも再開できます。",
-    description:
-      "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardDescription": {
-    message:
-      "サービスを再開すると、再びオンラインになり、トラフィックの処理を再開します。",
-    description: "Settings tab resume section description",
-  },
-  "services.resumeCardDescriptionCrashLoop": {
-    message:
-      "このサービスは、24 時間にわたって起動と正常化に繰り返し失敗したため、一時停止されました。設定の誤り、アプリケーションコードのバグ、コンピュートプランのサイズ不足が原因であることがよくあります。原因を修正してから再開して、オンラインに戻してください。",
-    description:
-      "Settings tab resume section description for a service the platform suspended for a crash loop (stuck_crashlooping)",
-  },
-  "services.resumeCardDescriptionCron": {
-    message: "この Cron Job を再開すると、スケジュール実行が再開されます。",
-    description: "Settings tab resume section description for a cron job",
-  },
   "services.deleteOrSuspendTitle": {
     message: "削除または一時停止",
     description:
       "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
-  },
-  "services.dangerZoneDescription": {
-    message:
-      "サービスを削除すると、サービス、そのデプロイ、URL が完全に削除されます。この操作は元に戻せません。",
-    description:
-      "Settings tab delete section description, for the types served at a public host",
-  },
-  "services.dangerZoneDescriptionNoUrl": {
-    message:
-      "サービスを削除すると、サービスとそのデプロイが完全に削除されます。この操作は元に戻せません。",
-    description:
-      "Settings tab delete section description, for private services, background workers and cron jobs — none of which have a URL to remove",
-  },
-  "services.deleteButton": {
-    message: "サービスを削除",
-    description: "Danger-zone button that opens the delete-confirm dialog",
-  },
-  "services.deleteConfirmTitle": {
-    message: "{name} を削除しますか？",
-    description: "Delete-confirm dialog title",
-  },
-  "services.deleteConfirmBody": {
-    message:
-      "この操作は元に戻せません。この {type} を削除してもよろしいですか？",
-    description:
-      "Delete-confirm dialog body ({type} = lowercase Render type words, e.g. 'web service')",
   },
   "services.deleteConfirmPrompt": {
     message: "確認のため、下に {phrase} と入力してください。",
@@ -4633,18 +4557,71 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "キャンセル",
     description: "Delete-confirm dialog cancel button",
   },
-  "services.deleteConfirm": {
-    message: "サービスを削除",
+  "services.deleteServiceType": {
+    message: "{type} を削除",
     description:
-      "Delete-confirm dialog submit button (armed once the name matches)",
+      "Settings' Delete or suspend group: Render's Delete <Type> button, its dialog's title and its confirm ({type} = the service-type label, e.g. 'Web Service', w1/m1200)",
+  },
+  "services.deleteConfirmResources": {
+    message:
+      "{name} のすべてのリソースは直ちに動作を停止します。この操作は元に戻せません。",
+    description:
+      "Delete <Type> dialog: Render's first sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.deleteConfirmQuestion": {
+    message: "この {type} を削除してもよろしいですか？",
+    description:
+      "Delete <Type> dialog: Render's second sentence ({type} = lowercase Render type words, e.g. 'web service', w1/m1200)",
+  },
+  "services.deleteFailed": {
+    message: "サービスを完全には削除できませんでした。もう一度お試しください。",
+    description:
+      "Delete <Type> dialog: Render's failure sentence, shown in the dialog when the server gives no reason of its own (w1/m1200)",
+  },
+  "services.suspendServiceType": {
+    message: "{type} を一時停止",
+    description:
+      "Settings' Delete or suspend group: Render's Suspend <Type> button, its dialog's title and its confirm ({type} = the service-type label, w1/m1200)",
+  },
+  "services.resumeServiceType": {
+    message: "{type} を再開",
+    description:
+      "Settings' Delete or suspend group: Render's Resume <Type> button, shown while the service is suspended; it resumes on the click ({type} = the service-type label, w1/m1200)",
+  },
+  "services.suspendNotBilled": {
+    message: "一時停止中のサービスには料金はかかりません。",
+    description:
+      "Tooltip on Settings' Suspend <Type> button, Render's words (w1/m1200)",
+  },
+  "services.suspendConfirmBody": {
+    message: "{name} を一時停止することを確認してください。",
+    description:
+      "Suspend <Type> dialog: Render's sentence ({name} = the service's name, set in bold, w1/m1200)",
+  },
+  "services.suspendConfirmPrompt": {
+    message: "確認のため、下に {phrase} と入力してください。",
+    description:
+      "Suspend <Type> dialog: the instruction naming Render's exact 'sudo suspend <type> <name>' phrase (rendered bold by SudoCommandField, w1/m1200)",
+  },
+  "services.toastSuspended": {
+    message: "{name} を一時停止しました。",
+    description:
+      "Toast after a suspend succeeds, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.toastSuspendError": {
+    message:
+      "{name} の一時停止中にエラーが発生しました。もう一度お試しください。",
+    description:
+      "Toast after a suspend fails with no reason of the server's own, Render's words ({name} set in bold, w1/m1200)",
+  },
+  "services.buildAndDeployTitle": {
+    message: "ビルドとデプロイ",
+    description:
+      "Settings: the title of Render's no-permission card that stands in place of each of Build and Deploy for a member whose role may not change settings (w1/m1200)",
   },
   "services.deleteSuccess": {
     message: "{name} を削除しました",
     description: "Toast on a successful service delete",
-  },
-  "services.deleteError": {
-    message: "{name} を削除できませんでした",
-    description: "Toast on a failed service delete",
   },
   "services.newServiceButton": {
     message: "新しいサービス",

@@ -14,7 +14,6 @@ export type ServiceSettingsSectionId =
   | "build"
   | "source"
   | "deploy"
-  | "static-site"
   | "domains"
   | "networking"
   | "edge-caching"
@@ -25,16 +24,19 @@ export type ServiceSettingsSectionId =
   | "delete-or-suspend";
 
 /**
- * Anchors from before w1/m1125 that now name a row inside a section: the
- * Source row and the Registry Credential row of Build, and the delete and
- * suspend rows of "Delete or suspend". Each row carries the old anchor as its
- * id, so a link lands on the row itself; this names the section to wait for.
+ * Anchors from before w1/m1125 and w1/m1200 that now name a row inside a
+ * section: the Source, Registry Credential and Publish Directory rows of
+ * Build (`#static-site`, once a section of its own), and the delete and
+ * suspend buttons of "Delete or suspend". Each carries the old anchor as its
+ * id, so a link lands on it; this names the section to wait for, and the one
+ * to land on when the row is not drawn.
  */
 export const SETTINGS_ROW_ANCHORS: Readonly<
   Record<string, ServiceSettingsSectionId>
 > = {
   source: "build",
   "registry-credential": "build",
+  "static-site": "build",
   "danger-zone": "delete-or-suspend",
   suspend: "delete-or-suspend",
 };
@@ -129,14 +131,13 @@ export function serviceSettingsSections(
     ];
   }
   const staticSite = isStaticSiteType(type);
+  // A static site's Publish Directory is a row of Build, as on Render
+  // (w1/m1200); its Redirects/Rewrites and Headers are pages of its own.
   const sections: ServiceSettingsSectionId[] = [
     "general",
     sourceSection,
     "deploy",
   ];
-  // bex's own: Publish Directory and the edge-rule pages' links, which Render
-  // keeps in Build and on pages of their own.
-  if (staticSite) sections.push("static-site");
   // Custom domains, the platform subdomain and the inbound IP allowlist exist
   // only for a type served at a public host (w6/m46, w7/m32): bex-api refuses
   // them on any other. Render keeps no outbound IP card on any Settings
