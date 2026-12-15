@@ -300,9 +300,13 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 			core.WriteErr(w, err)
 			return
 		}
-		if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
-			core.WriteErr(w, err)
-			return
+		// An empty resolved scope reads nothing, so it meets no plan gate,
+		// as the scope resolution above already judged.
+		if len(resolved.IDs) > 0 {
+			if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
 		}
 		release, err := s.acquireSlot(baseCtx, func() (string, error) { return resolved.WorkspaceID, nil })
 		if err != nil {

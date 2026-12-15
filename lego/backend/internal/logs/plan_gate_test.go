@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/gorilla/websocket"
 )
@@ -212,4 +213,90 @@ func TestRequestLogsValidateAndScopeBeforePlan(t *testing.T) {
 			defer conn.Close()
 		})
 	}
+}
+
+// The project-scoped request-logs plan gate runs last, as a single-resource
+// read's does: after the scope-size refusal and after the readable-resource
+// filter. A caller who may view the project but cannot read its logs reads
+// an empty scope (TestProjectViewNamesNothingTheCallerCannotRead) — on
+// Hobby a Request Logs view must answer that empty scope, not the plan
+// refusal — and a view past the resource cap answers the cap, on either
+// project path (scopeProjectView and resolveLogScope). A readable Hobby
+// Request Logs read still meets the gate (TestProjectRequestLogsFollowThePlan).
+func TestProjectRequestLogsPlanGateRunsLast(t *testing.T) {
+	hobbyCounting := func(svc *Service, calls *int) {
+		svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) {
+			*calls++
+			return "hobby", nil
+		})
+	}
+	viewerCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "viewer", Method: "session"})
+
+	t.Run("no readable resources answer empty", func(t *testing.T) {
+		svc, _ := projectFixture()
+		svc.Base.Workspace = homeWorkspaceOnly{}
+		svc.Base.Authz = relationChecker{deny: core.RelCanViewLogs}
+		var calls int
+		hobbyCounting(svc, &calls)
+		list, errs := runProjectQuery(t, svc, viewerCtx, `project:"prj-observed", type:"request"`)
+		if errs != nil {
+			t.Fatalf("no-access Hobby Request Logs = %v, want an empty scope", errs)
+		}
+		if rows := list["logs"].([]any); len(rows) != 0 {
+			t.Fatalf("a caller without log access read %v", rows)
+		}
+		if rs := list["resources"].([]any); len(rs) != 0 {
+			t.Fatalf("a caller without log access was told about %v", rs)
+		}
+		if calls != 0 {
+			t.Fatalf("plan source consulted %d times for an empty scope, want 0", calls)
+		}
+
+		var scopeCalls int
+		hobbyCounting(svc, &scopeCalls)
+		q := LogQuery{Types: []string{LogTypeRequest}}
+		resolved, err := svc.resolveLogScope(viewerCtx, savedsearch.ScopeRequest{Project: "prj-observed"}, &q, nil)
+		if err != nil {
+			t.Fatalf("resolveLogScope no-access = %v, want an empty scope", err)
+		}
+		if !resolved.Scoped || len(resolved.IDs) != 0 {
+			t.Fatalf("resolveLogScope no-access = %+v, want a scoped empty result", resolved)
+		}
+		if scopeCalls != 0 {
+			t.Fatalf("plan source consulted %d times for an empty scope, want 0", scopeCalls)
+		}
+	})
+
+	t.Run("over the cap answers the cap", func(t *testing.T) {
+		svc, project := projectFixture()
+		var many []savedsearch.Resource
+		for i := range maxLogResources + 1 {
+			many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%03d", i), Name: "s", Type: "web_service"})
+		}
+		project.set(many...)
+		var calls int
+		hobbyCounting(svc, &calls)
+		_, errs := runProjectQuery(t, svc, context.Background(), `project:"prj-observed", type:"request"`)
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "this view reads 101 resources, and one project log query reads at most 100") {
+			t.Fatalf("over-cap Hobby Request Logs = %v, want the too-many-resources refusal", errs)
+		}
+		if calls != 0 {
+			t.Fatalf("plan source consulted %d times for an over-cap view, want 0", calls)
+		}
+	})
+
+	t.Run("readable Hobby scope still meets the gate", func(t *testing.T) {
+		svc, _ := projectFixture()
+		var calls int
+		hobbyCounting(svc, &calls)
+		q := LogQuery{Types: []string{LogTypeRequest}}
+		_, err := svc.resolveLogScope(context.Background(), savedsearch.ScopeRequest{Project: "prj-observed"}, &q, nil)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.PlanFeatureRequiredCode {
+			t.Fatalf("readable Hobby Request Logs scope = %v, want PLAN_FEATURE_REQUIRED", err)
+		}
+		if calls == 0 {
+			t.Fatal("plan source never consulted for a readable Hobby Request Logs scope")
+		}
+	})
 }

@@ -144,7 +144,9 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 // reads an empty scope, decided by one quiet probe so the denial is not
 // audited once per resource; a resource that then refuses or is gone is
 // dropped. Neither is ever named. A scope above maxLogResources is refused,
-// and Request Logs answers the workspace plan's request-log rule first.
+// then a Request Logs view answers the workspace plan's request-log rule —
+// after the cap and the readable filter, so a caller who reads nothing
+// answers the empty scope, never the plan refusal.
 //
 // A resource in followed is one a live tail already follows: its follower
 // re-checks its access on its own watchdog, so a re-resolution keeps it
@@ -167,15 +169,6 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 }
 
 func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []savedsearch.Resource, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
-	if v.viewType == savedsearch.TypeRequestLogs {
-		wp, err := s.workspacePlanOf(ctx, workspace)
-		if err != nil {
-			return "", nil, err
-		}
-		if wp.ok && !core.PlanAllows(wp.plan, core.FeatureRequestLogs) {
-			return "", nil, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
-		}
-	}
 	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
 	if len(scoped) > maxLogResources {
 		return "", nil, core.NewBadRequestError(
@@ -188,7 +181,30 @@ func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []
 	if err != nil {
 		return "", nil, err
 	}
+	if v.viewType == savedsearch.TypeRequestLogs {
+		if err := s.requireReadableRequestLogsPlan(ctx, workspace, len(readable)); err != nil {
+			return "", nil, err
+		}
+	}
 	return workspace, readable, nil
+}
+
+// requireReadableRequestLogsPlan is a project Request Logs view's plan gate,
+// judged only once the view resolved to resources the caller may read: a
+// caller who reads nothing answers the empty scope above, never the plan
+// refusal, as a single-resource read refuses plan only after authorizing.
+func (s *Service) requireReadableRequestLogsPlan(ctx context.Context, workspace string, readable int) error {
+	if readable == 0 {
+		return nil
+	}
+	wp, err := s.workspacePlanOf(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if wp.ok && !core.PlanAllows(wp.plan, core.FeatureRequestLogs) {
+		return core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
+	}
+	return nil
 }
 
 // filterReadableLogResources keeps only the resources in scoped whose logs the
@@ -303,8 +319,8 @@ func keepLogResourceForQuery(q LogQuery) func(savedsearch.Resource) bool {
 
 // resolveLogScope resolves Render's resource/project/environment/region target
 // for GET /v1/logs, GET /v1/logs/values, GET /v1/logs/subscribe, GraphQL, and
-// MCP (w4/m596). When project-scoped, it checks the request-log plan gate and
-// drops resources the caller cannot read logs for. A resource named twice
+// MCP (w4/m596). When project-scoped, it drops resources the caller cannot
+// read logs for, then checks the request-log plan gate over what remains. A resource named twice
 // counts once against maxLogResources, as Render's API admits a repeated one.
 func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequest, q *LogQuery, followed map[string]bool) (savedsearch.ResolvedScope, error) {
 	req.Resources = savedsearch.Distinct(req.Resources)
@@ -326,18 +342,14 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	}
 	q.projectScope = len(req.Resources) == 0
 	q.mixedResources = hasMixedLogResources(resolved.IDs)
-	if slices.Contains(q.Types, LogTypeRequest) {
-		wp, err := s.workspacePlanOf(ctx, resolved.WorkspaceID)
-		if err != nil {
-			return savedsearch.ResolvedScope{}, err
-		}
-		if wp.ok && !core.PlanAllows(wp.plan, core.FeatureRequestLogs) {
-			return savedsearch.ResolvedScope{}, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
-		}
-	}
 	readable, err := s.filterReadableLogResources(ctx, resolved.WorkspaceID, resolved.Resources, followed)
 	if err != nil {
 		return savedsearch.ResolvedScope{}, err
+	}
+	if slices.Contains(q.Types, LogTypeRequest) {
+		if err := s.requireReadableRequestLogsPlan(ctx, resolved.WorkspaceID, len(readable)); err != nil {
+			return savedsearch.ResolvedScope{}, err
+		}
 	}
 	resolved.Resources = readable
 	resolved.IDs = resourceIDs(readable)
