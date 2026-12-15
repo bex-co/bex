@@ -1,6 +1,6 @@
 # w1 · m1125 — A service's Settings sections are Render's, in Render's order
 
-**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** blocked (t001–t004 and t006–t008 done in `2d8a3a750e`, t005's frame fix in `c699a9fce7`; t005's production walk waits until production's pin carries `c699a9fce7`, then t009 closes out)
+**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** blocked (t001–t004 and t006–t008 done in `2d8a3a750e`; t005's frame fixes in `c699a9fce7` and `58ac6dad61`. Production's walk on pin `e65ee82b85b8` found the sections in Render's order in eight locales but the frames short in a Scale workspace, which `58ac6dad61` fixes; t005 walks production again once its pin carries `58ac6dad61`, then t009 closes out)
 
 ## Tasks (in order)
 
@@ -43,3 +43,11 @@ Total: **9 tasks, about 5h45m**.
 ## Triage (2026-12-14, `/loopx w1`)
 
 **Work.** The premise held on `main` at `5006fd1d27`: `settings-sections.ts` still put Deploy inside Build ("Build & Deploy" in the index), Registry Credential, Suspend and the cron job's Deploy Hook in sections of their own, Notifications before Health Checks and Log Stream last. Render's bundle, read again the same day under the entry `index-DIMk472h.js`, still has the order t001 records. DoD 4's production walk needs these commits on production, so the milestone parks on the pin once the rest has shipped.
+
+## Unblock (2026-12-15, `/loopx w1`)
+
+- **Affected:** t005 (its production walk) and t009.
+- **Source:** verified evidence, no user decision. The newest pin on `origin/main` is `02e4a6c9e7` (`chore(deploy): pin platform images to e65ee82b85b8`), and `git merge-base --is-ancestor c699a9fce7 e65ee82b85b8` succeeds. Production's `dashboard` Deployment has rolled out the image that pin names (`bex-dashboard@sha256:cc677e70a5c8…`).
+- **Remaining gates:** none. The production walk may create only Free fixtures, so it spends nothing; t005's rule against creating a cron job on production stands.
+- **Next:** t005's production walk as written (a disposable Free web service and a disposable static site in `bex-canary`, eight locales at 1440 and 390 px, and an existing first-party cron job if `bex-canary` has one), then t009 closes the milestone when DoD 4 holds.
+- **Outcome (same day):** the walk ran on pin `e65ee82b85b8` and parked again. In `bex-canary`, a Scale workspace, the frames left out Log Stream and drew Networking's below-Scale view, so DoD 4 did not hold; `58ac6dad61` fixes both, checked on dev-1 on Scale, Pro and Hobby ([t005](t005.md)). The gate is now ``pin must carry `58ac6dad61` ``.
