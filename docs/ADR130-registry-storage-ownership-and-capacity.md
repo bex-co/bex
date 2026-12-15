@@ -72,7 +72,19 @@ A new writer adds its row to this table, with what deletes its content, before i
 This replaces ADR060 D4's "growing the PVC before it fills again is an operational duty":
 
 - The volume's size, and the reason for it, live in `deploy/gitops/base/zot.yaml`. On 2026-12-15 it is 200 GiB. The app repositories that have not yet reached their plan's count of builds reach about 150 GiB when they do (an upper bound, since later builds share base layers). On top of that come sandbox content and in-flight layers.
-- The forecast is each App repository's plan count times its bytes per build, plus headroom for `snapshots/`. Alerts fire on the forecast against capacity and on days to full ([w9/m1171](../.pm/w9/m1171/README.md) t002).
+- The forecast is each App repository's plan count times its bytes per build, plus what the other repositories hold. Alerts fire on the forecast against capacity and on days to full ([w9/m1171](../.pm/w9/m1171/README.md) t002).
+- **The method** (`lego/operator/internal/registry/forecast.go`). Every hour the operator reads the catalog through the builder credential, then each repository's tags and manifests, at most 5,000 repositories and 20,000 reads a round. Each repository is one kind:
+  - `app_builds`: an App's image repository. Its builds are the distinct images its tags name; cosign's signature tags are left out. Its forecast is `shared + count × unique / builds`. `unique` is the bytes of the blobs only one of its builds uses, and `shared` is the rest. `count` is what retention keeps: the App's `app.bex.co/kept-builds`, else the catch-all's 10 live builds, or the 5 pushed ones for a Build Source. Below its count the repository grows by its mean new bytes per build, at its count it stays, and above it retention trims it. Later builds share more base layers than this assumes, so it is an upper bound.
+  - `build_cache` (`<repo>_cache`), `sandbox` (under `snapshots/`) and `other` (the rest): each at what it holds now. Sandbox content has no count to grow to: the sweep (D2) bounds a leak, and `ZotRegistryFullSoon` sees a burst.
+  - A blob's bytes are its manifest's `config.size` and `layers[].size` (D3's source). A blob that several repositories hold is split evenly between them, so the kinds sum to what Zot stores once.
+- **Series:**
+  - `bex_registry_forecast_bytes{kind}`, with no repository in a label;
+  - `bex_registry_capacity_bytes`, the volume claim's capacity;
+  - `bex_registry_forecast_success_timestamp_seconds`. A round that fails leaves the last values in place.
+  - `bex:zot_registry_days_to_full` is the days left at the last three days' rate, capped at 3650 when the volume is not growing.
+- **Alerts:**
+  - `ZotRegistryForecastOverCapacity` (warning) fires when the forecast stays over 85% of capacity for 6 hours.
+  - `ZotRegistryFullSoon` (warning) fires when the last three days' trend fills the volume within 14 days, for an hour.
 - `ZotRegistryFillingUp` (70%) and `ZotRegistryAlmostFull` (85%) stay as the last line, not the plan.
 
 ### D5 — A firing registry warning reaches the board

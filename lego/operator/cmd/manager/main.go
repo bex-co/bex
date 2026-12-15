@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -676,6 +677,25 @@ func setupAppReconciler(
 				setupLog.Error(err, "Failed to add runnable", "runnable", "sandbox-meter-creds")
 				os.Exit(1)
 			}
+		}
+		// The registry's size forecast (docs/ADR130 D4, w9/m1171 t002): hourly,
+		// through the builder's push credential, which reads every repository.
+		forecaster := &registry.Forecaster{
+			Apps:           mgr.GetClient(),
+			Client:         uncachedClient,
+			Registry:       appReconciler.Registry,
+			ZotNamespace:   appReconciler.PerAppRegistry.ZotNamespace,
+			RetentionCount: appReconciler.PerAppRegistry.RetentionCount,
+		}
+		if appReconciler.RegistryPushSecret != "" {
+			forecaster.PushSecret = client.ObjectKey{
+				Namespace: cmp.Or(appReconciler.BuildNamespace, appsNamespace),
+				Name:      appReconciler.RegistryPushSecret,
+			}
+		}
+		if err := mgr.Add(forecaster); err != nil {
+			setupLog.Error(err, "Failed to add runnable", "runnable", "registry-forecast")
+			os.Exit(1)
 		}
 	}
 }

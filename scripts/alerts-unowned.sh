@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Firing alerts that nothing owns (w9/m1171 t003; ADR130 D5 in
+# docs/ADR130-registry-storage-ownership-and-capacity.md: "a warning that fires
+# for a day becomes a board item"; docs/ADR010-observability.md § Three tiers,
+# "Silences persist" and "Ownership rule"). Run by w9's `alert-triage` routine
+# (.pm/w9/routine/README.md), which files one board note per line printed.
+#
+# Lists the alerts firing on production for at least
+# BEX_ALERTS_UNOWNED_MIN_AGE_HOURS hours and prints those no one owns. An alert
+# instance is owned when any of these holds:
+#   1. silence:   one of the silences muting it is active and its comment names
+#                 a .pm item id (w9/m1171, w9/160, w34-routine/012,
+#                 w10/m1181/t002, or a .pm/w9/m1171/README.md path);
+#   2. board:     `scripts/pm-search.py --open-only <alertname>` finds an open
+#                 or blocked item (done items do not own anything). pm-search
+#                 matches substrings, so an item naming FooBarHigh owns FooBar;
+#   3. allowlist: its alertname is owned by design (the table below).
+#
+# Output (stdout), one line per alertname with an unowned instance, sorted:
+#   <alertname> severity=<s|-> instances=<n> since=<earliest startsAt>
+#     labels=<k=v,... of the earliest instance, minus alertname/severity|-> runbook=<ref|->
+# (one line; shown wrapped here). Every line passes through
+# scripts/lib/public_log.py, so no tenant id, node name or IP reaches it.
+# Stderr carries one summary line.
+#
+# Alertmanager is read through `kubectl port-forward`, never the API server's
+# service proxy: the apiserver dials Pods from the control-plane host network,
+# which `monitoring`'s deny-tenant-ingress refuses, so proxied reads time out
+# (#99; scripts/alerting-heartbeat.sh).
+#
+# Exit: 0 read everything (whether or not anything is unowned) · 2 unreadable
+# input (UNREADABLE: no kubeconfig, port-forward or HTTP failure, a fixture
+# missing or not JSON, pm-search failing) or unusable environment (UNUSABLE:
+# missing tool, bad env value). An unreadable source is never "nothing firing".
+#
+# Env:
+#   KUBECONFIG                        production kubeconfig (live mode); fetch it with
+#                                     `bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`
+#   BEX_ALERTS_UNOWNED_MIN_AGE_HOURS  hours an alert must have fired to count (default 24)
+#   BEX_ALERTS_FIXTURE_DIR            self-test: read alerts.json and silences.json
+#                                     (Alertmanager v2 API shapes) from here instead
+#                                     of the cluster
+#   BEX_ALERTS_NOW                    tests only: "now" as RFC3339 (default: current UTC time)
+#   BEX_ALERTS_PM_ROOT                tests only: search this directory's .pm/ on disk
+#                                     instead of origin/main (pm-search's default;
+#                                     fetch first for a fresh board)
+#   PUBLIC_LOG_KEY                    public_log.py's hash key (default: the cluster's
+#                                     kube-system UID)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+FIXTURES="${BEX_ALERTS_FIXTURE_DIR:-}"
+MIN_AGE_HOURS="${BEX_ALERTS_UNOWNED_MIN_AGE_HOURS:-24}"
+NOW="${BEX_ALERTS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+PM_ROOT="${BEX_ALERTS_PM_ROOT:-}"
+AM_SVC="svc/prometheus-alertmanager"
+AM_PORT=9093
+# Inhibited alerts are left out: the alert inhibiting each one is listed itself,
+# and whoever owns that alert owns what it inhibits.
+ALERTS_PATH="/api/v2/alerts?active=true&silenced=true&inhibited=false&unprocessed=false"
+SILENCES_PATH="/api/v2/silences"
+
+# Alerts owned by design: firing is their normal state, or their owner is not
+# the platform. A row here needs a reason a reviewer can check.
+#   alertname                         reason
+allowlist() {
+  cat <<'EOF'
+Watchdog                            always fires: the alert pipeline's heartbeat (ADR010 § Alerting heartbeat)
+NodeDiskPressureRecovered           info, dashboard-only by design: a recovered DiskPressure episode stays visible for 6h
+TenantCustomDomainCertNotReady      info: the tenant's own custom-domain DNS, surfaced to the tenant, not platform work
+TenantCustomDomainCertExpiringSoon  info: the tenant's own custom-domain DNS, surfaced to the tenant, not platform work
+EOF
+}
+
+unusable() { echo "UNUSABLE: $*" >&2; exit 2; }
+unreadable() { echo "UNREADABLE: $*" >&2; exit 2; }
+for tool in jq python3; do command -v "$tool" >/dev/null || unusable "missing required command: $tool"; done
+if [ -z "$FIXTURES" ]; then
+  for tool in kubectl curl; do command -v "$tool" >/dev/null || unusable "missing required command: $tool"; done
+fi
+[[ "$MIN_AGE_HOURS" =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] \
+  || unusable "BEX_ALERTS_UNOWNED_MIN_AGE_HOURS must be a number of hours, got '$MIN_AGE_HOURS'"
+
+# epoch: an RFC3339 timestamp (fractional seconds, Z or ±hh:mm) in Unix seconds;
+# anything else is an error, never a silently dropped alert.
+# pmid: whether a text names a .pm item id.
+# shellcheck disable=SC2016 # jq source: its $ is jq's, not the shell's
+JQ_DEFS='
+def epoch:
+  if type != "string" then error("timestamp \(tojson) is not a string") else . end
+  | sub("\\.[0-9]+"; "")
+  | if test("Z$") then fromdateiso8601
+    else (capture("^(?<t>.+T[0-9:]+)(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
+          // error("timestamp \(tojson) is not RFC3339")) as $c
+      | ($c.t + "Z" | fromdateiso8601)
+        - (if $c.s == "+" then 1 else -1 end) * (($c.h | tonumber) * 3600 + ($c.m | tonumber) * 60)
+    end;
+def pmid: test("(^|[^A-Za-z0-9])w[0-9]+(-[a-z0-9]+)*/(m[0-9]+|[0-9]{3,})($|[^A-Za-z0-9])");
+def oneword: tostring | gsub("\\s+"; "_");
+'
+
+work="$(mktemp -d)"
+pf_pids=()
+cleanup() {
+  local pid
+  for pid in "${pf_pids[@]+"${pf_pids[@]}"}"; do kill "$pid" 2>/dev/null || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+jq -n --arg t "$NOW" "$JQ_DEFS"' $t | epoch' >/dev/null 2>&1 \
+  || unusable "BEX_ALERTS_NOW must be an RFC3339 time, got '$NOW'"
+
+# forward <service> <port> — start a port-forward in the background and set
+# $forward_url to its local base URL; on failure leave $forward_url empty and the
+# first error line in $forward_err. Runs in this shell (never inside $(...)) so
+# the pid reaches the exit trap.
+forward_url="" forward_err=""
+forward() {
+  local log="$work/${1##*/}.log" port
+  forward_url="" forward_err=""
+  kubectl -n monitoring port-forward "$1" ":$2" --request-timeout=20s >"$log" 2>&1 &
+  pf_pids+=("$!")
+  for _ in $(seq 1 40); do
+    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -1)"
+    [ -n "$port" ] && { forward_url="http://127.0.0.1:$port"; return 0; }
+    kill -0 "${pf_pids[${#pf_pids[@]}-1]}" 2>/dev/null || break
+    sleep 0.5
+  done
+  forward_err="$(grep -v '^Forwarding from' "$log" | head -1 || true)"
+  forward_err="${forward_err:-port-forward to $1 did not start within 20s}"
+  return 0
+}
+
+am_url=""
+if [ -z "$FIXTURES" ]; then
+  if [ -z "${KUBECONFIG:-}" ] || [ ! -r "$KUBECONFIG" ]; then
+    unreadable "no readable kubeconfig: set KUBECONFIG to production's (bash scripts/fetch-app-kubeconfig.sh <path outside the repo>)"
+  fi
+  forward "$AM_SVC" "$AM_PORT"
+  [ -n "$forward_url" ] || unreadable "Alertmanager port-forward failed: $forward_err"
+  am_url="$forward_url"
+fi
+
+# read_json <api-path> <file> — Alertmanager's answer (or the fixture file) in
+# $work/<file>. Anything but one JSON array is unreadable.
+read_json() {
+  local dest="$work/$2"
+  if [ -n "$FIXTURES" ]; then
+    cp "$FIXTURES/$2" "$dest" 2>/dev/null || unreadable "$2 is missing from BEX_ALERTS_FIXTURE_DIR"
+  else
+    curl -sS --fail --max-time 20 "$am_url$1" >"$dest" 2>"$work/curl.err" \
+      || unreadable "GET ${1%%\?*} from Alertmanager failed: $(head -1 "$work/curl.err")"
+  fi
+  jq -se 'length == 1 and (.[0] | type == "array")' "$dest" >/dev/null 2>&1 \
+    || unreadable "$2 is not one JSON array (Alertmanager v2 API output)"
+}
+read_json "$ALERTS_PATH" alerts.json
+read_json "$SILENCES_PATH" silences.json
+
+# Classify every firing instance by the silence and allowlist rules; the board
+# rule needs pm-search, so it runs below on what is still unowned.
+allow_json="$(allowlist | awk '{ print $1 }' | jq -R . | jq -sc .)"
+jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" \
+  --argjson allow "$allow_json" --arg now "$NOW" --argjson minh "$MIN_AGE_HOURS" "$JQ_DEFS"'
+  ($now | epoch) as $now
+  | ($s[0] | map({key: (.id | tostring), value: .}) | from_entries) as $silence
+  | [$a[0][]
+      | select(.status.state == "active" or .status.state == "suppressed")
+      | select((.status.inhibitedBy // []) | length == 0)] as $firing
+  | {firing: ($firing | length),
+     considered: [$firing[]
+       | (.startsAt | epoch) as $start
+       | select($now - $start >= $minh * 3600)
+       | (.labels.alertname // "-" | oneword) as $name
+       | {name: $name, start: $start,
+          severity: (.labels.severity // "-" | oneword),
+          labels: ([.labels | to_entries[] | select(.key != "alertname" and .key != "severity")]
+                   | sort_by(.key) | map("\(.key)=\(.value | oneword)") | join(",")
+                   | if . == "" then "-" else . end),
+          runbook: ((.annotations.runbook_url // "" | oneword) as $url
+                    | if $url != "" then $url
+                      else [.annotations.description // "" | tostring
+                            | capture("Runbook:\\s*(?<r>\\S+)") | .r | sub("[.)]+$"; "")
+                            | select(. != "")] | first // "-"
+                      end),
+          owner: (if any($allow[]; . == $name) then "allowlist"
+                  elif any((.status.silencedBy // [])[];
+                           ($silence[tostring] // {}) | .status.state == "active" and (.comment // "" | tostring | pmid))
+                  then "silence"
+                  else "unowned" end)}]}
+' >"$work/classified.json" 2>"$work/jq.err" \
+  || unreadable "alerts.json or silences.json is not Alertmanager v2 API output: $(head -1 "$work/jq.err")"
+
+pm_args=(--open-only --json)
+if [ -n "$PM_ROOT" ]; then pm_args+=(--root "$PM_ROOT" --rev WORKTREE); fi
+jq -r '[.considered[] | select(.owner == "unowned" and .name != "-") | .name] | unique[]' \
+  "$work/classified.json" >"$work/candidates"
+board=()
+while IFS= read -r name; do
+  found="$(python3 "$here/pm-search.py" "${pm_args[@]}" "$name" 2>"$work/pm.err")" \
+    || unreadable "pm-search failed for $name: $(head -1 "$work/pm.err")"
+  hits="$(printf '%s' "$found" | jq -r '.counts.open + .counts.blocked | numbers' 2>/dev/null)" || hits=""
+  [[ "$hits" =~ ^[0-9]+$ ]] || unreadable "pm-search answered for $name without open and blocked counts"
+  if [ "$hits" -gt 0 ]; then board+=("$name"); fi
+done <"$work/candidates"
+
+jq --argjson board "$(jq -nc '$ARGS.positional' --args "${board[@]+"${board[@]}"}")" '
+  .considered |= map(.name as $n
+    | if .owner == "unowned" and any($board[]; . == $n) then .owner = "board" else . end)
+' "$work/classified.json" >"$work/owned.json"
+
+jq -r '
+  [.considered[] | select(.owner == "unowned")] | group_by(.name)[]
+  | length as $n | sort_by(.start, .labels) | .[0]
+  | "\(.name) severity=\(.severity) instances=\($n) since=\(.start | floor | todate) labels=\(.labels) runbook=\(.runbook)"
+' "$work/owned.json" >"$work/lines"
+if [ -s "$work/lines" ]; then
+  python3 "$here/lib/public_log.py" <"$work/lines" >"$work/public" 2>"$work/redact.err" \
+    || unreadable "public_log.py could not redact the output: $(head -1 "$work/redact.err")"
+  cat "$work/public"
+fi
+
+jq -r --arg h "$MIN_AGE_HOURS" '
+  .considered as $c
+  | ([$c[] | select(.owner == "unowned") | .name] | unique | length) as $names
+  | def count($o): [$c[] | select(.owner == $o)] | length;
+  "alerts-unowned: \($c | length) firing for \($h)h+: \(count("silence")) owned by a silence, \(count("board")) by a board item, \(count("allowlist")) allowlisted, \(count("unowned")) unowned (\($names) line(s)); \(.firing - ($c | length)) firing under \($h)h not considered"
+' "$work/owned.json" >&2

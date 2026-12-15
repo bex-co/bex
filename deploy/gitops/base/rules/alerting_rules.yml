@@ -518,6 +518,47 @@ groups:
           summary: "Zot registry PVC {{ $labels.persistentvolumeclaim }} is almost full"
           description: "The Zot OCI registry PVC is >85% full or has <10 GiB available; new image pushes can fail with HTTP 500. Grow the PVC immediately and verify retention/GC is reclaiming old layers."
 
+      # The volume's size is forecast, not grown when the two alerts above
+      # fire (docs/ADR130 D4, w9/m1171 t002); they stay as the last line. The
+      # operator reads every repository hourly and exports what Zot will hold
+      # once each App repository keeps its plan's count of builds
+      # (bex_registry_forecast_bytes by kind, an upper bound), beside the
+      # volume claim's capacity. 6h rides out a round that reads a burst of
+      # sandbox images the sweep then deletes.
+      - alert: ZotRegistryForecastOverCapacity
+        expr: |
+          sum(bex_registry_forecast_bytes) > 0.85 * max(bex_registry_capacity_bytes)
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zot's forecast, {{ $value | humanize1024 }}B, is over 85% of its volume"
+          description: "Once every App repository keeps its plan's count of builds (5, 15 or 30, as on Render), Zot will hold more than 85% of its volume. Read which kind grew with sum by (kind) (bex_registry_forecast_bytes) (app_builds, build_cache, sandbox, other), then grow the volume claim and record the size and its reason in deploy/gitops/base/zot.yaml before pushes reach ZotRegistryAlmostFull. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
+      # Days until the registry's volume is full at its last three days' rate,
+      # capped at 3650 when it is not growing (w9/m1171 t002).
+      - record: bex:zot_registry_days_to_full
+        expr: |
+          clamp_max(
+            kubelet_volume_stats_available_bytes{namespace="bex-registry"}
+            / clamp_min(deriv(kubelet_volume_stats_used_bytes{namespace="bex-registry"}[3d]), 1)
+            / 86400,
+            3650
+          )
+
+      # The observed growth, where the forecast is the planned one: at the
+      # last three days' rate the volume is full within 14 days.
+      - alert: ZotRegistryFullSoon
+        expr: |
+          predict_linear(kubelet_volume_stats_used_bytes{namespace="bex-registry"}[3d], 14 * 86400)
+          > kubelet_volume_stats_capacity_bytes{namespace="bex-registry"}
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zot registry PVC {{ $labels.persistentvolumeclaim }} fills within 14 days at its last three days' rate"
+          description: "At the growth of the last three days the registry's volume is full within 14 days (bex:zot_registry_days_to_full has the figure). Growth the forecast does not plan for is a leak: compare bex_registry_forecast_bytes by kind with the unowned bytes of bex_sandbox_registry_bytes and the orphan sweep's report, then delete what no one owns or grow the volume claim in deploy/gitops/base/zot.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
       # Zot is a StatefulSet, so PlatformDeploymentNotReady (kube_deployment_*)
       # never covers it, and PlatformPodCrashLooping needs 10m of
       # CrashLoopBackOff, so it misses Pending, a failed volume mount and plain

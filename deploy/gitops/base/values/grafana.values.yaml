@@ -9077,6 +9077,46 @@ dashboards:
                "legendFormat": "{{kind}} {{owner_state}}"
               }
              ]
+            },
+            {
+             "id": 29,
+             "type": "timeseries",
+             "title": "Zot registry forecast vs capacity",
+             "description": "What Zot will hold once each App repository keeps its plan's count of builds (5, 15 or 30), read hourly by the operator (docs/ADR130 D4): the total and each kind (app_builds, build_cache, sandbox, other), an upper bound. ZotRegistryForecastOverCapacity fires when the total stays over the 85% line for 6h; grow the volume claim in deploy/gitops/base/zot.yaml before then. Days to full at the last three days' rate is bex:zot_registry_days_to_full (ZotRegistryFullSoon under 14).",
+             "gridPos": {
+              "h": 8,
+              "w": 12,
+              "x": 12,
+              "y": 132
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "bytes",
+               "min": 0
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "sum(max by (kind) (bex_registry_forecast_bytes))",
+               "legendFormat": "forecast"
+              },
+              {
+               "refId": "B",
+               "expr": "max by (kind) (bex_registry_forecast_bytes)",
+               "legendFormat": "{{kind}}"
+              },
+              {
+               "refId": "C",
+               "expr": "0.85 * max(bex_registry_capacity_bytes)",
+               "legendFormat": "85% of capacity"
+              }
+             ]
             }
           ]
         }

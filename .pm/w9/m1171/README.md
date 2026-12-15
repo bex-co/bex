@@ -7,15 +7,15 @@
 - a warning that fires with no board item owning it becomes one;
 - the evidence decides whether `snapshots/` needs a volume of its own.
 
-The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** todo
+The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** todo (t002 and t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Switch the per-sandbox sweep from report to delete after a clean week](t001.md) | 1h | w9/m1170/t008 |
-| t002 | [Forecast the registry's size and alert on the forecast and on days to full](t002.md) | 2h30m | w9/m1170/t005 |
-| t003 | [A firing warning that no board item owns is filed by a w9 routine](t003.md) | 2h | — |
+| t002 | [Forecast the registry's size and alert on the forecast and on days to full](done/t002.md) — **DONE** | 2h30m | w9/m1170/t005 |
+| t003 | [A firing warning that no board item owns is filed by a w9 routine](done/t003.md) — **DONE** | 2h | — |
 | t004 | [Decide whether `snapshots/` needs its own volume](t004.md) | 45m | t001, t002 |
 | t005 | [Production: a planted orphan is deleted, the forecast reads true, and the routine ran](t005.md) | 45m | t001, t002, t003 |
 | t006 | [Simplify](t006.md) | 15m | t005 |

@@ -293,6 +293,9 @@ jobs:
       # w3/m174: the out-of-cluster alert-pipeline heartbeat.
       - name: Alerting heartbeat self-test
         run: bash scripts/alerting-heartbeat.test.sh
+      # w9/m1171 t003 (ADR130 D5): the alert-to-board routine's matcher.
+      - name: Unowned-alert matcher self-test
+        run: bash scripts/alerts-unowned.test.sh
       # The daily CI-red-streak job is the thing that would have caught
       # `gitops (render)` shipping broken and staying red for five days. Its
       # arithmetic has one edge case that decides whether it reports anything at
