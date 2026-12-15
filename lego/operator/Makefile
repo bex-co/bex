@@ -151,8 +151,13 @@ lint-fix: golangci-lint ## Run golangci-lint --fix over all modules (operator + 
 	cd ../cli && "$(GOLANGCI_LINT)" run --fix
 
 .PHONY: lint-config
-lint-config: golangci-lint ## Verify golangci-lint linter configuration
-	"$(GOLANGCI_LINT)" config verify
+lint-config: golangci-lint ## Verify all module configs allow concurrent lint runs
+	@for module in . ../backend ../types ../cli; do \
+		config="$$module/.golangci.yml"; \
+		"$(GOLANGCI_LINT)" config verify --config "$$config" || exit 1; \
+		grep -Eq '^[[:space:]]+allow-parallel-runners:[[:space:]]+true[[:space:]]*$$' "$$config" || \
+			{ echo "$$config must allow parallel runners so checkouts can lint concurrently" >&2; exit 1; }; \
+	done
 
 ##@ Build
 

@@ -6,6 +6,8 @@
 # golangci-lint's implicit default; it is spelled out so adding depguard takes
 # nothing else away.
 version: "2"
+run:
+  allow-parallel-runners: true
 linters:
   default: standard
   enable:

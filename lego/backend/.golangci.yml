@@ -4,6 +4,8 @@
 # than attempting a repo-wide style sweep. Keep it green so `make lint` stays
 # trusted.
 version: "2"
+run:
+  allow-parallel-runners: true
 linters:
   default: none
   enable:
