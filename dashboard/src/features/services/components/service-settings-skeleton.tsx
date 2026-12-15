@@ -33,6 +33,7 @@ import { cn } from "@/common/lib/utils/utils";
 import { SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS } from "@/features/notifications/lib/notification-levels";
 import { ComputePlanSectionSkeleton } from "@/features/services/components/compute-plan-frames";
 import { FreeUsageNoticeSkeleton } from "@/features/services/components/free-service-notices";
+import { PaidOnlyFooterSkeleton } from "@/features/services/components/paid-only-section";
 import {
   commandPromptPrefix,
   rootDirPrefix,
@@ -652,10 +653,8 @@ function DeployCardSkeleton({
       hint={t("services.preDeployHint")}
       valuePrefix={commandPromptPrefix(rootDir)}
       optional
+      // Render's locked input: the lock sits inside the input's box.
       disabled={preDeployPaidOnly}
-      underRowText={
-        preDeployPaidOnly ? t("services.preDeployPaidOnly") : undefined
-      }
     />
   ) : null;
   const commandRow = showCommand ? (
@@ -1252,7 +1251,7 @@ function EdgeCachingCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
-  const { savedPaid, isFree, pendingStop, pendingActivate } =
+  const { savedPaid, gated, pendingStop, pendingActivate } =
     edgeCachePlanState(service);
 
   return (
@@ -1286,17 +1285,17 @@ function EdgeCachingCardSkeleton({
               </div>
             ))}
           </div>
-          <p className="relative w-fit text-sm">
-            <ReservedText>
-              {isFree
-                ? `${t("services.edgeCachingPaidOnly")} ${t("services.edgeCachingUpgradePlan")}`
-                : pendingStop
-                  ? t("services.edgeCachingPendingStop")
-                  : !savedPaid
-                    ? t("services.edgeCachingPaidOnly")
-                    : t("services.edgeCachingPurgeOnDeploy")}
-            </ReservedText>
-          </p>
+          {pendingStop || savedPaid ? (
+            <p className="relative w-fit text-sm">
+              <ReservedText>
+                {t(
+                  pendingStop
+                    ? "services.edgeCachingPendingStop"
+                    : "services.edgeCachingPurgeOnDeploy",
+                )}
+              </ReservedText>
+            </p>
+          ) : null}
           {pendingActivate ? (
             <p className="relative w-fit text-sm">
               <ReservedText>
@@ -1322,6 +1321,9 @@ function EdgeCachingCardSkeleton({
           </ReservedButton>
         </div>
       </CardContent>
+      {gated ? (
+        <PaidOnlyFooterSkeleton message={t("services.edgeCachingPaidOnly")} />
+      ) : null}
     </Card>
   );
 }
@@ -1354,11 +1356,7 @@ function MaintenanceCardSkeleton({
             </div>
             <p className="relative mt-1 w-fit text-sm">
               <ReservedText>
-                {t(
-                  eligible
-                    ? "services.maintenanceModeSwitchHint"
-                    : "services.maintenanceModePaidOnly",
-                )}
+                {t("services.maintenanceModeSwitchHint")}
               </ReservedText>
             </p>
           </div>
@@ -1370,6 +1368,11 @@ function MaintenanceCardSkeleton({
           disabled={!eligible}
         />
       </CardContent>
+      {eligible ? null : (
+        <PaidOnlyFooterSkeleton
+          message={t("services.maintenanceModePaidOnly")}
+        />
+      )}
     </Card>
   );
 }

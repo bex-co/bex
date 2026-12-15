@@ -2868,7 +2868,7 @@ describe("NewServicePage Advanced: Health Check Path and Pre-Deploy Command (w4/
     },
   );
 
-  it("disables Pre-Deploy Command on Free with Settings' reason, and enables it on a paid plan", async () => {
+  it("disables Pre-Deploy Command on Free with Render's sentence, and enables it on a paid plan", async () => {
     const user = userEvent.setup();
     renderPage();
     await pickRepo(user);
@@ -2877,14 +2877,16 @@ describe("NewServicePage Advanced: Health Check Path and Pre-Deploy Command (w4/
     expect(preDeploy()).toBeDisabled();
     expect(preDeploy()).toHaveAccessibleDescription(
       expect.stringContaining(
-        "Pre-deploy commands are available on paid plans.",
+        "Pre-Deploy Command is available for paid instances only.",
       ),
     );
 
     await user.click(screen.getByRole("radio", { name: /Starter/i }));
     expect(preDeploy()).toBeEnabled();
     expect(
-      screen.queryByText("Pre-deploy commands are available on paid plans."),
+      screen.queryByText(
+        "Pre-Deploy Command is available for paid instances only.",
+      ),
     ).not.toBeInTheDocument();
   });
 

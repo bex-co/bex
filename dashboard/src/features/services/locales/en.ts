@@ -2925,8 +2925,24 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Maintenance-mode section hint text next to the switch",
   },
   "services.maintenanceModePaidOnly": {
-    message: "Maintenance mode is available on paid web service plans.",
-    description: "Maintenance mode free-plan eligibility note",
+    message: "Maintenance mode is only available for paid instances.",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "Paid",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "Upgrade",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "Gated feature",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Toggle maintenance mode",
@@ -3028,8 +3044,9 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message: "Edge caching is not available for free web services.",
-    description: "Edge-caching free-plan eligibility note",
+    message: "Edge Caching is only available for paid instances.",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "Save edge caching",
@@ -3104,11 +3121,6 @@ const enServices: Record<string, TranslationEntry> = {
       "Edge caching remains active until your next deploy applies the Free plan.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "Upgrade compute plan",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "Recent cache activity",
@@ -3897,9 +3909,9 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Build & Deploy: help text for the pre-deploy command field",
   },
   "services.preDeployPaidOnly": {
-    message: "Pre-deploy commands are available on paid plans.",
+    message: "Pre-Deploy Command is available for paid instances only.",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "e.g. npm run migrate",

@@ -6,7 +6,6 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-  CardContent,
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -18,6 +17,10 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  PaidOnlyCardContent,
+  PaidOnlyFooter,
+} from "@/features/services/components/paid-only-section";
 import {
   EDGE_CACHE_RENDER_EVENT_TYPES,
   type EdgeCacheEventView,
@@ -144,7 +147,9 @@ export interface EdgeCachingSectionProps {
  * (none, common static files, or every eligible response), saved explicitly
  * with Render's enable/widen confirmation dialog, plus a confirmed purge while
  * the running plan is actively caching and a compact recent-activity strip.
- * web_service only; the Settings page gates rendering by type.
+ * On a Free plan it is Render's paid-only section: the rows dimmed and inert
+ * under "Edge Caching is only available for paid instances." and Upgrade
+ * (w1/m1126). web_service only; the Settings page gates rendering by type.
  */
 export function EdgeCachingSection({
   serviceId,
@@ -168,7 +173,7 @@ export function EdgeCachingSection({
     savedPaid,
     savedProfile: saved,
     canPurge,
-    isFree,
+    gated,
     pendingActivate,
     pendingStop,
   } = edgeCachePlanState({
@@ -221,7 +226,7 @@ export function EdgeCachingSection({
           {t("services.edgeCachingDescription")}
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <PaidOnlyCardContent gated={gated} className="space-y-4">
         <div className="space-y-2">
           <div id="edge-caching-file-types" className="text-sm font-medium">
             {t("services.edgeCachingFileTypesLabel")}
@@ -264,36 +269,22 @@ export function EdgeCachingSection({
               );
             })}
           </div>
-          {isFree ? (
-            <p className="text-muted-foreground text-sm">
-              {t("services.edgeCachingPaidOnly")}{" "}
-              <Link
-                to="/services/$serviceId/compute"
-                params={{ serviceId }}
-                className="text-primary font-medium underline-offset-4 hover:underline"
-              >
-                {t("services.edgeCachingUpgradePlan")}
-              </Link>
-            </p>
-          ) : pendingStop ? (
+          {/* A gated section says why in its footer. */}
+          {pendingStop ? (
             <p className="text-muted-foreground text-sm">
               {t("services.edgeCachingPendingStop")}
             </p>
-          ) : !savedPaid ? (
-            <p className="text-muted-foreground text-sm">
-              {t("services.edgeCachingPaidOnly")}
-            </p>
-          ) : (
+          ) : savedPaid ? (
             <p className="text-muted-foreground text-sm">
               {t("services.edgeCachingPurgeOnDeploy")}
             </p>
-          )}
+          ) : null}
           {pendingActivate ? (
             <p className="text-muted-foreground text-sm">
               {t("services.edgeCachingPendingActivate")}
             </p>
           ) : null}
-          {/* The plan line already explains a free service's locked picker. */}
+          {/* The plan already explains a free service's locked picker. */}
           {savedPaid && createReason ? (
             <p className="text-muted-foreground text-sm">{createReason}</p>
           ) : null}
@@ -329,7 +320,13 @@ export function EdgeCachingSection({
             events={visibleEvents}
           />
         ) : null}
-      </CardContent>
+      </PaidOnlyCardContent>
+      {gated ? (
+        <PaidOnlyFooter
+          serviceId={serviceId}
+          message={t("services.edgeCachingPaidOnly")}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmEnable}

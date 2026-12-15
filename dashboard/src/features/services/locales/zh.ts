@@ -2844,8 +2844,24 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Maintenance-mode section hint text next to the switch",
   },
   "services.maintenanceModePaidOnly": {
-    message: "维护模式仅适用于付费 Web 服务套餐。",
-    description: "Maintenance mode free-plan eligibility note",
+    message: "维护模式仅适用于付费实例。",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "付费",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "升级",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "受限功能",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "切换维护模式",
@@ -2946,8 +2962,9 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message: "免费 Web 服务不支持边缘缓存。",
-    description: "Edge-caching free-plan eligibility note",
+    message: "边缘缓存仅适用于付费实例。",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "保存边缘缓存设置",
@@ -3020,11 +3037,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "在下次部署应用 Free 套餐前，边缘缓存仍会保持启用。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "升级计算套餐",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "近期缓存动态",
@@ -3799,9 +3811,9 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Build & Deploy: help text for the pre-deploy command field",
   },
   "services.preDeployPaidOnly": {
-    message: "付费套餐才可使用预部署命令。",
+    message: "预部署命令仅适用于付费实例。",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "例如 npm run migrate",

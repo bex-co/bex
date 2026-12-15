@@ -45,8 +45,9 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions("app");
 });
 
@@ -2388,4 +2389,82 @@ describe("Settings → General has no idle window (w1/m1124)", () => {
         .map(([name]) => name),
     ).toEqual([]);
   });
+});
+
+// w1/m1126: on a Free web service, Edge Caching and Maintenance Mode are
+// Render's paid-only sections (rows dimmed under a footer with the Paid
+// badge, Render's sentence and Upgrade), and Pre-Deploy Command is Render's
+// locked input. The loading frame draws the same footers where the page does,
+// and a paid service's page and frame draw none.
+describe("A Free web service's paid-only settings (w1/m1126)", () => {
+  const GATED = {
+    "edge-caching": "Edge Caching is only available for paid instances.",
+    maintenance: "Maintenance mode is only available for paid instances.",
+  };
+  const REPO = {
+    repo: "https://github.com/acme/app",
+    branch: "main",
+    runtime: "node",
+    builder: "native",
+  };
+
+  it.each([
+    ["Free", "free", true],
+    ["paid", "starter", false],
+  ])(
+    "a %s web service's page and loading frame agree on the gates",
+    async (_, plan, gated) => {
+      const service = svc({ plan, ...REPO });
+      serverState.service = service;
+      const page = renderSettings();
+      await screen.findByText("Maintenance Mode", {
+        selector: '[data-slot="card-title"]',
+      });
+
+      const footers = (root: ParentNode, selector: string) =>
+        Object.keys(GATED).map((id) =>
+          [
+            ...root.querySelectorAll<HTMLElement>(
+              `${selector.replace("ID", id)} ${
+                root === document
+                  ? '[data-paid-only="footer"]'
+                  : '[data-skeleton-item="paid-only-footer"]'
+              }`,
+            ),
+          ].map((footer) => [footer.className, footer.textContent]),
+        );
+      const ready = footers(document, "#ID");
+      expect(ready).toEqual(
+        Object.values(GATED).map((sentence) =>
+          gated ? [[expect.any(String), `Paid${sentence}Upgrade`]] : [],
+        ),
+      );
+      for (const id of Object.keys(GATED)) {
+        const body = document.querySelector(
+          `#${id} [data-slot="card-content"]`,
+        );
+        expect(body?.hasAttribute("inert")).toBe(gated);
+      }
+      // Pre-Deploy Command: the lock and its tooltip instead of a line.
+      const deploy = document.getElementById("deploy") as HTMLElement;
+      expect(
+        within(deploy).queryByRole("button", { name: "Gated feature" }) !==
+          null,
+      ).toBe(gated);
+      expect(
+        within(deploy).queryByRole("button", {
+          name: "Edit Pre-Deploy Command",
+        }) !== null,
+      ).toBe(!gated);
+      page.unmount();
+
+      const { container } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      expect(footers(container, '[data-skeleton-region="ID"]')).toEqual(ready);
+      expect(
+        container.querySelector('[data-skeleton-region="deploy"]'),
+      ).not.toHaveTextContent(/paid/i);
+    },
+  );
 });

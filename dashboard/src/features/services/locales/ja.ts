@@ -2921,8 +2921,24 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Maintenance-mode section hint text next to the switch",
   },
   "services.maintenanceModePaidOnly": {
-    message: "メンテナンスモードは、有料の Web Service プランで利用できます。",
-    description: "Maintenance mode free-plan eligibility note",
+    message: "メンテナンスモードは有料インスタンスでのみ利用できます。",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "有料",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "アップグレード",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "制限された機能",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "メンテナンスモードを切り替え",
@@ -3025,8 +3041,9 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message: "エッジキャッシュは、無料の Web サービスでは利用できません。",
-    description: "Edge-caching free-plan eligibility note",
+    message: "エッジキャッシュは有料インスタンスでのみ利用できます。",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "エッジキャッシュを保存",
@@ -3101,11 +3118,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "次回のデプロイで Free プランが適用されるまで、エッジキャッシュは有効なままです。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "コンピュートプランをアップグレード",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "最近のキャッシュアクティビティ",
@@ -3902,9 +3914,9 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Build & Deploy: help text for the pre-deploy command field",
   },
   "services.preDeployPaidOnly": {
-    message: "プレデプロイコマンドは有料プランで利用できます。",
+    message: "プレデプロイコマンドは有料インスタンスでのみ利用できます。",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "例: npm run migrate",

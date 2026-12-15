@@ -266,6 +266,9 @@ describe("BuildDeploySection", () => {
     expect(setAutoDeployTrigger).toHaveBeenCalledWith("cron-bds", "commit");
   });
 
+  // Render's GatedInput (w1/m1126): on a Free service with no command the
+  // Pre-Deploy row is locked, and its lock's tooltip says why. A legacy
+  // command stays editable so it can be cleared.
   it.each([
     ["a Free service with no command", true, null, false],
     ["a Free service with a legacy command", true, "npm run migrate", true],
@@ -286,16 +289,73 @@ describe("BuildDeploySection", () => {
       const edit = screen.queryByRole("button", {
         name: "Edit Pre-Deploy Command",
       });
-      if (editable) {
-        expect(edit).toBeInTheDocument();
-      } else {
-        expect(edit).not.toBeInTheDocument();
+      const lock = screen.queryByRole("button", { name: "Gated feature" });
+      expect(edit !== null).toBe(editable);
+      expect(lock !== null).toBe(!editable);
+      if (!editable) {
         expect(
-          screen.getByText("Pre-deploy commands are available on paid plans."),
-        ).toBeInTheDocument();
+          screen.getByRole("textbox", { name: "Pre-Deploy Command" }),
+        ).toBeDisabled();
       }
+      // The reason is the lock's tooltip, never a line under the row.
+      expect(
+        screen.queryByText(
+          "Pre-Deploy Command is available for paid instances only.",
+        ),
+      ).toBeNull();
     },
   );
+
+  it("shows Render's sentence when the Free Pre-Deploy lock is focused", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="app"
+        rootDir={null}
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={true}
+        freePlan
+      />,
+    );
+    const lock = screen.getByRole("button", { name: "Gated feature" });
+    // The lock sits inside the input's box, after the input.
+    expect(lock.closest("[data-gated-input]")).toContainElement(
+      screen.getByRole("textbox", { name: "Pre-Deploy Command" }),
+    );
+    await user.tab();
+    while (document.activeElement !== lock) await user.tab();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Pre-Deploy Command is available for paid instances only.",
+    );
+  });
+
+  it("lets a Free service clear its legacy Pre-Deploy Command", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="app"
+        rootDir={null}
+        autoDeploy={false}
+        preDeployCommand="npm run migrate"
+        showPreDeployCommand={true}
+        freePlan
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Edit Pre-Deploy Command" }),
+    );
+    await user.clear(
+      screen.getByRole("textbox", { name: "Pre-Deploy Command" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Save changes",
+      }),
+    );
+    expect(setPreDeployCommand).toHaveBeenCalledWith("app", "");
+  });
 
   // Render's role table gives a Contributor no "Modify service
   // configuration": every row here, Auto-Deploy and Build Filters included,

@@ -30,7 +30,11 @@ export interface EdgeCachePlanState {
   activeProfile: CacheProfile;
   savedProfile: CacheProfile;
   canPurge: boolean;
-  isFree: boolean;
+  /**
+   * Render's paid-only gate (w1/m1126): the saved plan is Free and nothing the
+   * running plan still caches can be purged, so every control is locked.
+   */
+  gated: boolean;
   pendingActivate: boolean;
   pendingStop: boolean;
 }
@@ -55,14 +59,16 @@ export function edgeCachePlanState(input: {
       ? (input.savedCacheProfile ?? input.cacheProfile)
       : input.cacheProfile,
   );
+  const canPurge = runningPaid && activeProfile !== "no-cache";
+  const pendingStop = !savedPaid && canPurge;
   return {
     savedPaid,
     runningPaid,
     activeProfile,
     savedProfile,
-    canPurge: runningPaid && activeProfile !== "no-cache",
-    isFree: !savedPaid && !runningPaid,
+    canPurge,
+    gated: !savedPaid && !pendingStop,
     pendingActivate: savedPaid && !runningPaid && savedProfile !== "no-cache",
-    pendingStop: !savedPaid && runningPaid && activeProfile !== "no-cache",
+    pendingStop,
   };
 }

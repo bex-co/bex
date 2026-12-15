@@ -2970,8 +2970,24 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Maintenance-mode section hint text next to the switch",
   },
   "services.maintenanceModePaidOnly": {
-    message: "Режим обслуживания доступен на платных тарифах Web Service.",
-    description: "Maintenance mode free-plan eligibility note",
+    message: "Режим обслуживания доступен только для платных инстансов.",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "Платный",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "Повысить тариф",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "Недоступная функция",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Переключить режим обслуживания",
@@ -3073,8 +3089,9 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message: "Edge-кеширование недоступно для бесплатных Web Service.",
-    description: "Edge-caching free-plan eligibility note",
+    message: "Edge-кеширование доступно только для платных инстансов.",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "Сохранить edge-кеширование",
@@ -3149,11 +3166,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "Edge-кеширование остаётся активным, пока следующий деплой не применит тариф Free.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "Перейти на платный тариф",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "Последние действия с кешем",
@@ -3945,9 +3957,9 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Build & Deploy: help text for the pre-deploy command field",
   },
   "services.preDeployPaidOnly": {
-    message: "Команды перед деплоем доступны на платных тарифах.",
+    message: "Команда перед деплоем доступна только для платных инстансов.",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "напр. npm run migrate",

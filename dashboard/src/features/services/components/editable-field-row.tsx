@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ChevronDown, Loader2, Pencil } from "lucide-react";
+import { ChevronDown, Loader2, Lock, Pencil } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { Button } from "@/common/components/ui/button";
@@ -20,6 +20,11 @@ import {
 } from "@/common/components/ui/select";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Combobox, type ComboboxOption } from "@/common/components/ui/combobox";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
@@ -56,12 +61,18 @@ export interface EditableFieldRowProps {
   mono?: boolean;
   busy?: boolean;
   /** When true, the field is not editable: the input stays disabled and the
-   *  pencil is hidden (e.g. a paid-plan-only field on the free plan). */
+   *  pencil is hidden (e.g. a field the caller's role cannot change). */
   disabled?: boolean;
   /** Why the field is disabled — shown as a muted line beneath the row so a
    *  member whose role can't edit it learns why instead of hitting a 403 on
    *  save (w9/m84). Only rendered when `disabled` is also true. */
   disabledReason?: ReactNode;
+  /**
+   * Render's GatedInput (w1/m1126): the field is disabled, with a lock inside
+   * its right edge whose tooltip says why, such as a paid-only field on a
+   * Free plan. Text input only.
+   */
+  gated?: ReactNode;
   type?: "text" | "number";
   min?: number;
   max?: number;
@@ -139,8 +150,9 @@ export function EditableFieldRow({
   placeholder,
   mono = false,
   busy = false,
-  disabled = false,
+  disabled: disabledProp = false,
   disabledReason,
+  gated,
   type = "text",
   min,
   max,
@@ -172,6 +184,7 @@ export function EditableFieldRow({
   // focus to the restored pencil — never on mount, a server refresh, or a
   // save (w4/293).
   const restoreFocusRef = useRef(false);
+  const disabled = disabledProp || gated != null;
   const editable = !disabled;
   // The disabled control always shows the persisted value; the draft only
   // exists while editing (seeded on Edit), so an external value update never
@@ -358,34 +371,38 @@ export function EditableFieldRow({
             </SelectContent>
           </Select>
         ) : (
-          <Input
-            ref={inputRef}
-            type={type}
-            min={min}
-            max={max}
-            step={step}
-            value={shown}
-            disabled={disabled || !editing || busy}
-            aria-label={label}
-            aria-invalid={validationError !== null || undefined}
-            aria-describedby={validationError !== null ? errorId : undefined}
-            placeholder={placeholder}
-            autoComplete="off"
-            className={cn(
-              "flex-1",
-              editingLineClass,
-              mono && "font-mono text-sm",
-              readModeClass,
-            )}
-            onChange={(event) => updateDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                requestSave();
-              }
-              if (event.key === "Escape") cancel();
-            }}
-          />
+          <GatedControl message={gated}>
+            <Input
+              ref={inputRef}
+              type={type}
+              min={min}
+              max={max}
+              step={step}
+              value={shown}
+              disabled={disabled || !editing || busy}
+              aria-label={label}
+              aria-invalid={validationError !== null || undefined}
+              aria-describedby={validationError !== null ? errorId : undefined}
+              placeholder={placeholder}
+              autoComplete="off"
+              className={cn(
+                "flex-1",
+                editingLineClass,
+                mono && "font-mono text-sm",
+                readModeClass,
+                // Clear of the gate's lock.
+                gated != null && "pr-9",
+              )}
+              onChange={(event) => updateDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  requestSave();
+                }
+                if (event.key === "Escape") cancel();
+              }}
+            />
+          </GatedControl>
         )}
 
         {editing ? (
@@ -451,6 +468,39 @@ export function EditableFieldRow({
           onConfirm={() => void persist()}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Render's GatedInput around a row's input (w1/m1126): the lock sits inside
+ * the input's right edge, and its tooltip (on hover, or on focus from the
+ * keyboard) carries the reason. Without a message the input renders as is.
+ */
+function GatedControl({
+  message,
+  children,
+}: {
+  message: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslations();
+  if (message == null) return <>{children}</>;
+  return (
+    <div className="relative min-w-0 flex-1" data-gated-input="">
+      {children}
+      <Tooltip>
+        <TooltipTrigger
+          type="button"
+          aria-label={t("services.gatedFeature")}
+          className="text-foreground focus-visible:outline-ring absolute inset-y-0 right-3 my-auto flex size-5 items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <Lock aria-hidden="true" className="size-4" />
+        </TooltipTrigger>
+        <TooltipContent side="left" className="max-w-60 text-center">
+          {message}
+        </TooltipContent>
+      </Tooltip>
     </div>
   );
 }

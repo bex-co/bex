@@ -83,6 +83,20 @@ Options: "Use workspace default" with the workspace's level, "All notifications"
 
 One item, with no card heading of its own: a button group holding **Delete <Type>** (critical) and then **Suspend <Type>** (critical-ghost, tooltip "You will not be billed for suspended services."), or **Resume <Type>** while suspended. Delete opens "Delete <Type>" with the sudo command `sudo delete <type> <name>`, "All resources for <name> will stop working immediately. This action cannot be undone." Suspend opens "Suspend <Type>" with `sudo suspend <type> <name>`.
 
+## Paid-only sections on a Free service
+
+Read 2026-12-14 from the same bundle (w1/m1126 t001); search "only available for paid instances". `isFreeTierService` is the plan's name being Free.
+
+- **The section** (`Block`, chunk `Block-*.js`): a section passed `disabled` keeps its heading and description as they are and draws its rows with `opacity-50 pointer-events-none`, `aria-disabled="true"` and `inert`. Its `renderEnd` follows the rows inside the card.
+- **The footer** (`BillingPaywallFooter-*.js`): `role="note"`, a strip along the card's bottom edge (its padding cancelled, `border-t`, the secondary page background, rounded bottom corners), `py-4 px-8`. Below its container's small width it stacks the badge, the message and the button; above it the badge and the message sit in one row on the left and the button on the right. The message is `type-body-02 text-strong`, and each action is cloned at `size: small`, `kind: primary`. The whole strip is drawn `opacity-50 pointer-events-none` while the workspace's `billingStatus` is `PAYMENT_METHOD_REMOVED`.
+- **The badge** (`Badge-*.js`, its `Paid` export): a small neutral badge in the `pro` tier's colours (`--badge-plan-pro-background: #fce2fe`, text `#b500bf`, icon `#e615f2`), monospace capitals, a lightning-bolt icon and the word `Paid`.
+- **Edge Caching:** `disabled` with a footer reading "Edge Caching is only available for paid instances." and `Upgrade` to `${service}/plan`.
+- **Maintenance Mode:** its two rows (the toggle and the custom page) passed `disabled` inside a `disabled` section, with "Maintenance mode is only available for paid instances." and `Upgrade` to `${service}/plan`.
+- **Authentication** (behind `oauth_proxy`, [w1/148](../../.pm/w1/done/148.md)): the same footer with "Authentication is only available for paid instances."
+- **Pre-Deploy Command** (`GatedInput`): on a Free plan that is not a static site the input is disabled and its Edit button is too (`editDisabled`), whatever the saved value; a lock icon (`aria-label="Gated feature"`) sits inside the input's right edge, and its tooltip, opening to the left, reads "Pre-Deploy Command is available for paid instances only." (`min-w-[220px] text-center`). The create form's field is the same `GatedInput`.
+
+What bex does (w1/m1126): `dashboard/src/features/services/components/paid-only-section.tsx` draws the section's rows dimmed and inert and the footer with the badge, Render's sentence and **Upgrade**, which opens the service's Compute page (bex's `/plan` lands there). Edge Caching is gated when its saved plan is Free and nothing still runs a cache to purge; Maintenance Mode when its plan is Free. Settings → Deploy's Pre-Deploy row on Free with no command is the locked input with Render's tooltip (`EditableFieldRow`'s `gated`). The loading frame draws the same footer. Left different, each filed in [w1/285](../../.pm/w1/285.md): bex's badge keeps its secondary colours and its existing Paid badges' look, the footer does not dim when payment is missing, a Free service holding a command saved before w8/m131 keeps Edit so it can clear it, and the create form keeps its note under a disabled field instead of the lock.
+
 ## What bex does (w1/m1125)
 
 `dashboard/src/features/services/lib/settings-sections.ts` (`serviceSettingsSections`) lists these sections in this order, and the page, its index and its loading frame draw that one list:

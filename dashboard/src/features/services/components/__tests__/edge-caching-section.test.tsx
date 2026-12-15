@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -283,31 +283,58 @@ describe("EdgeCachingSection", () => {
     expect(mockRefreshEvents).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the section disabled on a Free service with a link to Compute", async () => {
+  // Render's paid-only section (w1/m1126): the rows dimmed and inert under
+  // a footer with the Paid badge, Render's sentence and Upgrade.
+  it.each([
+    ["on a Free service", "free"],
+    ["on a paid service saved to Free with nothing cached", "standard"],
+  ])("shows Render's paid-only gate %s", async (_, runningPlan) => {
     await renderSection({
       serviceId: "web",
       plan: "free",
-      runningPlan: "free",
+      runningPlan,
       cacheProfile: "no-cache",
       savedCacheProfile: "no-cache",
     });
+    const footer = screen.getByRole("note");
+    expect(footer).toHaveTextContent(
+      "PaidEdge Caching is only available for paid instances.Upgrade",
+    );
     expect(
-      screen.getByText(/Edge caching is not available for free web services\./),
-    ).toBeInTheDocument();
-    const upgradeLink = screen.getByRole("link", {
-      name: "Upgrade compute plan",
-    });
-    expect(upgradeLink).toHaveAttribute("href", "/services/web/compute");
+      within(footer).getByRole("link", { name: "Upgrade" }),
+    ).toHaveAttribute("href", "/services/web/compute");
     expect(
       screen.queryByText("The cache is purged on every successful deploy."),
     ).toBeNull();
-    for (const option of screen.getAllByRole("radio")) {
+    const body = document.querySelector('[data-paid-only="body"]');
+    expect(body).toHaveAttribute("inert");
+    expect(body).toHaveAttribute("aria-disabled", "true");
+    expect(body).toContainElement(
+      screen.getAllByRole("radio", { hidden: true })[0],
+    );
+    for (const option of screen.getAllByRole("radio", { hidden: true })) {
       expect(option).toBeDisabled();
     }
     expect(
-      screen.getByRole("button", { name: "Save edge caching" }),
+      screen.getByRole("button", { name: "Save edge caching", hidden: true }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Purge cache" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Purge cache", hidden: true }),
+    ).toBeDisabled();
+  });
+
+  it("draws no paid-only gate on a paid service", async () => {
+    await renderSection({
+      serviceId: "web",
+      plan: "starter",
+      runningPlan: "starter",
+      cacheProfile: "no-cache",
+      savedCacheProfile: "no-cache",
+    });
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Upgrade" })).toBeNull();
+    expect(document.querySelector("[data-paid-only]")).toBeNull();
+    expect(document.querySelector("[inert]")).toBeNull();
   });
 
   it("keeps Purge enabled and shows pending-stop notice on a paid-running service with saved Free downgrade", async () => {
@@ -591,9 +618,12 @@ describe("EdgeCachingCardSkeleton parity", () => {
     );
     expect(container.textContent).toContain("Save edge caching");
     expect(container.textContent).toContain("Purge cache");
+    expect(
+      container.querySelector('[data-skeleton-item="paid-only-footer"]'),
+    ).toBeNull();
   });
 
-  it("reserves the Free-plan notice plus Upgrade compute plan link text", () => {
+  it("reserves the paid-only footer on a Free service", () => {
     const { container } = render(
       <SettingsSectionSkeleton
         section="edge-caching"
@@ -606,8 +636,14 @@ describe("EdgeCachingCardSkeleton parity", () => {
         }}
       />,
     );
-    expect(container.textContent).toContain(
-      "Edge caching is not available for free web services. Upgrade compute plan",
+    const footer = container.querySelector(
+      '[data-skeleton-item="paid-only-footer"]',
+    );
+    expect(footer).toHaveTextContent(
+      "PaidEdge Caching is only available for paid instances.Upgrade",
+    );
+    expect(container.textContent).not.toContain(
+      "The cache is purged on every successful deploy.",
     );
   });
 

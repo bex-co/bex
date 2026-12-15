@@ -1,7 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MaintenanceModeSection } from "@/features/services/components/maintenance-mode-section";
+import {
+  RouterProvider,
+  createRouter,
+  createRootRoute,
+  createRoute,
+  createMemoryHistory,
+} from "@tanstack/react-router";
+import {
+  MaintenanceModeSection,
+  type MaintenanceModeSectionProps,
+} from "@/features/services/components/maintenance-mode-section";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
 
@@ -46,6 +56,33 @@ function toggleAnswer(caller: "allowed" | "adminOnly" | "viewer") {
 
 const ADMIN_ONLY = "This action is limited to admins.";
 
+/** The section on a Free service, whose footer links the Compute page. */
+async function renderFree(
+  props: Omit<MaintenanceModeSectionProps, "serviceId" | "serviceName">,
+) {
+  const rootRoute = createRootRoute();
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <MaintenanceModeSection
+        serviceId="web"
+        serviceName="web"
+        plan="free"
+        {...props}
+      />
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(<RouterProvider router={router} />);
+  await screen.findByText("Maintenance Mode");
+}
+
+const PAID_ONLY = "Maintenance mode is only available for paid instances.";
+
 beforeEach(() => {
   mockSetMaintenanceMode.mockClear();
   actions = toggleAnswer("allowed");
@@ -79,21 +116,42 @@ describe("MaintenanceModeSection", () => {
     );
   });
 
-  it("disables maintenance controls on the free plan", () => {
+  // Render's paid-only section (w1/m1126): both rows dimmed and inert under
+  // a footer with the Paid badge, Render's sentence and Upgrade.
+  it("draws Render's paid-only gate on the free plan", async () => {
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } });
+    const footer = screen.getByRole("note");
+    expect(footer).toHaveTextContent(`Paid${PAID_ONLY}Upgrade`);
+    expect(
+      within(footer).getByRole("link", { name: "Upgrade" }),
+    ).toHaveAttribute("href", "/services/web/compute");
+    const body = document.querySelector('[data-paid-only="body"]');
+    expect(body).toHaveAttribute("inert");
+    expect(body).toHaveAttribute("aria-disabled", "true");
+    const toggle = screen.getByRole("switch", { hidden: true });
+    expect(body).toContainElement(toggle);
+    expect(toggle).toBeDisabled();
+    // The switch keeps its own hint; the footer alone says why.
+    expect(
+      screen.getByText(
+        "Every host this service serves will answer with the maintenance page.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("draws no paid-only gate on a paid plan", () => {
     render(
       <MaintenanceModeSection
         serviceId="web"
         serviceName="web"
-        plan="free"
+        plan="starter"
         maintenanceMode={{ enabled: false, uri: "" }}
       />,
     );
-    expect(screen.getByRole("switch")).toBeDisabled();
-    expect(
-      screen.getByText(
-        "Maintenance mode is available on paid web service plans.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toBeEnabled();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByText(PAID_ONLY)).toBeNull();
+    expect(document.querySelector("[data-paid-only]")).toBeNull();
   });
 
   it("confirms before enabling, then calls setMaintenanceMode(true, uri)", async () => {
@@ -169,19 +227,15 @@ describe("MaintenanceModeSection", () => {
     );
   });
 
-  it("does not offer a URL edit affordance on the free plan", () => {
-    render(
-      <MaintenanceModeSection
-        serviceId="web"
-        serviceName="web"
-        plan="free"
-        maintenanceMode={{ enabled: false, uri: "" }}
-      />,
-    );
+  it("does not offer a URL edit affordance on the free plan", async () => {
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } });
 
     expect(screen.getByLabelText(/Custom maintenance page URL/)).toBeDisabled();
     expect(
-      screen.queryByRole("button", { name: "Edit maintenance page URL" }),
+      screen.queryByRole("button", {
+        name: "Edit maintenance page URL",
+        hidden: true,
+      }),
     ).not.toBeInTheDocument();
   });
 
@@ -297,22 +351,11 @@ describe("MaintenanceModeSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains a free service's switch by its plan, not the role", () => {
+  it("explains a free service's switch by its plan, not the role", async () => {
     actions = toggleAnswer("adminOnly");
-    render(
-      <MaintenanceModeSection
-        serviceId="web"
-        serviceName="web"
-        plan="free"
-        maintenanceMode={{ enabled: false, uri: "" }}
-      />,
-    );
-    expect(screen.getByRole("switch")).toBeDisabled();
-    expect(
-      screen.getByText(
-        "Maintenance mode is available on paid web service plans.",
-      ),
-    ).toBeInTheDocument();
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } });
+    expect(screen.getByRole("switch", { hidden: true })).toBeDisabled();
+    expect(screen.getByRole("note")).toHaveTextContent(PAID_ONLY);
     expect(screen.queryByText(ADMIN_ONLY)).not.toBeInTheDocument();
   });
 });

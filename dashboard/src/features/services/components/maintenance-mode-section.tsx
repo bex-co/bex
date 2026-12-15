@@ -4,7 +4,6 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-  CardContent,
 } from "@/common/components/ui/card";
 import { Switch } from "@/common/components/ui/switch";
 import { Label } from "@/common/components/ui/label";
@@ -12,6 +11,10 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useMaintenanceMode } from "@/features/services/hooks/use-maintenance-mode";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import {
+  PaidOnlyCardContent,
+  PaidOnlyFooter,
+} from "@/features/services/components/paid-only-section";
 import type { MaintenanceModeView } from "@/features/services/types";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -39,7 +42,9 @@ export interface MaintenanceModeSectionProps {
  * reads Render's "This action is limited to admins." instead of a 403 after
  * confirming (w4/725). The page URL toggles nothing; like every service
  * setting it is can_create, so a Contributor reads the role's reason under it
- * (w9/m619).
+ * (w9/m619). On a Free plan it is Render's paid-only section: both rows
+ * dimmed and inert under "Maintenance mode is only available for paid
+ * instances." and Upgrade (w1/m1126).
  */
 export function MaintenanceModeSection({
   serviceId,
@@ -55,7 +60,7 @@ export function MaintenanceModeSection({
     useCapabilityGate("canCreate");
   const enabled = maintenanceMode?.enabled ?? false;
   const eligible = plan !== "free";
-  // The plan hint already explains a free service's disabled switch.
+  // The paid-only footer already explains a free service's disabled switch.
   const toggleReason = eligible
     ? projectionReason(
         serverActions,
@@ -80,7 +85,7 @@ export function MaintenanceModeSection({
           {t("services.maintenanceModeDescription")}
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <PaidOnlyCardContent gated={!eligible} className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div>
             <Label htmlFor="maintenance-mode-switch" className="text-sm">
@@ -89,9 +94,7 @@ export function MaintenanceModeSection({
                 : t("services.maintenanceModeDisabled")}
             </Label>
             <p className="text-muted-foreground mt-1 text-sm">
-              {!eligible
-                ? t("services.maintenanceModePaidOnly")
-                : (refusal ?? t("services.maintenanceModeSwitchHint"))}
+              {refusal ?? t("services.maintenanceModeSwitchHint")}
             </p>
           </div>
           <PermissionTooltip reason={toggleReason}>
@@ -119,7 +122,7 @@ export function MaintenanceModeSection({
           placeholder={t("services.maintenanceModeUriPlaceholder")}
           mono
           busy={busy}
-          // The switch's own hint already explains the paid-plan requirement,
+          // The paid-only footer already explains the paid-plan requirement,
           // so the disabled URL field needs no duplicate reason; a role that
           // cannot change settings reads its own.
           disabled={!eligible || createDenied}
@@ -130,7 +133,13 @@ export function MaintenanceModeSection({
             setMaintenanceMode(serviceId, enabled, value, "uri")
           }
         />
-      </CardContent>
+      </PaidOnlyCardContent>
+      {eligible ? null : (
+        <PaidOnlyFooter
+          serviceId={serviceId}
+          message={t("services.maintenanceModePaidOnly")}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmEnable}

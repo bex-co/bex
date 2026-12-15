@@ -90,8 +90,8 @@ export function DeployCard({
   showPreDeployCommand: boolean;
   /**
    * Render's pre-deploy command is a paid-plan feature (w8/m131): on Free the
-   * field is disabled with the plan hint. A legacy value stays visible and
-   * clearable.
+   * field is Render's locked input, its lock's tooltip saying so (w1/m1126).
+   * A legacy value stays visible and clearable.
    */
   freePlan?: boolean;
   /** False for a static site, which runs no container. */
@@ -127,10 +127,9 @@ export function DeployCard({
       mono
       normalize={commandText}
       busy={preDeployBusy}
-      disabled={createDisabled || preDeployPaidOnly}
-      disabledReason={
-        createDisabled ? createReason : t("services.preDeployPaidOnly")
-      }
+      disabled={createDisabled}
+      disabledReason={createReason}
+      gated={preDeployPaidOnly ? t("services.preDeployPaidOnly") : undefined}
       // The save starts a deploy that runs the new command first (w4/616).
       confirm={{
         title: (value) => t("services.preDeployConfirmTitle", { value }),

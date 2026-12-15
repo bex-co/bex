@@ -2964,8 +2964,24 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.maintenanceModePaidOnly": {
     message:
-      "El modo de mantenimiento está disponible en los planes de pago de Web Service.",
-    description: "Maintenance mode free-plan eligibility note",
+      "El modo de mantenimiento solo está disponible para instancias de pago.",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "De pago",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "Mejorar plan",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "Función restringida",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Alternar el modo de mantenimiento",
@@ -3068,9 +3084,9 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message:
-      "La caché de borde no está disponible para los Web Services gratuitos.",
-    description: "Edge-caching free-plan eligibility note",
+    message: "La caché de borde solo está disponible para instancias de pago.",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "Guardar caché de borde",
@@ -3145,11 +3161,6 @@ const esServices: Record<string, TranslationEntry> = {
       "La caché perimetral permanece activa hasta que tu próximo despliegue aplique el plan Free.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "Mejorar plan de cómputo",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "Actividad reciente de caché",
@@ -3949,9 +3960,9 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.preDeployPaidOnly": {
     message:
-      "Los comandos previos al despliegue están disponibles en los planes de pago.",
+      "El comando previo al despliegue solo está disponible para instancias de pago.",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "p. ej. npm run migrate",

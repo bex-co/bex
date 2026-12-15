@@ -2907,8 +2907,24 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Maintenance-mode section hint text next to the switch",
   },
   "services.maintenanceModePaidOnly": {
-    message: "유지 관리 모드는 유료 Web Service 요금제에서 사용할 수 있습니다.",
-    description: "Maintenance mode free-plan eligibility note",
+    message: "유지 관리 모드는 유료 인스턴스에서만 사용할 수 있습니다.",
+    description:
+      "Footer of a Free web service's Maintenance Mode section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
+  },
+  "services.paidOnlyBadge": {
+    message: "유료",
+    description:
+      "Badge in the footer of a Free service's paid-only Settings section (Render's PAID badge, w1/m1126)",
+  },
+  "services.paidOnlyUpgrade": {
+    message: "업그레이드",
+    description:
+      "Button in the footer of a Free service's paid-only Settings section that opens its Compute page (Render's words, w1/m1126)",
+  },
+  "services.gatedFeature": {
+    message: "제한된 기능",
+    description:
+      "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "유지 관리 모드 전환",
@@ -3010,8 +3026,9 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Note under the edge-caching options",
   },
   "services.edgeCachingPaidOnly": {
-    message: "엣지 캐싱은 무료 Web Service에서 사용할 수 없습니다.",
-    description: "Edge-caching free-plan eligibility note",
+    message: "엣지 캐싱은 유료 인스턴스에서만 사용할 수 있습니다.",
+    description:
+      "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
   "services.edgeCachingSave": {
     message: "엣지 캐싱 저장",
@@ -3085,11 +3102,6 @@ const koServices: Record<string, TranslationEntry> = {
       "다음 배포에서 Free 플랜이 적용되기 전까지 엣지 캐싱이 계속 활성화됩니다.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingUpgradePlan": {
-    message: "컴퓨팅 플랜 업그레이드",
-    description:
-      "Link from the Free-plan edge-caching notice to the service's Compute page",
   },
   "services.edgeCachingRecentActivity": {
     message: "최근 캐시 활동",
@@ -3883,9 +3895,9 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Build & Deploy: help text for the pre-deploy command field",
   },
   "services.preDeployPaidOnly": {
-    message: "사전 배포 명령은 유료 요금제에서 사용할 수 있습니다.",
+    message: "사전 배포 명령은 유료 인스턴스에서만 사용할 수 있습니다.",
     description:
-      "Build & Deploy: why the pre-deploy command field is disabled on a Free service (Render: paid web services, private services and background workers; w8/m131)",
+      "Tooltip on the lock of a Free service's Pre-Deploy Command field, and the create form's note under it (Render's words; paid web services, private services and background workers, w8/m131, w1/m1126)",
   },
   "services.preDeployPlaceholder": {
     message: "예: npm run migrate",

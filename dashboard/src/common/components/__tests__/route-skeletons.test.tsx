@@ -2226,13 +2226,23 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(link?.lastElementChild).toHaveClass("size-3");
   });
 
-  it("reserves Pre-Deploy paid-only note only on Free without a command, and Optional badge on Docker/image commands only", () => {
+  it("draws the Free Pre-Deploy row locked with no note, editable with a command, and Optional badge on Docker/image commands only", () => {
+    // Render's locked input (w1/m1126): the lock sits inside the input, so
+    // the frame reserves no line under the row and no pencil beside it.
+    const preDeployRow = (card: Element | null | undefined) =>
+      [
+        ...(card?.querySelectorAll('[data-skeleton-row="editable-field"]') ??
+          []),
+      ].find((row) => row.textContent?.includes("Pre-Deploy Command"));
     const freeImage = settingsCard(
       { type: "web_service", ...imageSource, plan: "free" },
       "deploy",
     );
-    expect(freeImage?.textContent).toContain("paid plans");
     expect(freeImage?.textContent).toContain("Docker Command");
+    expect(freeImage?.textContent).not.toMatch(/paid/i);
+    expect(
+      preDeployRow(freeImage)?.querySelector("[data-touch-spacer]"),
+    ).not.toBeNull();
 
     const freeWithCmd = settingsCard(
       {
@@ -2243,7 +2253,9 @@ describe("service settings structural card skeletons (w3/175)", () => {
       },
       "deploy",
     );
-    expect(freeWithCmd?.textContent).not.toContain("paid plans");
+    expect(
+      preDeployRow(freeWithCmd)?.querySelector("[data-touch-spacer]"),
+    ).toBeNull();
 
     const nativeDeploy = settingsCard(web, "deploy");
     const dockerDeploy = settingsCard({ ...web, ...dockerSource }, "deploy");
@@ -2294,14 +2306,18 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(paidEdge?.textContent).toContain(
       "The cache is purged on every successful deploy.",
     );
-    expect(freeEdge?.textContent).toContain(
-      "Edge caching is not available for free web services.",
-    );
+    expect(
+      freeEdge?.querySelector('[data-skeleton-item="paid-only-footer"]')
+        ?.textContent,
+    ).toContain("Edge Caching is only available for paid instances.");
 
     const paidMaint = settingsCard(web, "maintenance");
     const freeMaint = settingsCard({ ...web, plan: "free" }, "maintenance");
     expect(paidMaint?.textContent).toContain("Every host this service serves");
-    expect(freeMaint?.textContent).toContain("paid web service plans");
+    expect(
+      freeMaint?.querySelector('[data-skeleton-item="paid-only-footer"]')
+        ?.textContent,
+    ).toContain("Maintenance mode is only available for paid instances.");
     // Label keeps 20px line-height (no leading-none), matching `<Label className="text-sm">`.
     expect(
       paidMaint?.querySelector('[data-slot="card-content"] .leading-none'),
