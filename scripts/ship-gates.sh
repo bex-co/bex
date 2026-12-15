@@ -12,9 +12,10 @@
 #      naming it so the caller pauses to fix CI first, then ships either way.
 #      Pass --fixes-red-main when this push is that fix: it only changes the
 #      message. One read per workflow, no waiting.
-#   2. The push changes lego/backend, lego/types or the seeded authz model and
-#      the backend suite fails against its real Postgres + OpenFGA + OpenBao
-#      (scripts/backend-test-deps.sh), which local `go test` otherwise skips.
+#   2. The push changes lego/backend, lego/types, the seeded authz model or
+#      scripts/backend_gate.py and the backend suite fails. Integration packages
+#      run serially against fresh Postgres, OpenFGA, OpenBao and Loki
+#      (scripts/backend-test-deps.sh). Pure packages run in parallel.
 #      This one blocks: a failure here is the push's own defect, fixed before
 #      it ships.
 #   3. The push changes dashboard/ (markdown excluded) and the dashboard's own
@@ -101,16 +102,12 @@
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
 # cache and dashboard/node_modules stay warm across pushes. Passing heavy-suite
-# verdicts (gates 2, 3, 5, 14, 15) are also cached by the SHA-256 of each
-# suite's complete tracked input set at HEAD (its own tree plus every path its
-# workflow's push.paths lists, and this script) for BEX_SHIP_GATES_CACHE_TTL
-# seconds (default 3600), and reused ONLY on a different commit SHA (i.e. after
-# a clean rebase onto a newer origin/main that left that suite's inputs
-# bit-for-bit identical); fast gates always re-run, and re-running on the same
-# HEAD or setting BEX_SHIP_GATES_NO_CACHE=1 forces fresh suite execution.
-# cache and the dashboard's node_modules stay warm (the first run checks out
-# the tree and installs from scratch); a gate already running from the same
-# checkout makes the next one use a throwaway worktree.
+# verdicts last BEX_SHIP_GATES_CACHE_TTL seconds (default 3600). Gate 2
+# compares the last passing backend tree to HEAD package by package. Gates
+# 3, 5, 14 and 15 hash their complete input sets. Only a different commit
+# can reuse results. Same-HEAD runs and BEX_SHIP_GATES_NO_CACHE=1 run fresh.
+# A gate already running from this checkout makes the next one use a
+# throwaway worktree.
 # BEX_SHIP_GATES_TREE overrides the worktree path.
 #
 #   bash scripts/ship-gates.sh [--fixes-red-main] <base-ref>   # e.g. origin/main
@@ -479,7 +476,7 @@ python3 -B scripts/agent-context-budget.py --rev HEAD
 # change look like no change. A bad base fails the assignment, and set -e
 # fails the gate closed.
 go_changed=$(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- 'lego/*.go')
-backend_changed=$(git diff --name-only "$base"...HEAD -- lego/backend lego/types deploy/gitops/authz ':(exclude)*.md')
+backend_changed=$(git diff --name-only "$base"...HEAD -- lego/backend lego/types deploy/gitops/authz scripts/backend_gate.py ':(exclude)*.md')
 dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard ':(exclude)*.md')
 all_changed=$(git diff --name-only "$base"...HEAD)
 # The suite definitions and the native source list come from their modules (no
@@ -661,15 +658,7 @@ def matches_any(path, patterns):
 
 selected = set()
 always = {"scripts/ship-gates.sh"}
-if suite == "backend":
-    pats = workflow_patterns(".github/workflows/backend-test.yml")
-    always.add("scripts/backend-test-deps.sh")
-    for path in blobs:
-        if (path in always
-            or (path.startswith(("lego/backend/", "lego/types/", "deploy/gitops/authz/")) and not path.endswith(".md"))
-            or matches_any(path, pats)):
-            selected.add(path)
-elif suite == "dashboard":
+if suite == "dashboard":
     pats = workflow_patterns(".github/workflows/dashboard-test.yml")
     for path in blobs:
         if (path in always
@@ -714,13 +703,13 @@ print(h.hexdigest())
 PY
 }
 
-suite_cache_hit() { # <suite> <key>
+suite_cache_read() { # <suite> <key> — sets cached_head, cached_ts and age
   [ "${BEX_SHIP_GATES_NO_CACHE:-0}" != "1" ] || return 1
   local f="$suite_cache_dir/${1}-${2}"
   [ -f "$f" ] || return 1
-  local cached_head cached_ts now age
+  local now
   { read -r cached_head && read -r cached_ts; } <"$f" 2>/dev/null || return 1
-  [ -n "$cached_head" ] && [ -n "$cached_ts" ] || return 1
+  [[ "$cached_head" =~ ^[0-9a-f]{40}$ && "$cached_ts" =~ ^[1-9][0-9]*$ ]] || return 1
   # Reuse only across a different commit SHA (e.g. a clean rebase onto a newer
   # origin/main whose new commits left this suite's inputs identical). An
   # explicit re-run on the same HEAD always executes fresh.
@@ -728,15 +717,20 @@ suite_cache_hit() { # <suite> <key>
   now=$(date +%s)
   age=$((now - cached_ts))
   [ "$age" -ge 0 ] && [ "$age" -le "$suite_cache_ttl" ] || return 1
+}
+
+suite_cache_hit() {
+  local cached_head cached_ts age
+  suite_cache_read "$@" || return 1
   echo "ship-gates: $1 inputs unchanged since passing run (${cached_head:0:10}, ${age}s ago) — reusing cached result (set BEX_SHIP_GATES_NO_CACHE=1 to force)" >&2
   return 0
 }
 
-suite_cache_write() { # <suite> <key>
+suite_cache_write() { # <suite> <key> [original full pass time]
   local f="$suite_cache_dir/${1}-${2}"
   local tmp_f
   tmp_f=$(mktemp "$suite_cache_dir/.tmp.XXXXXX")
-  printf '%s\n%s\n' "$head" "$(date +%s)" >"$tmp_f"
+  printf '%s\n%s\n' "$head" "${3:-$(date +%s)}" >"$tmp_f"
   mv -f "$tmp_f" "$f"
 }
 
@@ -812,7 +806,7 @@ if [ -n "$cli_changed" ]; then
       unset KUBECONFIG
       bash scripts/bex-cli-validate.sh
       (cd lego/cli && go test ./...)
-      # Gate 2 runs these two packages in full, against real dependencies.
+      # Gate 2 covers both packages, including any reusable verdicts.
       if [ -z "$backend_changed" ]; then
         (cd lego/backend && go test ./internal/cliauth ./internal/api)
       fi
@@ -822,9 +816,10 @@ if [ -n "$cli_changed" ]; then
 fi
 
 run_backend_checks() (
-  deps_started=0
-  deps_cleaned=0
+  deps_active=0
+  types_pid=""
   sub_interrupted=0
+  unit_pid=""
   child_pid=""
   run_in_dir() {
     local dir=$1 rc=0
@@ -836,13 +831,13 @@ run_backend_checks() (
     return "$rc"
   }
   cleanup_backend_deps() {
-    local rc=$?
-    if [ -n "$child_pid" ]; then
-      kill -TERM "$child_pid" 2>/dev/null || true
-      wait "$child_pid" 2>/dev/null || true
-      child_pid=""
-    fi
-    [ "$deps_started" = 1 ] && [ "$deps_cleaned" = 0 ] || return "$rc"
+    local rc=$? pid
+    for pid in "$child_pid" "$unit_pid" "$types_pid"; do
+      [ -n "$pid" ] || continue
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    done
+    [ "$deps_active" = 1 ] || return "$rc"
     # Tear down on failure, signal, and throwaway worktrees so failed or
     # interrupted runs never orphan bex-test-* containers and volumes.
     # Reusable worktrees can keep deps on test failure only when opted in.
@@ -851,8 +846,7 @@ run_backend_checks() (
       echo "ship-gates: keeping backend test deps up for inspection (BEX_TEST_KEEP_DEPS_ON_FAIL=1)" >&2
       return "$rc"
     fi
-    deps_cleaned=1
-    bash scripts/backend-test-deps.sh down || true
+    bash scripts/backend-test-deps.sh down || return "$rc"
     [ -z "$backend_deps_state" ] || printf 'down\n' >"$backend_deps_state"
     return "$rc"
   }
@@ -860,20 +854,54 @@ run_backend_checks() (
   trap 'sub_interrupted=1; exit 130' INT
   trap 'sub_interrupted=1; exit 143' TERM
 
-  echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
-  deps_started=1
-  run_in_dir . env BEX_TEST_OWNER_PID="$gate_pid" bash scripts/backend-test-deps.sh up --check-space
-  deps_env=$(bash scripts/backend-test-deps.sh env)
-  eval "$deps_env"
-  # No KUBECONFIG: with the test database set, it would point live-acceptance
-  # tests at whatever cluster the caller has open.
-  # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
-  run_in_dir lego/types env GOWORK=off go test ./...
-  run_in_dir lego/backend env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...
-  deps_cleaned=1
-  bash scripts/backend-test-deps.sh down
-  [ -z "$backend_deps_state" ] || printf 'down\n' >"$backend_deps_state"
-  suite_cache_write backend "$1"
+  suite_cache_read backend last || cached_head=""
+  plan=$(python3 -B scripts/backend_gate.py "$cached_head" "$head")
+  stamp=""
+  serial=()
+  # A developer's cluster and provisioned services must never reach the
+  # parallel tests. An overlooked integration test should fail loudly.
+  unset KUBECONFIG BEX_TEST_DB_URI BEX_TEST_OPENFGA_URL BEX_TEST_LOKI_URL \
+    BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN
+  export GOWORK=off BEX_TEST_REQUIRE_DEPS=1
+  while read -r phase args; do
+    case "$phase" in
+      full)
+        (cd lego/types && exec go test -count=1 ./...) &
+        types_pid=$!
+        ;;
+      reuse) stamp=$cached_ts ;;
+      parallel)
+        read -r -a units <<<"$args"
+        (cd lego/backend && exec go test -count=1 "${units[@]}") &
+        unit_pid=$!
+        ;;
+      serial) read -r -a serial <<<"$args" ;;
+      *) echo "ship-gates: invalid backend test plan" >&2; exit 1 ;;
+    esac
+  done <<<"$plan"
+
+  if [ "${#serial[@]}" -gt 0 ]; then
+    echo "ship-gates: backend/types/authz changed — starting fresh backend dependencies" >&2
+    printf 'starting\n' >"$backend_deps_state"
+    run_in_dir . env BEX_TEST_OWNER_PID="$gate_pid" bash scripts/backend-test-deps.sh up --check-space
+    deps_env=$(bash scripts/backend-test-deps.sh env)
+    eval "$deps_env"
+    deps_active=1
+    run_in_dir lego/backend go test -count=1 -p 1 "${serial[@]}"
+    deps_active=0
+    bash scripts/backend-test-deps.sh down
+    printf 'down\n' >"$backend_deps_state"
+  fi
+  if [ -n "$unit_pid" ]; then
+    wait "$unit_pid"
+    unit_pid=""
+  fi
+  if [ -n "$types_pid" ]; then
+    wait "$types_pid"
+    types_pid=""
+  fi
+  # Incremental passes must not extend the lifetime of packages we reused.
+  suite_cache_write backend last "$stamp"
 )
 
 run_dashboard_checks() (
@@ -891,13 +919,11 @@ run_dashboard_checks() (
 # Both suites read the same detached candidate. They write in their own module
 # directories and the backend dependency environment stays in its subshell.
 if [ -n "$backend_changed" ]; then
-  backend_key=$(suite_cache_key backend)
-  if ! suite_cache_hit backend "$backend_key"; then
-    backend_deps_tree="$tree"
-    backend_deps_state=$(mktemp)
-    run_backend_checks "$backend_key" &
-    backend_pid=$!
-  fi
+  backend_deps_tree="$tree"
+  backend_deps_state=$(mktemp)
+  printf 'down\n' >"$backend_deps_state"
+  run_backend_checks &
+  backend_pid=$!
 fi
 if [ -n "$dashboard_changed" ]; then
   dashboard_key=$(suite_cache_key dashboard)

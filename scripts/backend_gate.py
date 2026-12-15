@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# Copyright 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Select backend test packages for ship-gates.sh, from the detached candidate."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import ci_test_inputs
+
+BACKEND = Path("lego/backend")
+WORKFLOW = Path(".github/workflows/backend-test.yml")
+SHARED = ("lego/types/", "deploy/gitops/authz/", "lego/backend/internal/testenv/",
+          "lego/backend/internal/rendertest/", "lego/backend/internal/validationcorpus/")
+GATES = {"scripts/ship-gates.sh", "scripts/backend-test-deps.sh",
+         "scripts/backend_gate.py", "scripts/ci_test_inputs.py", str(WORKFLOW)}
+
+
+def changed_inputs(previous, head):
+    """Only ordinary backend Go files can be attributed to individual packages."""
+    raw = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", previous, head, "--"])
+    paths = [os.fsdecode(p) for p in raw.split(b"\0") if p]
+    filters = ci_test_inputs.path_filters(WORKFLOW.read_text())
+    if not filters.get("push"):
+        return None
+    changed = set()
+    for path in paths:
+        if path in GATES or path.startswith(SHARED):
+            return None
+        if path.startswith("lego/backend/"):
+            if not path.endswith(".go") or "/testdata/" in path:
+                return None
+            changed.add(Path(path))
+        elif ci_test_inputs.covered(path, filters["push"]):
+            return None
+    return changed
+
+
+def list_packages():
+    fields = "Dir,ImportPath,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,Imports,TestImports,XTestImports"
+    raw = subprocess.check_output(["go", "list", "-json=" + fields, "./..."],
+                                  cwd=BACKEND, text=True, env=dict(os.environ, GOWORK="off"))
+    decoder = json.JSONDecoder()
+    packages = {}
+    pos = 0
+    while pos < len(raw):
+        if raw[pos].isspace():
+            pos += 1
+            continue
+        pkg, pos = decoder.raw_decode(raw, pos)
+        name = pkg["ImportPath"]
+        if not name or name in packages or any(c.isspace() for c in name):
+            raise ValueError(f"unexpected go list package: {name!r}")
+        packages[name] = pkg
+    if not packages:
+        raise ValueError("go list returned no backend packages")
+    return packages
+
+
+def test_graph(packages):
+    """Include the root's internal/external tests, never an imported package's tests."""
+    for name, pkg in packages.items():
+        pending = [name, *pkg.get("TestImports", []), *pkg.get("XTestImports", [])]
+        deps = set()
+        while pending:
+            dep = pending.pop()
+            if dep in packages and dep not in deps:
+                deps.add(dep)
+                pending.extend(packages[dep].get("Imports", []))
+        yield name, deps
+
+
+def reads_source(source, changed_names, production_changed):
+    """Contract tests also walk and parse siblings without importing them."""
+    if b"parser.ParseDir(" in source and b'".."' in source:
+        # Unlike the other source scans, unfiltered ParseDir reads tests too.
+        if production_changed or b", nil, 0)" in source:
+            return True
+    if b".go" not in source:
+        return False
+    if production_changed and b'.go"' in source:
+        if b"WalkDir(" in source or (b"filepath.Glob(" in source and b'".."' in source):
+            return True
+    return b".." in source and not changed_names.isdisjoint(re.findall(rb'[\w.-]+\.go', source))
+
+
+def partition(packages, changes):
+    owners = {}
+    needs_services = set()
+    serial_tests = set()
+    readers = set()
+    changed_names = {os.fsencode(p.name) for p in changes or ()}
+    production = {p for p in changes or () if not p.name.endswith("_test.go")}
+    for name, pkg in packages.items():
+        directory = Path(pkg["Dir"])
+        relative = directory.resolve().relative_to(Path.cwd())
+        owners[relative] = name
+        if relative == BACKEND / "internal/testenv":
+            needs_services.add(name)
+        for field in ("GoFiles", "CgoFiles", "TestGoFiles", "XTestGoFiles"):
+            for filename in pkg.get(field, []):
+                source = (directory / filename).read_bytes()
+                if b"BEX_TEST_" in source or b"promtool" in source:
+                    if field.endswith("TestGoFiles"):
+                        serial_tests.add(name)
+                    else:
+                        needs_services.add(name)
+                if changed_names and name not in readers and reads_source(source, changed_names, bool(production)):
+                    readers.add(name)
+
+    if changes and not all(p.parent in owners for p in changes):
+        changes = None  # e.g. a whole package disappeared
+    changed = {owners[p.parent] for p in production} if changes else set()
+    # A package's test files are never linked into its importers.
+    readers.update(owners[p.parent] for p in changes or ())
+    parallel, serial, reused = [], [], []
+    for name, deps in test_graph(packages):
+        if changes is not None and not (deps & changed or name in readers):
+            reused.append(name)
+        elif name in serial_tests or deps & needs_services:
+            serial.append(name)
+        else:
+            parallel.append(name)
+    if sorted(parallel + serial + reused) != sorted(packages):
+        raise ValueError("incomplete or overlapping backend test plan")
+    return parallel, serial, reused
+
+
+def main(previous, head):
+    changes = None
+    if previous:
+        try:
+            changes = changed_inputs(previous, head)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            # The pre-rebase commit may have been pruned.
+            pass
+    if changes == set():
+        print(f"ship-gates: backend inputs unchanged since passing run ({previous[:10]})"
+              " — reusing cached result", file=sys.stderr)
+        print("reuse")
+        return
+
+    packages = list_packages()
+    parallel, serial, reused = partition(packages, changes)
+    if reused:
+        print(f"ship-gates: reusing {len(reused)} backend packages from {previous[:10]}:",
+              *reused, file=sys.stderr)
+        print("reuse")
+    else:
+        print("full")
+    for phase, group in (("parallel", parallel), ("serial", serial)):
+        if group:
+            print(f"ship-gates: {phase} backend tests ({len(group)}):", *group, file=sys.stderr)
+            print(phase, *group)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
