@@ -157,7 +157,9 @@ export function SchedulePicker({
             id={id("runAt")}
             type="datetime-local"
             value={value.runAt}
-            onChange={(e) => patch({ runAt: e.target.value })}
+            onChange={(e) =>
+              patch({ runAt: e.target.value, storedRunAt: undefined })
+            }
             disabled={disabled}
             className="w-full sm:w-64"
             aria-invalid={errorFor("runAt") != null}
@@ -203,7 +205,9 @@ export function SchedulePicker({
         >
           <Select
             value={value.timezone}
-            onValueChange={(timezone) => patch({ timezone })}
+            onValueChange={(timezone) =>
+              patch({ timezone, storedRunAt: undefined })
+            }
             disabled={disabled}
           >
             <SelectTrigger

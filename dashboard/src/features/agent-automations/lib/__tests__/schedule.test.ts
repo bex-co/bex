@@ -84,6 +84,36 @@ describe("schedule draft -> API input (ADR101 D2)", () => {
     ).toBe("2026-07-12T13:00:00.000Z");
   });
 
+  it("once in a spring-forward gap shifts forward by the gap, as bex-api's wallToInstant does", () => {
+    // 02:30 does not exist in America/New_York on 2026-03-08 (02:00 EST
+    // becomes 03:00 EDT). bex-api's wallToInstant (automation_schedule.go)
+    // maps it to the time shifted forward by the gap, 03:30 EDT = 07:30Z;
+    // the two-pass conversion read it back as 01:30 EST, an hour early.
+    expect(
+      draftToScheduleInput(
+        draft({
+          frequency: "once",
+          runAt: "2026-03-08T02:30",
+          timezone: "America/New_York",
+        }),
+      ).runAt,
+    ).toBe("2026-03-08T07:30:00.000Z");
+  });
+
+  it("once in a repeated hour reads as its first occurrence, as bex-api's wallToInstant does", () => {
+    // 01:30 occurs twice in America/New_York on 2026-11-01 (EDT then EST);
+    // a typed wall time names the first, 05:30Z.
+    expect(
+      draftToScheduleInput(
+        draft({
+          frequency: "once",
+          runAt: "2026-11-01T01:30",
+          timezone: "America/New_York",
+        }),
+      ).runAt,
+    ).toBe("2026-11-01T05:30:00.000Z");
+  });
+
   it("custom sends the trimmed cron with single spaces", () => {
     expect(
       draftToScheduleInput(
@@ -101,6 +131,23 @@ describe("schedule draft -> API input (ADR101 D2)", () => {
       draftToScheduleInput(draft({ frequency: "day", endsOn: "2026-12-31" }))
         .endsAt,
     ).toBe("2026-12-31T23:00:00.000Z");
+  });
+
+  it("ends-on before a midnight spring-forward ends at the shifted midnight, not an hour early", () => {
+    // Santiago springs forward at Sunday 00:00 on 2026-09-06, so the
+    // exclusive end (Saturday's next midnight) does not exist. Mirroring
+    // bex-api's wallToInstant shifts it forward to 01:00 local (04:00Z),
+    // covering all of Saturday; the two-pass conversion ended the day at
+    // 23:00 local (03:00Z), cutting its last hour.
+    expect(
+      draftToScheduleInput(
+        draft({
+          frequency: "day",
+          endsOn: "2026-09-05",
+          timezone: "America/Santiago",
+        }),
+      ).endsAt,
+    ).toBe("2026-09-06T04:00:00.000Z");
   });
 
   it("a once schedule never carries an end", () => {
@@ -188,6 +235,49 @@ describe("scheduleToDraft", () => {
     );
     expect(ends.endsOn).toBe("2026-12-31");
     expect(draftToScheduleInput(ends).endsAt).toBe("2026-12-31T23:00:00.000Z");
+  });
+
+  it("keeps the seconds of a stored second occurrence until the time or zone changes", () => {
+    // The CLI accepts RFC 3339 instants with seconds. The picker shows minutes.
+    const once = scheduleToDraft(
+      view({
+        frequency: "once",
+        runAt: "2026-11-01T06:30:45Z",
+        timezone: "America/New_York",
+      }),
+    );
+    expect(once.runAt).toBe("2026-11-01T01:30");
+    expect(draftToScheduleInput(once).runAt).toBe("2026-11-01T06:30:45.000Z");
+    expect(scheduleProblems(once, Date.parse("2026-11-01T06:30:30Z"))).toEqual(
+      {},
+    );
+    expect(
+      draftToScheduleInput({ ...once, runAt: "2026-11-01T01:31" }).runAt,
+    ).toBe("2026-11-01T05:31:00.000Z");
+    expect(draftToScheduleInput({ ...once, timezone: "UTC" }).runAt).toBe(
+      "2026-11-01T01:30:00.000Z",
+    );
+  });
+
+  it("round-trips a once instant in a repeated hour's second occurrence", () => {
+    // 06:30Z is 01:30 EST, the second 01:30 in America/New_York on
+    // 2026-11-01. The wall reading alone names the first occurrence
+    // (05:30Z), so opening the edit form and saving untouched must not
+    // move the run an hour earlier.
+    const view = {
+      frequency: "once",
+      minute: null,
+      at: null,
+      weekdays: null,
+      runAt: "2026-11-01T06:30:00Z",
+      cron: null,
+      timezone: "America/New_York",
+      endsAt: null,
+    } satisfies ScheduleView;
+    expect(scheduleToDraft(view).runAt).toBe("2026-11-01T01:30");
+    expect(draftToScheduleInput(scheduleToDraft(view)).runAt).toBe(
+      "2026-11-01T06:30:00.000Z",
+    );
   });
 });
 

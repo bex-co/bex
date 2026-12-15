@@ -43,6 +43,11 @@ export interface ScheduleDraft {
   weekdays: Weekday[];
   /** "YYYY-MM-DDTHH:mm" wall time in `timezone`, for once. */
   runAt: string;
+  /**
+   * The picker cannot show seconds or distinguish the two readings of a
+   * repeated minute. Keep the API instant until the time or zone is edited.
+   */
+  storedRunAt?: { wall: string; timezone: string; instant: string };
   cron: string;
   timezone: string;
   /** "YYYY-MM-DD" last day the schedule may fire (in `timezone`), or "". */
@@ -142,13 +147,36 @@ function wallAsUtc(w: WallParts): number {
   return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
 }
 
-/** The instant (epoch ms) a wall-clock reading denotes in `zone`. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The zone's UTC offset at an instant, in ms (wall reading minus instant). */
+function zoneOffsetMs(ms: number, zone: string): number {
+  return wallAsUtc(wallPartsAt(ms, zone)) - ms;
+}
+
+/**
+ * The instant (epoch ms) a wall-clock reading denotes in `zone`, mirroring
+ * bex-api's wallToInstant (automation_schedule.go): the first occurrence
+ * when the reading occurs twice, and the reading shifted forward by the
+ * gap when it does not exist (the pre-transition offset applied). A
+ * two-pass offset guess instead lands a skipped reading an hour early,
+ * before the transition.
+ */
 function zonedWallToInstant(w: WallParts, zone: string): number {
   const asUtc = wallAsUtc(w);
-  // Two passes settle the offset across a DST change.
-  let guess = asUtc - (wallAsUtc(wallPartsAt(asUtc, zone)) - asUtc);
-  guess = asUtc - (wallAsUtc(wallPartsAt(guess, zone)) - guess);
-  return guess;
+  const before = zoneOffsetMs(asUtc - DAY_MS, zone);
+  const after = zoneOffsetMs(asUtc + DAY_MS, zone);
+  let earliest: number | undefined;
+  for (const offset of [before, after]) {
+    const candidate = asUtc - offset;
+    if (
+      (earliest === undefined || candidate < earliest) &&
+      wallAsUtc(wallPartsAt(candidate, zone)) === asUtc
+    ) {
+      earliest = candidate;
+    }
+  }
+  return earliest ?? asUtc - before;
 }
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
@@ -181,6 +209,10 @@ function parseDay(text: string): WallParts | null {
 export function runAtInstant(draft: ScheduleDraft): string | null {
   const wall = parseWall(draft.runAt);
   if (!wall || !isKnownZone(draft.timezone)) return null;
+  const stored = draft.storedRunAt;
+  if (stored?.wall === draft.runAt && stored.timezone === draft.timezone) {
+    return stored.instant;
+  }
   return new Date(zonedWallToInstant(wall, draft.timezone)).toISOString();
 }
 
@@ -309,6 +341,11 @@ export function scheduleToDraft(schedule: ScheduleView): ScheduleDraft {
     const ms = Date.parse(schedule.runAt);
     if (!Number.isNaN(ms) && isKnownZone(schedule.timezone)) {
       draft.runAt = wallToString(wallPartsAt(ms, schedule.timezone));
+      draft.storedRunAt = {
+        wall: draft.runAt,
+        timezone: schedule.timezone,
+        instant: new Date(ms).toISOString(),
+      };
     }
   }
   if (schedule.cron) draft.cron = schedule.cron;
