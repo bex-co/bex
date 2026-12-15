@@ -990,7 +990,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 		return Sandbox{}, err
 	}
 	if len(ports) > 0 && !s.portsOffered() {
-		return Sandbox{}, core.NewBadRequestError(CodeSandboxPortsUnavailable,
+		return Sandbox{}, core.NewBadRequestError(CodeSandboxIngressNotFound,
 			portsUnavailableMessage+": create the sandbox without exposedPorts (--expose-ports)",
 			map[string]any{"field": "exposedPorts", "flag": "--expose-ports"})
 	}

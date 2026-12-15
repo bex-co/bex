@@ -118,20 +118,20 @@ func TestStaticRuleIDsAgreeAcrossServiceForms(t *testing.T) {
 
 	// Every write answers the same ids, whichever form it was sent under.
 	rec := h.do(http.MethodPatch, "Marketing", "/routes/"+wantRoutes[1], `{"priority":0}`)
-	var moved map[string]renderRoute
-	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != http.StatusOK || err != nil || moved["headers"].ID != wantRoutes[1] {
+	var moved renderRoute
+	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != http.StatusOK || err != nil || moved.ID != wantRoutes[1] {
 		t.Fatalf("patch-route by the srv- form's id under the display name = %d %s, want 200 with that id", rec.Code, rec.Body.String())
 	}
 	if got := h.routeIDs(ruleIDsSrvID); !slices.Equal(got, []string{wantRoutes[1], wantRoutes[0]}) {
 		t.Fatalf("route ids after the move = %v, want %v reordered", got, wantRoutes)
 	}
 	rec = h.do(http.MethodPost, "Marketing", "/headers", `{"path":"/*","name":"X-Robots-Tag","value":"none"}`)
-	var added map[string]renderHeader
+	var added renderHeader
 	if err := json.Unmarshal(rec.Body.Bytes(), &added); rec.Code != http.StatusCreated || err != nil {
 		t.Fatalf("add-headers under the display name = %d %s", rec.Code, rec.Body.String())
 	}
-	if got := h.headerIDs(ruleIDsSrvID); len(got) != 2 || got[1] != added["headers"].ID {
-		t.Fatalf("header ids under the srv- id = %v, want the added %q last", got, added["headers"].ID)
+	if got := h.headerIDs(ruleIDsSrvID); len(got) != 2 || got[1] != added.ID {
+		t.Fatalf("header ids under the srv- id = %v, want the added %q last", got, added.ID)
 	}
 	rec = h.do(http.MethodPut, "site", "/routes", `[{"type":"rewrite","source":"/*","destination":"/index.html"}]`)
 	var put []renderRoute
@@ -140,7 +140,7 @@ func TestStaticRuleIDsAgreeAcrossServiceForms(t *testing.T) {
 	}
 
 	// An id read under one form edits the rule under every other.
-	if rec := h.do(http.MethodDelete, "site", "/headers/"+added["headers"].ID, ""); rec.Code != http.StatusNoContent {
+	if rec := h.do(http.MethodDelete, "site", "/headers/"+added.ID, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete-header under the slug = %d %s, want 204", rec.Code, rec.Body.String())
 	}
 	if rec := h.do(http.MethodDelete, "Marketing", "/routes/"+wantRoutes[0], ""); rec.Code != http.StatusNoContent {

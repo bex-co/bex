@@ -543,6 +543,14 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"invalid_idle_timeout_seconds":        {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidIdleTimeoutSeconds"},
 	"invalid_timeout_seconds":             {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidTimeoutSeconds"},
 	"image_in_use":                        {file: "sandbox/images.go", symbol: "sandbox.CodeImageInUse"},
+	// Round 14 (w2/m1156): the sandbox ports operations and the default
+	// sandbox group's placement.
+	"invalid_port":                                     {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodeSandboxPortInvalid"},
+	"port_limit_exceeded":                              {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodePortLimitExceeded"},
+	"port_not_exposed":                                 {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodePortNotExposed"},
+	"port_routing_unavailable":                         {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodePortRoutingUnavailable"},
+	"sandbox_ingress_not_found":                        {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodeSandboxIngressNotFound"},
+	"default_sandbox_group_not_allowed_in_environment": {file: "core/errors.go", symbol: "core.DefaultSandboxGroupNotAllowedInEnvironmentCode"},
 }
 
 // notApplicableRenderErrorCodes accounts for pinned Render errorCode values

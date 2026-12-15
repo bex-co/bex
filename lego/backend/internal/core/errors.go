@@ -871,6 +871,20 @@ func ContainsDefaultSandboxGroup(kind, id string) error {
 		map[string]any{"id": id})
 }
 
+// DefaultSandboxGroupNotAllowedInEnvironmentCode is Render's 409 for adding the
+// workspace's default sandbox group to an environment (its 2026-12-14
+// OpenAPI, add-resources-to-environment; round 14, w2/m1156).
+const DefaultSandboxGroupNotAllowedInEnvironmentCode = "default_sandbox_group_not_allowed_in_environment"
+
+// DefaultSandboxGroupNotAllowedInEnvironment is that refusal, in Render's words
+// ("The resources include the workspace's default sandbox group, which can't be
+// in an environment. Set another group as the default first.").
+func DefaultSandboxGroupNotAllowedInEnvironment(id string) error {
+	return NewConflictError(DefaultSandboxGroupNotAllowedInEnvironmentCode,
+		"The resources include the workspace's default sandbox group, which can't be in an environment. Set another group as the default first.",
+		map[string]any{"id": id})
+}
+
 // WorkspaceMemberForbidden refuses a project or environment membership write
 // that names a resource ID not belonging to workspaceID. It identifies the
 // offending slice index without reflecting arbitrary untrusted caller input

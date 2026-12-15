@@ -42,17 +42,17 @@ func TestRenderOpenAPIPinGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(renderOpenAPISource); got != 504965 {
-		t.Fatalf("snapshot size = %d, want 504965", got)
+	if got := len(renderOpenAPISource); got != 521405 {
+		t.Fatalf("snapshot size = %d, want 521405", got)
 	}
 	if got := contract.document.OpenAPI; got != "3.0.2" {
 		t.Fatalf("OpenAPI = %q, want 3.0.2", got)
 	}
-	if got := contract.document.Paths.Len(); got != 176 {
-		t.Fatalf("paths = %d, want 176", got)
+	if got := contract.document.Paths.Len(); got != 178 {
+		t.Fatalf("paths = %d, want 178", got)
 	}
-	if got := len(contract.document.Components.Schemas); got != 170 {
-		t.Fatalf("schemas = %d, want 170", got)
+	if got := len(contract.document.Components.Schemas); got != 171 {
+		t.Fatalf("schemas = %d, want 171", got)
 	}
 	operations, requestBodies := 0, 0
 	for _, item := range contract.document.Paths.Map() {
@@ -65,8 +65,8 @@ func TestRenderOpenAPIPinGuards(t *testing.T) {
 	}
 	// The pin declares 76 request bodies; the runtime contract adds one more,
 	// renderRequestBodyExtensions' connect-sandbox-run body (round 7).
-	if operations != 275 || requestBodies != 76+len(renderRequestBodyExtensions) {
-		t.Fatalf("operations/request bodies = %d/%d, want 275/%d", operations, requestBodies, 76+len(renderRequestBodyExtensions))
+	if operations != 279 || requestBodies != 76+len(renderRequestBodyExtensions) {
+		t.Fatalf("operations/request bodies = %d/%d, want 279/%d", operations, requestBodies, 76+len(renderRequestBodyExtensions))
 	}
 	if len(contract.document.Servers) != 0 {
 		t.Fatalf("runtime contract retained upstream servers: %#v", contract.document.Servers)

@@ -115,7 +115,15 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
 	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},
 	"CreatePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
-	"DeletePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
+	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156); w2/138 gives
+	// each a verb or a recorded non-goal.
+	"CreateSandboxEvent":               {notYet: "disposition in w2/138"},
+	"CreateEphemeralShellEvent":        {notYet: "disposition in w2/138"},
+	"CreateDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
+	"UpdateDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
+	"DeleteDedicatedStaticIPEvent":     {notYet: "disposition in w2/138"},
+	"ReleaseClaimedCustomDomainsEvent": {notYet: "disposition in w2/138"},
+	"DeletePrivateLinkEvent":           {notYet: "AWS PrivateLink disposition in w7/071"},
 }
 
 // TestRenderWorkspaceEventsAreRecorded holds the workspace audit log to
@@ -182,6 +190,12 @@ var renderOrganizationEvents = map[string]renderWorkspaceEvent{
 	"DeleteSSOConnectionEvent":       {nonGoal: "SSO/SAML (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	"ProvisionOrganizationSCIMToken": {nonGoal: "SCIM (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	"RevokeOrganizationSCIMToken":    {nonGoal: "SCIM (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
+	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156); w2/138 gives
+	// each a verb or a recorded non-goal.
+	"CreateOrganizationEvent":       {notYet: "disposition in w2/138"},
+	"DeleteOrganizationEvent":       {notYet: "disposition in w2/138"},
+	"ProvisionOrganizationAPIToken": {notYet: "disposition in w2/138"},
+	"RevokeOrganizationAPIToken":    {notYet: "disposition in w2/138"},
 }
 
 // TestRenderOrganizationEventsAreRecorded holds the org log to Render's list

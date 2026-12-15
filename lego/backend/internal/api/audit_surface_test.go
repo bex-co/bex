@@ -147,9 +147,9 @@ func TestPolicyAndOrgPaymentMethodAuditSurfaces(t *testing.T) {
 // includeBexEvents=true adds bex's own rows (read through the unvalidated
 // handler, as they are outside Render's enum by design), any other value is a
 // 400 naming it, and GraphQL reads every row. A row of an event Render
-// documents but its enum lacks (UpdateAutoDeployEvent, w22/060) is one of the
-// rows the opt-in adds: in the default it fails the schema, as it made
-// render-sdk raise on production.
+// documents but its enum lacks is one of the rows the opt-in adds (w22/060):
+// UpdateAutoDeployEvent was, and since Render's 2026-12-14 document carries it
+// (round 14, w2/m1156) it is in the default.
 func TestAuditListsAnswerRendersEventsUnlessAsked(t *testing.T) {
 	at := time.Now().UTC()
 	st := fakeOrganizationAuditStore{&fakeAuditStore{rows: []store.AuditRow{
@@ -186,7 +186,7 @@ func TestAuditListsAnswerRendersEventsUnlessAsked(t *testing.T) {
 		render, withBex          []string
 	}{
 		{"/v1/owners/tea-a/audit-logs", `{ auditLogs(ownerId: "tea-a") { action } }`, "auditLogs",
-			[]string{"CreateServerEvent"}, []string{"CreateServerEvent", "members.ResendInvite", "UpdateAutoDeployEvent"}},
+			[]string{"CreateServerEvent", "UpdateAutoDeployEvent"}, []string{"CreateServerEvent", "members.ResendInvite", "UpdateAutoDeployEvent"}},
 		{"/v1/organizations/org-a/audit-logs", `{ organizationAuditLogs(organizationId: "org-a") { action } }`, "organizationAuditLogs",
 			[]string{"InviteToOrgEvent"}, []string{"InviteToOrgEvent", "members.RevokeOrganizationInvite"}},
 	} {

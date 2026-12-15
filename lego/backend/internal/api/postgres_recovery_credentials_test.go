@@ -73,7 +73,7 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 		t.Fatalf("credentials = %s", res.Body.String())
 	}
 	res = do(t, h, "DELETE", path+"/credentials/reader", testToken, "")
-	if res.Code != 200 {
+	if res.Code != 204 {
 		t.Fatalf("delete: %d %s", res.Code, res.Body.String())
 	}
 	if errs := spec.validateStatus("delete-postgres-user", res.Code, res.Body.Bytes()); len(errs) > 0 {
@@ -96,10 +96,10 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 
 	// create-postgres-user: the new user becomes the default (202, no body).
 	res = do(t, h, "POST", path+"/credentials", testToken, `{"username":"rotated"}`)
-	if res.Code != 202 || res.Body.Len() != 0 {
+	if res.Code != 201 || strings.TrimSpace(res.Body.String()) != "{}" {
 		t.Fatalf("create credential: %d %s", res.Code, res.Body.String())
 	}
-	if errs := spec.validateStatus("create-postgres-user", res.Code, nil); len(errs) > 0 {
+	if errs := spec.validateStatus("create-postgres-user", res.Code, res.Body.Bytes()); len(errs) > 0 {
 		t.Fatal(errs)
 	}
 	// Each credential carries Render's createdAt (w8-routine/441): the owner's
@@ -133,7 +133,7 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	}
 	// Deleting the original owner retires its login; it is never dropped.
 	res = do(t, h, "DELETE", path+"/credentials/"+owner, testToken, "")
-	if res.Code != 200 {
+	if res.Code != 204 {
 		t.Fatalf("owner deletion after rotation: %d %s", res.Code, res.Body.String())
 	}
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &persisted); err != nil {

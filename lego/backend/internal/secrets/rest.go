@@ -197,9 +197,11 @@ func (s *Service) registerEnvRoutes(mux *http.ServeMux, p envRoutes) {
 	mux.HandleFunc("GET "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.GetSecretFile(r.Context(), p.id(r), r.PathValue(p.fileParam))
 	})))
-	// Render's add-or-update-secret-file declares 201 as its only success, for
-	// an update too; the pinned client fills its typed result only on 201 (w8/074).
-	mux.HandleFunc("PUT "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
+	// Render's add-or-update-secret-file declares 200 as its only success, for
+	// a create and an update alike ("OK. The secret file is created or
+	// replaced"): 201 until its 2026-12-14 document (w8/074; round 14,
+	// w2/m1156).
+	mux.HandleFunc("PUT "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[struct {
 			Content *string `json:"content"`
 		}](r)

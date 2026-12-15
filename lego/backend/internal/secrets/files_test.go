@@ -745,8 +745,8 @@ func TestREST_EmptySecretFileKeepsContent(t *testing.T) {
 		want               string
 	}{
 		// The item upsert is 201 whether it adds or updates (w8/074).
-		{"PUT", "/v1/services/web/secret-files/empty.txt", `{"content":"x"}`, http.StatusCreated, `{"name":"empty.txt","content":"x"}`},
-		{"PUT", "/v1/services/web/secret-files/empty.txt", `{"content":""}`, http.StatusCreated, `{"name":"empty.txt","content":""}`},
+		{"PUT", "/v1/services/web/secret-files/empty.txt", `{"content":"x"}`, http.StatusOK, `{"name":"empty.txt","content":"x"}`},
+		{"PUT", "/v1/services/web/secret-files/empty.txt", `{"content":""}`, http.StatusOK, `{"name":"empty.txt","content":""}`},
 		{"GET", "/v1/services/web/secret-files/empty.txt", "", http.StatusOK, `{"name":"empty.txt","content":""}`},
 		{
 			"PUT", "/v1/services/web/secret-files", `[{"name":"empty.txt","content":""},{"name":"text.txt","content":"hi\n"}]`, http.StatusOK,

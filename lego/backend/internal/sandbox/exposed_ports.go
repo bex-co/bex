@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -54,12 +55,17 @@ const (
 	// CodePortNotExposed is the 404 of a port read whose port is not exposed;
 	// both SDKs raise their port-not-exposed error class on it.
 	CodePortNotExposed = "port_not_exposed"
-	// CodeSandboxPortInvalid refuses a port Render's "outside the supported
-	// range" 400 covers, execd's port, and a create's malformed exposedPorts.
-	CodeSandboxPortInvalid = "SANDBOX_PORT_INVALID"
-	// CodeSandboxPortsUnavailable is the 404 of a deployment that serves no
-	// sandbox URL (Render: "the workspace can't use sandbox ingress").
-	CodeSandboxPortsUnavailable = "SANDBOX_PORTS_UNAVAILABLE"
+	// CodeSandboxPortInvalid is Render's invalid_port: the 400 for a port
+	// outside 1-65535 and for a create's malformed exposedPorts.
+	CodeSandboxPortInvalid = "invalid_port"
+	// CodeSandboxIngressNotFound is Render's sandbox_ingress_not_found, the 404
+	// of every ports operation whose "sandbox doesn't exist, has terminated,
+	// isn't visible to the caller, or its workspace can't use sandbox ingress"
+	// (a deployment that serves no sandbox URL is the last).
+	CodeSandboxIngressNotFound = "sandbox_ingress_not_found"
+	// CodePortRoutingUnavailable is Render's 503 for a port change that
+	// "failed or couldn't be confirmed. Retry the request".
+	CodePortRoutingUnavailable = "port_routing_unavailable"
 )
 
 // PortRequest is one port a create asks to expose: Render's sandboxPort.
@@ -85,7 +91,21 @@ func (s *Service) portsOffered() bool {
 const portsUnavailableMessage = "public sandbox URLs are not available on this deployment"
 
 func portsUnavailable() error {
-	return core.NewNotFoundError(CodeSandboxPortsUnavailable, portsUnavailableMessage, nil)
+	return core.NewNotFoundError(CodeSandboxIngressNotFound, portsUnavailableMessage, nil)
+}
+
+// ingressNotFound is the 404 of a ports operation whose sandbox is not there
+// for the caller: missing, in another workspace, or terminated.
+func ingressNotFound(id string) error {
+	return core.NewNotFoundError(CodeSandboxIngressNotFound, "sandbox not found", map[string]any{"id": id})
+}
+
+// portRoutingUnavailable is the 503 of a port write the store did not take.
+func portRoutingUnavailable(sandboxID string, port int, err error) error {
+	log.Printf("sandbox: port %d of %s: routing change failed: %v", port, sandboxID, err)
+	return core.NewUnavailableError(CodePortRoutingUnavailable,
+		fmt.Sprintf("the routing change for port %d of sandbox %s failed or could not be confirmed: retry the request", port, sandboxID),
+		map[string]any{"id": sandboxID, "port": port})
 }
 
 // portURL is the public URL of one sandbox port.
@@ -116,6 +136,10 @@ func validatePort(port int) error {
 	}
 	return nil
 }
+
+// InvalidPortError is portOutOfRange for the REST schema gate, which refuses a
+// path's port outside 1-65535 before the verbs run.
+func InvalidPortError(port any) error { return portOutOfRange(port) }
 
 // portOutOfRange is the 400 for a port path or field that is not a port from
 // MinPort to MaxPort, quoting what the caller sent: a number, or a path
@@ -179,6 +203,19 @@ func portNotExposed(sandboxID string, port int) error {
 // still being created, or ended. An agent session's sandbox has no public
 // ports and is not found here.
 func (s *Service) portSandbox(ctx context.Context, relation, id string, ports ...int) (string, Sandbox, error) {
+	ws, box, err := s.readPortSandbox(ctx, relation, id, ports...)
+	if errors.Is(err, core.ErrNotFound) {
+		// Render's ports operations carry one 404 code for a sandbox that is
+		// not there, whatever the reason.
+		return "", Sandbox{}, ingressNotFound(id)
+	}
+	if err == nil && box.Status == StatusTerminated {
+		return "", Sandbox{}, ingressNotFound(id)
+	}
+	return ws, box, err
+}
+
+func (s *Service) readPortSandbox(ctx context.Context, relation, id string, ports ...int) (string, Sandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
 		return "", Sandbox{}, err
@@ -271,12 +308,12 @@ func (s *Service) ExposePort(ctx context.Context, id string, port int) (ExposedP
 	if err != nil {
 		return ExposedPort{}, err
 	}
-	if box.Status == StatusErrored || box.Status == StatusTerminated {
+	if box.Status == StatusErrored {
 		return ExposedPort{}, sandboxEndedError(box)
 	}
 	usage, exceeded, err := s.ExposedPorts.ExposeSandboxPort(ctx, ws, box.ID, port, MaxExposedPorts)
 	if err != nil {
-		return ExposedPort{}, store.MapError(err)
+		return ExposedPort{}, portRoutingUnavailable(box.ID, port, err)
 	}
 	if exceeded {
 		return ExposedPort{}, portLimitError(box.ID, usage)
@@ -299,7 +336,7 @@ func (s *Service) HidePort(ctx context.Context, id string, port int) error {
 	}
 	removed, err := s.ExposedPorts.HideSandboxPort(ctx, ws, box.ID, port)
 	if err != nil {
-		return store.MapError(err)
+		return portRoutingUnavailable(box.ID, port, err)
 	}
 	if removed && box.Status == StatusRunning {
 		s.waitPortRevoked(ctx)

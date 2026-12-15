@@ -122,9 +122,10 @@ func TestREST_EnvGroupsLifecycle(t *testing.T) {
 		t.Fatalf("list: %+v", list)
 	}
 
-	// Unlink => 204; delete group => 204.
-	if c := serveREST(svc, "DELETE", "/v1/env-groups/"+g.ID+"/services/web", "").Code; c != 204 {
-		t.Fatalf("unlink => 204, got %d", c)
+	// Unlink => 200 with the group (204 until Render's 2026-12-14 document,
+	// round 14, w2/m1156); delete group => 204.
+	if c := serveREST(svc, "DELETE", "/v1/env-groups/"+g.ID+"/services/web", "").Code; c != 200 {
+		t.Fatalf("unlink => 200, got %d", c)
 	}
 	if c := serveREST(svc, "DELETE", "/v1/env-groups/"+g.ID, "").Code; c != 204 {
 		t.Fatalf("delete => 204, got %d", c)

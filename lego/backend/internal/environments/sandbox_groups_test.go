@@ -350,14 +350,16 @@ func TestDeletingWhatHoldsTheDefaultSandboxGroupIsRefused(t *testing.T) {
 	if _, err := svc.SetServices(ctx, staging, []string{"web"}); err != nil {
 		t.Fatal(err)
 	}
+	// An older write placed the default group (adding it is refused since
+	// round 14, w2/m1156), so it becomes the default after it is placed.
 	def, other := groups.add("tea-a"), groups.add("tea-a")
-	groups.setDefault(def)
 	if _, err := svc.ChangeResources(ctx, staging, []string{def}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.ChangeResources(ctx, production, []string{other}, true); err != nil {
 		t.Fatal(err)
 	}
+	groups.setDefault(def)
 
 	refused := func(err error, kind, id string) {
 		t.Helper()
@@ -545,9 +547,7 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ChangeResources(ctx, qa.ID, []string{def}, true); err != nil {
-		t.Fatal(err)
-	}
+	groups.place(def, ids.EnvironmentStorageID(qa.ID)) // an older placement: adding the default is refused now
 	sbgDel.deleted = nil
 	err = clearer.ClearMembersAndDeleteSandboxGroupsForProject(ctx, "prj-1")
 	coded = nil
@@ -578,6 +578,16 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 	}
 }
 
+// place puts group id in environment storage id env without the membership
+// write's checks, as a placement made before round 14 (w2/m1156) stands.
+func (f *fakeSandboxGroupIndex) place(id, env string) {
+	for i := range f.groups {
+		if f.groups[i].ID == id {
+			f.groups[i].EnvironmentID = env
+		}
+	}
+}
+
 // setDefault makes id the workspace's one default group.
 func (f *fakeSandboxGroupIndex) setDefault(id string) {
 	for i := range f.groups {
@@ -591,4 +601,36 @@ type defaultGroupArrivesStore struct{ *fakeStore }
 
 func (defaultGroupArrivesStore) DeleteEnvironment(context.Context, string) error {
 	return store.ErrContainsDefaultSandboxGroup
+}
+
+// Adding the workspace's default sandbox group to an environment is refused
+// 409 default_sandbox_group_not_allowed_in_environment before any member
+// changes, a non-default group still moves, and the refusal ends once another
+// group is the default (round 14, w2/m1156).
+func TestAddingTheDefaultSandboxGroupToAnEnvironmentIsRefused(t *testing.T) {
+	f := newSandboxGroupFixture(t)
+	ctx := ctxAs("user-a")
+	def, other := f.groups.add("tea-a"), f.groups.add("tea-a")
+	f.groups.setDefault(def)
+
+	var coded *core.CodedError
+	_, err := f.svc.ChangeResources(ctx, f.staging, []string{other, def}, true)
+	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotAllowedInEnvironmentCode {
+		t.Fatalf("adding the default group = %v, want 409 %s", err, core.DefaultSandboxGroupNotAllowedInEnvironmentCode)
+	}
+	if f.groups.in(other) != "" || f.groups.in(def) != "" {
+		t.Fatalf("a refused request moved a group: other=%q default=%q", f.groups.in(other), f.groups.in(def))
+	}
+	if _, err := f.svc.ChangeResources(ctx, f.staging, []string{other}, true); err != nil || f.groups.in(other) != f.staging {
+		t.Fatalf("adding a non-default group = %v, in %q, want it in %s", err, f.groups.in(other), f.staging)
+	}
+	// Removing is never refused, and a group that stopped being the default
+	// may join.
+	f.groups.setDefault(other)
+	if _, err := f.svc.ChangeResources(ctx, f.production, []string{def}, true); err != nil || f.groups.in(def) != f.production {
+		t.Fatalf("adding a group that is no longer the default = %v, in %q", err, f.groups.in(def))
+	}
+	if _, err := f.svc.ChangeResources(ctx, f.staging, []string{other}, false); err != nil || f.groups.in(other) != "" {
+		t.Fatalf("removing the default group = %v, in %q", err, f.groups.in(other))
+	}
 }

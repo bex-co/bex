@@ -1210,8 +1210,9 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST "+servicesBase+"/{id}/restart", s.restVerb(http.StatusOK, s.Restart)) // Render: restart => 200
 	mux.HandleFunc("POST "+servicesBase+"/{id}/scale", scale)                                  // Render: scale => 202
-	// Render's purge-cache (w5/m151): 202, no body.
-	mux.HandleFunc("POST "+servicesBase+"/{id}/cache/purge", core.HandleNoBody(http.StatusAccepted, func(r *http.Request) error {
+	// Render's purge-cache: 200, no body (202 until its 2026-12-14 document,
+	// round 14, w2/m1156).
+	mux.HandleFunc("POST "+servicesBase+"/{id}/cache/purge", core.HandleNoBody(http.StatusOK, func(r *http.Request) error {
 		_, err := s.PurgeCache(r.Context(), r.PathValue("id"))
 		return err
 	}))
@@ -1837,9 +1838,10 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 	})
 
 	// Render's single-rule edge operations (w8/137) edit the lists the bulk PUTs
-	// replace. Their responses mirror the pinned schema, including its own
-	// asymmetries: add-headers and patch-route wrap the rule in "headers",
-	// add-route answers the bare route.
+	// replace. Their responses mirror the pinned schema: the bare rule, for
+	// add-headers and patch-route too (Render's 2026-12-14 document dropped
+	// their "headers" wrapper, an asymmetry the earlier document had; round 14,
+	// w2/m1156).
 	addRoute := core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		body, err := core.DecodeBody[staticRoutePostReq](r)
 		if err != nil {
@@ -1867,7 +1869,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]StaticRouteRule{"headers": moved}, nil
+		return moved, nil
 	})
 	deleteRoute := core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DeleteRoute(r.Context(), r.PathValue("id"), r.PathValue("routeId"))
@@ -1881,7 +1883,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]StaticHeaderRule{"headers": added}, nil
+		return added, nil
 	})
 	deleteHeader := core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DeleteHeader(r.Context(), r.PathValue("id"), r.PathValue("headerId"))

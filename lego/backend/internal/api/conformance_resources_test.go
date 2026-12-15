@@ -1011,10 +1011,10 @@ func TestRenderConformanceBuildSources(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/env-vars/LOG_LEVEL", "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/build-sources/"+bs.ID+"/env-vars/LOG_LEVEL", "", http.StatusNoContent)
 
-	// Build source secret-files: replace-all (200), list (200), upsert-one (201), get-one (200), delete-one (204).
+	// Build source secret-files: replace-all (200), list (200), upsert-one (200), get-one (200), delete-one (204).
 	conformDo(t, h, http.MethodPut, "/v1/build-sources/"+bs.ID+"/secret-files", `[{"name":"ca.pem","content":"cert"}]`, http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/secret-files", "", http.StatusOK)
-	conformDo(t, h, http.MethodPut, "/v1/build-sources/"+bs.ID+"/secret-files/token.txt", `{"content":"tok"}`, http.StatusCreated)
+	conformDo(t, h, http.MethodPut, "/v1/build-sources/"+bs.ID+"/secret-files/token.txt", `{"content":"tok"}`, http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/secret-files/token.txt", "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/build-sources/"+bs.ID+"/secret-files/token.txt", "", http.StatusNoContent)
 
@@ -1076,8 +1076,9 @@ func TestRenderConformanceDisksAndSnapshots(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/disks/"+disk.ID, "", http.StatusOK)
 	conformDo(t, h, http.MethodPatch, "/v1/disks/"+disk.ID, `{"name":"data-v2","sizeGB":20}`, http.StatusOK)
 
-	// list-snapshots returns Render's documented 201 with signed snapshot keys.
-	w = conformDo(t, h, http.MethodGet, "/v1/disks/"+disk.ID+"/snapshots", "", http.StatusCreated)
+	// list-snapshots returns Render's documented 200 (201 until its 2026-12-14
+	// document) with signed snapshot keys.
+	w = conformDo(t, h, http.MethodGet, "/v1/disks/"+disk.ID+"/snapshots", "", http.StatusOK)
 	var snaps []struct {
 		SnapshotKey string `json:"snapshotKey"`
 	}
@@ -1217,7 +1218,7 @@ func TestRenderConformanceEnvGroupsProjectsEnvironments(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/env-groups/"+evg.ID+"/secret-files/key.pem", "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/env-groups/"+evg.ID+"/secret-files/key.pem", "", http.StatusNoContent)
 	conformDo(t, h, http.MethodPost, "/v1/env-groups/"+evg.ID+"/services/"+svcID, "", http.StatusOK)
-	conformDo(t, h, http.MethodDelete, "/v1/env-groups/"+evg.ID+"/services/"+svcID, "", http.StatusNoContent)
+	conformDo(t, h, http.MethodDelete, "/v1/env-groups/"+evg.ID+"/services/"+svcID, "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/env-groups/"+evg.ID, "", http.StatusNoContent)
 
 	// Projects & Environments: full CRUD + add/remove resources.
@@ -1356,7 +1357,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 		`{"enabled":true,"min":1,"max":3,"criteria":{"cpu":{"enabled":true,"percentage":75},"memory":{"enabled":false,"percentage":80}}}`,
 		http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/services/"+webID+"/autoscaling", "", http.StatusNoContent)
-	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/cache/purge", `{}`, http.StatusAccepted)
+	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/cache/purge", `{}`, http.StatusOK)
 	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/suspend", "", http.StatusAccepted)
 	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/resume", "", http.StatusAccepted)
 
@@ -1364,7 +1365,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 	conformDo(t, h, http.MethodPut, "/v1/services/"+webID+"/env-vars/FOO", `{"value":"bar"}`, http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/services/"+webID+"/env-vars/FOO", "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/services/"+webID+"/env-vars/FOO", "", http.StatusNoContent)
-	conformDo(t, h, http.MethodPut, "/v1/services/"+webID+"/secret-files/key.pem", `{"content":"pem"}`, http.StatusCreated)
+	conformDo(t, h, http.MethodPut, "/v1/services/"+webID+"/secret-files/key.pem", `{"content":"pem"}`, http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/services/"+webID+"/secret-files/key.pem", "", http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/services/"+webID+"/secret-files/key.pem", "", http.StatusNoContent)
 

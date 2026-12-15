@@ -97,8 +97,8 @@ func TestStaticRouteSingleRuleOperations(t *testing.T) {
 	}
 
 	rec = do(http.MethodPatch, "/routes/"+added.ID, `{"priority":3}`)
-	var moved map[string]renderRoute
-	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != http.StatusOK || err != nil || moved["headers"].Source != "/first" || moved["headers"].Priority != 3 {
+	var moved renderRoute
+	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != http.StatusOK || err != nil || moved.Source != "/first" || moved.Priority != 3 {
 		t.Fatalf("patch-route = %d %s, want /first at priority 3", rec.Code, rec.Body.String())
 	}
 	if got := sources(); !slices.Equal(got, []string{"/*", "/a", "/b", "/first"}) {
@@ -125,18 +125,18 @@ func TestStaticRouteSingleRuleOperations(t *testing.T) {
 func TestStaticHeaderSingleRuleOperations(t *testing.T) {
 	do := staticRulesREST(t)
 	rec := do(http.MethodPost, "/headers", `{"path":"/*","name":"X-Content-Type-Options","value":"nosniff"}`)
-	var added map[string]renderHeader
-	if err := json.Unmarshal(rec.Body.Bytes(), &added); rec.Code != http.StatusCreated || err != nil || added["headers"].Name != "X-Content-Type-Options" || added["headers"].ID == "" {
-		t.Fatalf("add-headers = %d %s, want 201 wrapping the header", rec.Code, rec.Body.String())
+	var added renderHeader
+	if err := json.Unmarshal(rec.Body.Bytes(), &added); rec.Code != http.StatusCreated || err != nil || added.Name != "X-Content-Type-Options" || added.ID == "" {
+		t.Fatalf("add-headers = %d %s, want 201 with the header", rec.Code, rec.Body.String())
 	}
 	// sampleStaticApp starts with its own X-Frame-Options rule; the new one
 	// lists after it.
 	var rows []headerWithCursor
 	_ = json.Unmarshal(do(http.MethodGet, "/headers", "").Body.Bytes(), &rows)
-	if len(rows) != 2 || rows[1].Header.ID != added["headers"].ID {
+	if len(rows) != 2 || rows[1].Header.ID != added.ID {
 		t.Fatalf("headers = %+v, want the added rule last", rows)
 	}
-	if rec := do(http.MethodDelete, "/headers/"+added["headers"].ID, ""); rec.Code != http.StatusNoContent {
+	if rec := do(http.MethodDelete, "/headers/"+added.ID, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete-header = %d %s, want 204", rec.Code, rec.Body.String())
 	}
 	rows = nil
@@ -664,11 +664,11 @@ func TestStaticRuleNoOpUpdatesSkipPatchAndAuditAcrossSurfaces(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST PATCH same priority = %d %s, want 200", rec.Code, rec.Body.String())
 		}
-		var moved map[string]renderRoute
+		var moved renderRoute
 		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil {
 			t.Fatal(err)
 		}
-		if moved["headers"].ID != routes[0].ID || moved["headers"].Priority != 0 {
+		if moved.ID != routes[0].ID || moved.Priority != 0 {
 			t.Fatalf("REST PATCH same priority body = %+v, want route 0 at priority 0", moved)
 		}
 		after := fetch()
@@ -932,7 +932,7 @@ func TestStaticRuleSingleEditsRetryUnderOptimisticLocking(t *testing.T) {
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("POST /headers = %d %s, want 201", rec.Code, rec.Body.String())
 		}
-		var added map[string]renderHeader
+		var added renderHeader
 		if err := json.Unmarshal(rec.Body.Bytes(), &added); err != nil {
 			t.Fatal(err)
 		}
@@ -947,8 +947,8 @@ func TestStaticRuleSingleEditsRetryUnderOptimisticLocking(t *testing.T) {
 		if err := json.Unmarshal(do(http.MethodGet, "/headers", "").Body.Bytes(), &rows); err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) != 3 || added["headers"].ID != rows[2].Header.ID || added["headers"].ID == rows[1].Header.ID {
-			t.Fatalf("returned header = %+v, listed = %+v, want exact occurrence-1 header", added["headers"], rows)
+		if len(rows) != 3 || added.ID != rows[2].Header.ID || added.ID == rows[1].Header.ID {
+			t.Fatalf("returned header = %+v, listed = %+v, want exact occurrence-1 header", added, rows)
 		}
 		if n := sink.countVerb(core.AuditVerbSetHeaders); n != 1 {
 			t.Errorf("audit rows = %d, want 1", n)
@@ -1013,12 +1013,12 @@ func TestStaticRuleSingleEditsRetryUnderOptimisticLocking(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("MoveRoute concurrent no-op = %d %s, want 200", rec.Code, rec.Body.String())
 		}
-		var moved map[string]renderRoute
+		var moved renderRoute
 		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil {
 			t.Fatal(err)
 		}
-		if moved["headers"].ID != idA || moved["headers"].Priority != 2 || moved["headers"].Source != "/a" {
-			t.Fatalf("MoveRoute concurrent no-op body = %+v, want /a at priority 2", moved["headers"])
+		if moved.ID != idA || moved.Priority != 2 || moved.Source != "/a" {
+			t.Fatalf("MoveRoute concurrent no-op body = %+v, want /a at priority 2", moved)
 		}
 		if after := fetch(); *attempts != 1 || resourcemeta.UpdatedAt(after) != concurrentTime.Format(time.RFC3339Nano) || sink.countVerb(core.AuditVerbSetRoutes) != 0 {
 			t.Fatalf("concurrent no-op state: attempts=%d updatedAt=%q audits=%d", *attempts, resourcemeta.UpdatedAt(after), sink.countVerb(core.AuditVerbSetRoutes))
@@ -1033,7 +1033,7 @@ func TestStaticRuleSingleEditsRetryUnderOptimisticLocking(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("MoveRoute after concurrent append = %d %s, want 200", rec.Code, rec.Body.String())
 		}
-		moved = nil
+		moved = renderRoute{}
 		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil {
 			t.Fatal(err)
 		}
@@ -1041,8 +1041,8 @@ func TestStaticRuleSingleEditsRetryUnderOptimisticLocking(t *testing.T) {
 		if *attempts != 2 || len(got) != 4 || got[2].Source != "/a" || got[3].Source != "/d" {
 			t.Fatalf("MoveRoute retry result: attempts=%d routes=%+v, want [/b,/c,/a,/d]", *attempts, got)
 		}
-		if moved["headers"].ID != idA || moved["headers"].Priority != 2 || moved["headers"].Source != "/a" {
-			t.Fatalf("MoveRoute returned = %+v, want /a at priority 2", moved["headers"])
+		if moved.ID != idA || moved.Priority != 2 || moved.Source != "/a" {
+			t.Fatalf("MoveRoute returned = %+v, want /a at priority 2", moved)
 		}
 		if n := sink.countVerb(core.AuditVerbSetRoutes); n != 1 {
 			t.Errorf("audit rows = %d, want 1", n)
@@ -1969,8 +1969,8 @@ func TestStaticRuleIdentityParityAcrossSurfaces(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST PATCH using GraphQL route ID %s = %d %s", gqlRouteID, rec.Code, rec.Body.String())
 		}
-		var moved map[string]StaticRouteRule
-		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil || moved["headers"].ID != gqlRouteID || moved["headers"].Priority != 2 {
+		var moved StaticRouteRule
+		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil || moved.ID != gqlRouteID || moved.Priority != 2 {
 			t.Fatalf("REST PATCH body = %s, want id=%s priority=2", rec.Body.String(), gqlRouteID)
 		}
 

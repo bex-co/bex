@@ -364,7 +364,7 @@ func TestCreateRefusesPortsItCannotServe(t *testing.T) {
 	}
 	svc := refusingUpstream(t)
 	_, err := svc.Create(callerCtx(), CreateRequest{Template: "node", ExposedPorts: []PortRequest{{Port: 8080}}})
-	wantCode(t, err, CodeSandboxPortsUnavailable)
+	wantCode(t, err, CodeSandboxIngressNotFound)
 }
 
 // A deployment that serves no sandbox URL answers every ports verb with a
@@ -376,7 +376,7 @@ func TestPortVerbsNeedSandboxURLsAndAnOrdinarySandbox(t *testing.T) {
 	f.svc.PortsDomain = ""
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 		rec := f.port(method, 8080)
-		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodeSandboxPortsUnavailable {
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodeSandboxIngressNotFound {
 			t.Errorf("%s without sandbox URLs = %d %s", method, rec.Code, rec.Body)
 		}
 	}
@@ -492,4 +492,93 @@ func TestCreatePortsTakesAnOmittedProtocolAsTCP(t *testing.T) {
 	}
 	_, err = createPorts([]PortRequest{{Protocol: "TCP", Port: 8080}})
 	wantCode(t, err, CodeSandboxPortInvalid)
+}
+
+// failingPortWrites is an exposed set whose writes the store does not take.
+type failingPortWrites struct{ ExposedPortStore }
+
+func (failingPortWrites) ExposeSandboxPort(context.Context, string, string, int, int) (int, bool, error) {
+	return 0, false, errors.New("connection reset")
+}
+
+func (failingPortWrites) HideSandboxPort(context.Context, string, string, int) (bool, error) {
+	return false, errors.New("connection reset")
+}
+
+// Each refusal of a ports operation carries the code Render's 2026-12-14
+// OpenAPI documents for it (round 14, w2/m1156), on REST, and the same code on
+// GraphQL and MCP: invalid_port for a port outside 1-65535,
+// sandbox_ingress_not_found for a sandbox that is not there (missing, ended or
+// another workspace's) and port_routing_unavailable, a 503, for a write the
+// store did not take.
+func TestPortRefusalsCarryRendersCodes(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	for _, tc := range []struct {
+		name, method, path string
+		status             int
+		code               string
+	}{
+		{"get of port 0", http.MethodGet, "/ports/0", http.StatusBadRequest, "invalid_port"},
+		{"expose of port 65536", http.MethodPut, "/ports/65536", http.StatusBadRequest, "invalid_port"},
+		{"hide of port abc", http.MethodDelete, "/ports/abc", http.StatusBadRequest, "invalid_port"},
+	} {
+		rec := f.do(tc.method, "/v1/sandboxes/"+portsTestSbx+tc.path+"?ownerId=tea-a")
+		if _, code, _ := errorBody(t, rec); rec.Code != tc.status || code != tc.code {
+			t.Errorf("%s = %d %s, want %d %s", tc.name, rec.Code, rec.Body, tc.status, tc.code)
+		}
+	}
+
+	// A sandbox that is not there, on all four routes.
+	missing := "sbx-d4mvfo6vpot3h9ff2zzz"
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/ports"}, {http.MethodGet, "/ports/8080"}, {http.MethodPut, "/ports/8080"}, {http.MethodDelete, "/ports/8080"},
+	} {
+		rec := f.do(route.method, "/v1/sandboxes/"+missing+route.path+"?ownerId=tea-a")
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != "sandbox_ingress_not_found" {
+			t.Errorf("%s %s of a missing sandbox = %d %s, want 404 sandbox_ingress_not_found", route.method, route.path, rec.Code, rec.Body)
+		}
+	}
+	// A terminated one: "has terminated" is the same 404.
+	if rec := f.do(http.MethodPost, "/v1/sandboxes/"+portsTestSbx+"/terminate?ownerId=tea-a"); rec.Code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s", rec.Code, rec.Body)
+	}
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/ports"}, {http.MethodGet, "/ports/8080"}, {http.MethodPut, "/ports/8080"}, {http.MethodDelete, "/ports/8080"},
+	} {
+		rec := f.do(route.method, "/v1/sandboxes/"+portsTestSbx+route.path+"?ownerId=tea-a")
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != "sandbox_ingress_not_found" {
+			t.Errorf("%s %s of a terminated sandbox = %d %s, want 404 sandbox_ingress_not_found", route.method, route.path, rec.Code, rec.Body)
+		}
+	}
+
+	// GraphQL and MCP carry the same codes.
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	if got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": missing}); got.Code != "sandbox_ingress_not_found" {
+		t.Errorf("GraphQL expose on a missing sandbox = %+v", got)
+	}
+	if got := mcpd.call("list_sandbox_ports", map[string]any{"id": missing}); got.Code != "sandbox_ingress_not_found" {
+		t.Errorf("MCP list on a missing sandbox = %+v", got)
+	}
+	if got := mcpd.call("expose_sandbox_port", map[string]any{"id": portsTestSbx, "port": 0}); got.Code != "invalid_port" {
+		t.Errorf("MCP expose of port 0 = %+v", got)
+	}
+
+	// A write the store does not take is a 503, and the sandbox is unchanged.
+	g := newExposedPortsFixture(t, "Running")
+	g.svc.ExposedPorts = failingPortWrites{g.ports}
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		rec := g.port(method, 8080)
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusServiceUnavailable || code != "port_routing_unavailable" {
+			t.Errorf("%s with the store down = %d %s, want 503 port_routing_unavailable", method, rec.Code, rec.Body)
+		}
+	}
+	gql = newGQLDriver(t, g.svc)
+	if got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": portsTestSbx}); got.Code != "port_routing_unavailable" {
+		t.Errorf("GraphQL expose with the store down = %+v", got)
+	}
+	mcpd = mcpDriver{t: t, client: mcpClient(t, g.svc)}
+	if got := mcpd.call("hide_sandbox_port", map[string]any{"id": portsTestSbx, "port": 8080}); got.Code != "port_routing_unavailable" {
+		t.Errorf("MCP hide with the store down = %+v", got)
+	}
 }

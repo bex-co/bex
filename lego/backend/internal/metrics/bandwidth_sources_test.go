@@ -66,7 +66,7 @@ func getBandwidthSources(t *testing.T, svc *Service, query url.Values) sourcePoi
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
-	var body struct{ Data []bandwidthSourceSeries }
+	var body bandwidthSourcesBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}

@@ -84,6 +84,7 @@ type BuildView struct {
 	UpdatedAt       string                `json:"updatedAt"`
 	Deploys         []BuildDeployRef      `json:"-"`
 	SkippedServices []SkippedBuildService `json:"-"`
+	QueuedServices  []QueuedBuildService  `json:"-"`
 
 	deployID string
 	// tenantID is the build source's workspace, whose services' deploys
@@ -133,13 +134,31 @@ type SkippedBuildService struct {
 	Reason    string `json:"reason"`
 }
 
+// QueuedBuildService is one entry of Render's trigger-build-source-build 201
+// queuedServices array (its 2026-12-14 document, round 14, w2/m1156).
+type QueuedBuildService struct {
+	ServiceID string `json:"serviceId"`
+}
+
 // TriggerBuildResult is Render's 201 for trigger-build-source-build: the build
-// plus the deploys it started and the services in scope it skipped.
+// plus the deploys it started, the services in scope it skipped, and the
+// services whose deploy waits behind one in progress (queuedServices: the
+// workspace's Overlapping Deploy Policy is Wait, and the deploy starts when the
+// one ahead ends, so it is not among deploys).
 type TriggerBuildResult struct {
 	BuildView
 	Deploys         []BuildDeployRef      `json:"deploys"`
 	SkippedServices []SkippedBuildService `json:"skippedServices"`
+	QueuedServices  []QueuedBuildService  `json:"queuedServices"`
 }
+
+// deployWaitReader is the store read that tells a trigger which targets wait
+// behind a deploy in progress. *store.PGStore satisfies it.
+type deployWaitReader interface {
+	AppWaitsForActiveDeploy(ctx context.Context, appID string) (bool, error)
+}
+
+var _ deployWaitReader = (*store.PGStore)(nil)
 
 // buildAwaitingDeployStore is the store surface for pre-created service deploy
 // rows waiting on a build source build (w4/m596 t002), on one a trigger opens
@@ -304,6 +323,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 		BuildView:       bv,
 		Deploys:         bv.Deploys,
 		SkippedServices: skipped,
+		QueuedServices:  bv.QueuedServices,
 	}, nil
 }
 
@@ -320,6 +340,7 @@ func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1
 
 	buildID := BuildID(d.ID)
 	refs := make([]BuildDeployRef, 0, len(targets))
+	queued := []QueuedBuildService{}
 	if len(targets) > 0 {
 		aw, ok := s.Store.(buildAwaitingDeployStore)
 		if !ok {
@@ -336,6 +357,21 @@ func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1
 				return BuildView{}, err
 			}
 			created = append(created, planned.ID)
+			// A service whose deploy waits behind one in progress is
+			// listed apart from the deploys the build started; its
+			// awaiting row stays, and the fan-out queues it when the build
+			// ends.
+			if reader, ok := s.Store.(deployWaitReader); ok {
+				waits, err := reader.AppWaitsForActiveDeploy(ctx, appStoreID(target))
+				if err != nil {
+					s.abortTriggeredBuild(ctx, id, d, aw, created)
+					return BuildView{}, err
+				}
+				if waits {
+					queued = append(queued, QueuedBuildService{ServiceID: core.AppPublicID(target)})
+					continue
+				}
+			}
 			refs = append(refs, BuildDeployRef{
 				ServiceID:   core.AppPublicID(target),
 				DeployID:    planned.ID,
@@ -347,6 +383,7 @@ func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1
 	}
 	bv := buildView(carrier, core.AppPublicID(carrier), d)
 	bv.Deploys = refs
+	bv.QueuedServices = queued
 	return bv, nil
 }
 
@@ -1044,6 +1081,13 @@ var skippedBuildServiceGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var queuedBuildServiceGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "QueuedBuildService",
+	Fields: graphql.Fields{
+		"serviceId": gqlutil.StrField(func(s QueuedBuildService) any { return s.ServiceID }),
+	},
+})
+
 var buildDeployScopeInputGQLType = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name: "BuildDeployScopeInput",
 	Fields: graphql.InputObjectConfigFieldMap{
@@ -1086,6 +1130,7 @@ var buildGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"image":           gqlutil.Typed(buildImageGQLType, func(b BuildView) any { return b.Image }),
 		"deploys":         gqlutil.Typed(graphql.NewList(buildDeployRefGQLType), func(b BuildView) any { return b.Deploys }),
 		"skippedServices": gqlutil.Typed(graphql.NewList(skippedBuildServiceGQLType), func(b BuildView) any { return b.SkippedServices }),
+		"queuedServices":  gqlutil.Typed(graphql.NewList(queuedBuildServiceGQLType), func(b BuildView) any { return b.QueuedServices }),
 		"cursor":          gqlutil.StrField(func(b BuildView) any { return b.deployID }),
 		"createdAt":       gqlutil.StrField(func(b BuildView) any { return b.CreatedAt }),
 		"updatedAt":       gqlutil.StrField(func(b BuildView) any { return b.UpdatedAt }),
@@ -1240,7 +1285,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_build_source_build",
 		Title:       "Trigger build source build",
-		Description: "Build a git build source's branch head, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; returns deploys and skippedServices. bex extension over Render's MCP.",
+		Description: "Build a git build source's branch head, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; returns deploys, skippedServices and queuedServices (services whose deploy waits behind one in progress). bex extension over Render's MCP.",
 		InputSchema: mcputil.InputSchema[triggerBuildArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),

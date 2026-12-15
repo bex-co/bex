@@ -370,13 +370,12 @@ var renderEvents = map[string]string{
 // render-sdk raise on the whole page. GraphQL and the CSV exports read them.
 // An event leaves this set, and joins REST's default, once the pinned enum
 // carries it (TestRenderEventNamesAreInThePinnedEnum).
-var docsOnlyEvents = map[string]bool{
-	"UpdateAutoDeployEvent":          true,
-	"UpdateAutoDeployTriggerEvent":   true,
-	"CreateCustomDomainEvent":        true,
-	"DeleteCustomDomainEvent":        true,
-	"UpdateEnvironmentIsolatedEvent": true,
-}
+//
+// None is left: Render's 2026-12-14 OpenAPI carries UpdateAutoDeployEvent,
+// UpdateAutoDeployTriggerEvent, CreateCustomDomainEvent, DeleteCustomDomainEvent
+// and UpdateEnvironmentIsolatedEvent (round 14, w2/m1156), so REST lists them
+// by default.
+var docsOnlyEvents = map[string]bool{}
 
 // renderEventVerbs are the verbs whose rows read as an event of Render's
 // published enum, the rows a Render-vocabulary list asks the store for:

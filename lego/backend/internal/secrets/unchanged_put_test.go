@@ -126,7 +126,7 @@ var putKinds = []putKind{
 			_, err := svc.SetSecretFile(ctx, "bp", "keep.txt", value)
 			return err
 		},
-		method: http.MethodPut, path: "/v1/services/bp/secret-files/keep.txt", status: http.StatusCreated,
+		method: http.MethodPut, path: "/v1/services/bp/secret-files/keep.txt", status: http.StatusOK,
 		body: func(value string) string { return `{"content":"` + value + `"}` },
 		graphql: func(value string) string {
 			return `mutation { setSecretFile(serviceId:"bp", name:"keep.txt", content:"` + value + `") }`

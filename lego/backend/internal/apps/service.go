@@ -575,13 +575,19 @@ const (
 type ServiceInstanceView struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Status is the instance's state, PENDING, RUNNING, SUCCEEDED, FAILED or
+	// UNKNOWN, and Ready whether it passes its readiness checks: the two
+	// optional fields Render's 2026-12-14 OpenAPI adds to serviceInstance
+	// (round 14, w2/m1156).
+	Status string `json:"status"`
+	Ready  bool   `json:"ready"`
 }
 
 // ServiceInstanceDeployView is a service instance as GraphQL answers it
-// (w1/m661): Render's two public fields, plus the deploy the instance runs and
-// its status, which Render's dashboard reads (`serverInstances`) to count a
-// deploy page's Scaling fact, and whether a shell opens on it (w1/m691). REST and MCP keep Render's public two fields
-// (ListInstances).
+// (w1/m661): Render's public fields, plus the deploy the instance runs, which
+// Render's dashboard reads (`serverInstances`) to count a deploy page's
+// Scaling fact, and whether a shell opens on it (w1/m691). REST and MCP keep
+// Render's public fields (ListInstances).
 type ServiceInstanceDeployView struct {
 	ID        string
 	CreatedAt time.Time
@@ -591,6 +597,9 @@ type ServiceInstanceDeployView struct {
 	// Status is Render's instance status, pending, running, succeeded, failed
 	// or unknown (instanceStatus).
 	Status string
+	// Ready is Kubernetes' Ready condition: the instance passes its readiness
+	// checks.
+	Ready bool
 	// AcceptsShell reports whether a shell can open on the instance: the rule
 	// ResolveSSHSession picks its targets by (readyCurrentAppPod), so a
 	// running pod of a release that does not serve yet takes none (w1/m691).
@@ -2101,7 +2110,7 @@ func (s *Service) ListInstances(ctx context.Context, name string) ([]ServiceInst
 	}
 	out := make([]ServiceInstanceView, len(instances))
 	for i, instance := range instances {
-		out[i] = ServiceInstanceView{ID: instance.ID, CreatedAt: instance.CreatedAt}
+		out[i] = ServiceInstanceView{ID: instance.ID, CreatedAt: instance.CreatedAt, Status: strings.ToUpper(instance.Status), Ready: instance.Ready}
 	}
 	return out, nil
 }
@@ -2189,6 +2198,7 @@ func (s *Service) listInstances(ctx context.Context, name string) (*appv1alpha1.
 			ID:           instanceIDs[pod.Name],
 			CreatedAt:    pod.CreationTimestamp.Time,
 			Status:       instanceStatus(pod),
+			Ready:        podReady(pod),
 			AcceptsShell: readyCurrentAppPod(pod, a.Status.Image, a.Status.ActiveRevision),
 			revision:     pod.Labels[core.PodLabelRevision],
 		})

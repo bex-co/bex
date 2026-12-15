@@ -116,9 +116,9 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 	}
 
 	// Render's list-events type filter: pipeline_minutes_exhausted is in it and
-	// pushes the fact filter; the edge-cache trio is not, so REST refuses them
-	// as Render does unless includeBexEvents=true opts into them (w22/m984),
-	// while GraphQL filters by them.
+	// pushes the fact filter, and so is the edge-cache trio since Render's
+	// 2026-12-14 document (round 14, w2/m1156), which REST filters by with or
+	// without includeBexEvents=true, as GraphQL does.
 	// The fake answers every row whatever the filter; answer the one row the
 	// real store would.
 	all := fake.rows
@@ -129,14 +129,14 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 	}
 	fake.rows = all
 	for _, edge := range []string{events.TypeEdgeCacheEnabled, events.TypeEdgeCacheDisabled, events.TypeEdgeCachePurged} {
-		if r := do(t, h, "GET", "/v1/services/web/events?startTime=2026-11-01T00:00:00Z&type="+edge, testToken, ""); r.Code != http.StatusBadRequest {
-			t.Errorf("REST ?type=%s = %d, want 400 from Render's list-events enum", edge, r.Code)
+		if r := do(t, h, "GET", "/v1/services/web/events?startTime=2026-11-01T00:00:00Z&type="+edge, testToken, ""); r.Code != http.StatusOK {
+			t.Errorf("REST ?type=%s = %d, want 200: it is in Render's list-events enum", edge, r.Code)
 		}
 	}
 	fake.gotFil = store.ServiceEventFilter{}
-	if r := do(t, h, "GET", "/v1/services/web/events?startTime=2026-11-01T00:00:00Z&includeBexEvents=true&type=edge_cache_disabled", testToken, ""); r.Code != http.StatusOK ||
+	if r := do(t, h, "GET", "/v1/services/web/events?startTime=2026-11-01T00:00:00Z&type=edge_cache_disabled", testToken, ""); r.Code != http.StatusOK ||
 		!slices.Equal(fake.gotFil.Verbs, []string{core.AuditVerbSetCacheProfile, core.AuditVerbSetPlanEdgeCache}) || fake.gotFil.EdgeCache != store.EdgeCacheFilterDisabled {
-		t.Errorf("REST ?includeBexEvents=true&type=edge_cache_disabled = %d, pushed %+v", r.Code, fake.gotFil)
+		t.Errorf("REST ?type=edge_cache_disabled = %d, pushed %+v", r.Code, fake.gotFil)
 	}
 	fake.gotFil = store.ServiceEventFilter{}
 	gql(t, h, `{ serviceEvents(serviceId: "web", type: "edge_cache_disabled", startTime: "2026-11-01T00:00:00Z") { id } }`)

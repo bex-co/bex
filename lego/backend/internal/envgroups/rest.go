@@ -259,7 +259,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 
 	// Link / unlink a service to the group.
 	// Render answers a link with the updated envGroup (200), read back after
-	// the write commits (w8/063); unlink stays a bare 204. Render's REST link
+	// the write commits (w8/063); unlink answers the group too, 200 since
+	// Render's 2026-12-14 document (round 14, w2/m1156; a bare 204 before),
+	// read back the same way. Render's REST link
 	// and unlink take no body and no deployMode, so both apply its dashboard's
 	// default (ownerMode, w4/m740).
 	mux.HandleFunc("POST /v1/env-groups/{id}/services/{serviceId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
@@ -268,9 +270,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		return s.committedRevealed(r.Context())(s.GetEnvGroup(r.Context(), r.PathValue("id")))
 	}))
-	mux.HandleFunc("DELETE /v1/env-groups/{id}/services/{serviceId}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
-		_, err := s.UnlinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId"), "")
-		return err
+	mux.HandleFunc("DELETE /v1/env-groups/{id}/services/{serviceId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		if _, err := s.UnlinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId"), ""); err != nil {
+			return nil, err
+		}
+		return s.committedRevealed(r.Context())(s.GetEnvGroup(r.Context(), r.PathValue("id")))
 	}))
 	// A build source's group links (Render's link-env-group-to-build-source,
 	// w2/m254 t004): the service link on the carrier, staged for its next

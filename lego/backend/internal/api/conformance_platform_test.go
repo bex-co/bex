@@ -1036,16 +1036,17 @@ func TestRenderConformanceNotificationsJobsRoutesHeaders(t *testing.T) {
 		`{"priority":0}`, http.StatusOK)
 	conformDo(t, h, http.MethodDelete, "/v1/services/"+siteID+"/routes/"+route.ID, "", http.StatusNoContent)
 
-	// Static site headers: add (201), delete (204).
+	// Static site headers: add (201, the bare header since Render's 2026-12-14
+	// document, round 14, w2/m1156), delete (204).
 	w = conformDo(t, h, http.MethodPost, "/v1/services/"+siteID+"/headers",
 		`{"path":"/*","name":"X-Frame-Options","value":"DENY"}`, http.StatusCreated)
 	var hdr struct {
-		Headers struct{ ID string } `json:"headers"`
+		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &hdr); err != nil || hdr.Headers.ID == "" {
+	if err := json.Unmarshal(w.Body.Bytes(), &hdr); err != nil || hdr.ID == "" {
 		t.Fatalf("add-headers body = %s", w.Body.String())
 	}
-	conformDo(t, h, http.MethodDelete, "/v1/services/"+siteID+"/headers/"+hdr.Headers.ID, "", http.StatusNoContent)
+	conformDo(t, h, http.MethodDelete, "/v1/services/"+siteID+"/headers/"+hdr.ID, "", http.StatusNoContent)
 }
 
 func TestRenderConformanceMetricsRemaining(t *testing.T) {

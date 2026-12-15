@@ -123,6 +123,28 @@ func (s *Service) requireSandboxGroups(ctx context.Context, workspaceID string, 
 	return nil
 }
 
+// refuseDefaultSandboxGroup refuses, before any member changes, adding the
+// workspace's default sandbox group to an environment: 409
+// default_sandbox_group_not_allowed_in_environment, as Render's
+// add-resources-to-environment does. A default group an older write already
+// placed stays where it is, and deleting its environment or project is still
+// refused (core.ContainsDefaultSandboxGroup).
+func (s *Service) refuseDefaultSandboxGroup(ctx context.Context, workspaceID string, groupIDs []string) error {
+	if len(groupIDs) == 0 || s.SandboxGroups == nil {
+		return nil
+	}
+	groups, err := s.SandboxGroups.SandboxGroups(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if g.IsDefault && slices.Contains(groupIDs, g.ID) {
+			return core.DefaultSandboxGroupNotAllowedInEnvironment(g.ID)
+		}
+	}
+	return nil
+}
+
 // ChangeResources adds (or removes) the listed resources to (from) the
 // environment, leaving every other member as it is — including one another
 // request placed while this one runs, so each kind applies as a delta on the
@@ -316,6 +338,11 @@ func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []s
 	}
 	if err := s.requireSandboxGroups(writeCtx, e.TenantID, want.sandboxGroups); err != nil {
 		return membershipWrite{}, err
+	}
+	if add {
+		if err := s.refuseDefaultSandboxGroup(writeCtx, e.TenantID, want.sandboxGroups); err != nil {
+			return membershipWrite{}, err
+		}
 	}
 	// Sandbox groups go first, so that a protected environment a group would
 	// leave refuses the request before any other member changes (w22/m603).

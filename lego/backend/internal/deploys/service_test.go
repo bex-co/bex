@@ -230,6 +230,20 @@ func (f *fakeStore) CreateDeploy(ctx context.Context, appID, trigger, image stri
 	return d, nil
 }
 
+// AppWaitsForActiveDeploy mirrors the store's read under Render's Wait policy:
+// a deploy of the app waits when one of its rows is executing and is neither
+// the overlap slot nor an awaiting-build row.
+func (f *fakeStore) AppWaitsForActiveDeploy(_ context.Context, appID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, d := range f.byApp[appID] {
+		if !d.OverlapPending && !d.AwaitingBuild && store.IsOpenDeployStatus(d.Status) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeStore) CreateAwaitingBuildDeploy(_ context.Context, appID, trigger, buildID string, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

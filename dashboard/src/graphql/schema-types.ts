@@ -1320,6 +1320,7 @@ export type Build = {
   deploys: Maybe<Array<Maybe<BuildDeployRef>>>;
   id: Maybe<Scalars['String']['output']>;
   image: Maybe<BuildImage>;
+  queuedServices: Maybe<Array<Maybe<QueuedBuildService>>>;
   skippedServices: Maybe<Array<Maybe<SkippedBuildService>>>;
   updatedAt: Maybe<Scalars['String']['output']>;
 };
@@ -6934,6 +6935,11 @@ export type QueryWorkspacesArgs = {
   email?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
+export type QueuedBuildService = {
+  __typename: 'QueuedBuildService';
+  serviceId: Maybe<Scalars['String']['output']>;
 };
 
 export type ReadReplicaConnectionInfo = {

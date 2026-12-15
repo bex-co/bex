@@ -278,7 +278,7 @@ func TestBandwidthSourcesSplitsADatastoreAsNAT(t *testing.T) {
 	svc.Clock = func() time.Time { return sourcesNow }
 	query := url.Values{"resource": {pgID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"}}
 	rec := serveREST(svc, "/v1/metrics/bandwidth-sources?"+query.Encode())
-	var body struct{ Data []bandwidthSourceSeries }
+	var body bandwidthSourcesBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body)
 	}

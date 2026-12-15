@@ -263,10 +263,11 @@
       },
       "refusal": {
         "id": "bad_request",
+        "code": "invalid_port",
         "message": "port 0 is outside the supported range: use a port from 1 to 65535"
       },
       "prints": [
-        "Error: received response code 400: port 0 is outside the supported range: use a port from 1 to 65535"
+        "Error: received response code 400 (invalid_port): port 0 is outside the supported range: use a port from 1 to 65535"
       ]
     }
   ]

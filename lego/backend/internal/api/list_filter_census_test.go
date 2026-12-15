@@ -683,17 +683,10 @@ var censusDrift = map[string]string{}
 // (row index as *), and TestCensusSpecExceptionsStayScoped fails when a
 // violation falls outside it or the path conforms again.
 //
-// GET /v1/env-groups: the pinned schema misdeclares what Render's live API
-// answers. Render's live response is a list of {envGroup, cursor}
-// (the shape bex answers, envgroups/rest.go), but the pinned spec declares the
-// items as envGroupMeta, which lacks the envGroup wrapper.
-var censusSpecMisdeclared = map[string][]string{
-	"env-groups": {
-		`/*/id: property "id" is missing`, `/*/name: property "name" is missing`, `/*/ownerId: property "ownerId" is missing`,
-		`/*/createdAt: property "createdAt" is missing`, `/*/updatedAt: property "updatedAt" is missing`,
-		`/*/serviceLinks: property "serviceLinks" is missing`,
-	},
-}
+// None is left: GET /v1/env-groups was the one, until Render's 2026-12-14
+// document declared its items as the {envGroup, cursor} the live API answers
+// (envgroups/rest.go; round 14, w2/m1156).
+var censusSpecMisdeclared = map[string][]string{}
 
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census

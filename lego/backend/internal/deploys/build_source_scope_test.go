@@ -598,3 +598,69 @@ func TestTriggerBuildDeploysAServiceNamedTwiceOnce(t *testing.T) {
 		t.Fatalf("awaiting_build rows = %v, want one each for %v", got, want)
 	}
 }
+
+// A target whose deploy waits behind one in progress (Render's Wait policy) is
+// listed in queuedServices and not in deploys, on REST, GraphQL and MCP's
+// result; a target with nothing ahead of it is in deploys, and queuedServices
+// is always an array (round 14, w2/m1156).
+func TestTriggerBuildListsServicesWaitingBehindADeployInQueuedServices(t *testing.T) {
+	svc, ds, bdsID, autoID, manualID, _, _ := buildSourceScopeFixture(t)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	post := func(body string) TriggerBuildResult {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/build-sources/"+bdsID+"/builds", strings.NewReader(body)))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("trigger = %d %s", rec.Code, rec.Body)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if string(raw["queuedServices"]) == "" || string(raw["queuedServices"]) == "null" {
+			t.Fatalf("queuedServices = %q, want an array: %s", raw["queuedServices"], rec.Body)
+		}
+		var res TriggerBuildResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	serviceIDs := func(refs []BuildDeployRef) (out []string) {
+		for _, r := range refs {
+			out = append(out, r.ServiceID)
+		}
+		return out
+	}
+	both := `{"deploy":{"serviceScope":"custom","serviceIds":["` + autoID + `","` + manualID + `"]}}`
+
+	// Nothing in progress: both deploy, none queue.
+	res := post(both)
+	if got := serviceIDs(res.Deploys); !slices.Equal(got, []string{autoID, manualID}) || len(res.QueuedServices) != 0 {
+		t.Fatalf("idle: deploys = %v, queued = %+v, want both deployed", got, res.QueuedServices)
+	}
+
+	// A deploy of auto is executing: auto queues, manual still deploys.
+	ds.mu.Lock()
+	ds.byApp[autoID] = append(ds.byApp[autoID], store.Deploy{ID: "dep-ahead", AppID: autoID, Status: store.DeployBuildInProgress})
+	ds.mu.Unlock()
+	res = post(both)
+	if got := serviceIDs(res.Deploys); !slices.Equal(got, []string{manualID}) {
+		t.Fatalf("deploys = %v, want only %s", got, manualID)
+	}
+	if len(res.QueuedServices) != 1 || res.QueuedServices[0].ServiceID != autoID {
+		t.Fatalf("queuedServices = %+v, want [%s]", res.QueuedServices, autoID)
+	}
+	// The queued service still has its awaiting row, so the fan-out can run it
+	// once the deploy ahead ends.
+	awaiting, err := ds.ListBuildAwaitingDeploys(context.Background(), res.ID)
+	if err != nil || len(awaiting) != 2 {
+		t.Fatalf("awaiting rows = %+v, %v, want one per target", awaiting, err)
+	}
+
+	// scope none: no target, so queuedServices is an empty array.
+	if res = post(`{"deploy":{"serviceScope":"none"}}`); len(res.QueuedServices) != 0 {
+		t.Fatalf("none: queuedServices = %+v", res.QueuedServices)
+	}
+}

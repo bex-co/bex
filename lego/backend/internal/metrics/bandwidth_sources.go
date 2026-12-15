@@ -152,19 +152,6 @@ func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res strin
 	return out, nil
 }
 
-type bandwidthSourceSeries struct {
-	Labels struct {
-		Resource      string `json:"resource"`
-		TrafficSource string `json:"trafficSource"`
-	} `json:"labels"`
-	Values []bandwidthSourcePoint `json:"values"`
-}
-
-type bandwidthSourcePoint struct {
-	Timestamp int64   `json:"timestamp"`
-	Value     float64 `json:"value"`
-}
-
 // bandwidthSources answers GET /v1/metrics/bandwidth-sources.
 func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	// The scope resolves (and authorizes) before the arguments are judged,
@@ -209,7 +196,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	read.Start, read.End, read.Resolution = hourlyRead(q.Start, q.End, now)
 	// The widened reads skip Metrics' cap, so they name its verb themselves.
 	ctx := core.WithAuditVerb(r.Context(), AuditVerbMetrics)
-	out := []bandwidthSourceSeries{}
+	out := []renderMetricSeries{}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
 		if isDatastoreResource(res) {
@@ -242,7 +229,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 			out = append(out, bandwidthSourcesFor(res, source.render, read.Start, read.Resolution, series))
 		}
 	}
-	core.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
+	core.WriteJSON(w, http.StatusOK, out)
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
@@ -279,13 +266,18 @@ func hourlyRead(start, end, now time.Time) (from, to time.Time, step time.Durati
 // (1709856000, 1709859600). The read's first point holds the step before from
 // and is dropped. An hour with no point at all (before the service existed)
 // has no entry; an hour with no traffic reads 0.
-func bandwidthSourcesFor(resource, trafficSource string, from time.Time, step time.Duration, series []MetricSeries) bandwidthSourceSeries {
-	var out bandwidthSourceSeries
-	out.Labels.Resource, out.Labels.TrafficSource = resource, trafficSource
+func bandwidthSourcesFor(resource, trafficSource string, from time.Time, step time.Duration, series []MetricSeries) renderMetricSeries {
 	hours := bandwidthHourTotals(from, step, series)
-	out.Values = make([]bandwidthSourcePoint, 0, len(hours))
+	out := renderMetricSeries{
+		Labels: []renderMetricLabel{{Field: LabelResource, Value: resource}, {Field: LabelTrafficSource, Value: trafficSource}},
+		Unit:   "MB",
+		Values: make([]renderMetricValue, 0, len(hours)),
+	}
 	for _, hour := range slices.Sorted(maps.Keys(hours)) {
-		out.Values = append(out.Values, bandwidthSourcePoint{Timestamp: hour, Value: hours[hour] / bytesPerMiB})
+		out.Values = append(out.Values, renderMetricValue{
+			Timestamp: time.Unix(hour, 0).UTC().Format(time.RFC3339),
+			Value:     hours[hour] / bytesPerMiB,
+		})
 	}
 	return out
 }

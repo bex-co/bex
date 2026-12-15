@@ -173,8 +173,8 @@ func TestRESTPurgeCacheStampsACachingServiceAndRefusesOneThatDoesNotCache(t *tes
 	svc.RegisterREST(mux)
 
 	rec := restDo(t, mux, http.MethodPost, "/v1/services/web/cache/purge", "")
-	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
-		t.Fatalf("purge => %d %q, want Render's 202 with no body", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Fatalf("purge => %d %q, want Render's 200 with no body", rec.Code, rec.Body)
 	}
 	if getApp(t, cl, "web").Annotations[appv1alpha1.CachePurgedAtAnnotation] == "" {
 		t.Fatal("purge must stamp the App so the operator restarts the cache")
@@ -416,8 +416,8 @@ func TestImagePortsServiceTogglesAndPurgesItsCache(t *testing.T) {
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
 			sink.events = nil
-			if rec := restDo(t, mux, http.MethodPost, "/v1/services/web/cache/purge", ""); rec.Code != http.StatusAccepted {
-				t.Fatalf("purge => %d %s, want Render's 202", rec.Code, rec.Body)
+			if rec := restDo(t, mux, http.MethodPost, "/v1/services/web/cache/purge", ""); rec.Code != http.StatusOK {
+				t.Fatalf("purge => %d %s, want Render's 200", rec.Code, rec.Body)
 			}
 			if getApp(t, cl, "web").Annotations[appv1alpha1.CachePurgedAtAnnotation] == "" {
 				t.Fatal("purge must stamp the App so the operator restarts the cache")

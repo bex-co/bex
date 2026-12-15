@@ -302,7 +302,7 @@ func TestAReadReplicasBandwidthIsItsOwnOnEverySurface(t *testing.T) {
 	rec = serveREST(svc, "/v1/metrics/bandwidth-sources?"+url.Values{
 		"resource": {replicaID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"},
 	}.Encode())
-	var sources struct{ Data []bandwidthSourceSeries }
+	var sources bandwidthSourcesBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &sources); rec.Code != http.StatusOK || err != nil || len(sources.Data) != 2 ||
 		sources.Data[0].Labels.Resource != replicaID || sources.Data[1].Labels.TrafficSource != trafficSourceNAT {
 		t.Errorf("REST bandwidth-sources for a replica = %d %s", rec.Code, rec.Body)

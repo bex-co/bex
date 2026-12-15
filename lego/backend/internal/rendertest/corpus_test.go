@@ -90,8 +90,10 @@ func TestWrapWritesTheCorpus(t *testing.T) {
 	bexEvents := []byte(`[{"event":{"id":"evt-00000000000000000001","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"env_vars_changed","details":{}},"cursor":"c"}]`)
 	// Render's envGroupMeta requires ownerId, which a server without the
 	// workspace store cannot fill.
-	noOwner := []byte(`[{"id":"evg-1","name":"shared","createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","serviceLinks":[],"n":1.50}]`)
-	ownerFilled := `[{"createdAt":"2026-01-02T00:00:00Z","id":"evg-1","n":1.50,"name":"shared","ownerId":"tea-corpus","serviceLinks":[],"updatedAt":"2026-01-02T00:00:00Z"}]`
+	// An item is {envGroup, cursor} since Render's 2026-12-14 document
+	// (round 14, w2/m1156).
+	noOwner := []byte(`[{"cursor":"evg-1","envGroup":{"id":"evg-1","name":"shared","createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","serviceLinks":[],"n":1.50}}]`)
+	ownerFilled := `[{"cursor":"evg-1","envGroup":{"createdAt":"2026-01-02T00:00:00Z","id":"evg-1","n":1.50,"name":"shared","ownerId":"tea-corpus","serviceLinks":[],"updatedAt":"2026-01-02T00:00:00Z"}}]`
 
 	t.Run("set, each distinct production answer is one record; unset, none", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "corpus")

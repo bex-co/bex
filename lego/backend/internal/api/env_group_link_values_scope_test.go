@@ -261,8 +261,8 @@ func TestEnvGroupLinkRequiresValuesViewAcrossSurfaces(t *testing.T) {
 		if st, b := restAs(t, srv, svcWithVal, http.MethodPost, "/v1/env-groups/"+evg.ID+"/services/"+noAutoSrvID, ""); st != http.StatusOK {
 			t.Fatalf("REST POST link with env_group_values:read = %d %v, want 200", st, b)
 		}
-		if st, b := restAs(t, srv, svcNoVal, http.MethodDelete, "/v1/env-groups/"+evg.ID+"/services/"+noAutoSrvID, ""); st != http.StatusNoContent {
-			t.Fatalf("REST DELETE unlink without env_group_values:read = %d %v, want 204", st, b)
+		if st, b := restAs(t, srv, svcNoVal, http.MethodDelete, "/v1/env-groups/"+evg.ID+"/services/"+noAutoSrvID, ""); st != http.StatusOK {
+			t.Fatalf("REST DELETE unlink without env_group_values:read = %d %v, want 200", st, b)
 		}
 
 		if out := graphqlDo(t, srv, svcWithVal, `mutation { linkEnvGroup(id: "`+evg.ID+`", serviceId: "`+noAutoSrvID+`") { deployId } }`); out["errors"] != nil {

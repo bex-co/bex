@@ -65,7 +65,7 @@ func TestCreateFieldRefusalsComeAfterAuthorization(t *testing.T) {
 		status int
 		code   string
 	}{
-		`"exposedPorts":[{"port":8080,"protocol":"tcp"}]`:                                               {http.StatusBadRequest, CodeSandboxPortsUnavailable},
+		`"exposedPorts":[{"port":8080,"protocol":"tcp"}]`:                                               {http.StatusBadRequest, CodeSandboxIngressNotFound},
 		`"exposedPorts":[{"port":65536,"protocol":"tcp"}]`:                                              {http.StatusBadRequest, CodeSandboxPortInvalid},
 		`"sharedFilesystems":[{"name":"data","mountPath":"/data"}]`:                                     {http.StatusServiceUnavailable, CodeSharedFilesystemsUnavailable},
 		`"sharedFilesystems":[{"name":"data","mountPath":"/data"},{"name":"more","mountPath":"/more"}]`: {http.StatusBadRequest, CodeSharedFilesystemMountInvalid},

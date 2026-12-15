@@ -46,12 +46,15 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "eae74b5565687a5282d809a8ee5192461b9ee0b715b7e000903bce0d524d859e"
+	renderOpenAPISHA256 = "6643cf7a75c468969f0682b31184e1dd66102ae4abccbd4e5a389ad6f324010f"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-12-12 (round-13 drift, w7/103: postgres and postgresDetail
+// fetched on 2026-12-14 (round-14 drift, w2/m1156: 275 -> 279 operations, the
+// four sandbox ports operations, six errorCode values, corrected success
+// statuses and bodies, queuedServices, bandwidth-sources' series array;
+// round-13 drift on 2026-12-12, w7/103: postgres and postgresDetail
 // gain an optional minorVersion, still 275 operations. 2026-12-11 round-12 drift, w2/106: still 275 operations, a
 // read-only passwordEncryption on postgres and postgresDetail and a writable
 // one on postgresPATCHInput; round-11 drift on 2026-12-10, w7/m905: 267 -> 275 operations,
@@ -129,6 +132,19 @@ var renderRequiredCompatibility = map[string][]string{
 // Render's enum and a bex-named or misspelled type still answers 400.
 var renderCommaListQueryCompatibility = map[string][]string{
 	"list-events": {"type"},
+}
+
+// renderRestoredQueryCompatibility names query parameters Render's 2026-12-14
+// document dropped from an operation (round 14, w2/m1156): list-path-filter-values
+// lost startTime, endTime and resolutionSeconds, which its siblings
+// list-application-filter-values and list-http-filter-values kept, and its
+// description now says it reads "the most recent 5000 log lines". Nothing in
+// Render's changelog, SDKs or CLI says the window is retired, and an old
+// client still sends it, so bex keeps accepting all three until a live read
+// shows Render refusing them. Each is copied from /metrics/cpu's path-level
+// parameters.
+var renderRestoredQueryCompatibility = map[string][]string{
+	"list-path-filter-values": {"startTime", "endTime", "resolutionSeconds"},
 }
 
 var renderOptionalParameterCompatibility = map[string][]string{
@@ -583,10 +599,33 @@ func (c *renderOpenAPIContract) joinExplodeFalseQuery(route *routers.Route, vali
 	}
 }
 
+// restoreQueryParameters adds to a path item each named query parameter it lacks,
+// taking the declaration from /metrics/cpu's path-level parameters.
+func restoreQueryParameters(doc *openapi3.T, item *openapi3.PathItem, names []string) {
+	source := doc.Paths.Find("/metrics/cpu")
+	if source == nil {
+		return
+	}
+	for _, name := range names {
+		has := func(refs openapi3.Parameters) int {
+			return slices.IndexFunc(refs, func(p *openapi3.ParameterRef) bool {
+				return p != nil && p.Value != nil && p.Value.In == openapi3.ParameterInQuery && p.Value.Name == name
+			})
+		}
+		if has(item.Parameters) >= 0 {
+			continue
+		}
+		if i := has(source.Parameters); i >= 0 {
+			item.Parameters = append(item.Parameters, source.Parameters[i])
+		}
+	}
+}
+
 func applyRenderCompatibility(doc *openapi3.T) {
 	for _, item := range doc.Paths.Map() {
 		for _, operation := range item.Operations() {
 			operationID := compatOperationID(operation.OperationID)
+			restoreQueryParameters(doc, item, renderRestoredQueryCompatibility[operationID])
 			optional := renderOptionalParameterCompatibility[operationID]
 			patterns := renderPathParameterPatternCompatibility[operationID]
 			commaLists := renderCommaListQueryCompatibility[operationID]
@@ -1077,6 +1116,9 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		message := safeRenderValidationMessage(err)
 		field, constraint, value := renderValidationField(err)
+		if text, isPath := pathParams[field]; value == nil && isPath {
+			value = text // a path parameter's refused text
+		}
 		if override, ok := renderOperationRefusals[operationID][field]; ok && (override.constraint == "" || override.constraint == constraint) {
 			core.WriteErr(w, override.refuse(message, value))
 			return
@@ -1155,24 +1197,6 @@ var renderCLIOperationsOutsideSpec = map[string]bool{
 	"GET /v1/postgres/{id}/parameter-overrides":            true,
 	"POST /v1/cli-telemetry-events":                        true,
 	"POST /v1/services/{id}/ephemeral-shell":               true,
-	// Render's sandbox ports (w22/m939), in its CLI's and SDKs' generated
-	// clients and not yet in its public OpenAPI.
-	"GET /v1/sandboxes/{id}/ports":           true,
-	"GET /v1/sandboxes/{id}/ports/{port}":    true,
-	"PUT /v1/sandboxes/{id}/ports/{port}":    true,
-	"DELETE /v1/sandboxes/{id}/ports/{port}": true,
-}
-
-// sdkContractErrorCodes are codes outside the pinned spec's errorCode
-// vocabulary that Render's SDKs read from an operation of
-// renderCLIOperationsOutsideSpec and raise a named error class on: the
-// TypeScript SDK's clientErrorForCode and the Python SDK's
-// _CLIENT_ERRORS_BY_CODE map port_not_exposed, and both raise their port
-// limit class only when the code is port_limit_exceeded
-// (internal/sandbox/testdata/sdk-v1.15.0-contract.json, w22/m939).
-var sdkContractErrorCodes = map[string]bool{
-	sandbox.CodePortNotExposed:    true,
-	sandbox.CodePortLimitExceeded: true,
 }
 
 // withRenderErrorCodes drops from an error on one of Render's operations any
@@ -1198,7 +1222,7 @@ func withRenderErrorCodes(rest *http.ServeMux, contract *renderOpenAPIContract, 
 					}
 				}
 			}
-			return !onRender || contract.errorCodes[code] || sdkContractErrorCodes[code]
+			return !onRender || contract.errorCodes[code]
 		}
 		next.ServeHTTP(core.FilterErrorCodes(w, keep), r)
 	})
@@ -1356,8 +1380,14 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"ttlSeconds": {refuse: refuseInvalidSnapshotField("ttlSeconds")},
 		"expiresAt":  {refuse: refuseInvalidSnapshotField("expiresAt")},
 	},
-	"create-key-value": keyValueEnumRefusals,
-	"update-key-value": keyValueEnumRefusals,
+	// A port outside 1-65535 in a ports route's path is Render's invalid_port,
+	// worded as the Service words it (the gate would say "port must be an
+	// integer between 1 and 65535").
+	"retrieve-sandbox-port": invalidPortRefusal,
+	"expose-sandbox-port":   invalidPortRefusal,
+	"hide-sandbox-port":     invalidPortRefusal,
+	"create-key-value":      keyValueEnumRefusals,
+	"update-key-value":      keyValueEnumRefusals,
 	"create-postgres": {
 		"plan": refusePlan(func() error { return postgres.UnsupportedPlanError("") }),
 		// A version outside the enum is the Service's refusal, which lists
@@ -1370,6 +1400,10 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
 	},
 	"trigger-build-source-build": {"clearCache": refuseUnknownString(deploys.UnknownClearCacheError)},
+}
+
+var invalidPortRefusal = map[string]renderOperationRefusal{
+	"port": {refuse: func(_ string, value any) error { return sandbox.InvalidPortError(value) }},
 }
 
 // keyValueEnumRefusals answer a maxmemoryPolicy or persistenceMode outside

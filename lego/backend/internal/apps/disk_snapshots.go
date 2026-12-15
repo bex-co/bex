@@ -352,11 +352,12 @@ func (s *Service) validateDiskRestoreInstanceID(ctx context.Context, disk store.
 
 func (s *Service) registerDiskSnapshotRoutes(mux *http.ServeMux) {
 	// Both status codes are Render's, taken from the pinned contract rather
-	// than from what reads best (w1/m88/t002). list-snapshots is documented
-	// **201** even though it is a GET that creates nothing — that is Render's
-	// own spec, and a generated client switches on the code, so answering a
-	// tidier 200 would leave its 201 branch nil and its result empty.
-	mux.HandleFunc("GET /v1/disks/{diskId}/snapshots", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
+	// than from what reads best (w1/m88/t002: "a generated client switches on
+	// the code"). list-snapshots was documented 201 though it is a GET that
+	// creates nothing, and bex answered 201; Render's 2026-12-14 document
+	// moved it to 200 (round 14, w2/m1156), so a client generated from it
+	// reads the 200 branch.
+	mux.HandleFunc("GET /v1/disks/{diskId}/snapshots", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.ListDiskSnapshots(r.Context(), r.PathValue("diskId"))
 	}))
 	// restore-snapshot is documented 200 with the disk object. The work stays

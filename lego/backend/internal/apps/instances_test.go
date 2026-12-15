@@ -196,7 +196,8 @@ func TestRESTServiceInstancesExactWireShape(t *testing.T) {
 	created := time.Date(2026, 7, 14, 20, 30, 0, 0, time.UTC)
 	pod := instanceTestPod("web-abc-123", app.Name, "99999999-9999-9999-9999-999999999999", corev1.PodRunning, created)
 	// The pod's deploy is known (w1/m661), and REST still carries only
-	// Render's two public fields.
+	// Render's public fields: id, createdAt, and the status and ready its
+	// 2026-12-14 OpenAPI adds (round 14, w2/m1156).
 	pod.Labels[core.PodLabelRevision] = "rev-7"
 	svc := instanceService(app, pod)
 	svc.Store = &recordingStore{releaseDeploys: map[releaseKey]string{{testServiceID, 7}: "dep-live"}}
@@ -226,11 +227,11 @@ func TestRESTServiceInstancesExactWireShape(t *testing.T) {
 			t.Fatalf("instance id %q, want %s-<5 characters>", renderCompatible[0].ID, testServiceID)
 		}
 		var raw []map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || len(raw[0]) != 2 {
-			t.Fatalf("wire shape contains fields beyond id/createdAt: %v %#v", err, raw)
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || len(raw[0]) != 4 {
+			t.Fatalf("wire shape is not exactly id, createdAt, status and ready: %v %#v", err, raw)
 		}
 		// A Kubernetes client reads a pod's creation time in the local zone.
-		want := `[{"id":"` + ids.ServiceInstanceID(testServiceID, pod.Name) + `","createdAt":"` + created.Local().Format(time.RFC3339) + `"}]`
+		want := `[{"id":"` + ids.ServiceInstanceID(testServiceID, pod.Name) + `","createdAt":"` + created.Local().Format(time.RFC3339) + `","status":"PENDING","ready":false}]`
 		if got := strings.TrimSpace(rec.Body.String()); got != want {
 			t.Fatalf("body = %s, want byte for byte %s", got, want)
 		}
@@ -599,4 +600,23 @@ func TestRESTServiceInstancesEmptyMissingAndForeignWorkspace(t *testing.T) {
 			t.Fatalf("foreign response leaked Pod data: %s", rec.Body.String())
 		}
 	})
+}
+
+// Render's 2026-12-14 serviceInstance carries the instance's state in upper
+// case and whether it passes its readiness checks (round 14, w2/m1156): a
+// Running pod that is not Ready yet is PENDING and not ready, a Ready one is
+// RUNNING and ready, as GraphQL's status reads them.
+func TestListInstancesCarryStatusAndReady(t *testing.T) {
+	app := instanceTestApp()
+	base := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	serving := revisionPod("web-serving", app.Name, "rev-4", corev1.PodRunning, base)
+	surging := revisionPod("web-surging", app.Name, "rev-5", starting, base.Add(time.Minute))
+	got, err := instanceService(app, serving, surging).ListInstances(context.Background(), app.Name)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ListInstances = %+v, %v", got, err)
+	}
+	// Newest first: the surge pod, then the serving one.
+	if got[0].Status != "PENDING" || got[0].Ready || got[1].Status != "RUNNING" || !got[1].Ready {
+		t.Fatalf("instances = %+v, want PENDING/not ready then RUNNING/ready", got)
+	}
 }

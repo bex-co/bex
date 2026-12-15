@@ -130,6 +130,16 @@ func TestEmptySandboxIDDoesNotHitOpenSandboxCollection(t *testing.T) {
 		}
 	}
 
+	// A ports operation's 404 carries Render's one code for a sandbox that is
+	// not there (round 14, w2/m1156).
+	assertPortsNotFound := func(t *testing.T, label string, err error) {
+		t.Helper()
+		var ce *core.CodedError
+		if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &ce) || ce.Code != CodeSandboxIngressNotFound {
+			t.Errorf("%s = %v, want a not found coded %s", label, err, CodeSandboxIngressNotFound)
+		}
+	}
+
 	invalidIDs := []string{"", ".", ".."}
 
 	t.Run("client_direct", func(t *testing.T) {
@@ -226,16 +236,16 @@ func TestEmptySandboxIDDoesNotHitOpenSandboxCollection(t *testing.T) {
 			assertSandboxNotFound(t, "CreateSnapshot("+id+")", err)
 
 			_, err = svc.ListPorts(ctx, id)
-			assertSandboxNotFound(t, "ListPorts("+id+")", err)
+			assertPortsNotFound(t, "ListPorts("+id+")", err)
 
 			_, err = svc.GetPort(ctx, id, 8080)
-			assertSandboxNotFound(t, "GetPort("+id+")", err)
+			assertPortsNotFound(t, "GetPort("+id+")", err)
 
 			_, err = svc.ExposePort(ctx, id, 8080)
-			assertSandboxNotFound(t, "ExposePort("+id+")", err)
+			assertPortsNotFound(t, "ExposePort("+id+")", err)
 
 			err = svc.HidePort(ctx, id, 8080)
-			assertSandboxNotFound(t, "HidePort("+id+")", err)
+			assertPortsNotFound(t, "HidePort("+id+")", err)
 		}
 		assertZeroRequests(t)
 		if n := recs.resetCalls(); n != 0 {
@@ -368,8 +378,12 @@ func TestEmptySandboxIDDoesNotHitOpenSandboxCollection(t *testing.T) {
 				}
 				for _, tc := range mcpCases {
 					msg := callMCP(t, tc.tool, tc.args)
-					if !strings.HasPrefix(msg, wantMCPPrefix) {
-						t.Errorf("MCP %s(%q) = %q, want prefix %q", tc.tool, id, msg, wantMCPPrefix)
+					want := wantMCPPrefix
+					if strings.HasSuffix(tc.tool, "_port") || strings.HasSuffix(tc.tool, "_ports") {
+						want = strings.Replace(want, "SANDBOX_NOT_FOUND", CodeSandboxIngressNotFound, 1)
+					}
+					if !strings.HasPrefix(msg, want) {
+						t.Errorf("MCP %s(%q) = %q, want prefix %q", tc.tool, id, msg, want)
 					}
 				}
 
@@ -399,8 +413,12 @@ func TestEmptySandboxIDDoesNotHitOpenSandboxCollection(t *testing.T) {
 					var ce *core.CodedError
 					switch wantGQLCode {
 					case "SANDBOX_NOT_FOUND":
-						if !errors.As(orig, &ce) || ce.Code != "SANDBOX_NOT_FOUND" {
-							t.Errorf("GraphQL %s(%q) err = %q (orig=%v), want SANDBOX_NOT_FOUND", tc.name, id, gerr.Message, orig)
+						want := "SANDBOX_NOT_FOUND"
+						if tc.name == "exposeSandboxPort" || tc.name == "hideSandboxPort" {
+							want = CodeSandboxIngressNotFound
+						}
+						if !errors.As(orig, &ce) || ce.Code != want {
+							t.Errorf("GraphQL %s(%q) err = %q (orig=%v), want %s", tc.name, id, gerr.Message, orig, want)
 						}
 					case "FORBIDDEN":
 						if !errors.Is(orig, core.ErrForbidden) {

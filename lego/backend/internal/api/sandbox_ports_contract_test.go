@@ -448,9 +448,10 @@ func TestSDKPortsCallsAreServed(t *testing.T) {
 		t.Errorf("the limit refusal = %s, want %s with limit and usage %d", past.Body, sandbox.CodePortLimitExceeded, limit)
 	}
 
-	// Every other code stays off these routes, as on any Render operation.
+	// invalid_port is in Render's errorCode enum since its 2026-12-14
+	// document, so it stays on these routes (round 14, w2/m1156).
 	invalid := send("ports.expose", "0")
-	if invalid.Code != http.StatusBadRequest || strings.Contains(invalid.Body.String(), `"code"`) {
-		t.Errorf("an expose of port 0 = %d %s, want 400 with no code", invalid.Code, invalid.Body)
+	if invalid.Code != http.StatusBadRequest || !strings.Contains(invalid.Body.String(), `"code":"invalid_port"`) {
+		t.Errorf("an expose of port 0 = %d %s, want 400 invalid_port", invalid.Code, invalid.Body)
 	}
 }

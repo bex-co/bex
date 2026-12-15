@@ -79,10 +79,10 @@ func TestDeleteACLBearingAdminRefusalPrecedesAll409Checks(t *testing.T) {
 				t.Fatalf("admin SetServices: %v", err)
 			}
 			defGroup := groups.add("tea-a")
-			groups.setDefault(defGroup)
 			if _, err := admin.ChangeResources(ctx, prod.ID, []string{defGroup}, true); err != nil {
-				t.Fatalf("admin ChangeResources(default sandbox group): %v", err)
+				t.Fatalf("admin ChangeResources(sandbox group): %v", err)
 			}
+			groups.setDefault(defGroup) // made the default after its placement, as before round 14 (w2/m1156)
 
 			sink := &recordingSink{}
 			dev := &Service{

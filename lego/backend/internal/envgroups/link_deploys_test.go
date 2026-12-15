@@ -1088,7 +1088,7 @@ func TestEveryUnlinkSurfaceAppliesTheModeAndRefusesAnUnknownOne(t *testing.T) {
 	})
 	t.Run("REST waits on an Auto-Deploy-off service", func(t *testing.T) {
 		svc, rec, gid := setup(t)
-		if res := serveREST(svc, http.MethodDelete, "/v1/env-groups/"+gid+"/services/off", ""); res.Code != http.StatusNoContent {
+		if res := serveREST(svc, http.MethodDelete, "/v1/env-groups/"+gid+"/services/off", ""); res.Code != http.StatusOK {
 			t.Fatalf("DELETE link = %d %s", res.Code, res.Body)
 		}
 		a := getApp(t, svc.Client, "off")

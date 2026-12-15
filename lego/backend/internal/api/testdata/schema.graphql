@@ -1204,6 +1204,7 @@ type Build {
   deploys: [BuildDeployRef]
   id: String
   image: BuildImage
+  queuedServices: [QueuedBuildService]
   skippedServices: [SkippedBuildService]
   updatedAt: String
 }
@@ -3297,6 +3298,10 @@ type Query {
   workspacePlanChangeEffects(id: String!, plan: String!): [WorkspacePlanChangeEffect!]!
   workspaceSeatUsage(workspaceId: String!): WorkspaceSeatUsage
   workspaces(cursor: String, email: [String!], limit: Int, name: [String!]): [Workspace]
+}
+
+type QueuedBuildService {
+  serviceId: String
 }
 
 type ReadReplicaConnectionInfo {

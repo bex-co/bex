@@ -379,8 +379,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+base+"/{id}/users/{user}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DeleteUser(r.Context(), r.PathValue("id"), r.PathValue("user"))
 	}))
-	// Render answers 202 with no body: the password is read back through
-	// connection-info.
+	// Render answers 201 with an empty object (202 and no body until its
+	// 2026-12-14 document, round 14, w2/m1156): the password is read back
+	// through connection-info.
 	mux.HandleFunc("POST "+base+"/{id}/credentials", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Username string `json:"username"`
@@ -392,9 +393,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		w.WriteHeader(http.StatusAccepted)
+		core.WriteJSON(w, http.StatusCreated, struct{}{})
 	})
-	mux.HandleFunc("DELETE "+base+"/{id}/credentials/{user}", core.HandleNoBody(http.StatusOK, func(r *http.Request) error {
+	mux.HandleFunc("DELETE "+base+"/{id}/credentials/{user}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		_, err := s.DeleteCredential(r.Context(), r.PathValue("id"), r.PathValue("user"))
 		return err
 	}))

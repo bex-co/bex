@@ -363,8 +363,8 @@ func TestServiceEnvironmentDeployAndRebuildRequireDeploysRun(t *testing.T) {
 		if st, b := restAs(t, h.srv, envOnly, http.MethodPut, "/v1/services/"+h.repoSrvID+"/env-vars/REST_STAGED", `{"value":"1"}`); st != http.StatusOK {
 			t.Fatalf("REST PUT env-var = %d %v, want 200", st, b)
 		}
-		if st, b := restAs(t, h.srv, envOnly, http.MethodPut, "/v1/services/"+h.repoSrvID+"/secret-files/rest.txt", `{"content":"ok"}`); st != http.StatusCreated {
-			t.Fatalf("REST PUT secret-file = %d %v, want 201", st, b)
+		if st, b := restAs(t, h.srv, envOnly, http.MethodPut, "/v1/services/"+h.repoSrvID+"/secret-files/rest.txt", `{"content":"ok"}`); st != http.StatusOK {
+			t.Fatalf("REST PUT secret-file = %d %v, want 200", st, b)
 		}
 		if h.deployCount(h.repoSrvID) != beforeDeploys || h.app(t, h.repoSrvID).Spec.RestartedAt != beforeRestart {
 			t.Fatalf("staged REST env write triggered rollout")
@@ -625,8 +625,8 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 		if h.deployCount(h.noAutoSrvID) != beforeNoAuto {
 			t.Fatalf("Auto-Deploy-off link triggered deploy")
 		}
-		if st, b := restAs(t, h.srv, linkNoDeploy, http.MethodDelete, "/v1/env-groups/"+gid+"/services/"+h.noAutoSrvID, ""); st != http.StatusNoContent {
-			t.Fatalf("REST unlink Auto-Deploy-off = %d %v, want 204", st, b)
+		if st, b := restAs(t, h.srv, linkNoDeploy, http.MethodDelete, "/v1/env-groups/"+gid+"/services/"+h.noAutoSrvID, ""); st != http.StatusOK {
+			t.Fatalf("REST unlink Auto-Deploy-off = %d %v, want 200", st, b)
 		}
 
 		// MCP NO_DEPLOY link on Auto-Deploy-on repo service succeeds with 0 deploys.
@@ -699,8 +699,8 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 			t.Fatalf("MCP link BUILD_AND_DEPLOY with deploys_run failed: %s", mcpText(res))
 		}
 		// REST DELETE unlink (default BUILD_AND_DEPLOY) -> triggers rebuild.
-		if st, b := restAs(t, h.srv, linkWithDeploy, http.MethodDelete, "/v1/env-groups/"+gid+"/services/"+h.repoSrvID, ""); st != http.StatusNoContent {
-			t.Fatalf("REST unlink with deploys_run = %d %v, want 204", st, b)
+		if st, b := restAs(t, h.srv, linkWithDeploy, http.MethodDelete, "/v1/env-groups/"+gid+"/services/"+h.repoSrvID, ""); st != http.StatusOK {
+			t.Fatalf("REST unlink with deploys_run = %d %v, want 200", st, b)
 		}
 		// GQL link BUILD_AND_DEPLOY -> triggers rebuild.
 		if out := graphqlDo(t, h.srv, linkWithDeploy, `mutation { linkEnvGroup(id: "`+gid+`", serviceId: "`+h.repoSrvID+`", deployMode: BUILD_AND_DEPLOY) { deployId } }`); out["errors"] != nil {

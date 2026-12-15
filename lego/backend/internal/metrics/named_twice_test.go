@@ -149,7 +149,7 @@ func TestBandwidthSourcesLabelsTheServiceID(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("bandwidth-sources %v => %d %s", resources, rec.Code, rec.Body)
 		}
-		var body struct{ Data []bandwidthSourceSeries }
+		var body bandwidthSourcesBody
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}

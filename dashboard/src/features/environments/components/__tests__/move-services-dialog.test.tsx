@@ -679,6 +679,34 @@ describe("a move that does not all go through", () => {
     ]);
   });
 
+  it("shows bex-api's words when the group chosen is the workspace's default sandbox group", async () => {
+    const user = setupUser();
+    await renderProject();
+    await open(user);
+    const refusal =
+      "The resources include the workspace's default sandbox group, which can't be in an environment. Set another group as the default first.";
+    server.intercept = (op) =>
+      op === "SetSandboxGroupEnvironment"
+        ? {
+            error: codedGraphQLError(
+              "default_sandbox_group_not_allowed_in_environment",
+              {},
+              refusal,
+            ),
+          }
+        : undefined;
+    await choose(user, "agents");
+    await user.click(submit());
+
+    const alert = await within(modal()).findByRole("alert");
+    expect(
+      [...alert.querySelectorAll("p")].map((line) => line.textContent),
+    ).toEqual([`agents: ${refusal}`]);
+    expect(chips()).toEqual(["agents"]);
+    expect(server.sandboxGroups.agents).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("tells a non-Admin that an isolated environment needs one, and an Admin what bex-api said", async () => {
     const user = setupUser();
     server.environments.ops.networkIsolationEnabled = true;

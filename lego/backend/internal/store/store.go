@@ -3786,7 +3786,7 @@ const (
 // deploy is executing and the app's workspace keeps Render's Wait. Under
 // Override nothing waits: the deploy in progress is canceled and the new one
 // starts at once (w4/653).
-func appWaitsForActiveDeploy(ctx context.Context, tx pgx.Tx, appID string) (bool, error) {
+func appWaitsForActiveDeploy(ctx context.Context, tx queryRower, appID string) (bool, error) {
 	var waits bool
 	err := tx.QueryRow(ctx,
 		`SELECT t.overlapping_deploy_policy = $3 AND EXISTS (
@@ -3794,6 +3794,14 @@ func appWaitsForActiveDeploy(ctx context.Context, tx pgx.Tx, appID string) (bool
 		 FROM apps a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1`,
 		appID, openDeployStatuses, OverlapWait).Scan(&waits)
 	return waits, err
+}
+
+// AppWaitsForActiveDeploy reads appWaitsForActiveDeploy outside a transaction:
+// whether a deploy of appID would wait behind the one in progress. A build
+// source build's trigger names such a service in queuedServices (w2/m1156).
+func (s *PGStore) AppWaitsForActiveDeploy(ctx context.Context, appID string) (bool, error) {
+	waits, err := appWaitsForActiveDeploy(ctx, s.Pool, appID)
+	return waits, classify("deploy", err)
 }
 
 // SetOverlappingDeployPolicy sets workspaceID's Overlapping Deploy Policy

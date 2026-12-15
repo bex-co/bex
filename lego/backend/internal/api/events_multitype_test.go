@@ -141,7 +141,7 @@ func TestEventsRESTTypeAdmitsBexTypesOnlyWhenAsked(t *testing.T) {
 		return do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z&"+query, testToken, "")
 	}
 
-	for _, types := range []string{events.TypeEnvVarsChanged, "deploy_ended," + events.TypeServiceWoken, events.TypeEdgeCacheEnabled} {
+	for _, types := range []string{events.TypeEnvVarsChanged, "deploy_ended," + events.TypeServiceWoken} {
 		if res := get("type=" + types); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "type must be one of") {
 			t.Errorf("?type=%s = %d %s, want Render's enum refusal", types, res.Code, res.Body.String())
 		}
