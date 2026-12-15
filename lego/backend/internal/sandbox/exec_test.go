@@ -202,6 +202,44 @@ func TestAFailedExecStreamAnswersWithoutItsCause(t *testing.T) {
 	}
 }
 
+// A canceled caller is not an upstream failure: when the request context
+// ends the buffered exec's stream (a disconnect, a shutdown), the read
+// error answers the context's own error, never the gateway-unreachable
+// sentence a real break meets — the same guard the log tail checks before
+// emitting its refusal frame. Both endings (a read error, and a clean EOF
+// with no exit event) take it.
+func TestCanceledExecStreamAnswersContextError(t *testing.T) {
+	canceledResponse := func(body io.Reader) *http.Response {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gateway.invalid/exec", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{Body: io.NopCloser(body), Request: req}
+	}
+	t.Run("read error", func(t *testing.T) {
+		_, err := bufferExec(canceledResponse(failingBody{strings.NewReader("event: output\ndata: {\"stream\":\"stdout\",\"data\":\"partial\"}\n\n")}))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled stream = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("eof without exit", func(t *testing.T) {
+		_, err := bufferExec(canceledResponse(strings.NewReader("event: output\ndata: {\"stream\":\"stdout\",\"data\":\"partial\"}\n\n")))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled stream = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("dial", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		svc := &Service{Base: &core.Base{Namespace: "default"}, Exec: &ExecConfig{Secret: []byte("exec-secret"), GatewayURL: "http://gateway.invalid/exec", Client: http.DefaultClient}}
+		if _, err := svc.mintAndDial(ctx, "tea-a", "os-1", "", "", []string{"true"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled dial = %v, want context.Canceled", err)
+		}
+	})
+}
+
 func TestBufferExecMapsTerminalGatewayCodeToNotFound(t *testing.T) {
 	// The gateway's real shape since w7/m147 (pinned CLI keys + internal code).
 	resp := &http.Response{Body: io.NopCloser(strings.NewReader(

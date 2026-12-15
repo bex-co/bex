@@ -523,6 +523,11 @@ func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID
 	}
 	resp, err := client.Do(greq)
 	if err != nil {
+		// A caller whose context ended did not meet a silent gateway: its
+		// error answers, unlogged as an upstream failure by the caller.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		// A configured gateway that does not answer is out of reach, not
 		// unconfigured. The cause is not logged here: every caller logs the
 		// error it is handed.
@@ -801,10 +806,26 @@ func streamExecWithLimit(resp *http.Response, maxOutputBytes int, output func(st
 			}
 		}
 	}
+	// A caller whose context ended (disconnect, shutdown) did not meet a
+	// broken upstream: the stream's ending answers the context's error, as
+	// the log tail checks before emitting its refusal frame. A response
+	// with no request (a test fake) has no context to consult.
+	requestCtxErr := func() error {
+		if resp.Request == nil {
+			return nil
+		}
+		return resp.Request.Context().Err()
+	}
 	if err := sc.Err(); err != nil {
+		if ctxErr := requestCtxErr(); ctxErr != nil {
+			return out, ctxErr
+		}
 		return out, core.HideCause(unreachable("the exec stream broke"), err)
 	}
 	if !exitSeen {
+		if ctxErr := requestCtxErr(); ctxErr != nil {
+			return out, ctxErr
+		}
 		return out, unreachable("the exec stream ended without an exit status")
 	}
 	return out, nil
