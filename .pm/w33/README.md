@@ -4,6 +4,10 @@
 
 ## Milestones
 
+- [ ] **m1144** — [Ask for manual secrets only when creating a Blueprint](m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14
+
+- [ ] **m1145** — [Refresh Blueprint port references only on sync](m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14
+
 - [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
 
 - [x] **m895** — [Match Render’s outbound bandwidth chart](done/m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09 — **DONE 2026-12-09**. GraphQL reports MB, and the three chart surfaces share completed UTC-hour points.
@@ -78,6 +82,12 @@
 - [x] **m1112** — [Bring Dashboard Static-Site Redirects/Rewrites and Headers editors to Render parity](done/m1112/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w5` (2026-12-13, Static Sites Render parity, item 4; verified and deduped against `origin/main` `3dcb933b94`, orthogonal to `w34-routine/blocked/105`; follows `m1111` for server `id`/`priority` GraphQL selection) — **DONE 2026-12-14**: updated `RoutesEditor` (`dashboard/src/features/services/components/static-site-section.tsx`) to Render's `Source | Destination | Action` column order with keyboard-accessible Move up / Move down priority reordering (disabled at list ends and held disabled for read-only roles via `useCapabilityGate("canCreate")`); selected `StaticRoute.{id,priority}` and `StaticHeader.id` in `static-site.graphql` and `server.graphql` (updating `schema-types.ts`, `definitions.ts`, `types.ts`, `status.ts`, and stripping read-only fields before mutation in `use-static-site.ts`), unified `RoutesEditor` and `HeadersEditor` on `useEdgeRuleEditor` with server-`id`-seeded / monotonic client row keys (`row._key`) and `useUnsavedChangesWarning`; exported `MAX_STATIC_ROUTES`/`MAX_STATIC_HEADERS` (100) and added canonical private/loopback/link-local/CGNAT/unspecified/IPv6/cluster-internal external-rewrite host validation (`type === "rewrite"` only, keeping `type === "redirect"` to local URLs allowed and staying strictly orthogonal to `w34-routine/blocked/105`) in `static-rule-validation.ts` plus 100-rule limit notices and over-cap Save blocking in both editors across all 8 service locales; updated `docs/ADR018/deployment-sources-iac.md`. Verified with `cd dashboard && yarn lint && yarn test` (1,106 files / 17,471 tests, including `locale-parity.test.ts`, `schema-validity.test.ts`, `validation-corpus.test.ts`, and `services.$serviceId.redirects.test.tsx`).
 
 ## Inbox
+
+- [ ] **033** — [Skip `generateValue` when a service already has the variable](033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14
+
+- [ ] **034** — [Preserve external service references when replicating a Blueprint](034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14
+
+- [ ] **035** — [Copy an explicitly configured `WEB_CONCURRENCY` consistently](035.md) (~35m) ← transferred from [w34-routine/405](../w34-routine/done/405.md), w33 Blueprint environment brainstorm, item 5, 2026-12-14
 
 - [x] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](done/030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268) — **DONE 2026-12-14**: unified `ChangeOrganizationRole` with `ListOrganizationMembers` via `organizationMemberViews` (non-nil `Workspaces`, non-nil `WorkspaceRoles`, `IsSelf`) and `mutatedMemberView` with `List` via `memberViews` (`IsOwner` via `TenantOwnerSubject` and `IsSelf` on both no-op and updated `ChangeRole` returns); closed `w34-routine/331` and `w34-routine/268`.
 
