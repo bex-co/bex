@@ -37,7 +37,7 @@ Total: **10 tasks, about 5h05m**.
 - **Recommendation recorded in place of an open decision (not a user decision):** retire the setting, under [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): a divergence stands only with the user's sign-off in ADR018, and none exists. The alternative, keeping the window as a recorded "bex ahead of Render" feature, needs the user's sign-off in `docs/ADR018/bex-ahead-of-render.md`; if the user gives it before t002 ships, this milestone becomes t006's row alone.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the Free tier's cost model ([ADR030](../../../../docs/ADR030-pricing.md)) assumes a Free service sleeps after 15 idle minutes.
 - **Expected outcome:** a Free web service behaves as Render's does on every surface, and no Free service holds compute for up to a week without traffic.
-- **Why now:** it is a customer-facing divergence with no sign-off, open to every Free service on four surfaces, and the Settings page is being reworked by [w1/m1125](../m1125/README.md)–[w1/m1128](../../m1128/README.md).
+- **Why now:** it is a customer-facing divergence with no sign-off, open to every Free service on four surfaces, and the Settings page is being reworked by [w1/m1125](../m1125/README.md)–[w1/m1128](../m1128/README.md).
 - **Render parity:** included: REST, GraphQL, MCP and the dashboard change.
 
 ## Unblocked 2026-12-15 (`/loopx w1`)

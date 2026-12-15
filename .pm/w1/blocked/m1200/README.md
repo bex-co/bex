@@ -41,7 +41,7 @@ Total: **11 tasks, about 8h**.
 - **Left out:** the services list's row Suspend and Delete ([`service-row-actions.tsx`](../../../../dashboard/src/features/services/components/service-row-actions.tsx)); t008 checks them against Render's list and files what differs. Datastores' and env groups' delete sections. Any API change.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render finds Delete, Suspend and Publish Directory where Render puts them, and a member without permission sees what Render shows them.
-- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../m1128/README.md) and [w1/284](../../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
+- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../../done/m1128/README.md) and [w1/284](../../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
 - **Render parity:** included: dashboard changes only, no REST, GraphQL or MCP change.
 
 ## Triage (2026-12-15, `/loopx w1`)
