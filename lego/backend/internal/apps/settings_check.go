@@ -279,16 +279,42 @@ func (s *Service) checkRootDir(ctx context.Context, a *appv1alpha1.App, name, ro
 	return true, nil
 }
 
+// defaultDockerfilePath is Render's default Dockerfile path, relative to
+// rootDir: reported on REST (render.go), GraphQL Service.dockerfilePath, and
+// BuildSourceGit.dockerfilePath for a Dockerfile build with no custom path.
+const defaultDockerfilePath = "./Dockerfile"
+
 // viewDockerfilePath reports the Dockerfile path a service actually builds
 // from: empty when it runs a prebuilt image or links a build source, since
 // spec.DockerfilePath is retained only for a later switch back to Git
 // (w4/m202, w32/103) and a build source provides its own path via
-// linkedBuildView.
+// linkedBuildView; defaultDockerfilePath ("./Dockerfile") for a Dockerfile
+// build with no explicit spec.DockerfilePath (matching REST's
+// envSpecificDetails); and empty for any other build that stores no path.
 func viewDockerfilePath(spec appv1alpha1.AppSpec) string {
 	if prebuiltImageSource(spec) || spec.BuildSource != nil {
 		return ""
 	}
-	return spec.DockerfilePath
+	if spec.DockerfilePath != "" {
+		return spec.DockerfilePath
+	}
+	if buildStrategy(spec) != buildDockerfile {
+		return ""
+	}
+	return defaultDockerfilePath
+}
+
+// sameDockerfilePath reports whether incoming (already trimmed) names the same
+// Dockerfile path that spec currently builds from. Echoing the read-back value
+// is always a no-op; on a repo-backed Dockerfile build, "" and the read-back
+// default "./Dockerfile" both name the default Dockerfile when no custom path
+// is set (w35/m1117).
+func sameDockerfilePath(spec appv1alpha1.AppSpec, incoming string) bool {
+	current := viewDockerfilePath(spec)
+	if incoming == current {
+		return true
+	}
+	return incoming == "" && current == defaultDockerfilePath && buildStrategy(spec) == buildDockerfile
 }
 
 func (s *Service) checkDockerfilePath(ctx context.Context, a *appv1alpha1.App, name, dockerfilePath string) (string, bool, error) {
@@ -298,12 +324,14 @@ func (s *Service) checkDockerfilePath(ctx context.Context, a *appv1alpha1.App, n
 		return "", false, err
 	}
 	dockerfilePath = strings.TrimSpace(dockerfilePath)
-	// Echoing the read value changes nothing: on a prebuilt-image service the
-	// read value is "" (the retained path stays for a switch back), and on a
-	// repo-backed service it is the stored path. Either way there is nothing
-	// to refuse and no rebuild to start (w32/103).
-	if dockerfilePath == viewDockerfilePath(a.Spec) {
-		return dockerfilePath, false, nil
+	// Echoing the read value changes nothing: on a prebuilt-image or
+	// build-source-linked service the read value is "" (the retained path stays
+	// for a switch back), and on a repo-backed Dockerfile build both "" and the
+	// read-back default "./Dockerfile" name the default Dockerfile when none is
+	// customized. Either way there is nothing to refuse and no rebuild to start
+	// (w32/103, w35/m1117).
+	if sameDockerfilePath(a.Spec, dockerfilePath) {
+		return a.Spec.DockerfilePath, false, nil
 	}
 	if err := s.checkDockerBuildSetting(ctx, a, name, "dockerfile path"); err != nil {
 		return "", false, err

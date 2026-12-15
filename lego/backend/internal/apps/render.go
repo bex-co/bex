@@ -682,7 +682,7 @@ func envSpecificDetails(a AppView, svcType string) (map[string]any, bool) {
 		docker := map[string]any{"dockerCommand": dockerCommand, "dockerContext": "", "dockerfilePath": ""}
 		if a.Runtime == "docker" {
 			docker["dockerContext"] = cmp.Or(a.DockerContext, ".")
-			docker["dockerfilePath"] = cmp.Or(a.DockerfilePath, "./Dockerfile")
+			docker["dockerfilePath"] = cmp.Or(a.DockerfilePath, defaultDockerfilePath)
 			if a.RegistryCredentialID != nil && *a.RegistryCredentialID != "" {
 				docker["registryCredentialId"] = *a.RegistryCredentialID
 			}

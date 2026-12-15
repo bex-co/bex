@@ -1771,8 +1771,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       git: {
         ...dockerSource.git!,
         branch: "main",
-        rootDir: null,
-        dockerfilePath: null,
+        dockerfilePath: "./Dockerfile",
         dockerContext: ".",
       },
     });
@@ -1781,14 +1780,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.clear(await screen.findByLabelText("Branch"));
     await user.clear(screen.getByLabelText("Dockerfile Path"));
     await user.clear(screen.getByLabelText("Docker Build Context Directory"));
-    await user.clear(screen.getByLabelText("Root Directory"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Verify Settings",
-    });
-    await user.click(
-      within(dialog).getByRole("button", { name: "Update Fields" }),
-    );
 
     expect(updateMock).toHaveBeenCalledTimes(1);
     const vars = updateMock.mock.calls[0][0];
@@ -1796,7 +1788,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       repoUrl: "https://github.com/acme/shared-api",
       branch: "",
       runtime: "docker",
-      rootDir: "",
+      rootDir: "examples/hello-go",
       dockerfilePath: "",
       dockerContext: "",
       registryCredentialId: "rgc-1",
@@ -1805,11 +1797,15 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     expect(vars.git).not.toHaveProperty("region");
 
     expect(screen.getByLabelText("Branch")).toHaveValue("main");
-    expect(screen.getByLabelText("Dockerfile Path")).toHaveValue("");
+    expect(screen.getByLabelText("Dockerfile Path")).toHaveValue(
+      "./Dockerfile",
+    );
     expect(screen.getByLabelText("Docker Build Context Directory")).toHaveValue(
       ".",
     );
-    expect(screen.getByLabelText("Root Directory")).toHaveValue("");
+    expect(screen.getByLabelText("Root Directory")).toHaveValue(
+      "examples/hello-go",
+    );
   });
 
   it("sends only the target runtime's fields when switching between node and docker", async () => {
@@ -1835,7 +1831,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         runtime: "docker",
         buildCommand: null,
         rootDir: null,
-        dockerfilePath: null,
+        dockerfilePath: "./Dockerfile",
         dockerContext: ".",
       },
     });
@@ -1849,6 +1845,12 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     const dockerDialog = await screen.findByRole("dialog", {
       name: "Verify Settings",
     });
+    expect(
+      within(dockerDialog).getByLabelText("Dockerfile Path"),
+    ).toHaveValue("./Dockerfile");
+    expect(
+      within(dockerDialog).getByLabelText("Docker Build Context Directory"),
+    ).toHaveValue(".");
     await user.click(
       within(dockerDialog).getByRole("button", { name: "Update Fields" }),
     );
@@ -1859,8 +1861,8 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       runtime: "docker",
       branch: "",
       rootDir: "",
-      dockerfilePath: "",
-      dockerContext: "",
+      dockerfilePath: "./Dockerfile",
+      dockerContext: ".",
       registryCredentialId: "",
     });
     expect(toDockerGit).not.toHaveProperty("buildCommand");
@@ -2001,7 +2003,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         runtime: "docker",
         buildCommand: null,
         rootDir: null,
-        dockerfilePath: "Dockerfile",
+        dockerfilePath: "./Dockerfile",
         dockerContext: ".",
       },
     };
@@ -2026,7 +2028,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       name: "Verify Settings",
     });
     expect(within(dialog).getByLabelText("Dockerfile Path")).toHaveValue(
-      "Dockerfile",
+      "./Dockerfile",
     );
     expect(
       within(dialog).getByLabelText("Docker Build Context Directory"),
@@ -2042,13 +2044,18 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(updateMock).not.toHaveBeenCalled();
 
-    // Reopen, edit both Docker fields, and confirm with Update Fields.
+    // Reopen, verify blank and invalid Docker paths block Update Fields, then submit.
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const reopened = await screen.findByRole("dialog", {
       name: "Verify Settings",
     });
     const dfInput = within(reopened).getByLabelText("Dockerfile Path");
     await user.clear(dfInput);
+    expect(dfInput).toHaveAccessibleDescription("Cannot be blank");
+    expect(
+      within(reopened).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
     await user.type(dfInput, "../bad");
     expect(
       within(reopened).getByRole("button", { name: "Update Fields" }),
@@ -2060,6 +2067,11 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       "Docker Build Context Directory",
     );
     await user.clear(ctxInput);
+    expect(ctxInput).toHaveAccessibleDescription("Cannot be blank");
+    expect(
+      within(reopened).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
     await user.type(ctxInput, "ctx");
     await user.click(
       within(reopened).getByRole("button", { name: "Update Fields" }),

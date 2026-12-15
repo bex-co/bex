@@ -499,8 +499,9 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"savedCacheProfile": gqlutil.StrField(func(a AppView) any { return a.SavedCacheProfile }),
 		"buildCommand":      gqlutil.StrField(func(a AppView) any { return a.BuildCommand }),
 		"startCommand":      gqlutil.StrField(func(a AppView) any { return a.StartCommand }),
-		// dockerfilePath is Render's Dockerfile Path setting, relative to rootDir;
-		// applies only when runtime is docker.
+		// dockerfilePath is Render's Dockerfile Path setting, relative to rootDir:
+		// "./Dockerfile" on a Dockerfile build that sets none, as REST reports it
+		// (w35/m1117); empty where no Dockerfile is built.
 		"dockerfilePath": gqlutil.StrField(func(a AppView) any { return a.DockerfilePath }),
 		// dockerContext is Render's Docker Build Context Directory, relative to
 		// rootDir: "." on a Dockerfile build that sets none, as REST reports it

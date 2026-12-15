@@ -18,12 +18,17 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -575,4 +580,369 @@ func TestGraphQLSetRootDirAuthorizesBeforeValidatingConflictingCommands(t *testi
 	if len(sink.events) != 1 || sink.events[0].Verb != core.AuditVerbSetRootDir || sink.events[0].Outcome != core.AuditDenied {
 		t.Fatalf("audit events = %+v, want one denied %s", sink.events, core.AuditVerbSetRootDir)
 	}
+}
+
+// w35/m1117: default dockerfilePath ("./Dockerfile") projection across GraphQL,
+// REST, and MCP for repo-backed Docker services and Docker build sources, with
+// empty read-back for non-Docker, prebuilt-image, and unlinked build-source specs.
+func TestDefaultDockerfilePathReadBackAcrossSurfaces(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+
+	dockerWeb, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "docker-default", Type: appv1alpha1.TypeWebService,
+		Repo: "https://github.com/acme/docker", Runtime: "docker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerCustom, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "docker-custom", Type: appv1alpha1.TypeWebService,
+		Repo: "https://github.com/acme/docker", Runtime: "docker", DockerfilePath: "deploy/Dockerfile.prod",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeWeb, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "native-web", Type: appv1alpha1.TypeWebService,
+		Repo: "https://github.com/acme/node", Runtime: "node", StartCommand: "node server.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staticSite, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "static-site", Type: appv1alpha1.TypeStaticSite,
+		Repo: "https://github.com/acme/site", PublishPath: "dist",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageWeb, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "image-web", Type: appv1alpha1.TypeWebService,
+		Image: "nginx:1.27",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a retained dockerfilePath on a prebuilt-image service switched from git.
+	imgApp := getTenantApp(t, svc.Client, "tea-a", imageWeb.Name)
+	imgApp.Spec.DockerfilePath = "retained/Dockerfile"
+	if err := svc.Client.Update(ctx, imgApp); err != nil {
+		t.Fatal(err)
+	}
+
+	dockerSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "DockerDefaultSrc",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/docker", Branch: "main", Runtime: "docker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "NativeSrc",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/node", Branch: "main", Runtime: "node", BuildCommand: "npm ci"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedDocker, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "linked-docker", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: dockerSrc.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedNative, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "linked-native", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: nativeSrc.ID, StartCommand: "node index.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Raw viewDockerfilePath on a build-source-linked service's own spec stays "".
+	linkedApp := getTenantApp(t, svc.Client, "tea-a", linkedDocker.Name)
+	if got := viewDockerfilePath(linkedApp.Spec); got != "" {
+		t.Fatalf("raw viewDockerfilePath(linkedDocker.Spec) = %q, want empty", got)
+	}
+	// Unset repo-backed Docker build source projects "./Dockerfile" and ".".
+	if dockerSrc.Git == nil || dockerSrc.Git.DockerfilePath != "./Dockerfile" || dockerSrc.Git.DockerContext != "." {
+		t.Fatalf("CreateBuildSource(docker default).Git = %+v, want ./Dockerfile and .", dockerSrc.Git)
+	}
+	if nativeSrc.Git == nil || nativeSrc.Git.DockerfilePath != "" || nativeSrc.Git.DockerContext != "" {
+		t.Fatalf("CreateBuildSource(native).Git = %+v, want empty docker fields", nativeSrc.Git)
+	}
+
+	schema := gqlSchema(t, svc)
+	doGQL := func(q string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+		if len(res.Errors) > 0 {
+			t.Fatalf("%s: %v", q, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	restServiceDetails := func(name string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+name, nil).WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/services/%s = %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out["serviceDetails"].(map[string]any)
+	}
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "m1117-parity", Version: "0"}, nil)
+	svc.RegisterMCP(mcpSrv)
+	t1, t2 := mcp.NewInMemoryTransports()
+	if _, err := mcpSrv.Connect(ctx, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	mcpCli, err := mcp.NewClient(&mcp.Implementation{Name: "m1117-parity", Version: "0"}, nil).Connect(context.Background(), t2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mcpCli.Close() })
+	mcpServiceDetails := func(name string) map[string]any {
+		t.Helper()
+		res, err := mcpCli.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_service", Arguments: map[string]any{"serviceId": name}})
+		if err != nil || res.IsError {
+			t.Fatalf("get_service(%s): err=%v res=%+v", name, err, res)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out["serviceDetails"].(map[string]any)
+	}
+
+	// GraphQL BuildSourceGit.dockerfilePath matches REST & MCP.
+	gqlDockerSrc := doGQL(`{ buildSource(id:"` + dockerSrc.ID + `") { git { dockerfilePath dockerContext } } }`)["buildSource"].(map[string]any)["git"].(map[string]any)
+	if gqlDockerSrc["dockerfilePath"] != "./Dockerfile" || gqlDockerSrc["dockerContext"] != "." {
+		t.Fatalf("GraphQL docker buildSource.git = %+v, want ./Dockerfile and .", gqlDockerSrc)
+	}
+	gqlNativeSrc := doGQL(`{ buildSource(id:"` + nativeSrc.ID + `") { git { dockerfilePath dockerContext } } }`)["buildSource"].(map[string]any)["git"].(map[string]any)
+	if gqlNativeSrc["dockerfilePath"] != nil || gqlNativeSrc["dockerContext"] != nil {
+		t.Fatalf("GraphQL native buildSource.git = %+v, want nil docker fields", gqlNativeSrc)
+	}
+
+	// Cross-surface service checks: GraphQL service/server, REST, and MCP agree.
+	for _, tc := range []struct {
+		name           string
+		wantPath       string
+		wantContext    string
+		checkEnvDetail bool
+	}{
+		{dockerWeb.Name, "./Dockerfile", ".", true},
+		{dockerCustom.Name, "deploy/Dockerfile.prod", ".", true},
+		{nativeWeb.Name, "", "", false},
+		{staticSite.Name, "", "", false},
+		{imageWeb.Name, "", "", true},
+		{linkedDocker.Name, "./Dockerfile", ".", true},
+		{linkedNative.Name, "", "", false},
+	} {
+		for _, field := range []string{"service", "server"} {
+			got := doGQL(`{ ` + field + `(id:"` + tc.name + `") { dockerfilePath dockerContext } }`)[field].(map[string]any)
+			if got["dockerfilePath"] != tc.wantPath || got["dockerContext"] != tc.wantContext {
+				t.Errorf("GraphQL %s(%s) = %+v, want dockerfilePath=%q dockerContext=%q", field, tc.name, got, tc.wantPath, tc.wantContext)
+			}
+		}
+		if tc.checkEnvDetail {
+			for surface, details := range map[string]map[string]any{
+				"REST": restServiceDetails(tc.name),
+				"MCP":  mcpServiceDetails(tc.name),
+			} {
+				esd, _ := details["envSpecificDetails"].(map[string]any)
+				if esd["dockerfilePath"] != tc.wantPath || esd["dockerContext"] != tc.wantContext {
+					t.Errorf("%s %s envSpecificDetails = %+v, want dockerfilePath=%q dockerContext=%q", surface, tc.name, esd, tc.wantPath, tc.wantContext)
+				}
+			}
+		}
+	}
+}
+
+// w35/m1117: echoing the read-back default "./Dockerfile" or "" on an already-
+// default Docker service or Docker build source is a no-op (zero CR patches,
+// zero deploys, zero audit events); resetting a custom path back to default via
+// either "" or "./Dockerfile" still works; non-Docker services still refuse
+// "./Dockerfile".
+func TestDefaultDockerfilePathNoOpRoundTripsAndResets(t *testing.T) {
+	t.Run("service no-op echoes and custom path resets", func(t *testing.T) {
+		st := &recordingStore{}
+		sink := &captureAuditSink{}
+		app := managedRepoApp("api")
+		app.Spec.Type = appv1alpha1.TypeWebService
+		app.Spec.Runtime, app.Spec.Builder = "docker", "dockerfile"
+		svc, cl := newService(st, app)
+		counter := &countingPatchClient{Client: cl}
+		svc.Client = counter
+		svc.Audit = sink
+		schema := gqlSchema(t, svc)
+
+		// 1. Echoing "./Dockerfile" or "" via setDockerfilePath is a no-op.
+		for _, echo := range []string{"./Dockerfile", ""} {
+			res := execGQL(t, schema, `mutation($p: String!) { setDockerfilePath(id: "api", dockerfilePath: $p) { dockerfilePath } }`, map[string]any{"p": echo})
+			if len(res.Errors) > 0 {
+				t.Fatalf("setDockerfilePath(%q) errors: %v", echo, res.Errors)
+			}
+			got := res.Data.(map[string]any)["setDockerfilePath"].(map[string]any)
+			if got["dockerfilePath"] != "./Dockerfile" {
+				t.Fatalf("setDockerfilePath(%q) read back %q, want ./Dockerfile", echo, got["dockerfilePath"])
+			}
+		}
+		// 2. Echoing "./Dockerfile" and "." via setRootDir without moving rootDir is a no-op.
+		res := execGQL(t, schema, `mutation { setRootDir(id: "api", rootDir: "", dockerfilePath: "./Dockerfile", dockerContext: ".") { rootDir dockerfilePath dockerContext } }`, nil)
+		if len(res.Errors) > 0 {
+			t.Fatalf("noop setRootDir errors: %v", res.Errors)
+		}
+		// 3. Echoing "./Dockerfile" via REST PATCH is a no-op.
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/api",
+			strings.NewReader(`{"serviceDetails":{"envSpecificDetails":{"dockerfilePath":"./Dockerfile","dockerContext":"."}}}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST echo PATCH = %d %s", rec.Code, rec.Body.String())
+		}
+		if counter.patches != 0 || len(st.deployCalls) != 0 || len(sink.events) != 0 {
+			t.Fatalf("default echoes wrote patches=%d deploys=%d audits=%d, want all 0", counter.patches, len(st.deployCalls), len(sink.events))
+		}
+		if spec := getApp(t, cl, "api").Spec; spec.DockerfilePath != "" {
+			t.Fatalf("default echo mutated spec.DockerfilePath to %q", spec.DockerfilePath)
+		}
+
+		// 4. Moving rootDir while echoing default "./Dockerfile" and "." patches once and does NOT record SetDockerfilePath.
+		res = execGQL(t, schema, `mutation { setRootDir(id: "api", rootDir: "services/api", dockerfilePath: "./Dockerfile", dockerContext: ".") { rootDir dockerfilePath dockerContext } }`, nil)
+		if len(res.Errors) > 0 {
+			t.Fatalf("setRootDir moving rootDir with default docker fields: %v", res.Errors)
+		}
+		if counter.patches != 1 || len(st.deployCalls) != 1 {
+			t.Fatalf("patches=%d deploys=%d, want 1 and 1", counter.patches, len(st.deployCalls))
+		}
+		if spec := getApp(t, cl, "api").Spec; spec.RootDir != "services/api" || spec.DockerfilePath != "" || spec.DockerContext != "" {
+			t.Fatalf("spec after rootDir move = %+v, want rootDir=services/api and empty default docker fields", spec)
+		}
+		for _, ev := range sink.events {
+			if ev.Verb == core.AuditVerbSetDockerfilePath || ev.Verb == core.AuditVerbSetDockerContext {
+				t.Fatalf("default echo during setRootDir recorded spurious %s event", ev.Verb)
+			}
+		}
+
+		// 5. Setting a custom path then resetting back to default via "" and via "./Dockerfile" both trigger updates,
+		//    and subsequent echoes of either "" or "./Dockerfile" remain no-ops.
+		if _, err := svc.SetDockerfilePath(context.Background(), "api", "docker/Dockerfile.prod"); err != nil {
+			t.Fatalf("set custom: %v", err)
+		}
+		if v, err := svc.SetDockerfilePath(context.Background(), "api", ""); err != nil || v.DockerfilePath != "./Dockerfile" {
+			t.Fatalf("reset custom via empty = %+v err=%v, want ./Dockerfile", v, err)
+		}
+		if _, err := svc.SetDockerfilePath(context.Background(), "api", "docker/Dockerfile.prod"); err != nil {
+			t.Fatalf("set custom again: %v", err)
+		}
+		patchesBeforeReset := counter.patches
+		if v, err := svc.SetDockerfilePath(context.Background(), "api", "./Dockerfile"); err != nil || v.DockerfilePath != "./Dockerfile" {
+			t.Fatalf("reset custom via ./Dockerfile = %+v err=%v, want ./Dockerfile", v, err)
+		}
+		if counter.patches != patchesBeforeReset+1 {
+			t.Fatalf("reset custom via ./Dockerfile patches=%d, want %d", counter.patches, patchesBeforeReset+1)
+		}
+		// Now echoing either "./Dockerfile" or "" is a no-op.
+		patchesAfterReset := counter.patches
+		for _, echo := range []string{"./Dockerfile", ""} {
+			if _, err := svc.SetDockerfilePath(context.Background(), "api", echo); err != nil {
+				t.Fatalf("echo %q after reset: %v", echo, err)
+			}
+		}
+		if counter.patches != patchesAfterReset {
+			t.Fatalf("echo after reset patched CR (%d -> %d)", patchesAfterReset, counter.patches)
+		}
+	})
+
+	t.Run("build source no-op echoes, custom reset, and docker-to-native switch", func(t *testing.T) {
+		svc, _, ctx := newBuildSourceService(t)
+		src, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+			OwnerID: "tea-a", Name: "DockerDefault",
+			Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "docker"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		counter := &countingPatchClient{Client: svc.Client}
+		svc.Client = counter
+		schema := gqlSchema(t, svc)
+
+		// Echoing default "./Dockerfile" and "." on an unset Docker build source is a no-op.
+		for _, path := range []string{"./Dockerfile", ""} {
+			res := graphql.Do(graphql.Params{
+				Schema: schema, Context: ctx,
+				RequestString: `mutation($id: String!, $p: String!) {
+					updateBuildSource(id: $id, git: { dockerfilePath: $p, dockerContext: "." }) {
+						git { dockerfilePath dockerContext }
+					}
+				}`,
+				VariableValues: map[string]any{"id": src.ID, "p": path},
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("echo %q errors: %v", path, res.Errors)
+			}
+			git := res.Data.(map[string]any)["updateBuildSource"].(map[string]any)["git"].(map[string]any)
+			if git["dockerfilePath"] != "./Dockerfile" || git["dockerContext"] != "." {
+				t.Fatalf("echo %q git = %+v, want ./Dockerfile and .", path, git)
+			}
+		}
+		if counter.patches != 0 {
+			t.Fatalf("default echoes on build source patched=%d, want 0", counter.patches)
+		}
+
+		// Set custom path, reset via "./Dockerfile", then switch off Docker with explicit dockerfilePath: "".
+		custom, defaultPath, empty, goRuntime, goBuild := "docker/Dockerfile.prod", "./Dockerfile", "", "go", "go build ."
+		if _, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{DockerfilePath: &custom}}); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{DockerfilePath: &defaultPath}}); err != nil || v.Git.DockerfilePath != "./Dockerfile" {
+			t.Fatalf("reset build source via ./Dockerfile = %+v err=%v", v.Git, err)
+		}
+		if v, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{Runtime: &goRuntime, BuildCommand: &goBuild, DockerfilePath: &empty}}); err != nil {
+			t.Fatalf("switch off docker with empty dockerfilePath: %v", err)
+		} else if v.Git.DockerfilePath != "" || v.Git.DockerContext != "" {
+			t.Fatalf("after switch to go = %+v, want empty docker fields", v.Git)
+		}
+		if carrier := getTenantApp(t, svc.Client, "tea-a", src.ID); carrier.Spec.DockerfilePath != "" {
+			t.Fatalf("carrier kept spec.DockerfilePath = %q after switch to go", carrier.Spec.DockerfilePath)
+		}
+	})
+
+	t.Run("non-Docker services still refuse ./Dockerfile and accept empty echo", func(t *testing.T) {
+		native := repoApp("native", "https://github.com/x/native", "main")
+		native.Spec.Runtime, native.Spec.Builder = "node", "native"
+		static := repoApp("static", "https://github.com/x/static", "main")
+		static.Spec.Type = appv1alpha1.TypeStaticSite
+		img := sampleApp("img")
+		img.Spec.DockerfilePath = "retained/Dockerfile"
+		svc, cl := newService(nil, native, static, img)
+		counter := &countingPatchClient{Client: cl}
+		svc.Client = counter
+
+		for _, name := range []string{"native", "static", "img"} {
+			if _, err := svc.SetDockerfilePath(context.Background(), name, "./Dockerfile"); !errors.Is(err, core.ErrBadRequest) {
+				t.Errorf("SetDockerfilePath(%q, ./Dockerfile) = %v, want ErrBadRequest", name, err)
+			}
+			if v, err := svc.SetDockerfilePath(context.Background(), name, ""); err != nil || v.DockerfilePath != "" {
+				t.Errorf("SetDockerfilePath(%q, empty) = %q, %v; want empty no-op", name, v.DockerfilePath, err)
+			}
+		}
+		if counter.patches != 0 {
+			t.Fatalf("non-docker echoes/refusals patched=%d, want 0", counter.patches)
+		}
+		if got := getApp(t, cl, "img").Spec.DockerfilePath; got != "retained/Dockerfile" {
+			t.Fatalf("image retained DockerfilePath mutated to %q", got)
+		}
+	})
 }

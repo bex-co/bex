@@ -563,7 +563,7 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 		return v
 	}
 
-	// 1. REST PATCH: omitted preserves; explicit "" clears (Docker context reads back default ".").
+	// 1. REST PATCH: omitted preserves; explicit "" clears (Docker paths read back defaults "./Dockerfile" and ".").
 	restSrc := seed("RestClear")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/build-sources/"+restSrc.ID,
@@ -575,7 +575,7 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &restGot); err != nil {
 		t.Fatal(err)
 	}
-	if restGot.Git.RootDir != "" || restGot.Git.DockerfilePath != "" || restGot.Git.DockerContext != "." ||
+	if restGot.Git.RootDir != "" || restGot.Git.DockerfilePath != "./Dockerfile" || restGot.Git.DockerContext != "." ||
 		restGot.Git.BuildCommand != "" || restGot.Git.Branch != appv1alpha1.DefaultBranch ||
 		(restGot.Git.RegistryCredentialID != nil && *restGot.Git.RegistryCredentialID != "") {
 		t.Fatalf("REST after empty-string clear = %+v", restGot.Git)
@@ -598,9 +598,9 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 		t.Fatalf("GraphQL clear errors: %v", res.Errors)
 	}
 	gqlGit := res.Data.(map[string]any)["updateBuildSource"].(map[string]any)["git"].(map[string]any)
-	if gqlGit["rootDir"] != nil || gqlGit["dockerfilePath"] != nil || gqlGit["dockerContext"] != "." ||
+	if gqlGit["rootDir"] != nil || gqlGit["dockerfilePath"] != "./Dockerfile" || gqlGit["dockerContext"] != "." ||
 		gqlGit["branch"] != "release" {
-		t.Fatalf("GraphQL after partial clear = %+v, want cleared paths and preserved branch", gqlGit)
+		t.Fatalf("GraphQL after partial clear = %+v, want cleared rootDir, default Docker paths, and preserved branch", gqlGit)
 	}
 
 	// 3. MCP update_build_source: explicit "" clears, omitted preserves.
@@ -624,9 +624,9 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Git.RootDir != "" || got.Git.DockerfilePath != "" || got.Git.BuildCommand != "" ||
+	if got.Git.RootDir != "" || got.Git.DockerfilePath != "./Dockerfile" || got.Git.BuildCommand != "" ||
 		got.Git.Branch != appv1alpha1.DefaultBranch || got.Git.DockerContext != "ctx" {
-		t.Fatalf("MCP after clear = %+v, want cleared rootDir/dockerfilePath/buildCommand/branch and preserved dockerContext", got.Git)
+		t.Fatalf("MCP after clear = %+v, want cleared rootDir/buildCommand/branch, default dockerfilePath, and preserved dockerContext", got.Git)
 	}
 }
 

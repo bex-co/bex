@@ -1770,7 +1770,7 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
         serviceId="svc-docker"
         rootDir={null}
         runtime="docker"
-        dockerfilePath="Dockerfile"
+        dockerfilePath="./Dockerfile"
         dockerContext="."
         startCommand="./serve"
         autoDeploy={false}
@@ -1794,7 +1794,7 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
       name: "Verify Settings",
     });
     expect(within(dialog).getByLabelText("Dockerfile Path")).toHaveValue(
-      "Dockerfile",
+      "./Dockerfile",
     );
     expect(
       within(dialog).getByLabelText("Docker Build Context Directory"),
@@ -1809,8 +1809,14 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
       within(dialog).queryByLabelText("Start Command"),
     ).not.toBeInTheDocument();
 
+    // Blank Dockerfile Path or Docker Build Context Directory disables Update Fields (w35/m1117).
     const dfInput = within(dialog).getByLabelText("Dockerfile Path");
     await user.clear(dfInput);
+    expect(dfInput).toHaveAccessibleDescription("Cannot be blank");
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
     await user.type(dfInput, "../bad");
     expect(
       within(dialog).getByRole("button", { name: "Update Fields" }),
@@ -1822,6 +1828,11 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
       "Docker Build Context Directory",
     );
     await user.clear(ctxInput);
+    expect(ctxInput).toHaveAccessibleDescription("Cannot be blank");
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
     await user.type(ctxInput, "ctx");
     const cmdInput = within(dialog).getByLabelText("Docker Command");
     await user.clear(cmdInput);
@@ -1835,6 +1846,55 @@ describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
       dockerfilePath: "Dockerfile.prod",
       dockerContext: "ctx",
       dockerCommand: "./worker --fast",
+    });
+  });
+
+  it("prefills ./Dockerfile and . in Verify Settings for a default-Dockerfile service even when legacy props omit them (w35/m1117)", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="svc-docker-default"
+        rootDir={null}
+        runtime="docker"
+        dockerfilePath={null}
+        dockerContext={null}
+        startCommand={null}
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showStartCommand
+        showDockerfilePath
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "apps/api",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dialog).getByLabelText("Dockerfile Path")).toHaveValue(
+      "./Dockerfile",
+    );
+    expect(
+      within(dialog).getByLabelText("Docker Build Context Directory"),
+    ).toHaveValue(".");
+    const submit = within(dialog).getByRole("button", {
+      name: "Update Fields",
+    });
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    expect(setRootDir).toHaveBeenCalledWith("svc-docker-default", "apps/api", {
+      dockerfilePath: "./Dockerfile",
+      dockerContext: ".",
+      dockerCommand: "",
     });
   });
 

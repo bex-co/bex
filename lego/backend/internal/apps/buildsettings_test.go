@@ -181,7 +181,7 @@ func TestGraphQLBuildSettingsRoundTrip(t *testing.T) {
 	}
 	clearedStart := run(`mutation { setStartCommand(id:"web", command:"") { startCommand } }`)["setStartCommand"].(map[string]any)
 	clearedPath := run(`mutation { setDockerfilePath(id:"web", dockerfilePath:"") { dockerfilePath } }`)["setDockerfilePath"].(map[string]any)
-	if clearedStart["startCommand"] != "" || clearedPath["dockerfilePath"] != "" {
+	if clearedStart["startCommand"] != "" || clearedPath["dockerfilePath"] != "./Dockerfile" {
 		t.Fatalf("GraphQL clear results: start=%#v path=%#v", clearedStart, clearedPath)
 	}
 }

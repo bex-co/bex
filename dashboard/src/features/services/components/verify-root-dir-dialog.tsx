@@ -58,16 +58,28 @@ export interface VerifyRootDirDialogProps {
   onSubmit: (values: VerifyRootDirValues) => Promise<void> | void;
 }
 
-function emptyValues(
+const DEFAULT_DOCKERFILE_PATH = "./Dockerfile";
+const DEFAULT_DOCKER_CONTEXT = ".";
+
+function initialValues(
   initial: Partial<VerifyRootDirValues>,
+  showDockerPaths: boolean,
 ): VerifyRootDirValues {
+  const rawDockerfile = initial.dockerfilePath ?? "";
+  const rawContext = initial.dockerContext ?? "";
   return {
     rootDir: initial.rootDir ?? "",
     buildCommand: initial.buildCommand ?? "",
     startCommand: initial.startCommand ?? "",
     publishPath: initial.publishPath ?? "",
-    dockerfilePath: initial.dockerfilePath ?? "",
-    dockerContext: initial.dockerContext ?? "",
+    dockerfilePath:
+      showDockerPaths && rawDockerfile.trim() === ""
+        ? DEFAULT_DOCKERFILE_PATH
+        : rawDockerfile,
+    dockerContext:
+      showDockerPaths && rawContext.trim() === ""
+        ? DEFAULT_DOCKER_CONTEXT
+        : rawContext,
     dockerCommand: initial.dockerCommand ?? "",
   };
 }
@@ -143,16 +155,6 @@ function VerifyRootDirForm({
   onSubmit: (values: VerifyRootDirValues) => Promise<void> | void;
 }) {
   const { t } = useTranslations();
-  const [draft, setDraft] = useState<VerifyRootDirValues>(() =>
-    emptyValues(initial),
-  );
-
-  const patch = (next: Partial<VerifyRootDirValues>) =>
-    setDraft((prev) => ({ ...prev, ...next }));
-
-  const cmdPrefix = commandPromptPrefix(draft.rootDir);
-  const dirPrefix = rootDirPrefix(draft.rootDir);
-
   const isNativeService = kind === "native-service" || kind === "native-cron";
   const showBuildCommand =
     isNativeService || kind === "static-site" || kind === "build-source-native";
@@ -164,6 +166,16 @@ function VerifyRootDirForm({
   const showDockerPaths =
     kind === "docker-service" || kind === "build-source-docker";
   const showDockerCommand = kind === "docker-service";
+
+  const [draft, setDraft] = useState<VerifyRootDirValues>(() =>
+    initialValues(initial, showDockerPaths),
+  );
+
+  const patch = (next: Partial<VerifyRootDirValues>) =>
+    setDraft((prev) => ({ ...prev, ...next }));
+
+  const cmdPrefix = commandPromptPrefix(draft.rootDir);
+  const dirPrefix = rootDirPrefix(draft.rootDir);
 
   const rootDirReason = rootDirError(draft.rootDir);
   const rootDirErr = rootDirReason ? t(rootDirReason) : null;
@@ -182,28 +194,38 @@ function VerifyRootDirForm({
         )
       : null;
 
-  let publishPathErr: string | null = null;
-  if (showPublishPath) {
-    if (draft.publishPath.trim() === "") {
-      publishPathErr = t("services.buildCommandBlank");
-    } else {
-      const reason = publishDirectoryError(draft.publishPath, {
+  const requiredPathError = (
+    shown: boolean,
+    raw: string,
+    check: (value: string) => Parameters<typeof t>[0] | null,
+  ): string | null => {
+    if (!shown) return null;
+    if (raw.trim() === "") return t("services.buildCommandBlank");
+    const reason = check(raw);
+    return reason ? t(reason) : null;
+  };
+
+  const publishPathErr = requiredPathError(
+    showPublishPath,
+    draft.publishPath,
+    (value) =>
+      publishDirectoryError(value, {
         rootDir: draft.rootDir,
         repoBacked: true,
-      });
-      publishPathErr = reason ? t(reason) : null;
-    }
-  }
+      }),
+  );
 
-  const dockerfileReason = showDockerPaths
-    ? relativePathError(draft.dockerfilePath)
-    : null;
-  const dockerfileErr = dockerfileReason ? t(dockerfileReason) : null;
+  const dockerfileErr = requiredPathError(
+    showDockerPaths,
+    draft.dockerfilePath,
+    relativePathError,
+  );
 
-  const dockerContextReason = showDockerPaths
-    ? rootDirError(draft.dockerContext)
-    : null;
-  const dockerContextErr = dockerContextReason ? t(dockerContextReason) : null;
+  const dockerContextErr = requiredPathError(
+    showDockerPaths,
+    draft.dockerContext,
+    rootDirError,
+  );
 
   const hasError = Boolean(
     rootDirErr ||
@@ -291,7 +313,6 @@ function VerifyRootDirForm({
           <>
             <VerifyField
               label={t("services.dockerfilePathLabel")}
-              optional
               value={draft.dockerfilePath}
               prefix={dirPrefix || undefined}
               placeholder={t("services.dockerfilePathPlaceholder")}
@@ -301,7 +322,6 @@ function VerifyRootDirForm({
             />
             <VerifyField
               label={t("services.dockerContextLabel")}
-              optional
               value={draft.dockerContext}
               prefix={dirPrefix || undefined}
               placeholder={t("services.dockerContextPlaceholder")}

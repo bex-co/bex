@@ -2434,7 +2434,7 @@ func TestABuildSourceSwitchedOffDockerDropsItsDockerSettings(t *testing.T) {
 			if msg := surface.update(src.ID, map[string]any{"runtime": "docker"}); msg != "" {
 				t.Fatalf("go to docker => %s", msg)
 			}
-			if back, err := svc.GetBuildSource(ctx, src.ID); err != nil || back.Git.DockerfilePath != "" || back.Git.DockerContext != "." {
+			if back, err := svc.GetBuildSource(ctx, src.ID); err != nil || back.Git.DockerfilePath != "./Dockerfile" || back.Git.DockerContext != "." {
 				t.Fatalf("switch back = %+v (%v), want the default Dockerfile and context", back.Git, err)
 			}
 		})

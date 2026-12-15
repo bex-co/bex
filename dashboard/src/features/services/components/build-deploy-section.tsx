@@ -73,7 +73,10 @@ export interface BuildDeploySectionProps {
   command?: string | null;
   /** spec.publishPath for a static_site, reviewed in Verify Settings on rootDir change. */
   publishPath?: string | null;
-  /** spec.dockerfilePath, relative to rootDir; empty means Dockerfile. */
+  /**
+   * spec.dockerfilePath, relative to rootDir; the server reads an unset path
+   * back as "./Dockerfile" (w35/m1117).
+   */
   dockerfilePath?: string | null;
   /**
    * Render's Docker Build Context Directory, relative to rootDir (w8/m128);

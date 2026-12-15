@@ -1025,7 +1025,9 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 		if err := checkRepoPath("git.dockerfilePath", path); err != nil {
 			return err
 		}
-		a.Spec.DockerfilePath = path
+		if !sameDockerfilePath(a.Spec, path) {
+			a.Spec.DockerfilePath = path
+		}
 	}
 	if b.dockerContext != nil {
 		if err := checkDockerContextPath("git.dockerContext", *b.dockerContext); err != nil {
@@ -1070,7 +1072,7 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 		// never refused over a context it left behind; one sent with the
 		// switch is judged below (w33/m973).
 		if runtime != "docker" {
-			if b.dockerfilePath == nil {
+			if b.dockerfilePath == nil || strings.TrimSpace(*b.dockerfilePath) == "" {
 				a.Spec.DockerfilePath = ""
 			}
 			if b.dockerContext == nil {
@@ -1488,7 +1490,7 @@ func (s *Service) linkedBuildView(ctx context.Context, app AppView, carriers map
 	}
 	app.Runtime = core.EffectiveRuntime(carrier.Spec, carrier.Spec.Type)
 	app.BuildCommand = carrier.Spec.BuildCommand
-	app.DockerContext, app.DockerfilePath = viewDockerContext(carrier.Spec), carrier.Spec.DockerfilePath
+	app.DockerContext, app.DockerfilePath = viewDockerContext(carrier.Spec), viewDockerfilePath(carrier.Spec)
 	return app
 }
 
