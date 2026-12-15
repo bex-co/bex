@@ -1,6 +1,6 @@
 # w1 · m1126 — A Free service's paid-only settings show Render's gate
 
-**Worker:** worker1 **Goal:** on a Free web service, Edge Caching and Maintenance Mode are drawn disabled with Render's badge, sentence and Upgrade button, and Pre-Deploy Command is Render's locked input with its tooltip. **Status:** todo (t001–t003 and t005–t007 done; t004's production walk and t008 remain)
+**Worker:** worker1 **Goal:** on a Free web service, Edge Caching and Maintenance Mode are drawn disabled with Render's badge, sentence and Upgrade button, and Pre-Deploy Command is Render's locked input with its tooltip. **Status:** blocked (t001–t003 and t005–t007 done in `e258d21c03`; t004's production walk waits until production's pin carries it, then t008 closes out)
 
 ## Tasks (in order)
 
@@ -27,10 +27,10 @@ Total: **8 tasks, about 4h**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w1` (2026-12-14: a service's Settings page), verified against Render's bundle and docs and bex's `main` at `39c9e63788`, filed by `/pmx them to w1`. Item 3.
 - **Evidence (2026-12-14):** Render's public dashboard bundle, read 2026-12-14 without sign-in (entry `index-CyDLP_q0.js`, 504 chunks; the Settings page is in `index-C1TLYQNg.js`). Chunk hashes and minified names change with every Render deploy, so find the code by the strings quoted here. Maintenance Mode on Free: `disabled:!0`, an upgrade callout with "Maintenance mode is only available for paid instances." and `Upgrade` to `${service}/plan`. Edge Caching on Free: the same with "Edge Caching is only available for paid instances.". Pre-Deploy: `GatedInput` with tooltip "Pre-Deploy Command is available for paid instances only.". bex's three use their own sentences, and Maintenance Mode has no Upgrade.
-- **Not a duplicate of:** [w4/m727](../../w4/done/m727/README.md) (Free notices on Events, Deploys and General only); [w5/m928](../../w5/blocked/m928/README.md) owns which plan the gates read (running or saved) and is unshipped. This milestone changes only how a gate looks, so the two can land in either order; whichever lands second keeps the other's predicate.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); an upgrade path where Free blocks a setting.
+- **Not a duplicate of:** [w4/m727](../../../w4/done/m727/README.md) (Free notices on Events, Deploys and General only); [w5/m928](../../../w5/blocked/m928/README.md) owns which plan the gates read (running or saved) and is unshipped. This milestone changes only how a gate looks, so the two can land in either order; whichever lands second keeps the other's predicate.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); an upgrade path where Free blocks a setting.
 - **Expected outcome:** a Free user sees Render's explanation and a one-click way to upgrade on each paid-only setting.
-- **Why now:** it shares the Settings page and its frames with [w1/m1125](../blocked/m1125/README.md) and [w1/m1127](../m1127/README.md).
+- **Why now:** it shares the Settings page and its frames with [w1/m1125](../../blocked/m1125/README.md) and [w1/m1127](../../m1127/README.md).
 - **Render parity:** included: the dashboard changes; no API change.
 
 ## Triage (2026-12-14, `/loopx w1`)
