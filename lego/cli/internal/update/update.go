@@ -289,7 +289,7 @@ func (c *Checker) updateState(fallback state, change func(*state)) state {
 	var locked bool
 	if c.CachePath != "" && os.MkdirAll(filepath.Dir(c.CachePath), 0o700) == nil {
 		if lock, err := os.OpenFile(c.CachePath+".lock", os.O_CREATE|os.O_RDWR, 0o600); err == nil {
-			defer lock.Close()
+			defer func() { _ = lock.Close() }()
 			locked = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) == nil
 		}
 	}
