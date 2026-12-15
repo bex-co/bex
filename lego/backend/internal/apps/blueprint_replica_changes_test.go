@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -99,10 +100,6 @@ func TestBlueprintReplicaChangesSurviveApprovalPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	session := blueprintMCPSession(t, svc, ctx)
-	schema := blueprintSchema(t, svc)
 	for _, tc := range []struct {
 		replicas string
 		changes  BlueprintReplicaChanges
@@ -122,47 +119,10 @@ func TestBlueprintReplicaChangesSurviveApprovalPG(t *testing.T) {
 				t.Fatalf("replica changes = %+v, want %+v", got, tc.changes)
 			}
 		}
-		checkPlan := func(raw []byte) string {
-			t.Helper()
-			var plan BlueprintPlanResult
-			if err := json.Unmarshal(raw, &plan); err != nil || plan.Sync == nil || plan.PlanningOutcome != PlanningPlanned {
-				t.Fatalf("plan: %s, %v", raw, err)
-			}
-			checkActions(decodeRawPlanActions(t, plan.Sync.RawPlan))
-			return plan.Sync.ID
-		}
-		rec := httptest.NewRecorder()
-		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bp.ID+"/syncs?ownerId="+owner, nil).WithContext(ctx))
-		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
-			t.Fatalf("REST plan: %d %s", rec.Code, rec.Body)
-		}
-		checkPlan(rec.Body.Bytes())
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "plan_blueprint", Arguments: map[string]any{"blueprintId": bp.ID}})
-		if err != nil || res.IsError {
-			t.Fatalf("MCP plan: %v, %v", res, err)
-		}
-		raw, err := json.Marshal(res.StructuredContent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		id := checkPlan(raw)
+		id := planBlueprintRESTAndMCP(t, ctx, svc, bp.ID, owner, checkActions)
 		read := func(state string) {
 			t.Helper()
-			out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{blueprintSync(id:%q,syncId:%q){
-    actions{operation name changedFields{path replicaChanges{removed added}}}
-    actionStates{state}
-   }}`, bp.ID, id)})
-			if len(out.Errors) > 0 {
-				t.Fatal(out.Errors)
-			}
-			raw, err := json.Marshal(out.Data.(map[string]any)["blueprintSync"])
-			if err != nil {
-				t.Fatal(err)
-			}
-			var detail BlueprintSyncDetail
-			if err := json.Unmarshal(raw, &detail); err != nil {
-				t.Fatal(err)
-			}
+			detail := blueprintChangesGraphQL(t, ctx, svc, bp.ID, id)
 			checkActions(detail.Actions)
 			if len(detail.ActionStates) != 1 || detail.ActionStates[0].State != state {
 				t.Fatalf("states = %+v, want one %s", detail.ActionStates, state)
@@ -194,4 +154,58 @@ func TestBlueprintReplicaChangesRefusedOnIneligiblePlan(t *testing.T) {
 			}
 		})
 	}
+}
+
+// planBlueprintRESTAndMCP checks both rawPlan projections. The second
+// plan supersedes the first, so its ID is the one a reviewer can approve.
+func planBlueprintRESTAndMCP(t *testing.T, ctx context.Context, svc *Service, bpID, owner string, checkActions func([]BlueprintPlanAction)) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	session := blueprintMCPSession(t, svc, ctx)
+	checkPlan := func(raw []byte) string {
+		t.Helper()
+		var plan BlueprintPlanResult
+		if err := json.Unmarshal(raw, &plan); err != nil || plan.Sync == nil || plan.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("plan: %s, %v", raw, err)
+		}
+		checkActions(decodeRawPlanActions(t, plan.Sync.RawPlan))
+		return plan.Sync.ID
+	}
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bpID+"/syncs?ownerId="+owner, nil).WithContext(ctx))
+	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+		t.Fatalf("REST plan: %d %s", rec.Code, rec.Body)
+	}
+	checkPlan(rec.Body.Bytes())
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "plan_blueprint", Arguments: map[string]any{"blueprintId": bpID}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP plan: %v, %v", res, err)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checkPlan(raw)
+}
+
+func blueprintChangesGraphQL(t *testing.T, ctx context.Context, svc *Service, bpID, id string) BlueprintSyncDetail {
+	t.Helper()
+	schema := blueprintSchema(t, svc)
+	out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{blueprintSync(id:%q,syncId:%q){
+    actions{operation kind name resourceId serviceType message changedFields{path replicaChanges{removed added} envChanges{addedGroups created updated released partial}}}
+    actionStates{state}
+   }}`, bpID, id)})
+	if len(out.Errors) > 0 {
+		t.Fatal(out.Errors)
+	}
+	raw, err := json.Marshal(out.Data.(map[string]any)["blueprintSync"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail BlueprintSyncDetail
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	return detail
 }

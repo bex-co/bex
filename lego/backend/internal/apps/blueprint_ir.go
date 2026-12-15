@@ -117,6 +117,18 @@ type BlueprintFieldChange struct {
 	From           string                   `json:"from,omitempty"`
 	To             string                   `json:"to,omitempty"`
 	ReplicaChanges *BlueprintReplicaChanges `json:"replicaChanges,omitempty"`
+	EnvChanges     *BlueprintEnvChanges     `json:"envChanges,omitempty"`
+}
+
+// BlueprintEnvChanges records a service update at plan time. Only names
+// belong here. Released variables stay on the service. Partial means that
+// additional changes could not be established for this reader.
+type BlueprintEnvChanges struct {
+	AddedGroups []string `json:"addedGroups,omitempty"`
+	Created     []string `json:"created,omitempty"`
+	Updated     []string `json:"updated,omitempty"`
+	Released    []string `json:"released,omitempty"`
+	Partial     bool     `json:"partial,omitempty"`
 }
 
 // BlueprintReplicaChanges records membership at review time. A replacement

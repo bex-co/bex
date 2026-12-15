@@ -555,6 +555,7 @@ func (s *Service) PlannedSync(ctx context.Context, bpID, ownerID string) (*SyncW
 	if err != nil {
 		return nil, err
 	}
+	s.filterStoredServiceEnv(ctx, actions)
 	return s.syncWithPlan(b, *p, actions, required), nil
 }
 

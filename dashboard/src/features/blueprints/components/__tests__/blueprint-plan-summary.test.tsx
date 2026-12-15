@@ -178,6 +178,45 @@ describe("BlueprintPlanSummary operations", () => {
     ]);
   });
 
+  it("names the service writes before approval without repeating the planner message", () => {
+    render(
+      <BlueprintPlanSummary
+        pricing={null}
+        plan={{
+          ...plan,
+          actions: [
+            action("update", "api", {
+              kind: "service",
+              message:
+                "creates environment variable TOKEN; replaces the running image nginx:1.24 with the declared nginx:1.27",
+              changedFields: [
+                { path: "image", from: "nginx:1.24", to: "nginx:1.27" },
+                {
+                  path: "envVars",
+                  envChanges: {
+                    addedGroups: ["shared"],
+                    created: ["TOKEN"],
+                    updated: ["APP_ENV"],
+                    released: [],
+                    partial: true,
+                  },
+                },
+              ],
+            }),
+          ],
+        }}
+      />,
+    );
+    const item = screen.getByRole("listitem");
+    expect(item).toHaveTextContent(
+      /Add environment group shared to service api.*Create environment variable with key TOKEN for service api.*Update environment variable with key APP_ENV for service api/,
+    );
+    expect(item).toHaveTextContent(
+      "Update image for service api from nginx:1.24 to nginx:1.27",
+    );
+    expect(item.textContent?.match(/TOKEN/g)).toHaveLength(1);
+  });
+
   it("lists replica removals before additions alongside the changed fields", () => {
     render(
       <BlueprintPlanSummary

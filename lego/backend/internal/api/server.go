@@ -1558,6 +1558,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		_, err := appsSvc.LinkBuildSource(ctx, serviceID, buildSourceID, nil, false)
 		return err
 	}
+	appsSvc.EnvironmentKeys = secrets.EnvironmentKeysAccess(secretsSvc)
 	if d.Secrets != nil {
 		appsSvc.EnvStoreHeld = secrets.BlueprintEnvHeld(secretsSvc)
 	}

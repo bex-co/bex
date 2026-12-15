@@ -28,22 +28,25 @@ import (
 
 // w8-routine/439: the Blueprint plan and sync ask BlueprintEnvHeld which of a
 // service's declared literals its env store already holds with the same value.
-// It answers those names and nothing else, and a caller who may not read the
+// It also lists existing keys, without values. A caller who may not read the
 // values is refused before the store is read, so the answer is no way to test
 // guesses of a value.
 func TestBlueprintEnvHeldNamesOnlyTheLiteralsTheStoreHoldsWithTheSameValue(t *testing.T) {
 	store := newFakeSecretStore()
 	store.m[envPath("web")] = map[string]string{"NODE_ENV": "production", "LOG_LEVEL": "debug", "OTHER": "x"}
 	svc := newService(store, sampleApp("web"))
-	held, err := BlueprintEnvHeld(svc)(context.Background(), "web", map[string]string{"NODE_ENV": "production", "LOG_LEVEL": "info", "NEW": ""})
+	held, names, err := BlueprintEnvHeld(svc)(context.Background(), "web", map[string]string{"NODE_ENV": "production", "LOG_LEVEL": "info", "NEW": ""})
 	if err != nil || !maps.Equal(held, map[string]bool{"NODE_ENV": true}) {
 		t.Fatalf("held = %v, %v; want only NODE_ENV, the one the store holds with the declared value", held, err)
 	}
 
+	if !maps.Equal(names, map[string]bool{"NODE_ENV": true, "LOG_LEVEL": true, "OTHER": true}) {
+		t.Errorf("names = %v, want the keys from the same snapshot", names)
+	}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "c1", Method: "oauth2"})
 	chk := &fakeChecker{allow: false}
 	viewer := &Service{Base: &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: chk}, Store: untouchedStore{t}}
-	if held, err := BlueprintEnvHeld(viewer)(ctx, "web", map[string]string{"NODE_ENV": "production"}); !errors.Is(err, core.ErrForbidden) || held != nil {
+	if held, names, err := BlueprintEnvHeld(viewer)(ctx, "web", map[string]string{"NODE_ENV": "production"}); !errors.Is(err, core.ErrForbidden) || held != nil || names != nil {
 		t.Errorf("a caller without can_view_sensitive got %v, %v; want ErrForbidden", held, err)
 	}
 	if chk.lastRelation != core.RelCanViewSensitive {
@@ -53,7 +56,7 @@ func TestBlueprintEnvHeldNamesOnlyTheLiteralsTheStoreHoldsWithTheSameValue(t *te
 	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
 	scoped := newService(untouchedStore{t}, sampleApp("web"))
 	scoped.KeyGrants = coretest.KeyGrants{"key-1": core.KeyGrantFromEntries([]string{"services:read"})}
-	if _, err := BlueprintEnvHeld(scoped)(key, "web", map[string]string{"NODE_ENV": "production"}); !errors.Is(err, core.ErrForbidden) {
+	if _, _, err := BlueprintEnvHeld(scoped)(key, "web", map[string]string{"NODE_ENV": "production"}); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("a key without services_env: read got %v, want ErrForbidden", err)
 	}
 }

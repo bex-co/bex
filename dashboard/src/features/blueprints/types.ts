@@ -122,6 +122,13 @@ export interface BlueprintFieldChange {
   path: string;
   from?: string | null;
   to?: string | null;
+  envChanges?: {
+    addedGroups: string[];
+    created: string[];
+    updated: string[];
+    released: string[];
+    partial: boolean;
+  } | null;
   replicaChanges?: { removed: string[]; added: string[] } | null;
 }
 

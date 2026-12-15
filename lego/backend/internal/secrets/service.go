@@ -1041,7 +1041,9 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 
 // BlueprintEnvHeld is the Blueprint plan's and sync's seam onto a service's env
 // store (w8-routine/439): of the declared literals given, the names the store
-// already holds with that same value. A variable set through the dashboard,
+// already holds with that same value. It also reports the effective names
+// from this read, so a plan distinguishes new and updated keys without a
+// second store snapshot. A variable set through the dashboard,
 // CLI, API or MCP lives here, never on spec.Env, so a file that describes the
 // service exactly has nothing to write for it. It answers names only, never a
 // value, and records no view. It needs the access a value read needs
@@ -1049,22 +1051,31 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 // key's services_env grant): a caller refused gets core.ErrForbidden, so a plan
 // cannot test guesses of a value its caller may not read. A function, not a
 // Service method, so the verb sweeps do not take it for a verb.
-func BlueprintEnvHeld(s *Service) func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error) {
-	return func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error) {
+func BlueprintEnvHeld(s *Service) func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error) {
+	return func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error) {
 		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		env, _, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintEnvHeld, service)
+		env, app, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintEnvHeld, service)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		held := map[string]bool{}
-		for key, value := range literals {
-			if stored, ok := env[key]; ok && stored == value {
-				held[key] = true
+		names = make(map[string]bool, len(env)+len(app.Spec.Env))
+		for name := range env {
+			names[name] = true
+		}
+		for _, v := range app.Spec.Env {
+			if specEnvVariable(v) {
+				names[v.Name] = true
 			}
 		}
-		return held, nil
+		matches = map[string]bool{}
+		for key, value := range literals {
+			if stored, ok := env[key]; ok && stored == value {
+				matches[key] = true
+			}
+		}
+		return matches, names, nil
 	}
 }
 

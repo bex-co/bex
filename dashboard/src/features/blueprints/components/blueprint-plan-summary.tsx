@@ -9,8 +9,11 @@ import {
   type Translate,
   useTranslations,
 } from "@/common/hooks/use-translations";
-import { ReplicaChangeLines } from "./blueprint-sync-actions";
-import { describeActionResource } from "../lib/sync-action-format";
+import { ReplicaChangeLines, ServiceEnvLines } from "./blueprint-sync-actions";
+import {
+  describeActionResource,
+  serviceEnvRows,
+} from "../lib/sync-action-format";
 import { BlueprintRegionsNote } from "./blueprint-regions-note";
 import { EstimatedPricingPanel } from "./estimated-pricing-panel";
 import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
@@ -80,6 +83,9 @@ function PlanActionRow({
 }) {
   const { t } = useTranslations();
   const kind = blueprintKindLabel(action.kind);
+  const envRows = (action.changedFields ?? []).flatMap((field) =>
+    serviceEnvRows(action, field),
+  );
   const replicaChanges = action.changedFields?.find(
     (field) => field.path === "readReplicas",
   )?.replicaChanges;
@@ -118,10 +124,17 @@ function PlanActionRow({
           />
         </p>
       )}
-      {operation === "update" && action.message && (
-        <p className="break-words text-xs text-muted-foreground">
-          {action.message}
+      {envRows.length > 0 ? (
+        <p className="break-words text-sm">
+          <ServiceEnvLines action={action} changes={envRows} />
         </p>
+      ) : (
+        operation === "update" &&
+        action.message && (
+          <p className="break-words text-xs text-muted-foreground">
+            {action.message}
+          </p>
+        )
       )}
       {operation === "error" && action.message && (
         <p className="break-words text-xs text-destructive">{action.message}</p>

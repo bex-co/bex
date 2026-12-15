@@ -150,8 +150,8 @@ func TestAdoptingAServiceWhoseStoredVariableDiffersStillUpdatesIt(t *testing.T) 
 // literal stays an envVars update, as before: an equal value is not revealed.
 func TestAPlanThatCannotReadTheStoreKeepsTheEnvVarsUpdate(t *testing.T) {
 	svc, _, ctx := storeEnvService(t, "production")
-	svc.EnvStoreHeld = func(context.Context, string, map[string]string) (map[string]bool, error) {
-		return nil, core.ErrForbidden
+	svc.EnvStoreHeld = func(context.Context, string, map[string]string) (map[string]bool, map[string]bool, error) {
+		return nil, nil, core.ErrForbidden
 	}
 	if _, _, action := adoptWeb(t, svc, ctx); action.Operation != BlueprintPlanUpdate || !changesEnvVars(action) {
 		t.Fatalf("web planned %+v, want the envVars update a plan that cannot compare keeps", action)

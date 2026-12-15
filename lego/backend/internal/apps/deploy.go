@@ -5086,9 +5086,10 @@ func declaresBlueprintDomains(fields map[string]BlueprintField) bool {
 // (stampBlueprintEnv), so it reads as the Blueprint's wherever its value lives.
 // When the store cannot say for this caller (EnvStoreHeld unwired, no store, a
 // caller who may not read the values), every literal stays a change, as before.
-func (s *Service) dropStoreHeldEnv(ctx context.Context, current *appv1alpha1.App, want *appv1alpha1.AppSpec, literals map[string]string, fields map[string]BlueprintField) error {
+// When it reads the store it returns the effective names for the planner.
+func (s *Service) dropStoreHeldEnv(ctx context.Context, current *appv1alpha1.App, want *appv1alpha1.AppSpec, literals map[string]string, fields map[string]BlueprintField) (map[string]bool, error) {
 	if _, declared := fields["envVars"]; s == nil || s.EnvStoreHeld == nil || current == nil || !declared {
-		return nil
+		return nil, nil
 	}
 	candidates := map[string]string{}
 	for _, item := range want.Env {
@@ -5098,28 +5099,28 @@ func (s *Service) dropStoreHeldEnv(ctx context.Context, current *appv1alpha1.App
 		}
 	}
 	if len(candidates) == 0 {
-		return nil
+		return nil, nil
 	}
 	verbCtx, ref := stackServiceTarget(ctx, current)
 	if core.IsBuildSource(current) {
 		verbCtx = core.WithBuildSources(verbCtx)
 	}
-	held, err := s.EnvStoreHeld(verbCtx, ref, candidates)
+	held, names, err := s.EnvStoreHeld(verbCtx, ref, candidates)
 	switch {
 	case errors.Is(err, core.ErrForbidden), errors.Is(err, core.ErrSecretsUnavailable):
-		return nil
+		return nil, nil
 	case err != nil:
-		return err
+		return nil, err
 	}
 	if len(held) == 0 {
-		return nil
+		return names, nil
 	}
 	// A clone: want.Env can share its array with the request's Env, whose
 	// names the sync still records as declared.
 	want.Env = slices.DeleteFunc(slices.Clone(want.Env), func(item appv1alpha1.EnvVar) bool {
 		return held[item.Name] && item.ValueFrom == nil
 	})
-	return nil
+	return names, nil
 }
 
 // updateStackService re-applies a stack service to its existing App.
@@ -5149,7 +5150,7 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	if err := s.resolveBlueprintSwitchBranch(ctx, req, fields, existing, &desired); err != nil {
 		return AppView{}, err
 	}
-	if err := s.dropStoreHeldEnv(ctx, existing, &desired, req.blueprintLiterals, fields); err != nil {
+	if _, err := s.dropStoreHeldEnv(ctx, existing, &desired, req.blueprintLiterals, fields); err != nil {
 		return AppView{}, err
 	}
 	markHookRan, initialHookChanged := initialDeployHookState(req, existing, &desired)

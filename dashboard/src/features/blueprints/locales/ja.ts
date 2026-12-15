@@ -1297,6 +1297,26 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionAddEnvGroup": {
+    message: "{resource} に環境グループ {group} を追加",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionCreateEnvVar": {
+    message: "{resource} にキー {key} の環境変数を作成",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionUpdateEnvVar": {
+    message: "{resource} のキー {key} の環境変数を更新",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionReleaseEnvVar": {
+    message: "{key} の管理を停止し、{resource} 上に保持",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionPossibleEnvChanges": {
+    message: "{resource} の環境変数が変更される可能性があります",
+    description: "Service environment change in a Blueprint sync review",
+  },
   "blueprints.syncActionUpdateEnvVars": {
     message: "{resource} の環境変数を更新",
     description:

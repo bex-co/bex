@@ -523,6 +523,100 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     ]);
   });
 
+  it("shows each service change with its parent's state and only one failure", () => {
+    render(
+      <BlueprintSyncActions
+        state="error"
+        actionsRecorded
+        hasErrors
+        resources={[
+          { id: "evg-shared", type: "environment_group", name: "shared" },
+        ]}
+        actions={[
+          makeAction(
+            {
+              operation: "update",
+              associate: true,
+              serviceType: "web_service",
+              resourceId: "srv-api",
+              changedFields: [
+                { path: "plan", to: "starter" },
+                {
+                  path: "envVars",
+                  envChanges: {
+                    addedGroups: ["shared"],
+                    created: ["ADDED", "TOKEN"],
+                    updated: ["APP_ENV"],
+                    released: [],
+                    partial: false,
+                  },
+                },
+              ],
+            },
+            "error",
+            "Update failed",
+          ),
+        ]}
+      />,
+    );
+    const items = screen.getAllByRole("listitem");
+    expect(items.map((el) => el.textContent)).toEqual([
+      "Associate web service api with this Blueprint",
+      "Update web service api plan to starter",
+      "Add environment group shared to web service api",
+      "Create environment variable with key ADDED for web service api",
+      "Create environment variable with key TOKEN for web service api",
+      "Update environment variable with key APP_ENV for web service apiUpdate failed",
+    ]);
+    expect(screen.getAllByRole("img", { name: "Error" })).toHaveLength(6);
+    expect(screen.getByRole("link", { name: "shared" })).toHaveAttribute(
+      "href",
+      "/env-groups/evg-shared",
+    );
+    expect(screen.getAllByRole("link", { name: "api" })).toHaveLength(6);
+    expect(screen.getByText("TOKEN").tagName).toBe("CODE");
+  });
+
+  it("distinguishes retained variables from uncertain writes and a group update", () => {
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction({
+            operation: "update",
+            changedFields: [
+              {
+                path: "envVars",
+                envChanges: {
+                  addedGroups: [],
+                  created: [],
+                  updated: [],
+                  released: ["KEPT"],
+                  partial: true,
+                },
+              },
+            ],
+          }),
+          makeAction({
+            operation: "update",
+            kind: "env_var_group",
+            name: "shared",
+            changedFields: [{ path: "envVars" }],
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("listitem").map((el) => el.textContent)).toEqual(
+      [
+        "Stop managing KEPT and keep it on service api",
+        "Environment variables may change for service api",
+        "Update environment group shared",
+      ],
+    );
+  });
+
   it("reads the env writes a plan names for a service and a build source as their environment variables row (w36/m952)", () => {
     render(
       <BlueprintSyncActions

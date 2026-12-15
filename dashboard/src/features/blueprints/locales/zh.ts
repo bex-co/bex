@@ -1290,6 +1290,26 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionAddEnvGroup": {
+    message: "为{resource}添加环境组 {group}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionCreateEnvVar": {
+    message: "为{resource}创建键为 {key} 的环境变量",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionUpdateEnvVar": {
+    message: "为{resource}更新键为 {key} 的环境变量",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionReleaseEnvVar": {
+    message: "停止管理 {key}，并将其保留在{resource}上",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionPossibleEnvChanges": {
+    message: "{resource}的环境变量可能会更改",
+    description: "Service environment change in a Blueprint sync review",
+  },
   "blueprints.syncActionUpdateEnvVars": {
     message: "更新 {resource} 的环境变量",
     description:

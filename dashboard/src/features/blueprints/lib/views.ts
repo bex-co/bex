@@ -241,10 +241,19 @@ function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
           path: c.path ?? "",
           from: c.from || null,
           to: c.to || null,
+          envChanges: c.envChanges
+            ? {
+                addedGroups: strings(c.envChanges.addedGroups) ?? [],
+                created: strings(c.envChanges.created) ?? [],
+                updated: strings(c.envChanges.updated) ?? [],
+                released: strings(c.envChanges.released) ?? [],
+                partial: c.envChanges.partial === true,
+              }
+            : null,
           replicaChanges: c.replicaChanges
             ? {
-                removed: (c.replicaChanges.removed ?? []).filter(nonNull),
-                added: (c.replicaChanges.added ?? []).filter(nonNull),
+                removed: strings(c.replicaChanges.removed) ?? [],
+                added: strings(c.replicaChanges.added) ?? [],
               }
             : null,
         }))

@@ -555,7 +555,7 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 	if masked {
 		served.Env = maskedEnvLiterals(served.Env, b.svc.req.blueprintLiterals)
 		want.Env = maskedEnvLiterals(want.Env, b.svc.req.blueprintLiterals)
-	} else if err := r.service.dropStoreHeldEnv(ctx, current, &want, b.svc.req.blueprintLiterals, b.svc.fields); err != nil {
+	} else if _, err := r.service.dropStoreHeldEnv(ctx, current, &want, b.svc.req.blueprintLiterals, b.svc.fields); err != nil {
 		return BlueprintPlanAction{}, err
 	}
 	probe := *served.DeepCopy()
@@ -587,8 +587,8 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 		addChangedFields(&action, envPath)
 		appendPlanMessage(&action, envValuesUnread(b.svc.req.blueprintLiterals))
 	}
-	writes, err := r.plannedEnvWrites(ctx, b.svc, current, true)
-	if err != nil {
+	var writes plannedEnvWrite
+	if err := r.planEnvWrites(core.WithBuildSources(ctx), b.svc, current, &writes, nil); err != nil {
 		return BlueprintPlanAction{}, err
 	}
 	writes.addTo(&action, envPath)

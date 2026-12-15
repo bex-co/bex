@@ -1297,6 +1297,26 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionAddEnvGroup": {
+    message: "{resource}에 환경 그룹 {group} 추가",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionCreateEnvVar": {
+    message: "{resource}에 키가 {key}인 환경 변수 생성",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionUpdateEnvVar": {
+    message: "{resource}에서 키가 {key}인 환경 변수 업데이트",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionReleaseEnvVar": {
+    message: "{key} 관리를 중지하고 {resource}에 유지",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionPossibleEnvChanges": {
+    message: "{resource}의 환경 변수가 변경될 수 있습니다",
+    description: "Service environment change in a Blueprint sync review",
+  },
   "blueprints.syncActionUpdateEnvVars": {
     message: "{resource}의 환경 변수 업데이트",
     description:

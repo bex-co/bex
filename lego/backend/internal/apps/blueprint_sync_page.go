@@ -388,7 +388,9 @@ func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID st
 			return BlueprintSyncDetail{}, core.NotFound("blueprint_sync")
 		}
 	}
-	return s.blueprintSyncDetail(b, p)
+	detail, err := s.blueprintSyncDetail(b, p)
+	s.filterStoredServiceEnv(ctx, detail.Actions)
+	return detail, err
 }
 
 func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprintSync) (BlueprintSyncDetail, error) {

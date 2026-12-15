@@ -21,10 +21,13 @@ import {
   SYNC_FIELD_LABEL_KEY,
   describeActionResource,
   expandSyncActionRows,
+  findBlueprintResource,
+  type ServiceEnvChange,
   formatPaidPlanLabel,
   resolveBuildSourceHref,
   type SyncActionDisplayRow,
 } from "@/features/blueprints/lib/sync-action-format";
+import { blueprintResourceHref } from "../lib/resource-href";
 import type {
   BlueprintFieldChange,
   BlueprintPlanAction,
@@ -126,6 +129,83 @@ function ResourceFragment({
   return (
     <>
       {typeLabel} <ResourceName name={displayName} href={href} />
+    </>
+  );
+}
+
+const ENV_KEY_SENTENCE = {
+  created: "blueprints.syncActionCreateEnvVar",
+  updated: "blueprints.syncActionUpdateEnvVar",
+  released: "blueprints.syncActionReleaseEnvVar",
+} as const;
+
+function renderServiceEnvSentence(
+  change: ServiceEnvChange,
+  service: ReactNode,
+  t: TranslateFn,
+  resources?: readonly BlueprintResource[] | null,
+) {
+  if (change.kind === "partial") {
+    return renderSlots(t, "blueprints.syncActionPossibleEnvChanges", {
+      resource: service,
+    });
+  }
+  if (change.kind === "addedGroups") {
+    const group = findBlueprintResource(
+      "env_var_group",
+      change.name,
+      resources,
+    );
+    return renderSlots(t, "blueprints.syncActionAddEnvGroup", {
+      group: (
+        <ResourceName
+          name={change.name}
+          href={blueprintResourceHref("env_var_group", group?.id)}
+        />
+      ),
+      resource: service,
+    });
+  }
+  return renderSlots(t, ENV_KEY_SENTENCE[change.kind], {
+    key: <InlineCode>{change.name}</InlineCode>,
+    resource: service,
+  });
+}
+
+// The plan summary normally shows action.message. For a detailed
+// environment update, render its separate changes and any image
+// replacement from the fields so no key appears twice.
+export function ServiceEnvLines({
+  action,
+  changes,
+}: {
+  action: BlueprintPlanAction;
+  changes: readonly ServiceEnvChange[];
+}) {
+  const { t } = useTranslations();
+  const { typeKey, displayName, href } = describeActionResource(action);
+  const service = (
+    <ResourceFragment
+      typeLabel={typeKey ? t(typeKey) : action.kind}
+      displayName={displayName}
+      href={href}
+    />
+  );
+  const image = action.changedFields?.find(
+    (field) => field.path === "image" && field.from && field.to,
+  );
+  return (
+    <>
+      {changes.map((change, index) => (
+        <span className="block" key={index}>
+          {renderServiceEnvSentence(change, service, t)}
+        </span>
+      ))}
+      {image && (
+        <span className="block">
+          {renderFieldUpdateSentence(action, image, service, href, null, t)}
+        </span>
+      )}
     </>
   );
 }
@@ -447,10 +527,7 @@ function ActionRow({
   const { action, state, message } = row.syncAction;
   const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
   const stateKey = SYNC_STATE_LABEL[state];
-  const { typeKey, displayName, href } = describeActionResource(
-    action,
-    resources,
-  );
+  const { typeKey, displayName, href } = row.resource;
   const typeLabel = typeKey ? t(typeKey) : action.kind;
   const resourceNode = (
     <ResourceFragment
@@ -463,7 +540,14 @@ function ActionRow({
     action.operation === "create" ? formatPaidPlanLabel(action.plan) : null;
 
   let sentence: ReactNode;
-  if (action.operation === "update" && row.fieldChange) {
+  if (row.envChange) {
+    sentence = renderServiceEnvSentence(
+      row.envChange,
+      resourceNode,
+      t,
+      resources,
+    );
+  } else if (action.operation === "update" && row.fieldChange) {
     sentence = renderFieldUpdateSentence(
       action,
       row.fieldChange,
@@ -553,7 +637,7 @@ export function BlueprintSyncActions({
       </p>
     );
   }
-  const rows = expandSyncActionRows(changingSyncActions(actions));
+  const rows = expandSyncActionRows(changingSyncActions(actions), resources);
   if (rows.length > 0) {
     return (
       <ul aria-label={t("blueprints.plannedActions")} className="space-y-3">

@@ -178,11 +178,42 @@ export const SYNC_FIELD_LABEL_KEY: Record<string, TranslationKey> = {
   networkIsolation: "blueprints.syncFieldNetworkIsolation",
 };
 
+export type ServiceEnvChange =
+  | { kind: "addedGroups" | "created" | "updated" | "released"; name: string }
+  | { kind: "partial" };
+
+export function serviceEnvRows(
+  action: BlueprintPlanAction,
+  field: BlueprintFieldChange,
+): ServiceEnvChange[] {
+  if (
+    action.kind !== "service" ||
+    action.operation !== "update" ||
+    field.path !== "envVars" ||
+    !field.envChanges
+  )
+    return [];
+  const rows: ServiceEnvChange[] = [];
+  for (const kind of [
+    "addedGroups",
+    "created",
+    "updated",
+    "released",
+  ] as const) {
+    for (const name of field.envChanges[kind])
+      if (name) rows.push({ kind, name });
+  }
+  if (field.envChanges.partial) rows.push({ kind: "partial" });
+  return rows;
+}
+
 /** One rendered row on a sync's page (after splitting multi-field updates). */
 export interface SyncActionDisplayRow {
   key: string;
   syncAction: BlueprintSyncAction;
+  resource: ReturnType<typeof describeActionResource>;
   fieldChange?: BlueprintFieldChange;
+  envChange?: ServiceEnvChange;
   /** Shown once per action (on its last split row). */
   showErrorReason: boolean;
 }
@@ -197,12 +228,15 @@ export interface SyncActionDisplayRow {
  */
 export function expandSyncActionRows(
   actions: readonly BlueprintSyncAction[],
+  resources?: readonly BlueprintResource[] | null,
 ): SyncActionDisplayRow[] {
   const rows: SyncActionDisplayRow[] = [];
   actions.forEach((syncAction, actionIndex) => {
     const { action } = syncAction;
+    const resource = describeActionResource(action, resources);
     if (action.operation === "update" && action.associate) {
       rows.push({
+        resource,
         key: `${action.kind}:${action.name}:${actionIndex}:associate`,
         syncAction: {
           ...syncAction,
@@ -213,19 +247,23 @@ export function expandSyncActionRows(
     }
     if (action.operation !== "update") {
       rows.push({
+        resource,
         key: `${action.kind}:${action.name}:${actionIndex}`,
         syncAction,
         showErrorReason: true,
       });
       return;
     }
-    const rawFields = (action.changedFields ?? []).filter((f) => Boolean(f.path));
+    const rawFields = (action.changedFields ?? []).filter((f) =>
+      Boolean(f.path),
+    );
     const hasEnvironment = rawFields.some((f) => f.path === "environment");
     const fields = hasEnvironment
       ? rawFields.filter((f) => f.path !== "project")
       : rawFields;
     if (fields.length === 0) {
       rows.push({
+        resource,
         key: `${action.kind}:${action.name}:${actionIndex}`,
         syncAction,
         showErrorReason: true,
@@ -233,13 +271,30 @@ export function expandSyncActionRows(
       return;
     }
     fields.forEach((fieldChange, fieldIndex) => {
-      rows.push({
-        key: `${action.kind}:${action.name}:${actionIndex}:${fieldChange.path}:${fieldIndex}`,
-        syncAction,
-        fieldChange,
-        showErrorReason: fieldIndex === fields.length - 1,
+      const key = `${action.kind}:${action.name}:${actionIndex}:${fieldChange.path}:${fieldIndex}`;
+      const changes = serviceEnvRows(action, fieldChange);
+      if (!changes.length) {
+        rows.push({
+          resource,
+          key,
+          syncAction,
+          fieldChange,
+          showErrorReason: false,
+        });
+        return;
+      }
+      changes.forEach((envChange, index) => {
+        rows.push({
+          resource,
+          key: `${key}:${index}`,
+          syncAction,
+          fieldChange,
+          envChange,
+          showErrorReason: false,
+        });
       });
     });
+    rows[rows.length - 1].showErrorReason = true;
   });
   return rows;
 }

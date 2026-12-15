@@ -986,6 +986,14 @@ type BlueprintApprovedSync {
   state: String
 }
 
+type BlueprintEnvChanges {
+  addedGroups: [String]
+  created: [String]
+  partial: Boolean
+  released: [String]
+  updated: [String]
+}
+
 input BlueprintEnvVarValueInput {
   key: String!
   serviceName: String
@@ -1036,6 +1044,7 @@ type BlueprintPlanAction {
 }
 
 type BlueprintPlanFieldChange {
+  envChanges: BlueprintEnvChanges
   from: String
   path: String
   replicaChanges: BlueprintReplicaChanges

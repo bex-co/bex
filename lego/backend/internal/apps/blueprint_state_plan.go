@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -781,12 +782,24 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// A caller who may not read the service's values compares no literal
 		// with them: both sides are masked, and every declared literal is
 		// listed as a possible change below (w34-routine/219).
-		masked := len(svc.req.blueprintLiterals) > 0 && !r.readsEnvValues(ctx, false)
+		current := r.services[resource.Name]
+		recordChanged, released := blueprintEnvRecordChange(current, svc.ownedEnvNames())
+		_, declaresEnv := svc.fields["envVars"]
+		readable := true
+		if declaresEnv || recordChanged {
+			verbCtx, ref := stackServiceTarget(ctx, current)
+			readable = r.readsEnvValues(ctx, false) && r.service.canReadServiceEnvKeys(verbCtx, ref)
+		}
+		writes := plannedEnvWrite{unread: !readable}
+		masked := len(svc.req.blueprintLiterals) > 0 && !readable
 		if masked {
 			served.Env = maskedEnvLiterals(served.Env, svc.req.blueprintLiterals)
 			want.Env = maskedEnvLiterals(want.Env, svc.req.blueprintLiterals)
-		} else if err := r.service.dropStoreHeldEnv(ctx, r.services[resource.Name], &want, svc.req.blueprintLiterals, svc.fields); err != nil {
-			return BlueprintPlanAction{}, err
+		} else if readable {
+			writes.held, err = r.service.dropStoreHeldEnv(ctx, current, &want, svc.req.blueprintLiterals, svc.fields)
+			if err != nil {
+				return BlueprintPlanAction{}, err
+			}
 		}
 		probe := *served.DeepCopy()
 		changed, err := ApplyBlueprintServiceSpec(&probe, want, svc.fields)
@@ -820,9 +833,11 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			addChangedFields(&action, "envVars")
 			appendPlanMessage(&action, envValuesUnread(svc.req.blueprintLiterals))
 		}
-		current := r.services[resource.Name]
-		writes, err := r.plannedEnvWrites(ctx, svc, current, false)
-		if err != nil {
+		changes := BlueprintEnvChanges{Partial: !readable || refsPending || len(svc.generatedCopies) > 0}
+		if readable && declaresEnv && changed {
+			changes.compareSpec(served.Env, probe.Env)
+		}
+		if err := r.planEnvWrites(ctx, svc, current, &writes, changes.Created); err != nil {
 			return BlueprintPlanAction{}, err
 		}
 		writes.addTo(&action, "envVars")
@@ -830,10 +845,19 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// the variable), so only the sync's record of what the file declares
 		// changes: the plan offers that, or the variable stays the
 		// Blueprint's for good (w33/m960). It rolls nothing.
-		if changed, released := blueprintEnvRecordChange(current, svc.ownedEnvNames()); changed {
+		if recordChanged {
 			addChangedFields(&action, "envVars")
-			if len(released) > 0 {
+			if readable && len(released) > 0 {
+				changes.Released = released
 				appendPlanMessage(&action, pluralPhrase("stops managing environment variable", "stops managing environment variables", released)+", kept on the service")
+			}
+		}
+		if readable {
+			changes.includeWrites(writes)
+		}
+		for i, field := range action.ChangedFields {
+			if field.Path == "envVars" {
+				action.ChangedFields[i].EnvChanges = &changes
 			}
 		}
 		// A release the sync rolls runs the declared image, replacing a
@@ -987,20 +1011,26 @@ func (r *blueprintActionResolver) withPlannedRefs(svc parsedService) (req Create
 	if len(svc.databaseRefs)+len(svc.kvRefs)+len(svc.hostRefs) == 0 {
 		return svc.req, false, nil
 	}
-	for _, ref := range svc.databaseRefs {
-		if _, ok := r.databases[ref.FromDatabase.Name]; !ok {
-			if _, declared := parsedBlueprintDatabase(r.parsed, ref.FromDatabase.Name); declared {
-				return svc.req, true, nil
-			}
+	// Defer only references whose target is being created. Other keys
+	// can still be compared now. The parsed service belongs to the apply too.
+	svc.databaseRefs = slices.DeleteFunc(slices.Clone(svc.databaseRefs), func(ref bexEnvVar) bool {
+		name := ref.FromDatabase.Name
+		if r.databases[name] != nil {
+			return false
 		}
-	}
-	for _, ref := range svc.kvRefs {
-		if _, ok := r.keyValues[ref.FromService.Name]; !ok {
-			if _, declared := parsedBlueprintKeyValue(r.parsed, ref.FromService.Name); declared {
-				return svc.req, true, nil
-			}
+		_, declared := parsedBlueprintDatabase(r.parsed, name)
+		pending = pending || declared
+		return declared
+	})
+	svc.kvRefs = slices.DeleteFunc(slices.Clone(svc.kvRefs), func(ref bexEnvVar) bool {
+		name := ref.FromService.Name
+		if r.keyValues[name] != nil {
+			return false
 		}
-	}
+		_, declared := parsedBlueprintKeyValue(r.parsed, name)
+		pending = pending || declared
+		return declared
+	})
 	dbRefs := make(map[string]databaseRef, len(r.databases))
 	for name, database := range r.databases {
 		dbRefs[name] = databaseRefOf(database)
@@ -1016,7 +1046,45 @@ func (r *blueprintActionResolver) withPlannedRefs(svc parsedService) (req Create
 	if err != nil {
 		return CreateRequest{}, false, err
 	}
-	return svc.req, len(later) > 0, nil
+	return svc.req, pending || len(later) > 0, nil
+}
+
+// compareSpec uses the same merged spec as the field probe. A variable
+// new to the spec may already be set through the dashboard. includeWrites
+// checks those candidates against the same names the seeder consults.
+func (c *BlueprintEnvChanges) compareSpec(before, after []appv1alpha1.EnvVar) {
+	live := make(map[string]appv1alpha1.EnvVar, len(before))
+	for _, v := range before {
+		live[v.Name] = v
+	}
+	for _, v := range after {
+		if was, ok := live[v.Name]; !ok {
+			c.Created = append(c.Created, v.Name)
+		} else if !reflect.DeepEqual(was, v) {
+			c.Updated = append(c.Updated, v.Name)
+		}
+	}
+}
+
+func (c *BlueprintEnvChanges) includeWrites(w plannedEnvWrite) {
+	c.AddedGroups = w.links
+	if w.unread {
+		c.Partial = true
+		c.Created = nil
+	} else {
+		c.Created = slices.DeleteFunc(c.Created, func(name string) bool {
+			if w.held[name] {
+				c.Updated = append(c.Updated, name)
+				return true
+			}
+			return false
+		})
+		c.Created = append(c.Created, w.keys...)
+	}
+	slices.Sort(c.Created)
+	c.Created = slices.Compact(c.Created)
+	slices.Sort(c.Updated)
+	c.Updated = slices.Compact(c.Updated)
 }
 
 // plannedEnvWrite is what the apply writes into an existing service's or build
@@ -1028,6 +1096,7 @@ func (r *blueprintActionResolver) withPlannedRefs(svc parsedService) (req Create
 // resource holds: keys then lists every declared one, as a possible change.
 type plannedEnvWrite struct {
 	links, keys []string
+	held        map[string]bool
 	unread      bool
 }
 
@@ -1044,7 +1113,7 @@ func (w plannedEnvWrite) addTo(action *BlueprintPlanAction, path string) {
 		appendPlanMessage(action, pluralPhrase("adds environment group", "adds environment groups", w.links))
 	}
 	switch {
-	case w.unread:
+	case w.unread && len(w.keys) > 0:
 		appendPlanMessage(action, "creates whichever of "+strings.Join(w.keys, ", ")+" it does not hold (this plan cannot read its variable names)")
 	case len(w.keys) > 0:
 		appendPlanMessage(action, pluralPhrase("creates environment variable", "creates environment variables", w.keys))
@@ -1066,26 +1135,22 @@ func pluralPhrase(one, many string, names []string) string {
 	return many + " " + strings.Join(names, ", ")
 }
 
-// plannedEnvWrites is decl's plannedEnvWrite against live, its existing
-// service or (buildSource) build source carrier. A key is judged by its
+// planEnvWrites checks decl against live, its existing
+// service or build source carrier. A key is judged by its
 // presence alone, never its value (w34-routine/219). A caller refused the
 // names (a scoped key without the env grant, a Viewer, a non-Admin in a
 // protected environment) learns nothing from them: every declared key is
 // listed, whatever the resource holds (w36/m921), as planEnvGroupVars lists a
 // group it cannot read; so is one when no name source is wired.
-func (r *blueprintActionResolver) plannedEnvWrites(ctx context.Context, decl parsedService, live *appv1alpha1.App, buildSource bool) (plannedEnvWrite, error) {
-	var w plannedEnvWrite
+func (r *blueprintActionResolver) planEnvWrites(ctx context.Context, decl parsedService, live *appv1alpha1.App, w *plannedEnvWrite, newSpecKeys []string) error {
 	if live == nil || r.service == nil {
-		return w, nil
-	}
-	if buildSource {
-		ctx = core.WithBuildSources(ctx)
+		return nil
 	}
 	verbCtx, ref := stackServiceTarget(ctx, live)
 	if len(decl.groupLinks) > 0 && r.service.EnvGroups != nil {
 		linked, err := r.service.EnvGroups.LinkedGroupNames(verbCtx, live)
 		if err != nil {
-			return w, err
+			return err
 		}
 		for _, name := range decl.groupLinks {
 			if !slices.Contains(linked, r.liveEnvGroupName(name)) && !slices.Contains(w.links, name) {
@@ -1094,31 +1159,32 @@ func (r *blueprintActionResolver) plannedEnvWrites(ctx context.Context, decl par
 		}
 	}
 	declared := slices.Concat(decl.seedGenerates, slices.Collect(maps.Keys(decl.seedLiterals)))
-	if len(declared) == 0 {
-		return w, nil
+	if len(declared) == 0 && len(newSpecKeys) == 0 {
+		return nil
 	}
 	slices.Sort(declared)
 	declared = slices.Compact(declared)
-	var held []string
-	if r.service.EnvNames == nil {
-		w.unread = true
-	} else {
+	// Literal comparison may already have supplied the effective names.
+	if w.held == nil && !w.unread && r.service.EnvNames != nil {
 		names, err := r.service.EnvNames.ListEnvVarNames(verbCtx, ref)
-		switch {
-		case errors.Is(err, core.ErrForbidden):
-			w.unread = true
-		case err != nil:
-			return w, err
-		default:
-			held = names
+		// A lookup needed solely for display must not prevent planning.
+		if err != nil && len(declared) > 0 && !errors.Is(err, core.ErrForbidden) {
+			return err
+		}
+		if err == nil {
+			w.held = make(map[string]bool, len(names))
+			for _, name := range names {
+				w.held[name] = true
+			}
 		}
 	}
+	w.unread = w.held == nil
 	for _, key := range declared {
-		if w.unread || !slices.Contains(held, key) {
+		if !w.held[key] {
 			w.keys = append(w.keys, key)
 		}
 	}
-	return w, nil
+	return nil
 }
 
 // blueprintEnvRecordChange reports whether a sync's record of the variables

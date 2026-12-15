@@ -140,6 +140,14 @@ On 2026-12-15 we checked the [public dashboard bundle](https://dashboard.render.
 
 In [bex](../../.pm/w33/done/m1196/README.md), replacing `east, west` with `west, reporting` showed “Remove read replica east from orders” and “Add read replica reporting to orders”. After approval the same sync still showed both names. Clearing the resulting list showed two removals. The links pointed to the parent database. An earlier sync with only a field path kept the generic sentence. Local Chromium rendered the pre-approval and post-approval GraphQL results from the PostgreSQL fixture at 1280 and 390 pixels. The failure and historical cases used simulated records.
 
+#### Service variables and group links
+
+On 2026-12-15 we verified the three service `envVars` sentences in the table above against Render’s [public dashboard bundle](https://dashboard.render.com/assets/index-DIMk472h.js) (SHA-256 prefix `05b1d24956d26063`). In that build `JP` names a key to create, `YP` names a key to update and `XP` names a group to add. Render’s [Blueprint reference](https://render.com/docs/blueprint-spec#setting-environment-variables) explains which variables persist on subsequent syncs. We did not run a signed-in Render sync.
+
+The [bex fixture](../../.pm/w33/done/m1197/README.md) added the group `shared`, created `ADDED` and `TOKEN`, and updated `APP_ENV` on the web service `web`. Its four rows shared a single action state. An unchanged literal, an existing generated key and a subsequent `sync: false` entry contributed no rows. The next plan had no changes.
+
+REST and MCP returned the same names in `rawPlan.actions`. GraphQL returned the same four changes from the saved sync before and after approval. At both stages a restricted reader saw only a possible change. All three validation adapters agreed for both readers and refused an existing service’s reference to a missing database. We used local PostgreSQL 17 with a simulated cluster and an in-memory secret store. Chromium rendered the saved GraphQL responses at 1280 and 390 pixels. A simulated association with a failed update showed its reason once. Historical plans, Build Source updates and environment group edits retained their summaries.
+
 ### Manual sync
 
 The header's **Manual sync** runs `planIACSync` with the Blueprint's repository, branch and path, then navigates to `/blueprint/<id>/sync/<executionId>` (or `/sync` when the plan saved none) with the planned sync in the navigation's state. A failed plan shows a dismissible **Sync Error** banner with the server's message above the page. Settings' branch change opens the sync it returns the same way.

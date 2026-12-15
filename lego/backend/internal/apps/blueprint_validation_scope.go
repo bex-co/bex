@@ -266,3 +266,46 @@ func (st parsedStack) usesRegistryCredentials() bool {
 	}
 	return false
 }
+
+// A service can be in a protected environment even when the caller may
+// read sensitive workspace data. Reuse the Environment page's decision.
+func (s *Service) canReadServiceEnvKeys(ctx context.Context, ref string) bool {
+	return s == nil || s.EnvironmentKeys == nil || core.BlueprintSync(ctx) || (ref != "" && s.EnvironmentKeys(ctx, ref) == nil)
+}
+
+// filterStoredServiceEnv runs only on the reader's decoded copy, before
+// building either representation of rawPlan. Older action messages also
+// identify new seeds and retained keys. Never replan against today's values.
+func (s *Service) filterStoredServiceEnv(ctx context.Context, actions []BlueprintPlanAction) {
+	var checked, readable, groupsVisible bool
+	for i := range actions {
+		a := &actions[i]
+		if a.Kind != BlueprintResourceService || a.Operation != BlueprintPlanUpdate {
+			continue
+		}
+		for j, field := range a.ChangedFields {
+			if field.Path != "envVars" {
+				continue
+			}
+			if !checked {
+				checked = true
+				grant, err := s.KeyGrant(ctx)
+				readable = err == nil && grant.Allows(core.KeyServicesView) && s.canReadEnvValues(ctx, false)
+				groupsVisible = err == nil && grant.Allows(core.KeyEnvGroupsView)
+			}
+			needsGroupView := field.EnvChanges == nil || len(field.EnvChanges.AddedGroups) > 0
+			if readable && (!needsGroupView || groupsVisible) && s.canReadServiceEnvKeys(ctx, a.ResourceID) {
+				continue
+			}
+			a.ChangedFields[j].EnvChanges = &BlueprintEnvChanges{Partial: true}
+			a.Message = "Environment variables may change on this service."
+			// An image replacement shares the message with seeds and links.
+			// Its public image references are also recorded on the image field.
+			for _, change := range a.ChangedFields {
+				if change.Path == "image" && change.From != "" && change.To != "" {
+					appendPlanMessage(a, imageOverrideMessage(change.From, change.To))
+				}
+			}
+		}
+	}
+}

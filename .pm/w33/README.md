@@ -14,7 +14,7 @@
 
 - [x] **m1196** — [Show which Postgres read replicas a Blueprint sync removes and adds](done/m1196/README.md) (7 tasks) ← Blueprint sync review, item 1, 2026-12-14 — **DONE 2026-12-15**. Review and history show each removed and added read replica under its database, in order.
 
-- [ ] **m1197** — [Name each service variable and group link in Blueprint sync review](m1197/README.md) (8 tasks) ← Blueprint sync review, item 2, 2026-12-14
+- [x] **m1197** — [Name each service variable and group link in Blueprint sync review](done/m1197/README.md) (8 tasks) ← Blueprint sync review, item 2, 2026-12-14 — **DONE 2026-12-15**. Blueprint review and history name the service keys and group links that change, subject to the reader’s access.
 
 - [ ] **m1198** — [Follow Blueprint syncs started in another browser or by a push](m1198/README.md) (10 tasks) ← Blueprint sync review, item 3, 2026-12-14
 

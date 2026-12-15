@@ -345,16 +345,19 @@ type Service struct {
 	// any write.
 	EnvCopier EnvCopier
 	// EnvStoreHeld reports which of a service's declared Blueprint literals its
-	// env store already holds with the same value, by name and never by value,
+	// env store already holds with the same value, and its effective key names,
 	// so the plan and the sync leave out what the service already runs with
 	// (dropStoreHeldEnv, w8-routine/439). core.ErrForbidden means the caller may
 	// not read the service's values. The composition root wires
 	// secrets.BlueprintEnvHeld; nil compares spec.Env alone, as before.
-	EnvStoreHeld func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error)
+	EnvStoreHeld func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error)
 	// EnvNames lists a service's mutable-store env var NAMES for Blueprint
 	// generation (w8/m22) — never values. nil ⇒ those vars are omitted from
 	// generated manifests.
 	EnvNames EnvNameSource
+	// EnvironmentKeys checks the service's Environment page access without
+	// loading values or reconstructing a stored plan from today's variables.
+	EnvironmentKeys func(ctx context.Context, service string) error
 	// EnvGroupExport lists selected env groups' names + env key names for
 	// Blueprint generation (w4/040) — never values. nil ⇒ env-group selection
 	// and fromGroup linkage are omitted from generated manifests.

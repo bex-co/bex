@@ -1388,6 +1388,27 @@ const ptBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionAddEnvGroup": {
+    message: "Adicionar o grupo de ambiente {group} a {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionCreateEnvVar": {
+    message: "Criar a variável de ambiente com a chave {key} para {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionUpdateEnvVar": {
+    message:
+      "Atualizar a variável de ambiente com a chave {key} para {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionReleaseEnvVar": {
+    message: "Parar de gerenciar {key} e mantê-la em {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionPossibleEnvChanges": {
+    message: "As variáveis de ambiente de {resource} podem mudar",
+    description: "Service environment change in a Blueprint sync review",
+  },
   "blueprints.syncActionUpdateEnvVars": {
     message: "Atualizar variáveis de ambiente de {resource}",
     description:

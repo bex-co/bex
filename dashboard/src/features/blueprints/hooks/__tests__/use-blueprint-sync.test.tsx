@@ -109,6 +109,46 @@ afterEach(() => {
 // bound to this sync's id. Real client and hooks; only the network is
 // scripted.
 describe("useBlueprintSync", () => {
+  it("keeps service keys with the original sync action", async () => {
+    const envChanges = {
+      addedGroups: ["shared"],
+      created: ["ADDED", null, "TOKEN"],
+      updated: ["APP_ENV"],
+      released: null,
+      partial: false,
+    };
+    const data = sync("created", {
+      actions: [
+        {
+          ...sync("created").actions[0],
+          operation: "update",
+          changedFields: [{ path: "envVars", envChanges }],
+        },
+      ],
+    });
+    const link = new MockLink([
+      { request: syncQuery, result: { data: { blueprintSync: data } } },
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.id).toBe(SYNC));
+    expect(result.current.sync!.actions).toMatchObject([
+      {
+        action: {
+          changedFields: [
+            {
+              path: "envVars",
+              envChanges: {
+                ...envChanges,
+                created: ["ADDED", "TOKEN"],
+                released: [],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it("keeps the named replica change on the original action state", async () => {
     const replicaChanges = { removed: ["east"], added: ["reporting"] };
     const data = sync("error", {

@@ -84,14 +84,12 @@ func TestADroppedEnvVarPlansAnUpdateAndTheSyncStopsManagingIt(t *testing.T) {
 	if plan.PlanningOutcome != PlanningPlanned || plan.Sync == nil {
 		t.Fatalf("plan after the file dropped DROP = %+v, want a planned sync", plan)
 	}
-	var api *BlueprintPlanAction
-	for i := range plan.Sync.Actions {
-		if a := &plan.Sync.Actions[i]; a.Kind == BlueprintResourceService && a.Name == "api" {
-			api = a
-		}
+	api := planAction(t, plan.Sync.Actions, "api")
+	if api.Kind != BlueprintResourceService {
+		t.Fatalf("expected service api, got %+v", api)
 	}
-	if api == nil || api.Operation != BlueprintPlanUpdate || !slices.ContainsFunc(api.ChangedFields, func(c BlueprintFieldChange) bool { return c.Path == "envVars" }) {
-		t.Fatalf("api's action = %+v, want an update naming envVars", api)
+	if c := serviceEnvChanges(t, api); !slices.Equal(c.Released, []string{"DROP"}) || len(c.Created)+len(c.Updated) != 0 {
+		t.Errorf("want a release without a write, got %+v", c)
 	}
 	if want := "stops managing environment variable DROP, kept on the service"; api.Message != want {
 		t.Errorf("api's plan message = %q, want %q", api.Message, want)

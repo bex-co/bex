@@ -1421,6 +1421,29 @@ const ruBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionAddEnvGroup": {
+    message: "Добавить группу окружения {group} к ресурсу {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionCreateEnvVar": {
+    message:
+      "Создать переменную окружения с ключом {key} для ресурса {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionUpdateEnvVar": {
+    message:
+      "Обновить переменную окружения с ключом {key} для ресурса {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionReleaseEnvVar": {
+    message:
+      "Прекратить управление переменной {key} и сохранить её на ресурсе {resource}",
+    description: "Service environment change in a Blueprint sync review",
+  },
+  "blueprints.syncActionPossibleEnvChanges": {
+    message: "Переменные окружения ресурса {resource} могут измениться",
+    description: "Service environment change in a Blueprint sync review",
+  },
   "blueprints.syncActionUpdateEnvVars": {
     message: "Обновить переменные окружения для {resource}",
     description:
