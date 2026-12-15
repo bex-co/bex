@@ -37,7 +37,7 @@ Total: **9 tasks, about 5h45m**.
 - **Recommendation recorded in place of an open decision (not a user decision):** remove the cron job's Deploy Hook section, as Render's page has none, and keep its endpoint answering until the user decides (t006 files it), under [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): the parity-sufficient change ships, the variant is filed.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render finds every setting where Render puts it.
-- **Why now:** Render has since split Build from Deploy, and [w1/m1124](../../done/m1124/README.md), [w1/m1126](../m1126/README.md)–[w1/m1128](../../m1128/README.md) rework the same page; one ordering pass avoids reworking the frames five times.
+- **Why now:** Render has since split Build from Deploy, and [w1/m1124](../../done/m1124/README.md), [w1/m1126](../../done/m1126/README.md)–[w1/m1128](../../m1128/README.md) rework the same page; one ordering pass avoids reworking the frames five times.
 - **Render parity:** included: the dashboard changes; no API change.
 
 ## Triage (2026-12-14, `/loopx w1`)
