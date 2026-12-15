@@ -1,6 +1,6 @@
 # w1 · m699 — A variable holding a bex datastore's external URL in the service's own region offers "Use Internal URL", as Render's editor does
 
-**Worker:** worker1 **Goal:** while a service's variables are edited, a value holding the external URL of a Postgres or Key Value in the same workspace and region shows Render's warning, and one click rewrites it to the internal URL. **Status:** todo (t001–t004 and t006–t008 done; the user chose A on 2026-12-14: t005's paid walk of the pool and replica hosts, then t009)
+**Worker:** worker1 **Goal:** while a service's variables are edited, a value holding the external URL of a Postgres or Key Value in the same workspace and region shows Render's warning, and one click rewrites it to the internal URL. **Status:** done (2026-12-15: t005's paid walk of the pool and replica hosts held on production pin `e65ee82b85b8`, [§ Paid walk](#paid-walk-t005-2026-12-15-pin-e65ee82b85b8))
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | GraphQL gives a Postgres's internal hosts without a secret view — **DONE** | 45m | t001 |
 | [t003](done/t003.md) | Find a datastore's external URL in a value, and build its internal URL — **DONE** | 1h15m | t002 |
 | [t004](done/t004.md) | The warning, "Review fix" and Update in the service's editor — **DONE** | 1h | t003 |
-| [t005](t005.md) | Locales, and a walk with a Postgres and a Key Value on dev-1 and production | 1h15m | t004 |
+| [t005](done/t005.md) | Locales, and a walk with a Postgres and a Key Value on dev-1 and production — **DONE** | 1h15m | t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 6h**.
 
@@ -32,7 +32,7 @@ Total: **9 tasks, about 6h**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w1` (2026-11-26), item 3, verified before filing.
-  - It is split out of [w1/154](../done/154.md), which recorded this warning beside Render's Datastore URL picker. w1/154 found that `.pm/DO_NOT_DO.md`'s "Link database to service" line does not cover it: the line forbids a picker that inserts a connection string, and this warning picks nothing, it rewrites a value the user typed. The picker stays parked on the user's decision, and this milestone does not need it.
+  - It is split out of [w1/154](../154.md), which recorded this warning beside Render's Datastore URL picker. w1/154 found that `.pm/DO_NOT_DO.md`'s "Link database to service" line does not cover it: the line forbids a picker that inserts a connection string, and this warning picks nothing, it rewrites a value the user typed. The picker stays parked on the user's decision, and this milestone does not need it.
   - Render's public dashboard bundle was read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`, 459 chunks). Chunk hashes change with every Render deploy, so find the code by the names and strings quoted here.
   - **The check:** in the `VariablesActionButtons` chunk, `ExternalUrlWarning` (`Zt`) and its check (`Xt`).
     - A value matching `rediss://[^@]+@[^:]+\.render\.com:\d+` or `postgresql://[^@]+@[^/]+\.render\.com/[^/\s]+`, whose region (read from the host) equals the service's, gets the warning.
@@ -50,12 +50,12 @@ Total: **9 tasks, about 6h**.
     - Internal host: `<id>-rw.<namespace>.svc` (`database_controller.go:1315`), where the namespace is the workspace's.
   - **Key Value:** external `rediss://u:p@<id>.kv.bex.co:6379`, internal `redis://<id>:6379`, with credentials when internal auth is on (`lego/backend/internal/keyvalue/service.go:1539-1589`).
   - **Region:** no host carries a region. bex runs in one place (`BEX_REGION`), and a resource's region is a label set when it is created (`lego/backend/internal/resourcemeta/metadata.go:127-175`). So the check must look the datastore up rather than read its region from the text.
-  - **What the external URL costs:** it goes through the public SNI edge, is metered as datastore egress ([ADR021](../../../docs/ADR021-keyvalue-management.md)), and is refused by a datastore's IP allowlist.
+  - **What the external URL costs:** it goes through the public SNI edge, is metered as datastore egress ([ADR021](../../../../docs/ADR021-keyvalue-management.md)), and is refused by a datastore's IP allowlist.
   - **What the dashboard can read:** the datastore's non-secret GraphQL read carries `region`, `externalHost`, `environmentId` and Key Value's `internalAuth` (`lego/backend/internal/postgres/graphql.go:68-87`, `lego/backend/internal/keyvalue/graphql.go:44-63`), but no Postgres internal host.
     - Reading a connection URL is an audited secret view, Admin-only in a protected environment (w4/m321, w4/m594). So the fix builds the new value from the pasted credentials and reads no secret.
   - **Today:** `dashboard/src/features/services/components/service-environment-editor.tsx:157` passes no region, and nothing shows the warning.
-- **Not a duplicate of:** [w1/154](../done/154.md)'s picker, which remains the user's decision. No other item covers this.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Not a duplicate of:** [w1/154](../154.md)'s picker, which remains the user's decision. No other item covers this.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a service reaching its own datastore through the public edge gets Render's one-click fix, and stops paying egress and latency for it.
 - **Why now:** the external URL is metered, slower, and refused once the datastore has an IP allowlist. The fix is Render's own and waits on no decision.
 - **Render parity task:** included (t006). The dashboard's editor gains the warning, and GraphQL gains a bex-only field for a Postgres's internal hosts. REST and MCP do not change.
@@ -64,7 +64,7 @@ Total: **9 tasks, about 6h**.
 
 - **The lookup reads the workspace's lists, not one datastore by id.** Once a value has held a `postgresql://` or `rediss://` URL for 300 ms, the editor reads the service's workspace's Postgres or Key Value list (`ExternalUrlDatabases`, `ExternalUrlKeyValues`) and matches the host exactly. A pasted id from another workspace is never sent to bex-api, so nothing about another workspace can be learned from the answer, and a refused read shows nothing.
 - **GraphQL gained two more host fields than t002 named.** `externalPoolHost` matches a pool's External URL, and `externalUrlHost` (on `Database` and `KeyValue`) is the host the External URL names whether or not external access is on, as connection info answers it for a private datastore (w9/140). Both are host-only, GraphQL-only bex extensions.
-- **t006 ran before t005's production walk.** The parity check needs no production run. It filed [w1/206](../done/206.md) (environment isolation, for the user's sign-off) and [w1/207](../done/207.md) (a saved value is never loaded into bex's draft, so it is checked only once pasted again).
+- **t006 ran before t005's production walk.** The parity check needs no production run. It filed [w1/206](../206.md) (environment isolation, for the user's sign-off) and [w1/207](../207.md) (a saved value is never loaded into bex's draft, so it is checked only once pasted again).
 - **t005's dev-1 walk became a local walk on the dashboard's offline stub**, because dev-1 belongs to another session. Nothing ran against a real datastore or a deployed service, so "it connects from the service" (DoD 3) is left to the production walk.
 
 ## Local walk (t005, 2026-12-03, simulated)
@@ -118,7 +118,7 @@ Then t009 closes the milestone, once [§ What is left](#what-is-left-your-decisi
 
 1. **Step 1 holds.** By 16:06:06Z both datastores were available and every first deploy was live. The checker logged `m699-setup-ok`, then `m699-pg-fail url=none` and `m699-kv-fail url=none` every 20 s.
 2. **Step 2 holds** (English, 1440 px).
-   - **A saved External URL, first (16:08Z):** pasted into `DATABASE_URL`, the Postgres's External URL showed Render's sentence with "services outside" linked to `bex.co/docs/platform/postgres#restrict-access-and-manage-capacity` (a new tab) and **Use Internal URL**, every word as the pinned locale file has it. It was saved as it was, with "Save only" from the menu (`PatchServiceEnvironment` `save_only`, deploys 1 → 1). The read view then showed no warning, and a fresh Edit started that row empty, as bex never loads a saved value into the draft ([w1/207](../done/207.md)), and showed none either.
+   - **A saved External URL, first (16:08Z):** pasted into `DATABASE_URL`, the Postgres's External URL showed Render's sentence with "services outside" linked to `bex.co/docs/platform/postgres#restrict-access-and-manage-capacity` (a new tab) and **Use Internal URL**, every word as the pinned locale file has it. It was saved as it was, with "Save only" from the menu (`PatchServiceEnvironment` `save_only`, deploys 1 → 1). The read view then showed no warning, and a fresh Edit started that row empty, as bex never loads a saved value into the draft ([w1/207](../207.md)), and showed none either.
    - **The fix (16:08Z):** pasted again, the warning came back. Use Internal URL opened Review fix with the title "Review fix", Cancel and Update, holding both the old and the new value. Cancel left the pasted value as it was. Use Internal URL again, then Update: the draft value was exactly the expected Internal URL (the pasted credentials and database on `<id>-rw.<namespace>.svc:5432`), without `sslmode=verify-full`, and exactly the internal string the Postgres's own connection info names; the warning was gone. The Key Value's External URL in `REDIS_URL` warned with the Key Value docs link, and Update gave exactly `redis://<id>:6379`, its connection info's internal string, with no credentials. The editor looked both up through `ExternalUrlDatabases` and `ExternalUrlKeyValues`, the workspace's lists. The main button, "Save and deploy", saved (`PatchServiceEnvironment` `deploy`) and started one deploy (1 → 2, `dep-dc8p81n2i91s73faos8g`), live by 16:09:38Z.
    - **It connects:** the new instance logged `m699-pg-ok url=internal` and `m699-kv-PONG url=internal` at 16:09:18Z.
 3. **Step 3 holds.** At 16:13:00Z `enableKeyValueInternalAuth` turned the Key Value's internal authentication on, and 4 s later the service logged `m699-kv-NOAUTH url=internal`: its credential-free Internal URL was refused. Pasted again (16:13Z), the External URL warned; Update gave the Internal URL with the pasted credentials kept, exactly the internal string the connection info now names (with credentials). "Save and deploy" started one deploy (2 → 3, `dep-dc8pab8a165c73emetj0`), and the new instance logged `m699-kv-PONG url=internal-with-credentials` and `m699-pg-ok url=internal` at 16:14:10Z.
@@ -131,7 +131,7 @@ Then t009 closes the milestone, once [§ What is left](#what-is-left-your-decisi
    - The read view, with an External URL saved (step 2): no warning.
    - Not counted: in the first pass the fake Key Value URL warned, because the walk had changed the URL's user (a Key Value's user is its id) and left its host real, so the warning was right; and the secret file case stopped on a selector. Both were redone at 16:12Z as above.
 5. **Step 5 holds** (sweep 1, 32 runs, 16:15–16:21Z): eight languages, 1440 and 390 px, a direct load and a real hover of the Environment link from Settings then a click. The walk's service had first been given one secret file with a fake value ("Save only", deploys 3 → 3), so its page holds the frame's own counts: two variables and one file.
-   - **The frame against the finished page:** sampled with `EnvVarKeys` confirmed held before and after the sample, on a visible page. The variables and files cards matched the finished page to 0 px (top and height) in all 32 runs. The Linked Environment Groups card was 221 px taller on the finished page at 1440 px, and 273 px (249 in Chinese and Korean) at 390 px: the dashboard batches the groups read with `EnvVarKeys`, so the hold also held it, and the card grows once the workspace's groups load. That is [w1/210](../done/210.md), measured on production by w1/m700 too, and not m699's.
+   - **The frame against the finished page:** sampled with `EnvVarKeys` confirmed held before and after the sample, on a visible page. The variables and files cards matched the finished page to 0 px (top and height) in all 32 runs. The Linked Environment Groups card was 221 px taller on the finished page at 1440 px, and 273 px (249 in Chinese and Korean) at 390 px: the dashboard batches the groups read with `EnvVarKeys`, so the hold also held it, and the card grows once the workspace's groups load. That is [w1/210](../210.md), measured on production by w1/m700 too, and not m699's.
    - **Movement after mounting:** from the sample to the finished page the layout-shift score was 0 in every run (the groups card grows at its bottom, so nothing moves).
    - **The warning moves no field of its row:** each run pressed Edit and pasted the External URL into `DATABASE_URL` with the `ExternalUrlDatabases` read held, measured the row (the warning not there, the read confirmed held before and after), then released it. With the warning shown, the key, the value and the delete button had moved 0 px (position and size) in all 32 runs. The warning adds its own height under the row and moves what follows by that much, as Render's does: 40 px at 1440 px in every language, and at 390 px 108 px (Chinese, Korean), 132 px (English, Japanese, Spanish, Portuguese) or 156 px (Russian, German), where the sentence wraps and the button takes a line of its own. Its words, link and button matched the pinned locale file in every run, and the button sat inside the window.
    - **Sideways:** no frame, no finished page and no page with the warning scrolled sideways (the window and the page's scroller 0 px wider than the window) in any run. (w1/213's sideways scroll under the Link button belongs to a repository-built service; it did not occur on this image-backed one.)
@@ -149,7 +149,7 @@ Then t009 closes the milestone, once [§ What is left](#what-is-left-your-decisi
 - **A store whose Service had not yet moved to the auth-injecting proxy** (`status.internalAuthOptional` false, the w8-routine/204 state of an older store): on this pin m699 drops the credentials there too, which `e95359800e` (after the pin, `rt-fix-logic-bugs`) fixed by keeping them. Every store created now is moved from birth, as this walk's was.
 - **A member who may not read a datastore, in a browser.** The walk's session is an Admin, and the walk may not change a member's role. Through this run's own API key instead (real, 16:42Z): `qa-20261203-m699-key`, granted only "Postgres instances: read", was answered `ExternalUrlDatabases` with the walk's Postgres, its `externalUrlHost` and its `internalHost`, while that Postgres's connection info was refused to it (403, "View connection strings and credentials"), so the lookup needs no secret view. `ExternalUrlKeyValues` was refused to it (no Key Value grant: "View instances and their configuration") and gave no list, which the editor shows as no warning (`external-url-warning.test.tsx`). The key was revoked by its id (204), was no longer listed, and its next read answered 401.
 - **A real datastore of another workspace.** The walk used no other workspace; a host naming an id `bex-canary` does not hold stood in for one (step 4). The lookup reads only the service's own workspace's lists, so such a URL is never sent to bex-api.
-- **An isolated environment's boundary** ([w1/206](../done/206.md), matched as on Render on 2026-12-05; skipping the warning there is [w1/254](../blocked/254.md), which waits for your sign-off); no project or environment was made.
+- **An isolated environment's boundary** ([w1/206](../206.md), matched as on Render on 2026-12-05; skipping the warning there is [w1/254](../../blocked/254.md), which waits for your sign-off); no project or environment was made.
 
 ## Unblock (2026-12-03, pin `6b838aba67fc`): the pin gate
 
@@ -168,16 +168,62 @@ DoD 1 and 5 ask for the warning on a Postgres's pool and read replica hosts on p
 - **A:** let a worker create one disposable paid Postgres in `bex-canary`: `basic-1gb` (0.5 CPU, the smallest plan a replica takes) with its connection pool and one read replica, for at most one hour (about 5 cents: two instances at $13.30 a month each and their 10 GB of storage at $0.21 a GB-month, prorated by the second), with no plan or payment change. It walks the warning, Review fix and Update for the pool's and the replica's External URLs in eight languages at 1440 and 390 px, sees a service connect through each Internal URL, deletes it, and then t009 closes the milestone.
 - **B:** accept the free production walk for the primary host and the Go and component tests for the pool and replica hosts. DoD 1 and 5 then say so, and t009 closes the milestone.
 
+**Settled:** the user chose A on 2026-12-14 ([§ Unblock](#unblock-2026-12-14-pm-the-users-paid-walk-decision)), and the walk held on 2026-12-15 ([§ Paid walk](#paid-walk-t005-2026-12-15-pin-e65ee82b85b8)).
+
 ## Note from w10/m1020 (2026-12-11)
 
-A region no longer partitions the private network: since w10/m1020 every resource runs in bex's one data center (`fsn1`, Falkenstein, Germany), and an environment has one private network whatever regions its resources name ([ADR128](../../../docs/ADR128-regions-and-data-centers.md) D5). The condition "whose region is the service's" is therefore always true for a bex datastore in the workspace: once the policy change is on production, any bex Postgres or Key Value of the workspace is reachable over its internal URL (still inside an isolated environment's boundary, w1/206). The warning's region check, and DoD 1's "in the service's own region", can become "any bex datastore in the workspace" when this item resumes; w10/m1021 removes the region from the dashboard.
+A region no longer partitions the private network: since w10/m1020 every resource runs in bex's one data center (`fsn1`, Falkenstein, Germany), and an environment has one private network whatever regions its resources name ([ADR128](../../../../docs/ADR128-regions-and-data-centers.md) D5). The condition "whose region is the service's" is therefore always true for a bex datastore in the workspace: once the policy change is on production, any bex Postgres or Key Value of the workspace is reachable over its internal URL (still inside an isolated environment's boundary, w1/206). The warning's region check, and DoD 1's "in the service's own region", can become "any bex datastore in the workspace" when this item resumes; w10/m1021 removes the region from the dashboard.
 
-**Shipped by [w10/066](../../w10/done/066.md) (2026-12-14):** the warning's region check is gone, so this part of DoD 1 holds: a service's editor warns for any Postgres or Key Value of its workspace whatever region either names, and environment-group and Build Source editors still never warn. Read DoD 1's "whose region is the service's" as "of the service's workspace". The rest of DoD 1 and 5 (walking a paid Postgres's pool and replica hosts) still waits for the decision above.
+**Shipped by [w10/066](../../../w10/done/066.md) (2026-12-14):** the warning's region check is gone, so this part of DoD 1 holds: a service's editor warns for any Postgres or Key Value of its workspace whatever region either names, and environment-group and Build Source editors still never warn. Read DoD 1's "whose region is the service's" as "of the service's workspace". The rest of DoD 1 and 5 (walking a paid Postgres's pool and replica hosts) still waits for the decision above.
 
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t005 (the pool and replica hosts), then t009.
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** option A of § What is left: one disposable `basic-1gb` Postgres with its pool and one read replica in `bex-canary` (at most one hour, about 5 cents); the warning, Review fix and Update for the pool's and the replica's External URLs in eight languages at 1440 and 390 px, a service connecting through each Internal URL, then deletion.
 - **Remaining gates:** none that needs a person; production already carries `61a98d6f01`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.
+- **Outcome (2026-12-15):** the walk held ([§ Paid walk](#paid-walk-t005-2026-12-15-pin-e65ee82b85b8)), and the milestone closed.
+
+## Paid walk (t005, 2026-12-15, pin `e65ee82b85b8`)
+
+**Where:** production, as the QA user (an Admin) in `bex-canary`, in headless Chromium, 11:49–12:19Z, under the paid-walk rule ([w4/850](../../../w4/done/850.md)) and option A of [§ What is left](#what-is-left-your-decision).
+
+**One pin.** The newest pin on `origin/main` was `e65ee82b85b8` (`02e4a6c9e7`, 10:00:11Z) before and after the walk. It carries `61a98d6f01` and w10/066's `474459fd11`. Its `deploy.yml` run finished, and the cluster ran its images: the dashboard's one pod on `bex-dashboard@sha256:cc677e70…` and both bex-api pods on `bex-operator@sha256:f2672a87…`, the digests the pin commit names. Every string was checked against that pin's locale files.
+
+**The fixtures,** all named `qa-20261215-m699-…`:
+
+- `qa-20261215-m699-pg` (`dpg-dcgilulca1ms739n5c1g`) (disposable): a `basic_1gb` Postgres 18 with 10 GB, its PgBouncer pool (`connectionPool: pgbouncer`) and one read replica `ro1` (`dpg-dcgilulca1ms739n5c1g-ro-ro1`), public as created, region Frankfurt. It was created at 11:56:42Z and deleted at 12:14:33Z, so it lived 18 minutes; the replica's pod finished shutting down by 12:18:52Z. Its External URLs carried no `sslmode=verify-full`, because its publicly trusted certificate had been issued.
+- `qa-20261215-m699-web` (`srv-dcgiil244obc73fonku0`) (disposable): a Free web service from `docker.io/library/python:3.12-alpine`, created at 11:49:41Z and deleted at 12:14:37Z.
+  - Its Docker Command installs `postgresql-client` and serves on `$PORT`.
+  - Every 20 s it runs `select pg_is_in_recovery()` on `PG_POOL_URL`, `PG_REPLICA_URL` and `PG_REPLICA_POOL_URL`.
+  - It logs only fixed words, never the URL: `m699-<variable>-ok recovery=<t|f>` or `-fail`, with the URL's shape. The shapes are `url=internal-pool` (port 6432), `url=internal` (5432), `url=external` (a `bex.co` host) and `url=none` (the placeholder `unset` the variables started with).
+- `qa-20261215-m699-free` (`dpg-dcgik6a44obc73fonl10`) (disposable): a Free Postgres, used only to try the walk's script on a primary's External URL before the paid one existed. It lived from 11:52:57Z to 11:56:38Z, and its two trial runs are not counted.
+
+**Cost:** about 1.4 cents at list price (`pricing.yaml`), well inside the $1.
+
+- Compute: the primary for 1,071 s and the replica for 1,330 s (counted until its pod was gone), at `basic-1gb`'s $13.30 a month each, came to $0.0122.
+- Storage: 10 GB each for the same time at $0.21 a GB-month came to $0.0019.
+- The pool has no charge of its own, and the Free service and the Free Postgres cost $0.
+- No fixture lived 2 hours, and no plan, payment method or role changed.
+
+**Secrets.** Each External URL and Internal URL was read from the walk's own Postgres's connection info (`GET /v1/postgres/{id}/connection-info`, an audited secret view) into the script's memory, and typed into the field from there. Every result below is a true/false check or a pixel count. No URL, host or password was printed, logged, screenshotted or written down.
+
+1. **The lookup names the pool and the replica.** `ExternalUrlDatabases` answered the walk's Postgres with its External URL host, its pool's external host and both internal hosts. For `ro1` it answered all four hosts too, in `readReplicas[].connectionInfo`.
+2. **The sweep, 16 runs (12:07–12:12Z), held in every run.** It covered eight languages at 1440 and 390 px, each a direct load of the service's Environment page followed by Edit. For each of the three variables in turn, the run typed a value of the same length that is not a URL, then the External URL of the pool, of the replica or of the replica's pool. For each of the three:
+   - Render's warning appeared under the row with exactly the pinned locale's sentence. Its link words opened `bex.co/docs/platform/postgres#restrict-access-and-manage-capacity` in a new tab, and Use Internal URL sat inside the window.
+   - The row's key and value fields moved 0 px, in position and size, measured in the page's content coordinates against the same-length value. The warning is 32 px tall at 1440 px in every language. At 390 px it is 100 px (Chinese, Korean), 124 px (English, Spanish, Japanese, Portuguese) or 148 px (German, Russian).
+   - Nothing scrolled sideways, with the warning shown or with Review fix open.
+   - Review fix held the key and the old value on its `-` line and the new value on its `+` line, with Cancel and Update in the locale's words. It fitted inside the window at both widths, with nothing overflowing sideways.
+   - Cancel left the pasted value. Update put exactly the connection info's internal string in the field, and the warning went away. That string is `internalConnectionPoolString` for the pool (port 6432), and for the replica its `internalConnectionString` (5432) or its `internalConnectionPoolString` (6432). None carried `sslmode=verify-full`.
+   - In three 390 px runs (German, Portuguese, Russian), the page's scroller moved 27–51 px between the two values typed for the first variable. Playwright scrolls a field into view before it types, and the field, grown by the first value, reached below the window. In content coordinates the row did not move.
+   - Not counted: a first pass of 16 runs (12:01–12:06Z). It held every other check, but it measured the row in window coordinates, so in Portuguese at 390 px it read that scroll as an 11 px move. The measure was changed, and all 16 runs were redone.
+3. **It connects (12:12–12:14Z, English, 1440 px).** The run made the three Updates, then pressed "Save and deploy" (`PatchServiceEnvironment`, 200, no errors). That started one deploy (1 → 2, `dep-dcgitai44obc73fonqb0`), live at 12:14:17Z.
+   - The new instance logged `m699-pool-ok recovery=f url=internal-pool`, `m699-replica-ok recovery=t url=internal` and `m699-replicapool-ok recovery=t url=internal-pool` at 12:14:01–03Z, and again 20 s later.
+   - So the pool reached the primary through PgBouncer, and both replica URLs reached the standby.
+   - The read view then showed no warning.
+4. **Cleanup.** Each fixture's name, workspace and plan were checked before it was deleted by its id: the Postgres at 12:14:33Z and the service at 12:14:37Z (`DELETE`, 204 each). Each then answered `GET` with 404, as the Free Postgres had since 11:56:38Z. `bex-canary`'s lists named none of them, and the cluster held none of their pods or clusters by 12:18:52Z.
+   - The QA session was logged out (`qa-login.sh --logout`), and REST and GraphQL then answered 401 to its cookie.
+   - Each run set its language in its own browser context, so the account's language was not touched.
+
+No request was refused: no `429`, no `AUTH_OVERLOADED` and no `5xx` in any run.
