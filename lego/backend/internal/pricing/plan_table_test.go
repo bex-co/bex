@@ -252,6 +252,11 @@ const followUpHIPAALinks = "w7/071 (HIPAA-enabled workspaces and AWS private lin
 // which Render's dashboard serves on its Compliance and Documents page (w4/746).
 const gapComplianceDocuments = "ADR018 Compliance and Documents page, w4/746 (the user decides which documents bex offers)"
 
+// The ADR018 row an Email or Chat support row names: bex answers Email at
+// support@bex.co, and Chat stays a divergence awaiting the user's sign-off
+// (w2/132).
+const gapHelpAndSupport = "ADR018 Help menu and support contact, w2/132 (Email is matched through support@bex.co; Chat is a divergence awaiting the user's sign-off)"
+
 // planDispositions is bex's answer to every captured row.
 var planDispositions = map[string]planDisposition{
 	// render.com/pricing — Render Services & Storage
@@ -350,8 +355,8 @@ var planDispositions = map[string]planDisposition{
 	"pricing: SOC 2 & ISO documentation": gap(gapComplianceDocuments),
 	"pricing: HIPAA BAA":                 followUp(followUpHIPAALinks),
 	// Support
-	"pricing: Email":                                      commercial("support channel"),
-	"pricing: Chat":                                       commercial("support channel"),
+	"pricing: Email":                                      gap(gapHelpAndSupport),
+	"pricing: Chat":                                       gap(gapHelpAndSupport),
 	"pricing: Premium support":                            commercial("support contract"),
 	"pricing: Private Slack channel":                      commercial("support contract"),
 	"pricing: Dedicated technical account team":           commercial("support contract"),

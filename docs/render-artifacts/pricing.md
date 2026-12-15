@@ -209,6 +209,8 @@ Source: render.com/pricing, the workspace plan comparison table, read from the p
 | Support | Support response SLAs | — | Add-on | Add-on | ✓ |
 | Support | Migration assistance & architecture review | — | Add-on | Add-on | ✓ |
 
+bex answers the Email and Chat rows in the [Help menu and support contact row of ADR018](../ADR018/identity-workspaces-account.md): Email is matched through `support@bex.co` (w2/m1124), and Chat is a divergence awaiting the user's sign-off (w2/132). Premium support, the Private Slack channel, the technical account team, support SLAs and migration assistance stay contract terms ([ADR030 § 9](../ADR030-pricing.md)).
+
 ## Platform features by plan (read 2026-11-16, w7/m429)
 
 Source: render.com/docs/platform-features-by-plan, read 2026-11-16: every feature row and every "Increased limits and retention" line, with the lowest plan that includes it. Fixture: `lego/backend/internal/pricing/testdata/render-features-by-plan.tsv`, guarded by the same test.
