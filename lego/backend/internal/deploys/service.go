@@ -935,6 +935,14 @@ func (s *Service) restart(ctx context.Context, service string, a *appv1alpha1.Ap
 	if a.Spec.Type == appv1alpha1.TypeCronJob {
 		return DeployView{}, fmt.Errorf("%w: restart is not supported for cron jobs; trigger a run instead", core.ErrBadRequest)
 	}
+	// The suspended/unmanaged refusals validateTrigger judges for a restart
+	// are pure reads of the fetched App, and every path below re-judges them
+	// before any write (deferRestart, restartSelectedRelease, then
+	// triggerFetched): answer them on their own merits before the billing
+	// gate a valid restart meets, never masked by it.
+	if err := s.validateTrigger(service, a, TriggerParams{restart: true}); err != nil {
+		return DeployView{}, err
+	}
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return DeployView{}, err
 	}

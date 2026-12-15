@@ -311,6 +311,18 @@ func (s *Service) buildLinked(ctx context.Context, id string, targets []linkTarg
 	if err != nil {
 		return BuildView{}, err
 	}
+	// Validation first, in triggerFetched's own order (deleting, then
+	// validateTrigger with the empty params buildForTargets triggers), as
+	// Trigger's: a suspended carrier is refused on its own merits, never
+	// masked by the billing refusal a valid linked build meets below. Both
+	// checks are pure reads of the fetched carrier, so triggerFetched
+	// re-judging them cannot diverge.
+	if err := core.NotFoundIfDeleting(carrier); err != nil {
+		return BuildView{}, err
+	}
+	if err := s.validateTrigger(id, carrier, TriggerParams{}); err != nil {
+		return BuildView{}, err
+	}
 	if err := s.RequireBillingMutation(bctx, carrier.Labels[core.LabelTenant]); err != nil {
 		return BuildView{}, err
 	}

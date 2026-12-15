@@ -19,10 +19,14 @@ package deploys
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -111,6 +115,20 @@ func TestInvalidDeployRequestsMeetNoBillingGate(t *testing.T) {
 		}
 	})
 
+	t.Run("restart of a suspended service", func(t *testing.T) {
+		app := repoApp("web", "srv-1", "main")
+		app.Spec.Suspended = true
+		svc, gate := setup(t, app)
+
+		_, err := svc.Restart(ctx, "web")
+		if !errors.Is(err, core.ErrConflict) || errors.Is(err, core.ErrBillingEnforced) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("Restart suspended under enforcement = %v, want the suspended conflict, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid restart consulted the billing gate: %v", gate.calls)
+		}
+	})
+
 	valid := []struct {
 		name string
 		run  func(svc *Service) error
@@ -135,4 +153,152 @@ func TestInvalidDeployRequestsMeetNoBillingGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The deploy hook is a triggerFetched caller with its own billing gate, like
+// Trigger: a hook naming a suspended service, a ref on a cron job, or an
+// option-shaped ref is refused by validateTrigger — a pure read of the
+// fetched App and the query params — on its own merits, in hook vocabulary,
+// never masked by the billing refusal a valid hook meets. The token's
+// resolution, account lock and service match still run first, exactly as
+// triggerFetched's own ladder runs after them today.
+func TestInvalidDeployHookMeetsNoBillingGate(t *testing.T) {
+	setup := func(t *testing.T, app *appv1alpha1.App) (*Service, *billingOrderGate, string) {
+		t.Helper()
+		svc, _ := newService(newFakeStore(), app)
+		gate := &billingOrderGate{enforced: "tea-acme"}
+		svc.Billing = gate
+		hook, err := svc.GetDeployHook(context.Background(), app.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc, gate, hook.URL
+	}
+	call := func(svc *Service, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		svc.DeployHookHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, target, nil))
+		return rec
+	}
+
+	t.Run("suspended service", func(t *testing.T) {
+		app := repoApp("web", "srv-1", "main")
+		app.Spec.Suspended = true
+		svc, gate, hookURL := setup(t, app)
+
+		rec := call(svc, hookURL)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is suspended") {
+			t.Fatalf("hook on a suspended service under enforcement = %d %s, want the 409 suspended refusal, never the billing refusal", rec.Code, rec.Body.String())
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid hook consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("option-shaped ref", func(t *testing.T) {
+		svc, gate, hookURL := setup(t, repoApp("web", "srv-1", "main"))
+
+		rec := call(svc, hookURL+"&ref="+url.QueryEscape("--upload-pack=/bin/sh"))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "ref must be a git ref") {
+			t.Fatalf("hook with an option-shaped ref under enforcement = %d %s, want the 400 ref refusal, never the billing refusal", rec.Code, rec.Body.String())
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid hook consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("ref on a cron job", func(t *testing.T) {
+		app := repoApp("cron", "srv-2", "main")
+		app.Spec.Type = appv1alpha1.TypeCronJob
+		svc, gate, hookURL := setup(t, app)
+
+		rec := call(svc, hookURL+"&ref=abc123")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "ref is not supported for cron_job") {
+			t.Fatalf("hook ref on a cron job under enforcement = %d %s, want the 400 ref refusal, never the billing refusal", rec.Code, rec.Body.String())
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid hook consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a valid hook still meets the gate exactly once", func(t *testing.T) {
+		svc, gate, hookURL := setup(t, repoApp("web", "srv-1", "main"))
+
+		rec := call(svc, hookURL)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), core.BillingEnforcedMessage) {
+			t.Fatalf("valid hook under enforcement = %d %s, want the billing refusal", rec.Code, rec.Body.String())
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-acme" {
+			t.Fatalf("valid hook consulted the billing gate %v, want [tea-acme]", gate.calls)
+		}
+	})
+}
+
+// TriggerBuild and the link-triggered build gate the carrier before
+// triggerFetched re-judges validateTrigger on it: a suspended carrier, or a
+// commit the source cannot build (an option-shaped ref), is that refusal on
+// its own merits under enforcement, never the billing refusal. The
+// lookup-bearing target resolution stays behind the gate with it.
+func TestInvalidBuildSourceBuildMeetsNoBillingGate(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, mutate func(*appv1alpha1.App)) (*Service, *billingOrderGate) {
+		t.Helper()
+		carrier := sampleBuildSource("bds-git", "https://github.com/acme/web")
+		carrier.Labels[core.LabelTenant] = "tea-acme"
+		if mutate != nil {
+			mutate(carrier)
+		}
+		svc, _ := newService(newFakeStore(), carrier)
+		gate := &billingOrderGate{enforced: "tea-acme"}
+		svc.Billing = gate
+		return svc, gate
+	}
+
+	t.Run("trigger build of a suspended carrier", func(t *testing.T) {
+		svc, gate := setup(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true })
+
+		_, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{})
+		if !errors.Is(err, core.ErrConflict) || errors.Is(err, core.ErrBillingEnforced) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("TriggerBuild suspended carrier under enforcement = %v, want the suspended conflict, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid TriggerBuild consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("trigger build of an option-shaped commit", func(t *testing.T) {
+		svc, gate := setup(t, nil)
+
+		_, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{CommitID: "--upload-pack=touch /tmp/x"})
+		if !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("TriggerBuild option-shaped commit under enforcement = %v, want the 400 refusal, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid TriggerBuild consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("linked build of a suspended carrier", func(t *testing.T) {
+		svc, gate := setup(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true })
+
+		_, err := svc.buildLinked(ctx, "bds-git", nil)
+		if !errors.Is(err, core.ErrConflict) || errors.Is(err, core.ErrBillingEnforced) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("buildLinked suspended carrier under enforcement = %v, want the suspended conflict, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid linked build consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a valid trigger build still meets the gate exactly once", func(t *testing.T) {
+		svc, gate := setup(t, nil)
+		svc.Commits = &fakeResolver{commit: store.CommitInfo{Hash: olderCommit}, ok: true}
+
+		_, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{})
+		if !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("valid TriggerBuild under enforcement = %v, want BILLING_ENFORCED", err)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-acme" {
+			t.Fatalf("valid TriggerBuild consulted the billing gate %v, want [tea-acme]", gate.calls)
+		}
+	})
 }
