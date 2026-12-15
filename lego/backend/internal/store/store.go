@@ -1110,6 +1110,21 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{Pool: pool, gitWebhookReplayInstance: ids.New(ids.WebhookReplayLease)}
 }
 
+// ControlPlanePoolConfig is bex-api's pool configuration for bex-db: uri's,
+// with JIT off for every session (w22/m1130). Postgres compiles a plan whose
+// estimated cost passes jit_above_cost, and a request-path statement's
+// estimate can pass it while the statement itself takes a millisecond: the
+// spend-ceiling check assumes its recursive CTE runs ten levels, and on bex-db
+// compiling its per-session sums took 109 ms against 0.2 ms to run them.
+func ControlPlanePoolConfig(uri string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(uri)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	return cfg, nil
+}
+
 // Ping reports whether the database is reachable — the /healthz check.
 func (s *PGStore) Ping(ctx context.Context) error { return s.Pool.Ping(ctx) }
 

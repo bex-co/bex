@@ -325,6 +325,55 @@ func TestPGProductInventoryCompleteSnapshots(t *testing.T) {
 	}
 }
 
+// w22/m1130: the collected check answers whether a complete batch of the
+// source exists at or after the five-minute bucket holding the given time, on
+// each side of a bucket edge. The batches sit in 2999, after every bucket
+// another test writes, so only these can answer.
+func TestPGProductInventoryCollectedAtBucketEdges(t *testing.T) {
+	_, pool, _ := openDatastoreTestStore(t)
+	ctx := context.Background()
+	bucket := time.Date(2999, 6, 1, 10, 5, 0, 0, time.UTC)
+	purge := func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM product_inventory_batches WHERE bucket>=$1", bucket.Add(-time.Hour))
+	}
+	purge()
+	t.Cleanup(purge)
+	for _, b := range []struct {
+		source   string
+		at       time.Time
+		complete bool
+	}{
+		{"keyvalue", bucket, true},
+		{"keyvalue", bucket.Add(10 * time.Minute), false},
+		{"domains", bucket.Add(20 * time.Minute), true},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO product_inventory_batches(source,bucket,observed_at,complete) VALUES($1,$2,$2,$3)`,
+			b.source, b.at, b.complete); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"the bucket before, which a newer batch covers", bucket.Add(-time.Nanosecond), true},
+		{"the bucket's first instant", bucket, true},
+		{"the bucket's last instant", bucket.Add(productInventoryInterval - time.Nanosecond), true},
+		{"the next bucket", bucket.Add(productInventoryInterval), false},
+		{"a bucket whose batch is incomplete", bucket.Add(12 * time.Minute), false},
+		{"a bucket only another source collected", bucket.Add(20 * time.Minute), false},
+	} {
+		var collected bool
+		if err := pool.QueryRow(ctx, productInventoryCollectedSQL, "keyvalue", c.at).Scan(&collected); err != nil {
+			t.Fatal(err)
+		}
+		if collected != c.want {
+			t.Errorf("%s (%s): collected = %v, want %v", c.name, c.at.Format(time.RFC3339Nano), collected, c.want)
+		}
+	}
+}
+
 // A failed Kubernetes list still yields a truthful services count — existence
 // comes from Postgres — but every state defaults to unknown. The batch must say
 // so, or a collector outage is indistinguishable from a platform-wide one.

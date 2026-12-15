@@ -33,8 +33,14 @@ import (
 
 const productInventoryInterval = 5 * time.Minute
 
-const productInventoryCollectedSQL = `SELECT EXISTS(SELECT 1 FROM product_inventory_batches
-    WHERE source=$1 AND complete AND bucket>=date_bin('5 minutes',$2::timestamptz,'2000-01-01'::timestamptz))`
+// productInventoryCollectedSQL asks whether a complete batch exists for the
+// source at or after the bucket holding $2. It reads the newest such batch
+// backwards through the primary key (w22/m1130): an EXISTS lets a generic plan
+// expect a match within the first few rows of a sequential scan, which then
+// reads the whole table because current buckets are written last.
+const productInventoryCollectedSQL = `SELECT COALESCE((SELECT true FROM product_inventory_batches
+    WHERE source=$1 AND complete AND bucket>=date_bin('5 minutes',$2::timestamptz,'2000-01-01'::timestamptz)
+    ORDER BY bucket DESC LIMIT 1), false)`
 
 // ProductInventoryCollector runs off the reconciliation/request paths. A source
 // is published atomically only after its entire authoritative list succeeds.

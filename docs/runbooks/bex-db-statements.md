@@ -33,7 +33,7 @@ LIMIT 10;
 
 `query` is normalized: constants and bind parameters read `$1`, `$2`, and so on. Find the Go code that sends a statement by grepping `lego/backend` for a distinctive fragment of its text. Read the full text of one statement with `SELECT query FROM pg_stat_statements WHERE queryid = <id>`.
 
-To see how it plans, `EXPLAIN (ANALYZE, BUFFERS)` it with real values in a transaction you roll back. bex-api sends each statement as a prepared statement (pgx's statement cache), so Postgres plans it with the values for its first five runs on a connection and may then switch to a generic plan. Check both kinds with `SET plan_cache_mode = force_custom_plan` and `force_generic_plan` around `PREPARE … ; EXPLAIN EXECUTE …`.
+To see how it plans, `EXPLAIN (ANALYZE, BUFFERS)` it with real values in a transaction you roll back. bex-api sends each statement as a prepared statement (pgx's statement cache), so Postgres plans it with the values for its first five runs on a connection and may then switch to a generic plan. Check both kinds with `SET plan_cache_mode = force_custom_plan` and `force_generic_plan` around `PREPARE … ; EXPLAIN EXECUTE …`, as `lego/backend/internal/store/hot_statement_plans_pg_test.go` does.
 
 ## The window the counters cover
 

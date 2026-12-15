@@ -338,6 +338,65 @@ func TestPGAgentSessionCeilingHeadroom(t *testing.T) {
 	}
 }
 
+// w22/m1130: the headroom sums each session of a capped subtree on its own.
+// On the deepest chain a session may have (root, uncapped middle, capped
+// grandchild, leaf), every request of every session below a ceiling counts
+// once, a session with none counts as zero, and a request recorded under
+// another workspace for one of these session ids never counts.
+func TestPGAgentSessionCeilingHeadroomSumsEverySessionBelowEachCeiling(t *testing.T) {
+	s, pool, tenant := agentSessionPGStore(t, "lineage-headroom-sums")
+	ctx := context.Background()
+	other, err := s.CreateTenant(ctx, "lineage-headroom-other-"+time.Now().Format("150405.000000000"), PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, other.ID) })
+	record := func(workspaceID, sessionID string, price int64) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_model_usage_events
+			(request_id, workspace_id, session_id, model, window_start, price_microusd) VALUES ($1, $2, $3, 'm/a', now(), $4)`,
+			ids.New(ids.AgentModelRequest), workspaceID, sessionID, price); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootCeiling, midCeiling := int64(10_000_000), int64(4_000_000)
+	root := lineageSession(t, s, tenant.ID, "", &rootCeiling)
+	middle := lineageSession(t, s, tenant.ID, root.ID, nil)
+	idle := lineageSession(t, s, tenant.ID, root.ID, nil) // never records a request
+	capped := lineageSession(t, s, tenant.ID, middle.ID, &midCeiling)
+	cousin := lineageSession(t, s, tenant.ID, middle.ID, nil)
+	leaf := lineageSession(t, s, tenant.ID, capped.ID, nil)
+
+	record(tenant.ID, leaf.ID, 1_000_000)
+	record(tenant.ID, leaf.ID, 500_000)
+	record(tenant.ID, cousin.ID, 2_000_000)
+	record(tenant.ID, root.ID, 250_000)
+	record(other.ID, leaf.ID, 50_000_000)
+	record(other.ID, capped.ID, 50_000_000)
+
+	// capped's subtree spent 1.5M of 4M; root's whole tree 3.75M of 10M.
+	for _, c := range []struct {
+		name string
+		id   string
+		want int64
+	}{
+		{"the leaf, under both ceilings", leaf.ID, 2_500_000},
+		{"the capped grandchild", capped.ID, 2_500_000},
+		{"the cousin, under the root's ceiling only", cousin.ID, 6_250_000},
+		{"the uncapped middle", middle.ID, 6_250_000},
+		{"the idle sibling", idle.ID, 6_250_000},
+		{"the root", root.ID, 6_250_000},
+	} {
+		h, bounded, err := s.AgentSessionCeilingHeadroom(ctx, tenant.ID, c.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bounded || h != c.want {
+			t.Errorf("%s: headroom %d (bounded %v), want %d", c.name, h, bounded, c.want)
+		}
+	}
+}
+
 // ADR102 D2/D6: a cancel that is moving a parent to canceling and a child
 // insert under it are serialized by the parent's row lock. Whatever the
 // interleaving, a child that was admitted is in the set the cancel then walks,

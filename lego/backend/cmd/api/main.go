@@ -998,7 +998,11 @@ func wireAuthz(base *core.Base, cfg *Config) core.Checker {
 // serves. CNPG may still be coming up when the pod starts — wait for the DB
 // rather than crash-looping. The caller owns closing the returned pool.
 func openControlPlaneDB(ctx context.Context, cpDBURI string) *pgxpool.Pool {
-	pool, err := pgxpool.New(ctx, cpDBURI)
+	cfg, err := store.ControlPlanePoolConfig(cpDBURI)
+	if err != nil {
+		log.Fatalf("bex-api: db config: %v", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		log.Fatalf("bex-api: db config: %v", err)
 	}

@@ -165,7 +165,20 @@ func (s *PGStore) SetAgentSessionCancelCause(ctx context.Context, id, reason, co
 // everything below it. bounded is false when no ceiling applies. A result at
 // or below zero means a ceiling is reached; the value is not clamped.
 func (s *PGStore) AgentSessionCeilingHeadroom(ctx context.Context, workspaceID, sessionID string) (headroom int64, bounded bool, err error) {
-	err = s.Pool.QueryRow(ctx, `
+	err = s.Pool.QueryRow(ctx, agentSessionCeilingHeadroomSQL, workspaceID, sessionID).Scan(&headroom, &bounded)
+	return headroom, bounded, err
+}
+
+// agentSessionCeilingHeadroomSQL sums each session of a capped subtree with
+// its own lookup through agent_model_usage_events_session_idx (w22/m1130). A
+// join on session_id let Postgres read the whole table instead, under custom
+// and generic plans alike, because one workspace can hold nearly every
+// recorded request and the workspace filter then selects almost everything.
+// The lateral sum cannot become a join, so each session is one index read
+// whatever plan is chosen. Its row estimates are far too high (a recursive CTE
+// is assumed to run ten levels), which is why bex-api's pool turns JIT off
+// (ControlPlanePoolConfig).
+const agentSessionCeilingHeadroomSQL = `
 		WITH RECURSIVE chain AS (
 			SELECT id, parent_session_id, max_spend_microusd FROM agent_sessions
 			WHERE id = $2 AND workspace_id = $1
@@ -180,11 +193,12 @@ func (s *PGStore) AgentSessionCeilingHeadroom(ctx context.Context, workspaceID, 
 			SELECT b.capped_id, s.id FROM agent_sessions s JOIN below b ON s.parent_session_id = b.id
 			WHERE s.workspace_id = $1
 		), spent AS (
-			SELECT b.capped_id, COALESCE(SUM(e.price_microusd), 0)::bigint AS spent
-			FROM below b LEFT JOIN agent_model_usage_events e ON e.session_id = b.id AND e.workspace_id = $1
+			SELECT b.capped_id, COALESCE(SUM(e.spent), 0)::bigint AS spent
+			FROM below b LEFT JOIN LATERAL (
+				SELECT SUM(price_microusd) AS spent FROM agent_model_usage_events
+				WHERE session_id = b.id AND workspace_id = $1
+			) e ON true
 			GROUP BY b.capped_id
 		)
 		SELECT COALESCE(MIN(c.max_spend_microusd - sp.spent), 0)::bigint, count(*) > 0
-		FROM capped c JOIN spent sp ON sp.capped_id = c.id`, workspaceID, sessionID).Scan(&headroom, &bounded)
-	return headroom, bounded, err
-}
+		FROM capped c JOIN spent sp ON sp.capped_id = c.id`

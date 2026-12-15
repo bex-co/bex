@@ -1,18 +1,18 @@
 # w22 · m1130 — A model-credential mint stops scanning every recorded model request: the ceiling check reads per session, and bex-db records per-statement time
 
-**Worker:** worker22 **Goal:** the spend-ceiling check that runs before every agent-session model request reads only the sessions it sums, through their index, so its cost no longer grows with every model request bex has ever recorded. bex-db records what each statement costs, so the next slow query is picked from data. **Status:** todo
+**Worker:** worker22 **Goal:** the spend-ceiling check that runs before every agent-session model request reads only the sessions it sums, through their index, so its cost no longer grows with every model request bex has ever recorded. bex-db records what each statement costs, so the next slow query is picked from data. **Status:** todo (t001, t002, t003, t004, t006, t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The ceiling headroom sums each session through its index, under both plan kinds and without JIT | 45m | — |
-| [t002](t002.md) | The product inventory check reads the current bucket by primary-key equality | 30m | — |
-| [t003](t003.md) | A store test runs the hot statements under custom and generic plans on a skewed table and fails on a Seq Scan or JIT | 1h | t001, t002 |
-| [t004](t004.md) | bex-db records `pg_stat_statements` | 45m | — |
+| [t001](done/t001.md) | The ceiling headroom sums each session through its index, under both plan kinds and without JIT — **DONE** | 45m | — |
+| [t002](done/t002.md) | The product inventory check reads the current bucket by primary-key equality — **DONE** | 30m | — |
+| [t003](done/t003.md) | A store test runs the hot statements under custom and generic plans on a skewed table and fails on a Seq Scan or JIT — **DONE** | 1h | t001, t002 |
+| [t004](done/t004.md) | bex-db records `pg_stat_statements` — **DONE** | 45m | — |
 | [t005](t005.md) | Production: sequential reads, the mint route's latency, and the top statements, each one over the bar filed | 45m | t001, t002, t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
 Total: **8 tasks, ~4h40m**.
@@ -40,3 +40,14 @@ Total: **8 tasks, ~4h40m**.
 - **Expected outcome:** the mint's cost stops growing with recorded usage, and its mean roughly halves. Slow statements on bex-db become visible.
 - **Why now:** the cost grows every day, and it is on the hottest agent path. [m1089](../blocked/m1089/README.md) also expects the mint mean to fall (to 0.07 s) from its CPU-limit change; t005 measures after m1089's window and says which change moved what.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes. The headroom and the inventory check return what they return today. For agent sessions the reference is Devin, and nothing a user sees changes.
+
+## Implementation (2026-12-15)
+
+- **t001:** `AgentSessionCeilingHeadroom` (`lego/backend/internal/store/agentsession_lineage.go`) sums each session of a capped subtree in a `LEFT JOIN LATERAL` lookup on `session_id` and `workspace_id`. An aggregate in a lateral subquery cannot be turned into a join, so each session is one read of `agent_model_usage_events_session_idx` under any plan. The answers are unchanged: every existing headroom, lineage and mint test passes as it was.
+- **Why JIT is turned off for bex-api, and not kept out by the statement's shape:** the lateral's estimate is the subtree's row estimate times one session's sum. Postgres assumes a recursive CTE runs ten levels, so on a production-shaped table (136,557 requests, 99.73% in one workspace, 1,059 sessions; PostgreSQL 17) the custom plan was estimated at 2.85 million, 28 times `jit_above_cost`, and ran in 326 ms with JIT against 1.2 ms without. One session's sum also costs more as requests accumulate over the 13 months they are kept, so no shape stays under the threshold for long. `store.ControlPlanePoolConfig` sets `jit=off` as a startup parameter of every bex-api connection to bex-db (`lego/backend/cmd/api/main.go`), so it reaches production with the same pin as the SQL. It covers only bex-api's sessions: the Grafana analytics readers keep JIT, and the plan test reads the setting through the same function. Turning `jit` off in `cluster.yaml` would also have reached those readers, and the test could not have seen it.
+- **Locally, same table:** the old statement read the whole table under both plans (custom 16.7 ms, generic 10.3 ms). The new one uses the index under both (1.2 ms custom, 0.5 ms generic).
+- **t002, deviation from its title:** the check keeps its meaning, "a complete batch for this source at or after the current bucket", instead of becoming an equality on the bucket. `recordProductInventory` relies on that meaning to drop a sample older than a batch already published, which `TestPGProductInventoryCompleteSnapshots` exercises. `productInventoryCollectedSQL` (`lego/backend/internal/store/product_inventory.go`) now reads the newest matching batch with `ORDER BY bucket DESC LIMIT 1`. A sequential scan would then have to read and sort the whole table, so both plans read `product_inventory_batches_pkey` backwards with an index condition on `source` and `bucket`. On 104,000 rows the old generic plan read the whole table (3.6 ms) and the new one reads no row past the current bucket (under 0.01 ms).
+- **t003:** `lego/backend/internal/store/hot_statement_plans_pg_test.go` opens a pool through `ControlPlanePoolConfig`, seeds 20,000 model requests (all but 50 in one workspace) and 42 days of inventory buckets for every source, and runs `ANALYZE`. Under `force_custom_plan` and `force_generic_plan` it reads each statement's `EXPLAIN (FORMAT JSON)` and fails on a Seq Scan of the table, on a missing index condition on `session_id` or the primary key, and on a JIT section. Against the old SQL it fails for the headroom under both plan kinds and for the inventory check under the generic plan; the old inventory check's custom plan already read the primary key, as on production. With `jit=off` removed it fails on the headroom's custom plan.
+- **t004:** `pg_stat_statements.track: top` on bex-db (`dc2a77ea27`), read through [`docs/runbooks/bex-db-statements.md`](../../../docs/runbooks/bex-db-statements.md). bex-api's request rate was flat at about one a second through every hour of the three days before, so no quieter time existed, and it landed at 2026-12-15T02:00Z. Argo applied it at 02:03:46Z. CloudNativePG restarted the standby `bex-db-2` first, began the switchover at 02:04:14Z, and `bex-db-2` was primary at 02:04:23Z. Both bex-api replicas logged refused connections from 02:04:15Z to 02:04:26Z, about 11 seconds, then reconnected without a restart. `bex_api_http_request_duration_seconds` counted no 5xx answer. `pg_stat_statements` 1.12 answers in `bex`, with counters from 02:04:04Z on `bex-db-2`.
+- **t006 (`/simplify`):** the inventory check selects `true` instead of re-reading `complete`, and the plan test leaves session cleanup to its own pool. No shared helper already did what the plan test's JSON walk or literal quoting do.
+- **t007:** `TestPGAgentSessionCeilingHeadroomSumsEverySessionBelowEachCeiling` covers the deepest chain a session may have (capped root, uncapped middle, capped grandchild, leaf), a cousin and an idle sibling with no requests, two requests on one session, and requests recorded under another workspace for these session ids. `TestPGProductInventoryCollectedAtBucketEdges` checks the last instant of the bucket before, the first and last instants of the bucket, the next bucket, an incomplete batch, and another source's batch. Mutations each test catches: the workspace filter dropped, `MAX` for `SUM`, the capped session's id for each session's, `>` or `=` for `>=`, the `complete` or `source` filter dropped, and the raw time instead of its bucket.
