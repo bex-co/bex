@@ -1435,28 +1435,33 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 	if err != nil {
 		return DomainView{}, err
 	}
-	// A verified domain is served and metered, so making one live is a
-	// billable mutation like any other (ADR040, w33/m919).
-	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
-		return DomainView{}, err
-	}
 	claims, appID, managed := s.managedDomainClaims(app)
 	if !managed {
-		for _, host := range app.Spec.Hosts {
-			if host == hostname {
-				if err := s.requestCertRetryIfStalled(ctx, app, host); err != nil {
-					return DomainView{}, err
-				}
-				return s.domainView(ctx, app, host, s.platformHost(app)), nil
-			}
+		if !slices.Contains(app.Spec.Hosts, hostname) {
+			return DomainView{}, core.NotFound("custom domain")
 		}
-		return DomainView{}, core.NotFound("custom domain")
+		// Existence first, as above: only a domain the service has meets
+		// the billing gate a cert-retry stamp or a live verify takes.
+		if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
+			return DomainView{}, err
+		}
+		if err := s.requestCertRetryIfStalled(ctx, app, hostname); err != nil {
+			return DomainView{}, err
+		}
+		return s.domainView(ctx, app, hostname, s.platformHost(app)), nil
 	}
 	claim, err := claims.GetDomainClaim(ctx, appID, hostname)
 	if errors.Is(err, store.ErrNotFound) {
 		return DomainView{}, core.NotFound("custom domain")
 	}
 	if err != nil {
+		return DomainView{}, err
+	}
+	// Existence first: an unknown domain is a 404 on its own merits, never
+	// masked by the billing refusal. A verified domain is served and
+	// metered, so making one live — promotion, an attempt record, a
+	// cert-retry stamp — is a billable mutation (ADR040, w33/m919).
+	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
 		return DomainView{}, err
 	}
 	if claim.ClaimState == "verified" {

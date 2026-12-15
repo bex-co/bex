@@ -201,6 +201,50 @@ func TestInvalidCustomDomainMeetsNoBillingGate(t *testing.T) {
 	})
 }
 
+// Verifying a domain the service does not have is a 404 on its own merits,
+// never masked by the billing refusal: existence resolution runs before the
+// billing gate, as every lifecycle verb's fetch does, so an authorized caller
+// reads not-found under enforcement exactly as without it. An existing
+// domain's verify still meets the gate, as pinned above.
+func TestVerifyUnknownDomainMeetsNoBillingGate(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("managed service, unknown domain", func(t *testing.T) {
+		claims := newMemoryDomainClaimStore()
+		svc, _ := newService(claims, billedApp(claims, "web", "srv-1", "tea-a"))
+		svc.BaseDomain = "onbex.co"
+		gate := &enforcingBillingGate{enforced: "tea-a"}
+		svc.Billing = gate
+
+		_, err := svc.VerifyDomain(ctx, "web", "nope.example.com")
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("VerifyDomain(unknown) under enforcement = %v, want the 404 not-found refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("unknown-domain verify consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("unmanaged service, unknown domain", func(t *testing.T) {
+		app := appWithHosts("web", "www.example.com")
+		if app.Labels == nil {
+			app.Labels = map[string]string{}
+		}
+		app.Labels[core.LabelTenant] = "tea-a"
+		svc, _ := newService(nil, app)
+		gate := &enforcingBillingGate{enforced: "tea-a"}
+		svc.Billing = gate
+
+		_, err := svc.VerifyDomain(ctx, "web", "nope.example.com")
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("VerifyDomain(unknown) under enforcement = %v, want the 404 not-found refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("unknown-domain verify consulted the billing gate: %v", gate.calls)
+		}
+	})
+}
+
 // The sweep promotes no claim of an enforced workspace, counts no attempt
 // against it, still promotes another workspace's, and promotes the held claims
 // on its first tick after enforcement lifts.
