@@ -1,6 +1,6 @@
 # w22 · m1176 — The Metrics page's request and latency charts answer from Loki in under 1.5 s, and a 7-day range never times out
 
-**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done; t004 waits for production's pin to carry them, then times the busiest services' reads and, 7 days on, the `metrics` p95)
+**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 waits for production's pin to carry it, then times the busiest services' reads and, 7 days on, the `metrics` p95)
 
 ## Tasks (in order)
 
@@ -28,7 +28,7 @@ Total: **8 tasks, ~5h50m**.
 - **t001, t002, t003, t006, t007 done.**
   - **Unbatched (t001).** The request, latency and bandwidth chart reads each go in a request of their own; the Application card's CPU, memory and instance reads stay in one batch.
   - **Query shape (t002).** A count with no host or path filter and no host breakdown has no parser stage; latency extracts only `Duration`, host and path only when a filter or the breakdown needs them. The percentile reads run at once, at most four.
-  - **Cacheable windows (t003).** A request read's whole step buckets are one query on the step grid that names no time, so every poll repeats it; the first bucket, and the last when the window ends off the grid, keep [w4/m175](../../w4/done/m175/README.md)'s per-line clip in a read of their own, a step of lines each. Every point equals one clipped read's on pinned Loki. Loki's in-process results cache is on (100 MB, 12 h), its CPU limit 3 cores and memory limit 1536 MiB.
+  - **Cacheable windows (t003).** A request read's whole step buckets are one query on the step grid that names no time, so every poll repeats it; the first bucket, and the last when the window ends off the grid, keep [w4/m175](../../../w4/done/m175/README.md)'s per-line clip in a read of their own, a step of lines each. Every point equals one clipped read's on pinned Loki. Loki's in-process results cache is on (100 MB, 12 h), its CPU limit 3 cores and memory limit 1536 MiB.
   - **Records.** ADR018's metrics row (only the edge buckets are clipped) and ADR010 § Durability & retention (the cache, the limits, the late-line window). `scripts/gitops-validate.sh` holds the cache on and bounded.
   - **t006, t007.** `/simplify` tightened two comments. Each new test fails under one of eight deliberate breaks.
 - **Departures from the task text.**
@@ -47,7 +47,7 @@ Total: **8 tasks, ~5h50m**.
   - The same count without the JSON stage and the per-line time filter took 2.8 s instead of 6.8 s.
   - Loki runs as one binary with a 1 CPU limit and its results and chunks caches off, and reached 0.96 cores during the test.
   - One refresh sends 10 `metrics` reads in one batch, run one after another, so the CPU and memory charts wait behind Loki. All percentiles make 3 Loki reads, also one after another.
-- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md), and [ADR010](../../../docs/ADR010-observability.md): a service's Metrics page is how a customer sees their traffic, and at 7 days it does not answer for the busiest services.
+- **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md): a service's Metrics page is how a customer sees their traffic, and at 7 days it does not answer for the busiest services.
 - **Expected outcome:** the Metrics page's charts render in about a second at every range, and Loki has room for the reads it serves.
-- **Why now:** the 7-day range is broken today for the services that need it most, and Loki is at its CPU limit. Sequence it after [m1131](../blocked/m1131/README.md), which changes the same cards.
+- **Why now:** the 7-day range is broken today for the services that need it most, and Loki is at its CPU limit. Sequence it after [m1131](../m1131/README.md), which changes the same cards.
 - **Render parity included:** chart reads change shape, and window alignment could move bucket edges; the values must stay the same on every surface.
