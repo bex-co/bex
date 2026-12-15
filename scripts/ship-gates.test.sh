@@ -130,6 +130,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/deploy_latency.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
 # Gate 18 reads every workflow secret against this mirror; gate 16 skips what
 # the real .prettierignore skips (.pm/).
 cp "$root/.env.example" "$root/.prettierignore" "$repo/"
@@ -210,6 +211,24 @@ commit docs
 rm -f "$tmp/yarn.log"
 gate HEAD~1 || fail "a docs-only push failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/yarn.log" ] || fail "a push without dashboard changes ran yarn: $(cat "$tmp/yarn.log")"
+# Gate 19 checks committed links even when only the target moves. A local
+# repair must not hide a broken commit, or a local edit break a good one.
+mkdir -p "$repo/.pm/w8/done"
+echo '# Note' >"$repo/.pm/w8/001.md"
+echo '[Note](001.md)' >"$repo/.pm/w8/README.md"
+commit board-link
+git -C "$repo" mv .pm/w8/001.md .pm/w8/done/001.md
+commit move-board-target
+if gate HEAD~1; then fail "a board-only move broke a link but passed"; fi
+grep -Fq '.pm/w8/README.md:1 -> 001.md' "$tmp/err" || fail "missing broken link diagnostic: $(cat "$tmp/err")"
+echo '[Note](done/001.md)' >"$repo/.pm/w8/README.md"
+if gate HEAD~1; then fail "an uncommitted link repair hid a broken HEAD"; fi
+grep -Fq '.pm/w8/README.md:1 -> 001.md' "$tmp/err" || fail "missing broken HEAD link: $(cat "$tmp/err")"
+commit fix-board-link
+echo '[Note](001.md)' >"$repo/.pm/w8/README.md"
+gate HEAD~1 || fail "an uncommitted broken link blocked a clean HEAD: $(cat "$tmp/err")"
+git -C "$repo" restore .pm/w8/README.md
+[ ! -e "$tmp/yarn.log" ] || fail "a board-only push ran yarn"
 # Gates 16-18 each block before any suite runs: markdown prettier would
 # change, a new Go file without the license header, agent prose over budget.
 printf '#  Title\n\n* item\n' >"$repo/docs/b.md"

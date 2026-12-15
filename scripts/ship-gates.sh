@@ -96,8 +96,11 @@
 #      only warn), or agent-facing prose is over its context budget
 #      (scripts/agent-context-budget.py --rev HEAD). Blocks: conventions live
 #      in checks, and prose must earn its bytes (2026-12-04 ablation).
+#  19. A relative link checked by references.yml is broken at HEAD
+#      (scripts/docs-links-validate.sh). Check every push since moving any
+#      target can break a link in an unchanged document.
 #
-# Gates 2, 3, 5, 6, 14 and 15 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15 and 19 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -585,8 +588,7 @@ trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
-# Every gate below that reads the tree must appear here.
-if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$native_changed$cli_changed$analytics_changed" ]; then
+prepare_tree() {
   # Keyed on the repository, not the checkout: linked worktrees (agent
   # checkouts) share one warm worktree instead of each leaving its own.
   common=$(common_dir .)
@@ -616,7 +618,11 @@ if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$nati
   fi
   echo "ship-gates: testing $(git rev-parse --short HEAD) in $tree" >&2
   cd "$tree"
-fi
+}
+
+# Gate 19 needs committed sources and targets even on a board-only push.
+prepare_tree
+DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 
 # Compute a deterministic SHA-256 fingerprint of a heavy suite's complete
 # tracked input set at HEAD (every blob inside the suite's roots, its workflow's
