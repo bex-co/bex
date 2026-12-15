@@ -158,7 +158,7 @@ export function SchedulePicker({
             type="datetime-local"
             value={value.runAt}
             onChange={(e) =>
-              patch({ runAt: e.target.value, runAtSecondOccurrence: false })
+              patch({ runAt: e.target.value, storedRunAt: undefined })
             }
             disabled={disabled}
             className="w-full sm:w-64"
@@ -206,7 +206,7 @@ export function SchedulePicker({
           <Select
             value={value.timezone}
             onValueChange={(timezone) =>
-              patch({ timezone, runAtSecondOccurrence: false })
+              patch({ timezone, storedRunAt: undefined })
             }
             disabled={disabled}
           >

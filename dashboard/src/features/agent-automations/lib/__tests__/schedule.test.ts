@@ -237,6 +237,28 @@ describe("scheduleToDraft", () => {
     expect(draftToScheduleInput(ends).endsAt).toBe("2026-12-31T23:00:00.000Z");
   });
 
+  it("keeps the seconds of a stored second occurrence until the time or zone changes", () => {
+    // The CLI accepts RFC 3339 instants with seconds. The picker shows minutes.
+    const once = scheduleToDraft(
+      view({
+        frequency: "once",
+        runAt: "2026-11-01T06:30:45Z",
+        timezone: "America/New_York",
+      }),
+    );
+    expect(once.runAt).toBe("2026-11-01T01:30");
+    expect(draftToScheduleInput(once).runAt).toBe("2026-11-01T06:30:45.000Z");
+    expect(scheduleProblems(once, Date.parse("2026-11-01T06:30:30Z"))).toEqual(
+      {},
+    );
+    expect(
+      draftToScheduleInput({ ...once, runAt: "2026-11-01T01:31" }).runAt,
+    ).toBe("2026-11-01T05:31:00.000Z");
+    expect(draftToScheduleInput({ ...once, timezone: "UTC" }).runAt).toBe(
+      "2026-11-01T01:30:00.000Z",
+    );
+  });
+
   it("round-trips a once instant in a repeated hour's second occurrence", () => {
     // 06:30Z is 01:30 EST, the second 01:30 in America/New_York on
     // 2026-11-01. The wall reading alone names the first occurrence
