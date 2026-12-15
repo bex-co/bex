@@ -183,7 +183,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
-- [ ] **112** — [loopx re-dispatches a worker killed by an API error, and its guard stops calling week-old marks live loops](112.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, items 6–7.
+- [x] **112** — [loopx re-dispatches a worker killed by an API error, and its guard stops calling week-old marks live loops](done/112.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, items 6–7. **Done 2026-12-14:** a worker that dies on an API error is re-dispatched once; `wait` keeps its loop's mark fresh, marks idle 26 h are swept, and `start` prints each other mark's age.
 - [ ] **111** — **BLOCKED (an open-source Kratos release that ships the settings-profile hook `verify_new_address`; v26.2.0 is the latest and lacks it. Ory's paid OEL build has it since v26.2.6, and using OEL is the user's decision)** — [Enable Kratos's `verify_new_address` once an open-source release ships it](blocked/111.md) (~1–2h) ← `/recap-fix-by-the-way` 2026-12-14, item 4.
 - [x] **110** — [ADR018 records Render's sign-up hCaptcha as a divergence awaiting the user's sign-off](done/110.md) (~20m) ← `/recap-fix-by-the-way` 2026-12-14, item 3. **Done 2026-12-14:** the ADR018 row and Render's text are recorded, still awaiting the user's sign-off.
 - [x] **109** — [Render's sign-up page says "By signing up you agree to our terms of service and privacy policy."; bex's says nothing](done/109.md) (~1h) ← `/recap-fix-by-the-way` 2026-12-14, item 3. **Done 2026-12-14:** the line sits above "Sign up" in all eight languages, and the skeleton keeps room for it.

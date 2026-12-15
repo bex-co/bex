@@ -35,6 +35,9 @@ Each mark belongs to the Claude Code session that armed it: `start` reads the
 caller's `CLAUDE_CODE_SESSION_ID`, and the Stop hook consults only the mark of
 the session that is stopping. Several sessions can therefore share one
 checkout, each running its own loop or none, without blocking each other.
+A mark no command has touched for 26 hours is swept as a crashed session's
+(Codex has no SessionEnd hook); `wait` touches the caller's mark on every
+poll, so a loop that listens for days keeps it.
 
 A parked item whose gate is checkable is *ready* once that gate clears, with
 no board change: its workstream line says ``pin must carry `<sha>` `` and the
@@ -137,7 +140,7 @@ same everywhere, and the skill's exit rules still apply. Non-Claude harnesses
 subcommand) or set `LOOPX_SESSION_ID` (Antigravity's `ANTIGRAVITY_CONVERSATION_ID`
 is picked up automatically) so `start`, `dispatch`, `outcome`, `settle` and `end`
 track pre-dispatch dirty baselines, hand-overs and multi-session collisions in
-`.git/loopx/`.
+`.git/loopx/`, and `wait` keeps that mark fresh.
 """
 
 from __future__ import annotations
@@ -157,8 +160,11 @@ import pm_gates
 
 # A stop attempt that makes no progress may repeat; bound it rather than spin.
 MAX_BLOCKS_WITHOUT_PROGRESS = 25
-# A mark this old belongs to a session that ended without SessionEnd (a crash).
-STALE_SECONDS = 7 * 24 * 3600
+# A mark untouched this long belongs to a session that ended without SessionEnd
+# (a crash, or a harness such as Codex that has no SessionEnd hook). A live loop
+# rewrites its mark on start, dispatch, settle, outcome and each Stop, and `wait`
+# touches it on every poll, so this only has to outlast INFLIGHT_MAX (12 h).
+STALE_SECONDS = 26 * 3600.0
 
 # `wait` defaults: 2 min first poll, doubling, capped at 30 min, 24 h idle limit.
 WAIT_MIN = 120.0
@@ -305,7 +311,7 @@ def write_json(path: pathlib.Path, data: dict) -> None:
 
 
 def sweep() -> None:
-    """Drop marks left by sessions that ended without SessionEnd (a crash)."""
+    """Drop marks no live loop has touched for STALE_SECONDS."""
     cutoff = time.time() - STALE_SECONDS
     for path in state_dir().glob("*.json"):
         try:  # another session may remove its own mark meanwhile
@@ -1122,16 +1128,23 @@ def cmd_start(workstream: str, listen: bool) -> None:
             "Follow the skill's exit rules."
         )
         return
-    others = [
-        p.stem
-        for p in state_dir().glob("*.json")
-        if p != path and read_json(p).get("workstream") == workstream
-    ] if state_dir().is_dir() else []
+    now = time.time()
+    others = []
+    for other in sorted(state_dir().glob("*.json")):
+        if other == path or read_json(other).get("workstream") != workstream:
+            continue
+        try:
+            idle = max(now - other.stat().st_mtime, 0.0)
+        except OSError:
+            continue  # its session removed it meanwhile
+        ago = f"{idle / 60:.0f} min" if idle < 3600 else f"{idle / 3600:.1f} h"
+        others.append(f"{other.stem}, last active {ago} ago")
     if others:
         print(
-            f"loopx guard warning: another session ({', '.join(sorted(others))}) has a "
+            f"loopx guard warning: another session ({'; '.join(others)}) has a "
             f"loop armed on {workstream}; two loops on one queue will race for the "
-            "same items."
+            "same items. A listening loop refreshes its mark on every poll, and a "
+            f"mark idle for {STALE_SECONDS / 3600:.0f} h is dropped as stale."
         )
     write_json(
         path,
@@ -1311,10 +1324,18 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                 f"next pick {next_pick(workstream, milestones, notes)}. Run `{PULL}`, then pick it.",
             )
 
+    mark = calling_session()
     started = time.time()
     delay = floor
     failing_since = None
     while True:
+        if mark is not None:
+            # A long listen must not age this loop's mark into a sweep. Only an
+            # existing mark is touched: `end` or SessionEnd may have removed it.
+            try:
+                os.utime(mark)
+            except OSError:
+                pass
         routine_in = None
         watch_ci = False
         gate_in = None

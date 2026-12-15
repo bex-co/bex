@@ -234,9 +234,12 @@ class GuardTest(GuardFixture):
 
     def test_start_warns_when_another_session_runs_the_same_workstream(self) -> None:
         self.run_guard("start", "w2", session=B)
+        three_hours = time.time() - 3 * 3600
+        os.utime(self.repo / ".git" / "loopx" / f"{B}.json", (three_hours, three_hours))
         result = self.run_guard("start", "w2", session=A)
         self.assertIn("warning", result.stdout)
-        self.assertIn(B, result.stdout)
+        # The age lets the reader tell a live loop from a mark its session left behind.
+        self.assertIn(f"{B}, last active 3.0 h ago", result.stdout)
         self.assertNotIn("warning", self.run_guard("start", "w5", session=A).stdout)
 
     def test_stands_down_after_repeated_stops_without_progress(self) -> None:
@@ -288,11 +291,16 @@ class GuardTest(GuardFixture):
         self.assertEqual(self.marks(), [])
 
     def test_start_sweeps_marks_left_by_crashed_sessions(self) -> None:
+        # Codex sessions have no SessionEnd hook: a day-old mark is no live loop.
         self.run_guard("start", "w2", session=B)
-        old = time.time() - 8 * 24 * 3600
-        os.utime(self.repo / ".git" / "loopx" / f"{B}.json", (old, old))
-        self.run_guard("start", "w5", session=A)
-        self.assertEqual(self.marks(), [A])
+        self.run_guard("start", "w2", session="session-c")
+        for session, hours in ((B, 27), ("session-c", 25)):
+            then = time.time() - hours * 3600
+            os.utime(self.repo / ".git" / "loopx" / f"{session}.json", (then, then))
+        result = self.run_guard("start", "w2", session=A)
+        self.assertEqual(self.marks(), [A, "session-c"])
+        self.assertNotIn(B, result.stdout)
+        self.assertIn("session-c, last active 25.0 h ago", result.stdout)
 
     def test_named_workstream_suffix_is_accepted_and_invalid_rejected(self) -> None:
         self.board("w34-routine", notes=["015.md"])
@@ -641,6 +649,24 @@ class RemoteTest(RemoteFixture):
         result = self.run_guard("wait", "w2", *FAST, "--fetch-give-up", "30")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("next pick w2/015.md", result.stdout)
+
+    def test_wait_keeps_its_sessions_mark_past_the_sweep_and_an_untouched_one_ages_out(self) -> None:
+        directory = self.repo / ".git" / "loopx"
+        self.assertEqual(self.run_guard("start", "w2", session=A).returncode, 0)
+        self.assertEqual(self.run_guard("start", "w5", session=B).returncode, 0)
+        before = self.mark(A)
+        armed = time.time() - 27 * 3600  # both loops armed 27 h ago, past the 26 h sweep
+        for session in (A, B):
+            os.utime(directory / f"{session}.json", (armed, armed))
+        for session in (A, "session-c"):  # session-c armed nothing
+            listened = self.run_guard("wait", "w2", *FAST, "--chunk", "0.1", session=session)
+            self.assertEqual(listened.returncode, 10, listened.stdout + listened.stderr)
+        self.assertGreater((directory / f"{A}.json").stat().st_mtime, armed + 26 * 3600)
+        self.assertEqual(self.mark(A), before)  # touched, not rewritten
+        self.assertFalse((directory / "session-c.json").exists())  # a listener arms nothing
+        result = self.run_guard("start", "w2", session="session-d")
+        self.assertEqual(sorted(p.stem for p in directory.glob("*.json")), [A, "session-d"])
+        self.assertIn(f"{A}, last active 0 min ago", result.stdout)
 
     def test_wait_rejects_bad_arguments(self) -> None:
         self.assertEqual(self.run_guard("wait", "../w2").returncode, 2)
