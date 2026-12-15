@@ -4047,15 +4047,21 @@ export function ServiceEnvironmentSkeleton() {
 }
 
 // A service whose Settings page is not known yet (its parent is still loading):
-// the common shapes, a repo-backed web service and a static site.
+// the common shapes, a repo-backed web service and a static site. Every
+// service has a data center (ADR128), so General reserves that row too; only
+// a Free plan's notice, unknown until the read lands, can still grow the card
+// (w1/284).
+const REPRESENTATIVE_DATA_CENTER = { id: "fsn1", name: "Falkenstein" };
 const REPRESENTATIVE_SERVICE: SettingsSkeletonService = {
   type: "web_service",
   repo: "https://github.com/example/app",
   runtime: "node",
+  dataCenter: REPRESENTATIVE_DATA_CENTER,
 };
 const REPRESENTATIVE_STATIC_SITE: SettingsSkeletonService = {
   type: "static_site",
   repo: "https://github.com/example/site",
+  dataCenter: REPRESENTATIVE_DATA_CENTER,
 };
 
 export { SettingsSectionSkeleton };

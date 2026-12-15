@@ -2616,6 +2616,62 @@ describe("Settings → General has no idle window (w1/m1124)", () => {
     },
   );
 
+  // w1/284: a client navigation from another service draws the frame before
+  // the parent route has read this one, from the route's representative shape.
+  // Every service has a data center (ADR128), so that frame reserves the row
+  // too; only a Free service's notice, whose plan it cannot know, may still
+  // grow the card.
+  it.each([
+    [
+      "a repo-backed web service",
+      {
+        repo: "https://github.com/acme/app",
+        runtime: "node",
+        plan: "starter",
+        dataCenter: FSN1,
+      },
+      false,
+    ],
+    [
+      "a static site",
+      {
+        type: "static_site",
+        repo: "https://github.com/acme/site",
+        dataCenter: FSN1,
+      },
+      true,
+    ],
+  ] as const)(
+    "reserves %s's General rows before the service has loaded",
+    async (_, over, staticSite) => {
+      serverState.service = svc(over);
+      const page = renderSettings();
+      await screen.findByText("Service Name");
+      const rows = [
+        ...document.querySelectorAll(
+          '#general [data-slot="card-content"] > div > *',
+        ),
+      ].map((row) => row.textContent);
+      page.unmount();
+
+      const { container } = render(
+        <ServiceSettingsSkeleton staticSite={staticSite} />,
+      );
+      const frame = [
+        ...container.querySelectorAll(
+          '[data-skeleton-region="general"] [data-slot="card-content"] > div > *',
+        ),
+      ];
+      expect(rows).toEqual([
+        expect.stringContaining("Service Name"),
+        expect.stringContaining("Data center"),
+        ...(staticSite ? [] : [expect.stringContaining("Compute Plan")]),
+      ]);
+      expect(frame).toHaveLength(rows.length);
+      expect(frame[1]).toHaveTextContent("Data center");
+    },
+  );
+
   it("sends no operation naming the idle window", () => {
     const documents = Object.entries(definitions).filter(([name]) =>
       name.endsWith("Document"),
