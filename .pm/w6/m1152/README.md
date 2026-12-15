@@ -1,0 +1,45 @@
+# w6 · m1152 — A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart
+
+**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | `tiers` carries the server figure, the plan's limit plus PostgreSQL's 3 reserved slots, beside the plan's limit | 30m | — |
+| [t002](t002.md) | A new database, its HA standby and its read replicas start with 103 | 40m | t001 |
+| [t003](t003.md) | A running database keeps its figure until a restart it already takes, and no read replica runs a lower figure than its primary | 1h | t002 |
+| [t004](t004.md) | ADR009, ADR018 and the connection-limit capture cite Render's 103 | 20m | t001 |
+| [t005](t005.md) | Walk it on dev-6: new, existing, plan change and read replica | 45m | t003 |
+| [t006](t006.md) | Check it on production with a disposable probe in `bex-canary` | 30m | t005 |
+| [t007](t007.md) | Render parity | 30m | t004, t006 |
+| [t008](t008.md) | Simplify | 15m | t007 |
+| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t010](t010.md) | Closeout | 10m | t008, t009 |
+
+## Definition of done
+
+- `cd lego/types && go test ./tiers/...` and `cd lego/operator && make test` pass. The tests pin:
+  - the server figure as the plan's limit plus 3 for every tier and alias;
+  - 103 on a new Cluster;
+  - an existing Cluster's figure unchanged while its image, resources and instances are unchanged, and 103 once one of them changes;
+  - no read-replica Cluster with a lower figure than its primary's.
+- On dev-6:
+  - a new `basic-256mb` database reads `SHOW max_connections` 103;
+  - of 110 concurrent sessions as the tenant role, at least 99 connect and the rest read SQLSTATE 53300;
+  - an existing database reads 100 with the same `pg_postmaster_start_time()` after the operator rolled out, and 103 after a plan change;
+  - its read replica follows without pausing replay.
+- On production, once its pin carries t003, a disposable `basic-256mb` probe in `bex-canary` holds at least 99 concurrent tenant sessions, then is deleted.
+- Every surface that states the limit still states the plan's 100, as Render's do: the Active Connections chart, GraphQL `databaseInstanceTypes.maxConnections` and the metrics stream's `render.postgres.connection.limit`.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (PostgreSQL server settings), item 2, filed by `/pm them to w6`, checked against `origin/main` `aa2212fc1e`.
+  - **Render:** the read-only capture of 2026-12-01 ([postgres-wal-settings.md](../../../docs/render-artifacts/postgres-wal-settings.md)) reads `max_connections` 103 from Render's configuration file on a `basic_256mb` database (PostgreSQL 17.9), a plan Render sells with 100 connections ([compute-plans](https://render.com/docs/compute-plans): "Max 100 connections"). 103 is 100 plus PostgreSQL's default `superuser_reserved_connections` of 3, so a Render tenant can hold the plan's 100. Render's figure for the 200- and 400-connection plans is unread; the plus-3 rule is inferred from this one database, and [w6/296](../blocked/296.md) reads `superuser_reserved_connections` to confirm it.
+  - **bex:** `cnpgClusterSpec` sets `max_connections` to the plan's limit (`lego/operator/internal/controller/database_controller.go:765`, from `tiers.PostgresTier.MaxConnections`, w6/134). On production on 2026-11-17 a tenant held 96 sessions on a `basic-256mb` database and the next read `FATAL: remaining connection slots are reserved for roles with the SUPERUSER attribute` ([w6/m457](../done/m457/README.md); [ADR009 § External connection admission](../../../docs/ADR009-postgresql-management.md#external-connection-admission-w6m457-2026-11-17)). The capture that shows 103 has been in the repository since 2026-12-01 without a change.
+  - **Restarts:** `max_connections` needs a restart, and CloudNativePG restarts a database by itself once `pending_restart` turns true ([ADR009 § Server connection limit](../../../docs/ADR009-postgresql-management.md#server-connection-limit-w6134-2026-11-17)). So t003 follows the pattern ADR092 D4 already uses for settings that wait for a restart (`holdConnectionPreload`, `lego/operator/internal/controller/database_operand.go:141`). A running database takes 103 with a restart it takes anyway: a new operand digest, a plan change, a resume or the restart verb. bex does not schedule maintenance for it ([ADR018 § Maintenance runs](../../../docs/ADR018/platform-events-integrations.md), signed-off divergence).
+  - **Replicas:** a hot standby must run a `max_connections` no lower than its primary's or it pauses replay. CloudNativePG restarts a Cluster's standbys before its primary. A read replica is its own Cluster that copies the live primary's parameters (`database_replicas.go:215`), so t003 must keep it from ever running below its primary.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the "Datastore connection limits by plan" row of [ADR018](../../../docs/ADR018/other-datastores-storage.md).
+- **Expected outcome:** an application whose pool is sized to Render's 100 connections keeps working on bex, instead of failing at its 97th connection.
+- **Why now:** the evidence is already in the repository and unacted. [w6/m332](../blocked/m332/README.md)'s larger plans would copy the same off-by-three. Landing t003 before the next operand digest lets every database take 103 with a restart it takes anyway.
+- **Render parity:** included (t007). No REST, GraphQL, MCP or dashboard field changes, but the connection count is customer-facing, and t007 checks that every surface still states the plan's 100, as Render's do.

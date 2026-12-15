@@ -394,6 +394,43 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
 4. **[m1100](m1100/README.md)** — the log explorer's two retention messages and the Metrics pages' banner and footer suggest the streams, as Render's do (8 tasks, ~5h10m). Independent.
 5. **[286](286.md)** — the changelog ledger, two captures and the plan-table guard stop calling reopened, shipped features non-goals (~1h).
 
+## Approved queue (priority order, 2026-12-14, Render's official clients at their 2026-12-14 releases)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14. The user had it verified against `origin/main` `20761f1827` and filed it with "verify if they are valid, if yes, then /pm them to w6". The aspect is the clients Render ships for its own API, pointed at bex: its SDKs, its MCP server, its CLI and its skills. Render released a new version of each on 2026-12-14, and four of the weekly drift jobs (`render-schema`, `render-mcp`, `render-skills`, `render-docs`) report them.
+
+- **Checked against Render:** the release notes of `render-oss/sdk` `python/v1.15.0` and `typescript/v1.16.0` and their warm-up code; `render-oss/render-mcp-server` #317, #318 and `pkg/postgres/tools.go` at `3e2c98c`; `render-oss/cli` v2.44.0 (#964, #986); `render-oss/skills` `06cb194` and `51ae4ee`; and the rewritten `render.com/docs/mcp-server`.
+- **Verification changed item 1:** the proposal feared the SDKs' early connection could break the first `exec()`. It cannot: the SDKs warm up only when the sandbox carries `connectHost` and swallow any failure. The gap is that bex answers no `connectHost` and no `/warmup`, so m1153 t003 adds them.
+- **No duplicates:** `python3 scripts/pm-search.py` found no open, blocked or done item for any of the five. The connect-flow items Render's docs page also names are already owned (w4/m743, w4/m745, w4/796, w21/m616), and certificate verification itself is w3-routine/192.
+- **Not filed:** most product areas checked first (custom domains, disks, Key Value, projects and environments, webhooks, Postgres upgrades) already match or have an owner. Render's rewritten `postgresql-upgrading` page also makes `wal_compression = lz4` the default on PostgreSQL 15 and later, which bex does not set (`lego/operator/internal/controller/database_wal.go`). It is outside this aspect and was left for the user to file.
+
+1. **[m1153](m1153/README.md)** — Render's SDKs at Python 1.15.0 and TypeScript 1.16.0 drive bex unmodified: the error fields they read, `connectHost` and `/warmup`, the methods they add, and the OpenAPI pin with the sandbox ports operations (9 tasks, ~5h05m). Independent.
+2. **[m1154](m1154/README.md)** — MCP `create_web_service`, `create_static_site` and `create_cron_job` take `rootDir` and `healthCheckPath` in Render's words, at render-mcp-server `3e2c98c` (9 tasks, ~3h35m). Independent.
+3. **[m1155](m1155/README.md)** — the launcher imports Render CLI v2.44.0, and `blueprints list|create|plan|approve|update` work on bex as `ea blueprints` does (8 tasks, ~4h). Independent.
+4. **[291](291.md)** — the skills pack follows render-oss/skills to `06cb194` and keeps saying bex mounts no shared filesystem (~45m). After m1155 t001.
+5. **[292](292.md)** — `query_render_postgres` refuses an unverified certificate in Render's words (~45m). After w3-routine/192 lands.
+
+## Approved queue (priority order, 2026-12-14, PostgreSQL server settings)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 and filed with `/pm them to w6`, checked against `origin/main` `aa2212fc1e`. The aspect is the server a Render Postgres runs: its configuration-file settings and initdb options. Render's docs drift job found one unowned rewritten page, `postgresql-upgrading` (`wal_compression = lz4` from 15). The read-only capture of 2026-12-01 ([postgres-wal-settings.md](../../docs/render-artifacts/postgres-wal-settings.md)) read 19 settings, and six differ on bex, with ADR018 recording none of them.
+
+- **Checked:**
+  - `render-docs-drift.sh` (2 changed pages; `mcp-server` is m1154 t005);
+  - `render-changelog-drift.sh` (181 entries dispositioned), `render-pricing-drift.sh` (203 rows match), `render-version-drift.sh` (all pass);
+  - `render-dashboard-ops.sh` (one new URL);
+  - CloudNativePG 1.30.1's `CnpgConfigurationSettings`, `DataChecksumsInitdbFlag` and `tryAddDataChecksums`.
+- **No duplicates:** `python3 scripts/pm-search.py` finds nothing for `wal_compression`, data checksums or a configured 103. Item 5 supersedes [w8-routine/448](../w8-routine/done/448.md), archived with its locale queries carried over.
+- **Not filed:**
+  - Render's new dashboard URL `/project/:param/build-sources/new` (creating a Build Source inside a project) is outside this aspect and left for the user to file.
+  - Minor-version update notices fall under the signed-off maintenance-runs divergence.
+  - Render's Free and 5 GB WAL values are [w6/200](blocked/200.md).
+  - TimescaleDB and the PostgreSQL 19 caveat are owned by w3-routine/m748 and w3-routine/186.
+
+1. **[293](293.md)** — PostgreSQL 15 and later run `wal_compression = lz4`, and the `render-docs` job stops failing on `postgresql-upgrading` (~1h). Independent.
+2. **[m1152](m1152/README.md)** — the server runs `max_connections` 103, so a tenant holds 99 or more connections, not 96, from each database's next restart (10 tasks, ~5h10m). Independent.
+3. **[294](294.md)** — a new PostgreSQL 13–17 database is created with data checksums (~1h). Independent.
+4. **[295](295.md)** — ADR018 records each server setting that differs from Render's capture (~1h). Best after 293, 294 and m1152 t004.
+5. **[296](blocked/296.md)** — a read-only capture of every configuration-file setting on Render's reference database (~45m). Waits for the user's `render login`.
+
 ## Milestones
 
 - [ ] **m1093** — **BLOCKED (t004 needs w5/m1056 on `origin/main` first: its t003 rewrites the same Credentials section, and its verified change waits in stash `loopx/w5/m1056` in another clone for a quiet push window or the user's ruling, `/unblock w5`. Then t004 builds Render's Create Credential dialog on it, and t005 walks the four dialogs in `bex-canary` once production runs t001–t004. t001–t003 are done)** — [Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does](blocked/m1093/README.md) (8 tasks, ~4h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 1; t004 depends on w5/m1056/t003
@@ -404,6 +441,10 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
 - [ ] **m1098** — **BLOCKED (pin must carry `dac1eea36d`: then t004 walks New Postgres, the Datadog API Key switch's add and remove, and Customize Recovery at 1440 px and 390 px in `bex-canary` with a disposable paid Postgres and a placeholder key, files what differs, deletes the databases, and t007 closes. t001–t003, t005 and t006 are done)** — [The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do](blocked/m1098/README.md) (7 tasks, ~4h25m) ← same proposal, item 3; t001 and t002 depend on w6/m1097/t002, t003 on w6/m1097/t004
 - [ ] **m1099** — [A Postgres's, a read replica's and a Key Value's Info page carries the Log Stream override, as Render's do](m1099/README.md) (8 tasks, ~4h55m) ← same proposal, item 2
 - [ ] **m1100** — [The log explorer and the Metrics pages point to log and metrics streams where Render's do](m1100/README.md) (8 tasks, ~5h10m) ← same proposal, item 4
+- [ ] **m1153** — [Render's SDKs at Python 1.15.0 and TypeScript 1.16.0 drive bex unmodified: sandbox errors carry the request id, Retry-After and RateLimit, and a new sandbox answers `connectHost`](m1153/README.md) (9 tasks, ~5h05m) ← `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (Render's official clients at their 2026-12-14 releases), verified and filed by the user, item 1
+- [ ] **m1154** — [bex's MCP create tools take Render's `rootDir` and `healthCheckPath`, at render-mcp-server `3e2c98c`](m1154/README.md) (9 tasks, ~3h35m) ← same proposal, item 2
+- [ ] **m1155** — [`bex` and the unmodified Render CLI v2.44.0 run `blueprints list|create|plan|approve|update` against bex](m1155/README.md) (8 tasks, ~4h) ← same proposal, item 3
+- [ ] **m1152** — [A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart](m1152/README.md) (10 tasks, ~5h10m) ← `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (PostgreSQL server settings), filed by `/pm them to w6`, item 2
 
 - [ ] **m1034** — **BLOCKED (needs the user: create bex's Slack app from `deploy/slack/manifest.yaml` with public distribution on, put its client ID and secret in `.env` as `BEX_SLACK_CLIENT_ID` and `BEX_SLACK_CLIENT_SECRET`, and give the worker a test Slack workspace and channel; t005's dev-6 walk also needs a host where `scripts/dev-env.sh 6 up` runs, since Docker Desktop's VM on this machine is read-only)** — [A workspace connects Slack as its notification destination, as on Render](blocked/m1034/README.md) (10 tasks, ~9h; t001–t004 done 2026-12-12: records, backend, surfaces and the Workspace Settings card, with tests) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-12, item 1
 - [ ] **m1035** — **BLOCKED (needs the user: confirm in one line that Slack notification delivery is reopened (third-party notification integrations), and provide bex's Slack app credentials and a test Slack workspace per m1034's gate; until then nothing is built)** — [Every event Render sends to Slack posts to the workspace's channel at its notification level](blocked/m1035/README.md) (10 tasks, ~8h30m) ← same proposal, item 2; t001 depends on w6/m1034/t003, t006 on w6/m1034/t006
@@ -469,6 +510,12 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [ ] **288** — [Deleting a pooled or busy primary's Pod fails over after about 3 minutes, not Render's 30 s](288.md) (~1h) ← from w6/m1095 t004 (2026-12-14): CNPG's 180 s smart shutdown waits for PgBouncer's and any client pool's open connections
 - [ ] **289** — [A Postgres's Datadog `system.cpu.num_cores` and `system.mem.*` report the plan, not the node](289.md) (~1h to choose an approach; promote it if the fix is larger) ← from w6/m1097 t005 (2026-12-14): the agent reads the node's `/proc`
 - [ ] **290** — [A new Postgres credential refuses Render's reserved usernames `primaryuser` and `render`](290.md) (~1h) ← from w6/m1097 t008 (2026-12-14): Render's add-user form refuses them
+- [ ] **291** — [The skills pack follows render-oss/skills to `06cb194`, and keeps saying bex mounts no shared filesystem](291.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (Render's official clients at their 2026-12-14 releases), verified and filed by the user, item 4; after w6/m1155 t001
+- [ ] **292** — [`query_render_postgres` refuses an unverified certificate in Render's words, once w3-routine/192 verifies it](292.md) (~45m) ← same proposal, item 5; after w3-routine/192 lands
+- [ ] **293** — [PostgreSQL 15 and later run `wal_compression = lz4`, as Render's do](293.md) (~1h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 (PostgreSQL server settings), filed by `/pm them to w6`, item 1
+- [ ] **294** — [A new PostgreSQL 13–17 database is created with data checksums, as Render's are](294.md) (~1h) ← same proposal, item 3
+- [ ] **295** — [ADR018 records each Postgres server setting that differs from Render's capture: fixed, owned or awaiting sign-off](295.md) (~1h) ← same proposal, item 4; best after w6/293, w6/294 and w6/m1152/t004
+- [ ] **296** — **BLOCKED (needs the user: a credential for the reference Render account, `! render login` in the session or a Render API key for it in `.env`; the CLI login w6/200 used expired 2026-12-06. Then a worker runs the read-only `pg_settings`, reserved-connections and locale queries and files each difference)** — [Capture every setting Render's configuration file sets on its reference database, read-only, with w8-routine/448's locale queries](blocked/296.md) (~45m with the credential) ← same proposal, item 5; supersedes w8-routine/448
 
 - [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **272** — **BLOCKED (needs the user: a Datadog trial API key, or a Loggly token, as `DATADOG_API_KEY` or `LOGGLY_TOKEN` in `.env`; checked 2026-12-12, neither is in `.env` or the environment; nothing else is left to do)** — [Live Datadog log stream check, waiting on a trial key](blocked/272.md) (~45m; also covers the Postgres agent's metrics, w6/m1097 t007) ← found by [w6/m1005](done/m1005/README.md) t004 2026-12-12
