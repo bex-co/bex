@@ -23,7 +23,7 @@
 ## Source + Goal linkage
 
 - **Source:** `/recap-fix-by-the-way` (item 3) from the 2026-12-14 `/loopx w5` run (`w5/m988` steps 252–265), verified at `origin/main@a84b68dd0a` (`infra/clusterapi/overlays/hetzner-caph/cluster.yaml:1961-2230`, `.pm/w5/blocked/m988/t007.md`).
-- **Goal linkage:** Reliable, self-healing production substrate (`docs/ADR002-architecture.md`, `docs/ADR053-hetzner-server-types.md`); removes the 38/40 Primary IP ceiling that blocks CAPI surges, node-fence replacements, and Cluster Autoscaler scale-ups.
+- **Goal linkage:** Reliable, self-healing production substrate (`docs/ADR002-architecture.md`, `docs/ADR053-node-instance-types.md`); removes the 38/40 Primary IP ceiling that blocks CAPI surges, node-fence replacements, and Cluster Autoscaler scale-ups.
 - **Expected outcome:** Each new worker node allocates 1 Primary IP instead of 2, restoring ample Primary IP surge headroom across the Hetzner project without manual `bex-tenant-burst` scale-downs during rolls.
 - **Why now:** During `w5/m988`, the cluster hit `403 resource_limit_exceeded: Primary IP limit exceeded` at 38/40 Primary IPs, forcing manual `bex-tenant-burst` `2 → 1` scale-downs to roll `bex-sandbox` and leaving the upcoming `bex-tenant-lg` roll exposed to the same manual workaround.
 - **Render parity task omitted:** Pure Hetzner Cluster API infrastructure and substrate verification tooling with no REST, GraphQL, MCP, or Dashboard customer-facing surface.
