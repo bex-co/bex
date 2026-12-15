@@ -124,7 +124,6 @@ function makeClient() {
                   replicas: 1,
                   revision: "rev-1",
                   plan: "free",
-                  idleTTLSeconds: 0,
                   maintenanceMode: null,
                   repo: "https://github.com/acme/web",
                   branch: "main",

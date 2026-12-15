@@ -82,7 +82,6 @@ query Server($id: String!) {
     # run (App.RunningTier), distinct from saved `plan` during a save-only
     # compute-plan change awaiting the next deploy (w2/m770).
     runningPlan
-    idleTTLSeconds
     maintenanceMode {
       enabled
       uri

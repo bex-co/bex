@@ -43,9 +43,9 @@ export interface CronDeploySectionProps {
 /**
  * The cron job Settings tab's "Deploy" section (Render parity, w5/m18):
  * Schedule + Command, each an independent edit-in-place row (w5/m50). Replaces
- * Custom Domains + Idle timeout for a `cron_job`, neither of which applies to a
- * service with no HTTP traffic to serve or idle on. `updateCronJob` patches both
- * fields, so saving one row carries the other's persisted value unchanged.
+ * Custom Domains for a `cron_job`, which has no HTTP traffic to serve.
+ * `updateCronJob` patches both fields, so saving one row carries the other's
+ * persisted value unchanged.
  *
  * A repo-backed native cron runs its command when it has one, in Bash under
  * its image's entrypoint (w8/350), and otherwise the start command its build

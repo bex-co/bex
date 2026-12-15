@@ -33,7 +33,7 @@ func TestSetIdleTTLRefusalDoesNotRecordChange(t *testing.T) {
 	svc, cl := newService(nil, app)
 	sink := &captureAuditSink{}
 	svc.Audit = sink
-	for _, seconds := range []int32{-1, MaxIdleTTLSeconds + 1} {
+	for _, seconds := range []int32{-1, 120, 7 * 24 * 60 * 60} {
 		if _, err := svc.SetIdleTTL(context.Background(), "web", seconds); !errors.Is(err, core.ErrBadRequest) {
 			t.Fatalf("SetIdleTTL(%d) = %v, want ErrBadRequest", seconds, err)
 		}
@@ -43,6 +43,45 @@ func TestSetIdleTTLRefusalDoesNotRecordChange(t *testing.T) {
 	}
 	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 60 {
 		t.Fatalf("refused idle timeout changed the stored value to %d", got)
+	}
+}
+
+// Clearing a stored window back to 0 is the one idle-timeout change left
+// (w1/m1124): it records one idle_timeout_changed row, and a save of the 0 a
+// service already holds records none.
+func TestSetIdleTTLRecordsOnlyAClearedWindow(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		app := sampleApp("web")
+		app.Spec.Tier = "free"
+		app.Spec.IdleTTLSeconds = 60
+		target := "web"
+		var st IntentStore
+		if managed {
+			target = ids.New(ids.Service)
+			app = manage(app, target)
+			st = &recordingStore{}
+		}
+		svc, cl := newService(st, app)
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		if _, err := svc.SetIdleTTL(context.Background(), "web", 0); err != nil {
+			t.Fatalf("managed=%v clear: %v", managed, err)
+		}
+		if len(sink.events) != 1 {
+			t.Fatalf("managed=%v clear recorded %d events, want 1", managed, len(sink.events))
+		}
+		if event := sink.events[0]; event.Verb != core.AuditVerbSetIdleTTL || event.Outcome != core.AuditAllowed || event.Target != core.ServiceTarget(target) {
+			t.Fatalf("managed=%v clear event = %+v", managed, event)
+		}
+		if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 0 {
+			t.Fatalf("managed=%v cleared idle TTL = %d, want 0", managed, got)
+		}
+		if _, err := svc.SetIdleTTL(context.Background(), "web", 0); err != nil {
+			t.Fatalf("managed=%v repeated clear: %v", managed, err)
+		}
+		if len(sink.events) != 1 {
+			t.Fatalf("managed=%v repeated clear recorded another event: %+v", managed, sink.events)
+		}
 	}
 }
 
@@ -60,13 +99,6 @@ func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 				verb string
 				call func(*Service, bool) (AppView, error)
 			}{
-				{"idle timeout", core.AuditVerbSetIdleTTL, func(s *Service, change bool) (AppView, error) {
-					seconds := int32(60)
-					if change {
-						seconds = 120
-					}
-					return s.SetIdleTTL(context.Background(), "web", seconds)
-				}},
 				{"display name", core.AuditVerbSetDisplayName, func(s *Service, change bool) (AppView, error) {
 					name := "  Original label  "
 					if change {
@@ -106,9 +138,6 @@ func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 						t.Fatalf("changed save event = %+v", event)
 					}
 					got := getApp(t, cl, "web")
-					if tc.verb == core.AuditVerbSetIdleTTL && got.Spec.IdleTTLSeconds != 120 {
-						t.Fatalf("changed save idle TTL = %d, want 120", got.Spec.IdleTTLSeconds)
-					}
 					if tc.verb == core.AuditVerbSetDisplayName && got.Spec.DisplayName != "Renamed label" {
 						t.Fatalf("changed save label = %q, want trimmed label", got.Spec.DisplayName)
 					}
@@ -131,7 +160,7 @@ func TestOperationalSettingsFailedAndDeniedWritesDoNotRecordChange(t *testing.T)
 		call func(*Service, context.Context) error
 	}{
 		{"idle timeout", core.AuditVerbSetIdleTTL, func(s *Service, ctx context.Context) error {
-			_, err := s.SetIdleTTL(ctx, "web", 120)
+			_, err := s.SetIdleTTL(ctx, "web", 0) // clears the stored 60
 			return err
 		}},
 		{"display name", core.AuditVerbSetDisplayName, func(s *Service, ctx context.Context) error {

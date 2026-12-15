@@ -44,7 +44,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 // here holds the same service (w4/m727).
 vi.mock("@/features/services/hooks/use-cached-service-type", async () => {
   const { showsFreeSpinDownNotice } =
-    await import("@/features/services/lib/idle-timeout");
+    await import("@/features/services/lib/auto-sleep");
   return {
     useCachedFreeSpinDown: () =>
       showsFreeSpinDownNotice({

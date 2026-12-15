@@ -18,7 +18,6 @@ function svc(type: string): ServiceView {
     replicas: 1,
     revision: null,
     plan: null,
-    idleTTLSeconds: null,
     schedule: null,
     command: null,
     runs: [],

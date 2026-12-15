@@ -148,7 +148,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     replicas: 2,
     revision: "r1",
     plan: null,
-    idleTTLSeconds: 0,
     maintenanceMode: { enabled: false, uri: "" },
     outboundIps: null,
     schedule: null,

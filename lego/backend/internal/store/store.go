@@ -2815,8 +2815,8 @@ func (s *PGStore) ReduceAppReplicas(ctx context.Context, id string, replicas int
 }
 
 // SetAppIdleTTL updates the row's idle-TTL seconds (the apps feature's
-// idle-timeout verb validates the bound before calling this). The projector
-// carries it onto spec.idleTTLSeconds the same way it carries replicas.
+// idle-timeout verb accepts only 0 since w1/m1124). The projector carries it
+// onto spec.idleTTLSeconds the same way it carries replicas.
 func (s *PGStore) SetAppIdleTTL(ctx context.Context, id string, seconds int32) error {
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE apps SET idle_ttl_seconds = $2, updated_at = now() WHERE id = $1`,
@@ -2828,6 +2828,49 @@ func (s *PGStore) SetAppIdleTTL(ctx context.Context, id string, seconds int32) e
 		return fmt.Errorf("app: %w", ErrNotFound)
 	}
 	return nil
+}
+
+// IdleTTLResetCaller is the caller ResetAppIdleTTLs' audit rows name, as a
+// worker's system rows name the worker (core.RecordDatabaseSystemEffect).
+const IdleTTLResetCaller = "idle-ttl-reset"
+
+// ResetAppIdleTTLs sets every stored spin-down window back to 0, Render's
+// fixed 15 minutes, now that no surface accepts another value (w1/m1124). Each
+// service it changes gets one apps.SetIdleTTL audit row in the same
+// transaction, so its owner's audit log and its events feed
+// (idle_timeout_changed) say so, and the projector carries the row onto
+// spec.idleTTLSeconds on its next pass. A second run finds nothing, changes
+// nothing and records nothing. It returns the ids of the services it reset.
+func (s *PGStore) ResetAppIdleTTLs(ctx context.Context) ([]string, error) {
+	type resetApp struct{ ID, TenantID string }
+	var reset []string
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE apps SET idle_ttl_seconds = 0, updated_at = now()
+			WHERE idle_ttl_seconds <> 0 RETURNING id, tenant_id`)
+		if err != nil {
+			return err
+		}
+		apps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[resetApp])
+		if err != nil {
+			return err
+		}
+		reset = make([]string, 0, len(apps))
+		now := time.Now().UTC()
+		for _, a := range apps {
+			if err := insertAuditEvent(ctx, tx, core.AuditEvent{
+				Verb: core.AuditVerbSetIdleTTL, Resource: core.WorkspaceObject(a.TenantID), Target: core.ServiceTarget(a.ID),
+				Outcome: core.AuditAllowed, At: now, Caller: IdleTTLResetCaller, CallerMethod: "internal",
+			}); err != nil {
+				return err
+			}
+			reset = append(reset, a.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, classify("app", err)
+	}
+	return reset, nil
 }
 
 // ShownServiceName is the name a service created as name is shown as once

@@ -67,8 +67,11 @@ func TestAutoSleepWindow(t *testing.T) {
 		ttl  int32
 		want time.Duration
 	}{
-		{"free, no explicit ttl: platform default", "free", 0, defaultIdleTTL},
-		{"empty tier (free default), no ttl: platform default", "", 0, defaultIdleTTL},
+		// Render's fixed window: a Free web service spins down after 15
+		// minutes without inbound traffic (render.com/docs/free), and 0 is
+		// the only window bex-api accepts or keeps (w1/m1124).
+		{"free, no explicit ttl: Render's 15 minutes", "free", 0, 15 * time.Minute},
+		{"empty tier (free default), no ttl: Render's 15 minutes", "", 0, 15 * time.Minute},
 		{"free, explicit ttl overrides the default", "free", 600, 600 * time.Second},
 		{"paid tier: never auto-sleeps, window 0", "starter", 0, 0},
 		{"paid tier with a ttl set: still 0 (never sleeps)", "pro", 600, 0},

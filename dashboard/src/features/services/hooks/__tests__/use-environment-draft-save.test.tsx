@@ -48,7 +48,6 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     revision: "live-v1",
     plan: null,
     runningPlan: null,
-    idleTTLSeconds: 0,
     repo: null,
     branch: null,
     imagePath: null,

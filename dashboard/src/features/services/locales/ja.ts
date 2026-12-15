@@ -1795,44 +1795,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "更新",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsIdleTimeout": {
-    message: "アイドルタイムアウト",
-    description:
-      "Settings tab: label for the free-tier auto-sleep window control",
-  },
-  "services.settingsIdleTimeoutHint": {
-    message:
-      "Free サービスは、公開 HTTP リクエストや WebSocket メッセージがない状態がこの時間続くとスリープし、次の公開リクエストで起動します。他のサービスからの内部リクエストでは、スリープの回避も起動もされません。",
-    description: "Settings tab: idle-timeout control help text (bex extension)",
-  },
-  "services.settingsIdleTimeoutPaid": {
-    message: "有料サービスは常時稼働し、スリープしません。",
-    description: "Settings tab: shown instead of the control on a paid plan",
-  },
-  "services.idleTimeoutDefault": {
-    message: "プラットフォームのデフォルト",
-    description: "Idle-timeout option: 0 seconds = the operator's own window",
-  },
-  "services.idleTimeoutMinutes": {
-    message: "{minutes} 分",
-    description: "Idle-timeout option label in minutes",
-  },
-  "services.idleTimeoutHours": {
-    message: "{hours} 時間",
-    description: "Idle-timeout option label in hours",
-  },
-  "services.idleTimeoutSeconds": {
-    message: "{seconds} 秒",
-    description: "Idle-timeout option label in seconds (non-round values)",
-  },
-  "services.idleTimeoutSuccess": {
-    message: "アイドルタイムアウトを更新しました。",
-    description: "Toast after setIdleTimeout succeeds",
-  },
-  "services.idleTimeoutError": {
-    message: "アイドルタイムアウトを更新できませんでした。",
-    description: "Toast after setIdleTimeout fails",
-  },
   "services.settingsMaxShutdownDelay": {
     message: "最大シャットダウン遅延",
     description: "Settings row label for the graceful SIGTERM window",

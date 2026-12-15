@@ -3,7 +3,6 @@
   "autoDeployTrigger": "off",
   "displayName": "",
   "id": "qa-image-predeploy",
-  "idleTTLSeconds": 0,
   "imagePath": "docker.io/mendhak/http-https-echo:35",
   "immutableName": "qa-image-predeploy",
   "name": "qa-image-predeploy",

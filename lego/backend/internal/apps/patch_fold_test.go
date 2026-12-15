@@ -61,10 +61,13 @@ func TestServicePatchFoldsMatchTheirVerbs(t *testing.T) {
 		a.Spec.Tier = "standard"
 		return a
 	}
+	// free holds a window an older bex stored, which the idle-timeout row
+	// can only clear (w1/m1124).
 	free := func() *appv1alpha1.App {
 		a := repo()
 		a.Spec.Tier = "free"
 		a.Spec.Replicas = 1
+		a.Spec.IdleTTLSeconds = 900
 		return a
 	}
 	cases := []struct {
@@ -75,7 +78,7 @@ func TestServicePatchFoldsMatchTheirVerbs(t *testing.T) {
 		{"display name", repo, ServicePatch{DisplayName: str(" Storefront ")}},
 		{"source", repo, ServicePatch{Repo: str("https://github.com/bex-co/other.git")}},
 		{"plan", repo, ServicePatch{Plan: str("standard")}},
-		{"idle timeout", free, ServicePatch{IdleTTLSeconds: i32(900)}},
+		{"idle timeout", free, ServicePatch{IdleTTLSeconds: i32(0)}},
 		{"shutdown delay", repo, ServicePatch{MaxShutdownDelaySeconds: i32(45)}},
 		{"cache profile", paid, ServicePatch{CacheProfile: str("origin-controlled")}},
 		{"runtime", repo, ServicePatch{Runtime: str("docker")}},

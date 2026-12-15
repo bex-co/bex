@@ -86,7 +86,7 @@ func TestW6013_InvitedViewerCanSuspendDeleteAndConfigureTheirOwnWorkspacesServic
 	})
 	t.Run("SetIdleTTL", func(t *testing.T) {
 		svc := newBobService(t)
-		if _, err := svc.SetIdleTTL(ctxAs("bob"), "mine-web", 3600); err != nil {
+		if _, err := svc.SetIdleTTL(ctxAs("bob"), "mine-web", 0); err != nil {
 			t.Errorf("SetIdleTTL on bob's own service: got %v, want it served", err)
 		}
 	})

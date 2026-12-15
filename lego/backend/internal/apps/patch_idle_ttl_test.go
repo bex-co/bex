@@ -23,8 +23,10 @@ import (
 	"testing"
 )
 
-// w4/455: REST returns idleTTLSeconds at the service's top level, so PATCH must
-// take it there as well as under serviceDetails; the nested value wins.
+// w4/455: PATCH reads idleTTLSeconds at the top level, where REST used to
+// return it, as well as under serviceDetails; the nested value wins. Both
+// spellings must reach the patch so a positive window from either gets
+// checkIdleTTL's 400 instead of being ignored (w1/m1124).
 func TestPatchIdleTTLSecondsAcceptsTopLevelAndNested(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

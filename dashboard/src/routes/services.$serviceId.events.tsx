@@ -43,7 +43,7 @@ import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { useServiceBase } from "@/features/services/lib/service-base";
-import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";

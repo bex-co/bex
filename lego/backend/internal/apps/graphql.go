@@ -419,9 +419,13 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			return int(*a.RunningInstances)
 		}),
 		"revision": gqlutil.StrField(func(a AppView) any { return a.Revision }),
-		// idleTTLSeconds is the free-tier auto-sleep window (bex extension, no
-		// Render counterpart); the Settings tab reads it and setIdleTimeout writes it.
-		"idleTTLSeconds": gqlutil.IntField(func(a AppView) any { return a.IdleTTLSeconds }),
+		// idleTTLSeconds was a bex-only spin-down window. Render's is a fixed 15
+		// minutes with no field, so it is deprecated and reads 0 (w1/m1124).
+		"idleTTLSeconds": &graphql.Field{
+			Type:              graphql.Int,
+			DeprecationReason: idleTTLDeprecation,
+			Resolve:           gqlutil.Field(func(a AppView) any { return a.IdleTTLSeconds }),
+		},
 		// Env vars are nested under the service, Render-dashboard-shaped (captured
 		// live: Render's `serviceEnvVarKeys` reads `service{ envVarKeys{ id key } }`):
 		// envVarKeys lists keys only; envVar(key) fetches one variable's value on
@@ -2149,12 +2153,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return s.CreateShellSession(p.Context, p.Args["id"].(string), instanceID)
 			},
 		},
-		// setIdleTimeout: bex extension (no Render counterpart) — sets the free-tier
-		// auto-sleep window (spec.idleTTLSeconds; 0 selects the platform default idle
-		// window, 15 min, stored unrewritten). Out-of-range is a GraphQL error
-		// (core.ErrBadRequest).
+		// setIdleTimeout set the bex-only spin-down window. Deprecated with
+		// Service.idleTTLSeconds (w1/m1124): it accepts only 0, and any other
+		// value gets the 400 REST and MCP give (checkIdleTTL).
 		"setIdleTimeout": &graphql.Field{
-			Type: serviceGQLType,
+			Type:              serviceGQLType,
+			DeprecationReason: idleTTLDeprecation,
 			Args: graphql.FieldConfigArgument{
 				"id":             gqlutil.ReqArg(graphql.String),
 				"idleTTLSeconds": gqlutil.ReqArg(graphql.Int),

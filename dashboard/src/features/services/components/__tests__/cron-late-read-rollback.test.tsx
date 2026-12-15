@@ -169,7 +169,6 @@ const link = new ApolloLink(
               revision: "rev-1",
               plan: "free",
               runningPlan: "free",
-              idleTTLSeconds: 0,
               maintenanceMode: null,
               cacheProfile: "",
               savedCacheProfile: "",

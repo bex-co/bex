@@ -94,7 +94,7 @@ import {
   type AutoDeployDisabledBannerReason,
 } from "@/features/deploys/lib/auto-deploy-off";
 import { computePlanLink } from "@/features/services/lib/compute-page";
-import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
+import { autoSleepEligible } from "@/features/services/lib/auto-sleep";
 import {
   internalAddressPorts,
   openPortsDisplay,

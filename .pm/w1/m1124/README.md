@@ -1,20 +1,20 @@
 # w1 · m1124 — A Free web service spins down after 15 minutes without traffic on every surface, as on Render
 
-**Worker:** worker1 **Goal:** no surface lets a caller change a Free web service's spin-down window: it is Render's fixed 15 minutes, the Settings page has no Idle timeout row, and no production service keeps a longer window. **Status:** todo
+**Worker:** worker1 **Goal:** no surface lets a caller change a Free web service's spin-down window: it is Render's fixed 15 minutes, the Settings page has no Idle timeout row, and no production service keeps a longer window. **Status:** todo (t001, t002, t004, t005, t006, t008 and t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Count production Free web services with a positive `idleTTLSeconds`, read-only and hashed | 30m | — |
-| [t002](t002.md) | bex-api refuses a positive `idleTTLSeconds` on REST, GraphQL and MCP; `0` stays accepted | 45m | t001 |
+| [t001](done/t001.md) | Count production Free web services with a positive `idleTTLSeconds`, read-only and hashed — **DONE** | 30m | — |
+| [t002](done/t002.md) | bex-api refuses a positive `idleTTLSeconds` on REST, GraphQL and MCP; `0` stays accepted — **DONE** | 45m | t001 |
 | [t003](t003.md) | Reset stored positive windows to `0`, with one audit row per service | 1h | t002 |
-| [t004](t004.md) | Render-shaped REST and MCP bodies drop `idleTTLSeconds`; GraphQL `setIdleTimeout` and the field are deprecated | 45m | t002 |
-| [t005](t005.md) | Settings drops the Idle timeout row and its loading-frame row | 30m | t004 |
-| [t006](t006.md) | ADR018 records the Free spin-down window, and the `free` docs-pages row points at it | 20m | t005 |
+| [t004](done/t004.md) | Render-shaped REST and MCP bodies drop `idleTTLSeconds`; GraphQL `setIdleTimeout` and the field are deprecated — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | Settings drops the Idle timeout row and its loading-frame row — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | ADR018 records the Free spin-down window, and the `free` docs-pages row points at it — **DONE** | 20m | t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 Total: **10 tasks, about 5h05m**.

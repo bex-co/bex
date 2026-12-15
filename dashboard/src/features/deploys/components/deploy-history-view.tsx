@@ -3,7 +3,7 @@ import { DeploysListPage } from "@/features/deploys/components/deploys-list-page
 import { showsManualOnlyBanner } from "@/features/deploys/lib/auto-deploy-off";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { useServer } from "@/features/services/hooks/use-server";
-import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import {
   deployListFiltersFromSearch,

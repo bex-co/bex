@@ -3,7 +3,6 @@
   "autoDeployTrigger": "off",
   "displayName": "",
   "id": "srv-qa-switched-image",
-  "idleTTLSeconds": 0,
   "imagePath": "docker.io/jmalloc/echo-server:v0.3.7",
   "immutableName": "qa-switched-image",
   "name": "qa-switched-image",

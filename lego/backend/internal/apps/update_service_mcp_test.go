@@ -491,14 +491,16 @@ func TestUpdateServiceCarriesTheSecondFoldsFields(t *testing.T) {
 		svc, _ := populatedService(t)
 		app := getApp(t, svc.Client, "web")
 		app.Spec.Tier = "free"
+		app.Spec.IdleTTLSeconds = 900 // a window an older bex stored
 		if err := svc.Client.Update(context.Background(), app); err != nil {
 			t.Fatalf("set free tier: %v", err)
 		}
 		call, cleanup := appsMCPClient(t, svc)
 		defer cleanup()
-		call("update_service", map[string]any{"serviceId": "web", "idleTTLSeconds": 900})
-		if got := getApp(t, svc.Client, "web").Spec.IdleTTLSeconds; got != 900 {
-			t.Fatalf("idleTTLSeconds = %d, want 900", got)
+		// Only 0 is accepted since w1/m1124, and it clears the stored window.
+		call("update_service", map[string]any{"serviceId": "web", "idleTTLSeconds": 0})
+		if got := getApp(t, svc.Client, "web").Spec.IdleTTLSeconds; got != 0 {
+			t.Fatalf("idleTTLSeconds = %d, want 0", got)
 		}
 	})
 

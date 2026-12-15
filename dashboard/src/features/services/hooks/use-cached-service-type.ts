@@ -29,7 +29,7 @@ import {
   shellAccess,
   type ShellAccess,
 } from "@/features/services/lib/ssh-remedy";
-import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { showsFreeMetricsCard } from "@/features/metrics/lib/free-plan";
 import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import {

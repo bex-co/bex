@@ -4,7 +4,6 @@
   "command": "echo QA_CLONE_MARKER",
   "displayName": "",
   "id": "qa-image-cron",
-  "idleTTLSeconds": 0,
   "imagePath": "docker.io/library/busybox:1.37",
   "immutableName": "qa-image-cron",
   "name": "qa-image-cron",

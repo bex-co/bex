@@ -10,14 +10,16 @@ import {
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
+import { print, type DocumentNode } from "graphql";
 import { ServiceSettingsPage } from "../services.$serviceId.settings";
 import { ServiceSettingsSkeleton } from "@/common/components/route-skeletons";
 import type { ServiceView } from "@/features/services/types";
 import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log-streams";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
+import * as definitions from "@/graphql/definitions";
 
 // The Settings page is a client of useServer plus each section's own data
-// hooks (CustomDomainsSection/IdleTimeoutRow/InstanceTypeRow); mock all of them
+// hooks (CustomDomainsSection/InstanceTypeRow/...); mock all of them
 // so the test can drive section presence/absence by service type alone,
 // mirroring the pattern in services.$serviceId.test.tsx.
 const serverState: UseServerResult = {
@@ -148,10 +150,6 @@ vi.mock("@/features/observability/hooks/use-log-stream-actions", () => ({
     resetOverride: vi.fn(async () => null),
     busy: false,
   }),
-}));
-
-vi.mock("@/features/services/hooks/use-idle-timeout", () => ({
-  useIdleTimeout: () => ({ setIdleTimeout: vi.fn(), busy: false }),
 }));
 
 vi.mock("@/features/services/hooks/use-instance-types", () => ({
@@ -453,7 +451,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     replicas: 1,
     revision: "r1",
     plan: null,
-    idleTTLSeconds: 0,
     maintenanceMode: { enabled: false, uri: "" },
     outboundIps: null,
     schedule: null,
@@ -760,7 +757,6 @@ describe("ServiceSettingsPage", () => {
       expect(
         screen.queryByText("Platform Subdomain", { exact: false }),
       ).toBeNull();
-      expect(screen.queryByText("Idle timeout")).not.toBeInTheDocument();
     },
   );
 
@@ -1153,14 +1149,13 @@ describe("ServiceSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows Custom Domains + Idle timeout, no instance stepper (moved to Scaling, w7/m43), and only the image Deploy card, for a web service", async () => {
+  it("shows Custom Domains, no instance stepper (moved to Scaling, w7/m43), and only the image Deploy card, for a web service", async () => {
     serverState.service = svc({ type: "web_service" });
     renderSettings();
 
     expect(
       await screen.findByText("Custom Domains", { selector: ":not(a)" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Idle timeout")).toBeInTheDocument();
     // Manual instance count lives on the Scaling tab beside autoscaling
     // (w7/m43 — Render's placement; supersedes the w5/m16 Settings stepper).
     expect(screen.queryByText("Instance count")).not.toBeInTheDocument();
@@ -1507,12 +1502,11 @@ describe("ServiceSettingsPage", () => {
     expect(screen.getByText("Platform Subdomain")).toBeInTheDocument();
   });
 
-  it("shows Max shutdown delay but no Idle timeout for a background_worker", async () => {
+  it("shows Max shutdown delay for a background_worker", async () => {
     serverState.service = svc({ type: "background_worker" });
     renderSettings();
 
     await screen.findByText("Max shutdown delay");
-    expect(screen.queryByText("Idle timeout")).not.toBeInTheDocument();
     expect(screen.queryByText("Instance count")).not.toBeInTheDocument();
     expect(screen.getByText("Max shutdown delay")).toBeInTheDocument();
     expect(
@@ -1550,7 +1544,7 @@ describe("ServiceSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a Deploy section (schedule + command), hides Custom Domains, Idle timeout, and instance count for a cron job", async () => {
+  it("shows a Deploy section (schedule + command), hides Custom Domains and instance count for a cron job", async () => {
     serverState.service = svc({
       type: "cron_job",
       url: null,
@@ -1571,7 +1565,6 @@ describe("ServiceSettingsPage", () => {
     expect(
       screen.queryByText("Custom Domains", { selector: ":not(a)" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("Idle timeout")).not.toBeInTheDocument();
     expect(screen.queryByText("Instance count")).not.toBeInTheDocument();
     expect(screen.queryByText("Max shutdown delay")).not.toBeInTheDocument();
   });
@@ -2256,5 +2249,85 @@ describe("Settings → General's free usage notice (w4/m727)", () => {
       general?.querySelectorAll('[data-skeleton-item="free-usage-notice"]'),
     ).toHaveLength(count);
     if (count) expect(general).toHaveTextContent(NOTICE);
+  });
+});
+
+// w1/m1124: as on Render, a Free web service spins down after a fixed 15
+// minutes without inbound traffic, which is not a setting. General offers no
+// idle window on any plan, its loading frame reserves the rows the page
+// draws, and no operation the dashboard sends names the retired field or
+// mutation.
+describe("Settings → General has no idle window (w1/m1124)", () => {
+  const FSN1 = { id: "fsn1", name: "Falkenstein, Germany" };
+
+  it.each([
+    ["a Free web service", "free"],
+    ["an untiered web service", null],
+    ["a paid web service", "starter"],
+  ])("draws no Idle timeout row for %s", async (_, plan) => {
+    serverState.service = svc({ type: "web_service", plan, dataCenter: FSN1 });
+    renderSettings();
+
+    await screen.findByText("Compute Plan");
+    const general = document.getElementById("general") as HTMLElement;
+    expect(within(general).getByText("Max shutdown delay")).toBeVisible();
+    expect(within(general).queryByText(/idle timeout/i)).toBeNull();
+    expect(within(general).queryByText(/sleep/i)).toBeNull();
+    expect(within(general).queryAllByRole("combobox")).toEqual([]);
+  });
+
+  it.each([
+    ["a Free web service", { plan: "free", dataCenter: FSN1 }],
+    ["a paid web service", { plan: "starter", dataCenter: FSN1 }],
+    ["a private service", { type: "private_service", url: null }],
+    ["a background worker", { type: "background_worker", url: null }],
+    [
+      "a cron job",
+      {
+        type: "cron_job",
+        url: null,
+        schedule: "*/15 * * * *",
+        dataCenter: FSN1,
+      },
+    ],
+    ["a static site", { type: "static_site", dataCenter: FSN1 }],
+  ] as const)(
+    "reserves %s's General rows in its loading frame",
+    async (_, over) => {
+      const service = svc(over);
+      serverState.service = service;
+      const page = renderSettings();
+      await screen.findByText("Service Name");
+      const rows = document.querySelectorAll(
+        '#general [data-slot="card-content"] > div > *',
+      ).length;
+      page.unmount();
+
+      const { container } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      expect(rows).toBeGreaterThan(1);
+      expect(
+        container.querySelectorAll(
+          '[data-skeleton-region="general"] [data-slot="card-content"] > div > *',
+        ),
+      ).toHaveLength(rows);
+    },
+  );
+
+  it("sends no operation naming the idle window", () => {
+    const documents = Object.entries(definitions).filter(([name]) =>
+      name.endsWith("Document"),
+    );
+    expect(documents.map(([name]) => name)).toContain("ServerDocument");
+    expect(
+      documents
+        .filter(([, document]) =>
+          /\b(idleTTLSeconds|setIdleTimeout)\b/.test(
+            print(document as DocumentNode),
+          ),
+        )
+        .map(([name]) => name),
+    ).toEqual([]);
   });
 });

@@ -195,7 +195,6 @@ type renderService struct {
 	Runs                []CronRunView `json:"runs,omitempty"`
 	LastSuccessfulRunAt string        `json:"lastSuccessfulRunAt,omitempty"`
 	NextRunAt           string        `json:"nextRunAt,omitempty"` // bex extension: next scheduled cron run (computed)
-	IdleTTLSeconds      int32         `json:"idleTTLSeconds"`      // free-tier auto-sleep window (bex extension; 0 or unset = platform default, 15 min)
 	// RootDir is the subdirectory of the repo this service builds from (Render's
 	// Root Directory setting, monorepo support). Empty is the repo root, and
 	// every image service; Render requires the key, so it is never omitted
@@ -461,7 +460,6 @@ func toRenderServiceWithMetadata(a AppView, metadata resourcemeta.Config) render
 		Runs:                      a.Runs,
 		LastSuccessfulRunAt:       a.LastSuccessfulRunAt,
 		NextRunAt:                 a.NextRunAt,
-		IdleTTLSeconds:            a.IdleTTLSeconds,
 		RootDir:                   a.RootDir,
 		BuildFilter:               a.BuildFilter,
 		Repo:                      a.Repo,

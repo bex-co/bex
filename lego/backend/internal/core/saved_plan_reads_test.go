@@ -62,7 +62,6 @@ var savedPlanReads = map[string]savedPlanRead{
 
 	// Settings the next deploy applies.
 	"apps.Service.checkPreDeployCommand": {1, "the pre-deploy command runs in the next deploy, which applies the saved plan"},
-	"apps.checkIdleTTL":                  {1, "auto-sleep's window is stored for the plan the next deploy applies, which the dashboard's idle-timeout row reads too; paid plans never sleep"},
 	"apps.checkCacheProfile":             {1, "a stored profile runs only while the instances run a paid plan (App.RunsEdgeCache); a saved paid plan may store one that starts with its deploy (w2/m770)"},
 	"apps.viewSavedCacheProfile":         {1, "GraphQL's saved profile, the one the next deploy applies (w2/m770)"},
 	"apps.Service.AddDisk":               {1, "the payment gate a plan change runs, for the plan the disk is added under; validateDisk refuses a Free one"},

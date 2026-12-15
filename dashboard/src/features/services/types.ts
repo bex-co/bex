@@ -133,13 +133,6 @@ export interface ServiceView {
    */
   runningPlan?: string | null;
   /**
-   * Free-tier auto-sleep window in seconds (bex extension, `spec.idleTTLSeconds`);
-   * 0 means the controller default. null when the wire result didn't select it
-   * (the list query omits it — only the detail `server` query fetches it for the
-   * Settings tab).
-   */
-  idleTTLSeconds: number | null;
-  /**
    * Cron schedule (5-field crontab), only set for a `cron_job`; null otherwise.
    * Only the detail `server` query selects it.
    */

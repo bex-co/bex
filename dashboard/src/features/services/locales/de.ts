@@ -1818,45 +1818,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Ändern",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsIdleTimeout": {
-    message: "Leerlauf-Timeout",
-    description:
-      "Settings tab: label for the free-tier auto-sleep window control",
-  },
-  "services.settingsIdleTimeoutHint": {
-    message:
-      "Kostenlose Services gehen in den Ruhezustand, wenn sie so lange keine öffentlichen HTTP-Anfragen oder WebSocket-Nachrichten erhalten, und wachen bei der nächsten öffentlichen Anfrage auf. Interne Anfragen anderer Services halten sie weder wach noch wecken sie auf.",
-    description: "Settings tab: idle-timeout control help text (bex extension)",
-  },
-  "services.settingsIdleTimeoutPaid": {
-    message:
-      "Kostenpflichtige Services sind immer aktiv und gehen nie in den Ruhezustand.",
-    description: "Settings tab: shown instead of the control on a paid plan",
-  },
-  "services.idleTimeoutDefault": {
-    message: "Plattform-Standard",
-    description: "Idle-timeout option: 0 seconds = the operator's own window",
-  },
-  "services.idleTimeoutMinutes": {
-    message: "{minutes} Min.",
-    description: "Idle-timeout option label in minutes",
-  },
-  "services.idleTimeoutHours": {
-    message: "{hours} Std.",
-    description: "Idle-timeout option label in hours",
-  },
-  "services.idleTimeoutSeconds": {
-    message: "{seconds} Sek.",
-    description: "Idle-timeout option label in seconds (non-round values)",
-  },
-  "services.idleTimeoutSuccess": {
-    message: "Leerlauf-Timeout aktualisiert.",
-    description: "Toast after setIdleTimeout succeeds",
-  },
-  "services.idleTimeoutError": {
-    message: "Das Leerlauf-Timeout konnte nicht aktualisiert werden.",
-    description: "Toast after setIdleTimeout fails",
-  },
   "services.settingsMaxShutdownDelay": {
     message: "Max. Shutdown-Verzögerung",
     description: "Settings row label for the graceful SIGTERM window",

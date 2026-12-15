@@ -195,11 +195,12 @@ func TestPreflightItselfWritesNothing(t *testing.T) {
 	app := managedRepoApp("web")
 	app.Spec.Tier = "free"
 	app.Spec.Replicas = 1
+	app.Spec.IdleTTLSeconds = 600 // a stored window the patch would clear
 	svc, cl := newService(st, app)
 	before := getApp(t, cl, "web").ResourceVersion
 
 	display, start, health := "Renamed", "bin/serve", "/livez"
-	delay, idle := int32(45), int32(600)
+	delay, idle := int32(45), int32(0)
 	if _, _, _, err := svc.preflightServicePatch(context.Background(), "web", ServicePatch{
 		DisplayName: &display, StartCommand: &start, HealthCheckPath: &health,
 		MaxShutdownDelaySeconds: &delay, IdleTTLSeconds: &idle,
@@ -265,7 +266,7 @@ func TestEachRowsCheckAndVerbAgree(t *testing.T) {
 				MinInstances: 2, MaxInstances: 5, TargetCPUPercent: i(70),
 			},
 			MaintenanceMode: &MaintenanceModeView{Enabled: false},
-			IdleTTLSeconds:  i(600), MaxShutdownDelaySeconds: i(45),
+			IdleTTLSeconds:  i(0), MaxShutdownDelaySeconds: i(45),
 			RootDir: s("services/api"), AutoDeploy: b(false),
 			HealthCheckPath: s("/livez"), PreDeployCommand: s("bin/migrate"),
 			BuildCommand: s("make all"), StartCommand: s("bin/serve"),

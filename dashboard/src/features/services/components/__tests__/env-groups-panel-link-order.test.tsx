@@ -108,7 +108,6 @@ function serverData(id: string) {
     replicas: 1,
     revision: "rev-1",
     plan: "free",
-    idleTTLSeconds: 0,
     maintenanceMode: null,
     repo: "",
     branch: "",

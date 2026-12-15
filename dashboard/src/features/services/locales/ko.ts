@@ -1786,44 +1786,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "업데이트",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsIdleTimeout": {
-    message: "유휴 시간 제한",
-    description:
-      "Settings tab: label for the free-tier auto-sleep window control",
-  },
-  "services.settingsIdleTimeoutHint": {
-    message:
-      "무료 서비스는 공개 HTTP 요청이나 WebSocket 메시지가 없는 상태로 이 시간이 지나면 절전 상태가 되며, 다음 공개 요청이 오면 깨어납니다. 다른 서비스의 내부 요청은 절전을 막거나 서비스를 깨우지 않습니다.",
-    description: "Settings tab: idle-timeout control help text (bex extension)",
-  },
-  "services.settingsIdleTimeoutPaid": {
-    message: "유료 서비스는 항상 켜져 있으며 절전 상태가 되지 않습니다.",
-    description: "Settings tab: shown instead of the control on a paid plan",
-  },
-  "services.idleTimeoutDefault": {
-    message: "플랫폼 기본값",
-    description: "Idle-timeout option: 0 seconds = the operator's own window",
-  },
-  "services.idleTimeoutMinutes": {
-    message: "{minutes}분",
-    description: "Idle-timeout option label in minutes",
-  },
-  "services.idleTimeoutHours": {
-    message: "{hours}시간",
-    description: "Idle-timeout option label in hours",
-  },
-  "services.idleTimeoutSeconds": {
-    message: "{seconds}초",
-    description: "Idle-timeout option label in seconds (non-round values)",
-  },
-  "services.idleTimeoutSuccess": {
-    message: "유휴 시간 제한을 업데이트했습니다.",
-    description: "Toast after setIdleTimeout succeeds",
-  },
-  "services.idleTimeoutError": {
-    message: "유휴 시간 제한을 업데이트하지 못했습니다.",
-    description: "Toast after setIdleTimeout fails",
-  },
   "services.settingsMaxShutdownDelay": {
     message: "최대 종료 지연 시간",
     description: "Settings row label for the graceful SIGTERM window",

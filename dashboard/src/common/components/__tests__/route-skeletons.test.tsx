@@ -2112,7 +2112,7 @@ describe("service settings structural card skeletons (w3/175)", () => {
     }
   });
 
-  it("reserves General rows for each service shape: Data center, Compute Plan, Idle timeout and Max Shutdown Delay", () => {
+  it("reserves General rows for each service shape: Data center, Compute Plan and Max Shutdown Delay", () => {
     const paidWeb = settingsCard(
       { ...web, id: "srv-1234567890abcdefghij", dataCenter: FSN1 },
       "general",
@@ -2121,16 +2121,13 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(paidWeb?.textContent).toContain("Data center");
     expect(paidWeb?.textContent).not.toContain("Region");
     expect(paidWeb?.textContent).toContain("Compute Plan");
-    expect(paidWeb?.textContent).toContain(
-      "Paid services stay always-on and never sleep.",
-    );
     expect(paidWeb?.textContent).toContain("Max shutdown delay");
 
     const freeWeb = settingsCard({ ...web, plan: "free" }, "general");
     // No data center known yet: no row to reserve.
     expect(freeWeb?.textContent).not.toContain("Data center");
-    expect(freeWeb?.textContent).toContain("Idle timeout");
-    expect(freeWeb?.textContent).toContain("Platform default");
+    expect(freeWeb?.textContent).toContain("Compute Plan");
+    expect(freeWeb?.textContent).toContain("Max shutdown delay");
 
     const cron = settingsCard(
       { type: "cron_job", ...imageSource, dataCenter: FSN1 },

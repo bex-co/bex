@@ -89,7 +89,7 @@ var MCPResultExtensions = map[string][]string{
 	"PostgresDetail": {"backupsEnabled", "blueprintId", "externalHost", "minorVersion", "ownerId", "passwordEncryption", "poolerEnabled",
 		"projectId", "public", "statusReason", "statusReasonCode"},
 	"ProjectSummary": {"databaseIds", "keyValueIds", "serviceIds"},
-	"Service": {"autoscaling", "blueprintId", "command", "displayName", "healthCheckPath", "idleTTLSeconds", "immutableName",
+	"Service": {"autoscaling", "blueprintId", "command", "displayName", "healthCheckPath", "immutableName",
 		"lastSuccessfulRunAt", "linkedEnvGroupIds", "nextRunAt", "notificationsToSend", "phase",
 		"previewNotificationsEnabled", "projectId", "publicRoutingNotice", "pushDeliveryMethod", "registryCredentialId",
 		"replicas", "revision", "runs", "schedule", "servingImage", "undeployedChanges", "undeployedChangesApplying",

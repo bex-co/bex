@@ -304,7 +304,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"IdleTTLSeconds"},
 		present: func(p ServicePatch) bool { return p.IdleTTLSeconds != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			if err := checkIdleTTL(probe, *p.IdleTTLSeconds); err != nil {
+			if err := checkIdleTTL(*p.IdleTTLSeconds); err != nil {
 				return err
 			}
 			probe.Spec.IdleTTLSeconds = *p.IdleTTLSeconds

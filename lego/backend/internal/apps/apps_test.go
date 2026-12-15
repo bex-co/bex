@@ -1528,43 +1528,37 @@ func TestScaleRowWriteFailureLeavesCRUntouched(t *testing.T) {
 	}
 }
 
-// --- SetIdleTTL (free-tier auto-sleep window; "sleep = free") ---
+// --- SetIdleTTL (only 0, Render's fixed 15-minute spin-down; w1/m1124) ---
 
-func TestSetIdleTTLSetsAndReports(t *testing.T) {
+func TestSetIdleTTLClearsAStoredWindowToZero(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Tier = "free"
+	app.Spec.IdleTTLSeconds = 900 // a window an older bex accepted
 	svc, cl := newService(nil, app)
 
-	v, err := svc.SetIdleTTL(context.Background(), "web", 900)
+	// The literal 0 round-trips UNREWRITTEN: the operator resolves it to the
+	// platform window (w6/m116).
+	v, err := svc.SetIdleTTL(context.Background(), "web", 0)
 	if err != nil {
-		t.Fatalf("SetIdleTTL: %v", err)
-	}
-	if v.IdleTTLSeconds != 900 {
-		t.Errorf("view IdleTTLSeconds = %d, want 900", v.IdleTTLSeconds)
-	}
-	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 900 {
-		t.Errorf("spec.idleTTLSeconds = %d, want 900", got)
-	}
-	// 0 selects the platform default idle window and is a valid value (not
-	// rejected). The literal 0 round-trips UNREWRITTEN — the operator resolves
-	// it to the default window, so the API never rewrites 0 to a concrete number
-	// (w6/m116; keeping the default free to evolve without migrating Apps).
-	if _, err := svc.SetIdleTTL(context.Background(), "web", 0); err != nil {
 		t.Fatalf("SetIdleTTL(0): %v", err)
+	}
+	if v.IdleTTLSeconds != 0 {
+		t.Errorf("view IdleTTLSeconds = %d, want 0", v.IdleTTLSeconds)
 	}
 	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 0 {
 		t.Errorf("spec.idleTTLSeconds = %d, want 0 stored unrewritten (operator resolves it to the default)", got)
 	}
 }
 
-func TestSetIdleTTLOutOfRangeIsBadRequestAndNoOp(t *testing.T) {
+func TestSetIdleTTLRefusesEveryWindowButZeroAndChangesNothing(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Tier = "free"
 	svc, cl := newService(nil, app) // sampleApp starts with idleTTL unset (0)
 
-	for _, n := range []int32{-1, MaxIdleTTLSeconds + 1} {
-		if _, err := svc.SetIdleTTL(context.Background(), "web", n); !errors.Is(err, core.ErrBadRequest) {
-			t.Errorf("SetIdleTTL(%d) should be core.ErrBadRequest, got %v", n, err)
+	for _, n := range []int32{-1, 1, 900, 3600, 7 * 24 * 60 * 60} {
+		_, err := svc.SetIdleTTL(context.Background(), "web", n)
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), IdleTTLFixedMessage) {
+			t.Errorf("SetIdleTTL(%d) = %v, want core.ErrBadRequest with the fixed-window message", n, err)
 		}
 	}
 	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 0 {
@@ -1576,16 +1570,17 @@ func TestSetIdleTTLManagedAppWritesRowThenCR(t *testing.T) {
 	rec := &recordingStore{}
 	app := managedApp("web", "srv-1")
 	app.Spec.Tier = "free"
+	app.Spec.IdleTTLSeconds = 600
 	svc, cl := newService(rec, app)
 
-	if _, err := svc.SetIdleTTL(context.Background(), "web", 600); err != nil {
+	if _, err := svc.SetIdleTTL(context.Background(), "web", 0); err != nil {
 		t.Fatalf("SetIdleTTL: %v", err)
 	}
-	if len(rec.idleTTLCalls) != 1 || rec.idleTTLCalls[0].id != "srv-1" || rec.idleTTLCalls[0].seconds != 600 {
-		t.Fatalf("want row write [srv-1 600], got %v", rec.idleTTLCalls)
+	if len(rec.idleTTLCalls) != 1 || rec.idleTTLCalls[0].id != "srv-1" || rec.idleTTLCalls[0].seconds != 0 {
+		t.Fatalf("want row write [srv-1 0], got %v", rec.idleTTLCalls)
 	}
-	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 600 {
-		t.Errorf("CR spec.idleTTLSeconds = %d, want 600", got)
+	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 0 {
+		t.Errorf("CR spec.idleTTLSeconds = %d, want 0", got)
 	}
 }
 
@@ -1593,16 +1588,17 @@ func TestSetIdleTTLUnmanagedAppSkipsStore(t *testing.T) {
 	rec := &recordingStore{}
 	app := sampleApp("hand")
 	app.Spec.Tier = "free"
+	app.Spec.IdleTTLSeconds = 300
 	svc, cl := newService(rec, app)
 
-	if _, err := svc.SetIdleTTL(context.Background(), "hand", 300); err != nil {
+	if _, err := svc.SetIdleTTL(context.Background(), "hand", 0); err != nil {
 		t.Fatalf("SetIdleTTL: %v", err)
 	}
 	if len(rec.idleTTLCalls) != 0 {
 		t.Fatalf("unmanaged app must not touch the store, got %v", rec.idleTTLCalls)
 	}
-	if got := getApp(t, cl, "hand").Spec.IdleTTLSeconds; got != 300 {
-		t.Errorf("CR spec.idleTTLSeconds = %d, want 300", got)
+	if got := getApp(t, cl, "hand").Spec.IdleTTLSeconds; got != 0 {
+		t.Errorf("CR spec.idleTTLSeconds = %d, want 0", got)
 	}
 }
 

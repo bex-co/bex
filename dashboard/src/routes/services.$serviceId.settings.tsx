@@ -19,7 +19,6 @@ import { useServer } from "@/features/services/hooks/use-server";
 import { InstanceTypeRow } from "@/features/services/components/instance-type-row";
 import { FreeUsageNotice } from "@/features/services/components/free-service-notices";
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
-import { IdleTimeoutRow } from "@/features/services/components/idle-timeout-row";
 import {
   AutoDeployFieldRow,
   BuildDeploySection,
@@ -211,18 +210,11 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                       {service?.plan === "free" ? <FreeUsageNotice /> : null}
                     </div>
                   )}
-                  {/* Auto-sleep is a public-web-only feature: the row owns the
-                  eligibility predicate so every settings caller stays honest.
-                  Manual instance count lives on the Scaling tab beside
-                  autoscaling (w7/m43 — Render's placement). */}
-                  {service && (
-                    <IdleTimeoutRow
-                      serviceId={serviceId}
-                      serviceType={service.type}
-                      plan={service.plan}
-                      idleTTLSeconds={service.idleTTLSeconds ?? 0}
-                    />
-                  )}
+                  {/* No Idle timeout row: as on Render, a Free web service
+                  spins down after a fixed 15 minutes without traffic, which
+                  is not a setting (w1/m1124). Manual instance count lives on
+                  the Scaling tab beside autoscaling (w7/m43 — Render's
+                  placement). */}
                   {service && supportsMaxShutdownDelay(service) && (
                     <MaxShutdownDelayRow
                       serviceId={serviceId}

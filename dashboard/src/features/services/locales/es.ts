@@ -1812,45 +1812,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Actualizar",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsIdleTimeout": {
-    message: "Tiempo de inactividad",
-    description:
-      "Settings tab: label for the free-tier auto-sleep window control",
-  },
-  "services.settingsIdleTimeoutHint": {
-    message:
-      "Los servicios gratuitos entran en reposo tras este tiempo sin solicitudes HTTP públicas ni mensajes WebSocket, y se activan con la siguiente solicitud pública. Las solicitudes internas de otros servicios ni los mantienen activos ni los despiertan.",
-    description: "Settings tab: idle-timeout control help text (bex extension)",
-  },
-  "services.settingsIdleTimeoutPaid": {
-    message:
-      "Los servicios de pago permanecen siempre activos y nunca entran en reposo.",
-    description: "Settings tab: shown instead of the control on a paid plan",
-  },
-  "services.idleTimeoutDefault": {
-    message: "Valor predeterminado de la plataforma",
-    description: "Idle-timeout option: 0 seconds = the operator's own window",
-  },
-  "services.idleTimeoutMinutes": {
-    message: "{minutes} min",
-    description: "Idle-timeout option label in minutes",
-  },
-  "services.idleTimeoutHours": {
-    message: "{hours} h",
-    description: "Idle-timeout option label in hours",
-  },
-  "services.idleTimeoutSeconds": {
-    message: "{seconds} s",
-    description: "Idle-timeout option label in seconds (non-round values)",
-  },
-  "services.idleTimeoutSuccess": {
-    message: "Tiempo de inactividad actualizado.",
-    description: "Toast after setIdleTimeout succeeds",
-  },
-  "services.idleTimeoutError": {
-    message: "No se pudo actualizar el tiempo de inactividad.",
-    description: "Toast after setIdleTimeout fails",
-  },
   "services.settingsMaxShutdownDelay": {
     message: "Retraso máximo de apagado",
     description: "Settings row label for the graceful SIGTERM window",

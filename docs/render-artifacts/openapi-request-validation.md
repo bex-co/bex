@@ -86,7 +86,7 @@ Render leaves its object schemas open, so the existing Go request structs remain
 | operation family | accepted extension |
 | --- | --- |
 | service create | `builder`, `port`, top-level `plan`, `domains`, top-level `publishPath`, top-level `preDeployCommand`, `routes`, `headers`, body `dryRun` |
-| service update | `displayName`, top-level notification/subdomain/cron/health/pre-deploy conveniences, body `dryRun`, `serviceDetails.idleTTLSeconds` |
+| service update | `displayName`, top-level notification/subdomain/cron/health/pre-deploy conveniences, body `dryRun`, `serviceDetails.idleTTLSeconds` (only `0` is accepted since w1/m1124) |
 | Postgres create | `public`, `pooler`, body `dryRun`; bex hyphenated plan IDs |
 | Postgres update | `version`, body `dryRun`; bex hyphenated plan IDs |
 | Postgres recovery | `environmentId` honored identically to `create-postgres` (w5/m582); `datadogApiKey`/`datadogSite` stored and sent to Datadog, the key never read back; an unknown site is a named 400 (w2/130) |

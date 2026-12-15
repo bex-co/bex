@@ -1812,44 +1812,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Изменить",
     description: "Settings tab link to the compute-plan picker",
   },
-  "services.settingsIdleTimeout": {
-    message: "Тайм-аут простоя",
-    description:
-      "Settings tab: label for the free-tier auto-sleep window control",
-  },
-  "services.settingsIdleTimeoutHint": {
-    message:
-      "Бесплатные сервисы засыпают, если в течение этого времени нет публичных HTTP-запросов или сообщений WebSocket, и просыпаются при следующем публичном запросе. Внутренние запросы от других сервисов не удерживают их в рабочем состоянии и не будят их.",
-    description: "Settings tab: idle-timeout control help text (bex extension)",
-  },
-  "services.settingsIdleTimeoutPaid": {
-    message: "Платные сервисы работают постоянно и никогда не засыпают.",
-    description: "Settings tab: shown instead of the control on a paid plan",
-  },
-  "services.idleTimeoutDefault": {
-    message: "По умолчанию платформы",
-    description: "Idle-timeout option: 0 seconds = the operator's own window",
-  },
-  "services.idleTimeoutMinutes": {
-    message: "{minutes} мин",
-    description: "Idle-timeout option label in minutes",
-  },
-  "services.idleTimeoutHours": {
-    message: "{hours} ч",
-    description: "Idle-timeout option label in hours",
-  },
-  "services.idleTimeoutSeconds": {
-    message: "{seconds} с",
-    description: "Idle-timeout option label in seconds (non-round values)",
-  },
-  "services.idleTimeoutSuccess": {
-    message: "Тайм-аут простоя обновлён.",
-    description: "Toast after setIdleTimeout succeeds",
-  },
-  "services.idleTimeoutError": {
-    message: "Не удалось обновить тайм-аут простоя.",
-    description: "Toast after setIdleTimeout fails",
-  },
   "services.settingsMaxShutdownDelay": {
     message: "Макс. задержка остановки",
     description: "Settings row label for the graceful SIGTERM window",

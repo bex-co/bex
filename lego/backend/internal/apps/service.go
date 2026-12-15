@@ -792,12 +792,12 @@ type AppView struct {
 	// DataCenter is where the App runs (resourcemeta.ResourceDataCenter),
 	// served on GraphQL only (ADR128).
 	DataCenter datacenters.DataCenter `json:"-"`
-	// IdleTTLSeconds is how long a free-tier App may be idle before it
-	// auto-hibernates ("sleep = free", spec.idleTTLSeconds). 0 (or unset) means
-	// the platform default idle window (15 min); a positive value overrides it.
-	// A bex extension with no Render counterpart (Render's spin-down window is
-	// fixed) — the dashboard's Settings tab reads/writes it.
-	IdleTTLSeconds int32 `json:"idleTTLSeconds"`
+	// IdleTTLSeconds is the stored spin-down window (spec.idleTTLSeconds): 0,
+	// the platform's fixed 15 minutes, since no surface accepts another value
+	// and bex-api reset the stored ones at startup (w1/m1124). Only the
+	// deprecated GraphQL Service.idleTTLSeconds still reads it; Render's REST
+	// and MCP service bodies have no such field.
+	IdleTTLSeconds int32 `json:"-"`
 	// OwnerID is the workspace (tenant) this App belongs to — Render's `ownerId`
 	// scoping field (w6/m2/t004), read from the App CR's core.LabelTenant label
 	// (the same label List uses to scope to the caller's own tenant). Omitted
@@ -6239,29 +6239,18 @@ func (s *Service) recordInstanceCountChange(ctx context.Context, a *appv1alpha1.
 	}
 }
 
-// MaxIdleTTLSeconds bounds the idle-timeout a caller may set (7 days). Free-tier
-// Apps auto-hibernate after this many idle seconds; 0 (or unset) means the
-// platform default idle window (15 min). A generous ceiling — the point is
-// "sleep quickly to save money", not an indefinite keep-alive that would defeat
-// the free tier.
-const MaxIdleTTLSeconds int32 = 7 * 24 * 60 * 60
-
-// SetIdleTTL sets how long the App may idle before it auto-hibernates
-// (spec.idleTTLSeconds; "sleep = free", w1/m4). 0 (or unset) selects the
-// platform default idle window (15 min); a positive value overrides it. The
-// literal 0 is stored unchanged — the operator resolves it — so writing 0 never
-// rewrites the field to the default. A bex extension with no Render counterpart
-// — Render's free spin-down window is fixed — so it writes spec.idleTTLSeconds
-// the same row-first way as Scale (the projector owns the field). Positive
-// values are refused on non-web services and paid compute plans (only free web
-// services auto-sleep, matching autoSleepEligible in the operator; w34-routine/085);
-// 0 remains accepted on every type and plan so a legacy value can always be cleared.
+// SetIdleTTL clears a service's stored spin-down window (spec.idleTTLSeconds)
+// back to 0, the platform's fixed 15 minutes. It used to set a bex-only window
+// (w1/m4.5); Render's window is fixed, so every value but 0 is refused
+// (checkIdleTTL, w1/m1124) and this verb survives only so a client that echoes
+// 0 keeps working. It writes row-first, as Scale does (the projector owns the
+// field), and records idle_timeout_changed only when the stored value changed.
 func (s *Service) SetIdleTTL(ctx context.Context, name string, seconds int32) (AppView, error) {
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	if err := checkIdleTTL(a, seconds); err != nil {
+	if err := checkIdleTTL(seconds); err != nil {
 		return AppView{}, err
 	}
 	previous := a.Spec.IdleTTLSeconds

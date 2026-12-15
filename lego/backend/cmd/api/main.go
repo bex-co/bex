@@ -844,6 +844,10 @@ func main() {
 	// unreachable would be a far worse trade. It retries on the next start.
 	backfillMachineMemberships(ctx, st, deps.APIKeys)
 
+	// No surface accepts a spin-down window but Render's fixed 15 minutes any
+	// more (w1/m1124), so a service still holding an older one is reset here.
+	resetAppIdleTTLs(ctx, st)
+
 	configureRateLimiters(ctx, srv, cfg, st)
 
 	srv.MaxBodyBytes = cfg.MaxBodyBytes
@@ -2567,6 +2571,25 @@ func nonceStoreOrNil(st *store.PGStore) sshgateway.NonceStore {
 		return nil
 	}
 	return st
+}
+
+// resetAppIdleTTLs sets every stored spin-down window back to 0, the fixed 15
+// minutes (store.ResetAppIdleTTLs, w1/m1124), with one audit row for each
+// service it changes. It is idempotent, so it runs on every start; a failure
+// leaves the windows as they were, is logged, never fatal, and retried on the
+// next start. A DB-less run (st nil) has no rows.
+func resetAppIdleTTLs(ctx context.Context, st *store.PGStore) {
+	if st == nil {
+		return
+	}
+	reset, err := st.ResetAppIdleTTLs(ctx)
+	if err != nil {
+		log.Printf("bex-api: spin-down window reset: %v (retrying next start)", err)
+		return
+	}
+	if len(reset) > 0 {
+		log.Printf("bex-api: spin-down window reset: %d service(s) back to the fixed 15 minutes", len(reset))
+	}
 }
 
 // backfillMachineMemberships reclassifies the tenant_members rows of existing

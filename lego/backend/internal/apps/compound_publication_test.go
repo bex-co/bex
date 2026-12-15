@@ -427,10 +427,11 @@ func TestEveryRowWritesThroughTheStage(t *testing.T) {
 			a := preDeployApp()
 			a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
 			a.Spec.Replicas = 1
+			a.Spec.IdleTTLSeconds = 600 // a window an older bex stored; the patch clears it
 			return a
 		}(), ServicePatch{
 			MaintenanceBeforeFreeDowngrade: true, PreDeployBeforeFreeDowngrade: true, MaintenanceMode: &MaintenanceModeView{}, Plan: str("free"),
-			IdleTTLSeconds: i32(600), PreDeployCommand: str(""),
+			IdleTTLSeconds: i32(0), PreDeployCommand: str(""),
 		}},
 		{"cron schedule and command", cron(), ServicePatch{Schedule: str("*/5 * * * *"), Command: str("./job --all"), BuildCommand: str("make")}},
 		{"static publish path", static(), ServicePatch{PublishPath: str("public"), BuildCommand: str("npm run build")}},

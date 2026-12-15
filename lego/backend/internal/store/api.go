@@ -559,8 +559,10 @@ func appFromRequest(req CreateAppRequest) (App, error) {
 	if req.Replicas == 0 {
 		req.Replicas = 1
 	}
-	if req.IdleTTLSeconds < 0 {
-		return App{}, fmt.Errorf("%w: idleTTLSeconds must be >= 0", ErrInvalid)
+	// A Free web service spins down after Render's fixed 15 minutes (0); no
+	// surface sets another window (w1/m1124).
+	if req.IdleTTLSeconds != 0 {
+		return App{}, fmt.Errorf("%w: idleTTLSeconds must be 0", ErrInvalid)
 	}
 	if req.Branch == "" {
 		req.Branch = appv1alpha1.DefaultBranch

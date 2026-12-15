@@ -16,20 +16,21 @@ limitations under the License.
 
 package apps
 
-// idle_ttl_validation_test.go pins the service-type and compute-plan policy for
-// idleTTLSeconds (w34-routine/085): auto-sleep applies only to free web
-// services (matching autoSleepEligible in the operator), so positive
-// idleTTLSeconds values are refused with 400 across SetIdleTTL,
-// ApplyServicePatch, REST, GraphQL, and MCP for non-web types and paid plans —
-// including multi-field patches upgrading plan alongside idleTTLSeconds — while
-// 0 stays accepted on every type and plan so any legacy stored value can always
-// be cleared.
+// idle_ttl_validation_test.go pins w1/m1124: Render spins a Free web service
+// down after a fixed 15 minutes without inbound traffic and has no field for
+// the window, so bex refuses every idleTTLSeconds but 0 with one 400 on every
+// type and plan, through SetIdleTTL, ApplyServicePatch (dry run included),
+// REST PATCH, GraphQL setIdleTimeout and MCP update_service. 0 stays accepted
+// everywhere, so a client echoing the value it read keeps working and a
+// window an older bex stored can be cleared. A refusal changes nothing and
+// records nothing.
 
 import (
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,6 +42,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// refusedIdleTTLs are windows the pre-m1124 Settings presets, API and range
+// offered (15 minutes, an hour, the old 7-day ceiling), one second, and a
+// negative value.
+var refusedIdleTTLs = []int32{900, 3600, 7 * 24 * 60 * 60, 1, -1}
 
 func idleTTLFixtureApp(name, svcType, tier string, idleTTL int32) *appv1alpha1.App {
 	a := &appv1alpha1.App{
@@ -66,159 +72,103 @@ func idleTTLFixtureApp(name, svcType, tier string, idleTTL int32) *appv1alpha1.A
 	return a
 }
 
-func assertIdleTTLRefusal(t *testing.T, what string, err error, wantSubstr string) {
+func assertIdleTTLRefusal(t *testing.T, what string, err error) {
 	t.Helper()
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("%s = %v, want core.ErrBadRequest", what, err)
 	}
-	if !strings.Contains(err.Error(), wantSubstr) {
-		t.Errorf("%s error %q does not contain %q", what, err.Error(), wantSubstr)
+	if !strings.Contains(err.Error(), IdleTTLFixedMessage) {
+		t.Errorf("%s error %q does not carry %q", what, err.Error(), IdleTTLFixedMessage)
 	}
 }
 
-func TestIdleTTLValidationAcrossServiceTypesAndPlans(t *testing.T) {
+func TestIdleTTLIsFixedOnEveryServiceTypeAndPlan(t *testing.T) {
 	ctx := context.Background()
 	i32 := func(v int32) *int32 { return &v }
 	str := func(v string) *string { return &v }
 
-	t.Run("free web service accepts positive and zero values", func(t *testing.T) {
-		freeWeb := idleTTLFixtureApp("web-free", appv1alpha1.TypeWebService, "free", 0)
-		untieredWeb := rendertest.KubectlApplied(idleTTLFixtureApp("web-untiered", "", "", 0))
-		svc, cl := newService(nil, freeWeb, untieredWeb)
-
-		for _, name := range []string{"web-free", "web-untiered"} {
-			for _, ttl := range []int32{1, 120, MaxIdleTTLSeconds, 0} {
-				v, err := svc.ApplyServicePatchDryRun(ctx, name, ServicePatch{IdleTTLSeconds: i32(ttl)})
-				if err != nil || v.IdleTTLSeconds != ttl {
-					t.Fatalf("ApplyServicePatchDryRun(%s, %d) = %d, %v; want %d, nil", name, ttl, v.IdleTTLSeconds, err, ttl)
-				}
-				v, err = svc.ApplyServicePatch(ctx, name, ServicePatch{IdleTTLSeconds: i32(ttl)})
-				if err != nil || v.IdleTTLSeconds != ttl {
-					t.Fatalf("ApplyServicePatch(%s, %d) = %d, %v; want %d, nil", name, ttl, v.IdleTTLSeconds, err, ttl)
-				}
-				if got := getApp(t, cl, name).Spec.IdleTTLSeconds; got != ttl {
-					t.Fatalf("%s spec.idleTTLSeconds = %d, want %d", name, got, ttl)
-				}
-				v, err = svc.SetIdleTTL(ctx, name, ttl)
-				if err != nil || v.IdleTTLSeconds != ttl {
-					t.Fatalf("SetIdleTTL(%s, %d) = %d, %v; want %d, nil", name, ttl, v.IdleTTLSeconds, err, ttl)
-				}
+	cases := []struct {
+		name    string
+		svcType string
+		tier    string
+	}{
+		{"web-free", appv1alpha1.TypeWebService, "free"},
+		{"web-untiered", "", ""},
+		{"web-starter", appv1alpha1.TypeWebService, "starter"},
+		{"static", appv1alpha1.TypeStaticSite, "free"},
+		{"priv", appv1alpha1.TypePrivateService, "starter"},
+		{"worker", appv1alpha1.TypeBackgroundWorker, "starter"},
+		{"cron", appv1alpha1.TypeCronJob, "starter"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Seed a window an older bex stored, so a refusal is seen not to
+			// change it and 0 is seen to clear it.
+			app := idleTTLFixtureApp(tc.name, tc.svcType, tc.tier, 60)
+			if tc.svcType == "" {
+				app = rendertest.KubectlApplied(app)
 			}
+			svc, cl := newService(nil, app)
+			sink := &captureAuditSink{}
+			svc.Audit = sink
+
+			for _, ttl := range refusedIdleTTLs {
+				_, err := svc.SetIdleTTL(ctx, tc.name, ttl)
+				assertIdleTTLRefusal(t, "SetIdleTTL("+strconv.Itoa(int(ttl))+")", err)
+				_, err = svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(ttl)})
+				assertIdleTTLRefusal(t, "ApplyServicePatch("+strconv.Itoa(int(ttl))+")", err)
+				_, err = svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(ttl)})
+				assertIdleTTLRefusal(t, "ApplyServicePatchDryRun("+strconv.Itoa(int(ttl))+")", err)
+			}
+			if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 60 {
+				t.Fatalf("refused writes changed spec.idleTTLSeconds to %d, want 60", got)
+			}
+			if len(sink.events) != 0 {
+				t.Fatalf("refused writes recorded audit events: %+v", sink.events)
+			}
+
+			v, err := svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
+			if err != nil || v.IdleTTLSeconds != 0 {
+				t.Fatalf("ApplyServicePatchDryRun(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
+			}
+			v, err = svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
+			if err != nil || v.IdleTTLSeconds != 0 {
+				t.Fatalf("ApplyServicePatch(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
+			}
+			if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 0 {
+				t.Fatalf("clearing to 0 left spec.idleTTLSeconds = %d, want 0", got)
+			}
+			if _, err := svc.SetIdleTTL(ctx, tc.name, 0); err != nil {
+				t.Fatalf("SetIdleTTL(0): %v", err)
+			}
+		})
+	}
+
+	t.Run("a patch that also changes the plan is refused whole", func(t *testing.T) {
+		svc, cl := newService(nil, idleTTLFixtureApp("web-free", appv1alpha1.TypeWebService, "free", 0))
+		for _, plan := range []string{"starter", "free"} {
+			_, err := svc.ApplyServicePatch(ctx, "web-free", ServicePatch{Plan: str(plan), IdleTTLSeconds: i32(120)})
+			assertIdleTTLRefusal(t, "plan "+plan+" + idleTTLSeconds 120", err)
 		}
-	})
-
-	t.Run("non-web types and paid plans refuse positive values and allow clearing with zero", func(t *testing.T) {
-		cases := []struct {
-			name       string
-			svcType    string
-			tier       string
-			wantSubstr string
-		}{
-			{"static", appv1alpha1.TypeStaticSite, "free", "static_site"},
-			{"priv", appv1alpha1.TypePrivateService, "starter", "private_service"},
-			{"worker", appv1alpha1.TypeBackgroundWorker, "starter", "background_worker"},
-			{"cron", appv1alpha1.TypeCronJob, "starter", "cron_job"},
-			{"paid-starter", appv1alpha1.TypeWebService, "starter", "paid services do not auto-sleep"},
-			{"paid-pro", appv1alpha1.TypeWebService, "pro", "paid services do not auto-sleep"},
+		if got := getApp(t, cl, "web-free"); got.Spec.Tier != "free" || got.Spec.IdleTTLSeconds != 0 {
+			t.Fatalf("refused patch mutated web-free: tier=%q idleTTL=%d, want free/0", got.Spec.Tier, got.Spec.IdleTTLSeconds)
 		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				// Seed with a legacy stored value so we can verify both non-mutation
-				// on refusal and clearing back to 0.
-				svc, cl := newService(nil, idleTTLFixtureApp(tc.name, tc.svcType, tc.tier, 60))
-				sink := &captureAuditSink{}
-				svc.Audit = sink
-
-				_, err := svc.SetIdleTTL(ctx, tc.name, 120)
-				assertIdleTTLRefusal(t, "SetIdleTTL(120)", err, tc.wantSubstr)
-
-				_, err = svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(120)})
-				assertIdleTTLRefusal(t, "ApplyServicePatch(120)", err, tc.wantSubstr)
-
-				_, err = svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(120)})
-				assertIdleTTLRefusal(t, "ApplyServicePatchDryRun(120)", err, tc.wantSubstr)
-
-				if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 60 {
-					t.Fatalf("refused writes changed spec.idleTTLSeconds to %d, want 60", got)
-				}
-				if len(sink.events) != 0 {
-					t.Fatalf("refused writes recorded audit events: %+v", sink.events)
-				}
-
-				// Range check still fires for out-of-range values.
-				for _, bad := range []int32{-1, MaxIdleTTLSeconds + 1} {
-					_, err := svc.SetIdleTTL(ctx, tc.name, bad)
-					assertIdleTTLRefusal(t, "SetIdleTTL(out-of-range)", err, "0-")
-				}
-
-				// Clearing to 0 stays allowed across dryRun, ApplyServicePatch, and SetIdleTTL.
-				v, err := svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
-				if err != nil || v.IdleTTLSeconds != 0 {
-					t.Fatalf("ApplyServicePatchDryRun(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
-				}
-				v, err = svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
-				if err != nil || v.IdleTTLSeconds != 0 {
-					t.Fatalf("ApplyServicePatch(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
-				}
-				if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 0 {
-					t.Fatalf("clearing to 0 left spec.idleTTLSeconds = %d, want 0", got)
-				}
-				if _, err := svc.SetIdleTTL(ctx, tc.name, 0); err != nil {
-					t.Fatalf("SetIdleTTL(0): %v", err)
-				}
-			})
-		}
-	})
-
-	t.Run("multi-field patch combining plan and idleTTLSeconds validates against target plan", func(t *testing.T) {
-		freeWeb := idleTTLFixtureApp("web-free", appv1alpha1.TypeWebService, "free", 90)
-		paidWeb := idleTTLFixtureApp("web-paid", appv1alpha1.TypeWebService, "starter", 0)
-		svc, cl := newService(nil, freeWeb, paidWeb)
-
-		// Upgrading free -> starter + positive idleTTLSeconds is refused atomically.
-		patchUpgrade := ServicePatch{Plan: str("starter"), IdleTTLSeconds: i32(120)}
-		_, err := svc.ApplyServicePatchDryRun(ctx, "web-free", patchUpgrade)
-		assertIdleTTLRefusal(t, "upgrade+idleTTL dryRun", err, "paid services do not auto-sleep")
-
-		_, err = svc.ApplyServicePatch(ctx, "web-free", patchUpgrade)
-		assertIdleTTLRefusal(t, "upgrade+idleTTL live", err, "paid services do not auto-sleep")
-
-		afterRefusal := getApp(t, cl, "web-free")
-		if afterRefusal.Spec.Tier != "free" || afterRefusal.Spec.IdleTTLSeconds != 90 {
-			t.Fatalf("refused upgrade+idleTTL mutated web-free: tier=%q idleTTL=%d, want free/90",
-				afterRefusal.Spec.Tier, afterRefusal.Spec.IdleTTLSeconds)
-		}
-
-		// Upgrading free -> starter while clearing idleTTLSeconds to 0 succeeds.
 		v, err := svc.ApplyServicePatch(ctx, "web-free", ServicePatch{Plan: str("starter"), IdleTTLSeconds: i32(0)})
 		if err != nil || v.Plan != "starter" || v.IdleTTLSeconds != 0 {
-			t.Fatalf("upgrade+clear = plan=%q idleTTL=%d err=%v; want starter, 0, nil", v.Plan, v.IdleTTLSeconds, err)
-		}
-
-		// Downgrading starter -> free + positive idleTTLSeconds succeeds.
-		patchDowngrade := ServicePatch{Plan: str("free"), IdleTTLSeconds: i32(120)}
-		v, err = svc.ApplyServicePatchDryRun(ctx, "web-paid", patchDowngrade)
-		if err != nil || v.Plan != "free" || v.IdleTTLSeconds != 120 {
-			t.Fatalf("downgrade+idleTTL dryRun = plan=%q idleTTL=%d err=%v; want free, 120, nil", v.Plan, v.IdleTTLSeconds, err)
-		}
-		v, err = svc.ApplyServicePatch(ctx, "web-paid", patchDowngrade)
-		if err != nil || v.Plan != "free" || v.IdleTTLSeconds != 120 {
-			t.Fatalf("downgrade+idleTTL live = plan=%q idleTTL=%d err=%v; want free, 120, nil", v.Plan, v.IdleTTLSeconds, err)
+			t.Fatalf("plan starter + idleTTLSeconds 0 = plan=%q idleTTL=%d err=%v; want starter, 0, nil", v.Plan, v.IdleTTLSeconds, err)
 		}
 	})
 }
 
-func TestIdleTTLValidationAcrossRESTGraphQLAndMCP(t *testing.T) {
+// TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP is DoD 1 of w1/m1124: each
+// surface answers a positive window with the same 400 message and accepts 0.
+func TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	ctx := context.Background()
-	svc, cl := newService(
-		nil,
-		idleTTLFixtureApp("site", appv1alpha1.TypeStaticSite, "free", 60),
-		idleTTLFixtureApp("web-free", appv1alpha1.TypeWebService, "free", 0),
-		idleTTLFixtureApp("web-paid", appv1alpha1.TypeWebService, "starter", 60),
-	)
+	svc, cl := newService(nil, idleTTLFixtureApp("web", appv1alpha1.TypeWebService, "free", 60))
 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
+	rest := validated(t, mux)
 	schema := mustSchema(t, svc)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
@@ -233,109 +183,56 @@ func TestIdleTTLValidationAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}
 	defer func() { _ = cs.Close() }()
 
-	// 1. REST PATCH: static_site, paid web_service, and free->starter+idleTTL are rejected with 400.
-	restBad := []struct {
-		name       string
-		path       string
-		body       string
-		wantSubstr string
-	}{
-		{"static top-level dryRun", "/v1/services/site?dryRun=true", `{"idleTTLSeconds":120}`, "static_site"},
-		{"static nested live", "/v1/services/site", `{"serviceDetails":{"idleTTLSeconds":120}}`, "static_site"},
-		{"paid web dryRun", "/v1/services/web-paid?dryRun=true", `{"idleTTLSeconds":120}`, "paid services do not auto-sleep"},
-		{"paid web live", "/v1/services/web-paid", `{"serviceDetails":{"idleTTLSeconds":120}}`, "paid services do not auto-sleep"},
-		{"free upgrade+idleTTL dryRun", "/v1/services/web-free?dryRun=true", `{"idleTTLSeconds":120,"serviceDetails":{"plan":"starter"}}`, "paid services do not auto-sleep"},
-		{"free upgrade+idleTTL live", "/v1/services/web-free", `{"idleTTLSeconds":120,"serviceDetails":{"plan":"starter"}}`, "paid services do not auto-sleep"},
-	}
-	for _, tc := range restBad {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, tc.path, strings.NewReader(tc.body)))
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.wantSubstr) {
-			t.Errorf("REST PATCH %s = %d: %s; want 400 containing %q", tc.name, rec.Code, rec.Body.String(), tc.wantSubstr)
+	for _, ttl := range []int32{900, 3600, 7 * 24 * 60 * 60} {
+		n := strconv.Itoa(int(ttl))
+		for _, body := range []string{`{"idleTTLSeconds":` + n + `}`, `{"serviceDetails":{"idleTTLSeconds":` + n + `}}`} {
+			for _, path := range []string{"/v1/services/web", "/v1/services/web?dryRun=true"} {
+				rec := httptest.NewRecorder()
+				rest.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body)))
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), IdleTTLFixedMessage) {
+					t.Errorf("REST PATCH %s %s = %d: %s; want 400 with the fixed-window message", path, body, rec.Code, rec.Body.String())
+				}
+			}
+		}
+
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+			RequestString: `mutation { setIdleTimeout(id: "web", idleTTLSeconds: ` + n + `) { id } }`})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, IdleTTLFixedMessage) {
+			t.Errorf("GraphQL setIdleTimeout(%s) = errors=%v; want the fixed-window message", n, res.Errors)
+		}
+
+		for _, dryRun := range []bool{false, true} {
+			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service",
+				Arguments: map[string]any{"serviceId": "web", "idleTTLSeconds": ttl, "dryRun": dryRun}})
+			if err != nil {
+				t.Fatalf("MCP update_service(%s) transport err: %v", n, err)
+			}
+			if !out.IsError || !strings.Contains(mcpResultText(out), IdleTTLFixedMessage) {
+				t.Errorf("MCP update_service(%s, dryRun=%v) = isError=%v %q; want the fixed-window message", n, dryRun, out.IsError, mcpResultText(out))
+			}
 		}
 	}
-
-	// 2. GraphQL setIdleTimeout: static_site and paid web_service are rejected.
-	for _, tc := range []struct {
-		query      string
-		wantSubstr string
-	}{
-		{`mutation { setIdleTimeout(id: "site", idleTTLSeconds: 120) { id type idleTTLSeconds } }`, "static_site"},
-		{`mutation { setIdleTimeout(id: "web-paid", idleTTLSeconds: 120) { id type idleTTLSeconds } }`, "paid services do not auto-sleep"},
-	} {
-		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.query})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, tc.wantSubstr) {
-			t.Errorf("GraphQL %s = errors=%v data=%v; want error containing %q", tc.query, res.Errors, res.Data, tc.wantSubstr)
-		}
+	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 60 {
+		t.Fatalf("refused requests changed spec.idleTTLSeconds to %d, want 60", got)
 	}
 
-	// 3. MCP update_service: static_site, paid web_service, and free->starter+idleTTL are rejected.
-	mcpBad := []struct {
-		name       string
-		args       map[string]any
-		wantSubstr string
-	}{
-		{"static dryRun", map[string]any{"serviceId": "site", "idleTTLSeconds": 120, "dryRun": true}, "static_site"},
-		{"static live", map[string]any{"serviceId": "site", "idleTTLSeconds": 120}, "static_site"},
-		{"paid dryRun", map[string]any{"serviceId": "web-paid", "idleTTLSeconds": 120, "dryRun": true}, "paid services do not auto-sleep"},
-		{"paid live", map[string]any{"serviceId": "web-paid", "idleTTLSeconds": 120}, "paid services do not auto-sleep"},
-		{"free upgrade+idleTTL dryRun", map[string]any{"serviceId": "web-free", "plan": "starter", "idleTTLSeconds": 120, "dryRun": true}, "paid services do not auto-sleep"},
-		{"free upgrade+idleTTL live", map[string]any{"serviceId": "web-free", "plan": "starter", "idleTTLSeconds": 120}, "paid services do not auto-sleep"},
-	}
-	for _, tc := range mcpBad {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service", Arguments: tc.args})
-		if err != nil {
-			t.Fatalf("MCP %s transport err: %v", tc.name, err)
-		}
-		if !res.IsError || !strings.Contains(mcpResultText(res), tc.wantSubstr) {
-			t.Errorf("MCP %s = isError=%v text=%q; want error containing %q", tc.name, res.IsError, mcpResultText(res), tc.wantSubstr)
-		}
-	}
-
-	// None of the refused requests mutated any service.
-	if got := getApp(t, cl, "site").Spec.IdleTTLSeconds; got != 60 {
-		t.Fatalf("site spec.idleTTLSeconds = %d, want 60", got)
-	}
-	if got := getApp(t, cl, "web-paid").Spec.IdleTTLSeconds; got != 60 {
-		t.Fatalf("web-paid spec.idleTTLSeconds = %d, want 60", got)
-	}
-	if got := getApp(t, cl, "web-free"); got.Spec.Tier != "free" || got.Spec.IdleTTLSeconds != 0 {
-		t.Fatalf("web-free = tier=%q idleTTL=%d, want free/0", got.Spec.Tier, got.Spec.IdleTTLSeconds)
-	}
-
-	// 4. Positive controls: free web_service accepts 120, and clearing to 0 works across all three surfaces.
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "update_service",
-		Arguments: map[string]any{"serviceId": "web-free", "idleTTLSeconds": 120},
-	})
-	if err != nil || res.IsError {
-		t.Fatalf("MCP free web_service idleTTLSeconds=120 failed: err=%v isError=%v text=%q", err, res.IsError, mcpResultText(res))
-	}
-	if got := getApp(t, cl, "web-free").Spec.IdleTTLSeconds; got != 120 {
-		t.Fatalf("web-free spec.idleTTLSeconds = %d, want 120", got)
-	}
-
-	// Clear legacy values to 0 on static_site (REST), web-paid (GraphQL), and web-free (MCP).
+	// 0 is accepted on each surface; the first one clears the stored 60.
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/site", strings.NewReader(`{"idleTTLSeconds":0}`)))
-	if rec.Code != http.StatusOK || getApp(t, cl, "site").Spec.IdleTTLSeconds != 0 {
-		t.Fatalf("REST clear site idleTTLSeconds=0 = %d body=%s spec=%d", rec.Code, rec.Body.String(), getApp(t, cl, "site").Spec.IdleTTLSeconds)
+	rest.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/web", strings.NewReader(`{"serviceDetails":{"idleTTLSeconds":0}}`)))
+	if rec.Code != http.StatusOK || getApp(t, cl, "web").Spec.IdleTTLSeconds != 0 {
+		t.Fatalf("REST PATCH idleTTLSeconds 0 = %d %s, spec %d", rec.Code, rec.Body.String(), getApp(t, cl, "web").Spec.IdleTTLSeconds)
 	}
-
-	gqlRes := graphql.Do(graphql.Params{
-		Schema:        schema,
-		Context:       ctx,
-		RequestString: `mutation { setIdleTimeout(id: "web-paid", idleTTLSeconds: 0) { id idleTTLSeconds } }`,
-	})
-	if len(gqlRes.Errors) != 0 || getApp(t, cl, "web-paid").Spec.IdleTTLSeconds != 0 {
-		t.Fatalf("GraphQL clear web-paid idleTTLSeconds=0 = errors=%v spec=%d", gqlRes.Errors, getApp(t, cl, "web-paid").Spec.IdleTTLSeconds)
+	gql := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+		RequestString: `mutation { setIdleTimeout(id: "web", idleTTLSeconds: 0) { id idleTTLSeconds } }`})
+	if len(gql.Errors) != 0 {
+		t.Fatalf("GraphQL setIdleTimeout(0) = %v", gql.Errors)
 	}
-
-	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "update_service",
-		Arguments: map[string]any{"serviceId": "site", "idleTTLSeconds": 0, "dryRun": true},
-	})
-	if err != nil || res.IsError {
-		t.Fatalf("MCP clear site idleTTLSeconds=0 dryRun failed: err=%v isError=%v text=%q", err, res.IsError, mcpResultText(res))
+	if got := gql.Data.(map[string]any)["setIdleTimeout"].(map[string]any)["idleTTLSeconds"]; got != 0 {
+		t.Fatalf("deprecated Service.idleTTLSeconds reads %v, want 0", got)
+	}
+	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service",
+		Arguments: map[string]any{"serviceId": "web", "idleTTLSeconds": 0}})
+	if err != nil || out.IsError {
+		t.Fatalf("MCP update_service idleTTLSeconds 0 = err=%v isError=%v %q", err, out.IsError, mcpResultText(out))
 	}
 }

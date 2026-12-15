@@ -77,9 +77,9 @@ type patchServiceRequest struct {
 		} `json:"cache"`
 		MaintenanceMode json.RawMessage `json:"maintenanceMode"`
 		IPAllowList     json.RawMessage `json:"ipAllowList"`
-		// IdleTTLSeconds is a bex extra (Render has no idle-timeout field) — the
-		// free-tier auto-sleep window. A pointer so "absent" (leave unchanged) is
-		// distinct from an explicit 0 (restore the controller default).
+		// IdleTTLSeconds is not Render's: its Free spin-down window is a fixed
+		// 15 minutes. It is still read so a positive value gets checkIdleTTL's
+		// 400 instead of being ignored, and an echoed 0 is accepted (w1/m1124).
 		IdleTTLSeconds optionalIdleTTL `json:"idleTTLSeconds"`
 		// MaxShutdownDelaySeconds is Render's graceful SIGTERM window. The
 		// custom optional integer preserves omission for PATCH and returns a
@@ -105,8 +105,9 @@ type patchServiceRequest struct {
 	// can change it the same way (w4/m121). serviceDetails.port wins when both
 	// are sent.
 	Port *int32 `json:"port"`
-	// IdleTTLSeconds mirrors where the REST read returns it (the service's top
-	// level) so a read-modify-write round trip works (w4/455).
+	// IdleTTLSeconds is read at the top level too, where the REST read used to
+	// return it (w4/455), so an old read-modify-write client gets the same
+	// answer: 0 accepted, anything else checkIdleTTL's 400 (w1/m1124).
 	// serviceDetails.idleTTLSeconds wins when both are sent.
 	IdleTTLSeconds optionalIdleTTL `json:"idleTTLSeconds"`
 	// Image is present when the official CLI updates an image-backed service.

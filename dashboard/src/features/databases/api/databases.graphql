@@ -668,7 +668,6 @@ query PostgresAdminApps($databaseId: String!) {
       replicas
       revision
       plan
-      idleTTLSeconds
       repo
       branch
       registryCredentialId

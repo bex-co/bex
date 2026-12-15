@@ -155,7 +155,7 @@ func TestOperationalVerbsOpenNoDeploy(t *testing.T) {
 		verb func(svc *Service) error
 	}{
 		{"scale", func(svc *Service) error { _, err := svc.Scale(ctx, "web", 3); return err }},
-		{"idle ttl", func(svc *Service) error { _, err := svc.SetIdleTTL(ctx, "web", 300); return err }},
+		{"idle ttl", func(svc *Service) error { _, err := svc.SetIdleTTL(ctx, "web", 0); return err }},
 		{"display name", func(svc *Service) error { _, err := svc.SetDisplayName(ctx, "web", "Web"); return err }},
 		{"auto deploy", func(svc *Service) error { _, err := svc.SetAutoDeploy(ctx, "web", false); return err }},
 		{"notify on fail", func(svc *Service) error { _, err := svc.SetNotifyOnFail(ctx, "web", "ignore"); return err }},
@@ -168,6 +168,7 @@ func TestOperationalVerbsOpenNoDeploy(t *testing.T) {
 			if tc.name == "idle ttl" {
 				app.Spec.Tier = "free"
 				app.Spec.Replicas = 1
+				app.Spec.IdleTTLSeconds = 300 // cleared to 0, the one change left
 			}
 			svc, _ := newService(st, app)
 			if err := tc.verb(svc); err != nil {

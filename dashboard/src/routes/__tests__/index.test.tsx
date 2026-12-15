@@ -266,7 +266,6 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     replicas: 1,
     revision: "r1",
     plan: null,
-    idleTTLSeconds: null,
     schedule: null,
     command: null,
     runs: [],

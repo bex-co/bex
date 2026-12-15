@@ -38,10 +38,6 @@ import {
 } from "@/features/services/lib/format";
 import { edgeCachePlanState } from "@/features/services/lib/edge-cache-state";
 import {
-  autoSleepEligibleType,
-  planSleeps,
-} from "@/features/services/lib/idle-timeout";
-import {
   DEFAULT_SERVICE_PORT,
   settingsPort,
 } from "@/features/services/lib/port";
@@ -102,7 +98,6 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   registryCredentialId?: string | null;
   rootDir?: string | null;
   notificationsToSend?: string | null;
-  idleTTLSeconds?: number | null;
 };
 
 // A real-length fallback id so DisplayNameRow's hint wraps at the same column
@@ -181,20 +176,6 @@ function runtimeSelectLabelKey(service: SettingsSkeletonService): string {
   return isDockerBuild(service)
     ? "services.createRuntimeDocker"
     : "services.runtimePlaceholder";
-}
-
-function idleTimeoutLabel(
-  t: ReturnType<typeof useTranslations>["t"],
-  seconds: number,
-): string {
-  if (seconds === 0) return t("services.idleTimeoutDefault");
-  if (seconds % 3600 === 0) {
-    return t("services.idleTimeoutHours", { hours: seconds / 3600 });
-  }
-  if (seconds % 60 === 0) {
-    return t("services.idleTimeoutMinutes", { minutes: seconds / 60 });
-  }
-  return t("services.idleTimeoutSeconds", { seconds });
 }
 
 /**
@@ -342,7 +323,6 @@ function GeneralCardSkeleton({
   const cron = isCronType(service.type);
   const showDataCenter = Boolean(service.dataCenter);
   const showInstanceType = !staticSite && !cron;
-  const showIdleTimeout = autoSleepEligibleType(service.type);
   const showMaxShutdown = supportsMaxShutdownDelay(service);
   const hasDisk = Boolean(service.hasDisk);
 
@@ -386,42 +366,6 @@ function GeneralCardSkeleton({
               </div>
               {service.plan === "free" ? <FreeUsageNoticeSkeleton /> : null}
             </div>
-          ) : null}
-          {showIdleTimeout ? (
-            !planSleeps(service.plan ?? null) ? (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                <div>
-                  <div className="relative w-fit text-sm">
-                    <ReservedText>
-                      {t("services.settingsIdleTimeout")}
-                    </ReservedText>
-                  </div>
-                  <div className="relative mt-1 w-fit text-sm italic">
-                    <ReservedText>
-                      {t("services.settingsIdleTimeoutPaid")}
-                    </ReservedText>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                <div className="min-w-0">
-                  <div className="relative w-fit text-sm">
-                    <ReservedText>
-                      {t("services.settingsIdleTimeout")}
-                    </ReservedText>
-                  </div>
-                  <div className="relative mt-1 w-fit text-sm">
-                    <ReservedText>
-                      {t("services.settingsIdleTimeoutHint")}
-                    </ReservedText>
-                  </div>
-                </div>
-                <CompactSelectSkeleton
-                  label={idleTimeoutLabel(t, service.idleTTLSeconds ?? 0)}
-                />
-              </div>
-            )
           ) : null}
           {showMaxShutdown ? (
             <EditableFieldRowSkeleton

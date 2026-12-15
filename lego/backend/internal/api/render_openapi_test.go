@@ -387,7 +387,7 @@ func TestRenderRequestValidatorAcceptsExtensionsAndPreservesInput(t *testing.T) 
 		t.Fatalf("extensions: status=%d mutations=%d body=%s", w.Code, mutations, w.Body.String())
 	}
 
-	w = requestOpenAPITest(t, h, http.MethodPatch, "/v1/services/srv-test", "application/json", `{"serviceDetails":{"idleTTLSeconds":300}}`)
+	w = requestOpenAPITest(t, h, http.MethodPatch, "/v1/services/srv-test", "application/json", `{"serviceDetails":{"idleTTLSeconds":0}}`)
 	if w.Code != http.StatusNoContent || mutations != 2 {
 		t.Fatalf("idleTTLSeconds: status=%d mutations=%d body=%s", w.Code, mutations, w.Body.String())
 	}

@@ -229,7 +229,7 @@ One phrase per class, not per setter. The per-verb design exists so a confirm ty
 - **Disabling maintenance mode, and a URI-only edit** — restoring availability, the same reason `Resume` is exempt.
 - **A cron `schedule`-only change** — _when_ the job runs, not _what_ it runs. The protection guard splits these two. (Its role gate no longer does: since w9/m619 every cron update is a `can_create` setting.)
 - **`scaleService`** — the minimum is 1 replica, so scaling can never take the service offline. It is capacity, and capacity is billing.
-- **`setPlan`, `setIdleTimeout`** — billing and an operational timer; neither redefines the service nor removes it.
+- **`setPlan`, `setIdleTimeout`** — billing and an operational timer; neither redefines the service nor removes it. (`setIdleTimeout` accepts only `0` since w1/m1124.)
 - **`healthCheckPath`, `port`, `ipAllowList`, `renderSubdomainPolicy`, `autoDeploy`, `buildFilter`, `displayName`, notification settings** — reversible configuration with nothing to lose. A firewall edit is a firewall, per the datastore rule above.
 - **Environment variables and secret files** — the honest borderline. They change the service's _configuration_, not its identity, and they are the single most-edited control in the product; gating them would mean a typed phrase on nearly every save in a protected environment, which trains people to type the phrase without reading it. Revisit only with evidence of a real incident, not on symmetry.
 

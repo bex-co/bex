@@ -3,10 +3,8 @@ import {
   autoSleepEligible,
   autoSleepEligibleType,
   planSleeps,
-  idleTimeoutOptions,
-  IDLE_TIMEOUT_PRESETS,
   showsFreeSpinDownNotice,
-} from "@/features/services/lib/idle-timeout";
+} from "@/features/services/lib/auto-sleep";
 
 describe("auto-sleep eligibility", () => {
   it("only gives public web services an activator wake path", () => {
@@ -35,24 +33,6 @@ describe("planSleeps", () => {
     expect(planSleeps("free")).toBe(true);
     expect(planSleeps("starter")).toBe(false);
     expect(planSleeps("pro_plus")).toBe(false);
-  });
-});
-
-describe("idleTimeoutOptions", () => {
-  it("returns the presets when the current value is one of them", () => {
-    expect(idleTimeoutOptions(900)).toEqual([...IDLE_TIMEOUT_PRESETS]);
-  });
-
-  it("includes a non-preset current value (set via API/CLI) so it isn't dropped", () => {
-    const opts = idleTimeoutOptions(1234);
-    expect(opts).toContain(1234);
-    // sorted ascending, default (0) first
-    expect(opts[0]).toBe(0);
-    expect([...opts]).toEqual([...opts].sort((a, b) => a - b));
-  });
-
-  it("clamps a negative current value to 0 (no duplicate default)", () => {
-    expect(idleTimeoutOptions(-5)).toEqual([...IDLE_TIMEOUT_PRESETS]);
   });
 });
 

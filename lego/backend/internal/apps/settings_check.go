@@ -234,22 +234,23 @@ func normalizeHealthCheckPath(path string) (string, error) {
 	return trimmed, nil
 }
 
-// checkIdleTTL validates seconds for a. Auto-sleep applies only to free web
-// services (autoSleepEligible in the operator), so positive values are refused
-// on other service types and paid compute plans (w34-routine/085); 0 stays
-// allowed on every type and plan so a legacy stored value can always be cleared.
-func checkIdleTTL(a *appv1alpha1.App, seconds int32) error {
-	if seconds < 0 || seconds > MaxIdleTTLSeconds {
-		return fmt.Errorf("%w: idleTTLSeconds must be 0-%d", core.ErrBadRequest, MaxIdleTTLSeconds)
-	}
-	if seconds == 0 {
-		return nil
-	}
-	if t := effectiveType(a.Spec.Type); t != appv1alpha1.TypeWebService {
-		return fmt.Errorf("%w: idleTTLSeconds applies only to a free web_service; a %s does not auto-sleep", core.ErrBadRequest, t)
-	}
-	if !freeTier(a.Spec.Tier) {
-		return fmt.Errorf("%w: idleTTLSeconds applies only to a free web_service; paid services do not auto-sleep", core.ErrBadRequest)
+// IdleTTLFixedMessage is the one refusal REST PATCH, GraphQL setIdleTimeout
+// and MCP update_service give a non-zero idleTTLSeconds (w1/m1124). Render
+// spins a Free web service down after a fixed 15 minutes without inbound
+// traffic and has no field or control for the window
+// (render.com/docs/free § Spinning down on idle), so neither does bex.
+const IdleTTLFixedMessage = "idleTTLSeconds must be 0: a free web service spins down after 15 minutes without inbound traffic, as on Render, and the window cannot be changed"
+
+// idleTTLDeprecation marks GraphQL Service.idleTTLSeconds and setIdleTimeout
+// deprecated (w1/m1124).
+const idleTTLDeprecation = "A free web service spins down after a fixed 15 minutes without inbound traffic, as on Render. The window cannot be changed: this reads 0, and setIdleTimeout accepts only 0."
+
+// checkIdleTTL refuses every window but 0, the platform's 15 minutes, on every
+// service type and plan. 0 stays accepted so a client that echoes the field it
+// read keeps working.
+func checkIdleTTL(seconds int32) error {
+	if seconds != 0 {
+		return fmt.Errorf("%w: %s", core.ErrBadRequest, IdleTTLFixedMessage)
 	}
 	return nil
 }

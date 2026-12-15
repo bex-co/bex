@@ -1,5 +1,5 @@
 import { toDataCenterRef } from "@/common/lib/data-center";
-import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
+import { autoSleepEligible } from "@/features/services/lib/auto-sleep";
 import type { ServicesQuery, ServerQuery } from "@/graphql/definitions";
 import type {
   ServiceView,
@@ -202,7 +202,6 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     revision: s.revision ?? null,
     plan: s.plan ?? null,
     runningPlan: "runningPlan" in s ? s.runningPlan || null : null,
-    idleTTLSeconds: s.idleTTLSeconds ?? null,
     schedule: "schedule" in s ? (s.schedule ?? null) : null,
     command: "command" in s ? (s.command ?? null) : null,
     lastSuccessfulRunAt:
