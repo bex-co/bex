@@ -143,6 +143,7 @@ Develop against `.pm/w10/dev-10/`, this worker's own isolated stack on the share
 - [ ] **078** — [The invite dialogs offer an organization invite first, then a workspace invite, in one page load as Render's do](078.md) (~1h) ← from w10/m1115's Render parity check (t006), 2026-12-14
 - [ ] **079** — [Emailed invite links use Render's `/team-invite/<code>` and `/org-invite/<code>` paths](079.md) (~1h) ← from w10/m1115's Render parity check (t006), 2026-12-14
 - [ ] **080** — [A removed payment method stops paid intent until a card binds again, as Render's `PAYMENT_METHOD_REMOVED` does](080.md) (~2h) ← from w10/071's Render bundle read, 2026-12-14
+- [ ] **081** — [A Hobby workspace's Team section is Render's upgrade wall, with no Invite button](081.md) (~1h) ← from w10/073's Render bundle read, 2026-12-14
 
 - [ ] **012** — moved to **w21/m336** (2026-11-11): Billing lifecycle worker fails every tick with "no rows in result set" (11 workspaces stuck `enforcing`) → [`../w21/done/m336/`](../w21/done/m336/README.md)
 
