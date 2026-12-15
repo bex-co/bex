@@ -1202,3 +1202,38 @@ func TestDiskCapacityIdenticalAcrossRESTGraphQLMCP(t *testing.T) {
 		})
 	}
 }
+
+// A Postgres with high availability and two read replicas answers REST
+// replication-lag with exactly the two replicas' series, each labeled host
+// with its replica's id, as Render documents ("High availability standbys are
+// not included"); the primary's own cluster, which holds the HA standby, is
+// never asked for (w2/m910).
+func TestReplicationLagHostLabelsEachReadReplicaNotTheStandby(t *testing.T) {
+	const dbID = "dpg-hareplicas0000000000"
+	db := sampleDatabase(dbID, true)
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "east"}, {Name: "west"}}
+	svc := newService(nil, nil, db)
+	svc.ReplicationLag = func(_ context.Context, req ReplicationLagRequest) ([]MetricSeries, error) {
+		var out []MetricSeries
+		for _, cluster := range req.Clusters {
+			if cluster == dbID {
+				t.Errorf("replication-lag asked for the primary's cluster %s, which holds the HA standby", cluster)
+			}
+			out = append(out, MetricSeries{Labels: map[string]string{"instance": cluster + "-1"}, Unit: unitSeconds,
+				Points: []MetricPoint{{Timestamp: "2026-12-09T00:00:00Z", Value: 0.5}}})
+		}
+		return out, nil
+	}
+	rec := serveREST(svc, "/v1/metrics/replication-lag?resource="+dbID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST replication-lag => %d %s", rec.Code, rec.Body.String())
+	}
+	var hosts []string
+	for _, series := range seriesFrom(t, rec.Body.Bytes()) {
+		hosts = append(hosts, labelValue(series.Labels, "host"))
+	}
+	slices.Sort(hosts)
+	if want := []string{core.ReadReplicaID(dbID, "east"), core.ReadReplicaID(dbID, "west")}; !slices.Equal(hosts, want) {
+		t.Fatalf("REST replication-lag hosts = %q, want one series per read replica, %q", hosts, want)
+	}
+}
