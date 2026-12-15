@@ -30,8 +30,8 @@ import (
 )
 
 // A disk-bearing service's Recreate rollout (w6/m547): its next instance
-// prefers the volume's node, and its startup probe runs every second, each
-// adopted only on a pass that rolls anyway.
+// prefers the volume's node, and its startup probe runs every second (now
+// every service's, w22/m1175), each adopted only on a pass that rolls anyway.
 
 func diskProjectionApp(mutate ...func(*appv1alpha1.App)) *appv1alpha1.App {
 	return projectionApp(append([]func(*appv1alpha1.App){func(a *appv1alpha1.App) {
@@ -70,55 +70,75 @@ func preferredNodes(spec corev1.PodSpec) (nodes []string, requiredNode bool) {
 	return nodes, requiredNode
 }
 
-func TestDiskServiceProbesStartupEverySecondWithTheSameBudgets(t *testing.T) {
-	disk := appContainerOf(t, project(diskProjectionApp(), diskParams("")))
-	if got := disk.StartupProbe.PeriodSeconds; got != 1 {
-		t.Errorf("disk startup period = %ds, want 1s: under Recreate every second before the first passing check is downtime", got)
+// Every service with a startup check runs it every second with the 15-minute
+// budget (w6/m547 for a disk-bearing service, w22/m1175 for every other):
+// each second between the server listening and the first passing check is a
+// second the deploy waits to go live. Readiness and liveness keep their
+// periods, and a background worker still has no check.
+func TestEveryServiceProbesStartupEverySecondWithTheSameBudgets(t *testing.T) {
+	private := projectionApp(func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypePrivateService })
+	worker := webParams()
+	worker.worker = true
+	for _, tc := range []struct {
+		name string
+		app  *appv1alpha1.App
+		p    deploymentParams
+	}{
+		{"web service with a disk", diskProjectionApp(), diskParams("")},
+		{"web service", projectionApp(), webParams()},
+		{"web service with a health check path", projectionApp(func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/healthz" }), webParams()},
+		{"private service", private, webParams()},
+	} {
+		c := appContainerOf(t, project(tc.app, tc.p))
+		if got := c.StartupProbe.PeriodSeconds; got != 1 {
+			t.Errorf("%s: startup period = %ds, want 1s, so an instance passes within a second of answering", tc.name, got)
+		}
+		if got := c.StartupProbe.PeriodSeconds * c.StartupProbe.FailureThreshold; got != rolloutBudgetSeconds {
+			t.Errorf("%s: startup budget = %ds, want the %ds rollout budget", tc.name, got, rolloutBudgetSeconds)
+		}
+		if r := c.ReadinessProbe; r.PeriodSeconds != healthCheckReadinessPeriodSeconds || r.FailureThreshold != healthCheckReadinessFailureThreshold {
+			t.Errorf("%s: readiness = %ds × %d, want the unchanged %ds × %d", tc.name, r.PeriodSeconds, r.FailureThreshold,
+				healthCheckReadinessPeriodSeconds, healthCheckReadinessFailureThreshold)
+		}
+		if l := c.LivenessProbe; l.PeriodSeconds != healthCheckPeriodSeconds || l.PeriodSeconds*l.FailureThreshold != livenessRestartWindowSeconds {
+			t.Errorf("%s: liveness = %ds × %d, want the unchanged %ds period and %ds window", tc.name, l.PeriodSeconds, l.FailureThreshold,
+				healthCheckPeriodSeconds, livenessRestartWindowSeconds)
+		}
 	}
-	if got := disk.StartupProbe.PeriodSeconds * disk.StartupProbe.FailureThreshold; got != rolloutBudgetSeconds {
-		t.Errorf("disk startup budget = %ds, want the %ds rollout budget", got, rolloutBudgetSeconds)
-	}
-	if r := disk.ReadinessProbe; r.PeriodSeconds != healthCheckReadinessPeriodSeconds || r.FailureThreshold != healthCheckReadinessFailureThreshold {
-		t.Errorf("disk readiness = %ds × %d, want the unchanged %ds × %d", r.PeriodSeconds, r.FailureThreshold,
-			healthCheckReadinessPeriodSeconds, healthCheckReadinessFailureThreshold)
-	}
-	if l := disk.LivenessProbe; l.PeriodSeconds != healthCheckPeriodSeconds || l.PeriodSeconds*l.FailureThreshold != livenessRestartWindowSeconds {
-		t.Errorf("disk liveness = %ds × %d, want the unchanged %ds period and %ds window", l.PeriodSeconds, l.FailureThreshold,
-			healthCheckPeriodSeconds, livenessRestartWindowSeconds)
-	}
-
-	stateless := appContainerOf(t, project(projectionApp(), webParams()))
-	if s := stateless.StartupProbe; s.PeriodSeconds != healthCheckPeriodSeconds || s.FailureThreshold != healthCheckStartupFailureThreshold {
-		t.Errorf("stateless startup = %ds × %d, want the unchanged %ds × %d", s.PeriodSeconds, s.FailureThreshold,
-			healthCheckPeriodSeconds, healthCheckStartupFailureThreshold)
+	if c := appContainerOf(t, project(projectionApp(func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeBackgroundWorker }), worker)); c.StartupProbe != nil {
+		t.Errorf("a background worker got a startup check: %+v", c.StartupProbe)
 	}
 }
 
-// The operator upgrade that ships the 1s period must not Recreate every disk
-// service at once: a stored 10s template keeps it until the next roll.
-func TestDiskStartupPeriodIsAdoptedLazily(t *testing.T) {
-	app := diskProjectionApp()
-	stored := project(app, diskParams(""))
-	probe := stored.Spec.Template.Spec.Containers[0].StartupProbe
-	probe.PeriodSeconds, probe.FailureThreshold = healthCheckPeriodSeconds, healthCheckStartupFailureThreshold
+// The operator upgrade that ships the 1s period must not roll every service,
+// or Recreate every disk service, at once: a stored 10s template keeps it
+// until the service's next deploy, restart or settings change.
+func TestStartupPeriodIsAdoptedLazily(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		app  func(...func(*appv1alpha1.App)) *appv1alpha1.App
+		p    deploymentParams
+	}{
+		{"with a disk", diskProjectionApp, diskParams("")},
+		{"without a disk", projectionApp, webParams()},
+	} {
+		app := tc.app()
+		stored := project(app, tc.p)
+		probe := stored.Spec.Template.Spec.Containers[0].StartupProbe
+		probe.PeriodSeconds, probe.FailureThreshold = 10, rolloutBudgetSeconds/10
 
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, app, diskParams(""))
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatal("an unchanged disk App's template changed on upgrade; that would Recreate every disk service at once")
-	}
+		upgraded := stored.DeepCopy()
+		applyDeploymentSpec(upgraded, app, tc.p)
+		if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
+			t.Fatalf("%s: an unchanged App's template changed on upgrade; that would roll every service at once", tc.name)
+		}
 
-	next := stored.DeepCopy()
-	applyDeploymentSpec(next, diskProjectionApp(restartedAt("2026-11-21T00:00:00Z")), diskParams(""))
-	if got := appContainerOf(t, next).StartupProbe.PeriodSeconds; got != diskStartupPeriodSeconds {
-		t.Errorf("the rolling pass startup period = %ds, want %ds", got, diskStartupPeriodSeconds)
-	}
-
-	// Detaching the disk rolls the template anyway and restores 10s.
-	detached := next.DeepCopy()
-	applyDeploymentSpec(detached, projectionApp(restartedAt("2026-11-21T00:00:00Z")), webParams())
-	if got := appContainerOf(t, detached).StartupProbe.PeriodSeconds; got != healthCheckPeriodSeconds {
-		t.Errorf("after detaching the disk the startup period = %ds, want %ds", got, healthCheckPeriodSeconds)
+		next := stored.DeepCopy()
+		applyDeploymentSpec(next, tc.app(restartedAt("2026-12-15T00:00:00Z")), tc.p)
+		if got := appContainerOf(t, next).StartupProbe; got.PeriodSeconds != startupPeriodSeconds || got.FailureThreshold != healthCheckStartupFailureThreshold {
+			t.Errorf("%s: the rolling pass startup check = %ds × %d, want %ds × %d", tc.name, got.PeriodSeconds, got.FailureThreshold,
+				startupPeriodSeconds, healthCheckStartupFailureThreshold)
+		}
 	}
 }
 

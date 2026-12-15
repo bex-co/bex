@@ -87,11 +87,12 @@ func currentRevisionPodsReady(
 //
 // Render pulls an instance from rotation after 15s of consecutive failed
 // checks, so the readiness probe runs every 5s and fails after 3 (w8/189; it
-// kept Kubernetes' 10s period, a 30s removal, until then). Startup and liveness
-// stay on a 10s period: they spend the 15-minute rollout and 60-second restart
-// budgets, which their derived thresholds keep exact. Existing Deployments
-// adopt the 5s readiness period on the pass that changes their template for
-// another reason, not on operator upgrade (applyDeploymentSpec).
+// kept Kubernetes' 10s period, a 30s removal, until then). Startup runs every
+// second and liveness every 10s: they spend the 15-minute rollout and 60-second
+// restart budgets, which their derived thresholds keep exact. Existing
+// Deployments adopt the 5s readiness and 1s startup periods on the pass that
+// changes their template for another reason, not on operator upgrade
+// (applyDeploymentSpec).
 const (
 	// healthCheckTimeoutSeconds is Render's budget: "Render considers a check
 	// successful if the instance responds with a 2xx or 3xx status code within
@@ -100,7 +101,7 @@ const (
 	// flapping pod rather than an honest failure.
 	healthCheckTimeoutSeconds int32 = 5
 
-	// healthCheckPeriodSeconds is how often the startup and liveness probes run.
+	// healthCheckPeriodSeconds is how often the liveness probe runs.
 	healthCheckPeriodSeconds int32 = 10
 
 	// healthCheckReadinessPeriodSeconds is how often the readiness probe runs.
@@ -140,19 +141,20 @@ const (
 	// unrelated choices, none of them Render's.
 	rolloutBudgetSeconds = int32(deploybudgets.RolloutBudget / time.Second)
 
-	// healthCheckStartupFailureThreshold spends rolloutBudgetSeconds at
-	// healthCheckPeriodSeconds. Derived, never written as a literal, so the
-	// budget cannot drift away from progressDeadlineSeconds.
-	healthCheckStartupFailureThreshold = rolloutBudgetSeconds / healthCheckPeriodSeconds
+	// startupPeriodSeconds is how often the startup probe runs while an
+	// instance starts. Every second between the server listening and the first
+	// passing check delays the deploy: at 10s, production's disk deploys spent
+	// 7-9s of their downtime there (w6/m547 t001), and every other web deploy
+	// went live 8.5s (p50) after its app started (w22/m1175). The probe stops
+	// once it passes, so the extra checks run only during a start. Readiness
+	// keeps its 5s period, because the kubelet runs it as soon as startup
+	// passes. Liveness keeps 10s.
+	startupPeriodSeconds int32 = 1
 
-	// diskStartupPeriodSeconds is a disk-bearing service's startup probe
-	// period. Under Recreate no instance serves while the new one starts, so
-	// every second between the server listening and the first passing check
-	// is downtime: at 10s, production's disk deploys spent 7-9s of their
-	// window there (w6/m547 t001). Readiness keeps its 5s period, because the
-	// kubelet runs it as soon as startup passes. Liveness keeps 10s. The
-	// threshold derives from the same 15-minute budget, like the others.
-	diskStartupPeriodSeconds int32 = 1
+	// healthCheckStartupFailureThreshold spends rolloutBudgetSeconds at
+	// startupPeriodSeconds. Derived, never written as a literal, so the
+	// budget cannot drift away from progressDeadlineSeconds.
+	healthCheckStartupFailureThreshold = rolloutBudgetSeconds / startupPeriodSeconds
 
 	// livenessRestartWindowSeconds is Render's restart stage: a check that
 	// keeps failing for 60 seconds gets the instance restarted.
@@ -165,15 +167,6 @@ const (
 	// Kubernetes' default threshold of 3 (30s), half the documented window.
 	healthCheckLivenessFailureThreshold = livenessRestartWindowSeconds / healthCheckPeriodSeconds
 )
-
-// startupPeriodFor is the startup probe period an App's pods get: 1s for a
-// disk-bearing service (Recreate), 10s for every other one.
-func startupPeriodFor(app *appv1alpha1.App) int32 {
-	if app.Spec.Disk != nil {
-		return diskStartupPeriodSeconds
-	}
-	return healthCheckPeriodSeconds
-}
 
 // deploymentParams bundles the inputs the Deployment projection needs beyond
 // the App itself — the reconcile-time decisions (which image won, how many
@@ -245,7 +238,7 @@ type deploymentParams struct {
 	// template still carries its previous one (applyDeploymentSpec); 0 = current.
 	readinessPeriod int32
 	// startupPeriod overrides the startup probe period the same way
-	// (startupPeriodFor); 0 = current.
+	// (startupPeriodSeconds); 0 = current.
 	startupPeriod int32
 	// diskNode is the node a disk-bearing App's volume is attached to, which
 	// its next instance prefers (preferDiskNode); "" for none known.
@@ -570,7 +563,7 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 				handler = healthProbeExecHandler(httpPath, p.port, probeHost)
 			}
 		}
-		startupPeriod := cmp.Or(p.startupPeriod, startupPeriodFor(app))
+		startupPeriod := cmp.Or(p.startupPeriod, startupPeriodSeconds)
 		container.StartupProbe = &corev1.Probe{
 			ProbeHandler:     handler,
 			TimeoutSeconds:   healthCheckTimeoutSeconds,
@@ -942,14 +935,15 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// change for another reason.
 	keptCache := keptEdgeCache(stored)
 	cacheStale := keptCache != nil
-	// A disk-bearing App's 1s startup period (w6/m547) is adopted the
-	// same way, so the operator upgrade that ships it costs no disk
-	// service a Recreate. So is its node preference, which follows the
+	// The 1s startup period (w6/m547 for a disk-bearing App, w22/m1175
+	// for every other) is adopted the same way, so the operator upgrade
+	// that ships it rolls no service and costs no disk service a
+	// Recreate. So is a disk's node preference, which follows the
 	// volume only on a pass that rolls anyway: a hint that changed the
 	// template by itself would roll the instance it describes. With no
 	// instance on a node to read, the stored preference stands.
 	keptStartup := storedStartupPeriod(stored.Spec)
-	startupStale := !p.worker && keptStartup != startupPeriodFor(app)
+	startupStale := !p.worker && keptStartup != startupPeriodSeconds
 	keptNode := storedDiskNode(stored.Spec)
 	if p.diskNode == "" {
 		p.diskNode = keptNode

@@ -410,6 +410,9 @@ type AppReconciler struct {
 	privatePortSwept chan event.GenericEvent
 	// portCandidate remembers the lone port a scan found until a second scan agrees.
 	portCandidate sync.Map // "<ns>/<name>" -> int
+	// httpReadyScanned is the web image candidate each App's HTTP port was
+	// last looked for at Ready, inside the grace (httpPortAtReady).
+	httpReadyScanned sync.Map // "<ns>/<name>" -> types.UID of the pod
 	// portHint keeps the last scan's stall hint for the passes between scans.
 	portHint sync.Map // "<ns>/<name>" -> scannedHint
 	// healthCheckRead spaces the reads of an instance's Unhealthy events

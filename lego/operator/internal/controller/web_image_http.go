@@ -31,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -159,7 +160,13 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 		return false, ""
 	}
 	pod, started := r.webImageCandidate(ctx, dep)
-	if pod == nil || (time.Since(started) < portDetectGrace && !detectsAtReady(dep, pod)) {
+	if pod == nil {
+		return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortWaiting)
+	}
+	if time.Since(started) < portDetectGrace && !detectsAtReady(dep, pod) {
+		if port := r.httpPortAtReady(ctx, app, pod); port > 0 && chooseWebHTTPPort(app.Status.ImageNetwork, port, appv1alpha1.HTTPSelectionDetected) {
+			return true, detectedWebHTTPPort(ctx, app, port)
+		}
 		return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortWaiting)
 	}
 	key := "http/" + app.Namespace + "/" + app.Name
@@ -201,9 +208,7 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 			return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortLimit)
 		}
 		r.portScanned.Delete(key)
-		message := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortDetected, portParam(port))
-		logf.FromContext(ctx).Info(message, "app", app.Name)
-		return true, message // reproject probes and routing on the chosen port first
+		return true, detectedWebHTTPPort(ctx, app, port) // reproject probes and routing on the chosen port first
 	}
 	fallback := int32(0)
 	if !inWindow {
@@ -236,6 +241,50 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 		network.HTTPSelection = appv1alpha1.HTTPSelectionFallback // on the primary: the port found does not fit
 	}
 	return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortFallback, portParam(network.PrimaryPort))
+}
+
+// httpPortAtReady is the HTTP port a rolling candidate is served on before
+// portDetectGrace has passed, or 0 while the grace still decides (w22/m1175).
+// The grace exists for an image that opens its HTTP port after another one,
+// as RabbitMQ opens epmd's 4369 first (w8/m141). When the lowest port the
+// instance listens on already answers HTTP, and it is the port the scan after
+// the grace would choose (the lowest declared port answering HTTP, else the
+// lowest listener that does), waiting cannot change the choice. So the
+// candidate is looked at once, when it is Ready, and only with its node's
+// reader, which names every listener: a sweep cannot tell a closed port from
+// one it missed, and a sweep per candidate is the load w6/m530 removed.
+// Render's reserved ports are no listener here, as in the scan.
+func (r *AppReconciler) httpPortAtReady(ctx context.Context, app *appv1alpha1.App, pod *corev1.Pod) int32 {
+	if r.Listeners == nil || !podReady(pod) {
+		return 0
+	}
+	key := app.Namespace + "/" + app.Name
+	if scanned, ok := r.httpReadyScanned.Load(key); ok && scanned.(types.UID) == pod.UID {
+		return 0
+	}
+	r.httpReadyScanned.Store(key, pod.UID)
+	open, err := r.readerListeners(ctx, pod)
+	candidates := httpCandidates(open.Ports)
+	if err != nil || len(candidates) == 0 {
+		return 0
+	}
+	host := healthProbeHost(app, r.BaseDomain)
+	found, err := httpport.Probe(ctx, pod.Status.PodIP, host, app.Status.ImageNetwork.Ports)
+	if err == nil && found.Port == 0 {
+		found, err = httpport.Probe(ctx, pod.Status.PodIP, host, candidates)
+	}
+	if err != nil || found.Port != candidates[0] || found.Unanswered != 0 {
+		return 0
+	}
+	return found.Port
+}
+
+// detectedWebHTTPPort is the deploy reason that names port as the release's
+// HTTP port, which the operator's log records too.
+func detectedWebHTTPPort(ctx context.Context, app *appv1alpha1.App, port int32) string {
+	message := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortDetected, portParam(port))
+	logf.FromContext(ctx).Info(message, "app", app.Name)
+	return message
 }
 
 // chooseWebHTTPPort makes port network's primary with selection, publishing
@@ -291,8 +340,9 @@ func webHTTPFallbackPort(network *appv1alpha1.ImageNetworkStatus, open []int32, 
 // means its probe found a listener, so a server that listens at once is probed
 // at once, and the lowest port answering HTTP then wins, as Render detects the
 // port as the instance starts and serves the first one it finds. A rolling
-// release keeps the grace: its serving pods carry the traffic meanwhile, and a
-// lower HTTP port that binds later still wins (w8/205).
+// release keeps the grace, so a lower HTTP port that binds later still wins
+// (w8/205), unless the lowest port it listens on at Ready already answers HTTP
+// (httpPortAtReady, w22/m1175).
 func detectsAtReady(dep *appsv1.Deployment, pod *corev1.Pod) bool {
 	return dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType && podReady(pod)
 }

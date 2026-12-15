@@ -63,7 +63,7 @@ func TestRolloutDeadlineStoresItsVerdictBeforeRestoringTheServedRelease(t *testi
 			Name: appContainerName,
 			StartupProbe: &corev1.Probe{
 				ProbeHandler:   healthProbeExecHandler("/hang", 10000, ""),
-				TimeoutSeconds: healthCheckTimeoutSeconds, PeriodSeconds: healthCheckPeriodSeconds,
+				TimeoutSeconds: healthCheckTimeoutSeconds, PeriodSeconds: startupPeriodSeconds,
 				FailureThreshold: healthCheckStartupFailureThreshold,
 			},
 		}}},

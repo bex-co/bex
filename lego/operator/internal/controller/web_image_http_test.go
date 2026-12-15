@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -246,7 +248,20 @@ func TestWebHTTPDiscoveryKeepsPriorServingEvidenceWithoutPromotingReadyCandidate
 // lowerAnswer on the lower port and a fast 404 on the higher one.
 func pairedHTTPListeners(t *testing.T, lowerAnswer func(net.Conn)) (lower, higher int32) {
 	t.Helper()
-	listeners := make([]net.Listener, 2)
+	ports := loopbackListeners(t, lowerAnswer, answer404)
+	return ports[0], ports[1]
+}
+
+// answer404 is an HTTP listener's fast answer.
+func answer404(conn net.Conn) { _, _ = io.WriteString(conn, "HTTP/1.1 404 Not Found\r\n") }
+
+// loopbackListeners starts one loopback listener per answer, lowest port
+// first, and answers each request on the i-th port with answers[i]; an answer
+// that writes nothing closes the connection unanswered, as a listener that
+// speaks another protocol does.
+func loopbackListeners(t *testing.T, answers ...func(net.Conn)) []int32 {
+	t.Helper()
+	listeners := make([]net.Listener, len(answers))
 	for i := range listeners {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -254,9 +269,9 @@ func pairedHTTPListeners(t *testing.T, lowerAnswer func(net.Conn)) (lower, highe
 		}
 		listeners[i] = l
 	}
-	if listeners[0].Addr().(*net.TCPAddr).Port > listeners[1].Addr().(*net.TCPAddr).Port {
-		listeners[0], listeners[1] = listeners[1], listeners[0]
-	}
+	slices.SortFunc(listeners, func(a, b net.Listener) int {
+		return a.Addr().(*net.TCPAddr).Port - b.Addr().(*net.TCPAddr).Port
+	})
 	var mu sync.Mutex
 	active := make(map[net.Conn]struct{})
 	var handlers, accepting sync.WaitGroup
@@ -276,11 +291,7 @@ func pairedHTTPListeners(t *testing.T, lowerAnswer func(net.Conn)) (lower, highe
 					if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
 						return
 					}
-					if i == 0 {
-						lowerAnswer(conn)
-						return
-					}
-					_, _ = io.WriteString(conn, "HTTP/1.1 404 Not Found\r\n")
+					answers[i](conn)
 				})
 			}
 		})
@@ -297,7 +308,11 @@ func pairedHTTPListeners(t *testing.T, lowerAnswer func(net.Conn)) (lower, highe
 		mu.Unlock()
 		handlers.Wait()
 	})
-	return int32(listeners[0].Addr().(*net.TCPAddr).Port), int32(listeners[1].Addr().(*net.TCPAddr).Port)
+	ports := make([]int32, len(listeners))
+	for i, l := range listeners {
+		ports[i] = int32(l.Addr().(*net.TCPAddr).Port)
+	}
+	return ports
 }
 
 // w8/m141 t007: RabbitMQ without PORT chose Prometheus 15692 when the
@@ -429,8 +444,10 @@ func TestWebImageHTTPUsesTheListenerAPartialScanFound(t *testing.T) {
 // A disk service rolls with Recreate, so nothing serves while its candidate
 // starts: the candidate's HTTP port is looked for once it is Ready, not 20 s
 // after it started, and the pass that finds it is followed at once by the one
-// that projects and promotes it (w6/162). A candidate not Ready yet, and a
-// rolling one inside the grace, keep waiting at the old cadence.
+// that projects and promotes it (w6/162). A rolling candidate is too once its
+// node's reader names the lowest port it listens on and that port answers
+// HTTP (w22/m1175). A candidate not Ready yet, and a rolling one whose
+// listeners cannot be read, keep waiting at the old cadence.
 func TestWebHTTPRecreateCandidateIsProbedOnceReady(t *testing.T) {
 	httpPort := int32(httpListenerPort(t))
 	const waitingText = "Waiting for the container to start before detecting its HTTP port"
@@ -438,12 +455,16 @@ func TestWebHTTPRecreateCandidateIsProbedOnceReady(t *testing.T) {
 		name      string
 		strategy  appsv1.DeploymentStrategyType
 		ready     bool
+		reader    ListenerSource
 		selection string
 		requeue   time.Duration
 	}{
-		{"recreate, Ready", appsv1.RecreateDeploymentStrategyType, true, appv1alpha1.HTTPSelectionDetected, webHTTPChosenRequeue},
-		{"recreate, starting", appsv1.RecreateDeploymentStrategyType, false, "", 5 * time.Second},
-		{"rolling, Ready", appsv1.RollingUpdateDeploymentStrategyType, true, "", 5 * time.Second},
+		{"recreate, Ready", appsv1.RecreateDeploymentStrategyType, true, nil, appv1alpha1.HTTPSelectionDetected, webHTTPChosenRequeue},
+		{"recreate, starting", appsv1.RecreateDeploymentStrategyType, false, nil, "", 5 * time.Second},
+		{"rolling, Ready, its only listener answers HTTP", appsv1.RollingUpdateDeploymentStrategyType, true, &cannedListeners{open: []int{int(httpPort)}}, appv1alpha1.HTTPSelectionDetected, webHTTPChosenRequeue},
+		{"rolling, starting", appsv1.RollingUpdateDeploymentStrategyType, false, &cannedListeners{open: []int{int(httpPort)}}, "", 5 * time.Second},
+		{"rolling, Ready, no reader", appsv1.RollingUpdateDeploymentStrategyType, true, nil, "", 5 * time.Second},
+		{"rolling, Ready, its node runs no reader", appsv1.RollingUpdateDeploymentStrategyType, true, &cannedListeners{err: errNoListenerReader}, "", 5 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appv1alpha1.App{
@@ -469,7 +490,7 @@ func TestWebHTTPRecreateCandidateIsProbedOnceReady(t *testing.T) {
 			dep.Status.Conditions = nil
 			dep.Spec.Strategy.Type = tc.strategy
 			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, pod).WithStatusSubresource(app).Build()
-			r := &AppReconciler{Client: cl, PortScanner: &cannedScanner{}}
+			r := &AppReconciler{Client: cl, PortScanner: &cannedScanner{}, Listeners: tc.reader}
 			res, halt, err := r.reportDeploymentStarting(t.Context(), app, dep, app.Spec.Image, int(httpPort), true)
 			if err != nil || !halt {
 				t.Fatalf("halt=%v err=%v, want the pass to stop at HTTP selection", halt, err)
@@ -487,4 +508,125 @@ func TestWebHTTPRecreateCandidateIsProbedOnceReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A rolling candidate is served at Ready only on the port the scan after the
+// grace would choose, and only when that port is the lowest it listens on
+// (w22/m1175). An image shaped like RabbitMQ keeps the grace: epmd's binary
+// listener opens first, so its HTTP port is chosen after the grace, whether it
+// already answers at Ready or opens later (w8/m141). So does an image whose
+// lowest listener answers HTTP while a higher declared port does too, which
+// the scan after the grace picks. A candidate is looked at once, a node
+// without a reader is never swept for it, and a configured port is not
+// looked for at all.
+func TestWebHTTPRollingCandidateKeepsTheGraceUnlessItsLowestListenerAnswersHTTP(t *testing.T) {
+	var opened atomic.Bool
+	closes := func(net.Conn) {} // a binary protocol drops the request unanswered
+	late := func(conn net.Conn) {
+		if opened.Load() {
+			answer404(conn)
+		}
+	}
+	ports := loopbackListeners(t, closes, late, answer404)
+	epmd, management, other := ports[0], ports[1], ports[2]
+	waiting := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortWaiting)
+	detected := func(port int32) string {
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortDetected, portParam(port))
+	}
+	fixture := func(t *testing.T, started time.Duration, reader *cannedListeners, network appv1alpha1.ImageNetworkStatus) (*AppReconciler, *appv1alpha1.App, *appsv1.Deployment, *cannedScanner) {
+		t.Helper()
+		scanner := &cannedScanner{}
+		r, app, dep := detectFixture(t, started, scanner, func(a *appv1alpha1.App, pod *corev1.Pod) {
+			a.Spec.Type = appv1alpha1.TypeWebService
+			a.Spec.PortMode = appv1alpha1.PortModeWebImageV1
+			a.Status.ImageNetwork = &network
+			pod.UID = "pod-1"
+			pod.Status.PodIP = "127.0.0.1"
+			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		})
+		r.Listeners = reader
+		return r, app, dep, scanner
+	}
+	declared := func(ports ...int32) appv1alpha1.ImageNetworkStatus {
+		return appv1alpha1.ImageNetworkStatus{Image: "image@sha256:1", PrimaryPort: ports[0], Ports: ports}
+	}
+	expect := func(t *testing.T, r *AppReconciler, app *appv1alpha1.App, dep *appsv1.Deployment, selection string, primary int32, message string) {
+		t.Helper()
+		waiting, got := r.selectWebImageHTTP(t.Context(), app, dep)
+		if network := app.Status.ImageNetwork; !waiting || network.HTTPSelection != selection || network.PrimaryPort != primary || got != message {
+			t.Fatalf("selection=%q primary=%d message=%q, want %q on %d with %q", network.HTTPSelection, network.PrimaryPort, got, selection, primary, message)
+		}
+	}
+
+	t.Run("the HTTP port opens after a binary one", func(t *testing.T) {
+		opened.Store(false)
+		reader := &cannedListeners{open: []int{int(epmd)}}
+		r, app, dep, _ := fixture(t, time.Second, reader, declared(epmd, management))
+		expect(t, r, app, dep, "", epmd, waiting)
+		expect(t, r, app, dep, "", epmd, waiting)
+		if n := reader.calls.Load(); n != 1 {
+			t.Fatalf("the candidate's listeners were read %d times inside the grace, want once", n)
+		}
+		// Another candidate of the same release is looked at once too.
+		var pod corev1.Pod
+		if err := r.Get(t.Context(), client.ObjectKey{Namespace: dep.Namespace, Name: "web-1"}, &pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.UID = "pod-2"
+		if err := r.Update(t.Context(), &pod); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, r, app, dep, "", epmd, waiting)
+		if n := reader.calls.Load(); n != 2 {
+			t.Fatalf("a new candidate's listeners were read %d times in all, want 2", n)
+		}
+
+		opened.Store(true)
+		r, app, dep, _ = fixture(t, time.Minute, &cannedListeners{open: []int{int(epmd), int(management)}}, declared(epmd, management))
+		expect(t, r, app, dep, appv1alpha1.HTTPSelectionDetected, management, detected(management))
+	})
+
+	t.Run("a binary port below one that already answers HTTP", func(t *testing.T) {
+		reader := &cannedListeners{open: []int{int(epmd), int(other)}}
+		r, app, dep, _ := fixture(t, time.Second, reader, declared(epmd, other))
+		expect(t, r, app, dep, "", epmd, waiting)
+		r, app, dep, _ = fixture(t, time.Minute, reader, declared(epmd, other))
+		expect(t, r, app, dep, appv1alpha1.HTTPSelectionDetected, other, detected(other))
+	})
+
+	t.Run("a lower HTTP listener the image does not declare", func(t *testing.T) {
+		opened.Store(true)
+		reader := &cannedListeners{open: []int{int(management), int(other)}}
+		r, app, dep, _ := fixture(t, time.Second, reader, declared(other))
+		expect(t, r, app, dep, "", other, waiting)
+		r, app, dep, _ = fixture(t, time.Minute, reader, declared(other))
+		expect(t, r, app, dep, appv1alpha1.HTTPSelectionDetected, other, detected(other))
+	})
+
+	t.Run("an image that declares no port", func(t *testing.T) {
+		// Port 1 stands in for the PORT nothing listens on.
+		network := appv1alpha1.ImageNetworkStatus{Image: "image@sha256:1", PrimaryPort: 1, Ports: []int32{1}, NoDeclaredPorts: true}
+		r, app, dep, scanner := fixture(t, time.Second, &cannedListeners{open: []int{int(other)}}, network)
+		expect(t, r, app, dep, appv1alpha1.HTTPSelectionDetected, other, detected(other))
+		if ports := app.Status.ImageNetwork.Ports; !slices.Equal(ports, []int32{other}) || scanner.calls != 0 {
+			t.Fatalf("ports = %v after %d sweeps, want only the listener found, read from the node's reader", ports, scanner.calls)
+		}
+	})
+
+	t.Run("a node without a reader", func(t *testing.T) {
+		r, app, dep, scanner := fixture(t, time.Second, &cannedListeners{err: errNoListenerReader}, declared(other))
+		expect(t, r, app, dep, "", other, waiting)
+		if scanner.calls != 0 {
+			t.Fatalf("the candidate was swept %d times inside the grace, want none", scanner.calls)
+		}
+	})
+
+	t.Run("a configured port", func(t *testing.T) {
+		reader := &cannedListeners{open: []int{int(other)}}
+		r, app, dep, _ := fixture(t, time.Second, reader, declared(other))
+		app.Spec.PortMode = appv1alpha1.PortModeWebImageConfiguredV1
+		if waiting, message := r.selectWebImageHTTP(t.Context(), app, dep); waiting || message != "" || reader.calls.Load() != 0 {
+			t.Fatalf("waiting=%v message=%q after %d reads, want no detection for a configured port", waiting, message, reader.calls.Load())
+		}
+	})
 }
