@@ -408,6 +408,7 @@ type AgentSession {
   automationId: String
   branch: String!
   canceledAt: String
+  childCount: Int!
   created: Boolean
   createdAt: String!
   createdBy: String

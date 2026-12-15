@@ -352,7 +352,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, TranscriptPage{}, err
 			}
-			out, err := s.transcriptFetched(ctx, in.ID, afterSeq, limit)
+			out, err := s.transcriptFetched(ctx, in.ID, afterSeq, limit, true)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_tool_output", Title: "Get agent session tool output", Description: "Read the complete output of one tool call in a cloud coding-agent session. A transcript tool part flagged fullOutput: true stores only the head and tail of a long output inline (around a [bex: N chars clipped] marker); this returns the full text by field (output, errorText, terminal:<terminalId>), each capped at 1 MiB. Pass the session id, the part's turn and its toolCallId. Not found when no full copy was kept."},

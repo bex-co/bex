@@ -451,6 +451,7 @@ export type AgentSession = {
   automationId: Maybe<Scalars['String']['output']>;
   branch: Scalars['String']['output'];
   canceledAt: Maybe<Scalars['String']['output']>;
+  childCount: Scalars['Int']['output'];
   created: Maybe<Scalars['Boolean']['output']>;
   createdAt: Scalars['String']['output'];
   createdBy: Maybe<Scalars['String']['output']>;

@@ -149,3 +149,11 @@ function isAncestor(
   }
   return false;
 }
+
+// A deleted parent can leave a child with only its root id (ADR102 D8).
+export function sessionTreeId(session: AgentSessionView | null) {
+  return session &&
+    (session.parentSessionId || session.rootSessionId || session.childCount > 0)
+    ? session.id
+    : "";
+}

@@ -215,13 +215,13 @@ export function useAgentSessionMutations(): UseAgentSessionMutationsResult {
   // cannot resurrect stale membership later.
   const reconcileSession = useCallback(
     (session: AgentSessionFieldsFragment) => {
-      // The result carries the shared fragment, not the detail-only
-      // turnOrigins (w9/m344) and appliedSecrets (w9/m385); keep the detail
-      // read's so the transcript's steer annotations and the header's
-      // secrets survive a cancel or an archive.
+      // Preserve the detail-only fields across lifecycle writes. Queue
+      // edits update the same normalized session after this write.
       const detail = client.readQuery({
         query: AgentSessionDocument,
         variables: { id: session.id },
+        // A queue-only reader may have populated just those two fields.
+        returnPartialData: true,
       })?.agentSession;
       client.writeQuery({
         query: AgentSessionDocument,
@@ -229,6 +229,9 @@ export function useAgentSessionMutations(): UseAgentSessionMutationsResult {
         data: {
           agentSession: {
             ...session,
+            childCount: detail?.childCount ?? 0,
+            pendingMessages: detail?.pendingMessages ?? 0,
+            queuedMessages: detail?.queuedMessages ?? [],
             turnOrigins: detail?.turnOrigins ?? null,
             appliedSecrets: detail?.appliedSecrets ?? [],
           },

@@ -57,3 +57,15 @@ func (f *fakeStore) IsAgentSessionDescendant(_ context.Context, _, ancestorID, i
 	}
 	return false, nil
 }
+
+func (f *fakeStore) CountAgentSessionChildren(_ context.Context, workspaceID, parentID string) (int, error) {
+	f.rowMu.Lock()
+	defer f.rowMu.Unlock()
+	count := 0
+	for _, row := range f.rows {
+		if row.WorkspaceID == workspaceID && row.ParentSessionID == parentID {
+			count++
+		}
+	}
+	return count, nil
+}

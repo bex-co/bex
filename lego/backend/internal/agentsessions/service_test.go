@@ -447,6 +447,20 @@ func (f *fakeStore) AgentSessionTurns(_ context.Context, id string) ([]store.Age
 	return out, nil
 }
 
+func (f *fakeStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error) {
+	latest := -1
+	var result json.RawMessage
+	for _, turn := range f.turns[sessionID] {
+		if turn.CompletedAt != nil {
+			latest = max(latest, turn.Turn)
+		}
+		if turn.Turn == current && turn.ResultFinal {
+			result = turn.Result
+		}
+	}
+	return latest, result, nil
+}
+
 func (f *fakeStore) AgentSessionTurnsWithRetention(ctx context.Context, id string) ([]store.AgentSessionTurn, error) {
 	out, err := f.AgentSessionTurns(ctx, id)
 	if f.savingTurns[id] {

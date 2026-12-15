@@ -24,14 +24,10 @@ const turns = (...t: object[]) => ({
 });
 
 describe("useAgentSessionTurnResult", () => {
-  it("polls only while the session is live", () => {
-    renderHook(() => useAgentSessionTurnResult("ags-1", true));
+  it("reads the conversation's cache without starting another request or poll", () => {
+    renderHook(() => useAgentSessionTurnResult("ags-1"));
     expect(queryOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pollInterval: 5000 }),
-    );
-    renderHook(() => useAgentSessionTurnResult("ags-1", false));
-    expect(queryOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pollInterval: 0 }),
+      expect.objectContaining({ fetchPolicy: "cache-only" }),
     );
   });
 
@@ -40,9 +36,7 @@ describe("useAgentSessionTurnResult", () => {
       { turn: 1, result: '{"a":1}', resultFinal: true },
       { turn: 2, result: '{"a":2}', resultFinal: false },
     );
-    const { result } = renderHook(() =>
-      useAgentSessionTurnResult("ags-1", true),
-    );
+    const { result } = renderHook(() => useAgentSessionTurnResult("ags-1"));
     expect(result.current).toEqual({
       turn: 2,
       result: '{"a":2}',
@@ -52,19 +46,7 @@ describe("useAgentSessionTurnResult", () => {
 
   it("is null when the latest turn saved nothing", () => {
     data = turns({ turn: 2, result: null, resultFinal: false });
-    const { result } = renderHook(() =>
-      useAgentSessionTurnResult("ags-1", true),
-    );
+    const { result } = renderHook(() => useAgentSessionTurnResult("ags-1"));
     expect(result.current).toBeNull();
-  });
-
-  it("re-reads once when the session settles", () => {
-    const { rerender } = renderHook(
-      (p: { live: boolean }) => useAgentSessionTurnResult("ags-1", p.live),
-      { initialProps: { live: true } },
-    );
-    expect(refetch).not.toHaveBeenCalled();
-    rerender({ live: false });
-    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });

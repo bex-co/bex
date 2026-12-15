@@ -3,8 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { ApolloClient, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
+import { wireTurn } from "@/test/mocks/agent-session";
+import { useAgentSessionTurnMeta } from "@/features/agent-sessions/hooks/use-agent-session-turn-meta";
 import type { ReactNode } from "react";
-import { AgentSessionTurnSkillsDocument } from "@/graphql/definitions";
+import { AgentSessionTurnMetaDocument } from "@/graphql/definitions";
 import { TurnSkills } from "@/features/agent-sessions/components/turn-skills";
 import { useAgentSessionTurnSkills } from "@/features/agent-sessions/hooks/use-agent-session-turn-skills";
 
@@ -30,6 +32,7 @@ describe("TurnSkills (ADR099 D4)", () => {
 });
 
 function Probe({ turn }: { turn: number | null }) {
+  useAgentSessionTurnMeta(turn === null ? "" : "ags-1", undefined);
   const skills = useAgentSessionTurnSkills("ags-1", turn).get(turn ?? 0) ?? [];
   return <span data-testid="probe">{skills.map((s) => s.name).join(",")}</span>;
 }
@@ -37,7 +40,7 @@ function Probe({ turn }: { turn: number | null }) {
 const mocks = [
   {
     request: {
-      query: AgentSessionTurnSkillsDocument,
+      query: AgentSessionTurnMetaDocument,
       variables: { id: "ags-1" },
     },
     result: {
@@ -45,13 +48,8 @@ const mocks = [
         agentSessionTranscript: {
           __typename: "AgentSessionTranscriptPage",
           turns: [
-            {
-              __typename: "AgentSessionTranscriptTurn",
-              turn: 1,
-              skills: [],
-            },
-            {
-              __typename: "AgentSessionTranscriptTurn",
+            wireTurn({ turn: 1 }),
+            wireTurn({
               turn: 2,
               skills: [
                 {
@@ -60,7 +58,7 @@ const mocks = [
                   arguments: "v2.0",
                 },
               ],
-            },
+            }),
           ],
         },
       },

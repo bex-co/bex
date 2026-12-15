@@ -9,7 +9,6 @@ export interface AgentSessionOutcome {
   state: string;
   steerable: boolean;
   turn: number;
-  summary: string | null;
   deliveryNote: string | null;
   failureReasonCode: string | null;
   /**
@@ -270,6 +269,10 @@ export interface AgentSessionView {
   createdBy: string | null;
   /** The session (ags-…) that spawned this one (ADR102); null on a top-level session. */
   parentSessionId: string | null;
+  /** Number of direct children on the detail read. */
+  childCount: number;
+  /** Number of messages waiting to run on the detail read. */
+  pendingMessages: number;
   /** The top of this session's tree (ADR102); null on a top-level session. */
   rootSessionId: string | null;
   /** Distance from the root of the tree; 0 on a top-level session. */

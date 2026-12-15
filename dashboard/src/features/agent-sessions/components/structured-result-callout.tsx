@@ -21,7 +21,9 @@ export function StructuredResultCallout({
   session: AgentSessionView;
 }) {
   const { t } = useTranslations();
-  const turnResult = useAgentSessionTurnResult(session.id, !session.isTerminal);
+  const latest = useAgentSessionTurnResult(session.id);
+  // A steer can advance the detail before the transcript refresh lands.
+  const turnResult = latest?.turn === session.turns ? latest : null;
   // outcome.result is computed only on single-session reads, so the latest
   // turn's own final result stands in when the cached outcome lacks it. Both
   // describe the latest turn only: the server resets them per turn.

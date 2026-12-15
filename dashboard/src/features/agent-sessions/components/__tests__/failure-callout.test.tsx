@@ -65,7 +65,6 @@ describe("FailureCallout", () => {
       state: "failed",
       steerable: true,
       turn: 1,
-      summary: null,
       deliveryNote: null,
       failureReasonCode: "AGENT_MODEL_SPEND_CAP_REACHED",
       result: null,

@@ -63,7 +63,14 @@ describe("useAgentSessionMutations list cache invalidation", () => {
       expect.objectContaining({
         variables: { id: "ags-1" },
         data: {
-          agentSession: { ...session, turnOrigins: null, appliedSecrets: [] },
+          agentSession: {
+            ...session,
+            childCount: 0,
+            pendingMessages: 0,
+            queuedMessages: [],
+            turnOrigins: null,
+            appliedSecrets: [],
+          },
         },
       }),
     );
@@ -91,7 +98,14 @@ describe("useAgentSessionMutations list cache invalidation", () => {
       },
     ];
     readQuery.mockReturnValue({
-      agentSession: { id: "ags-1", turnOrigins, appliedSecrets },
+      agentSession: {
+        id: "ags-1",
+        childCount: 2,
+        pendingMessages: 0,
+        queuedMessages: [],
+        turnOrigins,
+        appliedSecrets,
+      },
     });
     const session = {
       __typename: "AgentSession",
@@ -106,7 +120,16 @@ describe("useAgentSessionMutations list cache invalidation", () => {
     expect(writeQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         variables: { id: "ags-1" },
-        data: { agentSession: { ...session, turnOrigins, appliedSecrets } },
+        data: {
+          agentSession: {
+            ...session,
+            childCount: 2,
+            pendingMessages: 0,
+            queuedMessages: [],
+            turnOrigins,
+            appliedSecrets,
+          },
+        },
       }),
     );
   });

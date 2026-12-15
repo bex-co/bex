@@ -28,6 +28,7 @@ import { warmAgentSessionCapabilities } from "@/features/agent-sessions/hooks/us
 import { AgentsPanel } from "@/features/agent-sessions/components/agents-panel";
 import {
   descendantsOf,
+  sessionTreeId,
   directChildren,
   showAgentsPanel,
 } from "@/features/agent-sessions/lib/lineage";
@@ -154,9 +155,7 @@ function AgentSessionDetailPage() {
   // pins the tab on "Couldn't load" until a manual reload — same self-heal every
   // other loader-bearing detail route mounts.
   useLoaderErrorRetry(Route.useLoaderData(), agentSessionId);
-  // Lifted from the conversation column so the steering composer can send a live
-  // turn through the column's own useChat instance (null ⇒ live path disabled).
-  const tree = useAgentSessionTree(agentSessionId);
+  const tree = useAgentSessionTree(sessionTreeId(session));
   const children = useMemo(
     () => directChildren(tree.sessions, agentSessionId),
     [tree.sessions, agentSessionId],

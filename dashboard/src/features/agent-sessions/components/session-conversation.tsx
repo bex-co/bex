@@ -8,7 +8,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ConversationSkeleton } from "@/features/agent-sessions/components/conversation-skeleton";
 import { useAgentSessionMutations } from "@/features/agent-sessions/hooks/use-agent-session-mutations";
-import { useAgentSessionInterruptedTurns } from "@/features/agent-sessions/hooks/use-agent-session-interrupted-turns";
+import { useAgentSessionTurnMeta } from "@/features/agent-sessions/hooks/use-agent-session-turn-meta";
 import type { MintedTicket } from "@/features/agent-sessions/lib/transport";
 import type {
   ConversationChatHandle,
@@ -58,9 +58,10 @@ export function SessionConversation({
   const { attach } = useAgentSessionMutations();
   // The turns Stop turn ended (ADR047 D12), marked in the transcript. Read here,
   // beside the other Apollo hooks, so the stream-only impl stays GraphQL-free.
-  const { interruptedTurns, settledWarnings } = useAgentSessionInterruptedTurns(
+  const { interruptedTurns, settledWarnings } = useAgentSessionTurnMeta(
     sessionId,
     attachSignal,
+    !isTerminal,
   );
   const [Impl, setImpl] =
     useState<ComponentType<SessionConversationImplProps> | null>(null);

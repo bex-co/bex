@@ -115,6 +115,15 @@ func (s *PGStore) queryAgentSessions(ctx context.Context, sql string, args ...an
 	return out, rows.Err()
 }
 
+// CountAgentSessionChildren counts direct children, including settled ones,
+// using agent_sessions_parent_idx without materializing the tree.
+func (s *PGStore) CountAgentSessionChildren(ctx context.Context, workspaceID, parentID string) (int, error) {
+	var count int
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_sessions
+		WHERE workspace_id = $1 AND parent_session_id = $2`, workspaceID, parentID).Scan(&count)
+	return count, err
+}
+
 // AgentSessionSubtree returns rootID and every session below it, shallowest
 // first and oldest first within a depth, each with its phase and status. It
 // follows root_session_id, so the tree stays whole when a middle session was

@@ -5,6 +5,7 @@ import {
   AgentSessionQueueDocument,
   type AgentSessionQueuedMessageFieldsFragment,
 } from "@/graphql/definitions";
+import { wireSessionDetail } from "@/test/mocks/agent-session";
 import { useAgentSessionMutations } from "@/features/agent-sessions/hooks/use-agent-session-mutations";
 
 // Stop turn and the queued steer (ADR047 D12) through the session mutations.
@@ -38,16 +39,7 @@ vi.mock("@/features/usage/context/payment-required-context", () => ({
 }));
 
 const session = {
-  __typename: "AgentSession",
-  id: "ags-1",
-  ownerId: "tea-1",
-  repo: "acme/widgets",
-  branch: "bex-agent/fix",
-  phase: "running",
-  status: "running",
-  turns: 2,
-  createdAt: "2026-11-14T00:00:00Z",
-  updatedAt: "2026-11-14T00:00:00Z",
+  ...wireSessionDetail([], { turns: 2 }).agentSession,
   ticket: null,
   url: null,
   streamUrl: null,
@@ -74,8 +66,9 @@ beforeEach(() => {
   for (const fn of Object.values(mutate)) fn.mockReset();
   client.cache.evict.mockReset();
   client.cache.gc.mockReset();
-  client.writeQuery.mockReset();
-  client.readQuery.mockReset();
+  cache.restore({});
+  client.writeQuery.mockImplementation(cache.writeQuery.bind(cache));
+  client.readQuery.mockImplementation(cache.readQuery.bind(cache));
   cache.writeQuery({
     query: AgentSessionQueueDocument,
     variables: { id: "ags-1" },

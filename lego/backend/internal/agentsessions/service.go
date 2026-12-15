@@ -92,6 +92,7 @@ type Store interface {
 	// Parent and child sessions (ADR102): a whole tree, the descendant check,
 	// the sessions a cancel must cancel, the recorded cancel cause, and the
 	// spend headroom of a session's tree.
+	CountAgentSessionChildren(ctx context.Context, workspaceID, parentID string) (int, error)
 	AgentSessionSubtree(ctx context.Context, workspaceID, rootID string) ([]store.AgentSession, error)
 	IsAgentSessionDescendant(ctx context.Context, workspaceID, ancestorID, sessionID string) (bool, error)
 	ListUnfinishedAgentSessionDescendants(ctx context.Context, workspaceID, sessionID string) ([]store.AgentSession, error)
@@ -125,6 +126,7 @@ type Store interface {
 	// session+turn+item index; a partial tee item is replaced by its complete copy).
 	MergeAgentSessionTranscriptItems(ctx context.Context, sessionID string, m store.TranscriptItemMerge) (store.TranscriptMergeResult, error)
 	AgentSessionTurns(ctx context.Context, sessionID string) ([]store.AgentSessionTurn, error)
+	AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error)
 	// AgentSessionTurnsWithRetention is the turns as the API shows them: a
 	// stopped turn whose disk is being saved reads "saving" (ADR047 D12). The
 	// SSH gateway's database role cannot read what derives it, so it calls
@@ -1599,7 +1601,7 @@ func (s *Service) Transcript(ctx context.Context, sessionID string, afterSeq int
 	if err := s.authorizeTranscript(ctx, sessionID); err != nil {
 		return TranscriptPage{}, err
 	}
-	return s.transcriptFetched(ctx, sessionID, afterSeq, limit)
+	return s.transcriptFetched(ctx, sessionID, afterSeq, limit, true)
 }
 
 // authorizeTranscript is Transcript's head: it authorizes the session read.
@@ -1615,7 +1617,7 @@ func (s *Service) authorizeTranscript(ctx context.Context, sessionID string) err
 // transcriptFetched is Transcript for a session the caller already
 // authorized (authorizeTranscript): the enabled check, the page bounds, and
 // the parts, without the gate.
-func (s *Service) transcriptFetched(ctx context.Context, sessionID string, afterSeq int64, limit int) (TranscriptPage, error) {
+func (s *Service) transcriptFetched(ctx context.Context, sessionID string, afterSeq int64, limit int, readParts bool) (TranscriptPage, error) {
 	if !s.enabled() {
 		return TranscriptPage{}, core.ErrAgentSessionsUnavailable
 	}
@@ -1629,21 +1631,25 @@ func (s *Service) transcriptFetched(ctx context.Context, sessionID string, after
 	if afterSeq < -1 {
 		afterSeq = -1
 	}
-	parts, err := s.Store.AgentSessionTranscript(ctx, sessionID, afterSeq, transcriptPageBytes, limit)
-	if err != nil {
-		return TranscriptPage{}, err
-	}
-	// An empty page is the one case where "unknown session" and "no transcript
-	// yet" are ambiguous — resolve the row only then, so the common polled read
-	// costs a single query while an unknown id still answers 404.
-	if len(parts) == 0 {
-		if _, err := s.Store.GetAgentSession(ctx, sessionID); err != nil {
-			return TranscriptPage{}, mapStoreError(sessionID, err)
+	// A GraphQL turns-only read has no need for either payloads or the
+	// pagination cursor. It still checks session existence below.
+	var parts []store.AgentSessionTranscriptPart
+	if readParts {
+		parts, err = s.Store.AgentSessionTranscript(ctx, sessionID, afterSeq, transcriptPageBytes, limit)
+		if err != nil {
+			return TranscriptPage{}, err
 		}
 	}
 	turnRows, err := s.Store.AgentSessionTurnsWithRetention(ctx, sessionID)
 	if err != nil {
 		return TranscriptPage{}, err
+	}
+	// Both parts and turns reference the session. Only a completely empty
+	// answer needs the row to distinguish no transcript yet from a 404.
+	if len(parts) == 0 && len(turnRows) == 0 {
+		if _, err := s.Store.GetAgentSession(ctx, sessionID); err != nil {
+			return TranscriptPage{}, mapStoreError(sessionID, err)
+		}
 	}
 	page := TranscriptPage{
 		Parts:        make([]TranscriptPart, 0, len(parts)),
@@ -1810,12 +1816,21 @@ func (s *Service) operableRecord(ctx context.Context, relation, sessionID string
 	return record, nil
 }
 
-func (s *Service) Get(ctx context.Context, sessionID string) (View, error) {
+func (s *Service) sessionView(ctx context.Context, sessionID string) (View, store.AgentSession, error) {
 	record, err := s.operableRecord(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
+		return View{}, store.AgentSession{}, err
+	}
+	view, err := s.toView(ctx, record)
+	return view, record, err
+}
+
+func (s *Service) Get(ctx context.Context, sessionID string) (View, error) {
+	view, record, err := s.sessionView(ctx, sessionID)
 	if err != nil {
 		return View{}, err
 	}
-	view, err := s.toView(ctx, record)
+	view.ChildCount, err = s.Store.CountAgentSessionChildren(ctx, record.WorkspaceID, record.ID)
 	if err != nil {
 		return View{}, err
 	}

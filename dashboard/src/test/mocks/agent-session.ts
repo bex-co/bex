@@ -1,4 +1,7 @@
-import type { AgentSessionTurnInterruptsQuery } from "@/graphql/definitions";
+import type {
+  AgentSessionQuery,
+  AgentSessionTurnMetaQuery,
+} from "@/graphql/definitions";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
 
 /**
@@ -34,6 +37,8 @@ export function agentSessionView({
     environmentBuildId: null,
     createdBy: null,
     parentSessionId: null,
+    childCount: 0,
+    pendingMessages: 0,
     rootSessionId: null,
     depth: 0,
     state: null,
@@ -100,7 +105,7 @@ export function repoLessAgentSessionView(
 export const RETAINED_UNTIL = "2026-11-16T10:00:00Z";
 
 type WireTurn =
-  AgentSessionTurnInterruptsQuery["agentSessionTranscript"]["turns"][number];
+  AgentSessionTurnMetaQuery["agentSessionTranscript"]["turns"][number];
 
 /**
  * A turn of the transcript as bex-api's GraphQL answers the interrupted-turns
@@ -113,6 +118,10 @@ export function wireTurn(over: Partial<WireTurn> = {}): WireTurn {
   return {
     __typename: "AgentSessionTranscriptTurn",
     turn: 1,
+    outputSchema: null,
+    result: null,
+    resultFinal: false,
+    skills: [],
     completedAt: null,
     transcriptComplete: false,
     transcriptTruncated: false,
@@ -124,5 +133,73 @@ export function wireTurn(over: Partial<WireTurn> = {}): WireTurn {
     unpushedCommits: null,
     uncommittedChanges: null,
     ...over,
+  };
+}
+
+// The detail page's own read, as the page holds it in Apollo's cache.
+export function wireSessionDetail(
+  turnOrigins: NonNullable<
+    AgentSessionQuery["agentSession"]
+  >["turnOrigins"] = [],
+  over: Partial<NonNullable<AgentSessionQuery["agentSession"]>> = {},
+): AgentSessionQuery {
+  return {
+    agentSession: {
+      __typename: "AgentSession",
+      id: "ags-1",
+      ownerId: "tea-1",
+      repo: "acme/widgets",
+      branch: "bex-agent/fix",
+      title: null,
+      tags: null,
+      maxSpendUSD: null,
+      automationId: null,
+      environmentBuildId: null,
+      createdBy: null,
+      parentSessionId: null,
+      rootSessionId: null,
+      depth: 0,
+      secretNames: null,
+      sandboxId: null,
+      sshAddress: null,
+      phase: "running",
+      state: "running",
+      steerable: false,
+      status: "working",
+      headSha: null,
+      prUrl: "https://github.com/acme/widgets/pull/7",
+      prNumber: 7,
+      prState: "open",
+      prAutoMerge: null,
+      prMergeQueued: false,
+      turns: 3,
+      deliveryMode: null,
+      failureReason: null,
+      failureReasonCode: null,
+      failureCause: null,
+      waitingFor: null,
+      waitingSince: null,
+      deliveryNote: null,
+      createdAt: "2026-11-12T00:00:00Z",
+      updatedAt: "2026-11-12T00:10:00Z",
+      canceledAt: null,
+      archivedAt: null,
+      childCount: 0,
+      pendingMessages: 0,
+      queuedMessages: [],
+      turnOrigins,
+      appliedSecrets: [],
+      agentConfig: {
+        __typename: "AgentSessionConfig",
+        agent: "claude",
+        model: null,
+        modelEndpoint: null,
+        task: "fix it",
+        template: null,
+        githubCli: null,
+      },
+      outcome: null,
+      ...over,
+    },
   };
 }

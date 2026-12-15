@@ -275,7 +275,9 @@ describe("SessionDetailHeader", () => {
   // w7/m296: every session says who started it, as Devin's sessions do.
   it("names the member who started the session", () => {
     render(
-      <SessionDetailHeader session={view({ createdBy: "usr-alice00000000000000" })} />,
+      <SessionDetailHeader
+        session={view({ createdBy: "usr-alice00000000000000" })}
+      />,
     );
     expect(screen.getByTestId("started-by")).toHaveTextContent(
       "Started by alice@example.com",
@@ -283,7 +285,11 @@ describe("SessionDetailHeader", () => {
   });
 
   it("falls back to the usr- id when no member matches (a removed member)", () => {
-    render(<SessionDetailHeader session={view({ createdBy: "usr-gone000000000000000" })} />);
+    render(
+      <SessionDetailHeader
+        session={view({ createdBy: "usr-gone000000000000000" })}
+      />,
+    );
     expect(screen.getByTestId("started-by")).toHaveTextContent(
       "Started by usr-gone000000000000000",
     );
@@ -293,7 +299,10 @@ describe("SessionDetailHeader", () => {
     automationName.name = "nightly-deps";
     render(
       <SessionDetailHeader
-        session={view({ automationId: "aut-1", createdBy: "usr-alice00000000000000" })}
+        session={view({
+          automationId: "aut-1",
+          createdBy: "usr-alice00000000000000",
+        })}
       />,
     );
     expect(screen.getByTestId("started-by")).toHaveTextContent(
@@ -932,7 +941,8 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the total for a session on the workspace's own key once compute is billed", () => {
+  it("shows the total for a session on the workspace's own key once compute is billed", async () => {
+    const user = userEvent.setup();
     modelCost.cost = {
       __typename: "AgentSessionModelCost",
       sessionId: "ags-1",
@@ -954,6 +964,11 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
       "$0.0031 total cost",
     );
     expect(screen.queryByText("Billed by your provider")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /total cost/ }));
+    expect(
+      await screen.findByText("Billed by your provider"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/30%/)).toBeNull();
   });
 
   it("keeps the model-only label for a server without totalUSD", () => {

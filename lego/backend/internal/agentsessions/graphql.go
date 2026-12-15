@@ -1,9 +1,11 @@
 package agentsessions
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -405,13 +407,68 @@ var agentSessionCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// Single-session GraphQL reads defer optional projections until GraphQL
+// actually resolves them (including directives). Aliases share the same reads.
+// REST, MCP and list/mutation payloads use their already populated values.
+func (s *Service) getForGraphQL(ctx context.Context, id string) (View, error) {
+	ctx = core.WithAuditVerb(ctx, "agentsessions.Get")
+	v, record, err := s.sessionView(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	current, workspace := record.Turns, record.WorkspaceID
+	v.countChildren = sync.OnceValues(func() (int, error) {
+		return s.Store.CountAgentSessionChildren(ctx, workspace, id)
+	})
+	turns := sync.OnceValue(func() outcomeTurns { return s.outcomeTurns(ctx, id, current) })
+	v.Outcome.loadSummary = sync.OnceValue(func() string {
+		if turn := turns().latest; turn >= 0 {
+			return s.outcomeSummary(ctx, id, turn)
+		}
+		return ""
+	})
+	v.Outcome.loadFiles = sync.OnceValue(func() []TurnAttachment {
+		if turn := turns().latest; turn >= 0 {
+			return s.outcomeFiles(ctx, id, turn)
+		}
+		return nil
+	})
+	v.Outcome.loadResult = func() any { return turns().result }
+	v.Outcome.loadCost = sync.OnceValue(func() *Cost { return s.outcomeCost(ctx, id) })
+	v.loadOrigins = sync.OnceValue(func() []TurnOrigin { return s.turnOrigins(ctx, id) })
+	if s.Queue != nil {
+		pending := sync.OnceValues(func() (int, bool) { return s.pendingMessages(ctx, id) })
+		v.loadPending = func() int {
+			n, _ := pending()
+			return n
+		}
+		queue := sync.OnceValue(func() []QueuedMessage {
+			// The detail poll carries the queue. Avoid listing messages and
+			// resolving their authors when the count already says it is empty.
+			if n, known := pending(); known && n == 0 {
+				return []QueuedMessage{}
+			}
+			return s.listQueued(ctx, id)
+		})
+		v.listQueue = func(context.Context) []QueuedMessage { return queue() }
+	}
+	return v, nil
+}
+
+func resolved[T any](value T, load func() T) T {
+	if load != nil {
+		return load()
+	}
+	return value
+}
+
 var agentSessionOutcomeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "AgentSessionOutcome",
 	Fields: graphql.Fields{
 		"state":     gqlutil.ReqStrField(func(v Outcome) any { return v.State }),
 		"steerable": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: gqlutil.Field(func(v Outcome) any { return v.Steerable })},
 		"turn":      gqlutil.IntField(func(v Outcome) any { return v.Turn }),
-		"summary":   gqlutil.OptionalStrField(func(v Outcome) any { return v.Summary }),
+		"summary":   gqlutil.OptionalStrField(func(v Outcome) any { return resolved(v.Summary, v.loadSummary) }),
 		"pullRequest": &graphql.Field{Type: agentSessionPullRequestGQLType, Resolve: gqlutil.Field(func(v Outcome) any {
 			if v.PullRequest == nil {
 				return nil
@@ -420,19 +477,21 @@ var agentSessionOutcomeGQLType = graphql.NewObject(graphql.ObjectConfig{
 		})},
 		"deliveryNote":      gqlutil.OptionalStrField(func(v Outcome) any { return v.DeliveryNote }),
 		"failureReasonCode": gqlutil.OptionalStrField(func(v Outcome) any { return v.FailureReasonCode }),
-		"files": &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(turnAttachmentGQLType)), Resolve: gqlutil.Field(func(v Outcome) any {
-			if v.Files == nil {
+		"files": gqlutil.Typed(graphql.NewList(graphql.NewNonNull(turnAttachmentGQLType)), func(v Outcome) any {
+			files := resolved(v.Files, v.loadFiles)
+			if files == nil {
 				return nil
 			}
-			return v.Files
-		})},
-		"result": jsonTextField("The current turn's last valid final structured result (ADR094 D5) as JSON text, or null.", func(v Outcome) any { return v.Result }),
-		"cost": &graphql.Field{Type: agentSessionCostGQLType, Resolve: gqlutil.Field(func(v Outcome) any {
-			if v.Cost == nil {
+			return files
+		}),
+		"result": jsonTextField("The current turn's last valid final structured result (ADR094 D5) as JSON text, or null.", func(v Outcome) any { return resolved(v.Result, v.loadResult) }),
+		"cost": gqlutil.Typed(agentSessionCostGQLType, func(v Outcome) any {
+			cost := resolved(v.Cost, v.loadCost)
+			if cost == nil {
 				return nil
 			}
-			return *v.Cost
-		})},
+			return *cost
+		}),
 	},
 })
 
@@ -477,19 +536,28 @@ var agentSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"automationId":       &graphql.Field{Type: graphql.String, Description: "The agent automation (aut-…) that started this session, when one did.", Resolve: gqlutil.Field(func(v View) any { return v.AutomationID })},
 		"createdBy":          &graphql.Field{Type: graphql.String, Description: "Who started the session: the member's usr- id, which an API key's sessions carry as its creator's. Empty when no member is known. An automation's sessions carry the automation's creator and a child session its parent's creator. Absent on sessions from before it was recorded.", Resolve: gqlutil.Field(func(v View) any { return v.CreatedBy })},
 		"parentSessionId":    &graphql.Field{Type: graphql.String, Description: "The agent session (ags-…) that spawned this one, when one did.", Resolve: gqlutil.Field(func(v View) any { return v.ParentSessionID })},
-		"rootSessionId":      &graphql.Field{Type: graphql.String, Description: "The top of this session's tree, absent on a top-level session.", Resolve: gqlutil.Field(func(v View) any { return v.RootSessionID })},
-		"depth":              &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Description: "Distance from the root of the session's tree; 0 for a top-level session.", Resolve: gqlutil.Field(func(v View) any { return v.Depth })},
-		"agentConfig":        gqlutil.Typed(graphql.NewNonNull(agentConfigGQLType), func(v View) any { return v.AgentConfig }),
-		"sandboxId":          gqlutil.StrField(func(v View) any { return v.SandboxID }),
-		"sshAddress":         gqlutil.StrField(func(v View) any { return v.SSHAddress }),
-		"phase":              gqlutil.ReqStrField(func(v View) any { return v.Phase }),
-		"state":              gqlutil.ReqStrField(func(v View) any { return v.State }),
-		"steerable":          &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: gqlutil.Field(func(v View) any { return v.Steerable })},
-		"status":             gqlutil.ReqStrField(func(v View) any { return v.Status }),
-		"headSha":            gqlutil.StrField(func(v View) any { return v.HeadSHA }),
-		"prUrl":              gqlutil.StrField(func(v View) any { return v.PRURL }),
-		"prState":            &graphql.Field{Type: graphql.String, Description: "The pull request's state as bex last read it from GitHub: open (a draft too), merged or closed; null until first read.", Resolve: gqlutil.OptionalStrField(func(v View) any { return v.PRState }).Resolve},
-		"prStateAt":          gqlutil.TimeField(func(v View) any { return v.PRStateAt }),
+		"childCount": &graphql.Field{Type: graphql.NewNonNull(graphql.Int),
+			Description: "Direct children of this session on an agentSession detail read. Zero on list and mutation results.",
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				v, ok := p.Source.(View)
+				if !ok || v.countChildren == nil {
+					return v.ChildCount, nil
+				}
+				return v.countChildren()
+			}},
+		"rootSessionId": &graphql.Field{Type: graphql.String, Description: "The top of this session's tree, absent on a top-level session.", Resolve: gqlutil.Field(func(v View) any { return v.RootSessionID })},
+		"depth":         &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Description: "Distance from the root of the session's tree; 0 for a top-level session.", Resolve: gqlutil.Field(func(v View) any { return v.Depth })},
+		"agentConfig":   gqlutil.Typed(graphql.NewNonNull(agentConfigGQLType), func(v View) any { return v.AgentConfig }),
+		"sandboxId":     gqlutil.StrField(func(v View) any { return v.SandboxID }),
+		"sshAddress":    gqlutil.StrField(func(v View) any { return v.SSHAddress }),
+		"phase":         gqlutil.ReqStrField(func(v View) any { return v.Phase }),
+		"state":         gqlutil.ReqStrField(func(v View) any { return v.State }),
+		"steerable":     &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: gqlutil.Field(func(v View) any { return v.Steerable })},
+		"status":        gqlutil.ReqStrField(func(v View) any { return v.Status }),
+		"headSha":       gqlutil.StrField(func(v View) any { return v.HeadSHA }),
+		"prUrl":         gqlutil.StrField(func(v View) any { return v.PRURL }),
+		"prState":       &graphql.Field{Type: graphql.String, Description: "The pull request's state as bex last read it from GitHub: open (a draft too), merged or closed; null until first read.", Resolve: gqlutil.OptionalStrField(func(v View) any { return v.PRState }).Resolve},
+		"prStateAt":     gqlutil.TimeField(func(v View) any { return v.PRStateAt }),
 		"prAutoMerge": &graphql.Field{Type: agentSessionPRAutoMergeGQLType, Description: "The GitHub auto-merge armed on the open pull request as bex last read it, with who armed it and when; null when none is.", Resolve: gqlutil.Field(func(v View) any {
 			if v.PRAutoMerge == nil {
 				return nil
@@ -547,7 +615,7 @@ var agentSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		})},
 		"pendingMessages": &graphql.Field{Type: graphql.NewNonNull(graphql.Int),
 			Description: "How many queued messages wait to run as this session's next turns (ADR047 D12); set on lists and single-session reads.",
-			Resolve:     gqlutil.Field(func(v View) any { return v.PendingMessages })},
+			Resolve:     gqlutil.Field(func(v View) any { return resolved(v.PendingMessages, v.loadPending) })},
 		"queuedMessages": &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(queuedMessageGQLType)),
 			Description: "The messages waiting to run, next first; only on a single-session read.",
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -567,7 +635,7 @@ var agentSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 			})},
 		"turnOrigins": &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(agentSessionTurnOriginGQLType)),
 			Description: "Which turns PR feedback started (a review, a comment or a failed CI run); only on a single-session read.",
-			Resolve:     gqlutil.Field(func(v View) any { return v.TurnOrigins })},
+			Resolve:     gqlutil.Field(func(v View) any { return resolved(v.TurnOrigins, v.loadOrigins) })},
 		"waitingFor":   &graphql.Field{Type: graphql.String, Description: waitingForDescription, Resolve: gqlutil.OptionalStrField(func(v View) any { return v.WaitingFor }).Resolve},
 		"waitingSince": &graphql.Field{Type: graphql.String, Description: waitingSinceDescription, Resolve: gqlutil.TimeField(func(v View) any { return v.WaitingSince }).Resolve},
 		"failureCause": &graphql.Field{Type: graphql.String, Description: failureCauseDescription, Resolve: gqlutil.OptionalStrField(func(v View) any { return v.FailureCause }).Resolve},
@@ -929,7 +997,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.transcriptFetched(p.Context, gqlutil.Str(p.Args, "id"), afterSeq, limit)
+				return s.transcriptFetched(p.Context, gqlutil.Str(p.Args, "id"), afterSeq, limit, gqlutil.Selects(p, "parts") || gqlutil.Selects(p, "nextAfterSeq"))
 			},
 		},
 		"agentSessionToolOutput": &graphql.Field{
@@ -945,7 +1013,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				return s.ToolOutput(p.Context, gqlutil.Str(p.Args, "id"), turn, gqlutil.Str(p.Args, "toolCallId"))
 			},
 		},
-		"agentSession": gqlutil.IDVerb(agentSessionGQLType, s.Get),
+		"agentSession": gqlutil.IDVerb(agentSessionGQLType, s.getForGraphQL),
 		// agentSessionTree is the tree the session belongs to, any node's id (ADR102 D8).
 		"agentSessionTree": gqlutil.IDVerb(graphql.NewNonNull(agentSessionTreeGQLType), s.Tree),
 		// agentSessionModelCost is the session's platform-route model cost in

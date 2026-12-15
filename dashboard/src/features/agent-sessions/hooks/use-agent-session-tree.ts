@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { AgentSessionTreeDocument } from "@/graphql/definitions";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { toAgentSessionViews } from "@/features/agent-sessions/lib/mapper";
+import { useAgentSessionPolling } from "@/features/agent-sessions/hooks/use-agent-session-polling";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
 import {
   AGENT_SESSION_ACTIVE_POLL_MS,
@@ -22,26 +23,28 @@ export interface UseAgentSessionTreeResult {
  * in the tree is still working, the baseline once all have settled.
  */
 export function useAgentSessionTree(id: string): UseAgentSessionTreeResult {
-  const { data, loading, startPolling } = useQuery(AgentSessionTreeDocument, {
-    variables: { id },
-    skip: !id,
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-    skipPollAttempt: skipPollWhenHidden,
-  });
-
-  const sessions = useMemo(
-    () => toAgentSessionViews(data?.agentSessionTree?.sessions),
-    [data],
+  const { data, loading, startPolling, stopPolling } = useQuery(
+    AgentSessionTreeDocument,
+    {
+      variables: { id },
+      skip: !id,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "all",
+      skipPollAttempt: skipPollWhenHidden,
+    },
   );
 
-  const active = sessions.length === 0 || sessions.some((s) => !s.isTerminal);
-  useEffect(() => {
-    if (!id) return;
-    startPolling(
-      active ? AGENT_SESSION_ACTIVE_POLL_MS : AGENT_SESSION_IDLE_POLL_MS,
-    );
-  }, [active, id, startPolling]);
+  const sessions = useMemo(
+    () =>
+      toAgentSessionViews(id ? data?.agentSessionTree?.sessions : undefined),
+    [data, id],
+  );
+
+  const active = sessions.some((s) => !s.isTerminal);
+  const interval = active
+    ? AGENT_SESSION_ACTIVE_POLL_MS
+    : AGENT_SESSION_IDLE_POLL_MS;
+  useAgentSessionPolling(startPolling, stopPolling, id ? interval : 0);
 
   return { sessions, loading: loading && data === undefined };
 }

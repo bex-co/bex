@@ -63,6 +63,22 @@ func (c multiWorkspaceSessionChecker) CheckFresh(ctx context.Context, subject, r
 	return c.Check(ctx, subject, relation, object)
 }
 
+func (f *apiFakeAgentSessionStore) CountAgentSessionChildren(_ context.Context, workspaceID, parentID string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, row := range f.rows {
+		if row.WorkspaceID == workspaceID && row.ParentSessionID == parentID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *apiFakeAgentSessionStore) AgentSessionOutcomeTurns(context.Context, string, int) (int, json.RawMessage, error) {
+	return -1, nil, nil
+}
+
 func (f *apiFakeAgentSessionStore) AgentSessionTurns(context.Context, string) ([]store.AgentSessionTurn, error) {
 	return nil, nil
 }

@@ -96,6 +96,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -637,6 +640,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -744,6 +748,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -1285,6 +1292,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -1516,6 +1524,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -2057,6 +2068,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -2756,6 +2768,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -3297,6 +3312,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -4753,6 +4769,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -5294,6 +5313,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -5974,6 +5994,9 @@
                   "string"
                 ]
               },
+              "childCount": {
+                "type": "integer"
+              },
               "created": {
                 "type": [
                   "null",
@@ -6515,6 +6538,7 @@
               "state",
               "steerable",
               "appliedSecrets",
+              "childCount",
               "status",
               "createdAt",
               "updatedAt"
@@ -6796,6 +6820,9 @@
             "null",
             "string"
           ]
+        },
+        "childCount": {
+          "type": "integer"
         },
         "created": {
           "type": [
@@ -7338,6 +7365,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -8624,6 +8652,9 @@
                   "string"
                 ]
               },
+              "childCount": {
+                "type": "integer"
+              },
               "created": {
                 "type": [
                   "null",
@@ -9165,6 +9196,7 @@
               "state",
               "steerable",
               "appliedSecrets",
+              "childCount",
               "status",
               "createdAt",
               "updatedAt"
@@ -10238,6 +10270,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -10779,6 +10814,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -11063,6 +11099,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -11604,6 +11643,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -12024,6 +12064,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -12565,6 +12608,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -12795,6 +12839,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -13336,6 +13383,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -13523,6 +13571,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -14064,6 +14115,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -14465,6 +14517,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -15006,6 +15061,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"
@@ -16032,6 +16088,9 @@
             "string"
           ]
         },
+        "childCount": {
+          "type": "integer"
+        },
         "created": {
           "type": [
             "null",
@@ -16573,6 +16632,7 @@
         "state",
         "steerable",
         "appliedSecrets",
+        "childCount",
         "status",
         "createdAt",
         "updatedAt"

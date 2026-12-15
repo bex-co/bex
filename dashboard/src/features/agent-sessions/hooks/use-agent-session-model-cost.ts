@@ -12,11 +12,12 @@ export type AgentSessionModelCost =
 interface CostTrigger {
   turns: number;
   live: boolean;
+  id: string;
 }
 
 /**
  * A session's bex-provided model cost, in total and per turn (ADR091 D6).
- * Read once on mount, then re-read only when the session moves on: a new turn
+ * Read when enabled, then re-read only when the session moves on: a new turn
  * starts (its predecessor's requests are in), or the session finishes (the
  * last turn's are). No timer polling: cost only changes with turns.
  */
@@ -31,13 +32,13 @@ export function useAgentSessionModelCost(
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
-  const previous = useRef<CostTrigger>({ turns, live });
+  const previous = useRef<CostTrigger>({ id, turns, live });
   useEffect(() => {
     const before = previous.current;
-    previous.current = { turns, live };
+    previous.current = { id, turns, live };
     // The mount's own query already read the current state.
     const finished = before.live && !live;
-    if (id && (turns !== before.turns || finished)) {
+    if (id && id === before.id && (turns !== before.turns || finished)) {
       void refetch().catch(() => undefined);
     }
   }, [id, turns, live, refetch]);

@@ -6,7 +6,7 @@ import type {
   AgentSessionFieldsFragment,
   AgentSessionMintFieldsFragment,
   AgentSessionQueuedMessageFieldsFragment,
-  AgentSessionTurnInterruptsQuery,
+  AgentSessionTurnMetaQuery,
 } from "@/graphql/definitions";
 import {
   parseAgentSessionPrState,
@@ -76,7 +76,10 @@ export function parseSandboxStartFailureCause(
 
 /** Projects one wire `AgentSession` onto its normalized view. */
 export function toAgentSessionView(
-  wire: AgentSessionFieldsFragment,
+  wire: AgentSessionFieldsFragment & {
+    childCount?: number;
+    pendingMessages?: number;
+  },
 ): AgentSessionView {
   const phase = wire.phase as AgentSessionPhase;
   const waitingFor = parseAgentSessionWaitingFor(wire.waitingFor, phase);
@@ -98,6 +101,8 @@ export function toAgentSessionView(
     environmentBuildId: wire.environmentBuildId || null,
     createdBy: wire.createdBy || null,
     parentSessionId: wire.parentSessionId || null,
+    childCount: wire.childCount ?? 0,
+    pendingMessages: wire.pendingMessages ?? 0,
     rootSessionId: wire.rootSessionId || null,
     depth: wire.depth ?? 0,
     agentConfig: {
@@ -152,7 +157,6 @@ export function toAgentSessionView(
           state: wire.outcome.state,
           steerable: wire.outcome.steerable,
           turn: wire.outcome.turn ?? 0,
-          summary: wire.outcome.summary ?? null,
           deliveryNote: wire.outcome.deliveryNote ?? null,
           failureReasonCode: wire.outcome.failureReasonCode ?? null,
           result: wire.outcome.result ?? null,
@@ -228,7 +232,7 @@ export function toSteerResult(
 }
 
 type WireTurnRetention =
-  AgentSessionTurnInterruptsQuery["agentSessionTranscript"]["turns"][number];
+  AgentSessionTurnMetaQuery["agentSessionTranscript"]["turns"][number];
 
 /**
  * Projects a stopped turn's retention (ADR047 D12, w22/m413). A state or reason

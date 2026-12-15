@@ -30,6 +30,7 @@ import (
 // ModelCostStore reads a session and its platform-route model usage per turn
 // in one query (ADR091 D6); *store.PGStore satisfies it.
 type ModelCostStore interface {
+	AgentSessionModelTotals(ctx context.Context, sessionID string) (requests, priceMicroUSD int64, err error)
 	AgentSessionModelUsage(ctx context.Context, sessionID string) (store.AgentSessionModelCost, error)
 }
 

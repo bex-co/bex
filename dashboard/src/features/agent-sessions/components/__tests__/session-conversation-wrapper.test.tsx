@@ -16,15 +16,12 @@ const interrupted = vi.hoisted(() => ({
   turns: new Map<number, { state: string; until: string | null }>(),
   calls: [] as Array<[string, string | undefined]>,
 }));
-vi.mock(
-  "@/features/agent-sessions/hooks/use-agent-session-interrupted-turns",
-  () => ({
-    useAgentSessionInterruptedTurns: (id: string, key: string | undefined) => {
-      interrupted.calls.push([id, key]);
-      return { interruptedTurns: interrupted.turns };
-    },
-  }),
-);
+vi.mock("@/features/agent-sessions/hooks/use-agent-session-turn-meta", () => ({
+  useAgentSessionTurnMeta: (id: string, key: string | undefined) => {
+    interrupted.calls.push([id, key]);
+    return { interruptedTurns: interrupted.turns };
+  },
+}));
 
 vi.mock(
   "@/features/agent-sessions/components/session-conversation-impl",

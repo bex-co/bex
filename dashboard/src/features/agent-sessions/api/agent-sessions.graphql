@@ -50,7 +50,6 @@ fragment AgentSessionFields on AgentSession {
     state
     steerable
     turn
-    summary
     deliveryNote
     failureReasonCode
     result
@@ -201,6 +200,8 @@ query AgentSessions(
 query AgentSession($id: String!) {
   agentSession(id: $id) {
     ...AgentSessionFields
+    childCount
+    ...AgentSessionQueueFields
     # What started each steering turn PR feedback delivered (w9/m344): a PR
     # comment, a review or a failed CI run. Filled on this single read only,
     # so it stays off the list fragment.
@@ -233,18 +234,19 @@ query AgentSessionTree($id: String!) {
   }
 }
 
-# The messages waiting behind the session's turn, next first (ADR047 D12). Its
-# own read, not part of AgentSession above: the detail page's poll and every
-# lifecycle result write that query whole, and the queue changes on its own
-# schedule (each send, edit, move, remove and each dispatch). Single-session
-# reads fill it; a list row carries only the count.
+# Live sessions get their queue with the detail poll. The same fields are
+# read independently while a settled session still has messages waiting.
+fragment AgentSessionQueueFields on AgentSession {
+  id
+  pendingMessages
+  queuedMessages {
+    ...AgentSessionQueuedMessageFields
+  }
+}
+
 query AgentSessionQueue($id: String!) {
   agentSession(id: $id) {
-    id
-    pendingMessages
-    queuedMessages {
-      ...AgentSessionQueuedMessageFields
-    }
+    ...AgentSessionQueueFields
   }
 }
 
@@ -443,52 +445,19 @@ query AgentSessionToolOutput($id: String!, $turn: Int!, $toolCallId: String!) {
   }
 }
 
-# What a session's bex-provided model requests cost (ADR091 D6): the total
-# (provider cost + 30%) and each turn's cost and tokens. A session on the
-# workspace's own model key records none; its provider bills it.
-# The turns' structured-output state (ADR094 D5, w21/003) without any parts: an
-# afterSeq past every part leaves the page's `parts` empty, so the poll that
-# watches a running turn's draft `result` stays small. `outcome.result` carries
-# the final value; this carries the partial one.
-query AgentSessionTurnResults($id: String!) {
+# Every consumer reads the same complete turn shape from the same cache key.
+# Neither parts nor their cursor are selected, so the API skips the parts read.
+query AgentSessionTurnMeta($id: String!) {
   agentSessionTranscript(id: $id, afterSeq: 2147483647, limit: 1) {
     turns {
       turn
       outputSchema
       result
       resultFinal
-    }
-  }
-}
-
-# The workspace skills each turn invoked (ADR099 D4), for the transcript's
-# pills. Like AgentSessionTurnResults, the afterSeq past every part keeps the
-# page to its turns.
-query AgentSessionTurnSkills($id: String!) {
-  agentSessionTranscript(id: $id, afterSeq: 2147483647, limit: 1) {
-    turns {
-      turn
       skills {
         name
         arguments
       }
-    }
-  }
-}
-
-# A resumed stream skips prior prompts. Refresh their completeness here at
-# settlement so the transcript can still warn about a truncated answer.
-# Which turns a person stopped with Stop turn (ADR047 D12), so the transcript
-# can mark them "interrupted" rather than leave them looking cut off, and what
-# became of each one's unpushed work (w22/m413): kept until a time, being saved,
-# continued, lost for a reason. Like the two turn reads above it pages past
-# every part. Its page size differs from theirs (limit 2, not 1) only to keep
-# it under its own cache key: `turns` has no identity to merge by, so reads of
-# one key that select different fields can replace each other's list.
-query AgentSessionTurnInterrupts($id: String!) {
-  agentSessionTranscript(id: $id, afterSeq: 2147483647, limit: 2) {
-    turns {
-      turn
       completedAt
       transcriptComplete
       transcriptTruncated
@@ -503,6 +472,7 @@ query AgentSessionTurnInterrupts($id: String!) {
   }
 }
 
+# The model cost and token breakdown on the platform model route (ADR091 D6).
 query AgentSessionModelCost($id: String!) {
   agentSessionModelCost(id: $id) {
     sessionId

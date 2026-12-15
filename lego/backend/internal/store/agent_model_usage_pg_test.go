@@ -249,6 +249,9 @@ func TestAgentSessionModelUsageGroupsByTurn(t *testing.T) {
 	if again, err := st.AgentSessionModelUsage(ctx, session.ID); err != nil || len(again.Turns) != 2 || again.Turns[1].Requests != 1 {
 		t.Fatalf("read with a foreign-workspace event = %+v, %v", again, err)
 	}
+	if requests, price, err := st.AgentSessionModelTotals(ctx, session.ID); err != nil || requests != first.Requests+second.Requests || price != first.PriceMicroUSD+second.PriceMicroUSD {
+		t.Fatalf("model totals = %d requests, %d micro-USD, %v", requests, price, err)
+	}
 	// A session with no requests reads no turns; an unknown one is not found.
 	idle, err := st.CreateAgentSession(ctx, AgentSession{
 		WorkspaceID: tenant.ID, Repo: "bex-co/example",
@@ -259,6 +262,12 @@ func TestAgentSessionModelUsageGroupsByTurn(t *testing.T) {
 	}
 	if none, err := st.AgentSessionModelUsage(ctx, idle.ID); err != nil || none.Turns == nil || len(none.Turns) != 0 {
 		t.Fatalf("idle session = %+v, %v, want no turns", none, err)
+	}
+	if n, price, err := st.AgentSessionModelTotals(ctx, idle.ID); err != nil || n != 0 || price != 0 {
+		t.Fatalf("idle model totals = %d, %d, %v", n, price, err)
+	}
+	if _, _, err := st.AgentSessionModelTotals(ctx, "ags-missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown session totals = %v, want ErrNotFound", err)
 	}
 	if _, err := st.AgentSessionModelUsage(ctx, "ags-missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown session = %v, want ErrNotFound", err)

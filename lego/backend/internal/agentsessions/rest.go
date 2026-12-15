@@ -222,7 +222,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		page, err := s.transcriptFetched(r.Context(), r.PathValue("id"), afterSeq, limit)
+		page, err := s.transcriptFetched(r.Context(), r.PathValue("id"), afterSeq, limit, true)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

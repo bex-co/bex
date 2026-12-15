@@ -80,8 +80,14 @@ func TestPGAgentTurnStructuredOutput(t *testing.T) {
 		if !record(`{"n":1}`, false) || turn(t, row.ID, 1).ResultFinal {
 			t.Fatal("a partial result was refused or marked final")
 		}
+		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || result != nil {
+			t.Fatalf("draft outcome = %d %s %v", latest, result, err)
+		}
 		if !record(`{"n":2}`, true) || !turn(t, row.ID, 1).ResultFinal {
 			t.Fatal("the final result was refused")
+		}
+		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 1); err != nil || latest != -1 || !json.Valid(result) {
+			t.Fatalf("live final outcome = %d %s %v", latest, result, err)
 		}
 		if !record(`{"n":3}`, false) {
 			t.Fatal("a late partial must be accepted (and ignored), not refused")
@@ -99,6 +105,13 @@ func TestPGAgentTurnStructuredOutput(t *testing.T) {
 		if value.N != 4 {
 			t.Fatalf("n = %d, want the last valid final {n:4}", value.N)
 		}
+		if err := s.CompleteAgentSessionTurn(ctx, row.ID, 1, true, false, ""); err != nil {
+			t.Fatal(err)
+		}
+		if latest, result, err := s.AgentSessionOutcomeTurns(ctx, row.ID, 2); err != nil || latest != 1 || result != nil {
+			t.Fatalf("next turn outcome = %d %s %v", latest, result, err)
+		}
+
 	})
 
 	t.Run("refused for a free-form turn, a stale turn and a finished session", func(t *testing.T) {

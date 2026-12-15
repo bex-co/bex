@@ -41,26 +41,33 @@ func outcomeOf(record store.AgentSession) *Outcome {
 // is a convenience, and the transcript, attachment list and turn rows stay the
 // source of truth.
 func (s *Service) fillOutcome(ctx context.Context, record store.AgentSession, out *Outcome) {
-	turns, err := s.Store.AgentSessionTurns(ctx, record.ID)
-	if err != nil {
-		log.Printf("agent-session outcome: list turns session=%s: %v", record.ID, err)
+	turn := s.outcomeTurns(ctx, record.ID, record.Turns)
+	if !turn.ok {
 		return
 	}
 	out.Cost = s.outcomeCost(ctx, record.ID)
-	latest := -1
-	for _, t := range turns {
-		if t.CompletedAt != nil && t.Turn > latest {
-			latest = t.Turn
-		}
-		// The result belongs to the current turn, whose completed_at may not be
-		// stamped yet when the phase turns terminal.
-		if t.Turn == record.Turns && t.ResultFinal {
-			out.Result = jsonValue(t.Result)
-		}
+	out.Result = turn.result
+	if turn.latest >= 0 {
+		out.Summary = s.outcomeSummary(ctx, record.ID, turn.latest)
+		out.Files = s.outcomeFiles(ctx, record.ID, turn.latest)
 	}
-	if latest >= 0 {
-		out.Summary, out.Files = s.outcomeSummary(ctx, record.ID, latest), s.outcomeFiles(ctx, record.ID, latest)
+}
+
+// Only these two values need to survive the read of the turn rows. Summary
+// and files belong to the latest completed turn, the result to the current one.
+type outcomeTurns struct {
+	latest int
+	result any
+	ok     bool
+}
+
+func (s *Service) outcomeTurns(ctx context.Context, id string, current int) outcomeTurns {
+	latest, result, err := s.Store.AgentSessionOutcomeTurns(ctx, id, current)
+	if err != nil {
+		log.Printf("agent-session outcome: read turns session=%s: %v", id, err)
+		return outcomeTurns{latest: -1}
 	}
+	return outcomeTurns{latest: latest, result: jsonValue(result), ok: true}
 }
 
 // outcomeCost is what the session has cost so far (ADR094 D7, w9/m178): its
@@ -73,14 +80,11 @@ func (s *Service) fillOutcome(ctx context.Context, record store.AgentSession, ou
 func (s *Service) outcomeCost(ctx context.Context, sessionID string) *Cost {
 	var model, requests int64
 	if s.ModelCosts != nil {
-		read, err := s.ModelCosts.AgentSessionModelUsage(ctx, sessionID)
+		var err error
+		requests, model, err = s.ModelCosts.AgentSessionModelTotals(ctx, sessionID)
 		if err != nil {
 			log.Printf("agent-session outcome: read model cost session=%s: %v", sessionID, err)
 			return nil
-		}
-		for _, t := range read.Turns {
-			model += t.PriceMicroUSD
-			requests += t.Requests
 		}
 	}
 	var compute int64

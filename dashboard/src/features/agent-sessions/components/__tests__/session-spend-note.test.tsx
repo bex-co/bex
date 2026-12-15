@@ -8,7 +8,6 @@ const outcome = (cost: AgentSessionOutcome["cost"]): AgentSessionOutcome => ({
   state: "idle",
   steerable: true,
   turn: 1,
-  summary: null,
   deliveryNote: null,
   failureReasonCode: null,
   result: null,

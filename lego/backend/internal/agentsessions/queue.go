@@ -491,14 +491,18 @@ func (s *Service) fillQueueCount(ctx context.Context, view *View) {
 	if s.Queue == nil {
 		return
 	}
-	pending, err := s.Queue.CountQueuedAgentMessages(ctx, view.ID)
-	if err != nil {
-		log.Printf("agent-session read %s: queued message count: %v", view.ID, err)
-		return
-	}
-	view.PendingMessages = pending
 	id := view.ID
+	view.PendingMessages, _ = s.pendingMessages(ctx, id)
 	view.listQueue = func(ctx context.Context) []QueuedMessage { return s.listQueued(ctx, id) }
+}
+
+func (s *Service) pendingMessages(ctx context.Context, id string) (int, bool) {
+	pending, err := s.Queue.CountQueuedAgentMessages(ctx, id)
+	if err != nil {
+		log.Printf("agent-session read %s: queued message count: %v", id, err)
+		return 0, false
+	}
+	return pending, true
 }
 
 // fillQueue lists the session's pending messages on a view a single-session

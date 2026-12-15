@@ -8,8 +8,7 @@ import type { AgentSessionPhase } from "@/features/agent-sessions/types";
 import { AgentSessionDocument } from "@/graphql/definitions";
 import { agentSessionView } from "@/test/mocks/agent-session";
 
-// The queue's own read (ADR047 D12): polled at the session's active cadence while
-// a turn runs or a message waits, read again when the session settles.
+// The live session poll shares the queue. A settled queue can still drain.
 
 const refetch = vi.fn(async () => undefined);
 const startPolling = vi.fn();
@@ -17,14 +16,14 @@ const stopPolling = vi.fn();
 const queryOptions = vi.fn();
 let data: unknown;
 
-const refetchQueries = vi.fn(async (_options: unknown) => undefined);
+const query = vi.fn(async (_options: unknown) => undefined);
 
 vi.mock("@apollo/client/react", () => ({
   useQuery: (_doc: unknown, options: unknown) => {
     queryOptions(options);
     return { data, refetch, startPolling, stopPolling };
   },
-  useApolloClient: () => ({ refetchQueries }),
+  useApolloClient: () => ({ query }),
 }));
 
 const queued = (id: string, position: number) => ({
@@ -52,7 +51,7 @@ const session = (phase: AgentSessionPhase, over = {}) =>
 
 beforeEach(() => {
   refetch.mockClear();
-  refetchQueries.mockClear();
+  query.mockClear();
   startPolling.mockClear();
   stopPolling.mockClear();
   queryOptions.mockClear();
@@ -78,20 +77,20 @@ describe("useAgentSessionQueue", () => {
     expect(result.current).toEqual([]);
   });
 
-  it("reads the session's own queue, from the cache then the network", () => {
+  it("reads the live queue from the detail poll", () => {
     renderHook(() => useAgentSessionQueue(session("running", { id: "as-9" })));
     expect(queryOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({
         variables: { id: "as-9" },
-        fetchPolicy: "cache-and-network",
+        fetchPolicy: "cache-first",
         skip: false,
       }),
     );
   });
 
-  it("polls at the active cadence while a turn runs", () => {
+  it("avoids a second live queue poll", () => {
     renderHook(() => useAgentSessionQueue(session("running")));
-    expect(startPolling).toHaveBeenLastCalledWith(5000);
+    expect(startPolling).not.toHaveBeenCalled();
   });
 
   it("keeps polling an idle session while messages wait, then stops", () => {
@@ -106,26 +105,26 @@ describe("useAgentSessionQueue", () => {
     expect(stopPolling).toHaveBeenCalled();
   });
 
-  it("reads an idle session with nothing queued once, without polling", () => {
-    renderHook(() => useAgentSessionQueue(session("completed")));
-    expect(startPolling).not.toHaveBeenCalled();
-    expect(stopPolling).toHaveBeenCalled();
-  });
+  it.each(["completed", "failed"] as const)(
+    "keeps an empty %s queue local",
+    (phase) => {
+      renderHook(() => useAgentSessionQueue(session(phase)));
+      expect(queryOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fetchPolicy: "cache-only" }),
+      );
+      expect(startPolling).not.toHaveBeenCalled();
+      expect(stopPolling).not.toHaveBeenCalled();
+    },
+  );
 
-  it("reads again when the session's phase changes, and when its turn count does", () => {
-    const { rerender } = renderHook(
-      (p: { phase: AgentSessionPhase; turns: number }) =>
-        useAgentSessionQueue(session(p.phase, { turns: p.turns })),
-      { initialProps: { phase: "running" as AgentSessionPhase, turns: 1 } },
+  it("reads a settled pending queue even before messages enter the cache", () => {
+    renderHook(() =>
+      useAgentSessionQueue(session("completed", { pendingMessages: 1 })),
     );
-    rerender({ phase: "running", turns: 1 });
-    expect(refetch).not.toHaveBeenCalled();
-
-    rerender({ phase: "completed", turns: 1 });
-    expect(refetch).toHaveBeenCalledTimes(1);
-    // The dispatcher started the next message: the turn count moves.
-    rerender({ phase: "running", turns: 2 });
-    expect(refetch).toHaveBeenCalledTimes(2);
+    expect(queryOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fetchPolicy: "cache-first", skip: false }),
+    );
+    expect(startPolling).toHaveBeenCalledWith(5000);
   });
 
   // A settled session is read every 25 s; without this the page said
@@ -135,18 +134,20 @@ describe("useAgentSessionQueue", () => {
     const { rerender } = renderHook(() =>
       useAgentSessionQueue(session("completed")),
     );
-    expect(refetchQueries).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
 
     data = queueData("aqm-2");
     rerender();
-    expect(refetchQueries).toHaveBeenCalledTimes(1);
-    expect(refetchQueries).toHaveBeenLastCalledWith({
-      include: [AgentSessionDocument],
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenLastCalledWith({
+      query: AgentSessionDocument,
+      variables: { id: "as-1" },
+      fetchPolicy: "network-only",
     });
 
     // Nothing left the queue: no further read.
     rerender();
-    expect(refetchQueries).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it("does not read the session again when the queue loads or grows", () => {
@@ -157,7 +158,7 @@ describe("useAgentSessionQueue", () => {
     rerender();
     data = queueData("aqm-1", "aqm-2");
     rerender();
-    expect(refetchQueries).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("leaves a running session to its own fast read when a message leaves", () => {
@@ -167,7 +168,7 @@ describe("useAgentSessionQueue", () => {
     );
     data = queueData();
     rerender();
-    expect(refetchQueries).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it.each(["canceling", "canceled"] as const)(

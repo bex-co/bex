@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_SESSION_ACTIVE_POLL_MS } from "@/features/agent-sessions/hooks/use-agent-sessions";
-import { useAgentSessionInterruptedTurns } from "@/features/agent-sessions/hooks/use-agent-session-interrupted-turns";
+import { useAgentSessionTurnMeta } from "@/features/agent-sessions/hooks/use-agent-session-turn-meta";
 import { RETAINED_UNTIL, wireTurn } from "@/test/mocks/agent-session";
 
 const refetch = vi.fn(async () => undefined);
@@ -29,7 +29,7 @@ const turns = (...t: Array<Parameters<typeof wireTurn>[0]>) => ({
   agentSessionTranscript: { turns: t.map((turn) => wireTurn(turn)) },
 });
 
-describe("useAgentSessionInterruptedTurns", () => {
+describe("useAgentSessionTurnMeta", () => {
   it("is the turns flagged interrupted", () => {
     data = turns(
       { turn: 1, interrupted: false },
@@ -37,9 +37,7 @@ describe("useAgentSessionInterruptedTurns", () => {
       { turn: 3, interrupted: false },
       { turn: 4 },
     );
-    const { result } = renderHook(() =>
-      useAgentSessionInterruptedTurns("ags-1", "k"),
-    );
+    const { result } = renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
     expect([...result.current.interruptedTurns.keys()]).toEqual([2, 4]);
   });
 
@@ -56,9 +54,7 @@ describe("useAgentSessionInterruptedTurns", () => {
       { turn: 3, completedAt },
       { turn: 4 },
     );
-    const { result } = renderHook(() =>
-      useAgentSessionInterruptedTurns("ags-1", "k"),
-    );
+    const { result } = renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
     expect([...result.current.settledWarnings]).toEqual([
       [1, null],
       [2, "quota"],
@@ -72,9 +68,7 @@ describe("useAgentSessionInterruptedTurns", () => {
       { turn: 2, retention: "kept" },
       { turn: 3, retention: "lost", retentionLostReason: "storage_full" },
     );
-    const { result } = renderHook(() =>
-      useAgentSessionInterruptedTurns("ags-1", "k"),
-    );
+    const { result } = renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
     const stopped = (over: object) => ({
       interrupted: true,
       retention: {
@@ -97,7 +91,7 @@ describe("useAgentSessionInterruptedTurns", () => {
 
   it("is empty before the read lands and when nothing was interrupted", () => {
     const { result, rerender } = renderHook(() =>
-      useAgentSessionInterruptedTurns("ags-1", "k"),
+      useAgentSessionTurnMeta("ags-1", "k"),
     );
     expect(result.current.interruptedTurns.size).toBe(0);
     data = turns({ interrupted: false });
@@ -106,7 +100,7 @@ describe("useAgentSessionInterruptedTurns", () => {
   });
 
   it("reads once on mount, from the cache then the network, without a standing poll", () => {
-    renderHook(() => useAgentSessionInterruptedTurns("ags-1", "k"));
+    renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
     expect(queryOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({
         variables: { id: "ags-1" },
@@ -118,9 +112,22 @@ describe("useAgentSessionInterruptedTurns", () => {
     expect(startPolling).not.toHaveBeenCalled();
   });
 
+  it("polls while live and stops after one settlement refresh", () => {
+    const { rerender } = renderHook(
+      (live: boolean) =>
+        useAgentSessionTurnMeta("ags-1", live ? "1:a:false" : "1:a:true", live),
+      { initialProps: true },
+    );
+    expect(startPolling).toHaveBeenCalledWith(AGENT_SESSION_ACTIVE_POLL_MS);
+    expect(refetch).not.toHaveBeenCalled();
+    rerender(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(stopPolling).toHaveBeenCalled();
+  });
+
   it("reads again each time the settle key changes, and only then", () => {
     const { rerender } = renderHook(
-      (p: { key: string }) => useAgentSessionInterruptedTurns("ags-1", p.key),
+      (p: { key: string }) => useAgentSessionTurnMeta("ags-1", p.key),
       { initialProps: { key: "2:sbx-1:false" } },
     );
     rerender({ key: "2:sbx-1:false" });
@@ -134,7 +141,7 @@ describe("useAgentSessionInterruptedTurns", () => {
   });
 
   it("does not query without a session", () => {
-    renderHook(() => useAgentSessionInterruptedTurns("", "k"));
+    renderHook(() => useAgentSessionTurnMeta("", "k"));
     expect(queryOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ skip: true }),
     );
@@ -147,7 +154,7 @@ describe("useAgentSessionInterruptedTurns", () => {
     it("polls at the active cadence until the save ends, then stops", () => {
       data = turns({ retention: "saving" });
       const { result, rerender } = renderHook(() =>
-        useAgentSessionInterruptedTurns("ags-1", "k"),
+        useAgentSessionTurnMeta("ags-1", "k"),
       );
       expect(result.current.interruptedTurns.get(1)?.retention.state).toBe(
         "saving",
@@ -173,7 +180,7 @@ describe("useAgentSessionInterruptedTurns", () => {
         { turn: 3, retention: "lost" },
         { turn: 4, retention: "continued" },
       );
-      renderHook(() => useAgentSessionInterruptedTurns("ags-1", "k"));
+      renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
       expect(startPolling).not.toHaveBeenCalled();
     });
 
@@ -181,14 +188,14 @@ describe("useAgentSessionInterruptedTurns", () => {
     // saves its disk too, and its answer is read the same way.
     it("polls for a turn nobody stopped whose disk is being saved", () => {
       data = turns({ turn: 1, interrupted: false, retention: "saving" });
-      renderHook(() => useAgentSessionInterruptedTurns("ags-1", "k"));
+      renderHook(() => useAgentSessionTurnMeta("ags-1", "k"));
       expect(startPolling).toHaveBeenCalledTimes(1);
     });
 
     it("lets the poll go when the page unmounts", () => {
       data = turns({ retention: "saving" });
       const { unmount } = renderHook(() =>
-        useAgentSessionInterruptedTurns("ags-1", "k"),
+        useAgentSessionTurnMeta("ags-1", "k"),
       );
       stopPolling.mockClear();
       unmount();

@@ -378,6 +378,21 @@ func (s *PGStore) AgentSessionModelUsage(ctx context.Context, sessionID string) 
 	return out, nil
 }
 
+// AgentSessionModelTotals sums the same events as AgentSessionModelUsage
+// without grouping by turn or loading token details. A zero price can still
+// represent billed requests. Only an empty session has no model cost at all.
+func (s *PGStore) AgentSessionModelTotals(ctx context.Context, sessionID string) (requests, priceMicroUSD int64, err error) {
+	err = s.Pool.QueryRow(ctx, `
+        SELECT COUNT(e.session_id), COALESCE(SUM(e.price_microusd), 0)::bigint
+        FROM agent_sessions s
+        LEFT JOIN agent_model_usage_events e ON e.workspace_id=s.workspace_id AND e.session_id=s.id
+        WHERE s.id=$1 GROUP BY s.id`, sessionID).Scan(&requests, &priceMicroUSD)
+	if err == pgx.ErrNoRows {
+		err = ErrNotFound
+	}
+	return requests, priceMicroUSD, err
+}
+
 // AgentSessionModelSpendMicroUSD is what sessionID has spent on the platform
 // route: the sum of its recorded customer prices, in micro-USD (ADR094 D8's
 // per-session ceiling reads it before each model request). A session without

@@ -17,7 +17,6 @@ function withResult(result: string | null): AgentSessionView["outcome"] {
     state: "idle",
     steerable: true,
     turn: 1,
-    summary: null,
     deliveryNote: null,
     failureReasonCode: null,
     result,
@@ -33,7 +32,7 @@ beforeEach(() => {
 describe("StructuredResultCallout", () => {
   it("renders nothing for a free-form turn", () => {
     const { container } = render(
-      <StructuredResultCallout session={agentSessionView()} />,
+      <StructuredResultCallout session={agentSessionView({ turns: 1 })} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -43,6 +42,7 @@ describe("StructuredResultCallout", () => {
       <StructuredResultCallout
         session={agentSessionView({
           phase: "completed",
+          turns: 1,
           outcome: withResult('{"files":2,"ok":true}'),
         })}
       />,
@@ -55,12 +55,22 @@ describe("StructuredResultCallout", () => {
     );
   });
 
+  it("hides a stale result after steering into a new turn", () => {
+    turnResult.mockReturnValue({ turn: 1, result: '{"n":1}', final: true });
+    const { container } = render(
+      <StructuredResultCallout session={agentSessionView({ turns: 2 })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("labels the in-flight value a draft while the turn runs", () => {
     turnResult.mockReturnValue({ turn: 1, result: '{"n":1}', final: false });
-    render(<StructuredResultCallout session={agentSessionView()} />);
+    render(
+      <StructuredResultCallout session={agentSessionView({ turns: 1 })} />,
+    );
     expect(screen.getByText("Draft result")).toBeInTheDocument();
     expect(screen.getByText(/Not final yet/)).toBeInTheDocument();
-    expect(turnResult).toHaveBeenCalledWith("as-1", true);
+    expect(turnResult).toHaveBeenCalledWith("as-1");
   });
 
   it("prefers the final outcome.result over a draft", () => {
@@ -69,6 +79,7 @@ describe("StructuredResultCallout", () => {
       <StructuredResultCallout
         session={agentSessionView({
           phase: "completed",
+          turns: 1,
           outcome: withResult('{"n":2}'),
         })}
       />,
@@ -85,6 +96,7 @@ describe("StructuredResultCallout", () => {
       <StructuredResultCallout
         session={agentSessionView({
           phase: "completed",
+          turns: 1,
           outcome: withResult(null),
         })}
       />,
@@ -102,6 +114,7 @@ describe("StructuredResultCallout", () => {
       <StructuredResultCallout
         session={agentSessionView({
           phase: "completed",
+          turns: 1,
           outcome: withResult(null),
         })}
       />,

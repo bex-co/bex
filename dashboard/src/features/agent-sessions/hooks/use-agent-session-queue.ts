@@ -4,7 +4,7 @@ import {
   AgentSessionDocument,
   AgentSessionQueueDocument,
 } from "@/graphql/definitions";
-import { useRefetchOnChange } from "@/common/hooks/use-refetch-on-change";
+import { useAgentSessionPolling } from "@/features/agent-sessions/hooks/use-agent-session-polling";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { toQueuedMessageViews } from "@/features/agent-sessions/lib/mapper";
 import type {
@@ -27,26 +27,23 @@ export function canHoldQueue(
 }
 
 /**
- * The messages waiting behind a session's turn, next to run first (ADR047
- * D12). The queue is its own small read of `agentSession(id)`, polled at the
- * session's own active cadence while a turn runs or a message waits, and read
- * again whenever the session's phase or turn count changes: the moment a turn
- * settles and the dispatcher starts the next message, the list drops it. The
- * queue mutations edit this query's cache directly, so a send, move, edit or
- * removal shows before the next read. An idle session with nothing queued is
- * read once, not polled. When a message leaves a settled session's queue, the
- * session itself is read again at once.
+ * Live detail polls include the queue. Read that normalized field locally
+ * so mutation patches are visible immediately. Only a settled session with
+ * messages still waiting needs a faster, independent queue poll (ADR047 D12).
  */
 export function useAgentSessionQueue(
   session: AgentSessionView,
 ): QueuedMessageView[] {
   const queueable = canHoldQueue(session);
-  const { data, refetch, startPolling, stopPolling } = useQuery(
+  const { data, startPolling, stopPolling } = useQuery(
     AgentSessionQueueDocument,
     {
       variables: { id: session.id },
       skip: !queueable,
-      fetchPolicy: "cache-and-network",
+      fetchPolicy:
+        !session.isTerminal || session.pendingMessages > 0
+          ? "cache-first"
+          : "cache-only",
       errorPolicy: "all",
       skipPollAttempt: skipPollWhenHidden,
     },
@@ -55,13 +52,13 @@ export function useAgentSessionQueue(
   const wire = data?.agentSession?.queuedMessages;
   const messages = useMemo(() => toQueuedMessageViews(wire), [wire]);
 
-  const busy = !session.isTerminal || messages.length > 0;
-  useEffect(() => {
-    if (queueable && busy) startPolling(AGENT_SESSION_ACTIVE_POLL_MS);
-    else stopPolling();
-  }, [queueable, busy, startPolling, stopPolling]);
-
-  useRefetchOnChange(`${session.phase}:${session.turns}`, refetch, queueable);
+  const busy =
+    session.isTerminal && (session.pendingMessages > 0 || messages.length > 0);
+  useAgentSessionPolling(
+    startPolling,
+    stopPolling,
+    queueable && busy ? AGENT_SESSION_ACTIVE_POLL_MS : 0,
+  );
 
   // A settled session is read at the slow baseline, but this queue is read
   // every few seconds while a message waits. A message leaving the queue then
@@ -70,15 +67,21 @@ export function useAgentSessionQueue(
   // the w22/m403 live check).
   const client = useApolloClient();
   const waiting = messages.length;
-  const lastWaiting = useRef(waiting);
+  const lastWaiting = useRef({ id: session.id, waiting });
   useEffect(() => {
-    const left = waiting < lastWaiting.current;
-    lastWaiting.current = waiting;
+    const left =
+      lastWaiting.current.id === session.id &&
+      waiting < lastWaiting.current.waiting;
+    lastWaiting.current = { id: session.id, waiting };
     if (!left || !queueable || !session.isTerminal) return;
     void client
-      .refetchQueries({ include: [AgentSessionDocument] })
+      .query({
+        query: AgentSessionDocument,
+        variables: { id: session.id },
+        fetchPolicy: "network-only",
+      })
       .catch(() => undefined);
-  }, [waiting, queueable, session.isTerminal, client]);
+  }, [waiting, queueable, session.id, session.isTerminal, client]);
 
   return queueable ? messages : NO_MESSAGES;
 }

@@ -781,6 +781,20 @@ const agentSessionTurnsWithRetentionSQL = `SELECT ` + agentSessionTurnColumns + 
 		       retention_cause, checkout_dirty, unpushed_commits
 		FROM agent_session_turns t WHERE session_id=$1 ORDER BY turn`
 
+// AgentSessionOutcomeTurns reads only the last completed turn number and the
+// current turn's final result. A detail poll never needs the prompt history.
+func (s *PGStore) AgentSessionOutcomeTurns(ctx context.Context, sessionID string, current int) (int, json.RawMessage, error) {
+	var latest int
+	var result json.RawMessage
+	err := s.Pool.QueryRow(ctx, `
+        SELECT COALESCE((SELECT turn FROM agent_session_turns
+                          WHERE session_id=$1 AND completed_at IS NOT NULL
+                          ORDER BY turn DESC LIMIT 1), -1),
+               (SELECT result FROM agent_session_turns
+                WHERE session_id=$1 AND turn=$2 AND result_final)`, sessionID, current).Scan(&latest, &result)
+	return latest, result, err
+}
+
 // AgentSessionTurns returns the durable user intents in chronological order.
 // Prompt input is capped individually and by MaxAgentSessionPromptBytes across
 // the session; callers still stream assistant parts page-wise. The API path that shows

@@ -1,7 +1,6 @@
 // Edits to the cached queue of waiting messages (ADR047 D12), so a send, an
 // edit, a move or a removal shows at once and the next read only confirms it.
-// The queue lives in its own query (`AgentSessionQueue`), keyed by session; a
-// session whose queue was never read has nothing cached to edit.
+// AgentSession and AgentSessionQueue share these normalized fields.
 
 import type { ApolloCache } from "@apollo/client";
 import {

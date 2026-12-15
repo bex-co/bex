@@ -361,10 +361,13 @@ type View struct {
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	RootSessionID   string `json:"rootSessionId,omitempty"`
 	Depth           int    `json:"depth,omitempty"`
-	Status          string `json:"status"`
-	HeadSHA         string `json:"headSha,omitempty"`
-	PRURL           string `json:"prUrl,omitempty"`
-	PRNumber        int    `json:"prNumber,omitempty"`
+	// ChildCount includes settled direct children on single-session reads.
+	// Lists, trees and mutation responses do not compute this count.
+	ChildCount int    `json:"childCount"`
+	Status     string `json:"status"`
+	HeadSHA    string `json:"headSha,omitempty"`
+	PRURL      string `json:"prUrl,omitempty"`
+	PRNumber   int    `json:"prNumber,omitempty"`
 	// PRState is the pull request's state as bex last read it from GitHub:
 	// open (a draft too), merged or closed (Devin's pr_state); absent until
 	// first read. PRStateAt is when it last changed.
@@ -437,7 +440,10 @@ type View struct {
 
 	// listQueue lists the pending messages on demand: set by a single-session
 	// read that counted them only.
-	listQueue func(context.Context) []QueuedMessage
+	listQueue     func(context.Context) []QueuedMessage
+	loadPending   func() int
+	loadOrigins   func() []TurnOrigin
+	countChildren func() (int, error)
 }
 
 // Outcome is the compact account of where a session stands (ADR094 D7): its
@@ -469,6 +475,12 @@ type Outcome struct {
 	// sandbox compute cost so far (ADR094 D7); absent when it has neither.
 	// Computed only on the single-session read, wait and webhook.
 	Cost *Cost `json:"cost,omitempty"`
+
+	// Only GraphQL single-session reads defer these fields to their resolvers.
+	loadSummary func() string
+	loadFiles   func() []TurnAttachment
+	loadResult  func() any
+	loadCost    func() *Cost
 }
 
 // Cost is what one session has cost so far, as decimal strings to the

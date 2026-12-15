@@ -41,6 +41,15 @@ type fakeModelCosts struct {
 	read    store.AgentSessionModelCost
 }
 
+func (f *fakeModelCosts) AgentSessionModelTotals(ctx context.Context, sessionID string) (requests, priceMicroUSD int64, err error) {
+	f.session = sessionID
+	for _, turn := range f.read.Turns {
+		requests += turn.Requests
+		priceMicroUSD += turn.PriceMicroUSD
+	}
+	return requests, priceMicroUSD, nil
+}
+
 func (f *fakeModelCosts) AgentSessionModelUsage(_ context.Context, sessionID string) (store.AgentSessionModelCost, error) {
 	f.session = sessionID
 	return f.read, nil

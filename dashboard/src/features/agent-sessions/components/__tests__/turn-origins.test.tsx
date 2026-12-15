@@ -3,6 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import { ApolloClient, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
+import { wireSessionDetail as detail } from "@/test/mocks/agent-session";
 import i18n from "@/i18n/init";
 import {
   AgentSessionDocument,
@@ -228,67 +229,6 @@ describe("TurnOrigins (w9/m344)", () => {
     }
   });
 });
-
-// The detail page's own read, as the page holds it in Apollo's cache.
-function detail(
-  turnOrigins: NonNullable<AgentSessionQuery["agentSession"]>["turnOrigins"],
-): AgentSessionQuery {
-  return {
-    agentSession: {
-      __typename: "AgentSession",
-      id: "ags-1",
-      ownerId: "tea-1",
-      repo: "acme/widgets",
-      branch: "bex-agent/fix",
-      title: null,
-      tags: null,
-      maxSpendUSD: null,
-      automationId: null,
-      environmentBuildId: null,
-      createdBy: null,
-      parentSessionId: null,
-      rootSessionId: null,
-      depth: 0,
-      secretNames: null,
-      sandboxId: null,
-      sshAddress: null,
-      phase: "running",
-      state: "running",
-      steerable: false,
-      status: "working",
-      headSha: null,
-      prUrl: "https://github.com/acme/widgets/pull/7",
-      prNumber: 7,
-      prState: "open",
-      prAutoMerge: null,
-      prMergeQueued: false,
-      turns: 3,
-      deliveryMode: null,
-      failureReason: null,
-      failureReasonCode: null,
-      failureCause: null,
-      waitingFor: null,
-      waitingSince: null,
-      deliveryNote: null,
-      createdAt: "2026-11-12T00:00:00Z",
-      updatedAt: "2026-11-12T00:10:00Z",
-      canceledAt: null,
-      archivedAt: null,
-      turnOrigins,
-      appliedSecrets: [],
-      agentConfig: {
-        __typename: "AgentSessionConfig",
-        agent: "claude",
-        model: null,
-        modelEndpoint: null,
-        task: "fix it",
-        template: null,
-        githubCli: null,
-      },
-      outcome: null,
-    },
-  };
-}
 
 function origin(turn: number, kind: string, author: string | null) {
   return {

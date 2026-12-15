@@ -1,36 +1,12 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useQuery } from "@apollo/client/react";
-import { AgentSessionTurnSkillsDocument } from "@/graphql/definitions";
+import { useMemo } from "react";
+import { useCachedAgentSessionTurns } from "@/features/agent-sessions/hooks/use-agent-session-turn-meta";
 
-// One subscription for the whole column. Refresh for a new durable turn,
-// never because scrolling mounted a previously visible prompt again.
+// The conversation owns the network read even when a prompt remounts.
 export function useAgentSessionTurnSkills(
   sessionId: string,
   turn: number | null,
 ) {
-  const { data, refetch } = useQuery(AgentSessionTurnSkillsDocument, {
-    variables: { id: sessionId },
-    skip: !sessionId || turn === null,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
-  const previous = useRef(turn);
-  useEffect(() => {
-    if (
-      previous.current !== null &&
-      turn !== null &&
-      turn !== previous.current
-    ) {
-      void refetch();
-    }
-    previous.current = turn;
-  }, [refetch, turn]);
+  const turns = useCachedAgentSessionTurns(turn === null ? "" : sessionId);
 
-  return useMemo(
-    () =>
-      new Map(
-        data?.agentSessionTranscript.turns.map((t) => [t.turn, t.skills]),
-      ),
-    [data],
-  );
+  return useMemo(() => new Map(turns?.map((t) => [t.turn, t.skills])), [turns]);
 }
