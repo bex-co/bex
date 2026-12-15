@@ -104,10 +104,7 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 	if p.mounts, spec.volumes, err = s.resolveSharedFilesystemMounts(ctx, ws, req.SharedFilesystems); err != nil {
 		return nil, err
 	}
-	if len(p.mounts) > 0 {
-		// At most one (maxSharedFilesystemMounts).
-		spec.metadata[metadataSharedFilesystem] = p.mounts[0].SharedFilesystemID
-	}
+	stampSharedFilesystems(spec.metadata, p.mounts)
 	p.createSpec = spec
 	if req.Name != "" {
 		if err := s.Names.SetSandboxName(ctx, ws, publicID, req.Name); err != nil {

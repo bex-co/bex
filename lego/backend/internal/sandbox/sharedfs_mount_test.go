@@ -396,14 +396,19 @@ func countCalls(calls []string, prefix string) int {
 
 // A sharedFilesystems Render's rule refuses is a 400 that names the field and
 // the CLI's flag, before any filesystem is made, the store is called or
-// OpenSandbox is asked: more than one entry, a name outside the name rule, or
+// OpenSandbox is asked: more than four entries, a repeated filesystem, a mount
+// path equal to or inside another, a name outside the name rule, or
 // a mount path that is relative, `/`, a system directory or inside one, or
 // where the runtime keeps its own files. A path is judged once cleaned, so
 // `..` reaches no refused directory.
 func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ mounts, code string }{
-		"two entries":             {`[{"name":"a","mountPath":"/a"},{"name":"b","mountPath":"/b"}]`, CodeSharedFilesystemMountInvalid},
+		"five entries":            {`[{"name":"a","mountPath":"/a"},{"name":"b","mountPath":"/b"},{"name":"c","mountPath":"/c"},{"name":"d","mountPath":"/d"},{"name":"e","mountPath":"/e"}]`, CodeSharedFilesystemMountInvalid},
 		"the same entry twice":    {`[{"name":"a","mountPath":"/a"},{"name":"a","mountPath":"/a"}]`, CodeSharedFilesystemMountInvalid},
+		"one filesystem twice":    {`[{"name":"a","mountPath":"/a"},{"name":"a","mountPath":"/b"}]`, CodeSharedFilesystemMountInvalid},
+		"two at one path":         {`[{"name":"a","mountPath":"/a"},{"name":"b","mountPath":"/a/"}]`, CodeSharedFilesystemMountInvalid},
+		"one inside another":      {`[{"name":"a","mountPath":"/data"},{"name":"b","mountPath":"/data/x"}]`, CodeSharedFilesystemMountInvalid},
+		"one over another":        {`[{"name":"a","mountPath":"/data/x"},{"name":"b","mountPath":"/data"}]`, CodeSharedFilesystemMountInvalid},
 		"an uppercase name":       {`[{"name":"Data","mountPath":"/data"}]`, CodeSharedFilesystemNameInvalid},
 		"no name":                 {`[{"mountPath":"/data"}]`, CodeSharedFilesystemNameInvalid},
 		"a 64-character name":     {`[{"name":"` + strings.Repeat("a", 64) + `","mountPath":"/data"}]`, CodeSharedFilesystemNameInvalid},
@@ -451,6 +456,79 @@ func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 				t.Fatalf("a refused mount called the store %v and wrote %d filesystems", calls, f.store.writeCount())
 			}
 		})
+	}
+}
+
+// Up to four mounts are accepted, and a path that only starts like another is
+// not inside it (/data and /data2).
+func TestSharedFilesystemMountsUpToFour(t *testing.T) {
+	for n := 1; n <= maxSharedFilesystemMounts; n++ {
+		var in []SandboxSharedFilesystem
+		for _, name := range []string{"a", "b", "c", "d"}[:n] {
+			in = append(in, SandboxSharedFilesystem{Name: name, MountPath: "/" + name})
+		}
+		if got, err := validateSharedFilesystemMounts(in); err != nil || !slices.Equal(got, in) {
+			t.Errorf("%d mounts = %+v (%v), want them all, in order", n, got, err)
+		}
+	}
+	beside := []SandboxSharedFilesystem{{Name: "a", MountPath: "/data"}, {Name: "b", MountPath: "/data2"}}
+	if _, err := validateSharedFilesystemMounts(beside); err != nil {
+		t.Errorf("/data with /data2 = %v, want both accepted", err)
+	}
+}
+
+// Two mounts reach OpenSandbox as two volumes of the one claim, each at its
+// own subPath and path, with each id stamped; the sandbox reads back both in
+// request order; a resume asks the store's agent for both directories; and a
+// sandbox stamped with the single-id form only still resumes.
+func TestSandboxMountsSeveralSharedFilesystems(t *testing.T) {
+	f := newMountFixture(t)
+	rec := f.create(t, `[{"name":"data","mountPath":"/data"},{"name":"cache","mountPath":"/cache/"}]`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body)
+	}
+	want := []SandboxSharedFilesystem{{Name: "data", MountPath: "/data"}, {Name: "cache", MountPath: "/cache"}}
+	if got, _ := mountsOf(t, rec.Body.Bytes()); !slices.Equal(got, want) {
+		t.Fatalf("create answered %+v, want %+v", got, want)
+	}
+	var created Sandbox
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	osID := f.os.idOf(created.ID)
+	box := f.os.box(osID)
+	if len(box.volumes) != 2 || box.volumes[0].MountPath != "/data" || box.volumes[1].MountPath != "/cache" || box.volumes[0].SubPath == box.volumes[1].SubPath {
+		t.Fatalf("volumes = %+v, want /data then /cache at different subPaths", box.volumes)
+	}
+	for _, v := range box.volumes {
+		if !admittedSubPath.MatchString(v.SubPath) || v.PVC == nil || v.PVC.ClaimName != "shared-filesystems" {
+			t.Fatalf("volume %+v is not one the admission policy admits", v)
+		}
+	}
+	ids := []string{box.volumes[0].SubPath, box.volumes[1].SubPath}
+	if got := mountedSharedFilesystemIDs(box.metadata); !slices.Equal(got, ids) {
+		t.Fatalf("stamped ids = %v, want %v", got, ids)
+	}
+	if got, _ := mountsOf(t, f.serve(http.MethodGet, "/v1/sandboxes/"+created.ID+"?ownerId=tea-a", "").Body.Bytes()); !slices.Equal(got, want) {
+		t.Fatalf("get = %+v, want %+v", got, want)
+	}
+
+	if resumed := f.suspendAndResume(t, created.ID); resumed.Code != http.StatusNoContent {
+		t.Fatalf("resume = %d %s, want 204", resumed.Code, resumed.Body)
+	}
+	calls, _ := f.agent.recorded()
+	wantCalls := []string{"tea-a/" + ids[0], "tea-a/" + ids[1], "tea-a/" + ids[0], "tea-a/" + ids[1]}
+	if !slices.Equal(calls, wantCalls) {
+		t.Fatalf("store agent calls = %v, want %v (create, resume)", calls, wantCalls)
+	}
+}
+
+// A sandbox created before several mounts carried only the single-id key; it
+// reads back as one id.
+func TestMountedSharedFilesystemIDsReadsTheSingleIDForm(t *testing.T) {
+	if got := mountedSharedFilesystemIDs(map[string]string{metadataSharedFilesystem: "sfs-x"}); !slices.Equal(got, []string{"sfs-x"}) {
+		t.Errorf("single-id metadata = %v, want [sfs-x]", got)
+	}
+	if got := mountedSharedFilesystemIDs(map[string]string{}); len(got) != 0 {
+		t.Errorf("no metadata = %v, want none", got)
 	}
 }
 

@@ -23,7 +23,7 @@
 ## Definition of done
 
 - With the pinned Render CLI (v2.41.1) and SDK v1.13.0, both unmodified, against production: `shared-filesystems create --name agent-data` answers 201, then 200 with the same `sfs-` id, and `shared-filesystems list` returns it.
-- Two sandboxes in different groups created with `--shared-filesystem agent-data:/data` see each other's files. An unknown name is created on mount. A second mount on one sandbox is refused. The data outlives every sandbox. A filesystem snapshot excludes the mount, and a restore does not revert it. An exclusive `flock` held in one sandbox blocks the other.
+- Two sandboxes in different groups created with `--shared-filesystem agent-data:/data` see each other's files. An unknown name is created on mount. Up to four mounts on one sandbox are accepted, as Render's create-sandbox now allows (w2/m1160, 2026-12-15); a fifth, a repeated filesystem and a mount path equal to or inside another are refused. The data outlives every sandbox. A filesystem snapshot excludes the mount, and a restore does not revert it. An exclusive `flock` held in one sandbox blocks the other.
 - A Read key lists but cannot create (403). The 100 GB per-filesystem and 200 GB per-workspace caps are enforced. No usage line is billed. A workspace purge deletes the data.
 - ADR104 § Out of scope, the ADR018 rows (`render-operation-omissions.md`, `identity-workspaces-account.md`), `docs/cli-compatibility-checklist.md`, and the `shared-filesystems`, `sandboxes-files`, `sandboxes-snapshots`, `api-keys`, `cli-reference` and both SDK rows of `docs/render-artifacts/docs-pages.md` say what shipped.
 

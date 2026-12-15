@@ -32,7 +32,9 @@ import (
 // A sandbox create that mounts a shared filesystem (w6/m888 t004): Render's
 // `sharedFilesystems: [{name, mountPath}]` (pinned CLI sandboxes_gen.go
 // SandboxSharedFilesystem, `render sandboxes create --shared-filesystem
-// NAME:MOUNT_PATH`). "At most one is supported." "The first sandbox to use a
+// NAME:MOUNT_PATH`, repeatable since CLI v2.44.0). Render's create-sandbox
+// schema (render-oss/sdk 1f8af44) allows up to four: "Each shared filesystem
+// may appear once, and no mount path may equal or lie inside another." "The first sandbox to use a
 // name creates the filesystem. Other sandboxes in the workspace that use the
 // same name share that filesystem." The mount path is "Absolute path in the
 // sandbox where the filesystem is mounted. Must not be `/` or inside a system
@@ -55,12 +57,13 @@ type SandboxSharedFilesystem struct {
 
 const (
 	// CodeSharedFilesystemMountInvalid refuses a create's sharedFilesystems
-	// that asks for more than one filesystem or names a mount path Render's
-	// rule refuses. Render documents no code.
+	// that asks for more than four filesystems, repeats one, nests one mount
+	// path in another, or names a mount path Render's rule refuses. Render
+	// documents no code.
 	CodeSharedFilesystemMountInvalid = "SHARED_FILESYSTEM_MOUNT_INVALID"
 
-	// maxSharedFilesystemMounts is Render's "At most one is supported".
-	maxSharedFilesystemMounts = 1
+	// maxSharedFilesystemMounts is Render's create-sandbox maxItems (4).
+	maxSharedFilesystemMounts = 4
 
 	// sharedFilesystemsClaim is the claim every sandbox mounts its filesystem
 	// from, the one name the admission policy admits; sharedFilesystemsStorageClass
@@ -73,11 +76,41 @@ const (
 	// is the smallest round size.
 	sharedFilesystemsClaimRequest = "1Gi"
 
-	// metadataSharedFilesystem stamps the id of the shared filesystem a sandbox
-	// mounts on its BatchSandbox and pod, so a resume asks the store's agent
-	// for that filesystem's directory before the pod starts again.
+	// metadataSharedFilesystem stamps the id of the first shared filesystem a
+	// sandbox mounts on its BatchSandbox and pod, so a resume asks the store's
+	// agent for that filesystem's directory before the pod starts again. The
+	// second to fourth are stamped under metadataSharedFilesystemKey(n), one
+	// id per key because a metadata value is a label value (63 characters).
+	// A sandbox created with one mount has only this key.
 	metadataSharedFilesystem = "bex.co/shared-filesystem"
 )
+
+// metadataSharedFilesystemKey is the metadata key that holds the id of the
+// n-th (1-based) shared filesystem a sandbox mounts.
+func metadataSharedFilesystemKey(n int) string {
+	if n <= 1 {
+		return metadataSharedFilesystem
+	}
+	return fmt.Sprintf("%s-%d", metadataSharedFilesystem, n)
+}
+
+// stampSharedFilesystems records each mounted filesystem's id in metadata.
+func stampSharedFilesystems(metadata map[string]string, mounts []store.SandboxSharedFilesystemMount) {
+	for i, m := range mounts {
+		metadata[metadataSharedFilesystemKey(i+1)] = m.SharedFilesystemID
+	}
+}
+
+// mountedSharedFilesystemIDs reads back every id stampSharedFilesystems wrote.
+func mountedSharedFilesystemIDs(metadata map[string]string) []string {
+	var ids []string
+	for n := 1; n <= maxSharedFilesystemMounts; n++ {
+		if id := metadata[metadataSharedFilesystemKey(n)]; id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
 
 // systemDirectories are the directories Render's mount path rule calls system
 // directories ("such as /proc, /etc, or /usr"): the root filesystem's own,
@@ -109,7 +142,8 @@ func mountRefusal(code, message string, params map[string]any) error {
 }
 
 // validateSharedFilesystemMounts checks a create's sharedFilesystems against
-// Render's rules, before anything is read or written: at most one entry, a
+// Render's rules, before anything is read or written: at most four entries, each filesystem once, no mount path equal to or inside
+// another, a
 // name by the name rule of a shared filesystem create, and an allowed mount
 // path. It returns the entries with each mount path cleaned, which is the
 // path mounted and the one a read answers.
@@ -119,7 +153,7 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 	}
 	if len(mounts) > maxSharedFilesystemMounts {
 		return nil, mountRefusal(CodeSharedFilesystemMountInvalid,
-			fmt.Sprintf("a sandbox mounts at most one shared filesystem: sharedFilesystems (--shared-filesystem) has %d entries", len(mounts)),
+			fmt.Sprintf("a sandbox mounts at most %d shared filesystems: sharedFilesystems (--shared-filesystem) has %d entries", maxSharedFilesystemMounts, len(mounts)),
 			map[string]any{"max": maxSharedFilesystemMounts})
 	}
 	out := make([]SandboxSharedFilesystem, 0, len(mounts))
@@ -132,6 +166,18 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 		mountPath, err := cleanMountPath(m.MountPath)
 		if err != nil {
 			return nil, err
+		}
+		for _, prev := range out {
+			if prev.Name == m.Name {
+				return nil, mountRefusal(CodeSharedFilesystemMountInvalid,
+					fmt.Sprintf("sharedFilesystems name %q (--shared-filesystem NAME:MOUNT_PATH) appears more than once; each shared filesystem is mounted once per sandbox", m.Name),
+					map[string]any{"name": m.Name})
+			}
+			if within(mountPath, prev.MountPath) || within(prev.MountPath, mountPath) {
+				return nil, mountRefusal(CodeSharedFilesystemMountInvalid,
+					fmt.Sprintf("sharedFilesystems mountPath %q (--shared-filesystem NAME:MOUNT_PATH) equals or lies inside %q, or the reverse; no mount path may equal or lie inside another", mountPath, prev.MountPath),
+					map[string]any{"mountPath": mountPath, "otherMountPath": prev.MountPath})
+			}
 		}
 		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: mountPath})
 	}
@@ -288,18 +334,23 @@ func (s *Service) withSharedFilesystems(ctx context.Context, ws string, boxes []
 }
 
 // ensureMountedSharedFilesystem asks the store's agent for the directory of
-// the shared filesystem raw mounts, before OpenSandbox starts raw's pod again
+// each shared filesystem raw mounts, before OpenSandbox starts raw's pod again
 // (a resume): the controller rebuilds the pod from the BatchSandbox's spec,
 // which carries the volume, and the directory must exist with its quota by
 // then, as at create. The call is idempotent. A sandbox that mounts none needs
 // nothing.
 func (s *Service) ensureMountedSharedFilesystem(ctx context.Context, raw osSandbox) error {
-	sfsID := raw.Metadata[metadataSharedFilesystem]
-	if sfsID == "" {
+	ids := mountedSharedFilesystemIDs(raw.Metadata)
+	if len(ids) == 0 {
 		return nil
 	}
 	if s.SharedFilesystemAgent == nil {
 		return errSharedFilesystemStoreUnset
 	}
-	return s.SharedFilesystemAgent.Ensure(ctx, raw.Metadata[metadataWorkspace], sfsID)
+	for _, id := range ids {
+		if err := s.SharedFilesystemAgent.Ensure(ctx, raw.Metadata[metadataWorkspace], id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
