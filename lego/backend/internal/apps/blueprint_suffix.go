@@ -42,23 +42,17 @@ func compileBlueprintIRFor(manifest, suffix string) (*BlueprintSource, Blueprint
 }
 
 // suffixBlueprintResources appends "-<suffix>" to every resource the document
-// declares and to every reference to one, in place. A reference to a resource
-// the document does not declare names an existing workspace resource (an env
-// group or a uniquely named database the Blueprint links to), so it keeps its
-// name. The returned map preserves declared service names for secret prompts.
+// declares and to every reference to one, in place. References keep their
+// original name when the file declares no target of that kind. The returned
+// map preserves declared service names for secret prompts.
 func suffixBlueprintResources(root any, suffix string) map[string]string {
 	doc, ok := root.(map[string]any)
 	if suffix == "" || !ok {
 		return nil
 	}
 	serviceNames := make(map[string]string)
-	declared := map[string]map[string]bool{
-		"services":     {},
-		"databases":    {},
-		"envVarGroups": {},
-		"buildSources": {},
-	}
-	suffixList := func(container map[string]any, field string) {
+	declared := make(map[suffixTarget]bool)
+	suffixList := func(container map[string]any, field string, kind BlueprintResourceKind) {
 		entries, _ := container[field].([]any)
 		for _, raw := range entries {
 			entry, ok := raw.(map[string]any)
@@ -66,10 +60,11 @@ func suffixBlueprintResources(root any, suffix string) map[string]string {
 				continue
 			}
 			if name, ok := entry["name"].(string); ok && name != "" {
-				declared[field][name] = true
+				target := suffixTarget{blueprintEntryKind(kind, entry), name}
+				declared[target] = true
 				copyName := name + "-" + suffix
 				entry["name"] = copyName
-				if field == "services" {
+				if target.kind == BlueprintResourceService {
 					serviceNames[blueprintResourceSlug(copyName)] = name
 				}
 			}
@@ -77,49 +72,53 @@ func suffixBlueprintResources(root any, suffix string) map[string]string {
 	}
 	forEachBlueprintContainer(doc, func(c blueprintContainer) {
 		if c.environment == "" {
-			suffixList(c.value, "buildSources")
+			suffixList(c.value, "buildSources", BlueprintResourceBuildSource)
 		}
 		for _, declaration := range blueprintResourceDeclarations {
-			suffixList(c.value, declaration.Field)
+			suffixList(c.value, declaration.Field, declaration.Kind)
 		}
 	})
 	projects, _ := doc["projects"].([]any)
 	for _, rawProject := range projects {
 		if project, ok := rawProject.(map[string]any); ok {
-			suffixList(project, "buildSources")
+			suffixList(project, "buildSources", BlueprintResourceBuildSource)
 		}
 	}
 	suffixReferences(doc, suffix, declared)
 	return serviceNames
 }
 
-// referenceTargets maps each reference key to the declaration list its target
-// lives in.
-var referenceTargets = map[string]string{
-	"fromService":  "services",
-	"fromDatabase": "databases",
-	"fromGroup":    "envVarGroups",
-	"buildSource":  "buildSources",
+type suffixTarget struct {
+	kind BlueprintResourceKind
+	name string
+}
+
+var referenceTargets = map[string]BlueprintResourceKind{
+	"fromService":  BlueprintResourceService,
+	"fromDatabase": BlueprintResourcePostgres,
+	"fromGroup":    BlueprintResourceEnvVarGroup,
+	"buildSource":  BlueprintResourceBuildSource,
 }
 
 // suffixReferences renames every fromService/fromDatabase target and fromGroup
 // link that names a declared resource, anywhere in the document.
-func suffixReferences(node any, suffix string, declared map[string]map[string]bool) {
+func suffixReferences(node any, suffix string, declared map[suffixTarget]bool) {
 	switch v := node.(type) {
 	case map[string]any:
 		for key, child := range v {
-			list, isReference := referenceTargets[key]
+			kind, isReference := referenceTargets[key]
 			if !isReference {
 				suffixReferences(child, suffix, declared)
 				continue
 			}
 			switch ref := child.(type) {
 			case map[string]any: // fromService / fromDatabase: {name, …}
-				if name, ok := ref["name"].(string); ok && declared[list][name] {
+				name, _ := ref["name"].(string)
+				if declared[suffixTarget{blueprintEntryKind(kind, ref), name}] {
 					ref["name"] = name + "-" + suffix
 				}
 			case string: // fromGroup: <name>
-				if declared[list][ref] {
+				if declared[suffixTarget{kind, ref}] {
 					v[key] = ref + "-" + suffix
 				}
 			}

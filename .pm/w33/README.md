@@ -101,7 +101,7 @@
 
 - [x] **033** — [Skip `generateValue` when a service already has the variable](done/033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14 — **DONE 2026-12-14**. Blueprints generate missing service variables once and preserve existing values.
 
-- [ ] **034** — [Preserve external service references when replicating a Blueprint](034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14
+- [x] **034** — [Preserve external service references when replicating a Blueprint](done/034.md) (~45m) ← w33 Blueprint environment brainstorm, item 3, 2026-12-14 — **DONE 2026-12-15**. Blueprint copies suffix only references to the declared resource kind. External services and Key Value stores retain their names.
 
 - [ ] **035** — [Copy an explicitly configured `WEB_CONCURRENCY` consistently](035.md) (~35m) ← transferred from [w34-routine/405](../w34-routine/done/405.md), w33 Blueprint environment brainstorm, item 5, 2026-12-14
 

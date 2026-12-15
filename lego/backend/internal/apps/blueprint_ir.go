@@ -294,6 +294,18 @@ var blueprintResourceDeclarations = []struct {
 	{Field: "envVarGroups", Kind: BlueprintResourceEnvVarGroup},
 }
 
+// The services list and fromService both distinguish Key Value from
+// ordinary services. Web, worker and other service names must remain
+// unique across subtypes so validation can report a type mismatch.
+func blueprintEntryKind(kind BlueprintResourceKind, entry map[string]any) BlueprintResourceKind {
+	if kind == BlueprintResourceService {
+		if typ, _ := entry["type"].(string); isKeyValueType(typ) {
+			return BlueprintResourceKeyValue
+		}
+	}
+	return kind
+}
+
 func normalizeBlueprintResourceLists(ir *BlueprintIR, problems *[]BlueprintSourceProblem, source *BlueprintSource, container map[string]any, basePath []string, project, environment string, ungrouped bool) {
 	// Only the root and ungrouped declare unscoped build sources; the schema
 	// admits none inside an environment.
@@ -308,12 +320,8 @@ func normalizeBlueprintResourceLists(ir *BlueprintIR, problems *[]BlueprintSourc
 				continue
 			}
 			path := append(append([]string(nil), basePath...), declaration.Field, fmt.Sprintf("%d", index))
-			resource := blueprintResourceFromMap(source, declaration.Kind, entry, path, project, environment, ungrouped)
-			if declaration.Field == "services" {
-				if kind, _ := entry["type"].(string); isKeyValueType(kind) {
-					resource.Kind = BlueprintResourceKeyValue
-				}
-			}
+			kind := blueprintEntryKind(declaration.Kind, entry)
+			resource := blueprintResourceFromMap(source, kind, entry, path, project, environment, ungrouped)
 			// One resource name for every IR consumer (plan, preview, the
 			// resource list, error locations, the duplicate check): a free-form
 			// Blueprint service name maps onto its resource name here
