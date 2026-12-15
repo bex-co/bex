@@ -114,22 +114,135 @@
 # BEX_SHIP_GATES_TREE overrides the worktree path.
 #
 #   bash scripts/ship-gates.sh [--fixes-red-main] <base-ref>   # e.g. origin/main
+#   bash scripts/ship-gates.sh --detach [--fixes-red-main] <base-ref>
+#   bash scripts/ship-gates.sh --status
+#
+# --detach (w2/133): a gate can outlast a caller's foreground limit (Bash caps
+# one at 10 minutes), so --detach starts the same run in the background, prints
+# the status file and returns at once with exit 0 (3 when a detached run of
+# this repository is already running, 2 on bad usage). The run's output goes to
+# the log named in the status file. --status prints the status file and exits:
+#   0  state=passed and tree= is the tree of the current HEAD
+#   1  state=failed, or state=passed for a tree other than HEAD's (stale: the
+#      HEAD moved or was rebased since; run the gate again)
+#   2  state=running
+#   3  no detached run has been recorded for this repository
+# Read the verdict from this exit status, never from a pipeline's.
+#
+# Status file: <dir>/<repo id>.status, where <dir> is $BEX_SHIP_GATES_STATUS_DIR
+# or ${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates and <repo id> is the first 8
+# hex digits of SHA-1 of the repository's `git rev-parse --git-common-dir`
+# (physical path, no newline); $BEX_SHIP_GATES_STATUS_FILE names the file
+# itself. One `key=value` per line, written atomically, keys in this order:
+#   state=    running | passed | failed
+#   run=      a token unique to this run
+#   pid=      pid of the process that runs the gate; a running state whose pid
+#             is gone is reported as failed with exit=255 (the run was killed)
+#   head=     commit SHA the run started on
+#   tree=     tree SHA of that commit (the input the verdict is for)
+#   base=     the <base-ref> argument
+#   started=  epoch seconds
+#   finished= epoch seconds; empty while running
+#   exit=     the gate's exit status; empty while running
+#   log=      absolute path of the run's stdout+stderr
+# Gates run against HEAD's committed tree, so a verdict holds for exactly that
+# tree= and for no other.
 set -euo pipefail
 
 fixes_red_main=0
+detach=0
+status_only=0
 base=""
+child_args=()
 for arg in "$@"; do
   case "$arg" in
-    --fixes-red-main) fixes_red_main=1 ;;
-    *) base=$arg ;;
+    --fixes-red-main) fixes_red_main=1; child_args+=("$arg") ;;
+    --detach) detach=1 ;;
+    --status) status_only=1 ;;
+    *) base=$arg; child_args+=("$arg") ;;
   esac
 done
-[ -n "$base" ] || {
-  echo "usage: $0 [--fixes-red-main] <base-ref>" >&2
+usage_bad=0
+if [ "$status_only" = 1 ]; then
+  [ "$detach" = 0 ] && [ "$fixes_red_main" = 0 ] && [ -z "$base" ] || usage_bad=1
+else
+  [ -n "$base" ] || usage_bad=1
+fi
+if [ "$usage_bad" = 1 ]; then
+  echo "usage: $0 [--detach] [--fixes-red-main] <base-ref> | $0 --status" >&2
   exit 2
-}
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+
+status_common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+status_dir=${BEX_SHIP_GATES_STATUS_DIR:-"${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates"}
+status_file=${BEX_SHIP_GATES_STATUS_FILE:-"$status_dir/$(printf '%s' "$status_common" | shasum | cut -c1-8).status"}
+status_get() { sed -n "s/^$1=//p" "$status_file" 2>/dev/null | head -n 1; }
+status_pid_alive() { [ -n "$1" ] && [ "$1" -gt 0 ] 2>/dev/null && kill -0 "$1" 2>/dev/null; }
+status_write() { # state finished [exit] — writes the file from the st_* variables
+  local tmp
+  tmp=$(mktemp "$(dirname "$status_file")/.status.XXXXXX")
+  printf 'state=%s\nrun=%s\npid=%s\nhead=%s\ntree=%s\nbase=%s\nstarted=%s\nfinished=%s\nexit=%s\nlog=%s\n' \
+    "$1" "$st_run" "$st_pid" "$st_head" "$st_tree" "$st_base" "$st_started" "$2" "${3:-}" "$st_log" >"$tmp"
+  mv "$tmp" "$status_file"
+}
+status_load() {
+  st_run=$(status_get run) st_pid=$(status_get pid) st_head=$(status_get head) st_tree=$(status_get tree)
+  st_base=$(status_get base) st_started=$(status_get started) st_log=$(status_get log)
+}
+if [ "$status_only" = 1 ]; then
+  [ -f "$status_file" ] || {
+    echo "state=none (no detached ship-gates run recorded for this repository)"
+    exit 3
+  }
+  state=$(status_get state)
+  if [ "$state" = running ] && ! status_pid_alive "$(status_get pid)"; then
+    status_load
+    status_write failed "$(date +%s)" 255
+    state=failed
+  fi
+  cat "$status_file"
+  case "$state" in
+    running) exit 2 ;;
+    passed) [ "$(status_get tree)" = "$(git rev-parse 'HEAD^{tree}')" ] && exit 0
+      echo "stale: HEAD's tree is $(git rev-parse 'HEAD^{tree}'), the verdict is for another" ;;
+  esac
+  exit 1
+fi
+if [ "$detach" = 1 ]; then
+  mkdir -p "$(dirname "$status_file")"
+  if [ -f "$status_file" ] && [ "$(status_get state)" = running ] && status_pid_alive "$(status_get pid)"; then
+    echo "ship-gates: a detached run is already running (pid $(status_get pid)); poll it with --status" >&2
+    cat "$status_file"
+    exit 3
+  fi
+  st_run="$$-$(date +%s)"
+  st_head=$(git rev-parse HEAD)
+  st_tree=$(git rev-parse 'HEAD^{tree}')
+  st_base=$base
+  st_started=$(date +%s)
+  st_log="${status_file%.status}.log"
+  (
+    trap '' HUP
+    st_pid=$BASHPID
+    status_write running ""
+    rc=0
+    bash "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
+    if [ "$rc" = 0 ]; then status_write passed "$(date +%s)" 0; else status_write failed "$(date +%s)" "$rc"; fi
+  ) >/dev/null 2>&1 </dev/null &
+  disown $! 2>/dev/null || true
+  for _ in $(seq 1 100); do
+    [ "$(status_get run)" = "$st_run" ] && break
+    sleep 0.1
+  done
+  [ "$(status_get run)" = "$st_run" ] || {
+    echo "ship-gates: the detached run did not record its status" >&2
+    exit 1
+  }
+  cat "$status_file"
+  exit 0
+fi
 
 # Dev hosts that install Node/Go under ~/.local/toolchains (and corepack shims
 # like yarn under ~/.local/toolchains/bin) may omit those paths from

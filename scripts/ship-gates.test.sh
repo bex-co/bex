@@ -769,4 +769,61 @@ rm -f "$tmp/go-resolve.log"
 tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve go from ~/.local/toolchains/go/bin: $(cat "$tmp/err")"
 grep -qxF "toolchain-go env GOROOT" "$tmp/go-resolve.log" || fail "expected go from ~/.local/toolchains/go/bin: $(cat "$tmp/go-resolve.log" 2>/dev/null)"
 
+# --detach and --status (w2/133): the run's state and exit status come from a
+# status file, never from a pipeline.
+export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
+sg() { PATH="$tmp:$PATH" bash "$root/scripts/ship-gates.sh" "$@" >"$tmp/out" 2>"$tmp/err"; }
+status_is() { # <want exit> <want state>
+  local rc=0
+  sg --status || rc=$?
+  [ "$rc" = "$1" ] || fail "--status exited $rc, want $1: $(cat "$tmp/out" "$tmp/err")"
+  grep -qx "state=$2" "$tmp/out" || fail "--status: want state=$2: $(cat "$tmp/out")"
+}
+wait_state() { # <state>
+  for _ in $(seq 1 600); do
+    grep -qx "state=$1" "$BEX_SHIP_GATES_STATUS_FILE" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  fail "detached run never reached state=$1: $(cat "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/detach/gates.log" 2>&1)"
+}
+rc=0
+sg --status || rc=$?
+[ "$rc" = 3 ] || fail "--status with no run recorded: want exit 3, got $rc"
+sg --status HEAD && fail "--status with a base ref must be a usage error"
+sg --detach && fail "--detach without a base ref must be a usage error"
+
+# running: a gh that takes a few seconds holds the run open.
+stub "[$(r success completed 10)]"
+printf '#!/bin/sh\nsleep 4\ncat "%s"\n' "$tmp/runs.json" >"$tmp/gh"
+chmod +x "$tmp/gh"
+sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
+grep -qx "state=running" "$tmp/out" || fail "--detach must print state=running: $(cat "$tmp/out")"
+head_sha=$(git -C "$root" rev-parse HEAD)
+tree_sha=$(git -C "$root" rev-parse 'HEAD^{tree}')
+grep -qx "head=$head_sha" "$tmp/out" && grep -qx "tree=$tree_sha" "$tmp/out" || fail "status lacks head/tree: $(cat "$tmp/out")"
+grep -qx "log=$tmp/detach/gates.log" "$tmp/out" || fail "status lacks the log path: $(cat "$tmp/out")"
+status_is 2 running
+rc=0
+sg --detach HEAD || rc=$?
+[ "$rc" = 3 ] || fail "a second --detach while running: want exit 3, got $rc"
+# passed: the verdict holds for HEAD's tree.
+wait_state passed
+status_is 0 passed
+grep -qx "exit=0" "$tmp/out" || fail "passed status lacks exit=0: $(cat "$tmp/out")"
+# passed for another tree is stale, not a pass.
+sed -i.bak "s/^tree=.*/tree=0000000000000000000000000000000000000000/" "$BEX_SHIP_GATES_STATUS_FILE"
+status_is 1 passed
+grep -q "^stale:" "$tmp/out" || fail "a stale pass must say so: $(cat "$tmp/out")"
+# failed: a base ref that does not exist fails the gate; the exit status is kept.
+stub "[$(r success completed 10)]"
+sg --detach no-such-ref || fail "--detach itself must succeed even when the gate fails: $(cat "$tmp/out" "$tmp/err")"
+wait_state failed
+status_is 1 failed
+grep -qx "exit=[1-9][0-9]*" "$tmp/out" || fail "failed status lacks the exit status: $(cat "$tmp/out")"
+# a run killed before it could record its end is reported failed, exit 255.
+sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
+status_is 1 failed
+grep -qx "exit=255" "$tmp/out" || fail "a dead run must report exit=255: $(cat "$tmp/out")"
+unset BEX_SHIP_GATES_STATUS_FILE
+
 echo "ship-gates.test: ok"

@@ -34,6 +34,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 GUARD = pathlib.Path(__file__).resolve().parent / "loopx-guard.py"
 sys.path.insert(0, str(GUARD.parent))
@@ -823,6 +824,39 @@ class InflightTest(GuardFixture):
         state["inflight"]["gone_since"] = time.time() - 3600
         self.save_mark(A, state)
         self.assertIn("w2/089.md ran out", self.stop(A)["reason"])
+
+    def _gone_past_grace(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "w2/089.md", session=A)
+        (self.repo / ".pm" / "w2" / "089.md").unlink()
+        self.assertEqual(self.stop(A), {})
+        state = self.mark(A)
+        state["inflight"]["gone_since"] = time.time() - 3600
+        self.save_mark(A, state)
+
+    def _status(self, state: str, pid: int) -> None:
+        path = self.repo / "gates.status"
+        path.write_text(f"state={state}\nrun=1\npid={pid}\nexit=\n")
+        patcher = mock.patch.dict(os.environ, {"BEX_SHIP_GATES_STATUS_FILE": str(path)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_running_ship_gates_run_keeps_the_worker_in_flight_past_the_grace_period(self) -> None:
+        self._status("running", os.getpid())
+        self._gone_past_grace()
+        self.assertEqual(self.stop(A), {})
+        self.assertIn("inflight", self.mark(A))
+
+    def test_a_finished_or_dead_ship_gates_run_does_not_extend_the_grace_period(self) -> None:
+        proc = subprocess.Popen(["true"])
+        proc.wait()
+        for state, pid in (("passed", os.getpid()), ("failed", os.getpid()), ("running", proc.pid)):
+            with self.subTest(state=state, pid=pid):
+                self._status(state, pid)
+                self._gone_past_grace()
+                self.assertIn("w2/089.md ran out", self.stop(A)["reason"])
+                self.run_guard("end", session=A)
+                (self.repo / ".pm" / "w2" / "089.md").write_text("again\n")
 
 
 class FinishedWorkerTest(RemoteFixture):

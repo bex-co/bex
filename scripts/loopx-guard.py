@@ -180,6 +180,8 @@ INFLIGHT_MAX = 12 * 3600.0
 # A routine or CI-fix worker has no board signal, so only this timer ends its mark.
 INFLIGHT_UNTRACKED_MAX = 3 * 3600.0
 # Once an item has left the open tree, its worker has this long to finish shipping.
+# A detached `ship-gates.sh` run that is still alive extends it (w2/133), since a
+# gate alone can take 30 minutes; INFLIGHT_MAX still ends the mark.
 INFLIGHT_SHIP_GRACE = 30 * 60.0
 # A routine that failed this many runs in a row retries once per paused interval.
 ROUTINE_FAILURES_BEFORE_PAUSE = 3
@@ -736,6 +738,36 @@ def dirty_at_dispatch(state: dict, label: object) -> set[str]:
     return set(dirty) if isinstance(dirty, list) else set()
 
 
+def ship_gates_running() -> bool:
+    """True when a detached `ship-gates.sh --detach` run of this repository is alive.
+
+    Reads the status file documented in scripts/ship-gates.sh: `state=running`
+    and a `pid=` that is still a process.
+    """
+    path = os.environ.get("BEX_SHIP_GATES_STATUS_FILE")
+    if not path:
+        common = git("rev-parse", "--git-common-dir")
+        if common.returncode != 0:
+            return False
+        common_dir = os.path.realpath(os.path.join(project_dir(), common.stdout.strip()))
+        digest = hashlib.sha1(common_dir.encode()).hexdigest()[:8]
+        cache = os.environ.get("BEX_SHIP_GATES_STATUS_DIR") or os.path.join(
+            os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "bex-ship-gates"
+        )
+        path = os.path.join(cache, f"{digest}.status")
+    try:
+        fields = dict(line.split("=", 1) for line in pathlib.Path(path).read_text().splitlines() if "=" in line)
+        pid = int(fields.get("pid", ""))
+        if fields.get("state") != "running" or pid <= 0:
+            return False
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def inflight_verdict(inflight: dict, baseline: set[str]) -> str:
     """`running`, `finished`, or `lost` for a dispatched worker.
 
@@ -762,7 +794,7 @@ def inflight_verdict(inflight: dict, baseline: set[str]) -> str:
         gone = inflight["gone_since"] = now
     if nothing_unpushed() and leftovers(baseline) == []:
         return "finished"
-    return "running" if now - gone < INFLIGHT_SHIP_GRACE else "lost"
+    return "running" if now - gone < INFLIGHT_SHIP_GRACE or ship_gates_running() else "lost"
 
 
 def settle_label(label: str) -> bool:
