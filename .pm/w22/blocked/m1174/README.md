@@ -1,6 +1,6 @@
 # w22 · m1174 — A build's image push starts when the image export ends, not after the layer-cache export
 
-**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** todo (t001, t002, t005, t006 done; t003 waits for production)
+**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001, t002, t005, t006 done in `9e3d0fb1c7`; t003 waits for production's pin to carry it, then checks two fixture builds and 7 days of builds)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@ Total: **7 tasks, ~8h35m**.
 
 ## Progress (2026-12-14)
 
-- **t001, t002, t005, t006 done.** [ADR060 § D3 amendment (w22/m1174)](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w22m1174--the-push-starts-when-the-image-is-whole) records the design.
+- **t001, t002, t005, t006 done.** [ADR060 § D3 amendment (w22/m1174)](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w22m1174--the-push-starts-when-the-image-is-whole) records the design.
   - **Solves (t001).** BuildKit's `$BUILDCTL` is a wrapper (`buildctlWrapper`, `lego/operator/internal/build/solves.go`). It runs the image's solve exactly as asked and writes `/output/bex-image-ready`. Once the push has ended, it runs the cache's solve, the same build with `--export-cache` in place of `--output`, and a native build's `$XDG_CACHE_HOME` archive, and writes `/output/bex-cache-ready`. The daemon's GC is off, so the cache's solve finds every step. A failed cache solve empties `/cache-out` and leaves the build successful. The Dockerfile log no longer shows the cache solve; a native build's display keeps its seconds.
   - **Containers (t002).** BuildKit is a regular container beside `push` and `cache-save`, which wait for its files. The markers are files, and "BuildKit ended" is a FIFO it holds open while it runs. That covers the item's failure marker, an OOM kill included, without BuildKit having to write anything. A push that sees BuildKit end without the image exits 92 and decides nothing; BuildKit's own exit fails the build with the reason and log it had before. `cache-save` without the cache stores nothing.
   - **No solve while the push runs.** The cache's solve waits for the push to end, which the push says through a FIFO of its own in a `push-state` volume. A solve can run tenant code again (a Dockerfile's `# syntax` frontend) in the pod's network, which the push's credential crosses to the plain-HTTP Zot. A signed build and one on the shared push credential (no per-App registry users) keep BuildKit as an init container ahead of the push, as before. ADR022 and ADR034 record the residual: BuildKit's idle container is up during the push.
@@ -48,7 +48,7 @@ Total: **7 tasks, ~8h35m**.
   - Native builds (129, from Prometheus): the cache export took p50 10.9 s and p95 28 s, and archiving the cache directory p50 2.4 s and p95 42 s.
   - Root cause: `--export-cache` runs in the same `buildctl` call as the image output, the archive solve runs after the image solve, and the BuildKit step is an init container, so the push (a regular container) starts only after all of it.
   - Checked and fine: the push container is throttled in 0.76% of periods, Zot peaks at 0.55 cores unthrottled, queue time is about 0, and tenant pod scheduling is 1 s at p90.
-- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md). Deploys are the core of a Render alternative, and every build pays this.
+- **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md). Deploys are the core of a Render alternative, and every build pays this.
 - **Expected outcome:** every deploy goes out sooner after its build: seconds at the median, about a minute at the tail of Dockerfile builds.
-- **Why now:** it is the largest avoidable wait after a build command ends, and [w33/m569](../../w33/done/m569/README.md) already took the cache save off the critical path, so this finishes that work.
+- **Why now:** it is the largest avoidable wait after a build command ends, and [w33/m569](../../../w33/done/m569/README.md) already took the cache save off the critical path, so this finishes that work.
 - **Render parity included:** the build log's `Uploaded in` figure and the moment `Build successful` appears change.
