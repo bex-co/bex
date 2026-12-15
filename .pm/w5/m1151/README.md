@@ -1,0 +1,29 @@
+# w5 · m1151 — Reclaim Hetzner Primary IP quota by disabling unneeded worker IPv6 Primary IPs and adding a substrate headroom check
+
+**Worker:** worker5 **Goal:** Lift the production Hetzner project off its 38/40 Primary IP ceiling (which blocks CAPI surges and Cluster Autoscaler scale-ups with `403 Primary IP limit exceeded`) by disabling unneeded IPv6 Primary IPs on new worker `HCloudMachineTemplate`s, guarding them in `clusterapi-validate.sh`, adding a Primary IP headroom check to substrate verification, and proving the reduction live on a canary pool. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Audit worker IPv6 dependencies, add `publicNetwork: { enableIPv4: true, enableIPv6: false }` to new/rollable worker `HCloudMachineTemplate`s in `cluster.yaml`, and enforce in `scripts/clusterapi-validate.sh` | 45m | — |
+| [t002](t002.md) | Add Hetzner Primary IP quota headroom check (`used/limit` vs surge margin) to `scripts/verify-substrate.sh` (or `cluster-diagnose.sh`) with unit tests | 45m | — |
+| [t003](t003.md) | Canary-roll `bex-tenant-burst` onto its IPv4-only `HCloudMachineTemplate` in production and verify freed Primary IPs, node join/egress, and `verify-substrate.sh` pass | 45m | t001, t002 |
+| [t004](t004.md) | Simplify | 15m | t003 |
+| [t005](t005.md) | Test coverage | 25m | t003 |
+| [t006](t006.md) | Closeout | 10m | t004, t005 |
+
+## Definition of done
+
+- Worker IPv6 dependencies (Cilium, `log-forwarder-egress`, CAPI join, outbound egress, and `gitops-validate.sh`) are audited and documented; new worker `HCloudMachineTemplate`s in `infra/clusterapi/overlays/hetzner-caph/cluster.yaml` explicitly set `publicNetwork: { enableIPv4: true, enableIPv6: false }` (verified against CAPH v1.1.7 CRD schema), and `scripts/clusterapi-validate.sh` guards future worker templates against regressing to dual Primary IP allocation.
+- `scripts/verify-substrate.sh` (or the substrate diagnostic check with fixture tests) reports Hetzner Primary IP `used/limit` headroom when `HCLOUD_TOKEN` is available and warns/fails cleanly when below surge margin.
+- At least the canary worker pool (`bex-tenant-burst`) has rolled onto its IPv4-only `HCloudMachineTemplate` in production with verified Ready nodes, working builds/egress, `verify-substrate.sh` passing, and measurably fewer Primary IPs in Hetzner (≥2 IPv6 Primary IPs freed, with remaining pools either rolled or documented to pick up IPv4-only on their next roll).
+- `bash scripts/clusterapi-validate.sh`, `shellcheck`, and new/updated script tests pass.
+
+## Source + Goal linkage
+
+- **Source:** `/recap-fix-by-the-way` (item 3) from the 2026-12-14 `/loopx w5` run (`w5/m988` steps 252–265), verified at `origin/main@a84b68dd0a` (`infra/clusterapi/overlays/hetzner-caph/cluster.yaml:1961-2230`, `.pm/w5/blocked/m988/t007.md`).
+- **Goal linkage:** Reliable, self-healing production substrate (`docs/ADR002-architecture.md`, `docs/ADR053-hetzner-server-types.md`); removes the 38/40 Primary IP ceiling that blocks CAPI surges, node-fence replacements, and Cluster Autoscaler scale-ups.
+- **Expected outcome:** Each new worker node allocates 1 Primary IP instead of 2, restoring ample Primary IP surge headroom across the Hetzner project without manual `bex-tenant-burst` scale-downs during rolls.
+- **Why now:** During `w5/m988`, the cluster hit `403 resource_limit_exceeded: Primary IP limit exceeded` at 38/40 Primary IPs, forcing manual `bex-tenant-burst` `2 → 1` scale-downs to roll `bex-sandbox` and leaving the upcoming `bex-tenant-lg` roll exposed to the same manual workaround.
+- **Render parity task omitted:** Pure Hetzner Cluster API infrastructure and substrate verification tooling with no REST, GraphQL, MCP, or Dashboard customer-facing surface.

@@ -13,6 +13,17 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-14 (recap fix-by-the-way)
+
+User selection 2026-12-14: `/pmx those fixes to w5`, filing all six verified items from `/recap-fix-by-the-way` of the 2026-12-12–14 `/loopx w5` run (verified at `origin/main@a84b68dd0a`, re-checked at `c2deb93d0b`, zero conflicts with `.pm/DO_NOT_DO.md`). Render parity is omitted for `m1151` (pure Hetzner CAPI substrate / verification infra).
+
+- [ ] **223** — [Wait `shutdownSettle` after `Streams.end()` in `serve.cutOff` so forced-closed exec streams flush cleanly](223.md) (~45m) ← recap fix-by-the-way item 1
+- [ ] **224** — [Write `<id>.run` before starting stream copies in `bex-exec` and wait on `.run` in stop tests](224.md) (~45m) ← recap fix-by-the-way item 2
+- [ ] **m1151** — [Reclaim Hetzner Primary IP quota by disabling unneeded worker IPv6 Primary IPs and adding a substrate headroom check](m1151/README.md) (6 tasks) ← recap fix-by-the-way item 3
+- [ ] **225** — [Lower `scripts/wait-capi-rollout.sh`'s 5-minute `SERVER_CREATE_RETRY_SECONDS` default to avoid 1-hour `app-cluster.yml` timeouts](225.md) (~45m) ← recap fix-by-the-way item 4
+- [ ] **226** — [Deflake `TestGraphQLBatchSharesOneBudgetInsideTheWriteDeadline` and `TestTunnelledDownloadOutlastsTheIdleTimeout`](226.md) (~30m) ← recap fix-by-the-way item 5
+- [ ] **227** — [Add `scripts/prettier-md.sh` with `~/.local/toolchains` lookup and update skills and `ship-gates.sh`](227.md) (~30m) ← recap fix-by-the-way item 6
+
 ## Approved queue — 2026-12-12 (brainstorm round 20)
 
 Managed Postgres lifecycle parity. The user asked to verify all five proposals against bex and Render parity and `/pmx` the valid ones to `w5`. Independently verified at `origin/main@dcfaac9296` against Render's pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`), Render's Managed Postgres documentation (`postgresql-read-replicas`, `postgresql-credentials`, `postgresql-backups`, `postgresql-upgrades`, `postgresql-high-availability`, `postgresql-connection-pooling`), [ADR018 § Managed Postgres](../../docs/ADR018/managed-postgres.md), and `.pm/DO_NOT_DO.md`. All five items verified valid, with two refinements on item 3 (`m1057`): keep `recovery.go:470-477`'s permission-first `KeyProjectsMove` check intact (`w36/done/m839` t001 / `w34-routine/done/061`) and instead omit unchanged `environmentId` in Dashboard `CustomizeRecovery`; and update existing ready-HA backend fixtures (`ha_test.go`, `billing_enforcement_test.go`) when gating `Failover` on `Status.HighAvailabilityEnabled`. Render parity (`t005`) is included for `m1055`–`m1058`. Implementation choices recorded in each milestone README are proposals under ADR008 Render parity first, not user decisions.
