@@ -23,7 +23,7 @@
 - On production, `zot-pvc-zot-0` is 200Gi and under 50% used (kubelet stats summary), and none of the rootfs repositories t001 listed are in Zot's catalog.
 - The path t003 names no longer leaves an image. On production, a disposable sandbox ended along that path has no `snapshots/<ws>-sandbox/<id>-sandbox` repository once the grace has passed.
 - The sweep runs in report mode on production. `bex_sandbox_registry_bytes{owner_state="unowned"}` reads under 1 GiB, and the sweep names no repository that has an owner.
-- ADR130 (`docs/ADR130-registry-storage-ownership-and-capacity.md`, written by t005) is accepted. [ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4, [ADR104](../../../docs/ADR104-sandbox-render-parity.md) D11 and [ADR023](../../../docs/ADR023-usage-metering.md) § Sandbox snapshot storage each point at it.
+- ADR130 (registry storage ownership and capacity, written by t005) is accepted. [ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4, [ADR104](../../../docs/ADR104-sandbox-render-parity.md) D11 and [ADR023](../../../docs/ADR023-usage-metering.md) § Sandbox snapshot storage each point at it.
 
 ## Source + Goal linkage
 
