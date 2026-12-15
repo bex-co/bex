@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -29,8 +30,10 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -140,24 +143,34 @@ func (r *NamespaceReconciler) Run(ctx context.Context) {
 // workspace, then deletes managed namespaces whose workspace no longer exists.
 // Per-workspace failures are collected, not fatal — one bad workspace can't
 // block the rest, mirroring the App Reconciler's error discipline.
+//
+// The pass reads the cluster once, with one label-selected LIST per managed
+// kind, and writes only what that read shows missing or different (w22/m1129).
+// Creating every object and reading it back on AlreadyExists had made both
+// replicas' passes most of the API servers' and etcd's requests.
 func (r *NamespaceReconciler) ReconcileOnce(ctx context.Context) error {
 	tenants, err := r.Store.ListTenants(ctx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
+	}
+	// Read after the workspaces, as pruneOrphans requires.
+	snap := newManagedSnapshot()
+	if err := r.readManaged(ctx, snap, slices.Concat([]client.ObjectList{&corev1.NamespaceList{}}, namespacedLists())); err != nil {
+		return err
 	}
 	desired := make(map[string]bool, len(tenants)*2)
 	var errs []error
 	for _, t := range tenants {
 		desired[WorkspaceNamespace(t.ID)] = true
 		desired[SandboxNamespace(t.ID)] = true
-		if err := r.ensureNamespace(ctx, t, RegimeHosting); err != nil {
+		if err := r.ensureNamespace(ctx, snap, t, RegimeHosting); err != nil {
 			errs = append(errs, fmt.Errorf("workspace %s hosting namespace: %w", t.ID, err))
 		}
-		if err := r.ensureNamespace(ctx, t, RegimeSandbox); err != nil {
+		if err := r.ensureNamespace(ctx, snap, t, RegimeSandbox); err != nil {
 			errs = append(errs, fmt.Errorf("workspace %s sandbox namespace: %w", t.ID, err))
 		}
 	}
-	if err := r.pruneOrphans(ctx, desired); err != nil {
+	if err := r.pruneOrphans(ctx, snap, desired); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -170,17 +183,22 @@ func (r *NamespaceReconciler) ReconcileOnce(ctx context.Context) error {
 // it a first create within one resync period of onboarding fails with a
 // namespace NotFound (w2/026). Failures here are NOT collected per-object the
 // way ReconcileOnce collects per-workspace — the caller is a request waiting
-// on this one workspace, so the first error returns immediately.
+// on this one workspace, so the first error returns immediately. It reads only
+// the workspace's own two namespaces.
 func (r *NamespaceReconciler) EnsureWorkspace(ctx context.Context, workspaceID string) error {
 	t, err := r.Store.GetTenant(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("get workspace %s: %w", workspaceID, err)
 	}
-	if err := r.ensureNamespace(ctx, t, RegimeHosting); err != nil {
-		return fmt.Errorf("workspace %s hosting namespace: %w", workspaceID, err)
-	}
-	if err := r.ensureNamespace(ctx, t, RegimeSandbox); err != nil {
-		return fmt.Errorf("workspace %s sandbox namespace: %w", workspaceID, err)
+	snap := newManagedSnapshot()
+	for _, regime := range []string{RegimeHosting, RegimeSandbox} {
+		err := r.readNamespace(ctx, snap, namespaceName(t.ID, regime))
+		if err == nil {
+			err = r.ensureNamespace(ctx, snap, t, regime)
+		}
+		if err != nil {
+			return fmt.Errorf("workspace %s %s namespace: %w", workspaceID, regime, err)
+		}
 	}
 	return nil
 }
@@ -219,10 +237,12 @@ func namespaceName(workspaceID, regime string) string {
 }
 
 // ensureNamespace creates or converges one workspace namespace and its base
-// isolation objects (ResourceQuota, LimitRange, default-deny NetworkPolicy).
-func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, t Tenant, regime string) error {
+// isolation objects (ResourceQuota, LimitRange, default-deny NetworkPolicy)
+// from snap. A namespace it may not converge (another control plane's, or one
+// bex does not manage) stops it before any object inside is written or pruned.
+func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managedSnapshot, t Tenant, regime string) error {
 	name := namespaceName(t.ID, regime)
-	if err := r.applyObject(ctx, r.workspaceNamespaceObject(name, t, regime)); err != nil {
+	if err := r.apply(ctx, snap, r.workspaceNamespaceObject(name, t, regime)); err != nil {
 		return fmt.Errorf("namespace: %w", err)
 	}
 	quotas := r.baseResourceQuotas(name, t, regime)
@@ -232,14 +252,14 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, t Tenant, reg
 		}
 	}
 	for _, quota := range quotas {
-		if err := r.applyObject(ctx, quota); err != nil {
+		if err := r.apply(ctx, snap, quota); err != nil {
 			return fmt.Errorf("resourcequota %s: %w", quota.Name, err)
 		}
 	}
-	if err := r.applyObject(ctx, limitRangeFor(name, regime)); err != nil {
+	if err := r.apply(ctx, snap, limitRangeFor(name, regime)); err != nil {
 		return fmt.Errorf("limitrange: %w", err)
 	}
-	if err := r.applyObject(ctx, defaultDenyNetworkPolicy(name)); err != nil {
+	if err := r.apply(ctx, snap, defaultDenyNetworkPolicy(name)); err != nil {
 		return fmt.Errorf("networkpolicy: %w", err)
 	}
 	var isolated []string
@@ -265,25 +285,25 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, t Tenant, reg
 	// allow-same-namespace widens to every region's pods (w10/m1020) they are
 	// those pods' only private network, so applyIsolationOrdered deletes them
 	// after it.
-	if err := r.pruneManagedNetworkPolicies(ctx, name, func(np *networkingv1.NetworkPolicy) bool {
+	if err := r.pruneManagedNetworkPolicies(ctx, snap, name, func(np *networkingv1.NetworkPolicy) bool {
 		return !isBoundary(np) && !desiredPolicies[np.Name] && !isRegionAllow(np)
 	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
-	if err := r.applyIsolationOrdered(ctx, name, boundaries, allows); err != nil {
+	if err := r.applyIsolationOrdered(ctx, snap, name, boundaries, allows); err != nil {
 		return err
 	}
-	if err := r.pruneManagedNetworkPolicies(ctx, name, func(np *networkingv1.NetworkPolicy) bool {
+	if err := r.pruneManagedNetworkPolicies(ctx, snap, name, func(np *networkingv1.NetworkPolicy) bool {
 		return !isBoundary(np) && !desiredPolicies[np.Name]
 	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
 	desiredBindings := tenantRoleBindings(name, regime)
-	if err := r.pruneManagedRoleBindings(ctx, name, desiredBindings); err != nil {
+	if err := r.pruneManagedRoleBindings(ctx, snap, name, desiredBindings); err != nil {
 		return fmt.Errorf("rolebinding prune: %w", err)
 	}
 	for _, rb := range desiredBindings {
-		if err := r.applyObject(ctx, rb); err != nil {
+		if err := r.apply(ctx, snap, rb); err != nil {
 			return fmt.Errorf("rolebinding %s: %w", rb.Name, err)
 		}
 	}
@@ -311,8 +331,12 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 	if err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
+	snap := newManagedSnapshot()
+	if err := r.readManaged(ctx, snap, []client.ObjectList{&networkingv1.NetworkPolicyList{}}, client.InNamespace(name)); err != nil {
+		return fmt.Errorf("workspace %s: %w", workspaceID, err)
+	}
 	allows := []*networkingv1.NetworkPolicy{sameNamespaceNetworkPolicy(name, isolated)}
-	if err := r.applyIsolationOrdered(ctx, name, environmentIsolationPolicies(name, isolated), allows); err != nil {
+	if err := r.applyIsolationOrdered(ctx, snap, name, environmentIsolationPolicies(name, isolated), allows); err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	return nil
@@ -329,17 +353,17 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 // every pair it did: it still excludes only the environments isolated when it
 // was written, so on an isolation toggle it would keep admitting a newly
 // isolated environment's pods of its region (w10/m1020).
-func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, namespace string, boundaries, allows []*networkingv1.NetworkPolicy) error {
+func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, snap *managedSnapshot, namespace string, boundaries, allows []*networkingv1.NetworkPolicy) error {
 	desired := make(map[string]bool, len(boundaries))
 	for _, np := range boundaries {
 		desired[np.Name] = true
 	}
 	for _, np := range slices.Concat(boundaries, allows) {
-		if err := r.applyObject(ctx, np); err != nil {
+		if err := r.apply(ctx, snap, np); err != nil {
 			return fmt.Errorf("networkpolicy %s: %w", np.Name, err)
 		}
 	}
-	if err := r.pruneManagedNetworkPolicies(ctx, namespace, func(np *networkingv1.NetworkPolicy) bool {
+	if err := r.pruneManagedNetworkPolicies(ctx, snap, namespace, func(np *networkingv1.NetworkPolicy) bool {
 		return isBoundary(np) && !desired[np.Name] || isRegionAllow(np)
 	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
@@ -350,23 +374,15 @@ func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, namespa
 // pruneManagedRoleBindings removes obsolete control-plane projections without
 // touching tenant-authored RoleBindings. Removing a binding from the desired
 // regime must revoke it from already-provisioned namespaces on the next pass.
-func (r *NamespaceReconciler) pruneManagedRoleBindings(ctx context.Context, namespace string, desired []*rbacv1.RoleBinding) error {
+func (r *NamespaceReconciler) pruneManagedRoleBindings(ctx context.Context, snap *managedSnapshot, namespace string, desired []*rbacv1.RoleBinding) error {
 	wanted := make(map[string]bool, len(desired))
 	for _, binding := range desired {
 		wanted[binding.Name] = true
 	}
-
-	var list rbacv1.RoleBindingList
-	if err := r.Client.List(ctx, &list,
-		client.InNamespace(namespace),
-		client.MatchingLabels{LabelManagedBy: ManagedByValue}); err != nil {
-		return err
-	}
 	var errs []error
-	for i := range list.Items {
-		binding := &list.Items[i]
+	for _, binding := range managedIn[*rbacv1.RoleBinding](snap, namespace) {
 		if !wanted[binding.Name] {
-			errs = append(errs, client.IgnoreNotFound(r.Client.Delete(ctx, binding)))
+			errs = append(errs, r.deleteManaged(ctx, snap, binding))
 		}
 	}
 	return errors.Join(errs...)
@@ -375,44 +391,154 @@ func (r *NamespaceReconciler) pruneManagedRoleBindings(ctx context.Context, name
 // pruneManagedNetworkPolicies deletes the obsolete projections of one tenant
 // namespace: the bex-managed policies obsolete picks. The managed-by selector
 // is the ownership boundary: a tenant's hand-written policy is never touched,
-// whatever its name.
-func (r *NamespaceReconciler) pruneManagedNetworkPolicies(ctx context.Context, namespace string, obsolete func(*networkingv1.NetworkPolicy) bool) error {
-	var list networkingv1.NetworkPolicyList
-	if err := r.Client.List(ctx, &list,
-		client.InNamespace(namespace),
-		client.MatchingLabels{LabelManagedBy: ManagedByValue}); err != nil {
-		return err
-	}
+// whatever its name. It reads snap, so only the namespace it names, which the
+// caller converged as this control plane's, is ever pruned.
+func (r *NamespaceReconciler) pruneManagedNetworkPolicies(ctx context.Context, snap *managedSnapshot, namespace string, obsolete func(*networkingv1.NetworkPolicy) bool) error {
 	var errs []error
-	for i := range list.Items {
-		policy := &list.Items[i]
+	for _, policy := range managedIn[*networkingv1.NetworkPolicy](snap, namespace) {
 		if !obsolete(policy) {
 			continue
 		}
-		if err := r.Client.Delete(ctx, policy); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.deleteManaged(ctx, snap, policy); err != nil {
 			errs = append(errs, fmt.Errorf("delete obsolete policy %s: %w", policy.Name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// applyObject creates obj, or — if it already exists — updates it to converge
-// on the desired managed shape. Only bex-managed objects are touched: a Create
-// conflict on a pre-existing object we don't manage would surface as an update
-// error, which the caller collects rather than silently overwriting.
-func (r *NamespaceReconciler) applyObject(ctx context.Context, obj client.Object) error {
-	err := r.Client.Create(ctx, obj)
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
+// deleteManaged deletes obj and drops it from snap, so a later prune in the
+// same converge does not delete it again. Already gone is success.
+func (r *NamespaceReconciler) deleteManaged(ctx context.Context, snap *managedSnapshot, obj client.Object) error {
+	if err := r.Client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	// Converge managed labels/spec on an existing object. Fetch-merge-update via
-	// a fresh copy so ResourceVersion is current.
-	existing := obj.DeepCopyObject().(client.Object)
-	if getErr := r.Client.Get(ctx, client.ObjectKeyFromObject(obj), existing); getErr != nil {
-		return getErr
+	snap.forget(obj)
+	return nil
+}
+
+// managedSnapshot is one converge's read of the objects it manages: the
+// bex-managed Namespaces, ResourceQuotas, LimitRanges, NetworkPolicies and
+// RoleBindings, by namespace (Namespaces under ""). apply writes only what it
+// shows missing or different, and every write updates it, so a prune later in
+// the same converge sees the objects the converge created or deleted.
+type managedSnapshot struct {
+	byNamespace map[string]map[snapshotKey]client.Object
+}
+
+// snapshotKey names an object within its namespace, where two kinds may
+// share a name.
+type snapshotKey struct {
+	kind reflect.Type
+	name string
+}
+
+func newManagedSnapshot() *managedSnapshot {
+	return &managedSnapshot{byNamespace: map[string]map[snapshotKey]client.Object{}}
+}
+
+func keyOf(obj client.Object) snapshotKey {
+	return snapshotKey{kind: reflect.TypeOf(obj), name: obj.GetName()}
+}
+
+// get returns what the snapshot holds of obj's kind and name, or nil.
+func (s *managedSnapshot) get(obj client.Object) client.Object {
+	return s.byNamespace[obj.GetNamespace()][keyOf(obj)]
+}
+
+// put records obj as the cluster now holds it.
+func (s *managedSnapshot) put(obj client.Object) {
+	objs := s.byNamespace[obj.GetNamespace()]
+	if objs == nil {
+		objs = map[snapshotKey]client.Object{}
+		s.byNamespace[obj.GetNamespace()] = objs
+	}
+	objs[keyOf(obj)] = obj
+}
+
+// forget records that obj is gone.
+func (s *managedSnapshot) forget(obj client.Object) {
+	delete(s.byNamespace[obj.GetNamespace()], keyOf(obj))
+}
+
+// managedIn returns the snapshot's objects of type T in namespace, by name.
+func managedIn[T client.Object](s *managedSnapshot, namespace string) []T {
+	var out []T
+	for _, obj := range s.byNamespace[namespace] {
+		if typed, ok := obj.(T); ok {
+			out = append(out, typed)
+		}
+	}
+	slices.SortFunc(out, func(a, b T) int { return strings.Compare(a.GetName(), b.GetName()) })
+	return out
+}
+
+// namespacedLists are empty lists of every kind a namespace converge writes
+// inside the namespace.
+func namespacedLists() []client.ObjectList {
+	return []client.ObjectList{
+		&corev1.ResourceQuotaList{},
+		&corev1.LimitRangeList{},
+		&networkingv1.NetworkPolicyList{},
+		&rbacv1.RoleBindingList{},
+	}
+}
+
+// readManaged adds to snap every bex-managed object of lists' kinds, one LIST
+// per kind: cluster-wide for a pass, or narrowed by opts (client.InNamespace).
+func (r *NamespaceReconciler) readManaged(ctx context.Context, snap *managedSnapshot, lists []client.ObjectList, opts ...client.ListOption) error {
+	opts = append(opts, client.MatchingLabels{LabelManagedBy: ManagedByValue})
+	for _, list := range lists {
+		if err := r.Client.List(ctx, list, opts...); err != nil {
+			return fmt.Errorf("list managed %T: %w", list, err)
+		}
+		if err := meta.EachListItem(list, func(obj runtime.Object) error {
+			snap.put(obj.(client.Object))
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readNamespace adds one namespace and its managed objects to snap, for a
+// converge of a single workspace. A missing namespace holds nothing to list.
+// The Namespace is read whatever its labels, so apply refuses an unmanaged
+// one without a failed create first.
+func (r *NamespaceReconciler) readNamespace(ctx context.Context, snap *managedSnapshot, name string) error {
+	ns := &corev1.Namespace{}
+	if err := r.Client.Get(ctx, client.ObjectKey{Name: name}, ns); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	snap.put(ns)
+	return r.readManaged(ctx, snap, namespacedLists(), client.InNamespace(name))
+}
+
+// apply converges obj on the cluster from what snap holds of it: an object
+// the snapshot lacks is created, one that differs is updated, and one already
+// in its desired shape costs no request (w22/m1129; w4/648 stopped the
+// no-op updates). An object that exists without the managed label is not in a
+// pass's snapshot, so its create fails AlreadyExists and the read that follows
+// refuses it: only bex-managed objects are touched, and a pre-existing object
+// we don't manage surfaces as an error the caller collects rather than being
+// silently overwritten. An update carries the resource version the snapshot
+// read, so it never overwrites a write made since; it fails with a conflict,
+// and the next converge reads again.
+func (r *NamespaceReconciler) apply(ctx context.Context, snap *managedSnapshot, obj client.Object) error {
+	existing := snap.get(obj)
+	if existing == nil {
+		err := r.Client.Create(ctx, obj)
+		if err == nil {
+			snap.put(obj)
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		existing = obj.DeepCopyObject().(client.Object)
+		if err := r.Client.Get(ctx, client.ObjectKeyFromObject(obj), existing); err != nil {
+			return err
+		}
 	}
 	if !isManaged(existing) {
 		return fmt.Errorf("object %s exists and is not bex-managed", client.ObjectKeyFromObject(obj))
@@ -435,11 +561,15 @@ func (r *NamespaceReconciler) applyObject(ctx context.Context, obj client.Object
 		return nil
 	}
 	obj.SetResourceVersion(existing.GetResourceVersion())
-	return r.Client.Update(ctx, obj)
+	if err := r.Client.Update(ctx, obj); err != nil {
+		return err
+	}
+	snap.put(obj)
+	return nil
 }
 
 // unchanged reports whether updating existing to desired would write nothing,
-// so applyObject skips the Update and a resync stops rewriting every object
+// so apply skips the Update and a resync stops rewriting every object
 // every period (w4/648). Labels and annotations must match exactly, except the
 // name label the API server stamps on every Namespace; the payload compares
 // semantically (a Quantity's "1Gi" equals its canonical form). A kind not
@@ -489,18 +619,13 @@ func sameMetadataMap(have, want map[string]string) bool {
 // considered — platform namespaces (bex-system, bex-build, …) never match —
 // and only those this control plane owns (ownedBy, ADR043 D9) whose
 // workspace's deletion the database recorded (w10/m778, ADR003 § Deleting
-// only what the database deleted).
-func (r *NamespaceReconciler) pruneOrphans(ctx context.Context, desired map[string]bool) error {
-	var list corev1.NamespaceList
-	if err := r.Client.List(ctx, &list,
-		client.MatchingLabels{LabelManagedBy: ManagedByValue}); err != nil {
-		return fmt.Errorf("list managed namespaces: %w", err)
-	}
+// only what the database deleted). The managed namespaces are the pass's
+// snapshot, read after desired's workspace list.
+func (r *NamespaceReconciler) pruneOrphans(ctx context.Context, snap *managedSnapshot, desired map[string]bool) error {
 	var errs []error
 	var orphans []pruneOrphan
 	ownedWorkspaces := map[string]bool{}
-	for i := range list.Items {
-		ns := &list.Items[i]
+	for _, ns := range managedIn[*corev1.Namespace](snap, "") {
 		workspace := ns.Labels[LabelWorkspace]
 		if workspace == "" || !ownedBy(ns.Labels, r.identity()) {
 			continue
@@ -553,8 +678,9 @@ func isManaged(obj client.Object) bool {
 // managedLabels is the full identity set for the two CLUSTER-scoped-pruned
 // objects — the Namespace itself and its ResourceQuota. The namespaced objects
 // (LimitRange, NetworkPolicy, RoleBinding) stamp LabelManagedBy alone, which is
-// sufficient: their prunes list InNamespace, so they can only ever see one
-// control plane's own namespaces and gain nothing from the identity.
+// sufficient: their prunes read only the namespace being converged, after its
+// Namespace passed apply's owner check, so they can only ever see one control
+// plane's own namespaces and gain nothing from the identity.
 func (r *NamespaceReconciler) managedLabels(workspaceID string) map[string]string {
 	return map[string]string{
 		LabelManagedBy:              ManagedByValue,

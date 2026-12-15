@@ -663,7 +663,7 @@ func TestNamespaceCarriesControlPlaneIdentity(t *testing.T) {
 
 	// A configured harness stamps its own identity. Use a separate reconciler:
 	// flipping Identity on one that already owns production-stamped namespaces
-	// is precisely what applyObject's foreign-owner guard refuses.
+	// is precisely what apply's foreign-owner guard refuses.
 	six, storeSix := reconcilerOn(cl, "dev-6")
 	tn2, _ := storeSix.CreateTenant(ctx, "beta", "free")
 	if err := six.ReconcileOnce(ctx); err != nil {

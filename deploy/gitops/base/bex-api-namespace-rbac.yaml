@@ -26,14 +26,17 @@ metadata:
 rules:
   # Namespace lifecycle (create on workspace create, delete on workspace delete)
   # plus update so the reconciler can converge managed labels on an
-  # existing namespace (applyObject's create-then-update path).
+  # existing namespace. Each kind below has `list`: a resync reads every
+  # managed object with one label-selected LIST per kind and writes only what
+  # is missing or differs (w22/m1129), and a synchronous converge lists the
+  # workspace's own namespaces.
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "create", "update", "delete"]
   # Base isolation objects the reconciler applies INTO each `<ws>` namespace.
   - apiGroups: [""]
     resources: ["resourcequotas", "limitranges"]
-    verbs: ["get", "create", "update"]
+    verbs: ["get", "list", "create", "update"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list", "create", "update", "delete"]

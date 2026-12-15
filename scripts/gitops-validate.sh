@@ -3080,7 +3080,7 @@ namespace_object_verbs="$(yq -N \
     .rules[] | select(.verbs[]? != "bind") |
     [(.resources | sort | join("+")), (.verbs | sort | join(","))] | join(":")' \
   deploy/gitops/base/bex-api-namespace-rbac.yaml | sed '/^$/d' | sort)"
-expected_namespace_object_verbs=$'ciliumnetworkpolicies:create,delete,get,update\nlimitranges+resourcequotas:create,get,update\nnamespaces:create,delete,get,list,update\nnetworkpolicies:create,delete,get,list,update\nrolebindings:create,delete,get,list,update'
+expected_namespace_object_verbs=$'ciliumnetworkpolicies:create,delete,get,update\nlimitranges+resourcequotas:create,get,list,update\nnamespaces:create,delete,get,list,update\nnetworkpolicies:create,delete,get,list,update\nrolebindings:create,delete,get,list,update'
 [ "$namespace_object_verbs" = "$expected_namespace_object_verbs" ] \
   || { echo "FAIL: namespace reconciler object verbs drifted: '$namespace_object_verbs'" >&2; fail=1; }
 namespace_admission_render="$(kubectl kustomize deploy/gitops/base | yq \

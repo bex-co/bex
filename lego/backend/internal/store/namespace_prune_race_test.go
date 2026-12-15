@@ -36,7 +36,7 @@ func TestNamespaceCreatedBetweenSnapshotsIsNotPruned(t *testing.T) {
 		if tenant, err = base.CreateTenant(ctx, "fresh", "free"); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.ensureNamespace(ctx, tenant, RegimeHosting); err != nil {
+		if err := r.ensureNamespace(ctx, newManagedSnapshot(), tenant, RegimeHosting); err != nil {
 			t.Fatal(err)
 		}
 	}
