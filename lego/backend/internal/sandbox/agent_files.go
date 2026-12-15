@@ -90,6 +90,10 @@ func (s *Service) putAgentSessionArchive(ctx context.Context, workspaceID string
 	req.Header.Set("Content-Type", "application/x-tar")
 	resp, err := s.gatewayClient().Do(req)
 	if err != nil {
+		// As on the exec dial: a canceled caller is not a silent gateway.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
 		log.Printf("agent session files: sandbox file gateway unreachable: %v", err)
 		return 0, unreachable("the file gateway did not answer")
 	}
