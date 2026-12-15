@@ -7308,6 +7308,86 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "从 .env 导入",
     description: "Open the dotenv import dialog",
   },
+  "services.envAddDatastoreUrl": {
+    message: "数据存储 URL",
+    description:
+      "Add variable menu item that opens Render's datastore picker, which adds a Postgres or Key Value URL as a variable (Render's \"Datastore URL\", w4/m1190)",
+  },
+  "services.envDatastoreBack": {
+    message: "返回",
+    description:
+      "Accessible name of the datastore picker's back button, which returns to the Add variable menu (w4/m1190)",
+  },
+  "services.envDatastoreSelect": {
+    message: "选择数据存储",
+    description:
+      "Heading of the Add variable › Datastore URL picker (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSearchLabel": {
+    message: "搜索数据存储",
+    description:
+      "Accessible name of the datastore picker's search field (Render's label, w4/m1190)",
+  },
+  "services.envDatastoreSearchPlaceholder": {
+    message: "搜索",
+    description:
+      "Placeholder of the datastore picker's search field (w4/m1190)",
+  },
+  "services.envDatastoreSearching": {
+    message: "正在搜索数据存储...",
+    description:
+      "Datastore picker while the workspace's Postgres and Key Value lists load (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSameDataCenter": {
+    message: "同一数据中心（内部 URL）",
+    description:
+      "Datastore picker group: datastores in the service's data center, which add their Internal URL. Render's \"Same region (internal URL)\", naming the data center as bex's dashboard does where Render's names a region (ADR128, w4/m1190)",
+  },
+  "services.envDatastoreOtherDataCenter": {
+    message: "其他数据中心（外部 URL）",
+    description:
+      'Datastore picker group: datastores in another data center, which add their External URL. Render\'s "Cross-region (external URL)" (ADR128, w4/m1190)',
+  },
+  "services.envDatastoreNoResults": {
+    message: "没有与“{query}”匹配的结果",
+    description:
+      "Datastore picker empty state heading when a search matches nothing; {query} is the search text (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreMightBe": {
+    message: "你的数据存储可能：",
+    description:
+      "Datastore picker empty state: lead-in to the reasons a datastore is not listed (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSuspended": {
+    message: "已暂停",
+    description:
+      "Datastore picker empty state reason: the datastore is suspended (w4/m1190)",
+  },
+  "services.envDatastoreRestricted": {
+    message: "位于{isolated}和/或{protected}环境中",
+    description:
+      "Datastore picker empty state reason (Render's words, w4/m1190); {isolated} is envDatastoreIsolated and {protected} envDatastoreProtected, each linked to the projects and environments docs",
+  },
+  "services.envDatastoreIsolated": {
+    message: "隔离",
+    description:
+      "Linked word in envDatastoreRestricted: an environment that blocks cross-environment traffic (w4/m1190)",
+  },
+  "services.envDatastoreProtected": {
+    message: "受保护",
+    description:
+      "Linked word in envDatastoreRestricted: a protected environment, whose datastores only an Admin may read (w4/m1190)",
+  },
+  "services.envDatastoreUngrouped": {
+    message: "未分组的服务",
+    description:
+      "Datastore picker row: the datastore is in no project or environment (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreUrlError": {
+    message: "无法读取此数据存储的 URL，因此已添加该变量但没有值。",
+    description:
+      "Toast when reading a chosen datastore's connection URL failed: its variable is added without a value, as Render's editor adds it (w4/m1190)",
+  },
   "services.envExternalUrlWarning": {
     message: "此变量引用了外部 URL。外部 URL 只应在{link}中使用。",
     description:

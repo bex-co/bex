@@ -7453,6 +7453,87 @@ const koServices: Record<string, TranslationEntry> = {
     message: ".env에서 가져오기",
     description: "Open the dotenv import dialog",
   },
+  "services.envAddDatastoreUrl": {
+    message: "데이터 저장소 URL",
+    description:
+      "Add variable menu item that opens Render's datastore picker, which adds a Postgres or Key Value URL as a variable (Render's \"Datastore URL\", w4/m1190)",
+  },
+  "services.envDatastoreBack": {
+    message: "뒤로",
+    description:
+      "Accessible name of the datastore picker's back button, which returns to the Add variable menu (w4/m1190)",
+  },
+  "services.envDatastoreSelect": {
+    message: "데이터 저장소 선택",
+    description:
+      "Heading of the Add variable › Datastore URL picker (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSearchLabel": {
+    message: "데이터 저장소 검색",
+    description:
+      "Accessible name of the datastore picker's search field (Render's label, w4/m1190)",
+  },
+  "services.envDatastoreSearchPlaceholder": {
+    message: "검색",
+    description:
+      "Placeholder of the datastore picker's search field (w4/m1190)",
+  },
+  "services.envDatastoreSearching": {
+    message: "데이터 저장소를 검색하는 중...",
+    description:
+      "Datastore picker while the workspace's Postgres and Key Value lists load (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSameDataCenter": {
+    message: "같은 데이터 센터(내부 URL)",
+    description:
+      "Datastore picker group: datastores in the service's data center, which add their Internal URL. Render's \"Same region (internal URL)\", naming the data center as bex's dashboard does where Render's names a region (ADR128, w4/m1190)",
+  },
+  "services.envDatastoreOtherDataCenter": {
+    message: "다른 데이터 센터(외부 URL)",
+    description:
+      'Datastore picker group: datastores in another data center, which add their External URL. Render\'s "Cross-region (external URL)" (ADR128, w4/m1190)',
+  },
+  "services.envDatastoreNoResults": {
+    message: "“{query}”에 대한 결과가 없습니다",
+    description:
+      "Datastore picker empty state heading when a search matches nothing; {query} is the search text (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreMightBe": {
+    message: "데이터 저장소가 다음 상태일 수 있습니다:",
+    description:
+      "Datastore picker empty state: lead-in to the reasons a datastore is not listed (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSuspended": {
+    message: "일시 중지됨",
+    description:
+      "Datastore picker empty state reason: the datastore is suspended (w4/m1190)",
+  },
+  "services.envDatastoreRestricted": {
+    message: "{isolated} 및/또는 {protected} 환경에 있음",
+    description:
+      "Datastore picker empty state reason (Render's words, w4/m1190); {isolated} is envDatastoreIsolated and {protected} envDatastoreProtected, each linked to the projects and environments docs",
+  },
+  "services.envDatastoreIsolated": {
+    message: "격리된",
+    description:
+      "Linked word in envDatastoreRestricted: an environment that blocks cross-environment traffic (w4/m1190)",
+  },
+  "services.envDatastoreProtected": {
+    message: "보호된",
+    description:
+      "Linked word in envDatastoreRestricted: a protected environment, whose datastores only an Admin may read (w4/m1190)",
+  },
+  "services.envDatastoreUngrouped": {
+    message: "그룹 없는 서비스",
+    description:
+      "Datastore picker row: the datastore is in no project or environment (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreUrlError": {
+    message:
+      "이 데이터 저장소의 URL을 읽을 수 없어 변수를 값 없이 추가했습니다.",
+    description:
+      "Toast when reading a chosen datastore's connection URL failed: its variable is added without a value, as Render's editor adds it (w4/m1190)",
+  },
   "services.envExternalUrlWarning": {
     message:
       "이 변수는 외부 URL을 참조합니다. 외부 URL은 {link}에서만 사용해야 합니다.",

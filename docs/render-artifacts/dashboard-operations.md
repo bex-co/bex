@@ -312,7 +312,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `serviceEnvVarKeys` | query | matched | ADR018 § Environment & config: Env vars (list · get · replace · set · delete) |
 | `serviceEnvVars` | query | matched | ADR018 § Environment & config: Env vars (list · get · replace · set · delete) |
 | `servicesForEnvGroup` | query | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
-| `servicesForOwnerToLinkSearch` | query | gap | `w4/m1190` (the Datastore URL item in a service's Add variable menu, behind no flag: it adds a Postgres or Key Value URL as `DATABASE_URL` or `REDIS_URL`, internal in the same region and external otherwise. The user lifted DO_NOT_DO's Link-database line on 2026-12-14, from `w1/154`) |
+| `servicesForOwnerToLinkSearch` | query | partial | `w4/m1190` (the Datastore URL item in a service's Add variable menu, behind no flag: it adds a Postgres or Key Value URL as `DATABASE_URL` or `REDIS_URL`, internal in the same region and external otherwise. The user lifted DO_NOT_DO's Link-database line on 2026-12-14, from `w1/154`. Built 2026-12-14 from bex's `databases`, `keyValues`, `projects` and `workspaceEnvironments` lists, grouped by data center (ADR018 § Environment & config: Env vars: Add variable › Datastore URL); `matched` once w4/m1190 t004 walks it on production) |
 | `updateEnvGroup` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
 | `updateEnvGroupName` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |
 | `updateEnvGroupVars` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |

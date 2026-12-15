@@ -2,6 +2,13 @@ import { LockKeyhole, ShieldOff, type LucideIcon } from "lucide-react";
 import type { Translate } from "@/common/hooks/use-translations";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 
+/**
+ * bex's page on projects and environments, Render's `/docs/projects`: what a
+ * protected or isolated environment is.
+ */
+export const ENVIRONMENTS_DOCS_URL =
+  "https://bex.co/docs/platform/projects-environments";
+
 /** The environment settings page's sections in Render's order; each is its anchor. */
 export type EnvironmentSettingsSection =
   | "name"

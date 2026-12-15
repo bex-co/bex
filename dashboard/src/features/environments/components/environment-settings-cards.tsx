@@ -44,16 +44,13 @@ import {
 } from "@/features/environments/components/environment-settings-layout";
 import {
   CONNECTION_OPTIONS,
+  ENVIRONMENTS_DOCS_URL,
   PROTECTION_OPTIONS,
   type ChoiceOptionCopy,
   type Connections,
   type Protection,
 } from "@/features/environments/lib/settings";
 import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
-
-/** The projects and environments docs, Render's "protected environment" link. */
-const ENVIRONMENTS_DOCS_URL =
-  "https://bex.co/docs/platform/projects-environments";
 
 /**
  * The Cancel / Save row an editing card ends with (Render's settings cards).

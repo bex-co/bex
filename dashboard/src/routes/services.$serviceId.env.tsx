@@ -44,6 +44,16 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
     () => (ownerId && region ? { ownerId, region } : undefined),
     [ownerId, region],
   );
+  // Add variable's Datastore URL, under Render's same conditions: a service
+  // with a region that is not a static site (w4/m1190). Its environment picks
+  // the datastores it reaches, and its data center which URL each adds.
+  const environmentId = service?.environmentId ?? null;
+  const dataCenterId = service?.dataCenter?.id ?? null;
+  const datastoreUrlScope = useMemo(
+    () =>
+      ownerId && region ? { ownerId, environmentId, dataCenterId } : undefined,
+    [ownerId, region, environmentId, dataCenterId],
+  );
   return (
     <div className="space-y-6">
       {/* The tab's description, under the layout's heading. */}
@@ -57,6 +67,7 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
         dockerBuild={!!service && isDockerBuild(service)}
         secretFilesAccess={service ? secretFilesAccess(service) : undefined}
         externalUrlScope={externalUrlScope}
+        datastoreUrlScope={datastoreUrlScope}
       />
       <EnvGroupsPanel serviceId={serviceId} />
     </div>

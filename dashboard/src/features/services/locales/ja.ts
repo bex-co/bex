@@ -7496,6 +7496,87 @@ const jaServices: Record<string, TranslationEntry> = {
     message: ".env からインポート",
     description: "Open the dotenv import dialog",
   },
+  "services.envAddDatastoreUrl": {
+    message: "データストア URL",
+    description:
+      "Add variable menu item that opens Render's datastore picker, which adds a Postgres or Key Value URL as a variable (Render's \"Datastore URL\", w4/m1190)",
+  },
+  "services.envDatastoreBack": {
+    message: "戻る",
+    description:
+      "Accessible name of the datastore picker's back button, which returns to the Add variable menu (w4/m1190)",
+  },
+  "services.envDatastoreSelect": {
+    message: "データストアを選択",
+    description:
+      "Heading of the Add variable › Datastore URL picker (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSearchLabel": {
+    message: "データストアの検索",
+    description:
+      "Accessible name of the datastore picker's search field (Render's label, w4/m1190)",
+  },
+  "services.envDatastoreSearchPlaceholder": {
+    message: "検索",
+    description:
+      "Placeholder of the datastore picker's search field (w4/m1190)",
+  },
+  "services.envDatastoreSearching": {
+    message: "データストアを検索中...",
+    description:
+      "Datastore picker while the workspace's Postgres and Key Value lists load (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSameDataCenter": {
+    message: "同じデータセンター（内部 URL）",
+    description:
+      "Datastore picker group: datastores in the service's data center, which add their Internal URL. Render's \"Same region (internal URL)\", naming the data center as bex's dashboard does where Render's names a region (ADR128, w4/m1190)",
+  },
+  "services.envDatastoreOtherDataCenter": {
+    message: "別のデータセンター（外部 URL）",
+    description:
+      'Datastore picker group: datastores in another data center, which add their External URL. Render\'s "Cross-region (external URL)" (ADR128, w4/m1190)',
+  },
+  "services.envDatastoreNoResults": {
+    message: "「{query}」に一致する結果はありません",
+    description:
+      "Datastore picker empty state heading when a search matches nothing; {query} is the search text (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreMightBe": {
+    message: "データストアは次の状態かもしれません:",
+    description:
+      "Datastore picker empty state: lead-in to the reasons a datastore is not listed (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSuspended": {
+    message: "一時停止中",
+    description:
+      "Datastore picker empty state reason: the datastore is suspended (w4/m1190)",
+  },
+  "services.envDatastoreRestricted": {
+    message: "{isolated}または{protected}環境にある",
+    description:
+      "Datastore picker empty state reason (Render's words, w4/m1190); {isolated} is envDatastoreIsolated and {protected} envDatastoreProtected, each linked to the projects and environments docs",
+  },
+  "services.envDatastoreIsolated": {
+    message: "分離された",
+    description:
+      "Linked word in envDatastoreRestricted: an environment that blocks cross-environment traffic (w4/m1190)",
+  },
+  "services.envDatastoreProtected": {
+    message: "保護された",
+    description:
+      "Linked word in envDatastoreRestricted: a protected environment, whose datastores only an Admin may read (w4/m1190)",
+  },
+  "services.envDatastoreUngrouped": {
+    message: "グループ化されていないサービス",
+    description:
+      "Datastore picker row: the datastore is in no project or environment (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreUrlError": {
+    message:
+      "このデータストアの URL を読み取れなかったため、変数を値なしで追加しました。",
+    description:
+      "Toast when reading a chosen datastore's connection URL failed: its variable is added without a value, as Render's editor adds it (w4/m1190)",
+  },
   "services.envExternalUrlWarning": {
     message:
       "この変数は外部 URL を参照しています。外部 URL は {link}からのみ使用してください。",

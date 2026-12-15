@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -51,6 +53,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
+import { Popover, PopoverAnchor } from "@/common/components/ui/popover";
 import {
   ENV_CARD_ACTION_CLASS,
   ENV_CARD_DESCRIPTION_CLASS,
@@ -168,6 +171,8 @@ import {
   type ExternalUrlScope,
 } from "@/features/services/lib/external-url";
 import { ExternalUrlWarning } from "./external-url-warning";
+import { DatastoreUrlPicker } from "./datastore-url-picker";
+import type { DatastoreUrlScope } from "@/features/services/lib/datastore-url";
 import { OidcRecommendation } from "./oidc-recommendation";
 import {
   detectOidcProviders,
@@ -272,6 +277,7 @@ export function ServiceEnvironmentEditor({
   dockerBuild = false,
   secretFilesAccess = "default",
   externalUrlScope,
+  datastoreUrlScope,
 }: {
   serviceId: string;
   /** Download .env saves `<name>.env` (w4/771); until it loads, the id. */
@@ -304,6 +310,12 @@ export function ServiceEnvironmentEditor({
    * datastore of the workspace, whatever region it names (w10/066).
    */
   externalUrlScope?: ExternalUrlScope;
+  /**
+   * Where the service runs, when Add variable offers Render's Datastore URL
+   * (w4/m1190): a service with a region that is not a static site, as
+   * Render's menu offers it.
+   */
+  datastoreUrlScope?: DatastoreUrlScope;
 }) {
   const env = useEnvVarKeys(serviceId);
   const files = useSecretFileNames(serviceId);
@@ -319,6 +331,7 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       externalUrlScope={externalUrlScope}
+      datastoreUrlScope={datastoreUrlScope}
       // Render's recommendation shows on a service's cards, and on a static
       // site's only for a member who may not change them: Render turns it
       // off on a static site's editable cards alone (w1/m701, w1/212).
@@ -500,6 +513,13 @@ export interface EnvironmentEditorProps {
    */
   externalUrlScope?: ExternalUrlScope;
   /**
+   * Where the service runs, when Add variable's menu offers Datastore URL
+   * (w4/m1190). Only a service's editor passes it, as only Render's service
+   * editor passes the service and its region: an environment group or a build
+   * source has none.
+   */
+  datastoreUrlScope?: DatastoreUrlScope;
+  /**
    * Render's Managed OIDC recommendation under a card whose rows hold
    * long-lived OpenAI, Anthropic, AWS or Google Cloud credentials (w1/m701),
    * for the providers bex-api enables. "show" draws it (a service that is not
@@ -540,6 +560,7 @@ export function EnvironmentEditor({
   refusalBody,
   offerCreateEnvGroup = false,
   externalUrlScope,
+  datastoreUrlScope,
   oidcRecommendation,
 }: EnvironmentEditorProps) {
   const { t } = useTranslations();
@@ -1165,6 +1186,38 @@ export function EnvironmentEditor({
     });
   }
 
+  // Render's Datastore URL adds its row as its ADD does, behind the rows
+  // already there: a key the draft holds is marked by the duplicate rule
+  // (w4/m1190). The URL is read after the choice, so a draft that ended or
+  // started again since takes nothing.
+  function addDatastoreUrl(key: string, value: string) {
+    if (createDenied) return;
+    const { session } = envEdit;
+    const id = `new-env:${nextID.current++}`;
+    setEnvEdit((state) =>
+      state.session === session
+        ? editCardDraft(state, (current) =>
+            current
+              ? {
+                  ...current,
+                  rows: [
+                    ...current.rows,
+                    {
+                      id,
+                      originalKey: null,
+                      key,
+                      value,
+                      valueChanged: true,
+                      deleted: false,
+                    },
+                  ],
+                }
+              : current,
+          )
+        : state,
+    );
+  }
+
   // Every entry becomes a row of its own, a key the draft already holds
   // included, as Render's editor adds them (w4/772); the duplicate rule then
   // marks each repeat until one is removed.
@@ -1575,6 +1628,8 @@ export function EnvironmentEditor({
                 onAdd={() => addVariable(false)}
                 onGenerate={() => addVariable(true)}
                 onImport={() => setImportOpen(true)}
+                datastoreUrlScope={datastoreUrlScope}
+                onAddDatastoreUrl={addDatastoreUrl}
               />
             )}
           </>
@@ -2894,12 +2949,16 @@ function FileDraftItem({
 
 /**
  * Render's add control: "Add variable" adds a blank row in one click, and the
- * adjacent menu holds the other ways in — a generated secret, a .env import.
- * The menu's root sits outside the reason tooltip: PermissionTooltip changes
- * its child's tree position when a reason comes and goes (e.g. a capability
- * refresh passing through "checking"), and a remounted root drops its open
- * state (w4/260). Only the trigger moves; the open menu stays, its items
- * disabled while the trigger is.
+ * adjacent menu holds the other ways in — a datastore's URL, a generated
+ * secret, a .env import. The menu's root sits outside the reason tooltip:
+ * PermissionTooltip changes its child's tree position when a reason comes and
+ * goes (e.g. a capability refresh passing through "checking"), and a
+ * remounted root drops its open state (w4/260). Only the trigger moves; the
+ * open menu stays, its items disabled while the trigger is.
+ *
+ * Datastore URL, on a service's editor alone (w4/m1190), turns the menu into
+ * Render's datastore picker in the same place: the split button anchors it,
+ * and its Back returns to the menu.
  */
 function AddVariableMenu({
   disabled,
@@ -2907,51 +2966,88 @@ function AddVariableMenu({
   onAdd,
   onGenerate,
   onImport,
+  datastoreUrlScope,
+  onAddDatastoreUrl,
 }: {
   disabled: boolean;
   reason?: string;
   onAdd: () => void;
   onGenerate: () => void;
   onImport: () => void;
+  datastoreUrlScope?: DatastoreUrlScope;
+  onAddDatastoreUrl: (key: string, value: string) => void;
 }) {
   const { t } = useTranslations();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   return (
-    <div className="flex">
-      <PermissionTooltip reason={reason}>
-        <Button
-          size="sm"
-          variant="outline"
-          className="rounded-r-none"
-          disabled={disabled}
-          onClick={onAdd}
-        >
-          <Plus /> {t("services.envAddVariable")}
-        </Button>
-      </PermissionTooltip>
-      <DropdownMenu>
-        <PermissionTooltip reason={reason}>
-          <DropdownMenuTrigger asChild>
+    <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+      <PopoverAnchor asChild>
+        <div className="flex">
+          <PermissionTooltip reason={reason}>
             <Button
               size="sm"
               variant="outline"
-              className="rounded-l-none border-l-0 px-2"
+              className="rounded-r-none"
               disabled={disabled}
-              aria-label={t("services.envAddOptions")}
+              onClick={onAdd}
             >
-              <ChevronDown />
+              <Plus /> {t("services.envAddVariable")}
             </Button>
-          </DropdownMenuTrigger>
-        </PermissionTooltip>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem disabled={disabled} onSelect={onGenerate}>
-            <Sparkles /> {t("services.envAddGenerated")}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={disabled} onSelect={onImport}>
-            <FileUp /> {t("services.envImport")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+          </PermissionTooltip>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <PermissionTooltip reason={reason}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="rounded-l-none border-l-0 px-2"
+                  disabled={disabled}
+                  aria-label={t("services.envAddOptions")}
+                >
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+            </PermissionTooltip>
+            <DropdownMenuContent
+              align="end"
+              // The picker takes the focus the closing menu would hand back
+              // to its trigger.
+              onCloseAutoFocus={(event) => {
+                if (pickerOpen) event.preventDefault();
+              }}
+            >
+              {datastoreUrlScope ? (
+                <DropdownMenuItem
+                  disabled={disabled}
+                  onSelect={() => setPickerOpen(true)}
+                >
+                  <Database /> {t("services.envAddDatastoreUrl")}
+                  <ChevronRight className="ml-auto" />
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem disabled={disabled} onSelect={onGenerate}>
+                <Sparkles /> {t("services.envAddGenerated")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={disabled} onSelect={onImport}>
+                <FileUp /> {t("services.envImport")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </PopoverAnchor>
+      {datastoreUrlScope ? (
+        <DatastoreUrlPicker
+          scope={datastoreUrlScope}
+          onBack={() => {
+            setPickerOpen(false);
+            setMenuOpen(true);
+          }}
+          onClose={() => setPickerOpen(false)}
+          onChoose={onAddDatastoreUrl}
+        />
+      ) : null}
+    </Popover>
   );
 }
 

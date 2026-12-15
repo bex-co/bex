@@ -1,18 +1,18 @@
 # w4 · m1190 — A service's Environment editor adds a datastore's URL from Add variable › Datastore URL, as Render's does
 
-**Worker:** worker4 **Goal:** while editing a web service's, private service's, background worker's or cron job's Environment Variables, a member picks a Postgres or Key Value from Render's **Datastore URL** item and gets a `DATABASE_URL` or `REDIS_URL` row holding its internal URL in the same region and its external URL otherwise, with the same permissions and audit as revealing that URL **Status:** todo
+**Worker:** worker4 **Goal:** while editing a web service's, private service's, background worker's or cron job's Environment Variables, a member picks a Postgres or Key Value from Render's **Datastore URL** item and gets a `DATABASE_URL` or `REDIS_URL` row holding its internal URL in the same region and its external URL otherwise, with the same permissions and audit as revealing that URL **Status:** todo (t001–t003 and t005–t007 done; t004 walks it on a dev stack and production, then t008)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record the reopening in ADR018 and the Render-source ledgers | 20m | — |
-| [t002](t002.md) | The editor can list the datastores a member may link, in Render's order | 1h | t001 |
-| [t003](t003.md) | Add variable › Datastore URL: the picker, its groups and states, and the row it adds | 1h15m | t002 |
+| [t001](done/t001.md) | Record the reopening in ADR018 and the Render-source ledgers — **DONE** | 20m | — |
+| [t002](done/t002.md) | The editor can list the datastores a member may link, in Render's order — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Add variable › Datastore URL: the picker, its groups and states, and the row it adds — **DONE** | 1h15m | t002 |
 | [t004](t004.md) | Walk it on a dev stack and on production | 30m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 15m | t006, t007 |
 
 8 tasks, 265m (4h25m).
@@ -35,3 +35,9 @@
 - **Expected outcome:** someone moving from Render connects a service to its database from the editor in two clicks, as on Render, instead of copying the URL from the database's page.
 - **Why now:** the only reason for not building it was a DO_NOT_DO line whose premise Render no longer holds, and the user lifted it on 2026-12-14.
 - **Render parity task:** included, because the milestone changes the dashboard and may add a GraphQL read.
+
+## Progress 2026-12-14 (`/loopx w4`)
+
+- **Shipped:** Add variable › Datastore URL on a service's Environment Variables editor (web, private, worker and cron services with a region; never a static site, an environment group or a build source), the picker with Render's words, groups, order, loading and empty states in eight locales, and the `DATABASE_URL` / `REDIS_URL` row read once through the audited connection-info read. No GraphQL field or query was added: one dashboard document, `DatastoreUrlOptions`, reads lists bex already served (t002 records the deviation from its "Go tests" line).
+- **Render parity (t005):** matched except two recorded differences. The groups compare data centers ("Same data center (internal URL)", "Other data center (external URL)") under ADR128 D5 and D7, the user's decision of 2026-12-11, so every datastore is in the first group today. The search keeps in-order matches that Render's fuzzysort threshold (0.4) drops, filed as [w4/858](../858.md). Evidence: [t005](done/t005.md), [service-environment-page.md § Datastore URL](../../../docs/render-artifacts/service-environment-page.md#datastore-url-read-2026-12-14-w4m1190), the ADR018 row.
+- **t004 is left.** The dev-stack walk did not run: dev-4's kubeconfig is refused by the shared local cluster (`x509: certificate signed by unknown authority` on `127.0.0.1:55067`), and `dev-env.sh 4 status` names `mock-cluster.sh`, which rebuilds the cluster every workstream's stack shares. The component and route tests above cover each DoD clause the walk checks locally; the production walk in `bex-canary` (DoD 5, and DoD 1–4 live) needs production to run this change.

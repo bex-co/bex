@@ -5,15 +5,22 @@ vi.mock("@/features/services/components/service-environment-editor", () => ({
   ServiceEnvironmentEditor: ({
     service,
     externalUrlScope,
+    datastoreUrlScope,
   }: {
     service?: { suspended?: boolean } | null;
     externalUrlScope?: { ownerId: string; region: string };
+    datastoreUrlScope?: object;
   }) => (
     <div>
       environment editor{service?.suspended ? " (suspended)" : ""}
       {externalUrlScope ? (
         <output aria-label="External URL scope">
           {JSON.stringify(externalUrlScope)}
+        </output>
+      ) : null}
+      {datastoreUrlScope ? (
+        <output aria-label="Datastore URL scope">
+          {JSON.stringify(datastoreUrlScope)}
         </output>
       ) : null}
     </div>
@@ -221,6 +228,89 @@ describe("ServiceEnvPage External URL scope", () => {
       expect(screen.getByText("environment editor")).toBeInTheDocument();
       expect(
         screen.queryByRole("status", { name: "External URL scope" }),
+      ).toBeNull();
+      unmount();
+    }
+  });
+});
+
+// w4/m1190: Render's Add variable menu offers Datastore URL when the service
+// has a region and is not a static site, which covers web services, private
+// services, background workers and cron jobs. The scope carries the service's
+// environment, whose isolation picks what it reaches, and its data center,
+// which picks each datastore's URL.
+describe("ServiceEnvPage Datastore URL scope", () => {
+  beforeEach(() => useServer.mockReset());
+
+  it("hands a web service, private service, worker or cron job its workspace, environment and data center", () => {
+    for (const type of [
+      "web_service",
+      "private_service",
+      "background_worker",
+      "cron_job",
+    ]) {
+      useServer.mockReturnValue({
+        service: {
+          id: "srv-1",
+          type,
+          region: "oregon",
+          environmentId: "evm-stage",
+          dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
+        },
+        ownerId: "tea-a",
+      });
+      const { unmount } = render(<ServiceEnvPage serviceId="srv-1" />);
+      expect(
+        screen.getByRole("status", { name: "Datastore URL scope" }),
+      ).toHaveTextContent(
+        JSON.stringify({
+          ownerId: "tea-a",
+          environmentId: "evm-stage",
+          dataCenterId: "fsn1",
+        }),
+      );
+      unmount();
+    }
+  });
+
+  it("hands a service in no environment none to isolate it", () => {
+    useServer.mockReturnValue({
+      service: { id: "srv-1", type: "web_service", region: "frankfurt" },
+      ownerId: "tea-a",
+    });
+    render(<ServiceEnvPage serviceId="srv-1" />);
+    expect(
+      screen.getByRole("status", { name: "Datastore URL scope" }),
+    ).toHaveTextContent(
+      JSON.stringify({
+        ownerId: "tea-a",
+        environmentId: null,
+        dataCenterId: null,
+      }),
+    );
+  });
+
+  it("hands none for a static site, a service with no region, or before the owner is known", () => {
+    for (const read of [
+      {
+        service: { id: "srv-1", type: "static_site", region: "oregon" },
+        ownerId: "tea-a",
+      },
+      {
+        service: { id: "srv-1", type: "web_service", region: "" },
+        ownerId: "tea-a",
+      },
+      {
+        service: { id: "srv-1", type: "web_service", region: "oregon" },
+        ownerId: null,
+      },
+      { service: null, ownerId: null },
+    ]) {
+      useServer.mockReturnValue(read);
+      const { unmount } = render(<ServiceEnvPage serviceId="srv-1" />);
+      expect(screen.getByText("environment editor")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "Datastore URL scope" }),
       ).toBeNull();
       unmount();
     }

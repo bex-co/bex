@@ -7640,6 +7640,87 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Импорт из .env",
     description: "Open the dotenv import dialog",
   },
+  "services.envAddDatastoreUrl": {
+    message: "URL хранилища данных",
+    description:
+      "Add variable menu item that opens Render's datastore picker, which adds a Postgres or Key Value URL as a variable (Render's \"Datastore URL\", w4/m1190)",
+  },
+  "services.envDatastoreBack": {
+    message: "Назад",
+    description:
+      "Accessible name of the datastore picker's back button, which returns to the Add variable menu (w4/m1190)",
+  },
+  "services.envDatastoreSelect": {
+    message: "Выберите хранилище данных",
+    description:
+      "Heading of the Add variable › Datastore URL picker (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSearchLabel": {
+    message: "Поиск хранилищ данных",
+    description:
+      "Accessible name of the datastore picker's search field (Render's label, w4/m1190)",
+  },
+  "services.envDatastoreSearchPlaceholder": {
+    message: "Поиск",
+    description:
+      "Placeholder of the datastore picker's search field (w4/m1190)",
+  },
+  "services.envDatastoreSearching": {
+    message: "Поиск хранилищ данных...",
+    description:
+      "Datastore picker while the workspace's Postgres and Key Value lists load (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSameDataCenter": {
+    message: "Тот же дата-центр (внутренний URL)",
+    description:
+      "Datastore picker group: datastores in the service's data center, which add their Internal URL. Render's \"Same region (internal URL)\", naming the data center as bex's dashboard does where Render's names a region (ADR128, w4/m1190)",
+  },
+  "services.envDatastoreOtherDataCenter": {
+    message: "Другой дата-центр (внешний URL)",
+    description:
+      'Datastore picker group: datastores in another data center, which add their External URL. Render\'s "Cross-region (external URL)" (ADR128, w4/m1190)',
+  },
+  "services.envDatastoreNoResults": {
+    message: "Нет результатов для «{query}»",
+    description:
+      "Datastore picker empty state heading when a search matches nothing; {query} is the search text (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreMightBe": {
+    message: "Возможно, ваше хранилище данных:",
+    description:
+      "Datastore picker empty state: lead-in to the reasons a datastore is not listed (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSuspended": {
+    message: "Приостановлено",
+    description:
+      "Datastore picker empty state reason: the datastore is suspended (w4/m1190)",
+  },
+  "services.envDatastoreRestricted": {
+    message: "В {isolated} и/или {protected} окружении",
+    description:
+      "Datastore picker empty state reason (Render's words, w4/m1190); {isolated} is envDatastoreIsolated and {protected} envDatastoreProtected, each linked to the projects and environments docs",
+  },
+  "services.envDatastoreIsolated": {
+    message: "изолированном",
+    description:
+      "Linked word in envDatastoreRestricted: an environment that blocks cross-environment traffic (w4/m1190)",
+  },
+  "services.envDatastoreProtected": {
+    message: "защищённом",
+    description:
+      "Linked word in envDatastoreRestricted: a protected environment, whose datastores only an Admin may read (w4/m1190)",
+  },
+  "services.envDatastoreUngrouped": {
+    message: "Сервисы вне проектов",
+    description:
+      "Datastore picker row: the datastore is in no project or environment (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreUrlError": {
+    message:
+      "Не удалось прочитать URL этого хранилища данных, поэтому переменная добавлена без значения.",
+    description:
+      "Toast when reading a chosen datastore's connection URL failed: its variable is added without a value, as Render's editor adds it (w4/m1190)",
+  },
   "services.envExternalUrlWarning": {
     message:
       "Эта переменная ссылается на внешний URL. Внешние URL следует использовать только из {link}.",

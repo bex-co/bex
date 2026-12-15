@@ -65,7 +65,7 @@ export const PROTECTED_PLACEMENT_CODE = "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED";
 
 /** Whether e is a protected environment (Render's `protectedStatus`). */
 export function protectedEnvironment(
-  e: { protectedStatus?: string } | null | undefined,
+  e: { protectedStatus?: string | null } | null | undefined,
 ): boolean {
   return e?.protectedStatus === "protected";
 }

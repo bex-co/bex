@@ -4,14 +4,12 @@ import { Plus, Settings } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { ENVIRONMENTS_DOCS_URL } from "@/features/environments/lib/settings";
 import { PlanPaywall } from "@/features/workspaces/components/plan-paywall";
 import {
   PROJECT_HEADER_CLASS,
   PROJECT_HEADER_ROW_CLASS,
 } from "@/features/projects/lib/project-header-layout";
-
-/** bex's page on projects and environments, Render's `/docs/projects`. */
-const PROJECTS_DOCS_URL = "https://bex.co/docs/platform/projects-environments";
 
 /**
  * The project page's header, as Render draws it (w1/m682): a "Project"
@@ -126,7 +124,7 @@ function EnvironmentLimitPaywall({
       }
       title={t("projects.environmentLimitTitle", { plan })}
       body={t("projects.environmentLimitBody", { plan })}
-      learnMoreHref={PROJECTS_DOCS_URL}
+      learnMoreHref={ENVIRONMENTS_DOCS_URL}
     />
   );
 }

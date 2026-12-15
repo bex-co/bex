@@ -1,0 +1,43 @@
+# The datastores Add variable › Datastore URL may offer, read when its picker
+# opens (w4/m1190, features/services/lib/datastore-url.ts): Render's
+# servicesForOwnerToLinkSearch, from bex's own lists. Each list is the
+# workspace's own, as its Databases and Key Value pages read it, and carries no
+# secret: the URL is read through the audited connection-info read only once
+# one is chosen. The environments say which datastores the service reaches
+# (isolation) and which only an Admin may read (protection).
+
+query DatastoreUrlOptions($ownerId: String!) {
+  databases(ownerId: $ownerId) {
+    id
+    name
+    environmentId
+    suspended
+    dataCenter {
+      id
+    }
+    readReplicas {
+      id
+      name
+    }
+  }
+  keyValues(ownerId: $ownerId) {
+    id
+    name
+    environmentId
+    suspended
+    dataCenter {
+      id
+    }
+  }
+  projects(ownerId: $ownerId) {
+    id
+    name
+  }
+  workspaceEnvironments(ownerId: $ownerId) {
+    id
+    projectId
+    name
+    protectedStatus
+    networkIsolationEnabled
+  }
+}

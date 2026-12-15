@@ -7630,6 +7630,87 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Importar desde .env",
     description: "Open the dotenv import dialog",
   },
+  "services.envAddDatastoreUrl": {
+    message: "URL de almacén de datos",
+    description:
+      "Add variable menu item that opens Render's datastore picker, which adds a Postgres or Key Value URL as a variable (Render's \"Datastore URL\", w4/m1190)",
+  },
+  "services.envDatastoreBack": {
+    message: "Atrás",
+    description:
+      "Accessible name of the datastore picker's back button, which returns to the Add variable menu (w4/m1190)",
+  },
+  "services.envDatastoreSelect": {
+    message: "Selecciona un almacén de datos",
+    description:
+      "Heading of the Add variable › Datastore URL picker (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSearchLabel": {
+    message: "Búsqueda de almacenes de datos",
+    description:
+      "Accessible name of the datastore picker's search field (Render's label, w4/m1190)",
+  },
+  "services.envDatastoreSearchPlaceholder": {
+    message: "Buscar",
+    description:
+      "Placeholder of the datastore picker's search field (w4/m1190)",
+  },
+  "services.envDatastoreSearching": {
+    message: "Buscando almacenes de datos...",
+    description:
+      "Datastore picker while the workspace's Postgres and Key Value lists load (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSameDataCenter": {
+    message: "Mismo centro de datos (URL interna)",
+    description:
+      "Datastore picker group: datastores in the service's data center, which add their Internal URL. Render's \"Same region (internal URL)\", naming the data center as bex's dashboard does where Render's names a region (ADR128, w4/m1190)",
+  },
+  "services.envDatastoreOtherDataCenter": {
+    message: "Otro centro de datos (URL externa)",
+    description:
+      'Datastore picker group: datastores in another data center, which add their External URL. Render\'s "Cross-region (external URL)" (ADR128, w4/m1190)',
+  },
+  "services.envDatastoreNoResults": {
+    message: "No hay resultados para «{query}»",
+    description:
+      "Datastore picker empty state heading when a search matches nothing; {query} is the search text (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreMightBe": {
+    message: "Es posible que tu almacén de datos esté:",
+    description:
+      "Datastore picker empty state: lead-in to the reasons a datastore is not listed (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreSuspended": {
+    message: "Suspendido",
+    description:
+      "Datastore picker empty state reason: the datastore is suspended (w4/m1190)",
+  },
+  "services.envDatastoreRestricted": {
+    message: "En un entorno {isolated} y/o {protected}",
+    description:
+      "Datastore picker empty state reason (Render's words, w4/m1190); {isolated} is envDatastoreIsolated and {protected} envDatastoreProtected, each linked to the projects and environments docs",
+  },
+  "services.envDatastoreIsolated": {
+    message: "aislado",
+    description:
+      "Linked word in envDatastoreRestricted: an environment that blocks cross-environment traffic (w4/m1190)",
+  },
+  "services.envDatastoreProtected": {
+    message: "protegido",
+    description:
+      "Linked word in envDatastoreRestricted: a protected environment, whose datastores only an Admin may read (w4/m1190)",
+  },
+  "services.envDatastoreUngrouped": {
+    message: "Servicios sin agrupar",
+    description:
+      "Datastore picker row: the datastore is in no project or environment (Render's words, w4/m1190)",
+  },
+  "services.envDatastoreUrlError": {
+    message:
+      "No se pudo leer la URL de este almacén de datos, así que su variable se añadió sin valor.",
+    description:
+      "Toast when reading a chosen datastore's connection URL failed: its variable is added without a value, as Render's editor adds it (w4/m1190)",
+  },
   "services.envExternalUrlWarning": {
     message:
       "Esta variable hace referencia a una URL externa. Las URL externas solo deben usarse desde {link}.",
