@@ -73,7 +73,7 @@ Production rules — read them before you click anything destructive:
 
 - Prefix everything you create with `qa-<yyyymmdd>-` and **delete it before you finish**. Anything you could not delete goes in the Phase 8 report, loudly.
 - Never delete, suspend, rotate, downgrade, or reconfigure a resource you did not create, and never touch another workspace.
-- Never buy anything: no paid plan upgrades, no paid add-ons, no card changes. Read those screens, don't submit them.
+- Never buy anything: no paid plan upgrades, no paid add-ons, no card changes. Read those screens, don't submit them. The one exception is a disposable paid fixture under the paid-fixture rule in [`../loopx/worker.md`](../loopx/worker.md) § 2: in `bex-canary` only, $1 at list price per walk, deleted within 2 hours and checked `404`, no plan or card change. A paid-gated journey that fits it runs on such a fixture instead of being skipped.
 - Anything irreversible outside your own `qa-` resources: stop and ask first.
 - Only attach custom domains you actually control; if you test the add-domain flow with a throwaway hostname, remove it in the same visit.
 

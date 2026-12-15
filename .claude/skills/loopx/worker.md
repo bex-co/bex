@@ -82,6 +82,15 @@ Do the actual engineering, task by task, in `depends_on` order:
   - markdown → `npx prettier@3.4.2 --write` on the files you touched
 - A bug note is not fixed until its own repro fails to reproduce and a regression test covers it. Prove the test is real: revert the fix and watch it fail.
 - When a definition of done needs a signed-in check on production (`dashboard.bex.co` / `api.bex.co`), sign in as the QA user with `bash scripts/qa-login.sh`. It reads `QA_EMAIL`/`QA_PASSWORD` from `.env` or `muse.env` itself, so never read those files or type the password; follow the login and logout steps in `.claude/skills/qa-find-bugs/SKILL.md`. Only exit 2 (credentials missing in both files) is a blocked gate.
+- **A production walk may spend up to $1 in `bex-canary`** (user decision 2026-12-14, "同意，上限 $1", w4/850). When a check needs a paid fixture (a Starter service, a paid Postgres or Key Value, a cron job, a disk), create it yourself instead of parking the item, as long as every limit holds:
+
+  - only in `bex-canary`, the QA user's workspace;
+  - at most $1 in all per walk at bex's list price (`GET /pricing`, `lego/backend/internal/pricing/pricing.yaml`), each fixture's minimum charge included (a cron job's monthly minimum, ADR030 §18);
+  - each fixture deleted within 2 hours of its creation and checked gone (`404`);
+  - no workspace plan change and no payment-method change.
+
+  Record in the item the walk closes each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total. A walk that would break any limit still stops for the user: park it with the fixture and its cost as the gate.
+
 - You may delegate independent sub-tasks to subagents to parallelize, but you own correctness, and they work in this checkout too.
 - Keep `.pm` status in sync as you finish tasks (task frontmatter, milestone README `**Status:**` + the `— DONE` row, workstream checkbox). These are `/pm`-governed writes: follow `.claude/skills/pm/SKILL.md` exactly, `/pm done <wN/mN/tNNN>` for each finished task.
 

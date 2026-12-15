@@ -166,7 +166,7 @@ Production served `97dadfd94331` on 2026-12-03, which carries w1/m691's `0a10ed6
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t006 (its paid part), then t010.
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** option A of § Production walk: one disposable Starter web service with two instances in `bex-canary` (at most one hour, about 1.3 cents), a deploy, the exits and the layouts on it, then deletion.
 - **Remaining gates:** none that needs a person; production already carries `fb1d118078`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.

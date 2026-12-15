@@ -115,7 +115,7 @@ Render serves a private service on any port it binds, and a web service on the p
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t007 (its private case).
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** one disposable Starter private service in `bex-canary`, switched to `redis:7-alpine`, checked live on 6379, then deleted.
 - **Remaining gates:** none that needs a person; production already carries `9fac4888a`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.

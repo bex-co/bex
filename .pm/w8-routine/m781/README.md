@@ -100,7 +100,7 @@ Total: **9 tasks, about 5h05m**.
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t008, then t009.
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** one disposable HA PostgreSQL 16 database of at least 10 GB in `bex-canary`, as t008 describes, deleted as soon as the check is read. Before creating it, the worker totals the HA plan's and storage's list price for the walk's length; if it would pass $1 or 2 hours, it stops and asks.
 - **Remaining gates:** none that needs a person; production already carries `2599c4498a`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.

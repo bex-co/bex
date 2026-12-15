@@ -126,7 +126,7 @@ Either way t010 then closes the milestone.
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t010 (DoD 2's three checks).
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** option A: one disposable `basic-256mb` 19 in `bex-canary` for about an hour (a few cents), with the copy its recovery makes and pgAdmin's `starter` service; the worker walks the backup and recover-to-new, the export and its import, and pgAdmin, then deletes them all.
 - **Remaining gates:** none that needs a person; production already carries `d5284ca7c0`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.
