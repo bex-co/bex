@@ -1,6 +1,6 @@
 # w1 · m1200 — Delete or suspend, a member's view without permission, and a static site's Publish Directory read as Render's
 
-**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** blocked (t001–t006 and t008–t010 done in `732a442d2f` and `6891292baf`; t007's production walk waits until production's pin carries `6891292baf`, then t011 closes out)
+**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** done (t001–t006 and t008–t010 in `732a442d2f` and `6891292baf`; t007 walked on production pin `6891292baf61` in eight locales at 1440 and 390 px on 2026-12-15)
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | A member who may not change settings sees Render's "Build & Deploy" card in place of each of Build and Deploy — **DONE** | 1h15m | t001 |
 | [t005](done/t005.md) | A static site's Publish Directory is a row of Build, and the Static Site section goes — **DONE** | 1h | t001 |
 | [t006](done/t006.md) | Index, loading frames, anchors and eight locales, walked on dev-1 — **DONE** | 1h | t003, t004, t005 |
-| [t007](t007.md) | Production walk as the QA user in `bex-canary` | 45m | t006 |
+| [t007](done/t007.md) | Production walk as the QA user in `bex-canary` — **DONE** | 45m | t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 20m | t006 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
-| [t011](t011.md) | Closeout | 10m | t007, t009, t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t007, t009, t010 |
 
 Total: **11 tasks, about 8h**.
 
@@ -41,9 +41,18 @@ Total: **11 tasks, about 8h**.
 - **Left out:** the services list's row Suspend and Delete ([`service-row-actions.tsx`](../../../../dashboard/src/features/services/components/service-row-actions.tsx)); t008 checks them against Render's list and files what differs. Datastores' and env groups' delete sections. Any API change.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render finds Delete, Suspend and Publish Directory where Render puts them, and a member without permission sees what Render shows them.
-- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../../done/m1128/README.md) and [w1/284](../../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
+- **Why now:** w1/m1125 just set the page's sections, and [w1/m1128](../../done/m1128/README.md) and [w1/284](../284.md) rework the same page and its frame; doing these three now saves walking the frames again later.
 - **Render parity:** included: dashboard changes only, no REST, GraphQL or MCP change.
 
 ## Triage (2026-12-15, `/loopx w1`)
 
 **Promote.** Every premise of w1/283 held on `main` at `39a1595b19` (the paths in the evidence above), and Render's bundle, read again the same day under the same entry, still draws all three as w1/m1125's artifact records. Three separate surfaces, each with its loading frame, eight locales and a production walk, are more than an hour across more than one task, as the note itself said.
+
+## Unblock (2026-12-15, `/loopx w1`)
+
+- **Affected:** t007 (the production walk) and t011.
+- **Source:** verified evidence, no user decision. The newest pin on `origin/main` is `196bbabe0e` (`chore(deploy): pin platform images to 6891292baf61`), and `git merge-base --is-ancestor 6891292baf 6891292baf61` succeeds, as does `732a442d2f`'s. Production's `dashboard` Deployment runs the image that pin names (`bex-dashboard@sha256:a79a8c6e262f…`, 1/1 ready), and `bex-api` the pinned `bex-operator@sha256:3cd3a89186aa…`.
+- **Remaining gates:** none. The walk creates only Free fixtures in `bex-canary`, so it spends nothing, and no cron job.
+- **Next:** t007's walk as written: a disposable Free web service and a disposable static site in eight locales at 1440 and 390 px, then each deleted through its own dialog and checked `404`; then t011 closes the milestone when the definition of done holds.
+- **Outcome (same day):** the walk held ([t007](done/t007.md)). A disposable Free web service and a disposable static site in eight locales at 1440 and 390 px, live and suspended: 64 frame-against-page runs matched, the group read Delete _Type_ then Suspend _Type_ or Resume _Type_ with no card, the tooltip and both dialogs read Render's words and armed only on the exact phrase, 32 suspends and resumes toasted Render's sentences, Publish Directory sat in Build after Build Command and two saves republished, and `#delete-or-suspend`, `#danger-zone`, `#suspend` and `#static-site` landed on a direct load. Both fixtures were deleted through their own dialogs and answered `404`. The no-permission card rests on t006's dev-1 walk, as `bex-canary`'s only member is the QA user, an Admin. The definition of done holds, and the milestone closed.
+
