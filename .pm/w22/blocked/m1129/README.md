@@ -1,6 +1,6 @@
 # w22 · m1129 — The control plane stops sending ~170 no-op Kubernetes API requests a second: the namespace reconciler reads before it writes
 
-**Worker:** worker22 **Goal:** bex-api's namespace reconciler converges every workspace's namespaces with a handful of LISTs a pass instead of a failed create and a GET per object, so the Kubernetes API servers and etcd stop spending most of their requests on writes that change nothing. **Status:** blocked (t001, t002, t004, t005 done in `a785066bc7`; t003 waits for a production pin that carries it)
+**Worker:** worker22 **Goal:** bex-api's namespace reconciler converges every workspace's namespaces with a handful of LISTs a pass instead of a failed create and a GET per object, so the Kubernetes API servers and etcd stop spending most of their requests on writes that change nothing. **Status:** blocked (t001, t002, t004, t005 done in `a785066bc7`, live on production; t003's start sample is read and its hour ends at 2026-12-15T04:45Z)
 
 ## Tasks (in order)
 
@@ -50,4 +50,35 @@ Total: **6 tasks, ~3h55m**.
 - **Simplify (t004):** `/simplify` folded `EnsureWorkspace`'s read and converge into one loop, and split `namespacedLists` out so no caller slices a list by position.
 - **Left:** t003 measures production once the pin carries this change, then t006 closes the milestone.
 - **Parked (2026-12-15):** pin must carry `a785066bc7`. The ClusterRole's new `list` verbs go live from `main` through Argo before that. t003 then waits until both bex-api pods run the pin, samples all three API servers over at least one hour as its Context says, and writes the before and after table here.
+
+## Unblock record (2026-12-15)
+
+- **Finding (verified on production, affects t003):** pin `8332ebf9be91` (commit `24477b2f38`) carries `a785066bc7`, and both bex-api pods have run its image (`bex-operator@sha256:82f2faa1…`) since 03:18:34Z and 03:18:48Z. The ClusterRole `bex-api-namespaces` grants `list` on resourcequotas and limitranges. The pin gate is clear.
+- **t003 started; the hour remains:** the start sample was read from all three API servers at 03:45:22–27Z. An hour of counters cannot be read before 04:45:27Z, so the milestone stays parked with `date gate: 2026-12-15T04:50Z`.
+- **Start sample.** These are cumulative counters, one row per API server, named by its process start time. If a server shows another start time at the end of the hour, it restarted and needs a new start sample.
+
+  | server started | read at | total | POST | POST→409 | GET | LIST | request s | etcd | etcd, 5 kinds |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 2026-12-11T08:55:17Z | 03:45:22.3Z | 32437849 | 11296333 | 11295950 | 11403180 | 3490832 | 100150 | 44014058 | 37516322 |
+  | 2026-12-11T08:58:57Z | 03:45:24.0Z | 19789418 | 5059738 | 5059193 | 5223170 | 1553876 | 50346 | 24618205 | 16942171 |
+  | 2026-12-11T09:02:14Z | 03:45:27.3Z | 24634607 | 7402866 | 7402489 | 7681794 | 2324957 | 75595 | 32770852 | 24866346 |
+
+  - `total` sums every `apiserver_request_total` series.
+  - `POST`, `POST→409`, `GET` and `LIST` sum the series whose `resource` is one of the five kinds and whose `subresource` is empty.
+  - `request s` sums `apiserver_request_duration_seconds_sum` for every verb except WATCH and CONNECT.
+  - `etcd` sums `etcd_requests_total`; the last column sums it for the five kinds only.
+- **Before, with the same sums since each server started** (3.78 days to the start sample; only the last 27 minutes of that ran the new code):
+  - Requests: 235.2 a second in all. The five kinds take 72.7 `POST`→`409`, 74.4 GET and 22.5 LIST a second.
+  - Request seconds: 0.692 a second, of which the five kinds take 0.518.
+  - etcd: 310.3 requests a second, 242.7 of them for the five kinds.
+  - Prometheus, 24 hours to 03:10Z: each etcd member fsyncs its WAL 87.5–87.8 times a second. kube-apiserver uses 0.640 cores and etcd 0.571 cores across the three control-plane nodes. bex-api used 0.218 cores in the hour to 03:10Z.
+- **Early reads (these do not satisfy point 4, which needs the full hour):**
+  - In 80 seconds from the start sample, this reconciler sent no failed create. The five kinds took 0.19 LISTs a second. Their 1.7 GETs a second are mostly the operator's NetworkPolicy reads, answered 404 ([m1132](../../m1132/README.md)).
+  - In the same window, rolebindings took 2.44 `POST`→`409` a second with no GET after them. This reconciler reads after every 409, so these come from another controller. They match `leases` `POST`→`409` one for one (2.44 a second; since boot, 0.100 against rolebindings' 0.09 excess of POSTs over GETs). CNPG's Cluster reconcile ran at four times its usual rate in the window (`clusters` GET 11.2 a second against 2.7 since boot).
+  - Prometheus, the 25 minutes to 03:55Z: WAL fsyncs fell to 18.7–18.9 a second per member. kube-apiserver used 0.41 cores, etcd 0.26 cores and bex-api 0.059 cores.
+- **Next (t003, then t006):**
+  - At or after 04:50Z, read `kubectl get --raw /metrics` until all three start times are seen. Diff the result against the start sample.
+  - Read WAL fsyncs and container CPU from Prometheus over the same hour.
+  - Write the before and after table here and check point 4.
+  - Count the rolebindings creates that track `leases` `POST`→`409` apart from the reconciler's own. If they keep the sum at or above 0.1 a second, name them as what remains.
 
