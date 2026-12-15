@@ -525,19 +525,46 @@ except OSError as exc:
     sys.exit(127)' "$@"
 }
 
+gate_pid=$$
 tree=""
 lock=""
 throwaway=""
 analytics_db=""
+backend_deps_tree=""
+backend_deps_state=""
 backend_pid=""
 dashboard_pid=""
+interrupted=0
+on_signal() {
+  local sig=$1 code=$2 pid
+  trap - INT TERM
+  interrupted=1
+  for pid in "$backend_pid" "$dashboard_pid"; do
+    [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
+  done
+  exit "$code"
+}
 release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
-  local pid
+  local pid deps_state=""
   for pid in "$backend_pid" "$dashboard_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
+  # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
+  # killed before its own EXIT trap ran, or on a throwaway worktree before
+  # $throwaway is deleted so the hashed stack name still resolves).
+  if [ -n "$backend_deps_state" ] && [ -f "$backend_deps_state" ]; then
+    deps_state=$(cat "$backend_deps_state" 2>/dev/null || true)
+  fi
+  if [ -n "$backend_deps_tree" ] && [ "$deps_state" != "down" ]; then
+    if [ -n "$throwaway" ] || [ "$interrupted" = 1 ] || [ "$deps_state" != "kept" ]; then
+      if [ -f "$backend_deps_tree/scripts/backend-test-deps.sh" ]; then
+        (cd "$backend_deps_tree" && bash scripts/backend-test-deps.sh down) || true
+      fi
+    fi
+  fi
+  [ -z "$backend_deps_state" ] || rm -f "$backend_deps_state"
   # The analytics Postgres goes however the gate ends: a failed suite, a
   # signal or a timeout.
   if [ -n "$analytics_db" ]; then
@@ -548,8 +575,11 @@ release_tree() {
     rm -rf "$throwaway"
   fi
   [ -z "$lock" ] || rm -rf "$lock"
+  [ -z "${security_out:-}" ] || rm -f "$security_out"
 }
 trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
 # Every gate below that reads the tree must appear here.
 if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$native_changed$cli_changed$analytics_changed" ]; then
@@ -792,17 +822,57 @@ if [ -n "$cli_changed" ]; then
 fi
 
 run_backend_checks() (
+  deps_started=0
+  deps_cleaned=0
+  sub_interrupted=0
+  child_pid=""
+  run_in_dir() {
+    local dir=$1 rc=0
+    shift
+    (cd "$dir" && exec "$@") &
+    child_pid=$!
+    wait "$child_pid" || rc=$?
+    child_pid=""
+    return "$rc"
+  }
+  cleanup_backend_deps() {
+    local rc=$?
+    if [ -n "$child_pid" ]; then
+      kill -TERM "$child_pid" 2>/dev/null || true
+      wait "$child_pid" 2>/dev/null || true
+      child_pid=""
+    fi
+    [ "$deps_started" = 1 ] && [ "$deps_cleaned" = 0 ] || return "$rc"
+    # Tear down on failure, signal, and throwaway worktrees so failed or
+    # interrupted runs never orphan bex-test-* containers and volumes.
+    # Reusable worktrees can keep deps on test failure only when opted in.
+    if [ "$sub_interrupted" = 0 ] && [ "$rc" -ne 0 ] && [ "${BEX_TEST_KEEP_DEPS_ON_FAIL:-0}" = "1" ] && [ -z "$throwaway" ]; then
+      [ -z "$backend_deps_state" ] || printf 'kept\n' >"$backend_deps_state"
+      echo "ship-gates: keeping backend test deps up for inspection (BEX_TEST_KEEP_DEPS_ON_FAIL=1)" >&2
+      return "$rc"
+    fi
+    deps_cleaned=1
+    bash scripts/backend-test-deps.sh down || true
+    [ -z "$backend_deps_state" ] || printf 'down\n' >"$backend_deps_state"
+    return "$rc"
+  }
+  trap cleanup_backend_deps EXIT
+  trap 'sub_interrupted=1; exit 130' INT
+  trap 'sub_interrupted=1; exit 143' TERM
+
   echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
-  bash scripts/backend-test-deps.sh up --check-space
+  deps_started=1
+  run_in_dir . env BEX_TEST_OWNER_PID="$gate_pid" bash scripts/backend-test-deps.sh up --check-space
   deps_env=$(bash scripts/backend-test-deps.sh env)
   eval "$deps_env"
   # No KUBECONFIG: with the test database set, it would point live-acceptance
   # tests at whatever cluster the caller has open.
   # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
-  (cd lego/types && GOWORK=off go test ./...)
-  (cd lego/backend && env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
-  # Only on success: a failed suite leaves its database up to inspect.
+  run_in_dir lego/types env GOWORK=off go test ./...
+  run_in_dir lego/backend env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...
+  deps_cleaned=1
   bash scripts/backend-test-deps.sh down
+  [ -z "$backend_deps_state" ] || printf 'down\n' >"$backend_deps_state"
   suite_cache_write backend "$1"
 )
 
@@ -823,6 +893,8 @@ run_dashboard_checks() (
 if [ -n "$backend_changed" ]; then
   backend_key=$(suite_cache_key backend)
   if ! suite_cache_hit backend "$backend_key"; then
+    backend_deps_tree="$tree"
+    backend_deps_state=$(mktemp)
     run_backend_checks "$backend_key" &
     backend_pid=$!
   fi

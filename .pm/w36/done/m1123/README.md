@@ -1,16 +1,16 @@
 # w36 · m1123 — Prevent `bex-test-*` container/volume leaks and add safe local cache GC to protect PGDATA disk space
 
-**Worker:** worker36 **Goal:** stop failed, interrupted, and lock-contention `ship-gates.sh` runs from leaking `bex-test-*` Docker containers and anonymous volumes, self-heal dead stacks before `check_postgres_disk` fails, and provide a safe dry-run-default `scripts/local-cache-gc.sh` helper so unbounded Go/Docker/ship-gates caches never starve `/` below `backend-test-deps.sh`'s 6 GiB PGDATA guard. **Status:** todo
+**Worker:** worker36 **Goal:** stop failed, interrupted, and lock-contention `ship-gates.sh` runs from leaking `bex-test-*` Docker containers and anonymous volumes, self-heal dead stacks before `check_postgres_disk` fails, and provide a safe dry-run-default `scripts/local-cache-gc.sh` helper so unbounded Go/Docker/ship-gates caches never starve `/` below `backend-test-deps.sh`'s 6 GiB PGDATA guard. **Status:** done
 
 ## Tasks (in order)
 
-| id   | title                                                                                                                                               | est | depends_on                     |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ------------------------------ |
-| t001 | [Label `bex-test-*` containers, tear down on failure/signal/throwaway, add safe dead-stack `gc`, and self-heal `check_postgres_disk`](t001.md)      | 45m | —                              |
-| t002 | [Add safe dry-run-default `scripts/local-cache-gc.sh` for dead `bex-test-*` stacks, stale custom `bex-ship-gates` dirs, `GOCACHE`, and Docker](t002.md) | 45m | w36/m1123/t001                 |
-| t003 | [Simplify](t003.md)                                                                                                                                 | 15m | w36/m1123/t002                 |
-| t004 | [Test coverage](t004.md)                                                                                                                            | 30m | w36/m1123/t002                 |
-| t005 | [Closeout](t005.md)                                                                                                                                 | 10m | w36/m1123/t003, w36/m1123/t004 |
+| id   | title                                                                                                                                                           | est | depends_on                     |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ------------------------------ |
+| t001 | [Label `bex-test-*` containers, tear down on failure/signal/throwaway, add safe dead-stack `gc`, and self-heal `check_postgres_disk`](done/t001.md) — **DONE**  | 45m | —                              |
+| t002 | [Add safe dry-run-default `scripts/local-cache-gc.sh` for dead `bex-test-*` stacks, stale custom `bex-ship-gates` dirs, `GOCACHE`, and Docker](done/t002.md) — **DONE** | 45m | w36/m1123/t001                 |
+| t003 | [Simplify](done/t003.md) — **DONE**                                                                                                                             | 15m | w36/m1123/t002                 |
+| t004 | [Test coverage](done/t004.md) — **DONE**                                                                                                                        | 30m | w36/m1123/t002                 |
+| t005 | [Closeout](done/t005.md) — **DONE**                                                                                                                             | 10m | w36/m1123/t003, w36/m1123/t004 |
 
 ## Definition of done
 

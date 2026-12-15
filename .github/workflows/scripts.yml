@@ -307,6 +307,11 @@ jobs:
       # gh, no network.
       - name: ship gates self-test
         run: bash scripts/ship-gates.test.sh
+      # w36/m1123: safe dry-run-default local cache GC (dead bex-test-* stacks,
+      # stale custom worktrees, aged GOCACHE, opt-in Docker prune); proven with
+      # stubbed docker/go/ps, no host mutations.
+      - name: Local cache GC self-test
+        run: bash scripts/local-cache-gc.test.sh
       # Routine pre-PR fast gate: rejects ledger-only diffs and unformatted Go
       # locally before pushing an rt-* draft PR.
       - name: Routine pre-PR check self-test

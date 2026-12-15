@@ -16,6 +16,7 @@
 #   bash scripts/backend-test-deps.sh up --check-space  # full-suite disk preflight
 #   bash scripts/backend-test-deps.sh env    # print the exports for the tests
 #   bash scripts/backend-test-deps.sh down   # remove the containers
+#   bash scripts/backend-test-deps.sh gc [--dry-run]    # reap dead labeled stacks
 #
 #   bash scripts/backend-test-deps.sh up && eval "$(bash scripts/backend-test-deps.sh env)"
 #   (cd lego/backend && GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
@@ -43,6 +44,7 @@ workflow="$root/.github/workflows/backend-test.yml"
 key=$(printf '%s' "$root" | shasum | cut -c1-8)
 prefix="bex-test-$key"
 shim_dir="${TMPDIR:-/tmp}/$prefix/bin"
+owner_pid=${BEX_TEST_OWNER_PID:-$$}
 bao_token=backend-test-only
 # Used only when the host has no promtool: CI's 3.13.5 LTS line, digest-pinned.
 promtool_image=prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
@@ -71,7 +73,11 @@ start() { # name, image, docker run args (before the image)..., -- image args...
     shift
   done
   [ $# -gt 0 ] && shift
-  docker run -d --name "$name" "${opts[@]}" "$image" "$@" >/dev/null
+  docker run -d --name "$name" \
+    --label "bex.test-deps=1" \
+    --label "bex.test-root=$root" \
+    --label "bex.test-owner-pid=$owner_pid" \
+    ${opts[@]+"${opts[@]}"} "$image" "$@" >/dev/null
 }
 
 port() { # the host port Docker mapped for <name>'s <container port>
@@ -89,11 +95,8 @@ wait_for() { # what, probe...
   return 1
 }
 
-check_postgres_disk() {
-  # Allow for the suite's WAL and table growth as well as the remaining image
-  # pulls and concurrent builds on the same disk. A run starting near 4 GiB
-  # filled the VM during the agent-session integration tests.
-  local report available required_mib=6144
+probe_postgres_disk_kib() {
+  local report available
   # Check the anonymous PGDATA volume's filesystem from inside Docker. On
   # macOS the Docker VM can be out of space while the host has room.
   if ! report=$(docker run --rm --network none --entrypoint df "$1" -Pk /var/lib/postgresql/data); then
@@ -105,8 +108,37 @@ check_postgres_disk() {
     echo "backend-test-deps: could not read available space on the Docker PGDATA volume" >&2
     return 1
   fi
-  if [ "$available" -lt "$((required_mib * 1024))" ]; then
-    echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free, needs $required_mib MiB for the backend suite" >&2
+  printf '%s' "$available"
+}
+
+check_postgres_disk() {
+  # Allow for the suite's WAL and table growth as well as the remaining image
+  # pulls and concurrent builds on the same disk. A run starting near 4 GiB
+  # filled the VM during the agent-session integration tests.
+  local available required_mib=6144 required_kib
+  required_kib=$((required_mib * 1024))
+  available=$(probe_postgres_disk_kib "$1") || return 1
+  if [ "$available" -lt "$required_kib" ]; then
+    echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free (< $required_mib MiB); running safe gc and re-checking once" >&2
+    gc >&2 || true
+    available=$(probe_postgres_disk_kib "$1") || return 1
+  fi
+  if [ "$available" -lt "$required_kib" ]; then
+    local gocache
+    gocache=$(go env GOCACHE 2>/dev/null || true)
+    {
+      echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free, needs $required_mib MiB for the backend suite"
+      echo "backend-test-deps: inspect reclaimable local caches (dry-run by default):"
+      echo "  bash scripts/local-cache-gc.sh"
+      echo "  bash scripts/local-cache-gc.sh --apply"
+      echo "  bash scripts/local-cache-gc.sh --apply --docker-prune"
+      if [ -n "$gocache" ]; then
+        echo "  go env GOCACHE -> $gocache (check with: du -sh \"$gocache\")"
+      else
+        echo "  go env GOCACHE (check Go build cache size)"
+      fi
+      echo "  docker system df"
+    } >&2
     return 1
   fi
 }
@@ -199,12 +231,202 @@ down() {
   rm -rf "${TMPDIR:-/tmp}/$prefix"
 }
 
+gc_summary() { # dry_run count kept
+  if [ "$1" = 1 ]; then
+    echo "backend-test-deps gc (dry-run): would remove $2 container(s) ($3 kept)"
+  else
+    echo "backend-test-deps gc: removed $2 container(s) ($3 kept)"
+  fi
+}
+
+gc() {
+  local dry_run=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) dry_run=1 ;;
+      *)
+        echo "usage: $0 gc [--dry-run]" >&2
+        return 2
+        ;;
+    esac
+  done
+  local age_hours=${BEX_TEST_GC_AGE_HOURS:-24}
+  if [[ ! $age_hours =~ ^[0-9]+$ ]]; then
+    echo "backend-test-deps gc: BEX_TEST_GC_AGE_HOURS must be a non-negative integer, got '$age_hours'" >&2
+    return 2
+  fi
+  local raw_ids
+  if ! raw_ids=$(docker ps -a --filter label=bex.test-deps=1 --format '{{.ID}}'); then
+    echo "backend-test-deps gc: could not list Docker containers" >&2
+    return 1
+  fi
+  local ids=() id
+  while IFS= read -r id; do
+    [ -n "$id" ] && ids+=("$id")
+  done <<<"$raw_ids"
+  if [ "${#ids[@]}" -eq 0 ]; then
+    gc_summary "$dry_run" 0 0
+    return 0
+  fi
+  local inspect_json
+  inspect_json=$(docker inspect "${ids[@]}" 2>/dev/null || true)
+  if [ -z "$inspect_json" ]; then
+    gc_summary "$dry_run" 0 0
+    return 0
+  fi
+  local plan
+  plan=$(python3 -B -c '
+import datetime, json, os, re, sys, time
+
+age_hours = float(sys.argv[1])
+now = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else time.time()
+
+def pid_alive(raw):
+    raw = (raw or "").strip()
+    if not raw.isdigit():
+        return False
+    pid = int(raw)
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+def parse_rfc3339(ts):
+    if not ts:
+        return None
+    m = re.match(
+        r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$",
+        ts.strip(),
+    )
+    if not m:
+        return None
+    base, tz = m.group(1), m.group(2)
+    if tz == "Z":
+        tz = "+00:00"
+    try:
+        return datetime.datetime.fromisoformat(base + tz).timestamp()
+    except ValueError:
+        return None
+
+try:
+    items = json.loads(sys.stdin.read())
+except json.JSONDecodeError:
+    items = []
+if not isinstance(items, list):
+    items = []
+
+stack_re = re.compile(r"^(bex-test-[0-9a-f]+)-(?:postgres|openbao|openfga|loki)$")
+removed_stacks = set()
+kept_stacks = set()
+
+for c in items:
+    if not isinstance(c, dict):
+        continue
+    labels = (c.get("Config") or {}).get("Labels") or {}
+    if labels.get("bex.test-deps") != "1":
+        continue
+    name = (c.get("Name") or "").lstrip("/")
+    cid = c.get("Id") or ""
+    target = name or cid
+    if not target:
+        continue
+    state = ((c.get("State") or {}).get("Status") or "").lower()
+    test_root = labels.get("bex.test-root") or ""
+    owner_pid = labels.get("bex.test-owner-pid") or ""
+    lock_pid = ""
+    if test_root:
+        lock_file = os.path.join(test_root + ".lock", "pid")
+        try:
+            with open(lock_file, "r", encoding="utf-8") as fh:
+                lock_pid = fh.read().strip()
+        except OSError:
+            lock_pid = ""
+    live_lock = pid_alive(lock_pid)
+    live_owner = pid_alive(owner_pid)
+    created_ts = parse_rfc3339(c.get("Created") or "")
+    age_sec = (now - created_ts) if created_ts is not None else None
+
+    reason = ""
+    if state in ("exited", "dead"):
+        reason = "state=" + state
+    elif state == "created" and not live_lock and not live_owner:
+        reason = "state=created"
+    elif test_root and not os.path.isdir(test_root):
+        reason = "missing root (" + test_root + ")"
+    elif (not live_lock) and (not live_owner) and age_sec is not None and age_sec > age_hours * 3600:
+        reason = "stale (%dh > %dh, no live lock/owner)" % (int(age_sec // 3600), int(age_hours))
+
+    m = stack_re.match(name)
+    if reason:
+        print("REMOVE\t%s\t%s" % (target, reason))
+        if m:
+            removed_stacks.add(m.group(1))
+    else:
+        print("KEEP\t%s" % target)
+        if m:
+            kept_stacks.add(m.group(1))
+
+for stack in sorted(removed_stacks - kept_stacks):
+    print("SHIM\t%s" % stack)
+' "$age_hours" "${BEX_TEST_GC_NOW:-}" <<<"$inspect_json")
+
+  local to_remove=() reasons=() shims=() kept=0
+  local action col1 col2
+  while IFS=$'\t' read -r action col1 col2; do
+    case "$action" in
+      REMOVE)
+        to_remove+=("$col1")
+        reasons+=("$col2")
+        ;;
+      KEEP)
+        kept=$((kept + 1))
+        ;;
+      SHIM)
+        shims+=("$col1")
+        ;;
+    esac
+  done <<<"$plan"
+
+  local i shim_path
+  for ((i = 0; i < ${#to_remove[@]}; i++)); do
+    if [ "$dry_run" = 1 ]; then
+      echo "  [dry-run] would remove container ${to_remove[$i]} (${reasons[$i]})"
+    else
+      echo "  removing container ${to_remove[$i]} (${reasons[$i]})"
+    fi
+  done
+  if [ "$dry_run" = 0 ] && [ "${#to_remove[@]}" -gt 0 ]; then
+    docker rm -f -v "${to_remove[@]}" >/dev/null 2>&1 || true
+  fi
+  if [ "${#shims[@]}" -gt 0 ]; then
+    for shim_path in "${shims[@]}"; do
+      if [[ $shim_path =~ ^bex-test-[0-9a-f]+$ ]] && [ -d "${TMPDIR:-/tmp}/$shim_path" ]; then
+        if [ "$dry_run" = 1 ]; then
+          echo "  [dry-run] would remove shim dir ${TMPDIR:-/tmp}/$shim_path"
+        else
+          rm -rf "${TMPDIR:-/tmp}/$shim_path"
+        fi
+      fi
+    done
+  fi
+  gc_summary "$dry_run" "${#to_remove[@]}" "$kept"
+}
+
 case "${1:-}" in
   up) up "${2:-}" ;;
   env) print_env ;;
   down) down ;;
+  gc)
+    shift
+    gc "$@"
+    ;;
   *)
-    echo "usage: $0 {up [--check-space]|env|down}" >&2
+    echo "usage: $0 {up [--check-space]|env|down|gc [--dry-run]}" >&2
     exit 2
     ;;
 esac

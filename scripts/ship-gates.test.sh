@@ -161,6 +161,7 @@ STUB
 cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"
+echo "\$1 root=\$PWD exists=\$([ -d "\$PWD" ] && echo 1 || echo 0) owner=\${BEX_TEST_OWNER_PID:-}" >>"$tmp/deps-detail.log"
 [ "\$1" != env ] || echo "export BEX_TEST_DB_URI=stub"
 STUB
 for suite in cli product; do
@@ -371,6 +372,11 @@ mkdir -p "$tmp/clistub"
 cat >"$tmp/clistub/go" <<STUB
 #!/bin/sh
 echo "\${PWD#$tmp/tree/} CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-} go \$*" >>"$tmp/cli.log"
+if [ "\$*" = 'test -p 1 ./...' ] && [ -e "$tmp/backend-blocks" ]; then
+  touch "$tmp/backend-blocked"
+  /bin/sleep 30
+  exit 0
+fi
 if [ "\$*" = 'test -p 1 ./...' ] && [ -e "$tmp/check-overlap" ]; then
   [ "\${BEX_TEST_DB_URI:-}" = stub ] || exit 1
   "$tmp/overlap" backend dashboard || exit 1
@@ -666,19 +672,211 @@ grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fa
 git -C "$repo" checkout -q main
 
 # The dependency bootstrap must reject low space on Docker's PGDATA mount
-# before starting any of the test services.
+# before starting any of the test services, self-heal via safe gc once when
+# space is below 6,144 MiB, and print actionable local-cache-gc.sh hints if
+# still below the 6,144 MiB floor (w36/m1123).
 mkdir "$tmp/diskstub"
 cat >"$tmp/diskstub/docker" <<STUB
 #!/bin/sh
 echo "\$*" >>"$tmp/disk.log"
-printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' 'data 4096 3072 1024 75% /var/lib/postgresql/data'
+case "\$1" in
+  run)
+    case "\$*" in
+      *"--entrypoint df"*)
+        count=\$(cat "$tmp/df.count" 2>/dev/null || echo 0)
+        count=\$((count + 1))
+        echo "\$count" >"$tmp/df.count"
+        if [ -e "$tmp/disk-heals" ] && [ "\$count" -ge 2 ]; then
+          printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' 'data 16777216 4194304 8388608 50% /var/lib/postgresql/data'
+        else
+          printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' 'data 4096 3072 1024 75% /var/lib/postgresql/data'
+        fi
+        ;;
+      *)
+        echo "started"
+        ;;
+    esac
+    ;;
+  ps)
+    if [ -e "$tmp/disk-heals" ]; then
+      printf 'exited-pg\n'
+    fi
+    ;;
+  inspect)
+    printf '[{"Id":"exited-pg","Name":"/bex-test-dead0001-postgres","Created":"2026-12-10T00:00:00Z","State":{"Status":"exited"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"%s","bex.test-owner-pid":"99999999"}}}]\n' "$root"
+    ;;
+  rm)
+    exit 0
+    ;;
+  exec)
+    exit 0
+    ;;
+  port)
+    echo "127.0.0.1:54321"
+    ;;
+esac
 STUB
-chmod +x "$tmp/diskstub/docker"
+cat >"$tmp/diskstub/curl" <<'STUB'
+#!/bin/sh
+case "$*" in
+  *"/stores"*) printf '{"id":"store-1"}\n' ;;
+  *) printf '{"ok":true}\n' ;;
+esac
+STUB
+cat >"$tmp/diskstub/promtool" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+chmod +x "$tmp/diskstub/docker" "$tmp/diskstub/curl" "$tmp/diskstub/promtool"
 if PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk.err"; then
   fail "the backend dependencies started without enough Docker storage"
 fi
 grep -q 'Docker PGDATA has 1 MiB free, needs 6144 MiB' "$tmp/disk.err" || fail "low disk error is missing: $(cat "$tmp/disk.err")"
-[ "$(wc -l <"$tmp/disk.log")" -eq 1 ] || fail "Docker ran more than its free space probe"
+grep -q 'bash scripts/local-cache-gc.sh' "$tmp/disk.err" || fail "local-cache-gc.sh hint is missing: $(cat "$tmp/disk.err")"
+grep -q 'go env GOCACHE' "$tmp/disk.err" || fail "GOCACHE hint is missing: $(cat "$tmp/disk.err")"
+grep -q 'docker system df' "$tmp/disk.err" || fail "docker system df hint is missing: $(cat "$tmp/disk.err")"
+[ "$(grep -c -- '--entrypoint df' "$tmp/disk.log")" -eq 2 ] || fail "check_postgres_disk must probe df before and once after gc: $(cat "$tmp/disk.log")"
+[ "$(grep -c -- '^ps -a --filter label=bex\.test-deps=1' "$tmp/disk.log")" -eq 1 ] || fail "check_postgres_disk did not trigger gc once: $(cat "$tmp/disk.log")"
+grep -q '^run -d ' "$tmp/disk.log" && fail "Docker started a test service despite low PGDATA disk: $(cat "$tmp/disk.log")"
+
+# When gc reclaims enough space, the single re-probe succeeds and every
+# container started by backend-test-deps.sh carries the required labels.
+rm -f "$tmp/disk.log" "$tmp/df.count"
+touch "$tmp/disk-heals"
+BEX_TEST_OWNER_PID=42424 PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk-heal.err" \
+  || fail "check_postgres_disk did not recover after gc freed space: $(cat "$tmp/disk-heal.err")"
+grep -q 'rm -f -v bex-test-dead0001-postgres' "$tmp/disk.log" || fail "low-disk gc did not reap the dead container: $(cat "$tmp/disk.log")"
+[ "$(grep -c -- '^run -d ' "$tmp/disk.log")" -eq 4 ] || fail "expected 4 service containers started: $(cat "$tmp/disk.log")"
+for svc in postgres openbao openfga loki; do
+  grep -qE "^run -d --name bex-test-[0-9a-f]+-${svc} --label bex\.test-deps=1 --label bex\.test-root=${root} --label bex\.test-owner-pid=42424 " "$tmp/disk.log" \
+    || fail "$svc container is missing required bex.test-* labels: $(cat "$tmp/disk.log")"
+done
+rm -f "$tmp/disk-heals"
+
+# backend-test-deps.sh gc safety (w36/m1123): removes exited, missing-root, and
+# >24h dead-lock/dead-owner labeled stacks + their shim dirs; never touches a
+# live sibling checkout, a live owner pid, a <24h manual stack, or unlabeled /
+# CAPD containers; --dry-run mutates nothing.
+mkdir -p "$tmp/gcstub" "$tmp/gcroots/exited" "$tmp/gcroots/stale.lock" "$tmp/gcroots/stale" \
+  "$tmp/gcroots/live-lock.lock" "$tmp/gcroots/live-lock" "$tmp/gcroots/live-owner" "$tmp/gcroots/fresh" \
+  "$tmp/gctmp/bex-test-aaaa1111/bin" "$tmp/gctmp/bex-test-bbbb2222/bin" "$tmp/gctmp/bex-test-cccc3333/bin" \
+  "$tmp/gctmp/bex-test-dddd4444/bin" "$tmp/gctmp/bex-test-eeee5555/bin" "$tmp/gctmp/bex-test-ffff6666/bin"
+echo "99999999" >"$tmp/gcroots/stale.lock/pid"
+echo "$$" >"$tmp/gcroots/live-lock.lock/pid"
+cat >"$tmp/gc-inspect.json" <<JSON
+[
+  {"Id":"c1","Name":"/bex-test-aaaa1111-postgres","Created":"2026-12-15T00:00:00.000000000Z","State":{"Status":"exited"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/exited","bex.test-owner-pid":"$$"}}},
+  {"Id":"c2","Name":"/bex-test-bbbb2222-postgres","Created":"2026-12-15T00:00:00.000000000Z","State":{"Status":"running"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/deleted-throwaway","bex.test-owner-pid":"99999998"}}},
+  {"Id":"c3","Name":"/bex-test-cccc3333-postgres","Created":"2026-12-13T00:00:00.000000000Z","State":{"Status":"running"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/stale","bex.test-owner-pid":"99999998"}}},
+  {"Id":"c4","Name":"/bex-test-dddd4444-postgres","Created":"2026-12-13T00:00:00.000000000Z","State":{"Status":"running"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/live-lock","bex.test-owner-pid":"99999998"}}},
+  {"Id":"c5","Name":"/bex-test-eeee5555-postgres","Created":"2026-12-13T00:00:00.000000000Z","State":{"Status":"running"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/live-owner","bex.test-owner-pid":"$$"}}},
+  {"Id":"c6","Name":"/bex-test-ffff6666-postgres","Created":"2026-12-14T23:00:00.000000000Z","State":{"Status":"running"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"$tmp/gcroots/fresh","bex.test-owner-pid":"99999998"}}},
+  {"Id":"c7","Name":"/bex-control-plane","Created":"2026-12-01T00:00:00.000000000Z","State":{"Status":"exited"},"Config":{"Labels":{"io.x-k8s.kind.cluster":"bex"}}},
+  {"Id":"c8","Name":"/bex-test-99999999-postgres","Created":"2026-12-01T00:00:00.000000000Z","State":{"Status":"exited"},"Config":{"Labels":{}}}
+]
+JSON
+cat >"$tmp/gcstub/docker" <<STUB
+#!/bin/sh
+echo "\$*" >>"$tmp/gc-docker.log"
+case "\$1" in
+  ps) printf 'c1\nc2\nc3\nc4\nc5\nc6\nc7\nc8\n' ;;
+  inspect) cat "$tmp/gc-inspect.json" ;;
+  rm) exit 0 ;;
+esac
+STUB
+chmod +x "$tmp/gcstub/docker"
+# 2026-12-15T01:00:00Z = 1797296400
+gc_now=1797296400
+gc_dry=$(TMPDIR="$tmp/gctmp" BEX_TEST_GC_NOW="$gc_now" PATH="$tmp/gcstub:$PATH" bash "$root/scripts/backend-test-deps.sh" gc --dry-run) \
+  || fail "backend-test-deps gc --dry-run failed"
+grep -q 'would remove 3 container(s) (3 kept)' <<<"$gc_dry" || fail "gc --dry-run summary unexpected: $gc_dry"
+grep -q '^rm ' "$tmp/gc-docker.log" && fail "gc --dry-run must not call docker rm: $(cat "$tmp/gc-docker.log")"
+grep -q '^ps -a --filter label=bex\.test-deps=1' "$tmp/gc-docker.log" || fail "gc did not filter on label=bex.test-deps=1: $(cat "$tmp/gc-docker.log")"
+[ -d "$tmp/gctmp/bex-test-aaaa1111" ] || fail "gc --dry-run removed shim dir"
+
+rm -f "$tmp/gc-docker.log"
+gc_out=$(TMPDIR="$tmp/gctmp" BEX_TEST_GC_NOW="$gc_now" PATH="$tmp/gcstub:$PATH" bash "$root/scripts/backend-test-deps.sh" gc) \
+  || fail "backend-test-deps gc failed"
+grep -q 'removed 3 container(s) (3 kept)' <<<"$gc_out" || fail "gc summary unexpected: $gc_out"
+rm_line=$(grep '^rm -f -v ' "$tmp/gc-docker.log" || true)
+for want in bex-test-aaaa1111-postgres bex-test-bbbb2222-postgres bex-test-cccc3333-postgres; do
+  grep -q "$want" <<<"$rm_line" || fail "gc did not remove $want: $rm_line"
+done
+for keep in bex-test-dddd4444-postgres bex-test-eeee5555-postgres bex-test-ffff6666-postgres bex-control-plane bex-test-99999999-postgres; do
+  grep -q "$keep" <<<"$rm_line" && fail "gc must never touch $keep: $rm_line"
+done
+for gone_shim in bex-test-aaaa1111 bex-test-bbbb2222 bex-test-cccc3333; do
+  [ ! -e "$tmp/gctmp/$gone_shim" ] || fail "gc did not clean shim dir $gone_shim"
+done
+for kept_shim in bex-test-dddd4444 bex-test-eeee5555 bex-test-ffff6666; do
+  [ -d "$tmp/gctmp/$kept_shim" ] || fail "gc removed active/kept shim dir $kept_shim"
+done
+
+# Backend deps teardown in ship-gates.sh (w36/m1123): always tears down on
+# failure, signal, and lock-contention throwaway worktrees (before $throwaway
+# is deleted), and honors BEX_TEST_KEEP_DEPS_ON_FAIL=1 only on reusable trees.
+mkdir -p "$repo/lego/backend/internal/teardown"
+echo "v1" >"$repo/lego/backend/internal/teardown/a.txt"
+commit "backend change for teardown tests"
+
+# 1. Default failure on reusable tree tears down deps.
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
+if CLI_FAIL='test -p 1 ./...' cli_gate HEAD~1; then fail "failing backend test must block"; fi
+grep -qxF "deps down" "$tmp/cli.log" || fail "failing backend test did not tear down backend-test-deps: $(cat "$tmp/cli.log")"
+
+# 2. BEX_TEST_KEEP_DEPS_ON_FAIL=1 preserves deps on a reusable tree failure.
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
+if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -p 1 ./...' cli_gate HEAD~1; then fail "failing backend test with KEEP_DEPS must block"; fi
+grep -qxF "deps down" "$tmp/cli.log" && fail "BEX_TEST_KEEP_DEPS_ON_FAIL=1 tore down deps on reusable tree: $(cat "$tmp/cli.log")"
+grep -q "keeping backend test deps up for inspection" "$tmp/err" || fail "missing KEEP_DEPS notice: $(cat "$tmp/err")"
+
+# 3. BEX_TEST_KEEP_DEPS_ON_FAIL=1 still tears down on success.
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
+BEX_TEST_KEEP_DEPS_ON_FAIL=1 cli_gate HEAD~1 || fail "passing backend test with KEEP_DEPS failed: $(cat "$tmp/err")"
+grep -qxF "deps down" "$tmp/cli.log" || fail "passing backend test did not tear down deps: $(cat "$tmp/cli.log")"
+
+# 4. Lock-contention throwaway worktree tears down unconditionally BEFORE
+# $throwaway is deleted, even when BEX_TEST_KEEP_DEPS_ON_FAIL=1 is set.
+mkdir -p "$tmp/tree.lock"
+echo "$$" >"$tmp/tree.lock/pid"
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
+if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -p 1 ./...' cli_gate HEAD~1; then
+  rm -rf "$tmp/tree.lock"
+  fail "failing throwaway backend test must block"
+fi
+rm -rf "$tmp/tree.lock"
+down_detail=$(grep '^down ' "$tmp/deps-detail.log" || true)
+[ -n "$down_detail" ] || fail "throwaway backend failure did not tear down deps: $(cat "$tmp/deps-detail.log" 2>/dev/null)"
+grep -q 'exists=1' <<<"$down_detail" || fail "throwaway down did not run before worktree deletion: $down_detail"
+throwaway_root=$(sed -n 's/^down root=\([^ ]*\) .*/\1/p' <<<"$down_detail")
+[ -n "$throwaway_root" ] && [ "$throwaway_root" != "$tmp/tree" ] || fail "expected throwaway worktree root, got: $down_detail"
+[ ! -e "$throwaway_root" ] || fail "throwaway worktree was not deleted after down: $throwaway_root"
+
+# 5. SIGTERM during backend suite tears down deps and releases the lock.
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log" "$tmp/backend-blocked"
+touch "$tmp/backend-blocks"
+(BEX_TEST_KEEP_DEPS_ON_FAIL=1 cli_gate HEAD~1) &
+sig_wrapper_pid=$!
+for _ in $(seq 1 100); do
+  [ -e "$tmp/backend-blocked" ] && break
+  /bin/sleep 0.05
+done
+[ -e "$tmp/backend-blocked" ] || {
+  kill -TERM "$sig_wrapper_pid" 2>/dev/null || true
+  wait "$sig_wrapper_pid" 2>/dev/null || true
+  rm -f "$tmp/backend-blocks"
+  fail "backend suite did not reach blocking go test for SIGTERM test"
+}
+real_gate_pid=$(cat "$tmp/tree.lock/pid" 2>/dev/null || true)
+[ -n "$real_gate_pid" ] || fail "ship-gates.sh did not record its pid in tree.lock/pid"
+grep -q "owner=${real_gate_pid}$" "$tmp/deps-detail.log" || fail "ship-gates.sh did not pass BEX_TEST_OWNER_PID=$real_gate_pid to backend-test-deps.sh: $(cat "$tmp/deps-detail.log")"
+kill -TERM "$real_gate_pid" 2>/dev/null || true
+sig_rc=0
+wait "$sig_wrapper_pid" || sig_rc=$?
+rm -f "$tmp/backend-blocks" "$tmp/backend-blocked"
+[ "$sig_rc" -ne 0 ] || fail "SIGTERM gate run unexpectedly succeeded"
+grep -qxF "deps down" "$tmp/cli.log" || fail "SIGTERM did not tear down backend-test-deps: $(cat "$tmp/cli.log")"
+[ ! -e "$tmp/tree.lock" ] || fail "SIGTERM left the worktree lock behind"
 
 # Local Node/Go toolchain auto-detection (w36/001): when npx, yarn, or go is
 # absent from PATH, ship-gates.sh appends the newest valid
