@@ -629,6 +629,39 @@ if CLI_FAIL='test -p 1 ./...' cli_gate HEAD~1; then fail "parallel backend failu
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing backend run did not join both suites"
 rm -f "$tmp/check-overlap" "$tmp/backend.started" "$tmp/dashboard.started"
 
+# A checkout behind its base (w7/108): the base is a newer main that changed a
+# backend input, reformatted a note and deleted an unlicensed Go file, and the
+# push forked before it and changes only markdown. What the push changes is
+# diffed from the merge base, so none of main's changes start the backend suite
+# or a format or licence check; a push that does touch lego/backend still
+# starts the suite.
+printf '#  Old\n\n* note\n' >"$repo/docs/behind-old.md"
+printf 'package behind\n' >"$repo/lego/behind.go"
+commit "debris main cleans up later"
+fork=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q -b newer-main
+printf '# Old\n\n- note\n' >"$repo/docs/behind-old.md"
+git -C "$repo" rm -q lego/behind.go
+mkdir -p "$repo/lego/backend/internal/behind"
+echo "main's own" >"$repo/lego/backend/internal/behind/main.txt"
+commit "main moves on"
+newer=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q -b behind "$fork"
+printf '# Mine\n' >"$repo/docs/behind-mine.md"
+commit "docs only, behind main"
+rm -f "$tmp/cli.log"
+cli_gate "$newer" || fail "a docs-only push behind its base was gated on the base's changes: $(cat "$tmp/err")"
+[ ! -e "$tmp/cli.log" ] || fail "a docs-only push behind its base ran a suite: $(cat "$tmp/cli.log")"
+if grep -qE "backend/types/authz changed|prettier would change|lack the Apache-2.0 header" "$tmp/err"; then
+  fail "a docs-only push behind its base checked the base's files: $(cat "$tmp/err")"
+fi
+mkdir -p "$repo/lego/backend/internal/behind"
+echo "the push's own" >"$repo/lego/backend/internal/behind/own.txt"
+commit "a backend input, behind main"
+cli_gate "$newer" || fail "a backend push behind its base failed the gate: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "a backend push behind its base did not run the backend suite: $(cat "$tmp/cli.log")"
+git -C "$repo" checkout -q main
+
 # The dependency bootstrap must reject low space on Docker's PGDATA mount
 # before starting any of the test services.
 mkdir "$tmp/diskstub"

@@ -102,6 +102,18 @@ class WorkspaceIdGuardTest(unittest.TestCase):
         self.git("mv", NOTE, ".pm/w1/done/001.md")
         self.assertEqual(self.run_main(named, self.commit("move")), (0, ""))
 
+    def test_a_checkout_behind_the_base_is_charged_only_with_its_own_lines(self):
+        # Main redacts a tenant id after the push forked; the push, behind it,
+        # still holds the line but adds only its own (w7/108).
+        self.write(NOTE, f"# 001\n\nWhy: a record.\n\nRead in workspace `{OTHER}`.\n")
+        named = self.commit("names a tenant")
+        self.write(NOTE, "# 001\n\nWhy: a record.\n")
+        redacted = self.commit("redact")
+        self.git("checkout", "-q", "-b", "behind", named)
+        self.write(DOC, f"Owner `workspace:{THIRD}`.\n")
+        head = self.commit("its own doc")
+        self.assertEqual(guard.added_ids(redacted, head), [(DOC, 1, THIRD)])
+
     def test_the_list_is_read_at_head(self):
         self.write(guard.ALLOWLIST, f"{FIXTURE}\n{OTHER} # a new bex fixture\n")
         self.write(NOTE, f"# 001\n\nWhy: a record.\n\nRead in `{OTHER}`.\n")

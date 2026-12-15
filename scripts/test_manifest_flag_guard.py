@@ -134,6 +134,22 @@ class ManifestFlagGuardTest(unittest.TestCase):
         self.write(MANAGER, manifest([]))
         self.assertEqual(self.undefined(self.base, self.commit("drop flag")), [])
 
+    def test_a_checkout_behind_the_base_is_charged_only_with_its_own_manifests(self):
+        # Main drops --leader-elect from the manifest; the push, forked before
+        # that, drops its definition and pins it, and never touches the
+        # manifest. Only the push's own changes count (w7/108).
+        fork = self.base
+        self.write(MANAGER, manifest([]))
+        newer = self.commit("main drops the arg")
+        self.git("checkout", "-q", "-b", "behind", fork)
+        self.write(MAIN_GO, go_source())
+        code = self.commit("drop the definition")
+        head = self.commit(f"chore(deploy): pin platform images to {code[:12]} [skip ci]", allow_empty=True)
+        self.assertEqual(self.undefined(newer, head), [])
+        # Its own manifest change still counts against the fork, not main.
+        self.write(MANAGER, manifest(["--leader-elect", "--brand-new"]))
+        self.assertEqual(self.undefined(newer, self.commit("own arg")), [(MANAGER, "brand-new")])
+
     def test_no_pin_commit_skips_with_a_warning(self):
         self.git("checkout", "-q", "--orphan", "fresh")
         self.write(MAIN_GO, go_source("leader-elect"))

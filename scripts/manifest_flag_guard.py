@@ -138,13 +138,18 @@ def defined_at(commit: str, name: str) -> bool:
 
 
 def check(base: str, head: str = "HEAD") -> tuple[str | None, list[tuple[str, str]]]:
-    """The pinned commit and each (manifest, flag) the push adds that it does not define."""
+    """The pinned commit and each (manifest, flag) the push adds that it does not define.
+
+    The push is <head>'s own commits since its merge base with <base>, so a
+    checkout behind <base> is not charged with <base>'s newer manifests (w7/108).
+    """
+    fork = git("merge-base", base, head).strip()
     changed = [
         path
-        for path in git("diff", "--name-only", f"{base}..{head}", "--", MANIFEST_ROOT).splitlines()
+        for path in git("diff", "--name-only", f"{fork}..{head}", "--", MANIFEST_ROOT).splitlines()
         if path.endswith((".yaml", ".yml"))
     ]
-    added = {(path, name) for path in changed for name in manifest_flags(show(head, path)) - manifest_flags(show(base, path))}
+    added = {(path, name) for path in changed for name in manifest_flags(show(head, path)) - manifest_flags(show(fork, path))}
     if not added:
         return None, []
     pin = pinned_commit(head)

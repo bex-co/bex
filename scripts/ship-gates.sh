@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # ship-gates.sh — the checks /land runs after committing and before pushing
-# (w5/m112). Exits non-zero only when THIS push's own code fails:
+# (w5/m112). Exits non-zero only when THIS push's own code fails. What a push
+# changes is diffed from the merge base of <base> and HEAD (`base...HEAD`), so
+# a checkout behind <base> is not gated on <base>'s newer changes (w7/108):
 #
 #   1. Main's CI status is reported, never enforced (user decision
 #      2026-10-21: never stop or wait because main is red). When the newest
@@ -267,7 +269,7 @@ if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' <<<"$messag
 fi
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
-if [ -n "$(git diff --name-only "$base"..HEAD -- .pm)" ]; then
+if [ -n "$(git diff --name-only "$base"...HEAD -- .pm)" ]; then
   python3 -B scripts/pm-board-validate.py --base "$base" --head HEAD >&2
 fi
 # Gate 13 warns only; the guard names each id itself.
@@ -280,7 +282,7 @@ python3 -B scripts/workspace_id_guard.py "$base" HEAD || true
 # cannot run fails the gate rather than passing unchecked markdown.
 md_changed=()
 while IFS= read -r -d '' f; do md_changed+=("$f"); done \
-  < <(git diff -z --name-only --diff-filter=ACMR "$base"..HEAD -- '*.md')
+  < <(git diff -z --name-only --diff-filter=ACMR "$base"...HEAD -- '*.md')
 if [ "${#md_changed[@]}" -gt 0 ]; then
   (
     md_tree=$(mktemp -d)
@@ -321,7 +323,7 @@ while IFS= read -r -d '' f; do
   if ! git show "HEAD:$f" | sed -n '1,20p' | grep -qE 'Licensed under the Apache License|^// Code generated'; then
     go_unlicensed+=("$f")
   fi
-done < <(git diff -z --name-only --diff-filter=A "$base"..HEAD -- 'lego/*.go')
+done < <(git diff -z --name-only --diff-filter=A "$base"...HEAD -- 'lego/*.go')
 if [ "${#go_unlicensed[@]}" -gt 0 ]; then
   echo "ship-gates: new Go files lack the Apache-2.0 header; prepend lego/operator/hack/boilerplate.go.txt (YEAR → $(date +%Y)) and amend:" >&2
   printf '  %s\n' "${go_unlicensed[@]}" >&2
@@ -337,10 +339,10 @@ python3 -B scripts/agent-context-budget.py --rev HEAD
 # grep: under pipefail an early-exiting grep can SIGPIPE git and make a large
 # change look like no change. A bad base fails the assignment, and set -e
 # fails the gate closed.
-go_changed=$(git diff --name-only --diff-filter=ACMR "$base"..HEAD -- 'lego/*.go')
-backend_changed=$(git diff --name-only "$base"..HEAD -- lego/backend lego/types deploy/gitops/authz ':(exclude)*.md')
-dashboard_changed=$(git diff --name-only "$base"..HEAD -- dashboard ':(exclude)*.md')
-all_changed=$(git diff --name-only "$base"..HEAD)
+go_changed=$(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- 'lego/*.go')
+backend_changed=$(git diff --name-only "$base"...HEAD -- lego/backend lego/types deploy/gitops/authz ':(exclude)*.md')
+dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard ':(exclude)*.md')
+all_changed=$(git diff --name-only "$base"...HEAD)
 # The suite definitions and the native source list come from their modules (no
 # copy to drift), captured first so a broken module fails the gate closed.
 suite_inputs_changed=$(python3 -B scripts/ci_test_inputs.py --affected <<<"$all_changed")
@@ -360,9 +362,9 @@ cli_changed=$(grep -vxF -f <(printf '%s\n' "$backend_changed") <<<"$cli_triggere
 # nearly every push. The tests apply a fixed list of migrations, so only an
 # edit of an existing one is a read, never a new migration.
 analytics_changed=$({
-  git diff --name-only "$base"..HEAD -- scripts/cli-analytics.sql scripts/product-analytics.sql \
+  git diff --name-only "$base"...HEAD -- scripts/cli-analytics.sql scripts/product-analytics.sql \
     scripts/test_cli_analytics.py scripts/test_product_analytics.py deploy/gitops/base/values/grafana.values.yaml
-  git diff --name-only --diff-filter=MDR "$base"..HEAD -- lego/backend/internal/store/migrations
+  git diff --name-only --diff-filter=MDR "$base"...HEAD -- lego/backend/internal/store/migrations
 })
 
 # The longest any one step that can wait on Docker or a test may run, so a

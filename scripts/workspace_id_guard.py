@@ -58,9 +58,10 @@ def first_party(head: str) -> set[str]:
 
 def added_ids(base: str, head: str) -> list[tuple[str, int, str]]:
     """(path, line, id) for each id the push adds under .pm/ or docs/ that is
-    neither listed nor marked disposable on its line, in diff order."""
+    neither listed nor marked disposable on its line, in diff order. The push
+    is <head>'s own commits since its merge base with <base> (w7/108)."""
     diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=0",
-               "--src-prefix=a/", "--dst-prefix=b/", base, head, "--", *PATHS)
+               "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}", "--", *PATHS)
     added: list[tuple[str, int, str, str]] = []
     removed: set[str] = set()
     path, number, header = "", 0, False
