@@ -222,7 +222,52 @@ def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Dec
     return value
 
 
-def compare(local: dict, summaries: dict[str, object], invoice_lines: list[dict]) -> dict:
+def parse_time(value: object) -> dt.datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp {value!r} must include a timezone")
+    return parsed
+
+
+def missed_invoice_problems(rows: list[dict], cycle_invoices: list[dict]) -> list[dict[str, str]]:
+    """Emitted rows whose window lies in a finalized cycle invoice's period but
+    that reached Stripe after that invoice finalized. Stripe adds such usage to
+    its meter summary but to neither that invoice nor the next one (ADR040 §3),
+    so a summary comparison alone looks whole. A draft invoice (no finalizedAt)
+    is still open to usage and is never a miss."""
+    periods = []
+    for invoice in cycle_invoices:
+        start, end, finalized = (parse_time(invoice.get(key)) for key in ("periodStart", "periodEnd", "finalizedAt"))
+        if start and end and finalized:
+            periods.append((start, end, finalized, invoice.get("id", "")))
+    problems: list[dict[str, str]] = []
+    for row in rows:
+        if row.get("state") != "emitted":
+            continue
+        window, emitted = parse_time(row.get("windowStart")), parse_time(row.get("emittedAt"))
+        if window is None or emitted is None:
+            continue
+        for start, end, finalized, invoice_id in periods:
+            if start <= window < end and emitted > finalized:
+                problems.append(
+                    {
+                        "type": "missed_invoice",
+                        "transactionId": row.get("transactionId", ""),
+                        "eventName": row.get("eventName", ""),
+                        "errorCode": invoice_id,
+                    }
+                )
+    return problems
+
+
+def compare(
+    local: dict,
+    summaries: dict[str, object],
+    invoice_lines: list[dict],
+    cycle_invoices: list[dict] | None = None,
+) -> dict:
     """Compare local rows with provider aggregates; never mutate either side."""
     expected: dict[str, Decimal] = defaultdict(Decimal)
     states = Counter()
@@ -342,6 +387,8 @@ def compare(local: dict, summaries: dict[str, object], invoice_lines: list[dict]
                 }
             )
 
+    problems.extend(missed_invoice_problems(local.get("rows", []), cycle_invoices or []))
+
     return {
         "workspaceId": local.get("workspaceId", ""),
         "livemode": local.get("livemode"),
@@ -450,7 +497,42 @@ def invoice_preview_lines(customer: str, subscription: str) -> list[dict]:
         cursor = next_cursor
 
 
-def provider_evidence(local: dict, start: str, end: str) -> tuple[dict[str, Decimal], list[dict]]:
+def finalized_cycle_invoices(subscription: str) -> list[dict]:
+    """The Subscription's subscription_cycle invoices that have finalized, with
+    the period each bills and when it finalized."""
+    out: list[dict] = []
+    cursor = ""
+    while True:
+        request = ["get", "/v1/invoices", "-d", f"subscription={subscription}", "--limit", "100"]
+        if cursor:
+            request.extend(["-d", f"starting_after={cursor}"])
+        page = stripe_json(request)
+        data = page.get("data", [])
+        for invoice in data:
+            finalized = (invoice.get("status_transitions") or {}).get("finalized_at")
+            if invoice.get("billing_reason") != "subscription_cycle" or not finalized:
+                continue
+            out.append(
+                {
+                    "id": invoice.get("id", ""),
+                    "periodStart": unix_iso(invoice.get("period_start")),
+                    "periodEnd": unix_iso(invoice.get("period_end")),
+                    "finalizedAt": unix_iso(finalized),
+                }
+            )
+        next_cursor = str((data[-1] if data else {}).get("id", ""))
+        if not page.get("has_more"):
+            return out
+        if not next_cursor or next_cursor == cursor:
+            raise RuntimeError("Stripe invoice pagination did not advance")
+        cursor = next_cursor
+
+
+def unix_iso(value: object) -> str:
+    return dt.datetime.fromtimestamp(int(value), dt.timezone.utc).isoformat() if value else ""
+
+
+def provider_evidence(local: dict, start: str, end: str) -> tuple[dict[str, Decimal], list[dict], list[dict]]:
     if bool(local.get("livemode")) != expected_livemode():
         raise RuntimeError("local provider mapping's mode does not match the configured Stripe key; refusing")
     customer = local.get("customerId", "")
@@ -509,7 +591,8 @@ def provider_evidence(local: dict, start: str, end: str) -> tuple[dict[str, Deci
                     "unitAmountDecimal": (line.get("pricing") or {}).get("unit_amount_decimal"),
                 }
             )
-    return summaries, invoice_lines
+    cycle_invoices = finalized_cycle_invoices(subscription) if subscription else []
+    return summaries, invoice_lines, cycle_invoices
 
 
 def main() -> int:
@@ -524,9 +607,10 @@ def main() -> int:
         fixture = json.loads(args.provider_fixture.read_text())
         summaries = fixture.get("summaries", {})
         lines = fixture.get("invoiceLines", [])
+        cycle_invoices = fixture.get("cycleInvoices", [])
     else:
-        summaries, lines = provider_evidence(local, args.start, args.end)
-    result = compare(local, summaries, lines)
+        summaries, lines, cycle_invoices = provider_evidence(local, args.start, args.end)
+    result = compare(local, summaries, lines, cycle_invoices)
     print(json.dumps(result, sort_keys=True, indent=2))
     return 0 if result["ok"] else 1
 

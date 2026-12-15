@@ -85,6 +85,20 @@ A retryable network/5xx/429 failure leaves its row pending for the next cycle wh
 
 The internal control-plane operations API exposes bounded local rows and issue context, never secret values or payment payloads. [`scripts/stripe-billing-reconcile.sh`](../scripts/stripe-billing-reconcile.sh) compares each normalized paid dimension with Stripe's eventually consistent meter-event summaries and invoice-preview lines, fails on mismatch/reject/ambiguity/duplicate evidence, and refuses every live key.
 
+**A cycle invoice waits for the period's last exported hour (w2/m1178, amended 2026-12-15).** Meter events are timestamped at their hour's start, and a row is exported only after the seal, so the last hours of a billing period reach Stripe about 48 hours after the period ends. Stripe finalizes a cycle invoice one hour after the period ends by default and adds later usage to neither that invoice nor the next one. Without a longer delay every cycle invoice leaves out its period's last ~47 hours (measured on production for the 2026-10-16 and 2026-11-16 boundaries; see the milestone README). The invariant is:
+
+> seal + export interval + margin ≤ the draft's scheduled finalization delay
+
+The mechanism is layered, and the first two are what the invariant rests on:
+
+1. **A Stripe finalization grace rule of 72 hours** (Stripe's maximum) on invoices that have a metered price and come from a subscription cycle, set by the Stripe admin on the test and live accounts ([runbook §2](runbooks/stripe-billing-setup.md#invoice-finalization-grace-rule)). With a 48-hour seal and an hourly emitter it leaves about 23 hours of margin. It is the outage backstop and stays after the settled export below.
+2. **Settled export** ([w2/m1204](../.pm/w2/m1204/README.md), after [w2/m1203](../.pm/w2/m1203/README.md)): a row is exported once every meter that can still write its hour has finished, with the 48-hour seal only as the ceiling. Production rows are final a median 28 minutes after their hour, so the whole period reaches the invoice within minutes of the boundary and the 72-hour rule only matters in an outage.
+3. **The margin is measured, not assumed.** bex-api reads `automatically_finalizes_at` and `period_end` from each `invoice.created` cycle draft and publishes `bex_billing_finalization_margin_seconds` (finalization − period end − seal − emitter interval, smallest for the newest period). `BillingCycleFinalizesBeforeExport` fires below one hour of margin and `BillingExportBehindSeal` fires when the oldest sealed row is more than 50 hours old. Billing is never refused on a configured grace, because a config value cannot prove what the Dashboard holds and refusing would stop every export, which is worse than the loss.
+4. **A workspace deleted while its cycle invoice is a draft** has that invoice finalized and charged by the settle-before-delete path (`ChargeBalance`), after Stripe's summaries cover the export.
+5. **`stripe-billing-reconcile.sh report` flags `missed_invoice`**: an emitted row whose window lies in a finalized cycle invoice's period but that was emitted after the invoice finalized.
+
+Not chosen: bex scheduling `automatically_finalizes_at` on every draft (a second finalization mechanism beside Stripe's, with no gain once the grace rule and the settled export exist; revisit only if the 72-hour cap is outgrown), sealing a period's last hours early (breaks the invariant above that an exported hour is final), and billing missed hours as invoice items on the next invoice (a second rating path beside Stripe's). Usage that earlier cycles left off their invoices has no retroactive charge by default, because Stripe cannot add it to a finalized invoice; charging it with hand-made invoice items is the account owner's decision.
+
 ### 4. Invoice reads preserve the m48 public contract
 
 The existing public `billing` shape does not change:

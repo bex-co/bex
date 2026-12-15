@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	stripe "github.com/stripe/stripe-go/v86"
 
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
@@ -438,5 +439,89 @@ func TestThresholdSweepFindsAWorkspaceThatNeverPaid(t *testing.T) {
 		return nil, nil
 	}); err != nil {
 		t.Fatalf("sync of a deleted workspace = %v, want nil", err)
+	}
+}
+
+// w2/m1178: an invoice.created cycle draft publishes its finalization margin
+// (ADR040 §3): negative when Stripe's 1-hour default would finalize it before
+// the period's last hour is exported, positive under a 72-hour grace. Only the
+// newest period's smallest reading stays, and drafts of other kinds say nothing.
+func TestTrustPublishesCycleDraftFinalizationMargin(t *testing.T) {
+	periodEnd := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	registry := prometheus.NewRegistry()
+	h := &Trust{Store: struct{ TrustStore }{}, Metrics: NewMetrics(registry), ExportDelay: 49 * time.Hour}
+	draft := func(id, reason, status string, periodEnd, finalizes time.Time) *stripe.Event {
+		raw := fmt.Sprintf(`{"id":%q,"object":"invoice","status":%q,"billing_reason":%q,"period_end":%d,"automatically_finalizes_at":%d,`+
+			`"parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_x","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"}}}}`,
+			id, status, reason, periodEnd.Unix(), finalizes.Unix())
+		return trustEvent("evt_"+id, stripe.EventTypeInvoiceCreated, periodEnd, raw)
+	}
+	margin := func() (float64, bool) {
+		t.Helper()
+		families, err := registry.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range families {
+			if f.GetName() == "bex_billing_finalization_margin_seconds" && len(f.Metric) == 1 {
+				return f.Metric[0].GetGauge().GetValue(), true
+			}
+		}
+		return 0, false
+	}
+	send := func(e *stripe.Event) {
+		t.Helper()
+		if err := h.HandleStripeEvent(context.Background(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := margin(); ok {
+		t.Fatal("a replica that saw no draft publishes a margin series")
+	}
+	send(draft("in_other", "subscription_update", "draft", periodEnd, periodEnd.Add(time.Hour)))
+	send(draft("in_final", "subscription_cycle", "open", periodEnd, periodEnd.Add(time.Hour)))
+	if _, ok := margin(); ok {
+		t.Fatal("a non-cycle or non-draft invoice published a margin")
+	}
+	send(draft("in_wide", "subscription_cycle", "draft", periodEnd, periodEnd.Add(72*time.Hour)))
+	if got, _ := margin(); got != (23 * time.Hour).Seconds() {
+		t.Fatalf("72 h grace margin = %v s, want 23 h", got)
+	}
+	send(draft("in_narrow", "subscription_cycle", "draft", periodEnd, periodEnd.Add(time.Hour)))
+	if got, _ := margin(); got != (-48 * time.Hour).Seconds() {
+		t.Fatalf("1 h grace margin = %v s, want -48 h (the smallest of the period)", got)
+	}
+	// Exactly zero: the finalization falls the moment the last hour is exported.
+	next := periodEnd.AddDate(0, 1, 0)
+	send(draft("in_next", "subscription_cycle", "draft", next, next.Add(49*time.Hour)))
+	if got, ok := margin(); !ok || got != 0 {
+		t.Fatalf("the next period replaces the last: margin = %v (%v), want 0", got, ok)
+	}
+	// An older period's late event does not move the newest reading.
+	send(draft("in_old", "subscription_cycle", "draft", periodEnd, periodEnd.Add(time.Hour)))
+	if got, _ := margin(); got != 0 {
+		t.Fatalf("an older period moved the margin to %v", got)
+	}
+}
+
+// A seal raised above the grace leaves a negative margin, and a margin of
+// exactly zero is the last moment the period's last hour still makes it.
+func TestFinalizationMarginBoundaries(t *testing.T) {
+	end := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		grace time.Duration
+		delay time.Duration
+		want  time.Duration
+	}{
+		{"72h grace, 48h seal, 1h interval", 72 * time.Hour, 49 * time.Hour, 23 * time.Hour},
+		{"exactly zero", 49 * time.Hour, 49 * time.Hour, 0},
+		{"seal raised to 96h", 72 * time.Hour, 97 * time.Hour, -25 * time.Hour},
+		{"Stripe default 1h", time.Hour, 49 * time.Hour, -48 * time.Hour},
+	}
+	for _, c := range cases {
+		if got := FinalizationMargin(end.Add(c.grace), end, c.delay); got != c.want {
+			t.Errorf("%s: margin = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

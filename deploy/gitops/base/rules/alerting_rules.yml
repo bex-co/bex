@@ -2170,6 +2170,45 @@ groups:
           summary: "Stripe billing export backlog is older than 72h"
           description: "A sealed usage row has remained pending for >24h beyond the 48h seal horizon. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
+      - alert: BillingExportBehindSeal
+        # A row is sealed 48h after its hour and the emitter drains hourly, so
+        # the oldest pending row is normally at most 49h old. Past 50h the
+        # export is stalled, and the cycle draft it belongs to finalizes on its
+        # own clock (ADR040 section 3): every hour it still holds misses that invoice.
+        expr: |
+          bex_billing_enabled == 1
+          and bex_billing_outbox_oldest_pending_age_seconds > (50 * 3600)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stripe billing export is stalled past the 48h seal"
+          description: "A sealed usage row is more than 50h old and still not exported (normally at most 49h). A cycle invoice that finalizes before it is exported leaves the row on no invoice. Check the emitter and Stripe health, and bex_billing_finalization_margin_seconds for how long the next cycle draft waits. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+      - alert: BillingCycleFinalizesBeforeExport
+        # The smallest margin of the newest period end across replicas: a
+        # replica that saw no draft publishes no series, and one that still
+        # holds an older period's reading is left out by the period-end join.
+        # The period's last hour is exported at most seal + emitter interval
+        # after it ends; a draft that finalizes sooner leaves it on no invoice.
+        expr: |
+          min(
+            bex_billing_finalization_margin_seconds{billing_reason="subscription_cycle"}
+            and on (job, instance, billing_reason)
+            (
+              bex_billing_finalization_margin_period_end_timestamp_seconds
+              == on () group_left () max(bex_billing_finalization_margin_period_end_timestamp_seconds)
+            )
+          ) < 3600
+          and on ()
+          (time() - max(bex_billing_finalization_margin_period_end_timestamp_seconds)) < (4 * 86400)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A cycle invoice finalizes before its period's last usage hours are exported"
+          description: "The newest period's cycle draft is scheduled to finalize less than an hour after the seal and export interval have exported the period's last hour (negative: before). Stripe adds usage that arrives after finalization to neither that invoice nor the next one. Check the Stripe finalization grace rule (72 hours, metered price, subscription cycle; docs/runbooks/stripe-billing-setup.md section 2) and the emitter's seal and interval (docs/ADR040-billing-metronome.md section 3). Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
       - alert: UsageHourNearlyUnmeterable
         # The gauge is the hole's start, so its age grows from time() even
         # when bex-api stops publishing (0 means no hole; replicas agree).

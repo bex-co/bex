@@ -374,6 +374,76 @@ class ReconcileTest(TestCase):
         kinds = {problem["type"] for problem in result["problems"]}
         self.assertEqual({"invoice_quantity_mismatch", "invoice_amount_missing"}, kinds)
 
+    def test_rows_emitted_after_their_cycle_invoice_finalized_are_missed(self):
+        # w2/m1178: a period ends 2026-11-16 00:00 UTC and its invoice finalizes
+        # an hour later. The summary counts every row (late events are
+        # accepted), so only the finalization time tells the late ones apart.
+        invoice = {
+            "id": "in_cycle",
+            "periodStart": "2026-10-16T00:00:00+00:00",
+            "periodEnd": "2026-11-16T00:00:00+00:00",
+            "finalizedAt": "2026-11-16T01:00:00+00:00",
+        }
+
+        def timed(window, emitted, transaction):
+            out = row("build_seconds", 30, "build_seconds", transaction=transaction)
+            out["windowStart"], out["emittedAt"] = window, emitted
+            return out
+
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [
+                timed("2026-11-10T00:00:00Z", "2026-11-12T00:30:00Z", "tx-early"),
+                timed("2026-11-14T01:00:00Z", "2026-11-16T01:33:00Z", "tx-late"),
+                timed("2026-11-16T00:00:00Z", "2026-11-18T00:30:00Z", "tx-next-period"),
+            ],
+        }
+        lines = [{"lookupKey": "build_seconds", "quantity": 90, "amount": 9, "currency": "usd", "unitAmountDecimal": "0.1"}]
+        result = RECONCILE.compare(local, {"build_seconds": "90"}, lines, [invoice])
+        missed = [problem for problem in result["problems"] if problem["type"] == "missed_invoice"]
+        self.assertEqual(["tx-late"], [problem["transactionId"] for problem in missed])
+        self.assertEqual("in_cycle", missed[0]["errorCode"])
+        self.assertFalse(result["ok"])
+
+    def test_a_whole_period_and_an_open_draft_report_nothing_missed(self):
+        def timed(window, emitted):
+            out = row("build_seconds", 30, "build_seconds")
+            out["windowStart"], out["emittedAt"] = window, emitted
+            return out
+
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [timed("2026-11-15T23:00:00Z", "2026-11-16T00:55:00Z")],
+        }
+        lines = [{"lookupKey": "build_seconds", "quantity": 30, "amount": 3, "currency": "usd", "unitAmountDecimal": "0.1"}]
+        finalized = {
+            "id": "in_cycle",
+            "periodStart": "2026-10-16T00:00:00+00:00",
+            "periodEnd": "2026-11-16T00:00:00+00:00",
+            "finalizedAt": "2026-11-19T00:00:00+00:00",
+        }
+        for invoices in ([finalized], [{**finalized, "finalizedAt": ""}], []):
+            result = RECONCILE.compare(local, {"build_seconds": "30"}, lines, invoices)
+            self.assertEqual([], result["problems"])
+            self.assertTrue(result["ok"])
+
+    def test_finalized_cycle_invoices_keeps_only_finalized_cycle_invoices(self):
+        page = {
+            "has_more": False,
+            "data": [
+                {"id": "in_cycle", "billing_reason": "subscription_cycle", "period_start": 100, "period_end": 200,
+                 "status_transitions": {"finalized_at": 260}},
+                {"id": "in_draft", "billing_reason": "subscription_cycle", "status_transitions": {}},
+                {"id": "in_threshold", "billing_reason": "subscription_threshold", "status_transitions": {"finalized_at": 50}},
+            ],
+        }
+        with mock.patch.object(RECONCILE, "stripe_json", return_value=page):
+            invoices = RECONCILE.finalized_cycle_invoices("sub_test")
+        self.assertEqual(["in_cycle"], [invoice["id"] for invoice in invoices])
+        self.assertEqual("1970-01-01T00:04:20+00:00", invoices[0]["finalizedAt"])
+
 
 if __name__ == "__main__":
     main()

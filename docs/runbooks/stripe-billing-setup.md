@@ -119,6 +119,16 @@ bex refuses prepaid cards (`card.funding = prepaid`) and cards whose fingerprint
 3. Add `Block if :card_funding: = 'prepaid'`. It duplicates the bex check earlier, so a prepaid card fails inside Checkout with Stripe's own message instead of after it. Rules on setup attempts need Radar for Fraud Teams; without it, the bex check alone applies.
 4. Record the rule set (names and conditions, no account ids) in the credential inventory with the date and operator. Virtual cards stay allowed until abuse data says otherwise (D10.5).
 
+### Invoice finalization grace rule
+
+Stripe finalizes a cycle invoice one hour after its period ends, but bex exports an hour of usage only after its 48-hour seal ([ADR040 §3](../ADR040-billing-metronome.md)), so without a longer grace each cycle invoice leaves out its period's last ~47 hours. Stripe adds usage that arrives after finalization to neither that invoice nor the next one. The Stripe admin sets this once on the **test** account and once on the **live** account, in the Dashboard (no API reads or writes the account setting):
+
+1. Settings → Billing → Invoice → **Invoice finalization grace period** → **Add rule**.
+2. Delay **72 hours** (Stripe's maximum). Conditions: **Has a metered price** and **Invoice is from a subscription cycle**.
+3. Save. The rule applies to invoices created after it is saved, so set it before the next cycle boundary. It is reversible.
+
+Activation check: after the next boundary creates the cycle drafts, `bex_billing_finalization_margin_seconds{billing_reason="subscription_cycle"}` on bex-api must be positive (72 h − 48 h seal − 1 h emitter interval is about 82,800 s) and `BillingCycleFinalizesBeforeExport` must be inactive. A negative value means the rule is missing, or does not match that invoice. Raising `BEX_STRIPE_SEAL_HOURS` above 71 hours also makes it negative.
+
 ## 3. Create and custody the webhook
 
 The receiver uses stripe-go v86.1.1's API version `2026-06-24.dahlia`. A registered endpoint belongs to exactly one deployment: the one that serves its URL publicly **and** runs a key of the same mode. Stripe issues a distinct signing secret per endpoint per mode, so an endpoint registered in one mode can never be verified by a deployment holding the other mode's secret — it fails at `webhook.ConstructEvent` with a 400 on every delivery until Stripe disables it. Register one only when such a deployment exists; a local test cluster does not need one (see the `stripe listen` form below). Create it with exactly the events consumed by payment onboarding and the m52 lifecycle:
@@ -237,6 +247,8 @@ scripts/stripe-billing-reconcile.sh issues
 
 The report lists `instance_seconds.<resource_kind>.<tier>`, `egress_gib`, `build_seconds`, `storage_gb_hours`, and `sandbox_compute_seconds` separately and exits non-zero for mismatches, rejected/ambiguous rows, duplicate local transaction ids, or duplicate rated lines. It refuses `rk_live_*`/`sk_live_*`, never passes a key on the process command line, and never prints a key or webhook secret.
 
+A row whose window lies in a finalized cycle invoice's period but that was emitted after that invoice finalized is reported as `missed_invoice` (its `errorCode` field names the invoice) and the report exits non-zero. Stripe's meter summary includes such late events, so the summary comparison alone looks whole. Run the report over a period to confirm its cycle invoice carries the period's last 48 hours; a draft cycle invoice is still open to usage and is never a miss.
+
 Stripe refuses a meter-event value of more than 15 significant digits (`meter_event_value_too_many_digits`, since API version `2026-04-22.dahlia`), and bex also caps decimals at 12. bex therefore normalizes each scaled event independently (bytes→GiB, GB-seconds→GB-hours, sandbox CPU and memory→weighted units, cron seconds→tier compute units) with exact rational arithmetic and half-up rounding to `min(12, 15 − integer digits)` decimal places (`pricing.StripeMeterDecimal`); reconciliation applies the identical per-event rule before summing, then compares with Stripe's double-precision sums within `settle.go`'s tolerance (`1e-6 + 1e-9 × sent`). Do not aggregate unrounded values first. Stripe invoice-line `quantity` is an integer presentation even when the underlying meter aggregate is decimal, so the harness separately proves the decimal meter summary and recomputes the rounded cent `amount` from `pricing.unit_amount_decimal`.
 
 An invoice preview embeds only its first page of lines (10 in the current API). The harness follows the preview's `lines.url`, paginates every line, and expands each Price before comparing lookup key, quantity, rate, amount, and currency. Reading only `preview.lines.data` produces a false missing-line result for bex's 14-price contract.
@@ -332,6 +344,8 @@ python3 scripts/stripe-billing-setup.py --live --dashboard-url ... --webhook-url
 ```
 
 The second run must reuse every object (`exists` on all 14 meters/prices, the coupon, the portal configuration, and the webhook endpoint). The run emits two values to carry into the live `.env`: the scoped portal id (`BEX_STRIPE_PORTAL_CONFIGURATION_ID=bpc_…` — **required** in live mode; the installer refuses a live key without it because the account-default portal allows subscription cancellation) and the webhook signing secret (written to a mode-0600 file under `infra/local/`, never echoed — feed it to the installer as `BEX_STRIPE_WEBHOOK_SECRET`, then delete the file).
+
+Before the first live cycle boundary, the Stripe admin also adds the 72-hour finalization grace rule on the live account ([§2, Invoice finalization grace rule](#invoice-finalization-grace-rule)).
 
 Separately create the **live** restricted key with the §2 permission inventory and store it out of band, never alongside test secrets.
 

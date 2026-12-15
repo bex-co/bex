@@ -17,6 +17,7 @@ limitations under the License.
 package billing
 
 import (
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -39,6 +40,16 @@ type Metrics struct {
 	// agent-model revenue and write-offs (month = current | previous, UTC).
 	agentModelRevenue    *prometheus.GaugeVec
 	agentModelWrittenOff *prometheus.GaugeVec
+
+	// finalizationMargin is the smallest margin among the cycle drafts of the
+	// newest period end this process has seen, and finalizationPeriodEnd that
+	// period end (ADR040 §3). Both carry the billing_reason label so that a
+	// replica that has seen no draft publishes no series at all, not a zero.
+	finalizationMargin    *prometheus.GaugeVec
+	finalizationPeriodEnd *prometheus.GaugeVec
+	marginMu              sync.Mutex
+	marginPeriod          time.Time
+	marginMin             time.Duration
 }
 
 // alertedErrorOperations are the operations whose result="error" series an
@@ -94,6 +105,15 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help: "Agent-model amount on invoices marked uncollectible in the calendar month, micro-USD; above 2% of revenue is ADR091 D10's prepaid trigger.",
 		}, []string{"month"}),
 	}
+	m.finalizationMargin = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "bex", Subsystem: "billing", Name: "finalization_margin_seconds",
+		Help: "Smallest margin between a cycle invoice draft's scheduled finalization and the export of its period's last usage hour, for the newest period end seen; negative means that hour misses the invoice (ADR040 §3).",
+	}, []string{"billing_reason"})
+	m.finalizationPeriodEnd = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "bex", Subsystem: "billing", Name: "finalization_margin_period_end_timestamp_seconds",
+		Help: "Period end (unix seconds) of the cycle drafts bex_billing_finalization_margin_seconds measures.",
+	}, []string{"billing_reason"})
+	registerer.MustRegister(m.finalizationMargin, m.finalizationPeriodEnd)
 	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.rejectedRows, m.ambiguousRows, m.lastWebhook,
 		m.agentModelRevenue, m.agentModelWrittenOff)
 	m.enabled.Set(0)
@@ -128,6 +148,27 @@ func (m *Metrics) SetExportStats(stats store.BillingExportStats) {
 	m.oldestPendingAge.Set(stats.OldestPendingAge.Seconds())
 	m.rejectedRows.Set(float64(stats.RejectedRows))
 	m.ambiguousRows.Set(float64(stats.AmbiguousRows))
+}
+
+// RecordFinalizationMargin folds one cycle draft's margin into the gauge: the
+// smallest across the drafts of the newest period end, so a later boundary
+// replaces an earlier one's reading.
+func (m *Metrics) RecordFinalizationMargin(periodEnd time.Time, margin time.Duration) {
+	if m == nil {
+		return
+	}
+	m.marginMu.Lock()
+	defer m.marginMu.Unlock()
+	switch {
+	case periodEnd.Before(m.marginPeriod):
+		return
+	case periodEnd.After(m.marginPeriod):
+		m.marginPeriod, m.marginMin = periodEnd, margin
+	default:
+		m.marginMin = min(m.marginMin, margin)
+	}
+	m.finalizationMargin.WithLabelValues("subscription_cycle").Set(m.marginMin.Seconds())
+	m.finalizationPeriodEnd.WithLabelValues("subscription_cycle").Set(float64(m.marginPeriod.Unix()))
 }
 
 func (m *Metrics) WebhookSucceeded(at time.Time) {

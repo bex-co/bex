@@ -41,7 +41,8 @@ import (
 //     Stripe purger, or nothing was ever billable: the workspace is treated
 //     as settled and nothing is exported or charged.
 //  2. Export. Every pending row the settle seal admits is sent now.
-//  3. Charge. An open or uncollectible invoice of the contract (a retry after
+//  3. Charge. A draft cycle invoice (held by the finalization delay) is
+//     finalized first. An open or uncollectible invoice of the contract (a retry after
 //     a declined settle) is paid as it is, without invoicing again. Otherwise
 //     bex waits until Stripe's meter event summaries cover everything bex
 //     has exported for the period (BILLING_SETTLING, retryable, if they do
@@ -421,11 +422,41 @@ func (c *StripeClient) ChargeBalance(ctx context.Context, contract SettleContrac
 	if err != nil {
 		return err
 	}
-	if len(unpaid) == 0 {
-		if awaitUsage != nil {
-			if err := awaitUsage(ctx); err != nil {
+	owedBefore := len(unpaid) > 0
+	awaited := false
+	await := func() error {
+		if awaited || awaitUsage == nil {
+			return nil
+		}
+		awaited = true
+		return awaitUsage(ctx)
+	}
+	// A cycle invoice still waiting out its finalization delay (ADR040 §3
+	// holds it up to 72 hours so the period's last exported hours reach it)
+	// is the workspace's debt too: finalize it once Stripe's summaries cover
+	// the export, so it is charged with the rest rather than after the
+	// workspace is gone.
+	drafts, err := c.draftCycleInvoices(ctx, contract)
+	if err != nil {
+		return err
+	}
+	if len(drafts) > 0 {
+		if err := await(); err != nil {
+			return err
+		}
+		for _, draft := range drafts {
+			invoice, err := c.finalizeDraftInvoice(ctx, draft.ID, "bex-finalize-settle-"+draft.ID, nil)
+			if err != nil {
 				return err
 			}
+			if invoice != nil && invoice.Status == stripe.InvoiceStatusOpen && invoice.AmountRemaining > 0 {
+				unpaid = append(unpaid, invoice)
+			}
+		}
+	}
+	if !owedBefore {
+		if err := await(); err != nil {
+			return err
 		}
 		invoice, err := c.invoiceUsageNow(ctx, contract)
 		if err != nil {
@@ -436,6 +467,28 @@ func (c *StripeClient) ChargeBalance(ctx context.Context, contract SettleContrac
 		}
 	}
 	return c.chargeInvoices(ctx, contract.WorkspaceID, unpaid)
+}
+
+// draftCycleInvoices lists the Subscription's draft subscription_cycle
+// invoices: the previous period's, held in draft by the finalization delay.
+func (c *StripeClient) draftCycleInvoices(ctx context.Context, contract SettleContract) ([]*stripe.Invoice, error) {
+	params := &stripe.InvoiceListParams{Subscription: stripe.String(contract.SubscriptionID), Status: stripe.String(string(stripe.InvoiceStatusDraft))}
+	params.Context = ctx
+	params.Limit = stripe.Int64(100)
+	iter := c.sc.Invoices.List(params)
+	var out []*stripe.Invoice
+	for seen := 0; seen < settleInvoiceCap && iter.Next(); seen++ {
+		invoice := iter.Invoice()
+		if ws, _, ok := invoiceContract(invoice); ok && ws == contract.WorkspaceID &&
+			invoice.BillingReason == stripe.InvoiceBillingReasonSubscriptionCycle {
+			out = append(out, invoice)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		code, _ := safeStripeError(err)
+		return nil, fmt.Errorf("stripe: list draft invoices of %s: %s", contract.WorkspaceID, code)
+	}
+	return out, nil
 }
 
 // unpaidInvoiceStatuses are the invoice states that still owe money: open

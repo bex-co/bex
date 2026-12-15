@@ -97,6 +97,68 @@ tests:
               summary: "Stripe billing export has an old ambiguous provider outcome"
               description: "An attempted event exceeded Stripe's 24h identifier window without a local stamp and automatic replay stopped. Reconcile provider summaries, then explicitly mark repaired or acknowledge; never blind-retry. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
+  - name: a cycle draft that finalizes before the export raises an alert
+    interval: 1m
+    input_series:
+      # A 1-hour default grace: margin = 1h - 48h seal - 1h interval = -48h.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "-172800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "0x30"
+      # A replica still holding an older period's wide margin does not hide it.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="b",billing_reason="subscription_cycle"}'
+        values: "82800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="b",billing_reason="subscription_cycle"}'
+        values: "-2592000x30"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BillingCycleFinalizesBeforeExport
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BillingCycleFinalizesBeforeExport
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A cycle invoice finalizes before its period's last usage hours are exported"
+              description: "The newest period's cycle draft is scheduled to finalize less than an hour after the seal and export interval have exported the period's last hour (negative: before). Stripe adds usage that arrives after finalization to neither that invoice nor the next one. Check the Stripe finalization grace rule (72 hours, metered price, subscription cycle; docs/runbooks/stripe-billing-setup.md section 2) and the emitter's seal and interval (docs/ADR040-billing-metronome.md section 3). Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a cycle draft with a 72-hour grace stays quiet
+    interval: 1m
+    input_series:
+      # margin = 72h - 48h - 1h = 23h.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "82800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "0x30"
+      # A replica that has seen no draft publishes nothing; a stalled export
+      # below the 50h line stays quiet too.
+      - series: "bex_billing_enabled"
+        values: "1x30"
+      - series: "bex_billing_outbox_oldest_pending_age_seconds"
+        values: "176400x30"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingCycleFinalizesBeforeExport, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingExportBehindSeal, exp_alerts: [] }
+
+  - name: an export stalled past the seal raises an alert
+    interval: 1m
+    input_series:
+      - series: "bex_billing_enabled"
+        values: "1x60"
+      - series: "bex_billing_outbox_oldest_pending_age_seconds"
+        values: "183600x60"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingExportBehindSeal, exp_alerts: [] }
+      - eval_time: 40m
+        alertname: BillingExportBehindSeal
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Stripe billing export is stalled past the 48h seal"
+              description: "A sealed usage row is more than 50h old and still not exported (normally at most 49h). A cycle invoice that finalizes before it is exported leaves the row on no invoice. Check the emitter and Stripe health, and bex_billing_finalization_margin_seconds for how long the next cycle draft waits. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
   - name: billing operation failures are bounded and actionable
     interval: 1m
     input_series:

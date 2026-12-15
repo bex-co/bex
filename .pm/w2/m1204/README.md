@@ -37,14 +37,14 @@ Total: **12 tasks, ~15h40m**.
 2. `build_seconds` and `egress_bytes` export only when their whole workspace is settled for that kind through the hour. A property test shows a late earlier row of another resource never changes an exported row's billed quantity.
 3. An egress attack window declared, extended, narrowed or withdrawn after its hours were exported is credited or debited on the next invoice.
 4. `BEX_STRIPE_EXPORT_SETTLED` (`off`, `shadow`, `on`) controls the switch. In `shadow`, each row records when it settled and its quantity then, and the export counts any mismatch. `on` exports settled rows every 5 minutes.
-5. On production, seven days of `shadow` including at least one bex-api rollout show zero mismatches. After `on`, the next cycle boundary's last hour reaches Stripe within 15 minutes of its end, and `stripe-billing-reconcile.sh report` over that period shows no `missed_invoice` row ([w2/m1178](../m1178/README.md) t006).
+5. On production, seven days of `shadow` including at least one bex-api rollout show zero mismatches. After `on`, the next cycle boundary's last hour reaches Stripe within 15 minutes of its end, and `stripe-billing-reconcile.sh report` over that period shows no `missed_invoice` row ([w2/m1178](../blocked/m1178/README.md) t006).
 6. ADR040 §3, ADR023, ADR045 finding 2 and the runbook describe the settled export and its ceiling. The runbook's staffed test no longer depends on `BEX_STRIPE_SEAL_HOURS=1`, which `ClampSealHours` silently raises to 48.
 
 ## Source + Goal linkage
 
 - **Source:** the user's question on 2026-12-15 UTC whether the 48-hour delay is a bug, and the research that followed. A design read, an adversarial hunt for late writes and a production measurement checked the code and 30 days of data. `/pm to w2` filed it with its prerequisite [w2/m1203](../m1203/README.md).
 - **Why the delay is 48 hours.** ADR040 §3 chose it in July 2026 for Metronome, on the ground that "Metronome invoices monthly, a ≤48h export latency is immaterial". The pivot to Stripe (`w7/m50`) kept it.
-  - Stripe finalizes a cycle invoice one hour after the period and adds later usage to no invoice. So the last ~47 hours of every period go unbilled ([w2/m1178](../m1178/README.md)).
+  - Stripe finalizes a cycle invoice one hour after the period and adds later usage to no invoice. So the last ~47 hours of every period go unbilled ([w2/m1178](../blocked/m1178/README.md)).
   - The number itself is the rollup's catch-up horizon, `store.UsageCatchupWindow`, sized for "Prometheus's typical retention + a weekend outage".
 - **What the code shows.**
   - The App and datastore meters never rewrite a window they wrote: they resume at their newest row + 1 h and stop at the first failure (`lego/backend/internal/usage/service.go:1252`, `:1300`; "no window already written is re-keyed", `:938`). A row's first write is therefore normally its last.
@@ -60,9 +60,9 @@ Total: **12 tasks, ~15h40m**.
   - Checked hourly instead, it would have made it only by 8 seconds of luck, and across 720 simulated hours only 79% go out within 60 minutes (100% at 5 minutes).
 - **Riskiest path:** the monthly allowance (`UsageBefore`, `lego/backend/internal/store/billing.go:360`). It freezes an exported row's billed quantity using the workspace's earlier rows in `(window_start, resource_kind, service_id)` order. A late earlier row of another service, a datastore, a retired resource or a build-source carrier would make both rows spend the same allowance, always under-billing. Hence t004's workspace-wide condition.
 - **Goal linkage:** [ADR008](../../../docs/ADR008-vision.md) and [ADR040](../../../docs/ADR040-billing-metronome.md): each invoice bills the whole period the usage page shows, as Render's monthly bill does.
-- **Expected outcome:** usage reaches Stripe minutes after its hour instead of two days. The cycle invoice is whole at Stripe's default grace, and the 72-hour grace rule ([w2/m1178](../m1178/README.md) t003) becomes an outage backstop rather than the mechanism.
-- **Why now:** every cycle loses its last ~47 hours until this or [w2/m1178](../m1178/README.md) lands. The grace rule alone delays every customer's charge by up to 3 days and hides the previous invoice for that long ([w2/m1178](../m1178/README.md) t010).
-- **Dedupe:** `pm-search` for watermark, seal horizon, export latency and `SEAL_HOURS` (2026-12-15) found only [w2/m1178](../m1178/README.md), whose t002 this resolves.
+- **Expected outcome:** usage reaches Stripe minutes after its hour instead of two days. The cycle invoice is whole at Stripe's default grace, and the 72-hour grace rule ([w2/m1178](../blocked/m1178/README.md) t003) becomes an outage backstop rather than the mechanism.
+- **Why now:** every cycle loses its last ~47 hours until this or [w2/m1178](../blocked/m1178/README.md) lands. The grace rule alone delays every customer's charge by up to 3 days and hides the previous invoice for that long ([w2/m1178](../blocked/m1178/README.md) t010).
+- **Dedupe:** `pm-search` for watermark, seal horizon, export latency and `SEAL_HOURS` (2026-12-15) found only [w2/m1178](../blocked/m1178/README.md), whose t002 this resolves.
 - **Render parity is omitted:** the export mechanism is internal, and REST, GraphQL, MCP and the dashboard keep their shapes. The invoice comes to match the usage page, which is the Render behavior.
 - **Decision state:**
   - Switching to `on` (t009) changes when every customer's usage reaches Stripe, not what it costs. It is gated on the shadow week's evidence, recorded in this README, rather than on a user decision.

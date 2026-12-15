@@ -56,7 +56,13 @@ type Trust struct {
 	// up, or that the customer paid later on its hosted page; nil ⇒ the
 	// trust record alone is kept.
 	ModelCharges AgentModelChargeLedger
-	Clock        func() time.Time
+	// Metrics and ExportDelay measure each cycle draft's finalization margin
+	// (ADR040 §3): ExportDelay is the seal horizon plus the emitter interval,
+	// the latest an hour of the period is exported after it ends. Nil Metrics
+	// or a zero ExportDelay measures nothing.
+	Metrics     *Metrics
+	ExportDelay time.Duration
+	Clock       func() time.Time
 }
 
 // AgentModelChargeLedger settles a threshold charge by its invoice;
@@ -165,6 +171,7 @@ func (t *Trust) HandleStripeEvent(ctx context.Context, event *stripe.Event) erro
 		}
 		switch event.Type {
 		case stripe.EventTypeInvoiceCreated:
+			t.recordFinalizationMargin(&invoice)
 			return t.finalizeThresholdInvoice(ctx, &invoice)
 		case stripe.EventTypeInvoiceMarkedUncollectible:
 			// A charge invoice rates no meter line, so it records no
@@ -351,6 +358,28 @@ func (t *Trust) recordMeterBilled(ctx context.Context, eventType stripe.EventTyp
 		}
 	}
 	return nil
+}
+
+// FinalizationMargin is how long a cycle draft's scheduled finalization
+// outlasts the export of its period's last hour: the finalization time, less
+// the period's end, less the time an hour takes to reach Stripe. Negative
+// means the draft finalizes before that hour is exported and the hour is on
+// no invoice (ADR040 §3).
+func FinalizationMargin(finalizesAt, periodEnd time.Time, exportDelay time.Duration) time.Duration {
+	return finalizesAt.Sub(periodEnd) - exportDelay
+}
+
+// recordFinalizationMargin publishes the margin of a draft subscription_cycle
+// invoice that Stripe will finalize on its own. A draft with no scheduled
+// finalization, or any other invoice, records nothing.
+func (t *Trust) recordFinalizationMargin(invoice *stripe.Invoice) {
+	if t.Metrics == nil || t.ExportDelay <= 0 || invoice.Status != stripe.InvoiceStatusDraft ||
+		invoice.BillingReason != stripe.InvoiceBillingReasonSubscriptionCycle ||
+		invoice.AutomaticallyFinalizesAt <= 0 || invoice.PeriodEnd <= 0 {
+		return
+	}
+	periodEnd := time.Unix(invoice.PeriodEnd, 0).UTC()
+	t.Metrics.RecordFinalizationMargin(periodEnd, FinalizationMargin(time.Unix(invoice.AutomaticallyFinalizesAt, 0).UTC(), periodEnd, t.ExportDelay))
 }
 
 // finalizeThresholdInvoice finalizes a draft subscription_threshold invoice so

@@ -1486,7 +1486,8 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 		// threshold charger records its own charges in the same trust record.
 		trust := &billing.Trust{Store: st, Charges: stripeClient,
 			OnTierChanged: thresholds.OnTierChanged,
-			WriteOffs:     st, Invoices: stripeClient, ModelCharges: st}
+			WriteOffs:     st, Invoices: stripeClient, ModelCharges: st,
+			Metrics: billingMetrics, ExportDelay: emitter.SealHours + emitter.Interval}
 		// ADR091 D10.2a: the mint charges a workspace's unbilled agent-model
 		// spend in the request that reaches its tier's threshold. Netting the
 		// charge out of the cycle invoice assumes the meter bills that usage,

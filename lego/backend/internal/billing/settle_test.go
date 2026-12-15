@@ -207,3 +207,62 @@ func TestSettleExpectsSandboxUsageOnTheWeightedMeter(t *testing.T) {
 		t.Fatalf("targets = %+v (%+v), want one sandbox meter expecting %.6f sent and %.6f recent", targets, got, 1000+cpu+memory, 1000+memory)
 	}
 }
+
+// w2/m1178: a workspace deleted while its cycle invoice waits out the
+// finalization delay still pays for it. The draft is finalized and charged
+// with the rest; a decline refuses the deletion like an open invoice does.
+func draftCycleSettleClient(t *testing.T, payStatus int, payBody string) (*StripeClient, *stripeStub) {
+	t.Helper()
+	var lists atomic.Int32
+	const sub = `"parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_1","metadata":{"bex_billing_contract":"true","bex_workspace":"tea-a"}}}`
+	return newStripeTest(t, func(method, path string) (int, string) {
+		switch {
+		case method == http.MethodGet && path == "/v1/invoices":
+			// open, uncollectible, then draft.
+			if lists.Add(1) < 3 {
+				return 200, `{"object":"list","data":[],"has_more":false,"url":"/v1/invoices"}`
+			}
+			return 200, `{"object":"list","data":[` +
+				`{"id":"in_draft","object":"invoice","status":"draft","billing_reason":"subscription_cycle",` + sub + `},` +
+				`{"id":"in_update","object":"invoice","status":"draft","billing_reason":"subscription_update",` + sub + `}` +
+				`],"has_more":false,"url":"/v1/invoices"}`
+		case method == http.MethodPost && path == "/v1/invoices/in_draft/finalize":
+			return 200, `{"id":"in_draft","object":"invoice","status":"open","currency":"usd","amount_remaining":500,"billing_reason":"subscription_cycle",` + sub + `}`
+		case method == http.MethodPost && path == "/v1/invoices/in_draft/pay":
+			return payStatus, payBody
+		case method == http.MethodPost && path == "/v1/invoices/create_preview":
+			return 200, `{"object":"invoice","amount_due":0}`
+		}
+		return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
+	})
+}
+
+func TestChargeBalanceFinalizesAndPaysADraftCycleInvoice(t *testing.T) {
+	c, stub := draftCycleSettleClient(t, 200, `{"id":"in_draft","object":"invoice","status":"paid","amount_remaining":0}`)
+	awaited := 0
+	err := c.ChargeBalance(context.Background(), settleContractFixture, func(context.Context) error { awaited++; return nil })
+	if err != nil {
+		t.Fatalf("ChargeBalance: %v", err)
+	}
+	if got := len(stub.requests("/v1/invoices/in_draft/finalize")); got != 1 {
+		t.Fatalf("finalize calls = %d, want 1", got)
+	}
+	if got := len(stub.requests("/v1/invoices/in_draft/pay")); got != 1 {
+		t.Fatalf("pay calls = %d, want the cycle invoice paid once", got)
+	}
+	if got := len(stub.requests("/v1/invoices/in_update/finalize")); got != 0 {
+		t.Fatalf("a non-cycle draft was finalized %d times", got)
+	}
+	if awaited != 1 {
+		t.Fatalf("awaitUsage ran %d times, want once before the draft is finalized", awaited)
+	}
+}
+
+func TestChargeBalanceDeclinedDraftCycleInvoiceRefusesTheDeletion(t *testing.T) {
+	c, _ := draftCycleSettleClient(t, 402, `{"error":{"type":"card_error","code":"card_declined","message":"declined"}}`)
+	err := c.ChargeBalance(context.Background(), settleContractFixture, nil)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != core.CodeBillingBalanceDue {
+		t.Fatalf("ChargeBalance = %v, want the balance-due refusal", err)
+	}
+}
