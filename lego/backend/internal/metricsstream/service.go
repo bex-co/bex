@@ -154,10 +154,10 @@ func (s *Service) Get(ctx context.Context, ownerID string) (View, error) {
 }
 
 // Put creates or updates the workspace's stream. Admin only, Pro and higher
-// (checked after authorization). An omitted url or provider keeps the stored
-// one; an omitted token keeps the stored token unless the provider or url
-// changed, which drops it: a token meant for one provider is never sent to
-// another. Datadog needs a token.
+// (checked after authorization and the pure request validation below). An
+// omitted url or provider keeps the stored one; an omitted token keeps the
+// stored token unless the provider or url changed, which drops it: a token
+// meant for one provider is never sent to another. Datadog needs a token.
 func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, error) {
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbPut, core.RelCanManage, ownerID)
 	if err != nil {
@@ -165,9 +165,6 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	}
 	if !s.configured() {
 		return View{}, unavailable()
-	}
-	if err := s.RequirePlanFeature(ctx, ws, core.FeatureMetricsStream); err != nil {
-		return View{}, err
 	}
 	cur, had, err := s.Store.GetMetricsStreamSetting(ctx, ws)
 	if err != nil {
@@ -180,16 +177,21 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	if in.URL != nil {
 		rawURL = *in.URL
 	}
+	// Validation first (authorization already ran above): the merged
+	// provider, the url's presence, and Datadog's token are pure functions
+	// of the fetched setting and the input, so they refuse on their own
+	// merits before the plan gate a valid write meets below, as
+	// logstreams' presence checks do. CheckURL's trimmed form is what the
+	// keep comparison judged before, so trimming here keeps it identical.
+	// The URL resolution/public-host check stays behind the gate: it is a
+	// lookup, as logstreams' endpoint check is.
 	if !ValidProvider(provider) {
 		return View{}, fmt.Errorf("%w: provider must be one of %s", core.ErrBadRequest, strings.Join(providers, ", "))
 	}
 	if strings.TrimSpace(rawURL) == "" {
 		return View{}, fmt.Errorf("%w: url is required", core.ErrBadRequest)
 	}
-	url, err := CheckURL(ctx, rawURL, s.Resolve)
-	if err != nil {
-		return View{}, err
-	}
+	url := strings.TrimSpace(rawURL)
 	keep := had && cur.HasToken && provider == cur.Provider && url == cur.URL
 	hasToken := keep
 	switch {
@@ -200,6 +202,13 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	}
 	if provider == ProviderDatadog && !hasToken {
 		return View{}, fmt.Errorf("%w: token (a Datadog organization API key) is required for DATADOG", core.ErrBadRequest)
+	}
+	if err := s.RequirePlanFeature(ctx, ws, core.FeatureMetricsStream); err != nil {
+		return View{}, err
+	}
+	url, err = CheckURL(ctx, rawURL, s.Resolve)
+	if err != nil {
+		return View{}, err
 	}
 	path := SecretPath(ws)
 	switch {
