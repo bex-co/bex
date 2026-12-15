@@ -10,7 +10,7 @@
 
 - [x] **m1186** — [Share a Project log search in a link](done/m1186/README.md) (7 tasks) ← Log Explorer parity review, item 3, 2026-12-14 — **DONE 2026-12-15**. Shared links restore the saved view, submitted text, supported chips and UTC range. View in context retains the saved scope.
 
-- [ ] **m1187** — [Open a matching deploy log line in context](m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14
+- [x] **m1187** — [Open a matching deploy log line in context](done/m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14 — **DONE 2026-12-15**. View in context keeps the original search open and centers the matching deploy record in a second tab.
 
 - [ ] **m1196** — [Show which Postgres read replicas a Blueprint sync removes and adds](m1196/README.md) (7 tasks) ← Blueprint sync review, item 1, 2026-12-14
 

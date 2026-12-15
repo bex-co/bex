@@ -161,6 +161,18 @@ export function parseLogSearch(search: Record<string, unknown>): LogSearch {
  *  `YYYY-MM-DD@HH:mm:ss` in UTC (its log filters' `je`). */
 const RENDER_LOG_INSTANT = /^(\d{4}-\d{2}-\d{2})@(\d{2}:\d{2}:\d{2})$/;
 
+export function customRangeKey(start: string, end: string): string {
+  const utc = (ms: number) =>
+    new Date(ms).toISOString().slice(0, 19).replace("T", "@");
+  const from = Date.parse(start);
+  // Render writes whole seconds. Keep even the shortest window nonempty.
+  const until = Math.max(
+    Date.parse(end),
+    Math.floor(from / 1000) * 1000 + 1000,
+  );
+  return utc(from) + "~" + utc(until);
+}
+
 /** A Render `r` as the range keys: Live tail or a preset (parseLogRangeAlias),
  *  or a custom window; anything else names none. */
 export function renderLogRange(value: unknown): LogRangeSearch {
@@ -169,7 +181,11 @@ export function renderLogRange(value: unknown): LogRangeSearch {
   const [start, end, ...rest] = value.split("~").map(renderLogInstant);
   const custom = rest.length === 0 && parseCustomRange(start, end);
   return custom
-    ? { range: "custom", rangeStart: custom.startTime, rangeEnd: custom.endTime }
+    ? {
+        range: "custom",
+        rangeStart: custom.startTime,
+        rangeEnd: custom.endTime,
+      }
     : {};
 }
 

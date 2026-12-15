@@ -46,6 +46,15 @@ import { Route as WorkspaceSettingsRoute } from "../workspace.settings";
 // toStrictEqual is the point: toEqual cannot tell an omitted key from an
 // undefined one. The expectations are spelled out rather than built from the
 // code's own constants, so a key dropped there fails here.
+const NO_DEPLOY_CONTEXT = {
+  r: undefined,
+  c: undefined,
+  p: undefined,
+  m: undefined,
+  scope: undefined,
+};
+const fixedDeployRange = "2026-07-13@23:51:00~2026-07-14@00:11:00";
+const deployCenter = "2026-07-14T00:01:00.123Z";
 const NO_RANGE = {
   range: undefined,
   rangeStart: undefined,
@@ -817,20 +826,62 @@ describe.each([
   [
     "/services/$serviceId/deploys/$deployId",
     ServiceDeployRoute,
-    { r: "12h" },
-    { r: undefined },
+    { r: "12h", c: "no", p: deployCenter, m: "max", scope: "service" },
+    NO_DEPLOY_CONTEXT,
   ],
   [
     "/services/$serviceId/deploys/$deployId",
     ServiceDeployRoute,
-    { r: "1h" },
-    { r: "1h" },
+    { r: "1h", c: "no", p: deployCenter },
+    { ...NO_DEPLOY_CONTEXT, r: "1h" },
   ],
   [
     "/static/$serviceId/deploys/$deployId",
     StaticDeployRoute,
-    { r: "12h" },
-    { r: undefined },
+    { r: "2026-02-30@00:00:00~2026-03-02@00:01:00" },
+    NO_DEPLOY_CONTEXT,
+  ],
+  [
+    "/static/$serviceId/deploys/$deployId",
+    StaticDeployRoute,
+    {
+      r: fixedDeployRange,
+      c: 123,
+      p: deployCenter,
+      m: "max",
+      scope: "service",
+      q: "removed",
+    },
+    {
+      r: fixedDeployRange,
+      c: "123",
+      p: deployCenter,
+      m: "max",
+      scope: "service",
+    },
+  ],
+  [
+    "/services/$serviceId/deploys/$deployId",
+    ServiceDeployRoute,
+    {
+      r: fixedDeployRange,
+      c: "log-a",
+      p: deployCenter,
+      m: "wrong",
+      scope: "all",
+    },
+    { ...NO_DEPLOY_CONTEXT, r: fixedDeployRange, c: "log-a", p: deployCenter },
+  ],
+  [
+    "/services/$serviceId/deploys/$deployId",
+    ServiceDeployRoute,
+    {
+      r: fixedDeployRange,
+      c: "log-a",
+      p: "2026-07-14T00:30:00Z",
+      scope: "service",
+    },
+    { ...NO_DEPLOY_CONTEXT, r: fixedDeployRange },
   ],
   [
     "/build-sources",

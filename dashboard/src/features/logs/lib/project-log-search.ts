@@ -22,6 +22,7 @@ import {
 } from "./log-range";
 import {
   logContextSearch,
+  customRangeKey,
   renderLogRange,
   renderLogLabels,
   logFiltersFromSearch,
@@ -149,18 +150,6 @@ export function projectLogRange(
   if (search.r?.includes("~"))
     return logRangeFromSearch(renderLogRange(search.r), fallback);
   return toLogRange(projectMetricsRange(search, fallback));
-}
-
-function customRangeKey(start: string, end: string): string {
-  const utc = (ms: number) =>
-    new Date(ms).toISOString().slice(0, 19).replace("T", "@");
-  const from = Date.parse(start);
-  // Render writes whole seconds. Keep even the shortest window nonempty.
-  const until = Math.max(
-    Date.parse(end),
-    Math.floor(from / 1000) * 1000 + 1000,
-  );
-  return utc(from) + "~" + utc(until);
 }
 
 /** A range as the URL's keys, every one written so a stale bound clears,

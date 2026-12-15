@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import {
   useBuildLogWindow,
   useBuildLogTail,
@@ -13,6 +13,7 @@ import {
 } from "@/features/logs/types";
 import {
   compareLogTimestamps,
+  logRecordId,
   mergeLogLines,
   toLogLines,
 } from "@/features/logs/lib/map";
@@ -20,6 +21,11 @@ import type {
   EventSourceFactory,
   LiveStatus,
 } from "@/features/logs/hooks/use-live-logs";
+import {
+  logReadAccessDenied,
+  type OlderLogPages,
+} from "@/features/logs/hooks/use-older-log-pages";
+import type { DeployLogContext } from "../lib/log-range";
 import { isLogStoreUnavailable } from "@/features/logs/lib/log-store";
 
 /** The deploy viewer's type buckets; Application is everything but build. */
@@ -34,9 +40,31 @@ function bucketBit(type: string): number {
   return type === LOG_TYPE_BUILD ? IN_BUILD : IN_OTHER;
 }
 
+// A source can have hundreds of newer records while another is complete.
+// Leave a missing target behind as soon as the cursor passes its time.
+function useSeekLogTime(
+  { nextEndTime, hasMore, loadOlder }: OlderLogPages,
+  center: string | undefined,
+) {
+  useEffect(() => {
+    if (
+      center &&
+      hasMore &&
+      nextEndTime &&
+      compareLogTimestamps(nextEndTime, center) >= 0
+    )
+      loadOlder();
+  }, [center, hasMore, nextEndTime, loadOlder]);
+}
+
+function useFirstPage({ data }: ReturnType<typeof useBuildLogWindow>) {
+  return useMemo(() => toLogLines(data?.logs?.logs), [data]);
+}
+
 export interface UseDeployLogsResult {
   /** build + predeploy + app lines inside the deploy's window, chronological. */
   lines: LogLine[];
+  markedKey?: string;
   /**
    * Whether a line belongs in the Build or Application bucket. A deduped line
    * may stand for copies from several legs (a pre-deploy line is also durable
@@ -94,6 +122,7 @@ export function useDeployLogs(
   deployId?: string,
   buildEndTime?: string,
   filters: LogFilters = EMPTY_LOG_FILTERS,
+  context?: DeployLogContext,
 ): UseDeployLogsResult {
   const window = useMemo(
     () => ({ resource, startTime, endTime }),
@@ -118,7 +147,7 @@ export function useDeployLogs(
   const hasWindow = startTime !== undefined;
   const skipBuild = !hasWindow || filters.type === LOG_TYPE_APP;
   const skipApp = !hasWindow || filters.type === LOG_TYPE_BUILD;
-  const poll = useBuildLogPolling(endTime);
+  const poll = useBuildLogPolling(context ? undefined : endTime) && !context;
   const build = useBuildLogWindow(
     LOG_TYPE_BUILD,
     buildWindow,
@@ -139,52 +168,67 @@ export function useDeployLogs(
     resource,
     deployId,
     startTime,
-    followBuild && !skipBuild,
+    followBuild && !skipBuild && !context,
     filters,
     createEventSource,
   );
 
   // Build-log history lives only in the durable store; the live SSE tail reads
   // the build pod's stdout, so a store-less deployment still streams it.
-  const buildStoreUnavailable = [build, predeploy, app].some((r) =>
-    isLogStoreUnavailable(r.error),
-  );
-  const queryError = [build.error, predeploy.error, app.error].find(
-    (candidate) => candidate && !isLogStoreUnavailable(candidate),
-  );
+  const sources = [build, predeploy, app];
+  const errors = sources.map((source) => source.error);
+  const buildStoreUnavailable = errors.some(isLogStoreUnavailable);
+  const queryError =
+    errors.find(logReadAccessDenied) ??
+    errors.find((error) => error && !isLogStoreUnavailable(error));
 
-  // History is the expensive leg — mapping, sorting, and deduping three
-  // windowed query results. Memoize it on the query data identities so a
-  // streamed live line never re-maps or re-sorts it.
-  const { history, bucketsByKey } = useMemo(() => {
+  // Older pages don't change the head records or their parsed ANSI spans.
+  const buildHead = useFirstPage(build);
+  const predeployHead = useFirstPage(predeploy);
+  const appHead = useFirstPage(app);
+  const { center, recordId } = context ?? {};
+  const { history, bucketsByKey, markedKey } = useMemo(() => {
     const merged = [
       build.pages.older,
       predeploy.pages.older,
       app.pages.older,
-      ...[build.data, predeploy.data, app.data].map((d) =>
-        toLogLines(d?.logs?.logs),
-      ),
+      buildHead,
+      predeployHead,
+      appHead,
     ].flat();
     merged.sort((a, b) => compareLogTimestamps(a.timestamp, b.timestamp));
     // Keep one copy of a record two legs returned (a pre-deploy line the
     // durable build leg also carries), in the bucket of every type it came as.
     const lines: LogLine[] = [];
+    let markedKey: string | undefined;
+    const centerTime = center ? Date.parse(center) : undefined;
     const buckets = new Map<string, number>();
     for (const line of merged) {
       const seen = buckets.get(line.key);
-      if (seen === undefined) lines.push(line);
+      if (seen === undefined) {
+        lines.push(line);
+        if (
+          recordId &&
+          logRecordId(line) === recordId &&
+          Date.parse(line.timestamp) === centerTime
+        )
+          markedKey = line.key;
+      }
       buckets.set(line.key, (seen ?? 0) | bucketBit(line.type));
     }
-    return { history: lines, bucketsByKey: buckets };
+    return { history: lines, bucketsByKey: buckets, markedKey };
   }, [
-    build.data,
-    predeploy.data,
-    app.data,
+    buildHead,
+    predeployHead,
+    appHead,
+    center,
+    recordId,
     build.pages.older,
     predeploy.pages.older,
     app.pages.older,
   ]);
 
+  const loading = sources.some((r) => r.loading && !r.data);
   const legs = [build.pages, predeploy.pages, app.pages];
   const hasMore = legs.some((leg) => leg.hasMore);
   const loadingOlder = legs.some((leg) => leg.loadingOlder);
@@ -197,6 +241,17 @@ export function useDeployLogs(
     loadPredeploy();
     loadApp();
   }, [loadBuild, loadPredeploy, loadApp]);
+
+  // Wait for the whole batch before placing the mark. A slower source
+  // can push a line offscreen after the list has centered it once.
+  const pending = loadingOlder || sources.some((source) => source.loading);
+  const seek =
+    pending || markedKey || queryError || buildStoreUnavailable
+      ? undefined
+      : center;
+  useSeekLogTime(build.pages, seek);
+  useSeekLogTime(predeploy.pages, seek);
+  useSeekLogTime(app.pages, seek);
 
   // A live line is build output (the live tail reads only build pods), and a
   // history line is in every bucket one of its copies belongs to.
@@ -230,7 +285,8 @@ export function useDeployLogs(
   return {
     lines,
     inLogBucket,
-    loading: [build, predeploy, app].some((r) => r.loading && !r.data),
+    markedKey: pending ? undefined : markedKey,
+    loading,
     error: queryError,
     buildStoreUnavailable,
     buildLiveStatus: liveBuild.status,

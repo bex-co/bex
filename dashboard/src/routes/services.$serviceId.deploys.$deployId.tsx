@@ -3,7 +3,10 @@ import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { routeJoinHint } from "@/common/lib/resource-read-state";
 import { DeployDetailPage } from "@/features/deploys/components/deploy-detail-page";
 import { deployPageHead } from "@/features/deploys/lib/deploy-page-head";
-import { parseLogRange, type LogRange } from "@/features/deploys/lib/log-range";
+import {
+  parseDeployLogSearch,
+  deployLogRange,
+} from "@/features/deploys/lib/log-range";
 import { DeployDetailSkeleton } from "@/common/components/route-skeletons";
 import { prefetchDeployPage } from "@/features/deploys/lib/deploy-page-prefetch";
 
@@ -15,15 +18,7 @@ export const Route = createFileRoute("/services/$serviceId/deploys/$deployId")({
   loader: ({ context, params }) =>
     prefetchDeployPage(context.client, params.serviceId, params.deployId),
   head: deployPageHead("/services/$serviceId"),
-  // `?r=<range>` (w9/003) is the log viewer's shareable relative time window
-  // (Render's own deploy-page param): absent => the deploy's own
-  // createdAt..finishedAt window. The annotated `r?` keeps it optional for
-  // other navigations. An unrecognized value is undefined rather than omitted,
-  // since the router merges this over the raw search: an omitted `?r=12h`
-  // reached the log viewer and threw on its range (w5/078).
-  validateSearch: (search: Record<string, unknown>): { r?: LogRange } => ({
-    r: parseLogRange(search.r),
-  }),
+  validateSearch: parseDeployLogSearch,
 });
 
 // The per-deploy page (w9/m1): Render's `/web/srv-…/deploys/dep-…` twin.
@@ -33,7 +28,7 @@ export const Route = createFileRoute("/services/$serviceId/deploys/$deployId")({
 // Render does on a deploy's page (w3/106).
 function RouteComponent() {
   const { serviceId, deployId } = Route.useParams();
-  const { r } = Route.useSearch();
+  const search = Route.useSearch();
   const loaderData = Route.useLoaderData();
   const navigate = Route.useNavigate();
   useLoaderErrorRetry(loaderData, deployId);
@@ -41,7 +36,7 @@ function RouteComponent() {
     <DeployDetailPage
       serviceId={serviceId}
       deployId={deployId}
-      range={r}
+      range={deployLogRange(search)}
       routeState={loaderData?.state}
       routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
       onRangeChange={(range) =>

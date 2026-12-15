@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { ServerError } from "@apollo/client/errors";
 import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
@@ -23,6 +23,8 @@ export function logReadAccessDenied(error: Error | undefined): boolean {
 }
 
 export interface OlderLogPages {
+  /** The newest time an older page can contain, for readers seeking a record. */
+  nextEndTime?: string;
   older: LogLine[];
   hasMore: boolean;
   loadingOlder: boolean;
@@ -128,16 +130,21 @@ export function useOlderLogPages(
     !!state.cursor &&
     Date.parse(state.cursor.endTime) < lower;
 
+  // A scroll, the centering effect and Load older can all reach this
+  // cursor before React has committed the loading state.
+  const pending = useRef<PagingState["cursor"]>(null);
   const loadOlder = useCallback(() => {
     if (
       !state.hasMore ||
       state.loadingOlder ||
       !state.cursor ||
+      pending.current === state.cursor ||
       options?.blocked ||
       expiredCursor
     )
       return;
     const cursor = state.cursor;
+    pending.current = cursor;
     // Lock the continuation before starting: a head response arriving while
     // this page is pending must not rewind it.
     setState((previous) =>
@@ -202,6 +209,9 @@ export function useOlderLogPages(
               }
             : previous,
         );
+      })
+      .finally(() => {
+        if (pending.current === cursor) pending.current = null;
       });
   }, [
     lower,
@@ -218,6 +228,7 @@ export function useOlderLogPages(
 
   return {
     older: state.older,
+    nextEndTime: state.cursor?.endTime,
     hasMore: state.hasMore && !expiredCursor,
     loadingOlder: state.loadingOlder,
     error: state.error,

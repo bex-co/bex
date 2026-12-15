@@ -32,7 +32,11 @@ import {
   offersDashboardCancel,
   offersDashboardRollback,
 } from "../lib/deploy-status";
-import { rangeStart, type LogRange } from "../lib/log-range";
+import {
+  rangeStart,
+  type DeployLogRange,
+  type LogRange,
+} from "../lib/log-range";
 import { deployLogDownload } from "../lib/deploy-log-download";
 import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
 import { DeployHeader } from "./deploy-header";
@@ -47,8 +51,8 @@ import { DEPLOY_BODY_CLASS, DEPLOY_PAGE_TOP_CLASS } from "./deploy-page-layout";
 export interface DeployDetailPageProps {
   serviceId: string;
   deployId: string;
-  /** The `?r=` relative log window (w9/003); undefined = the deploy's own. */
-  range?: LogRange;
+  /** Relative preset or fixed context. Absent selects the deploy window. */
+  range?: DeployLogRange;
   /** Writes the range back to the URL (undefined clears `?r=`). */
   onRangeChange?: (range: LogRange | undefined) => void;
   /**
@@ -66,7 +70,7 @@ export interface DeployDetailPageProps {
 /**
  * The per-deploy page (w9/m1/t003): bex's twin of Render's
  * `/web/srv-…/deploys/dep-…` — a status header above a log viewer scoped to
- * the deploy's own time window, or to the URL's `?r=<range>` relative window
+ * the deploy's own time window, or to the URL's relative or fixed range
  * when one is set (w9/003). Rendered inside the `services.$serviceId` layout
  * route's `<Outlet/>`, so the service chrome (header + tab nav) is already in
  * place; this owns only the deploy-specific content.
@@ -306,7 +310,7 @@ interface DeployBodyProps {
    *  image's Application logs alone (w4/826). */
   logTypes: readonly DeployLogType[];
   displayInstanceId: boolean;
-  range?: LogRange;
+  range?: DeployLogRange;
   onRangeChange?: (range: LogRange | undefined) => void;
 }
 
@@ -322,13 +326,13 @@ function DeployBody({
   range,
   onRangeChange,
 }: DeployBodyProps) {
-  // The log window: `?r=` overrides with [now - range, now) — open-ended so
-  // the viewer keeps polling live, exactly like a still-running deploy.
-  // Memoized on the range value so re-renders don't shift the window (and
-  // re-fire the three log queries) every second.
+  // Anchor relative ranges at selection time. Context has two fixed
+  // bounds even when the deploy is still running.
+  const context = typeof range === "object" ? range : undefined;
   const window = useMemo(() => {
-    if (range) return { start: rangeStart(range), end: undefined };
-    return undefined;
+    if (typeof range === "string")
+      return { startTime: rangeStart(range), endTime: undefined };
+    return range;
   }, [range]);
 
   // A canceled deploy's continued pre-deploy step widens its own window to
@@ -388,18 +392,18 @@ function DeployBody({
           tail start. */}
       <LogsGate>
         <DeployLogPanel
-          key={deployId}
+          key={JSON.stringify([deployId, context])}
           resource={serviceId}
           title={deployTitle(deploy?.commitMessage, deployId, deploy?.image)}
           deployId={deployId}
-          startTime={window ? window.start : deployStart}
-          endTime={window ? window.end : deployEnd}
-          buildEndTime={window ? window.end : deployBuildEnd}
+          startTime={window ? window.startTime : deployStart}
+          endTime={window ? window.endTime : deployEnd}
+          buildEndTime={window ? window.endTime : deployBuildEnd}
           // Render's deploy page passes the deploy's creation whatever the
           // range: its log lines' From start (w4/716).
           startedAt={deploy?.createdAt ?? undefined}
           hasPreDeploy={hasPreDeploy}
-          followBuild={deploy?.status === "build_in_progress"}
+          followBuild={!context && deploy?.status === "build_in_progress"}
           range={range}
           onRangeChange={onRangeChange}
           limitedWindow={limitedWindow}

@@ -32,7 +32,16 @@ import {
   DEPLOY_LOG_TOOLBAR_CLASS,
   DEPLOY_LOG_TOOLBAR_END_CLASS,
 } from "./deploy-page-layout";
-import { LOG_RANGES, RANGE_LABEL_KEYS, type LogRange } from "../lib/log-range";
+import { useServiceBase } from "@/features/services/lib/service-base";
+import type { LogRowMenuItems } from "@/features/logs/components/log-row-menu";
+import { logReadAccessDenied } from "@/features/logs/hooks/use-older-log-pages";
+import {
+  LOG_RANGES,
+  RANGE_LABEL_KEYS,
+  type LogRange,
+  type DeployLogRange,
+  deployLogContextHref,
+} from "../lib/log-range";
 import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
 import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
 
@@ -72,8 +81,8 @@ export interface DeployLogPanelProps {
   hasPreDeploy: boolean;
   /** Follow the active build pod while this deploy is build_in_progress. */
   followBuild: boolean;
-  /** The active `?r=` relative window (w9/003); undefined = the deploy window. */
-  range?: LogRange;
+  /** Relative preset or fixed context. Absent selects the deploy window. */
+  range?: DeployLogRange;
   /** Selects a relative window (undefined = back to the deploy window).
    *  Omitted => the range picker is hidden (no URL to write it to). */
   onRangeChange?: (range: LogRange | undefined) => void;
@@ -146,7 +155,12 @@ export function DeployLogPanel({
   const typeChoice = typeMenu ? pickedType : logTypes[0];
   const [wrap, setWrap] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
-  const { explorer, attachList, attachSearch } = useLogExplorer();
+  const base = useServiceBase();
+  const context = typeof range === "object" ? range : undefined;
+  const serviceWide = typeof range === "string" || !!context?.serviceWide;
+  const { explorer, attachList, attachSearch } = useLogExplorer({
+    initialMaximized: context?.maximized,
+  });
   const { maximized } = explorer;
   const download = useDownloadLogs(downloadTarget);
 
@@ -162,8 +176,26 @@ export function DeployLogPanel({
     [displayInstanceId, typeChoice],
   );
   const search = useLogLineSearch(fields);
+  // Only a type the user picked narrows the log; a one-type deploy's is
+  // the whole of it.
+  const narrowed = search.narrowed || (typeMenu && typeChoice !== "all");
+
+  const rowMenu = useMemo<LogRowMenuItems | undefined>(() => {
+    if (!narrowed || !deployId) return;
+    const path =
+      base +
+      "/" +
+      encodeURIComponent(resource) +
+      "/deploys/" +
+      encodeURIComponent(deployId);
+    return {
+      contextHref: (line) =>
+        deployLogContextHref(path, line, maximized, serviceWide),
+    };
+  }, [narrowed, deployId, base, resource, maximized, serviceWide]);
   const {
     lines,
+    markedKey,
     inLogBucket,
     loading,
     error,
@@ -180,9 +212,10 @@ export function DeployLogPanel({
     followBuild,
     createEventSource,
     // A picked range asks for the service's logs across deploys.
-    range ? undefined : deployId,
+    serviceWide ? undefined : deployId,
     buildEndTime,
     { ...search.filters, type: typeChoice },
+    narrowed && context ? { ...context, center: undefined } : context,
   );
 
   const shown = useMemo(
@@ -192,12 +225,10 @@ export function DeployLogPanel({
         : lines.filter((l) => inLogBucket(l, typeChoice)),
     [lines, inLogBucket, typeChoice],
   );
-  // Only a type the user picked narrows the log; a one-type deploy's is
-  // the whole of it.
-  const narrowed = search.narrowed || (typeMenu && typeChoice !== "all");
-
+  const partialError =
+    context && shown.length > 0 && error && !logReadAccessDenied(error);
   let body;
-  if (error) {
+  if (error && !partialError) {
     body = <LogEmptyState reason="failed" error={error} />;
   } else if ((loading || startTime === undefined) && shown.length === 0) {
     // `startTime === undefined` = still awaiting the deploy's window (the panel
@@ -228,6 +259,8 @@ export function DeployLogPanel({
     body = (
       <LogLineList
         lines={shown}
+        rowMenu={rowMenu}
+        markedKey={markedKey}
         displayInstanceId={displayInstanceId}
         onInstanceFilter={search.setInstance}
         wrap={wrap}
@@ -244,7 +277,7 @@ export function DeployLogPanel({
         // only just overflows grows to show whole rather than hide a row.
         fillViewport="flush"
         ended={endTime !== undefined}
-        hasMore={hasMore}
+        hasMore={hasMore && !(context && (error || buildStoreUnavailable))}
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
         startedAt={startedAt}
@@ -323,7 +356,13 @@ export function DeployLogPanel({
                   {t("deploys.logRangeLabel")}
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
-                  value={range ?? DEPLOY_WINDOW}
+                  value={
+                    typeof range === "string"
+                      ? range
+                      : context
+                        ? "custom"
+                        : DEPLOY_WINDOW
+                  }
                   onValueChange={(v) =>
                     onRangeChange(
                       v === DEPLOY_WINDOW ? undefined : (v as LogRange),
@@ -395,6 +434,11 @@ export function DeployLogPanel({
             <span>{t("deploys.logStepEndMissing")}</span>
           )}
         </div>
+      ) : null}
+      {partialError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {t("logs.errorTitle")}
+        </p>
       ) : null}
       {hasMore ? (
         <LogTruncationNotice

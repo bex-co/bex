@@ -7,6 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { fromRenderLog } from "@/features/logs/lib/map";
+import { ServiceBaseProvider } from "@/features/services/lib/service-base";
 import { DeployLogPanel } from "../deploy-log-panel";
 import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
@@ -89,6 +91,14 @@ function line(message: string, type: string): LogLine {
 
 const PARTIAL =
   "Only part of this time range is loaded. Load older to continue.";
+
+const pickType = async (
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) => {
+  await user.click(screen.getByRole("button", { name: "Log type" }));
+  await user.click(screen.getByRole("menuitemradio", { name }));
+};
 
 describe("DeployLogPanel", () => {
   // w21/m324: the deploy's own page scopes its build and pre-deploy lines to
@@ -802,13 +812,6 @@ describe("DeployLogPanel search box (w4/825)", () => {
       followBuild={false}
     />
   );
-  const pickType = async (
-    user: ReturnType<typeof userEvent.setup>,
-    name: string,
-  ) => {
-    await user.click(screen.getByRole("button", { name: "Log type" }));
-    await user.click(screen.getByRole("menuitemradio", { name }));
-  };
 
   it("offers level: and instance: under All and Application logs, and level: alone under Build logs", async () => {
     const user = userEvent.setup();
@@ -1181,4 +1184,92 @@ describe("DeployLogPanel without instance IDs (w35/m935)", () => {
     expect(screen.getByText("instance:bv612 in output")).toBeInTheDocument();
     expect(screen.queryByText("cron tick")).not.toBeInTheDocument();
   });
+});
+
+describe("deploy log row context", () => {
+  const props = {
+    resource: "srv-web",
+    deployId: "dep-first",
+    startTime: "2026-07-14T00:00:00Z",
+    endTime: undefined,
+    hasPreDeploy: false,
+    followBuild: false,
+  };
+  const record = fromRenderLog({
+    id: "abc:4",
+    message: "example",
+    timestamp: "2026-07-14T00:01:00.123456Z",
+    labels: [{ name: "type", value: "build" }],
+  });
+  function panel(
+    base: "/services" | "/static",
+    cron = false,
+    relative = false,
+  ) {
+    return render(
+      <ServiceBaseProvider value={base}>
+        <DeployLogPanel
+          {...props}
+          range={relative ? "1h" : undefined}
+          displayInstanceId={!cron}
+          logTypes={base === "/static" ? ["build"] : undefined}
+        />
+      </ServiceBaseProvider>,
+    );
+  }
+  async function menu(user: ReturnType<typeof userEvent.setup>) {
+    fireEvent.pointerEnter(document.querySelector("[data-index]")!);
+    await user.click(screen.getByRole("button", { name: "Log line options" }));
+    return screen.queryByRole("menuitem", { name: "View in context" });
+  }
+  it.each(["service", "static", "cron"] as const)(
+    "links the %s match with only the fixed window, exact ID, center and mode",
+    async (kind) => {
+      const user = userEvent.setup();
+      logState.lines = [record];
+      const base = kind === "static" ? "/static" : "/services";
+      panel(base, kind === "cron", kind === "cron");
+      expect(await menu(user)).toBeNull();
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Maximize" }));
+      if (kind === "service") {
+        await pickType(user, "Build logs");
+      } else {
+        await user.type(
+          screen.getByRole("textbox", { name: "Search logs" }),
+          kind === "cron" ? "level:info{Enter}" : "example{Enter}",
+        );
+      }
+      const item = await menu(user);
+      expect(item).toHaveAttribute("target", "_blank");
+      const url = new URL(item!.getAttribute("href")!, location.origin);
+      expect(url.pathname).toBe(base + "/srv-web/deploys/dep-first");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        c: "abc:4",
+        p: "2026-07-14T00:01:00.123Z",
+        r: "2026-07-13@23:51:00~2026-07-14@00:11:00",
+        m: "max",
+        ...(kind === "cron" ? { scope: "service" } : {}),
+      });
+    },
+  );
+  it.each(["", record.timestamp])(
+    "never puts a fallback message key in the URL and requires time (%s)",
+    async (timestamp) => {
+      const user = userEvent.setup();
+      logState.lines = [fromRenderLog({ message: "example", timestamp })];
+      panel("/services");
+      await user.type(
+        screen.getByRole("textbox", { name: "Search logs" }),
+        "example{Enter}",
+      );
+      const item = await menu(user);
+      if (!timestamp) expect(item).toBeNull();
+      else {
+        const url = new URL(item!.getAttribute("href")!, location.origin);
+        expect([...url.searchParams.keys()].sort()).toEqual(["p", "r"]);
+        expect(url.search).not.toContain("example");
+      }
+    },
+  );
 });

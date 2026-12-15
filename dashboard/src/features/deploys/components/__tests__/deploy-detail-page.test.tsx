@@ -187,6 +187,8 @@ vi.mock("../deploy-log-panel", async () => {
   return {
     DeployLogPanel: ({
       followBuild,
+      startTime,
+      buildEndTime,
       endTime,
       startedAt,
       hasPreDeploy,
@@ -194,6 +196,8 @@ vi.mock("../deploy-log-panel", async () => {
       logTypes,
       displayInstanceId,
     }: {
+      startTime: string | undefined;
+      buildEndTime?: string;
       followBuild: boolean;
       endTime: string | undefined;
       startedAt: string | undefined;
@@ -206,6 +210,8 @@ vi.mock("../deploy-log-panel", async () => {
       return (
         <div
           data-testid="build-log"
+          data-start-time={startTime}
+          data-build-end-time={buildEndTime}
           data-follow-build={String(followBuild)}
           data-end-time={endTime ?? "open"}
           data-started-at={startedAt ?? "none"}
@@ -418,6 +424,31 @@ describe("DeployDetailPage", () => {
       "data-download",
       want,
     );
+  });
+
+  it("keeps a running deploy’s context fixed across all sources and downloads its actual window", () => {
+    deployState.deploy.status = "build_in_progress";
+    deployState.deploy.finishedAt = null;
+    serverState.service = { id: "web", name: "My Web" };
+    const { rerender } = render(
+      <DeployDetailPage serviceId="web" deployId="dep-1" />,
+    );
+    const before = screen.getByTestId("build-log").dataset;
+    const range = {
+      startTime: "2026-07-13T23:51:00.000Z",
+      endTime: "2026-07-14T00:11:00.000Z",
+    };
+    rerender(
+      <DeployDetailPage serviceId="web" deployId="dep-1" range={range} />,
+    );
+    const after = screen.getByTestId("build-log").dataset;
+    expect(after).toMatchObject({
+      ...range,
+      buildEndTime: range.endTime,
+      followBuild: "false",
+      download: before.download,
+    });
+    expect(after.mount).not.toBe(before.mount);
   });
 
   it("leads back to the service's Deploys list above the header", () => {

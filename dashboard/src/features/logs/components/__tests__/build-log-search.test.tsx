@@ -20,9 +20,19 @@ vi.mock("@/features/workspaces/context/hooks", async () =>
   (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
 );
 const older = vi.fn();
+const polls = vi.fn();
 vi.mock("@apollo/client/react", () => ({
-  useQuery: (_: unknown, { variables }: { variables: LogsQueryVariables }) =>
-    read(variables),
+  useQuery: (
+    _: unknown,
+    {
+      variables,
+      pollInterval,
+      skip,
+    }: { variables: LogsQueryVariables; pollInterval?: number; skip?: boolean },
+  ) => {
+    if (!skip) polls(pollInterval);
+    return read(variables);
+  },
   useApolloClient: () => ({ query: older }),
 }));
 setupVirtualGeometry();
@@ -77,11 +87,12 @@ function read(v: LogsQueryVariables) {
   reads.push(v);
   const key = JSON.stringify(v);
   if (!cache.has(key)) cache.set(key, page(v));
-  return cache.get(key);
+  return cache.get(key)!;
 }
 beforeEach(() => {
   vi.useFakeTimers();
   reads.length = 0;
+  polls.mockClear();
   cache.clear();
   older
     .mockReset()
@@ -385,4 +396,101 @@ describe.each(["deploy", "source"] as const)("%s build search", (kind) => {
       "build 419",
     ]);
   });
+});
+
+describe("opening a deploy match in context", () => {
+  const range = {
+    startTime: stamp(-580),
+    endTime: stamp(620),
+    center: stamp(20),
+    recordId: "20",
+    maximized: true,
+  };
+  const open = vi.fn((url: string) => new FakeEventSource(url));
+  function context(serviceWide = false) {
+    return render(
+      <DeployLogPanel
+        resource="srv-web"
+        deployId="dep-first"
+        hasPreDeploy
+        followBuild
+        createEventSource={open}
+        startTime={range.startTime}
+        endTime={range.endTime}
+        range={{ ...range, serviceWide }}
+      />,
+    );
+  }
+  it("pages only the scoped build to the exact ID and keeps all sources fixed", async () => {
+    const twin = { ...rows[19], id: "twin" };
+    older.mockImplementation(
+      ({ variables }: { variables: LogsQueryVariables }) => {
+        const result = read(variables);
+        // Entries arrive newest first. Put an identical record immediately
+        // before the selected one in display order.
+        if (!result.data.logs.hasMore)
+          result.data.logs.logs.splice(20, 0, twin);
+        return Promise.resolve(result);
+      },
+    );
+    context();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(older).toHaveBeenCalledTimes(4);
+    for (const v of reads) {
+      expect(v.resource).toBe("srv-web");
+      expect(v.deployId).toBe(v.type === "app" ? undefined : "dep-first");
+      expect(v.text).toBeFalsy();
+    }
+    for (const type of ["build", "app", "predeploy"]) {
+      expect(reads).toContainEqual(
+        expect.objectContaining({
+          type,
+          startTime: range.startTime,
+          endTime: range.endTime,
+        }),
+      );
+    }
+    expect(open).not.toHaveBeenCalled();
+    expect(polls.mock.calls.every(([interval]) => interval === 0)).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Exit full screen" }),
+    ).toBeInTheDocument();
+    const marks = document.querySelectorAll("[data-marked]");
+    expect(screen.getAllByText("418")).toHaveLength(2);
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("data-index", "20");
+    expect(marks[0]).toHaveTextContent("418");
+  });
+  it("keeps a deliberately service-wide read across deploys", async () => {
+    context(true);
+    await act(async () => {});
+    expect(reads.every((v) => !v.deployId)).toBe(true);
+  });
+  it.each(["stalled", "error", "expired"] as const)(
+    "stops on a %s cursor and leaves available rows readable",
+    async (kind) => {
+      older.mockImplementationOnce(
+        ({ variables }: { variables: LogsQueryVariables }) => {
+          if (kind === "error")
+            return Promise.reject(new Error("history unavailable"));
+          const result = read(variables);
+          result.data.logs.nextEndTime =
+            kind === "expired" ? stamp(19) : variables.endTime!;
+          return Promise.resolve(result);
+        },
+      );
+      context();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(older).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-marked]")).toBeNull();
+      expect(document.querySelector("[data-index]")).toHaveTextContent("step");
+      expect(
+        screen.getByRole("button", { name: "Load older" }),
+      ).toBeInTheDocument();
+    },
+  );
 });

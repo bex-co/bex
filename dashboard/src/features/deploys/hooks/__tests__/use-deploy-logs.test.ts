@@ -142,6 +142,8 @@ describe("useDeployLogs", () => {
     expect(result.current.hasMore).toBe(true);
 
     await act(async () => {
+      // A scroll and an automatic seek can hit the same edge in one turn.
+      result.current.loadOlder();
       result.current.loadOlder();
     });
 
@@ -160,6 +162,61 @@ describe("useDeployLogs", () => {
     ]);
     expect(result.current.hasMore).toBe(false);
     expect(result.current.loadingOlder).toBe(false);
+  });
+
+  it("waits for a slower app response before placing a context mark", () => {
+    const center = "2026-07-14T00:01:10.000Z";
+    const startTime = "2026-07-13T23:51:10Z",
+      endTime = "2026-07-14T00:11:10Z";
+    const build = {
+      logs: logList([{ ...entry(center, "target", "build"), id: "chosen" }]),
+    };
+    const app = {
+      logs: logList(
+        Array.from({ length: 80 }, (_, i) =>
+          entry("2026-07-14T00:02:00Z", "later " + i, "app"),
+        ),
+      ),
+    };
+    let pending = true;
+    mockUseQuery.mockImplementation((_doc, { variables }) => {
+      if (variables.type === "build") return { data: build, loading: false };
+      if (variables.type === "app")
+        return { data: pending ? undefined : app, loading: pending };
+      return {};
+    });
+    const { result, rerender } = renderHook(() =>
+      useDeployLogs(
+        "web",
+        startTime,
+        endTime,
+        false,
+        false,
+        undefined,
+        "dep-1",
+        undefined,
+        undefined,
+        { startTime, endTime, center, recordId: "chosen" },
+      ),
+    );
+    expect(result.current.markedKey).toBeUndefined();
+    pending = false;
+    rerender();
+    expect(result.current.lines).toHaveLength(81);
+    expect(result.current.markedKey).toBe("id:chosen");
+  });
+
+  it("keeps a source denial visible alongside an earlier read failure", () => {
+    const denied = codedGraphQLError("FORBIDDEN");
+    const failed = new Error("unavailable");
+    mockUseQuery.mockImplementation((_doc, { variables }) => ({
+      loading: false,
+      error: variables.type === "app" ? denied : failed,
+    }));
+    const { result } = renderHook(() =>
+      useDeployLogs("web", "2026-07-14T00:00:00Z", undefined, true, false),
+    );
+    expect(result.current.error).toBe(denied);
   });
 
   it("reports no truncation when every leg fits one page", () => {

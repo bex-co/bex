@@ -1,9 +1,15 @@
-// The deploy page log viewer's `?r=<range>` URL param (w9/003): a shared link
-// reopens the same RELATIVE time window (Render's own deploy-page `?r=`
-// behavior). Absent means the default — the deploy's own createdAt..finishedAt
-// window — which is why there is no "deploy" member here: clearing the param
-// IS selecting the deploy window.
+import {
+  customRangeKey,
+  logContextSearch,
+  renderLogRange,
+  searchHref,
+  str,
+} from "@/features/logs/lib/log-search";
+import { logRecordId } from "@/features/logs/lib/map";
+import type { LogLine } from "@/features/logs/types";
 
+// Relative presets ask for the service's logs. An absent range reads the
+// deploy's own window. A fixed context keeps the scope of its source.
 export const LOG_RANGES = ["15m", "1h", "6h", "24h", "7d"] as const;
 
 export type LogRange = (typeof LOG_RANGES)[number];
@@ -36,4 +42,88 @@ export function parseLogRange(value: unknown): LogRange | undefined {
 /** The RFC3339 start of a relative range ending now. */
 export function rangeStart(range: LogRange, now = Date.now()): string {
   return new Date(now - RANGE_MS[range]).toISOString();
+}
+
+export interface DeployLogContext {
+  startTime: string;
+  endTime: string;
+  center?: string;
+  recordId?: string;
+  maximized?: boolean;
+  serviceWide?: boolean;
+}
+
+export type DeployLogRange = LogRange | DeployLogContext;
+
+interface DeployLogSearch {
+  r?: string;
+  c?: string;
+  p?: string;
+  m?: "max";
+  scope?: "service";
+}
+
+function customWindow(value: unknown) {
+  const { rangeStart, rangeEnd } = renderLogRange(value);
+  return rangeStart && rangeEnd
+    ? { startTime: rangeStart, endTime: rangeEnd }
+    : undefined;
+}
+
+// The router merges validated keys over the raw URL, so reject invalid
+// values explicitly. A stray scope flag must never widen a deploy read.
+export function parseDeployLogSearch(
+  search: Record<string, unknown>,
+): DeployLogSearch {
+  const window = customWindow(search.r);
+  const p = str(search.p);
+  const at = p ? Date.parse(p) : NaN;
+  const center =
+    window &&
+    p &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(p) &&
+    at >= Date.parse(window.startTime) &&
+    at < Date.parse(window.endTime) &&
+    new Date(at).toISOString().slice(0, 19) === p.slice(0, 19)
+      ? p
+      : undefined;
+  return {
+    r: window ? str(search.r) : parseLogRange(search.r),
+    c: center ? str(search.c) : undefined,
+    p: center,
+    m: window && search.m === "max" ? "max" : undefined,
+    scope: center && search.scope === "service" ? "service" : undefined,
+  };
+}
+
+export function deployLogRange(
+  search: DeployLogSearch,
+): DeployLogRange | undefined {
+  const window = customWindow(search.r);
+  return window
+    ? {
+        ...window,
+        center: search.p,
+        recordId: search.c,
+        maximized: search.m === "max",
+        serviceWide: search.scope === "service",
+      }
+    : parseLogRange(search.r);
+}
+
+export function deployLogContextHref(
+  path: string,
+  line: LogLine,
+  maximized: boolean,
+  serviceWide: boolean,
+) {
+  const context = logContextSearch(line);
+  if (!context) return undefined;
+  return searchHref(path, {
+    r: customRangeKey(context.rangeStart, context.rangeEnd),
+    c: logRecordId(line),
+    p: new Date(line.timestamp).toISOString(),
+    m: maximized ? "max" : undefined,
+    scope: serviceWide ? "service" : undefined,
+  });
 }

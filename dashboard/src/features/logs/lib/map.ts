@@ -41,6 +41,13 @@ export function logLineKey(
 // LogIdentity reconciles the two.
 const ID_KEY_PREFIX = "id:";
 
+/** Only an identified record can go into a link. A fallback key includes the message. */
+export function logRecordId(line: LogLine): string | undefined {
+  return line.key.startsWith(ID_KEY_PREFIX)
+    ? line.key.slice(ID_KEY_PREFIX.length)
+    : undefined;
+}
+
 function lineKey(
   id: string | undefined,
   timestamp: string,

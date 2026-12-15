@@ -65,7 +65,10 @@ const OPEN_MODAL =
  * types in a field, nor while a menu, dialog or other widget that moves its
  * own focus has it; `Esc` alone still leaves full screen from a field.
  */
-export function useLogExplorer({ clear }: { clear?: () => void } = {}): {
+export function useLogExplorer({
+  clear,
+  initialMaximized = false,
+}: { clear?: () => void; initialMaximized?: boolean } = {}): {
   explorer: LogExplorer;
   /** Attach the explorer's line list (LogLineList's `handleRef`), for
    *  Home/End, the scroll keys and Copy logs. */
@@ -76,7 +79,7 @@ export function useLogExplorer({ clear }: { clear?: () => void } = {}): {
   const { t } = useTranslations();
   const order = logOrderSetting.useValue();
   const display = logDisplaySetting.useValue();
-  const [maximized, setMaximized] = useState(false);
+  const [maximized, setMaximized] = useState(initialMaximized);
   // Callback refs, not ref objects, go to the caller, and beside the
   // explorer rather than in it: an object carrying a ref reads as one to the
   // compiler, and every field of it with it.
