@@ -19,8 +19,17 @@
 # from the old server before pg_upgrade, and the upgraded primary re-registers
 # it with pgivm.restore_immv (pg_ivm's documented pg_upgrade procedure), since
 # pg_upgrade carries neither its catalog row in a readable form nor its
-# internal triggers. Each patch comes out once an upstream release carries an
-# equivalent fix.
+# internal triggers.
+#
+# patches/0004-controller-read-role-binding-and-primary-lease-before-creating.patch
+# reads each Cluster's RoleBinding and primary Lease from the manager's cache
+# before creating them. The release sent a create for each on every reconcile,
+# which the API server answered 409 once they existed: 0.41 failed creates a
+# second of each kind on production's API servers (w22/m1199). The Lease keeps
+# its adoption rules, and a create the API server answers AlreadyExists after a
+# cache miss reads the Lease through the API reader.
+#
+# Each patch comes out once an upstream release carries an equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies
 # into every Postgres pod, and the image carries it for both architectures
@@ -59,8 +68,8 @@ RUN for patch in /bex/patches/*.patch; do \
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 # The patched packages' tests, upstream's and the patch's own.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ \
-    && go test ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
+    go vet ./internal/controller/ ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ \
+    && go test ./internal/controller/... ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && commit="$(printf %.9s "$CNPG_COMMIT")-bex.${BEX_REVISION}" \
     && date="$(git log -1 --pretty=format:%ad --date=short "$CNPG_COMMIT")" \

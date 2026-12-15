@@ -1,12 +1,12 @@
 # w22 · m1199 — CloudNativePG's Cluster reconcile reads its RoleBinding and primary Lease before creating them, so its passes stop sending failed creates
 
-**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../done/m1129/README.md) counts, failovers included. **Status:** todo
+**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../done/m1129/README.md) counts, failovers included. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Patch 0004: the Cluster reconcile reads its RoleBinding and primary Lease from the manager's cache and creates only on NotFound, keeping the Lease's adoption; tests fail against 1.30.1's create-first calls | 1h30m | — |
+| [t001](done/t001.md) | Patch 0004: the Cluster reconcile reads its RoleBinding and primary Lease from the manager's cache and creates only on NotFound, keeping the Lease's adoption; tests fail against 1.30.1's create-first calls — **DONE** | 1h30m | — |
 | [t002](t002.md) | Publish build `bex.5`, qualify it as a candidate on kind on both architectures, show on a local cluster that a switchover sends neither failed create, and pin it | 1h | t001 |
 | [t003](t003.md) | Offer the change upstream: a branch on `bex-co/cloudnative-pg` against upstream `main`, with the user's DCO-signed issue and pull request filed as their own note in w21/123's shape | 30m | t001 |
 | [t004](t004.md) | Production: every instance moves to `bex.5`'s manager with no PostgreSQL restart. Over an hour that includes a failover, rolebindings and leases `POST`→`409` each stay under 0.01 a second | 45m | t002 |
@@ -33,6 +33,7 @@ Total: **7 tasks, ~4h40m**.
   - **RoleBindings are not.** No `Owns` or `Watches` names them, so the first cached read starts a cluster-wide RoleBinding informer. `createOrPatchRole` already does the same for Roles with a cached `r.Get` (`cluster_create.go:770`). The chart bex pins, `cloudnative-pg` 0.29.1, grants the ClusterRole `get`, `list` and `watch` on `rolebindings` and on `leases` (`templates/_helpers.tpl`, the `rbac.authorization.k8s.io` and `coordination.k8s.io` rules).
   - **Not chosen:** a read through the API reader would turn each failed create into a quorum `GET`, still a request a pass. A label-filtered cache (`app.kubernetes.io/managed-by: cloudnative-pg`, `pkg/specs/rolebinding.go`) would add a second hunk to `internal/cmd/manager/controller/controller.go`. A RoleBinding made without that label would also read as missing on every pass and go back to `409`. t002 records the informer's cost as the operator's resident memory before and after.
 - **Keep 1.30.1's semantics.** An existing RoleBinding is left as it is, because 1.30.1 never updates one. The Lease keeps `classifyLeaseAdoption` and its three outcomes. A `Create` answered `AlreadyExists` after a cache miss means the cache is behind. The RoleBinding treats it as success, as 1.30.1 does. The Lease classifies the object the API holds, and t001 picks and tests how it reads that object.
+- **Correction (2026-12-15, t001):** RoleBindings are already in the manager's cache. The Pooler controller owns them (`internal/controller/pooler_controller.go:180`), so the new read starts no informer.
 - **A local patch, not an upstream wait.** v1.30.1, v1.30.3 and v1.31.0 (2026-12-10) and `main` at `1869d08408` (2026-12-14) all create first: `cluster_create.go` `r.Create(ctx, &roleBinding)` at line 1110 (1114 in v1.31.0), `primary_lease.go` `r.Create(ctx, &lease)` at line 60. No upstream issue or pull request names it (searched for `createRoleBinding`, `rolebinding 409`, `lease 409`, `primary lease` and `AlreadyExists reconcile create`). The patch comes out once a release carries an equivalent fix (t003).
 
 ## Source + Goal linkage
