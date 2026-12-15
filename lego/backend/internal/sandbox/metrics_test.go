@@ -25,6 +25,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -87,15 +88,46 @@ func TestObserveCreateTimesOnlyRealAttempts(t *testing.T) {
 	m := NewMetrics(prometheus.NewRegistry())
 	m.observeCreate(core.ErrForbidden, time.Second)
 	m.observeCreate(core.ErrSandboxesUnavailable, time.Second)
-	if got := testutil.CollectAndCount(m.createTime); got != 0 {
-		t.Fatalf("timed %d refusals, want none in the latency histogram", got)
+	if got := testutil.CollectAndCount(m.createTime); got != len(timedOutcomes) {
+		t.Fatalf("a refusal made a latency series: %d series, want only the %d timed outcomes", got, len(timedOutcomes))
+	}
+	for _, outcome := range timedOutcomes {
+		if got := createTimeSamples(t, m, outcome); got != 0 {
+			t.Fatalf("timed %d refusals as %s, want none in the latency histogram", got, outcome)
+		}
 	}
 
 	m.observeCreate(nil, 3*time.Second)
 	m.observeCreate(sandboxCapacityError(), 300*time.Second)
-	if got := testutil.CollectAndCount(m.createTime); got != 2 {
-		t.Fatalf("timed %d real attempts, want 2 (success and capacity)", got)
+	for outcome, want := range map[string]uint64{outcomeSucceeded: 1, outcomeCapacity: 1, outcomeFailed: 0} {
+		if got := createTimeSamples(t, m, outcome); got != want {
+			t.Fatalf("timed %d %s attempts, want %d", got, outcome, want)
+		}
 	}
+}
+
+// Each timed outcome's series exists at count 0 before the first create, so
+// Prometheus's increase() counts a new pod's first create: a series born
+// holding one sample has nothing earlier to increase from (w22/m1173).
+func TestCreateTimeSeriesExistBeforeTheFirstCreate(t *testing.T) {
+	m := NewMetrics(prometheus.NewRegistry())
+	if got := testutil.CollectAndCount(m.createTime); got != len(timedOutcomes) {
+		t.Fatalf("create-time series before any create = %d, want %d", got, len(timedOutcomes))
+	}
+	for _, outcome := range timedOutcomes {
+		if got := createTimeSamples(t, m, outcome); got != 0 {
+			t.Fatalf("%s count = %d before any create", outcome, got)
+		}
+	}
+}
+
+func createTimeSamples(t *testing.T, m *Metrics, outcome string) uint64 {
+	t.Helper()
+	var sample dto.Metric
+	if err := m.createTime.WithLabelValues(outcome).(prometheus.Histogram).Write(&sample); err != nil {
+		t.Fatal(err)
+	}
+	return sample.GetHistogram().GetSampleCount()
 }
 
 func TestNilMetricsIsANoOp(t *testing.T) {

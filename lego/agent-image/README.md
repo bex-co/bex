@@ -108,6 +108,19 @@ Live turns are a second signed boundary. The driver receives only a derived Ed25
 
 The sandbox never holds a real model key. `BEX_AGENT_MODEL_API_KEY` is only the session-bound placeholder; the driver hands it to the ACP child under the adapter's native name next to the gateway model-proxy base URL, and the gateway swaps in the real key on its upstream hop (ADR062). There is therefore no credential scrub, Git-object scan or pre-snapshot hook. Nothing in the sandbox outlives it: there is no workspace snapshot or restore (ADR059 hibernation was retired on 2026-10-25). An idle session's sandbox is terminated after `BEX_AGENT_SANDBOX_IDLE_TTL` (2h), and the next message runs in a fresh sandbox that re-clones the session branch and is primed from the durable transcript (ADR047 D3).
 
+## Layers across deploys (w22/m1173)
+
+A sandbox node pulls every layer a deploy changed before its next session starts, so the Dockerfile keeps the heavy layers out of a deploy that changes only bex's code. Before, the commit was a build argument above the apt layer, every layer after it was rebuilt, and each deploy shipped 0.75 GB of the image's 2.4 GB: the first session after a deploy took a median 89.2 s to reach Running, against 3.6 s for the others.
+
+- The agent CLIs are the `agent-profiles` stage, copied as one linked layer (`COPY --link`, about 0.5 GB compressed). Its inputs are `agent-profiles.json`, the profile installer (the `profile-installer` stage compiles `install-profiles.ts` and the two modules it imports, nothing else of the driver) and the native binaries and Node 24 it checks. The final stage runs `install-profiles.js --check` to verify the layer without installing anything.
+- The Go toolchain, the driver's runtime packages (`driver-deps`) and every tool stage are linked layers too, each keyed on its own inputs.
+- The apt layer is cached on the `apt-plan` stage's list of the `.deb` files apt would fetch, each with its version and SHA-256. `deploy.yml` passes the commit as `AGENT_APT_CHECK`, so that list is read again on every build: the apt layer is rebuilt, and Debian's updates arrive, with the first deploy after Debian ships one.
+- The driver's `dist/` and the profile manifest come last, so a driver change rebuilds only them and the check after them, a few megabytes.
+
+`TestADriverChangeRebuildsOnlyTheDriversLayers` (`lego/backend/cmd/agent-toolchain/layers_test.go`) reads this Dockerfile as BuildKit's cache does and fails when a build with no change, a driver change, a profile change or a Debian update would rebuild a heavy layer it should leave alone.
+
+bex-api's `bex-agent-image-prewarm` DaemonSet (`lego/operator/config/api/agent-image-prewarm.yaml`) runs this image, by the digest bex-api starts sessions from, on every sandbox node, so a node pulls a new image when the deploy pins it or when the node joins, not when a session asks for it. A kustomize replacement copies its image from bex-api's `BEX_AGENT_SESSION_IMAGE`, the one value the deploy's write-back rewrites, and `scripts/gitops-validate.sh` fails when the two differ.
+
 ## Warm Go dependency cache
 
 The image carries a Go cache at `/opt/bex-go` (`GOMODCACHE=/opt/bex-go/mod`, `GOCACHE=/opt/bex-go/cache`) for sessions that build this repository, such as the scheduled `rt-*` routines (ADR105 § Until the AX42-1 arrives):
@@ -115,7 +128,7 @@ The image carries a Go cache at `/opt/bex-go` (`GOMODCACHE=/opt/bex-go/mod`, `GO
 - `deploy.yml` writes `agent-image/go-deps.txt`, the third-party packages `go list -deps -test` finds over the four `lego/` modules in workspace mode. The Dockerfile's `go-deps` stage builds them, vets a throwaway package importing them to cache their vet facts, and drops the module zips. A build without the list, such as `scripts/dev-env.sh`'s, leaves the cache empty.
 - The stage resolves the same workspace with the same Go as a session, at the same paths, so a session's build and vet with default flags reuse its entries: locally, `go build` over the four modules took 17 s instead of 29 s and `go vet` 10 s instead of 35 s, with nothing downloaded.
 - Cached entries carry a far-future mtime, so Go neither trims them nor rewrites their mtime on use (which would copy each used file into the sandbox's writable layer).
-- `/opt/bex-go` is a linked layer (`COPY --link`), independent of the layers above it, and the registry build cache serves its stage, so it changes, and a node pulls it again, only when the dependency list does. `AGENT_REBUILD` rebuilds the other layers on each deploy, so apt packages refresh. The Trivy gate and the SBOM skip `/opt/bex-go`: it is build input for sessions, not software the image runs.
+- `/opt/bex-go` is a linked layer (`COPY --link`), independent of the layers above it, and the registry build cache serves its stage, so it changes, and a node pulls it again, only when the dependency list does. The Trivy gate and the SBOM skip `/opt/bex-go`: it is build input for sessions, not software the image runs.
 - About 3.4 GB uncompressed (1.2 GB of modules, 2.2 GB of build output). A session that builds a different repository is unaffected; writes go to the session's own layer as before.
 
 The gateway's `internal/sshgateway/agentcred` tests exercise clone/fetch/push smart-HTTP mediation, exact-ref rejection, Pod binding, and the no-token-response invariant. Driver tests lock ACP spawn, typed chunks, session resume gating, listener behavior, signed turn grants, the overlay channels, the `bex` MCP tool, the agent Git environment and the post-turn delivery check.

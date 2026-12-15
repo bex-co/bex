@@ -1,17 +1,17 @@
 # w22 · m1173 — The agent image keeps its heavy layers across deploys and is on every sandbox node before the first session after a deploy
 
-**Worker:** worker22 **Goal:** a bex-api deploy no longer makes the next agent session wait about 85 s for a new agent image: a deploy changes only the layers whose inputs changed, the sandbox pool pulls the image before the first session, and the provision histogram counts the cold provisions it misses today. **Status:** todo
+**Worker:** worker22 **Goal:** a bex-api deploy no longer makes the next agent session wait about 85 s for a new agent image: a deploy changes only the layers whose inputs changed, the sandbox pool pulls the image before the first session, and the provision histogram counts the cold provisions it misses today. **Status:** in progress (t001, t002, t003, t005, t006 done; t004 waits for production's pin to carry them, then measures 5 deploys and 7 days)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The profile install is its own stage keyed on `agent-profiles.json`, the driver is copied last, and apt refreshes on a date instead of every commit | 1h30 | — |
-| [t002](t002.md) | A pre-pull DaemonSet on the sandbox pool, pinned in the same deploy step as the agent image | 1h | — |
-| [t003](t003.md) | The provision and create histograms pre-create their label series, so a pod's first (cold) sample is counted | 30m | — |
+| [t001](done/t001.md) | The profile install is its own stage keyed on `agent-profiles.json`, the driver is copied last, and apt refreshes on a date instead of every commit — **DONE** | 1h30 | — |
+| [t002](done/t002.md) | A pre-pull DaemonSet on the sandbox pool, pinned in the same deploy step as the agent image — **DONE** | 1h | — |
+| [t003](done/t003.md) | The provision and create histograms pre-create their label series, so a pod's first (cold) sample is counted — **DONE** | 30m | — |
 | [t004](t004.md) | Production: changed layer bytes over 5 deploys, and the first dispatch after each deploy | 45m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~4h50m**.
@@ -22,6 +22,17 @@ Total: **7 tasks, ~4h50m**.
 2. On production, 5 consecutive deploys after the pin each change at most 50 MB of compressed agent-image layers (before: 0.75 GB).
 3. Over 7 days after the pin, no first dispatch after a deploy takes more than 10 s to reach Running (before: a median 89.2 s).
 4. Over the same 7 days, the count of `bex_agent_session_provision_seconds` matches the database's dispatches within 2.
+
+## Progress (2026-12-15)
+
+- **t001, t002, t003, t005, t006 done.**
+  - **Layers (t001).** The agent CLIs are the `agent-profiles` stage, built from `agent-profiles.json`, the profile installer (`install-profiles.ts` and the two modules it imports, compiled in `profile-installer`), the native binaries and Node 24, and copied into the image as one linked layer. The Go toolchain and the driver's runtime packages (`driver-deps`) are linked too. The driver's `dist/` and the manifest come last, followed by `install-profiles.js --check`, which verifies the agent CLIs layer without installing anything. [lego/agent-image/README.md § Layers across deploys](../../../lego/agent-image/README.md#layers-across-deploys-w22m1173) describes it.
+  - **Apt, not on a date.** `deploy.yml` passes the commit as `AGENT_APT_CHECK` to the `apt-plan` stage, which lists the `.deb` files apt would fetch (URI, size, SHA-256). The apt layer is cached on that list, so it is rebuilt by the first deploy after Debian ships an update and by no other. A date key would rebuild 150 MB a day with no update and hold an update back up to a day.
+  - **Measured locally.** Two BuildKit v0.30.0 builds, the second with one driver file changed and a new `AGENT_APT_CHECK`, shared 35 of 37 layers; the two new ones total 0.2 MB compressed. The Go, Python and tool stages were stubbed to fit the shared VM's disk. Production's last five pins each changed 12 of 39 layers, 752 MB.
+  - **Pre-pull (t002).** `bex-agent-image-prewarm`, a DaemonSet on the sandbox pool, runs the agent image's `/bin/true` as an init container beside a pause container, so the kubelet pulls the image when the pod starts and its image GC keeps it. It sits beside bex-api in `lego/operator/config/api/`, not `deploy/gitops/base/`: a kustomize replacement copies its image from bex-api's `BEX_AGENT_SESSION_IMAGE`, so the deploy's write-back moves both and `deploy.yml` and `scripts/deploy-superseded.sh` are unchanged. `scripts/gitops-validate.sh` fails when the two differ, and its self-test moves the pin and pins the pre-pull by hand. It rolls with `maxSurge: 100%`, so a node keeps the previous pod and image until the new one holds the new image. Argo's `bex-operator` application tracks `main`, so it starts on the sandbox nodes with the image production already runs.
+  - **Histograms (t003).** `bex_agent_session_provision_seconds{outcome}` and `bex_sandbox_create_seconds{outcome}` create every outcome's series at startup, at count 0.
+  - **t005, t006.** `/simplify` changed two comments. `TestADriverChangeRebuildsOnlyTheDriversLayers` reads the Dockerfile as BuildKit's cache does for a build with no change, a driver change, a profile change and a Debian update, catches five edits that put a heavy layer back on the deploy path, and fails on the Dockerfile before this milestone. The histogram tests fail with their series loops removed.
+- **Not run:** t002's `dev-N` check. A `dev-N` environment runs bex-api outside the cluster and has no sandbox pool; t004 checks the pre-pull on production.
 
 ## Source + Goal linkage
 

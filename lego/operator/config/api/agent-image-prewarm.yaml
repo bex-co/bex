@@ -1,0 +1,86 @@
+# agent-image-prewarm (w22/m1173): every sandbox node holds the agent image
+# bex-api starts sessions from before a session asks for it. Without it, the
+# first session a node ran after a deploy pulled the new image itself: a
+# median 89.2 s to Running over 35 deploys, against 3.6 s for the others.
+#
+# The init container is that image running /bin/true, so the kubelet pulls it
+# when the pod is created: on a node joining the pool, and on every node when
+# a deploy moves bex-api's pin. Its image is not written here: the
+# kustomization beside this file copies it from bex-api's
+# BEX_AGENT_SESSION_IMAGE, so the deploy's write-back, which rewrites that one
+# value, moves both, and scripts/gitops-validate.sh fails when they differ.
+# The pause container keeps the pod, and with it the exited init container
+# and its image, in place, which keeps the kubelet's image garbage collection
+# off the image until the next deploy replaces it.
+#
+# A node's new pod pulls the new image while its old pod keeps the previous
+# one (maxUnavailable 0) until it holds the new one. The agent image
+# shares all but its last few megabytes of layers from one deploy to the next
+# (lego/agent-image/README.md), so the second image costs a node about that
+# much disk, and the sessions still running on the previous image keep it.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent-image-prewarm
+  namespace: system
+  labels:
+    app.bex.co/component: agent-image-prewarm
+spec:
+  selector:
+    matchLabels:
+      app.bex.co/component: agent-image-prewarm
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 100%
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: agent-image-prewarm
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The sandbox pool, and its taint, as the agent sandbox template has them
+      # (deploy/opensandbox/batchsandbox-template.yaml): the nodes sessions run
+      # on, and only those.
+      nodeSelector:
+        bex.co/pool: sandbox
+      tolerations:
+        - key: bex.co/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 5
+      initContainers:
+        - name: agent-image
+          # Replaced with bex-api's BEX_AGENT_SESSION_IMAGE (kustomization.yaml).
+          image: bex-agent-sandbox:from-bex-api
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/true"]
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { memory: 16Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

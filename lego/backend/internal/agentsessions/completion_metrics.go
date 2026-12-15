@@ -113,6 +113,10 @@ const (
 	provisionWaiting provisionOutcome = "waiting"
 )
 
+// provisionOutcomes is every provisionOutcome, so each series exists from
+// the start.
+var provisionOutcomes = []provisionOutcome{provisionRunning, provisionFailed, provisionWaiting}
+
 // turnOutcome is the bounded terminal-outcome label on turn metrics. It never
 // carries a session id, reason, or any tenant string.
 type turnOutcome string
@@ -204,10 +208,15 @@ func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {
 		}, []string{"phase"}),
 	}
 	reg.MustRegister(m.statusReads, m.convergences, m.turnOutcomes, m.turnDuration, m.provisionLatency, m.retentions, m.sandboxWaiting, m.sandboxWait, m.createRepeats, m.bootSeconds)
-	// Every phase's series exists from the start, so the first boot a new
-	// bex-api pod settles is counted by increase() too.
+	// Every phase's and outcome's series exists from the start, so the first
+	// sample a new bex-api pod takes is counted by increase() too: a series
+	// born holding one sample has no earlier value to increase from. On a
+	// new pod that first provision is the cold one after a deploy (w22/m1173).
 	for _, phase := range bootPhases {
 		m.bootSeconds.WithLabelValues(phase)
+	}
+	for _, outcome := range provisionOutcomes {
+		m.provisionLatency.WithLabelValues(string(outcome))
 	}
 	return m
 }

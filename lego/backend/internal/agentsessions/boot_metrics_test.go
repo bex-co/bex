@@ -59,6 +59,21 @@ func TestBootPhaseSeriesExistBeforeTheFirstBoot(t *testing.T) {
 	}
 }
 
+// Every provision outcome's series exists at count 0 before the first
+// dispatch, so the first provision a new pod makes, the cold one after a
+// deploy, is not lost to increase() (w22/m1173).
+func TestProvisionSeriesExistBeforeTheFirstDispatch(t *testing.T) {
+	metrics := NewCompletionMetrics(prometheus.NewRegistry())
+	if n := testutil.CollectAndCount(metrics.provisionLatency); n != len(provisionOutcomes) {
+		t.Fatalf("provision series = %d, want %d", n, len(provisionOutcomes))
+	}
+	for _, outcome := range provisionOutcomes {
+		if count := provisionSamples(t, metrics, outcome); count != 0 {
+			t.Fatalf("%s count = %d before any dispatch", outcome, count)
+		}
+	}
+}
+
 // A settled turn's boot phases appear with the values its driver reported;
 // a phase the platform does not know, and a value no boot can take, are
 // refused.

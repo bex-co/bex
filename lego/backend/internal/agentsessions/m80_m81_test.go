@@ -199,8 +199,10 @@ func TestCompleterObservesTurnAndProvisionMetrics(t *testing.T) {
 		if _, err := svc.Create(caller("alice"), createInput()); err != nil {
 			t.Fatal(err)
 		}
-		if n := testutil.CollectAndCount(metrics.provisionLatency); n != 1 {
-			t.Fatalf("provision-latency series after a create failure = %d, want 1", n)
+		for _, outcome := range []provisionOutcome{provisionRunning, provisionWaiting} {
+			if n := provisionSamples(t, metrics, outcome); n != 0 {
+				t.Fatalf("a create failure took %d %s provision samples, want none", n, outcome)
+			}
 		}
 		var sample dto.Metric
 		if err := metrics.provisionLatency.WithLabelValues("failed").(prometheus.Metric).Write(&sample); err != nil {

@@ -19,6 +19,10 @@ ARG RUST_VERSION=1.100.0
 ARG AWSCLI_VERSION=2.41.2
 ARG NVM_VERSION=0.41.0
 ARG DIRENV_VERSION=2.38.2
+# The npm a session's shell runs and the agent CLIs install with.
+ARG NPM_VERSION=11.19.0
+# The Debian packages the final stage installs, and apt-plan lists.
+ARG AGENT_APT_PACKAGES="build-essential ca-certificates curl git openssh-client openssh-sftp-server python3 python3-pip python3-venv"
 
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-toolchain
 
@@ -32,9 +36,27 @@ WORKDIR /opt/bex-agent-driver
 COPY agent-image/driver/package.json agent-image/driver/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY agent-image/driver/tsconfig.json ./
-COPY backend/internal/agentsession/agent-profiles.json ./agent-profiles.json
 COPY agent-image/driver/src ./src
+RUN npm run build && chmod 0755 dist/main.js
+
+# The profile installer alone (w22/m1173): install-profiles.ts and the two
+# modules it imports, compiled as the driver is. The agent-profiles stage
+# takes nothing else of the driver, so a driver change leaves the agent CLIs'
+# layer alone; an import added to these files fails this build until it is
+# copied here too.
+FROM --platform=$BUILDPLATFORM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS profile-installer
+WORKDIR /opt/bex-agent-driver
+COPY agent-image/driver/package.json agent-image/driver/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY agent-image/driver/tsconfig.json ./
+COPY agent-image/driver/src/install-profiles.ts agent-image/driver/src/profiles.ts agent-image/driver/src/fs-util.ts ./src/
 RUN npm run build
+
+# The driver's runtime packages, keyed on its package files alone (w22/m1173).
+FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS driver-deps
+WORKDIR /opt/bex-agent-driver
+COPY agent-image/driver/package.json agent-image/driver/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
 
 # Warm Go dependency cache (ADR105 § Until the AX42-1 arrives). This stage
 # builds the third-party packages listed in agent-image/go-deps.txt (deploy.yml
@@ -258,29 +280,67 @@ RUN set -e; \
 # stays the image's 22. Same Debian release, so the same glibc and libstdc++.
 FROM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9 AS node-24
 
+# The agent CLIs the profile manifest pins (ADR047 D7), installed with the
+# pinned npm and checked by install-profiles against the native binaries and
+# Node 24 the final stage carries. Its inputs are the manifest, the installer
+# and those pins, so its layer (about 0.5 GB compressed) changes only when a
+# profile does (w22/m1173). /out keeps what the install added under
+# /usr/local: the packages, and the links npm made to them, which no longer
+# resolve once the packages move. npm and corepack stay out: the final stage
+# has its own.
+FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS agent-profiles
+ARG NPM_VERSION
+WORKDIR /opt/bex-agent-driver
+COPY --from=profile-installer /opt/bex-agent-driver/dist ./dist
+COPY backend/internal/agentsession/agent-profiles.json ./agent-profiles.json
+COPY --link --from=native-binaries /native/ /
+COPY --link --from=node-24 /usr/local/bin/node /opt/node24/bin/node
+RUN set -e; \
+    echo '{"type":"module"}' > package.json; \
+    npm install --global --ignore-scripts "npm@${NPM_VERSION}"; \
+    node dist/install-profiles.js; \
+    mkdir -p /out/usr/local/lib/node_modules; \
+    for dir in /usr/local/lib/node_modules/*; do \
+      case "${dir##*/}" in npm|corepack) ;; *) mv "$dir" /out/usr/local/lib/node_modules/ ;; esac; \
+    done; \
+    for link in $(find /usr/local -xtype l); do \
+      mkdir -p "/out${link%/*}"; mv "$link" "/out$link"; \
+    done; \
+    ls /out/usr/local/bin
+
+# What the final stage's apt-get would fetch today (w22/m1173): each .deb's
+# URI, file name, size and SHA-256, so a new version of any package it
+# installs, a security update included, changes the list. deploy.yml passes
+# the commit as AGENT_APT_CHECK, so this stage runs on every build; the final
+# stage's install is cached on the list, so its layer changes when Debian
+# ships an update, not on every deploy.
+FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS apt-plan
+ARG AGENT_APT_CHECK=
+ARG AGENT_APT_PACKAGES
+RUN set -e; \
+    echo "apt check ${AGENT_APT_CHECK}"; \
+    apt-get update; \
+    apt-get install --no-install-recommends -y --print-uris -qq $AGENT_APT_PACKAGES > /tmp/uris; \
+    sort /tmp/uris > /apt-plan; \
+    test -s /apt-plan; \
+    rm -rf /tmp/uris /var/lib/apt/lists/*
+
 FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
 
-ARG NPM_VERSION=11.19.0
-# deploy.yml passes the commit, so every layer from here on rebuilds on each
-# deploy and apt packages refresh, while the registry build cache serves the
-# Go dependency stage.
-ARG AGENT_REBUILD=
-
-RUN echo "agent image rebuild ${AGENT_REBUILD}" \
+ARG NPM_VERSION
+ARG AGENT_APT_PACKAGES
+# The first layer, and the only one apt-plan's list keys: it is rebuilt, and
+# apt packages refresh, when that list changes.
+RUN --mount=type=bind,from=apt-plan,source=/apt-plan,target=/tmp/apt-plan \
+    echo "installing $(wc -l < /tmp/apt-plan) Debian packages" \
     && apt-get update \
-    && apt-get install --no-install-recommends -y \
-        build-essential \
-        ca-certificates \
-        curl \
-        git \
-        openssh-client \
-        openssh-sftp-server \
-        python3 \
-        python3-pip \
-        python3-venv \
+    && apt-get install --no-install-recommends -y $AGENT_APT_PACKAGES \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=go-toolchain /usr/local/go /usr/local/go
+# Every layer from here to the driver at the end is linked, or a small RUN
+# rebuilt only when a layer above it changes, so a deploy that changes only
+# bex's code ships only the driver's few megabytes (w22/m1173).
+COPY --link --from=go-toolchain /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 ARG PYTHON_VERSIONS
@@ -327,7 +387,7 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # its own pip), uv finds 3.12 with downloads disabled (as a registries-tier
 # session without the release-asset host would), and agent-toolchain gives a
 # session created today Render's default without a download: a baked patch.
-# The check writes no bytecode, so this per-deploy layer stays small.
+# The check writes no bytecode, so its layer stays small.
 RUN set -e; \
     export PYTHONDONTWRITEBYTECODE=1; \
     ldconfig; \
@@ -359,17 +419,10 @@ RUN node -e "if(!/^\\d+\\.\\d+\\.\\d+$/.test(process.argv[1]))throw Error('npm m
     && npm install --global --ignore-scripts "npm@${NPM_VERSION}" \
     && npm cache clean --force
 
-WORKDIR /opt/bex-agent-driver
-COPY agent-image/driver/package.json agent-image/driver/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts \
-    && npm cache clean --force
-COPY --from=driver-build /opt/bex-agent-driver/dist ./dist
-COPY backend/internal/agentsession/agent-profiles.json ./agent-profiles.json
+COPY --link --from=driver-deps /opt/bex-agent-driver/ /opt/bex-agent-driver/
+COPY --link --from=agent-profiles /out/ /
 COPY --link --from=native-binaries /native/ /
 COPY --link --from=node-24 /usr/local/bin/node /opt/node24/bin/node
-RUN chmod 0755 dist/main.js \
-    && ln -s /opt/bex-agent-driver/dist/main.js /usr/local/bin/bex-agent-driver \
-    && node dist/install-profiles.js
 
 # /opt/bex-python is the driver's: bin/ holds the session's python, python3,
 # pip and pip3 (w4/m544), and an exact patch the image lacks is fetched into
@@ -392,8 +445,8 @@ RUN useradd --create-home --home-dir /home/bex --uid 10001 --shell /bin/bash bex
     && chown -R bex:bex /workspace /var/lib/bex-agent /run/bex-agent /var/log/bex-agent /var/run/bex-agent /home/bex /var/tmp/go-tmp /opt/bex-python
 
 # A linked layer does not depend on the layers above it, so the registry build
-# cache reuses it, and a node keeps it, until the dependency list changes; the
-# per-deploy layers never pull it.
+# cache reuses it, and a node keeps it, until the dependency list changes; a
+# deploy that leaves the list alone never pulls it again.
 COPY --link --from=go-deps --chown=10001:10001 /opt/bex-go /opt/bex-go
 
 # Neither listener has an edge route. OpenSandbox supplies the remaining
@@ -496,6 +549,18 @@ RUN set -e; \
     [ "$(BEX_AGENT_STATUS_FILE=/tmp/relay-check/status.json BEX_AGENT_JAVA_PROXY_OPTIONS="$proxy" sh -c '. /etc/mavenrc; echo "$*"' mvn -B)" = "-gs $TMPDIR/bex-maven-10001/settings.xml -B" ]; \
     grep -q '<host>127.0.0.1</host>' "$TMPDIR/bex-maven-10001/settings.xml"; grep -q '<port>41234</port>' "$TMPDIR/bex-maven-10001/settings.xml"; \
     rm -rf /tmp/java-check /tmp/rust-check /tmp/cargo-home /tmp/gh-check /tmp/jvm-check /tmp/relay-check "$TMPDIR/bex-maven-10001"
+
+# bex's own code comes last (w22/m1173): the driver and the profile manifest
+# it reads are the only layers a driver change rebuilds, a few megabytes, and
+# the check confirms the agent CLIs the agent-profiles layer brought are the
+# ones the manifest pins, without installing anything.
+USER root
+WORKDIR /opt/bex-agent-driver
+COPY backend/internal/agentsession/agent-profiles.json ./agent-profiles.json
+COPY --from=driver-build /opt/bex-agent-driver/dist ./dist
+RUN ln -s /opt/bex-agent-driver/dist/main.js /usr/local/bin/bex-agent-driver \
+    && node dist/install-profiles.js --check
+USER 10001:10001
 WORKDIR /workspace
 EXPOSE 8787
 ENTRYPOINT ["bex-agent-driver"]

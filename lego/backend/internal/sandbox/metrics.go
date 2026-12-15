@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -109,8 +110,18 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}, []string{"limit", "op"}),
 	}
 	reg.MustRegister(m.creates, m.createTime, m.terminates, m.live, m.oldestAge, m.teardownFailures, m.refusals)
+	// Every timed outcome's series exists from the start, so a new pod's
+	// first create, the one likeliest to wait on a cold image pull, is
+	// counted by increase() too (w22/m1173).
+	for _, outcome := range timedOutcomes {
+		m.createTime.WithLabelValues(outcome)
+	}
 	return m
 }
+
+// timedOutcomes are the create outcomes that reached the runtime, the only
+// ones the latency histogram times.
+var timedOutcomes = []string{outcomeSucceeded, outcomeFailed, outcomeCapacity}
 
 // observeCreate records one create attempt. Duration is only meaningful for a
 // call that reached the runtime, so a refusal contributes to the counter but
@@ -122,7 +133,7 @@ func (m *Metrics) observeCreate(err error, d time.Duration) {
 	}
 	outcome := createOutcome(err)
 	m.creates.WithLabelValues(outcome).Inc()
-	if outcome == outcomeSucceeded || outcome == outcomeFailed || outcome == outcomeCapacity {
+	if slices.Contains(timedOutcomes, outcome) {
 		m.createTime.WithLabelValues(outcome).Observe(d.Seconds())
 	}
 }

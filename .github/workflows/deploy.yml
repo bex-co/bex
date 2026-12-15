@@ -518,10 +518,12 @@ jobs:
           file: lego/agent-image/Dockerfile
           platforms: linux/amd64
           push: true
-          # The registry cache serves the Go dependency stage, which changes
-          # only with the dependency list; AGENT_REBUILD rebuilds the other
-          # layers on each deploy, so apt packages refresh.
-          build-args: AGENT_REBUILD=${{ github.sha }}
+          # The registry cache serves every stage whose inputs are unchanged,
+          # so a deploy that changes only bex's code rebuilds only the
+          # driver's layers (w22/m1173). AGENT_APT_CHECK re-lists the Debian
+          # packages on each deploy, and the apt layer is rebuilt when that
+          # list changes, so apt updates still arrive with the next deploy.
+          build-args: AGENT_APT_CHECK=${{ github.sha }}
           cache-from: type=registry,ref=${{ env.AGENT_SANDBOX_IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.AGENT_SANDBOX_IMAGE }}:buildcache,mode=max,ignore-error=true
           tags: |

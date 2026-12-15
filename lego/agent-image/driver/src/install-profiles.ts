@@ -15,6 +15,9 @@
  */
 
 // Executed only by the image build: no packages are installed at driver startup.
+// The image's agent-profiles stage installs and checks the profiles; its final
+// stage, which takes them as one layer, runs this again with --check to verify
+// that layer without installing anything (w22/m1173).
 import { execFileSync } from "node:child_process";
 import {
   accessSync,
@@ -30,17 +33,19 @@ import path from "node:path";
 import { imageArch, sha256File } from "./fs-util.js";
 import { loadAgentProfiles } from "./profiles.js";
 
+const install = !process.argv.includes("--check");
 const { profiles } = loadAgentProfiles();
-execFileSync(
-  "npm",
-  [
-    "install",
-    "--global",
-    "--ignore-scripts",
-    ...profiles.map((profile) => profile.npmPackage),
-  ],
-  { stdio: "inherit" },
-);
+if (install)
+  execFileSync(
+    "npm",
+    [
+      "install",
+      "--global",
+      "--ignore-scripts",
+      ...profiles.map((profile) => profile.npmPackage),
+    ],
+    { stdio: "inherit" },
+  );
 const root = execFileSync("npm", ["root", "--global"], {
   encoding: "utf8",
 }).trim();
@@ -110,7 +115,8 @@ for (const profile of profiles) {
   if (!version.includes(native.version))
     throw new Error(`native binary for ${profile.id} is not ${native.version}`);
 }
-execFileSync("npm", ["cache", "clean", "--force"], { stdio: "inherit" });
+if (install)
+  execFileSync("npm", ["cache", "clean", "--force"], { stdio: "inherit" });
 
 // assertRootOwned refuses a file the sandbox user could replace: one not
 // owned by root, or writable by its group or others.

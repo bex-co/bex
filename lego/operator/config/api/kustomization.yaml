@@ -9,3 +9,20 @@ resources:
   - ingress.yaml
   # oidc.<root domain>: the Managed OIDC issuer host (docs/ADR116-managed-oidc.md).
   - ingress-oidc.yaml
+  # Pulls bex-api's agent image onto every sandbox node before a session
+  # needs it (w22/m1173).
+  - agent-image-prewarm.yaml
+
+# The pre-pull DaemonSet takes bex-api's agent image, the one value deploy.yml's
+# write-back pins, so the two cannot differ (scripts/gitops-validate.sh).
+replacements:
+  - source:
+      kind: Deployment
+      name: api
+      fieldPath: spec.template.spec.containers.[name=api].env.[name=BEX_AGENT_SESSION_IMAGE].value
+    targets:
+      - select:
+          kind: DaemonSet
+          name: agent-image-prewarm
+        fieldPaths:
+          - spec.template.spec.initContainers.[name=agent-image].image
