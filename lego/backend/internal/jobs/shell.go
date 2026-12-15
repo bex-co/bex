@@ -183,12 +183,14 @@ func (s *Service) prepareAndStartShell(ctx context.Context, a *appv1alpha1.App, 
 	if err != nil {
 		return store.Job{}, err
 	}
-	if err := s.RequirePlanBilling(ctx, tenantOf(a), p.tier); err != nil {
-		return store.Job{}, err
-	}
+	// The no-deploy refusal is a pure read of the fetched App, so it answers
+	// on its own merits before the billing gate, as jobs.Create's does.
 	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
 	if !ok {
 		return store.Job{}, errShellNoDeploy
+	}
+	if err := s.RequirePlanBilling(ctx, tenantOf(a), p.tier); err != nil {
+		return store.Job{}, err
 	}
 	return s.startShell(ctx, a, serviceID, p, generation)
 }

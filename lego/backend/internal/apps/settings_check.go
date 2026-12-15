@@ -878,13 +878,24 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	if err := diskPlanError(a, tier); err != nil {
 		return "", err
 	}
+	// The maintenance and downgrade refusals are pure functions of the
+	// fetched service and the resolved tier, so they answer on their own
+	// merits before the billing gate, as keyvalue's and postgres' SetPlan
+	// order their downgrade refusal. Every check here judges every call,
+	// same-tier included; only the billing gate exempts an unchanged tier.
+	if err := freePlanMaintenanceError(tier, a.Spec.MaintenanceMode); err != nil {
+		return "", err
+	}
+	if err := planDowngradeError(a, tier, plan); err != nil {
+		return "", err
+	}
 	// The billing gate fires on the tier change, judged on the resolved
 	// tier: naming the plan already in effect (any spelling) changes
 	// nothing — SetPlan records no plan_changed row on an equal pair — so
 	// it answers the current view under enforcement and with no card on
 	// file, as Scale's same-count gate and the datastore same-plan PATCH
-	// gates already do. The type, paused, disk, Free-hours, maintenance
-	// and downgrade checks above and below keep judging every call.
+	// gates already do. The Free-hours lookup stays behind the gate: it
+	// reads the store, not only the fetched service.
 	if tier != a.Spec.Tier {
 		if err := s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], tier); err != nil {
 			return "", err
@@ -893,12 +904,6 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	next := a.Spec
 	next.Tier = tier
 	if err := s.requireFreeHoursLeft(ctx, a.Labels[core.LabelTenant], next, a); err != nil {
-		return "", err
-	}
-	if err := freePlanMaintenanceError(tier, a.Spec.MaintenanceMode); err != nil {
-		return "", err
-	}
-	if err := planDowngradeError(a, tier, plan); err != nil {
 		return "", err
 	}
 	return tier, nil

@@ -120,12 +120,11 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 		return DiskView{}, err
 	}
 	tenantID := a.Labels[core.LabelTenant]
-	// A disk is a paid resource that starts billing the moment it exists, so it
-	// goes through the same payment gate a plan change does rather than the
-	// weaker mutation gate.
-	if err := s.RequirePlanBilling(ctx, tenantID, a.Spec.Tier); err != nil {
-		return DiskView{}, err
-	}
+	// Validation first (authorization already ran above): an ineligible
+	// service, an invalid name, mount path or size, an unmanaged service, and
+	// the already-has-a-disk conflict are pure functions of the fetched
+	// service and the request, so they refuse on their own merits before the
+	// billing gate, as UpdateDisk's validation does.
 	name, mountPath, sizeGB, err = validateDisk(a, name, mountPath, sizeGB, 0)
 	if err != nil {
 		return DiskView{}, err
@@ -137,6 +136,12 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	if a.Spec.Disk != nil {
 		return DiskView{}, core.NewConflictError("DISK_LIMIT",
 			"this service already has a disk; a service can have at most one", nil)
+	}
+	// A disk is a paid resource that starts billing the moment it exists, so it
+	// goes through the same payment gate a plan change does rather than the
+	// weaker mutation gate.
+	if err := s.RequirePlanBilling(ctx, tenantID, a.Spec.Tier); err != nil {
+		return DiskView{}, err
 	}
 	disk, err := s.Store.CreateDisk(ctx, tenantID, appID, name, mountPath, sizeGB)
 	if err != nil {
