@@ -1389,8 +1389,8 @@ if [ -f "$ZOT" ]; then
     || { echo "FAIL: zot externalSecrets must reference zot-htpasswd Secret" >&2; fail=1; }
   # Production sizing contract: enough disk for concurrent large uploads and
   # explicit compute requests so the registry is not admitted as BestEffort.
-  echo "$vals" | yq -e '.pvc.storage == "100Gi"' >/dev/null \
-    || { echo "FAIL: zot PVC must be 100Gi" >&2; fail=1; }
+  echo "$vals" | yq -e '.pvc.storage == "200Gi"' >/dev/null \
+    || { echo "FAIL: zot PVC must be 200Gi (ADR130 D4)" >&2; fail=1; }
   echo "$vals" | yq -e '.resources.requests.cpu == "500m" and .resources.requests.memory == "1Gi"' >/dev/null \
     || { echo "FAIL: zot resource requests must be cpu=500m memory=1Gi" >&2; fail=1; }
   echo "$vals" | yq -e '.resources.limits.cpu == "2" and .resources.limits.memory == "4Gi"' >/dev/null \

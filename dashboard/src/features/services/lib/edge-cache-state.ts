@@ -7,21 +7,35 @@ export const CACHE_PROFILES = [
 
 export type CacheProfile = (typeof CACHE_PROFILES)[number];
 
-const PROFILE_SCOPE_RANK: Record<CacheProfile, number> = {
-  "no-cache": 0,
-  "origin-controlled": 1,
-  "origin-controlled-all": 2,
+/** Render's three Cacheable File Types, with Render's descriptions. */
+export const EDGE_CACHE_PROFILE_COPY: Record<
+  CacheProfile,
+  { labelKey: string; descKey: string }
+> = {
+  "no-cache": {
+    labelKey: "services.edgeCachingOptionNone",
+    descKey: "services.edgeCachingOptionNoneDesc",
+  },
+  "origin-controlled": {
+    labelKey: "services.edgeCachingOptionStatic",
+    descKey: "services.edgeCachingOptionStaticDesc",
+  },
+  "origin-controlled-all": {
+    labelKey: "services.edgeCachingOptionAll",
+    descKey: "services.edgeCachingOptionAllDesc",
+  },
 };
 
 export function toCacheProfile(value: string | null | undefined): CacheProfile {
   return CACHE_PROFILES.find((p) => p === value) ?? "no-cache";
 }
 
-export function needsEnableConfirmation(
-  current: CacheProfile,
-  next: CacheProfile,
-): boolean {
-  return PROFILE_SCOPE_RANK[next] > PROFILE_SCOPE_RANK[current];
+/**
+ * Render opens "Enable edge caching?" only when a choice moves the picker off
+ * None; moving between the two caching options opens no dialog (w1/m1127).
+ */
+export function opensEnableDialog(from: string, to: string): boolean {
+  return from === "no-cache" && to !== "no-cache";
 }
 
 export interface EdgeCachePlanState {
@@ -70,5 +84,72 @@ export function edgeCachePlanState(input: {
     gated: !savedPaid && !pendingStop,
     pendingActivate: savedPaid && !runningPaid && savedProfile !== "no-cache",
     pendingStop,
+  };
+}
+
+/** The member a "Last purged" row names beside the time. */
+export interface LastPurgeUser {
+  email: string;
+  avatarURL: string | null;
+}
+
+/**
+ * Render's "Last purged" (w1/m1127): `null` reads "Never"; otherwise the time
+ * of the newest purge, with the member when they purged it by hand.
+ */
+export type LastPurge = { timestamp: string; by: LastPurgeUser | null } | null;
+
+interface LastPurgeEventUser {
+  email?: string | null;
+  avatarDownload?: { url: string } | null;
+}
+
+interface LastPurgeEventTrigger {
+  manual?: boolean | null;
+  system?: boolean | null;
+  user?: LastPurgeEventUser | null;
+}
+
+/** The newest deploy_started, edge_cache_purged or edge_cache_enabled event. */
+export interface LastPurgeEvent {
+  type?: string | null;
+  timestamp?: string | null;
+  details?: {
+    trigger?: LastPurgeEventTrigger | null;
+    edgeCacheTrigger?: LastPurgeEventTrigger | null;
+  } | null;
+}
+
+/**
+ * Reads Render's "Last purged" from the service's newest deploy start, edge
+ * cache purge or edge cache enable, as Render's Edge Caching section does:
+ * no event, or an enable, is "Never"; a purge or a deploy is its time, with
+ * the member who triggered it when the trigger was manual (not the system's)
+ * and names one. A deploy's trigger is bex's DeployTrigger, which has no
+ * system flag. An unreadable timestamp is no event.
+ */
+export function lastPurgeOf(
+  event: LastPurgeEvent | null | undefined,
+): LastPurge {
+  const timestamp = event?.timestamp;
+  if (
+    !timestamp ||
+    Number.isNaN(Date.parse(timestamp)) ||
+    event.type === "edge_cache_enabled"
+  ) {
+    return null;
+  }
+  const trigger =
+    event.type === "deploy_started"
+      ? event.details?.trigger
+      : event.details?.edgeCacheTrigger;
+  const email = trigger?.user?.email?.trim();
+  const manual = trigger?.manual === true && trigger.system !== true;
+  return {
+    timestamp,
+    by:
+      manual && email
+        ? { email, avatarURL: trigger?.user?.avatarDownload?.url ?? null }
+        : null,
   };
 }

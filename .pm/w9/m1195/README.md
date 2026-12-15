@@ -1,0 +1,50 @@
+# w9 · m1195 — A model-provider failure ends an agent session with a readable reason and a typed code, as Devin's do
+
+**Worker:** worker9 **Goal:** when the model provider fails (a 5xx, an HTML error page, a 429) and the agent's adapter gives up, the session's `failure_reason` is one readable sentence. It names the provider's status and what to do next. `failure_reason_code` and `failure_cause` say what kind of failure it was. The automation email, the dashboard's failure callout and the transcript show that sentence, never the provider's HTML. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The driver classifies a provider failure from the adapter's `data.failure`](t001.md) | 1h | — |
+| t002 | [bex-api records the provider failure code without trusting the driver alone](t002.md) | 1h | t001 |
+| t003 | [The automation email, the failure callout and the transcript show the readable reason](t003.md) | 45m | t002 |
+| t004 | [dev-9: a 503 HTML page and a 429 from the model route end a session readably](t004.md) | 45m | t003 |
+| t005 | [Production: the shipped driver and bex-api classify a provider failure](t005.md) | 30m | t004 |
+| t006 | [Render parity (Devin reference)](t006.md) | 20m | t005 |
+| t007 | [Simplify](t007.md) | 15m | t006 |
+| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t009 | [Closeout](t009.md) | 10m | t008 |
+
+Total: **9 tasks, about 5h30m**.
+
+## Definition of done
+
+- On dev-9, a model route whose upstream answers 503 with an HTML page, and one that answers 429, each end a session with a one-sentence `failure_reason` that contains no HTML, a typed `failure_reason_code`, and a `failure_cause` naming the status. REST, GraphQL, MCP and the dashboard show the same.
+- The automation-failure email for such a run (Mailpit on dev-9) carries the sentence and no HTML.
+- bex-api accepts the new codes only when the trusted side corroborates them; a driver report alone cannot set them.
+- Production runs the shipped driver and bex-api (t005).
+
+## Source + Goal linkage
+
+- **Source:** item 5 of `/pm-brainstorm for w9 from the email alerts` (2026-12-14), from "[bex] Automation rt-fix-logic-bugs's run failed" at 06:00 UTC. It was re-verified on 2026-12-15 by an independent read-only check against `origin/main@5e1fc44170` and production, and filed by the user's `/pm them to w9`.
+- **What happened:**
+  - Four scheduled automation runs in `bex` (04:00, 04:30, 05:00 and 06:00Z on 2026-12-14) failed after turns of 22 min, 5 min 12 s, 5 min 57 s and 5 min 57 s. The 07:00 run completed.
+  - The stored reason (924 characters) reads `Internal error: Muse SDK turn failed: API error 503: <!DOCTYPE html>…[truncated] (after 10 provider attempts)… (code -32603) {"failure":{"source":"provider","kind":"modelError","retryable":true,…,"execution":"possiblySubmitted"}}`. `failure_reason_code` and `failure_cause` are empty.
+  - The 06:00 session was prompted again on 12-15, and a later turn's reason replaced its own.
+- **Path:**
+  - The Muse adapter (an external package) already retries: "after 10 provider attempts", which is the 5–6 minutes before each failure.
+  - The model proxy passes a 5xx through unchanged for the agent's own retry (`lego/backend/internal/sshgateway/modelproxy/modelproxy.go`, about line 270), and it already reports vendor auth rejections to bex-api (`:368-382`).
+  - The driver's `describeError` (`lego/agent-image/driver/src/errors.ts`) turns the JSON-RPC error into a string.
+  - bex-api believes a driver-reported code only when it is `AGENT_SESSION_SETUP_FAILED` (`lego/backend/internal/agentsessions/completion.go:48`, `:772`; [ADR109](../../../docs/ADR109-agent-repo-environment.md) D5).
+  - The email puts the raw reason in its body (`lego/backend/internal/notifications/automation_email.go:214`). The dashboard's `failure-callout.tsx` shows `agentSessionFailureReason`, which filters only `[object Object]`. The transcript's error part is raw too.
+- **Frequency:** these four are the only provider HTTP failures recorded: 883 Muse sessions in 30 days, and none from Claude Code or Codex. The outage lasted at least 1 h 50 min, so a longer retry would have saved none of them. The gap is legibility.
+- **An earlier item left this open:** [w7/m391](../../w7/done/m391/README.md) t004 promised "a readable failure for Meta 429s" and is marked done, but its note says an upstream 429 "is relayed unchanged to Muse". This milestone covers the 429 as well as the 5xx.
+- **Devin** ([CLI changelog](https://docs.devin.ai/cli/changelog/stable)):
+  - v2026.4.17-0: "Errors from upstream servers (quota exhaustion, 5xx responses, connection drops, etc.) now show up as legible warnings in the REPL with a retry hint … and reach ACP clients with a typed cause."
+  - v3000.10.21: "Server-side model errors show the Devin API's own explanation."
+- **Goal linkage:** cloud coding agents at Devin parity ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)). A scheduled automation's failure email is the one place most users meet a failed run.
+- **Expected outcome:** the next provider outage produces failure emails and callouts that say "the model provider was unavailable (503) after 10 attempts; retry the session or wait for the next run", with a code that tooling can act on, instead of a Facebook error page.
+- **Why now:** the four failures went out as raw HTML on 12-14, and w7/m391's 429 promise is still unmet. The same path serves every agent, not only Muse.
+- **Render parity (Devin reference) is included:** the reason and code are read on REST, GraphQL, MCP and the dashboard.
+- **Out of scope:** a longer bounded retry. The adapter's 10 attempts already cover a blip, Devin documents only a 40 s stalled-stream retry, and prompting again after `execution: possiblySubmitted` could repeat work. File it if a shorter outage ever fails a session.

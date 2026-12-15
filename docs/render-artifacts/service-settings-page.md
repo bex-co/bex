@@ -17,7 +17,7 @@ The `settings` route under a service (search `{path:\`settings\`,Component:()=>{
 | 5 | PR Previews | a repo-backed service with a branch, or one linked to a build source (a non-goal in `.pm/DO_NOT_DO.md`) |
 | 6 | Networking | web service or static site |
 | 7 | Authentication | web service, behind Render's frontend flag `oauth_proxy` ([w1/148](../../.pm/w1/done/148.md)) |
-| 8 | Edge Caching | web service |
+| 8 | Edge Caching | web service ([below](#edge-caching)) |
 | 9 | Notifications | always |
 | 10 | Log Stream | the workspace's plan has service log streams (`hasServiceLogStreams`), and not a static site |
 | 11 | Health Checks | web service |
@@ -82,6 +82,18 @@ Options: "Use workspace default" with the workspace's level, "All notifications"
 ## Delete or suspend
 
 One item, with no card heading of its own: a button group holding **Delete <Type>** (critical) and then **Suspend <Type>** (critical-ghost, tooltip "You will not be billed for suspended services."), or **Resume <Type>** while suspended. Delete opens "Delete <Type>" with the sudo command `sudo delete <type> <name>`, "All resources for <name> will stop working immediately. This action cannot be undone." Suspend opens "Suspend <Type>" with `sudo suspend <type> <name>`.
+
+## Edge Caching
+
+Read 2026-12-14 from Render's entry chunk `index-DIMk472h.js` (w1/m1127 t001); search "Last purged". On a web service only.
+
+- **Heading:** "Edge Caching", described "Serve static content at the edge to improve performance and reduce service load." and "Learn more." to `/web-service-caching`.
+- **Cacheable File Types:** a settings row with the help "Specify which file types Render is allowed to cache for your service. You can fine-tune this behavior with `Cache-Control` headers." Its control is a select, read-only until Edit and saved with the row's Save (`updateServerCacheProfile`); a failed save reads "Couldn't save the cache profile. Try again." under it. The options, each with its description: **None** ("Disable edge caching and serve all content directly from your service."), **Common static files** ("Only cache file types that are usually static, such as images and PDFs. Includes JS and CSS, but not HTML or JSON.") and **All files (advanced)** ("Cache all of this service's responses unless prevented by a Cache-Control or Set-Cookie header.").
+- **Enable edge caching?** opens when a choice moves the select off None, before Save: "Static assets will be cached at the edge based on your app's Cache-Control headers.", "The cache will be purged automatically on redeploy.", then **Note on Logs and Metrics**: "Cached responses will not reach your application server. These requests:" with "Will not appear in service logs or request metrics", "Will only be logged if they are cache misses or explicitly bypass the cache (e.g., Cache-Control: no-store)" and "May cause request volumes in logs or dashboards to appear lower". **Confirm** closes it; **Cancel** sets the select back to None. Moving between the two caching options opens nothing.
+- **Last purged**, drawn while the saved profile is not None: the label with a tooltip, "Purging cache instantly invalidates cached files to display the latest content. Ideal after hotfixes or when content is stale.", and beside it **Purge cache** (secondary, with a purge icon). The value comes from `serverCacheEvents`: `serviceEvents(serviceId, include: ["DeployStarted", "EdgeCachePurged", "EdgeCacheEnabled"], limit: 1)` with each event's `trigger {system manual user {id email avatarDownload {url}}}`. No event, or an `EdgeCacheEnabled`, reads "Never"; an event whose trigger is manual (and not system) and names a user reads "<fromNow> by" and the user's avatar and email; any other reads the time alone.
+- **Purge edge cache?:** "This action will remove all cached files from the edge so users receive the latest content. You can't undo this action.", **Confirm and purge** and **Cancel**; it purges (`purgeServerCache`) and re-reads the profile and the event.
+
+What bex does (w1/m1127): `dashboard/src/features/services/components/edge-caching-section.tsx` draws these strings in eight locales, with "bex" for "Render" in the help, through `EditableFieldRow`'s select (each option's description in the open list) and its `confirmDraft` for the enable dialog; `useEdgeCacheLastPurge` asks bex-api for the newest `deploy_started`, `edge_cache_purged` or `edge_cache_enabled` within its 720-hour event window, and `lastPurgeOf` reads it as Render does. The loading frame reserves the Last purged row while the service caches. Left different, each in [w1/286](../../.pm/w1/286.md): the enable dialog keeps only "Cached responses will not reach your application server." of the note, because bex's request logs and request metrics count cache hits; there is no "Learn more." link until bex's docs have an edge caching page; a restart counts for Last purged though it keeps the cache; and an event older than 720 hours reads "Never". bex keeps its pending-plan notes under the field and its role reasons, as elsewhere on the page.
 
 ## Paid-only sections on a Free service
 

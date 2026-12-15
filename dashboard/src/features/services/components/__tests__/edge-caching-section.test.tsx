@@ -16,36 +16,51 @@ import {
   SettingsSectionSkeleton,
   type SettingsSkeletonService,
 } from "@/features/services/components/service-settings-skeleton";
-import type { EdgeCacheEventView } from "@/features/services/hooks/use-edge-cache";
+import type { LastPurge } from "@/features/services/lib/edge-cache-state";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
-// Stub the mutation + events hooks so component tests don't need an Apollo context.
+// Stub the mutation + Last purged hooks so component tests don't need an
+// Apollo context.
 const mockSetCacheProfile = vi.fn().mockResolvedValue(true);
 const mockPurgeCache = vi.fn().mockResolvedValue(true);
-const mockRefreshEvents = vi.fn();
-let mockEvents: EdgeCacheEventView[] = [];
+const mockRefreshLastPurge = vi.fn();
+let mockLastPurge: LastPurge = null;
+let mockLastPurgeLoading = false;
+let mockLastPurgeAsks: [string, boolean][] = [];
 
 vi.mock("@/features/services/hooks/use-edge-cache", () => ({
-  EDGE_CACHE_RENDER_EVENT_TYPES:
-    "EdgeCacheEnabled,EdgeCacheDisabled,EdgeCachePurged",
   useEdgeCache: () => ({
     setCacheProfile: mockSetCacheProfile,
     purgeCache: mockPurgeCache,
     saving: false,
     purging: false,
   }),
-  useEdgeCacheEvents: () => ({
-    events: mockEvents,
-    loading: false,
-    refresh: mockRefreshEvents,
-  }),
+  useEdgeCacheLastPurge: (serviceId: string, enabled: boolean) => {
+    mockLastPurgeAsks.push([serviceId, enabled]);
+    return {
+      lastPurge: mockLastPurge,
+      loading: mockLastPurgeLoading,
+      refresh: mockRefreshLastPurge,
+    };
+  },
 }));
 
-async function renderSection(
-  props: EdgeCachingSectionProps,
-  viewerEmail?: string,
-) {
+const PAID_CACHING: EdgeCachingSectionProps = {
+  serviceId: "web",
+  plan: "starter",
+  runningPlan: "starter",
+  cacheProfile: "origin-controlled",
+  savedCacheProfile: "origin-controlled",
+};
+const PAID_OFF: EdgeCachingSectionProps = {
+  ...PAID_CACHING,
+  cacheProfile: "no-cache",
+  savedCacheProfile: "no-cache",
+};
+
+// The paid-only footer's Upgrade is a router link.
+async function renderSection(props: EdgeCachingSectionProps) {
   const rootRoute = createRootRoute();
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -55,232 +70,278 @@ async function renderSection(
   const router = createRouter({
     routeTree: rootRoute.addChildren([indexRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
-    context: {
-      client: {} as never,
-      // The signed-in viewer, whom an activity row calls "you".
-      session: viewerEmail
-        ? ({ identity: { traits: { email: viewerEmail } } } as never)
-        : null,
-    },
+    context: { client: {} as never, session: null },
   });
   const view = render(<RouterProvider router={router} />);
   await screen.findByText("Edge Caching");
   return view;
 }
 
-function radio(name: RegExp) {
-  return screen.getByRole("radio", { name });
+const field = () =>
+  screen.getByRole("combobox", { name: "Cacheable File Types" });
+const editButton = () =>
+  screen.getByRole("button", { name: "Edit Cacheable File Types" });
+const purgeButton = () => screen.getByRole("button", { name: "Purge cache" });
+
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(field());
+  await user.click(
+    screen.getByRole("option", { name: new RegExp(`^${name}`) }),
+  );
 }
 
-describe("EdgeCachingSection", () => {
-  beforeEach(() => {
-    mockSetCacheProfile.mockReset().mockResolvedValue(true);
-    mockPurgeCache.mockReset().mockResolvedValue(true);
-    mockRefreshEvents.mockReset();
-    mockEvents = [];
-  });
+function lastPurgedRow() {
+  return document.querySelector<HTMLElement>(
+    '[data-slot="edge-cache-last-purged"]',
+  );
+}
 
-  it("renders the three Render options with the saved profile selected", async () => {
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      runningPlan: "starter",
-      cacheProfile: "origin-controlled-all",
-      savedCacheProfile: "origin-controlled-all",
-    });
+beforeEach(() => {
+  mockSetCacheProfile.mockReset().mockResolvedValue(true);
+  mockPurgeCache.mockReset().mockResolvedValue(true);
+  mockRefreshLastPurge.mockReset();
+  mockLastPurge = null;
+  mockLastPurgeLoading = false;
+  mockLastPurgeAsks = [];
+});
+
+describe("EdgeCachingSection (w1/m1127)", () => {
+  it("reads Render's description, field, help and options", async () => {
+    const user = userEvent.setup();
+    await renderSection(PAID_CACHING);
+
     expect(screen.getByText("Edge Caching")).toBeInTheDocument();
-    expect(screen.getByText("Cacheable file types")).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
-    expect(radio(/^None/)).toHaveAttribute("aria-checked", "false");
-    expect(radio(/Common static files/)).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-    expect(radio(/All files/)).toHaveAttribute("aria-checked", "true");
-    // The All-files option warns that dynamic content should opt out.
-    expect(radio(/All files/)).toHaveTextContent(/dynamic content/);
     expect(
-      screen.getByText("The cache is purged on every successful deploy."),
+      screen.getByText(
+        "Serve static content at the edge to improve performance and reduce service load.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Specify which file types bex is allowed to cache/),
+    ).toHaveTextContent(
+      "Specify which file types bex is allowed to cache for your service. You can fine-tune this behavior with Cache-Control headers.",
+    );
+    // The closed field shows the saved option's label only.
+    expect(field()).toHaveTextContent(/^Common static files$/);
+    expect(field()).toBeDisabled();
+
+    await user.click(editButton());
+    await user.click(field());
+    const options = screen.getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "NoneDisable edge caching and serve all content directly from your service.",
+      "Common static filesOnly cache file types that are usually static, such as images and PDFs. Includes JS and CSS, but not HTML or JSON.",
+      "All files (advanced)Cache all of this service's responses unless prevented by a Cache-Control or Set-Cookie header.",
+    ]);
   });
 
-  it("reads a missing profile as None", async () => {
+  it("reads a missing profile as None and draws no Last purged row", async () => {
     await renderSection({
       serviceId: "web",
       plan: "starter",
       cacheProfile: null,
     });
-    expect(radio(/^None/)).toHaveAttribute("aria-checked", "true");
+    expect(field()).toHaveTextContent(/^None$/);
+    expect(lastPurgedRow()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Purge cache" })).toBeNull();
   });
 
-  it("confirms before enabling caching from None and cancels without calling setCacheProfile", async () => {
+  it("opens Render's Enable edge caching? when a choice leaves None, and Cancel puts None back", async () => {
     const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "no-cache",
-    });
-    const save = screen.getByRole("button", { name: "Save edge caching" });
-    // Nothing to save until the selection differs from the saved profile.
-    expect(save).toBeDisabled();
+    await renderSection(PAID_OFF);
 
-    await user.click(radio(/Common static files/));
-    expect(radio(/Common static files/)).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    expect(save).toBeEnabled();
-    await user.click(save);
+    await user.click(editButton());
+    await choose(user, "Common static files");
 
-    // Confirmation dialog appears before any mutation runs.
-    expect(mockSetCacheProfile).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog");
     expect(
-      screen.getByRole("heading", { name: "Enable edge caching?" }),
+      within(dialog).getByRole("heading", { name: "Enable edge caching?" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Cache-Control: no-store or private/),
-    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "Static assets will be cached at the edge based on your app's Cache-Control headers." +
+        "The cache will be purged automatically on redeploy." +
+        "Cached responses will not reach your application server.",
+    );
+    // bex's request logs and metrics still count cached hits, so the rest
+    // of Render's note is not drawn.
+    expect(dialog).not.toHaveTextContent(/request metrics|appear lower/);
 
-    // Cancelling sends no mutation and keeps the draft selected.
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(field()).toHaveTextContent(/^None$/);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(mockSetCacheProfile).not.toHaveBeenCalled();
-    expect(radio(/Common static files/)).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-
-    // Confirming calls setCacheProfile and refreshes recent cache events.
-    await user.click(save);
-    await user.click(screen.getByRole("button", { name: "Confirm and save" }));
-    expect(mockSetCacheProfile).toHaveBeenCalledWith(
-      "web",
-      "origin-controlled",
-    );
-    expect(mockRefreshEvents).toHaveBeenCalledTimes(1);
   });
 
-  it("confirms before widening caching from Common static files to All files", async () => {
+  it("keeps the choice on Confirm, then saves it with Save changes", async () => {
     const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-      savedCacheProfile: "origin-controlled",
-    });
-    await user.click(radio(/All files/));
-    await user.click(screen.getByRole("button", { name: "Save edge caching" }));
+    await renderSection(PAID_OFF);
 
+    await user.click(editButton());
+    await choose(user, "All files");
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+
+    // Confirming saves nothing: Render's Save does.
     expect(mockSetCacheProfile).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("heading", { name: "Cache all eligible files?" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/dynamic or authenticated routes/i),
-    ).toBeInTheDocument();
+    expect(field()).toHaveTextContent(/^All files \(advanced\)$/);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    await user.click(screen.getByRole("button", { name: "Confirm and save" }));
     expect(mockSetCacheProfile).toHaveBeenCalledWith(
       "web",
       "origin-controlled-all",
     );
-    expect(mockRefreshEvents).toHaveBeenCalledTimes(1);
+    // An enable is the newest event now, which reads "Never".
+    expect(mockRefreshLastPurge).toHaveBeenCalledTimes(1);
   });
 
-  it("saves immediately without enable confirmation when disabling or narrowing", async () => {
+  it.each([
+    ["Common static files", "All files", "origin-controlled-all"],
+    ["Common static files", "None", "no-cache"],
+  ])("opens no dialog moving from %s to %s", async (_, to, profile) => {
     const user = userEvent.setup();
-    const { unmount } = await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled-all",
-      savedCacheProfile: "origin-controlled-all",
-    });
+    await renderSection(PAID_CACHING);
 
-    // Narrowing origin-controlled-all -> origin-controlled needs no warning.
-    await user.click(radio(/Common static files/));
-    await user.click(screen.getByRole("button", { name: "Save edge caching" }));
+    await user.click(editButton());
+    await choose(user, to);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(mockSetCacheProfile).toHaveBeenCalledWith(
-      "web",
-      "origin-controlled",
-    );
-
-    unmount();
-    mockSetCacheProfile.mockClear();
-
-    // Disabling -> no-cache needs no warning.
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-      savedCacheProfile: "origin-controlled",
-    });
-    await user.click(radio(/^None/));
-    await user.click(screen.getByRole("button", { name: "Save edge caching" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(mockSetCacheProfile).toHaveBeenCalledWith("web", "no-cache");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(mockSetCacheProfile).toHaveBeenCalledWith("web", profile);
   });
 
-  it("preserves the draft and skips event refresh when setCacheProfile fails", async () => {
+  it("keeps the edit open and refreshes nothing when the save fails", async () => {
     mockSetCacheProfile.mockResolvedValueOnce(false);
     const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-      savedCacheProfile: "origin-controlled",
-    });
+    await renderSection(PAID_CACHING);
 
-    await user.click(radio(/^None/));
-    await user.click(screen.getByRole("button", { name: "Save edge caching" }));
+    await user.click(editButton());
+    await choose(user, "None");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(mockSetCacheProfile).toHaveBeenCalledWith("web", "no-cache");
-    expect(mockRefreshEvents).not.toHaveBeenCalled();
-    expect(radio(/^None/)).toHaveAttribute("aria-checked", "true");
-    expect(
-      screen.getByRole("button", { name: "Save edge caching" }),
-    ).toBeEnabled();
+    expect(mockRefreshLastPurge).not.toHaveBeenCalled();
+    expect(field()).toHaveTextContent(/^None$/);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
-  it("disables Purge cache while caching is off", async () => {
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "no-cache",
+  describe("Last purged", () => {
+    it("reads Never with Render's tooltip beside Purge cache", async () => {
+      const user = userEvent.setup();
+      await renderSection(PAID_CACHING);
+
+      const row = lastPurgedRow()!;
+      expect(row).toHaveTextContent(/^Last purgedNeverPurge cache$/);
+      expect(within(row).getByRole("button", { name: "Purge cache" })).toBe(
+        purgeButton(),
+      );
+      const help =
+        "Purging cache instantly invalidates cached files to display the latest content. Ideal after hotfixes or when content is stale.";
+      await user.hover(within(row).getByRole("button", { name: help }));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(help);
     });
-    expect(screen.getByRole("button", { name: "Purge cache" })).toBeDisabled();
+
+    it("reads the time and the member after a member's purge", async () => {
+      mockLastPurge = {
+        timestamp: new Date(Date.now() - 2 * 60_000).toISOString(),
+        by: { email: "alice@example.com", avatarURL: null },
+      };
+      await renderSection(PAID_CACHING);
+
+      const row = lastPurgedRow()!;
+      // The avatar (here the default monogram) sits between "by" and the email.
+      expect(row).toHaveTextContent(/2 minutes ago by A\s?alice@example\.com/);
+      expect(within(row).getByText("alice@example.com")).toHaveAttribute(
+        "title",
+        "alice@example.com",
+      );
+      expect(row.querySelector("time")).toHaveAttribute(
+        "dateTime",
+        mockLastPurge.timestamp,
+      );
+    });
+
+    it("reads the time alone after a deploy's purge", async () => {
+      mockLastPurge = {
+        timestamp: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        by: null,
+      };
+      await renderSection(PAID_CACHING);
+
+      const value = lastPurgedRow()!.querySelector("time")!.parentElement!;
+      expect(value).toHaveTextContent(/^3 hours ago$/);
+    });
+
+    it.each([
+      ["caches", PAID_CACHING, true],
+      ["caches nothing", PAID_OFF, false],
+    ])(
+      "asks for the events only while the service %s",
+      async (_, props, asks) => {
+        await renderSection(props);
+        expect(mockLastPurgeAsks.at(-1)).toEqual(["web", asks]);
+      },
+    );
+
+    it("holds the row's height with a placeholder while the events load", async () => {
+      mockLastPurgeLoading = true;
+      await renderSection(PAID_CACHING);
+      const row = lastPurgedRow()!;
+      expect(row).not.toHaveTextContent("Never");
+      expect(
+        within(row).getByTestId("last-purged-loading"),
+      ).toBeInTheDocument();
+    });
+
+    it("follows the profile the service caches by, not an unsaved choice", async () => {
+      const user = userEvent.setup();
+      await renderSection(PAID_OFF);
+      await user.click(editButton());
+      await choose(user, "All files");
+      await user.click(screen.getByRole("button", { name: "Confirm" }));
+      expect(lastPurgedRow()).toBeNull();
+    });
   });
 
-  it("keeps Purge cache tied to the active profile, not the unsaved selection", async () => {
+  it("opens Render's Purge edge cache?, then purges and rereads Last purged", async () => {
     const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "no-cache",
-    });
-    await user.click(radio(/All files/));
-    expect(screen.getByRole("button", { name: "Purge cache" })).toBeDisabled();
-  });
+    await renderSection(PAID_CACHING);
 
-  it("confirms, then purges through purgeServiceCache and refreshes events", async () => {
-    const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeEnabled();
-
-    await user.click(purge);
-    // The confirmation appears first; nothing is purged yet.
+    await user.click(purgeButton());
     expect(mockPurgeCache).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog");
     expect(
-      screen.getByRole("heading", { name: "Purge the edge cache?" }),
+      within(dialog).getByRole("heading", { name: "Purge edge cache?" }),
     ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "This action will remove all cached files from the edge so users receive the latest content. You can't undo this action.",
+    );
 
-    await user.click(screen.getByRole("button", { name: "Purge cache" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Confirm and purge" }),
+    );
     expect(mockPurgeCache).toHaveBeenCalledWith("web");
-    expect(mockRefreshEvents).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(mockRefreshLastPurge).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("purges nothing when the purge dialog is cancelled", async () => {
+    const user = userEvent.setup();
+    await renderSection(PAID_CACHING);
+    await user.click(purgeButton());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mockPurgeCache).not.toHaveBeenCalled();
+    expect(mockRefreshLastPurge).not.toHaveBeenCalled();
+  });
+
+  it("rereads nothing when the purge fails", async () => {
+    mockPurgeCache.mockResolvedValueOnce(false);
+    const user = userEvent.setup();
+    await renderSection(PAID_CACHING);
+    await user.click(purgeButton());
+    await user.click(screen.getByRole("button", { name: "Confirm and purge" }));
+    expect(mockPurgeCache).toHaveBeenCalledWith("web");
+    await Promise.resolve();
+    expect(mockRefreshLastPurge).not.toHaveBeenCalled();
   });
 
   // Render's paid-only section (w1/m1126): the rows dimmed and inert under
@@ -303,41 +364,32 @@ describe("EdgeCachingSection", () => {
     expect(
       within(footer).getByRole("link", { name: "Upgrade" }),
     ).toHaveAttribute("href", "/services/web/compute");
-    expect(
-      screen.queryByText("The cache is purged on every successful deploy."),
-    ).toBeNull();
     const body = document.querySelector('[data-paid-only="body"]');
     expect(body).toHaveAttribute("inert");
     expect(body).toHaveAttribute("aria-disabled", "true");
-    expect(body).toContainElement(
-      screen.getAllByRole("radio", { hidden: true })[0],
-    );
-    for (const option of screen.getAllByRole("radio", { hidden: true })) {
-      expect(option).toBeDisabled();
-    }
     expect(
-      screen.getByRole("button", { name: "Save edge caching", hidden: true }),
+      screen.getByRole("combobox", {
+        name: "Cacheable File Types",
+        hidden: true,
+      }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Purge cache", hidden: true }),
-    ).toBeDisabled();
+      screen.queryByRole("button", {
+        name: "Edit Cacheable File Types",
+        hidden: true,
+      }),
+    ).toBeNull();
+    expect(lastPurgedRow()).toBeNull();
   });
 
   it("draws no paid-only gate on a paid service", async () => {
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      runningPlan: "starter",
-      cacheProfile: "no-cache",
-      savedCacheProfile: "no-cache",
-    });
+    await renderSection(PAID_OFF);
     expect(screen.queryByRole("note")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Upgrade" })).toBeNull();
     expect(document.querySelector("[data-paid-only]")).toBeNull();
     expect(document.querySelector("[inert]")).toBeNull();
   });
 
-  it("keeps Purge enabled and shows pending-stop notice on a paid-running service with saved Free downgrade", async () => {
+  it("locks the field but keeps Purge cache on a caching service saved to Free", async () => {
     const user = userEvent.setup();
     await renderSection({
       serviceId: "web",
@@ -347,33 +399,23 @@ describe("EdgeCachingSection", () => {
       savedCacheProfile: "no-cache",
     });
 
-    // Editing is locked on the saved Free plan, and the active running profile is shown.
-    expect(radio(/Common static files/)).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    for (const option of screen.getAllByRole("radio")) {
-      expect(option).toBeDisabled();
-    }
+    // The running profile shows, and the saved Free plan cannot change it.
+    expect(field()).toHaveTextContent(/^Common static files$/);
     expect(
-      screen.getByRole("button", { name: "Save edge caching" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Edit Cacheable File Types" }),
+    ).toBeNull();
     expect(
       screen.getByText(
         "Edge caching remains active until your next deploy applies the Free plan.",
       ),
     ).toBeInTheDocument();
 
-    // Purge stays enabled because the running paid plan still runs the cache.
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeEnabled();
-    await user.click(purge);
-    await user.click(screen.getByRole("button", { name: "Purge cache" }));
+    await user.click(purgeButton());
+    await user.click(screen.getByRole("button", { name: "Confirm and purge" }));
     expect(mockPurgeCache).toHaveBeenCalledWith("web");
-    expect(mockRefreshEvents).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the saved profile visible with pending-deploy notice on a Free-running service with saved paid plan", async () => {
+  it("keeps the saved profile with its pending-deploy note while the service still runs Free", async () => {
     await renderSection({
       serviceId: "web",
       plan: "standard",
@@ -382,224 +424,65 @@ describe("EdgeCachingSection", () => {
       savedCacheProfile: "origin-controlled",
     });
 
-    // Shows the saved profile instead of snapping back to "None".
-    expect(radio(/Common static files/)).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    expect(radio(/^None/)).toHaveAttribute("aria-checked", "false");
-    for (const option of screen.getAllByRole("radio")) {
-      expect(option).toBeEnabled();
-    }
+    expect(field()).toHaveTextContent(/^Common static files$/);
+    expect(editButton()).toBeEnabled();
     expect(
       screen.getByText(
         "Takes effect after your next deploy activates the paid compute plan.",
       ),
     ).toBeInTheDocument();
-    // Purge stays disabled because the Free-running service is not caching yet.
-    expect(screen.getByRole("button", { name: "Purge cache" })).toBeDisabled();
-  });
-
-  it("shows compact recent edge-cache activity with a link to filtered Events", async () => {
-    mockEvents = [
-      {
-        id: "evt-1",
-        type: "edge_cache_purged",
-        timestamp: "2026-12-04T10:00:00Z",
-        actorEmail: "alice@example.com",
-      },
-      {
-        id: "evt-2",
-        type: "edge_cache_enabled",
-        timestamp: "2026-12-04T09:00:00Z",
-        actorEmail: null,
-      },
-      {
-        id: "evt-3",
-        type: "edge_cache_disabled",
-        timestamp: "2026-12-04T08:00:00Z",
-        actorEmail: "bob@example.com",
-      },
-      {
-        id: "evt-4",
-        type: "edge_cache_enabled",
-        timestamp: "2026-12-04T07:00:00Z",
-        actorEmail: "carol@example.com",
-      },
-    ];
-
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-
-    expect(screen.getByText("Recent cache activity")).toBeInTheDocument();
-    expect(screen.getByText("Edge cache purged")).toBeInTheDocument();
-    expect(screen.getByText("by alice@example.com")).toBeInTheDocument();
-    expect(screen.getByText("Edge cache enabled")).toBeInTheDocument();
-    expect(screen.getByText("Edge cache disabled")).toBeInTheDocument();
-    expect(screen.getByText("by bob@example.com")).toBeInTheDocument();
-    // Compact strip caps at 3 items.
-    expect(screen.queryByText("by carol@example.com")).toBeNull();
-
-    const allEvents = screen.getByRole("link", { name: "View all events" });
-    expect(allEvents).toHaveAttribute(
-      "href",
-      "/services/web/events?et=EdgeCacheEnabled%2CEdgeCacheDisabled%2CEdgeCachePurged",
-    );
-  });
-
-  // w3-routine/246: the viewer's own change reads "by you", as the Events
-  // feed and Cron Runs word it; another member's keeps their email.
-  it("words the viewer's own cache activity as by you", async () => {
-    mockEvents = [
-      {
-        id: "evt-mine",
-        type: "edge_cache_purged",
-        timestamp: "2026-12-04T10:00:00Z",
-        actorEmail: "Dev@Example.com",
-      },
-      {
-        id: "evt-theirs",
-        type: "edge_cache_enabled",
-        timestamp: "2026-12-04T09:00:00Z",
-        actorEmail: "alice@example.com",
-      },
-    ];
-
-    await renderSection(
-      { serviceId: "web", plan: "starter", cacheProfile: "origin-controlled" },
-      "dev@example.com",
-    );
-
-    expect(screen.getByText("by you")).toBeInTheDocument();
-    expect(screen.queryByText(/dev@example\.com/i)).toBeNull();
-    expect(screen.getByText("by alice@example.com")).toBeInTheDocument();
-  });
-
-  it("omits recent-activity chrome cleanly when there are no edge-cache events", async () => {
-    mockEvents = [];
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-    expect(screen.queryByText("Recent cache activity")).toBeNull();
-    expect(screen.queryByRole("link", { name: "View all events" })).toBeNull();
+    // Nothing caches yet, so there is nothing to purge.
+    expect(lastPurgedRow()).toBeNull();
   });
 });
 
-// The cache profile is a service setting (can_create) while a purge is an
-// operation a Contributor keeps (can_operate), as Render's role table has it
-// (w9/m619).
 describe("EdgeCachingSection role gating (w9/m619)", () => {
-  beforeEach(() => {
-    mockSetCacheProfile.mockReset().mockResolvedValue(true);
-    mockPurgeCache.mockReset().mockResolvedValue(true);
-    mockRefreshEvents.mockReset();
-    mockEvents = [];
-  });
-
   afterEach(() => {
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   });
 
-  it("holds the profile for a contributor but keeps the purge", async () => {
+  it("holds the field for a contributor but keeps the purge", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
     );
     const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-    for (const option of screen.getAllByRole("radio")) {
-      expect(option).toBeDisabled();
-    }
+    await renderSection(PAID_CACHING);
+
+    expect(field()).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Save edge caching" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Edit Cacheable File Types" }),
+    ).toBeNull();
     expect(screen.getByText(CREATE_REASON)).toBeInTheDocument();
-    await user.click(radio(/All files/));
-    expect(mockSetCacheProfile).not.toHaveBeenCalled();
 
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeEnabled();
-    await user.click(purge);
-    await user.click(screen.getByRole("button", { name: "Purge cache" }));
+    await user.click(purgeButton());
+    await user.click(screen.getByRole("button", { name: "Confirm and purge" }));
     expect(mockPurgeCache).toHaveBeenCalledWith("web");
   });
 
-  it("lets a contributor purge a paid-running service with a saved Free downgrade", async () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
-    );
-    const user = userEvent.setup();
-    await renderSection({
-      serviceId: "web",
-      plan: "free",
-      runningPlan: "standard",
-      cacheProfile: "origin-controlled",
-      savedCacheProfile: "no-cache",
-    });
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeEnabled();
-    await user.click(purge);
-    await user.click(screen.getByRole("button", { name: "Purge cache" }));
-    expect(mockPurgeCache).toHaveBeenCalledWith("web");
-  });
-
-  it("leaves the profile and the purge enabled for a developer", async () => {
+  it("leaves the field and the purge to a developer", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "DEVELOPER", canManage: false }),
     );
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-    for (const option of screen.getAllByRole("radio")) {
-      expect(option).toBeEnabled();
-    }
-    expect(screen.getByRole("button", { name: "Purge cache" })).toBeEnabled();
+    await renderSection(PAID_CACHING);
+    expect(editButton()).toBeEnabled();
+    expect(purgeButton()).toBeEnabled();
     expect(screen.queryByText(CREATE_REASON)).toBeNull();
   });
 
-  it("holds the purge for a viewer without can_operate", async () => {
+  it("holds the purge, with its reason, for a viewer without can_operate", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "VIEWER", canOperate: false, canCreate: false }),
     );
-    await renderSection({
-      serviceId: "web",
-      plan: "starter",
-      cacheProfile: "origin-controlled",
-    });
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeDisabled();
-    expect(purge.closest('[data-slot="tooltip-trigger"]')).not.toBeNull();
-  });
-
-  it("holds the purge for a viewer on a paid-running service with saved Free downgrade", async () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "VIEWER", canOperate: false, canCreate: false }),
-    );
-    await renderSection({
-      serviceId: "web",
-      plan: "free",
-      runningPlan: "standard",
-      cacheProfile: "origin-controlled",
-      savedCacheProfile: "no-cache",
-    });
-    const purge = screen.getByRole("button", { name: "Purge cache" });
-    expect(purge).toBeDisabled();
-    expect(purge.closest('[data-slot="tooltip-trigger"]')).not.toBeNull();
+    await renderSection(PAID_CACHING);
+    expect(purgeButton()).toBeDisabled();
+    expect(
+      purgeButton().closest('[data-slot="tooltip-trigger"]'),
+    ).not.toBeNull();
   });
 });
 
 describe("EdgeCachingCardSkeleton parity", () => {
-  const baseService: SettingsSkeletonService = {
+  const caching: SettingsSkeletonService = {
     type: "web_service",
     plan: "starter",
     runningPlan: "starter",
@@ -607,19 +490,41 @@ describe("EdgeCachingCardSkeleton parity", () => {
     savedCacheProfile: "origin-controlled",
   };
 
-  it("reserves the paid-plan card structure and action buttons", () => {
+  it("reserves the field and, while the service caches, the Last purged row", () => {
     const { container } = render(
-      <SettingsSectionSkeleton section="edge-caching" service={baseService} />,
+      <SettingsSectionSkeleton section="edge-caching" service={caching} />,
     );
-    expect(container.textContent).toContain("Edge Caching");
-    expect(container.textContent).toContain("Cacheable file types");
     expect(container.textContent).toContain(
-      "The cache is purged on every successful deploy.",
+      "Serve static content at the edge to improve performance and reduce service load.",
     );
-    expect(container.textContent).toContain("Save edge caching");
-    expect(container.textContent).toContain("Purge cache");
+    expect(container.textContent).toContain("Cacheable File Types");
+    expect(container.textContent).toContain(
+      "You can fine-tune this behavior with Cache-Control headers.",
+    );
+    expect(container.textContent).toContain("Common static files");
+    const row = container.querySelector(
+      '[data-skeleton-row="edge-cache-last-purged"]',
+    );
+    expect(row).toHaveTextContent("Last purgedPurge cache");
     expect(
       container.querySelector('[data-skeleton-item="paid-only-footer"]'),
+    ).toBeNull();
+  });
+
+  it("reserves no Last purged row while caching is off", () => {
+    const { container } = render(
+      <SettingsSectionSkeleton
+        section="edge-caching"
+        service={{
+          ...caching,
+          cacheProfile: "no-cache",
+          savedCacheProfile: "no-cache",
+        }}
+      />,
+    );
+    expect(container.textContent).toContain("None");
+    expect(
+      container.querySelector('[data-skeleton-row="edge-cache-last-purged"]'),
     ).toBeNull();
   });
 
@@ -628,7 +533,7 @@ describe("EdgeCachingCardSkeleton parity", () => {
       <SettingsSectionSkeleton
         section="edge-caching"
         service={{
-          ...baseService,
+          ...caching,
           plan: "free",
           runningPlan: "free",
           cacheProfile: "no-cache",
@@ -636,50 +541,36 @@ describe("EdgeCachingCardSkeleton parity", () => {
         }}
       />,
     );
-    const footer = container.querySelector(
-      '[data-skeleton-item="paid-only-footer"]',
-    );
-    expect(footer).toHaveTextContent(
+    expect(
+      container.querySelector('[data-skeleton-item="paid-only-footer"]'),
+    ).toHaveTextContent(
       "PaidEdge Caching is only available for paid instances.Upgrade",
     );
-    expect(container.textContent).not.toContain(
-      "The cache is purged on every successful deploy.",
-    );
   });
 
-  it("reserves the pending-stop notice for paid-running + saved-Free", () => {
-    const { container } = render(
-      <SettingsSectionSkeleton
-        section="edge-caching"
-        service={{
-          ...baseService,
-          plan: "free",
-          runningPlan: "standard",
-          cacheProfile: "origin-controlled",
-          savedCacheProfile: "no-cache",
-        }}
-      />,
-    );
-    expect(container.textContent).toContain(
+  it.each([
+    [
+      "the pending-stop note for paid-running + saved-Free",
+      { plan: "free", runningPlan: "standard", savedCacheProfile: "no-cache" },
       "Edge caching remains active until your next deploy applies the Free plan.",
-    );
-  });
-
-  it("reserves the pending-activate notice for Free-running + saved-paid", () => {
+    ],
+    [
+      "the pending-activate note for Free-running + saved-paid",
+      {
+        plan: "standard",
+        runningPlan: "free",
+        cacheProfile: "no-cache",
+        savedCacheProfile: "origin-controlled",
+      },
+      "Takes effect after your next deploy activates the paid compute plan.",
+    ],
+  ])("reserves %s", (_, overrides, note) => {
     const { container } = render(
       <SettingsSectionSkeleton
         section="edge-caching"
-        service={{
-          ...baseService,
-          plan: "standard",
-          runningPlan: "free",
-          cacheProfile: "no-cache",
-          savedCacheProfile: "origin-controlled",
-        }}
+        service={{ ...caching, ...overrides }}
       />,
     );
-    expect(container.textContent).toContain(
-      "Takes effect after your next deploy activates the paid compute plan.",
-    );
+    expect(container.textContent).toContain(note);
   });
 });

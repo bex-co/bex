@@ -3005,20 +3005,34 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingDescription": {
     message:
-      "Cache responses at the edge so repeat requests are served without reaching this service.",
-    description: "Settings tab edge-caching section description",
+      "Serve static content at the edge to improve performance and reduce service load.",
+    description:
+      "Settings tab edge-caching section description (Render's words, w1/m1127)",
   },
   "services.edgeCachingFileTypesLabel": {
-    message: "Cacheable file types",
-    description: "Edge-caching radio group label",
+    message: "Cacheable File Types",
+    description: "Edge-caching profile field label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingFileTypesHelp": {
+    message:
+      "Specify which file types bex is allowed to cache for your service. You can fine-tune this behavior with {header} headers.",
+    description:
+      "Help under the Cacheable File Types label (Render's words with bex for Render, w1/m1127); {header} is the code-formatted Cache-Control header name",
+  },
+  "services.edgeCachingFileTypesEdit": {
+    message: "Edit Cacheable File Types",
+    description:
+      "Accessible label for the Cacheable File Types edit-pencil button",
   },
   "services.edgeCachingOptionNone": {
     message: "None",
     description: "Edge-caching option: no-cache profile",
   },
   "services.edgeCachingOptionNoneDesc": {
-    message: "Serve every response from your service.",
-    description: "Edge-caching no-cache option description",
+    message:
+      "Disable edge caching and serve all content directly from your service.",
+    description:
+      "Edge-caching no-cache option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionStatic": {
     message: "Common static files",
@@ -3026,35 +3040,45 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingOptionStaticDesc": {
     message:
-      "Cache common static file types such as CSS, JavaScript, images and fonts, unless the response's Cache-Control header says otherwise.",
-    description: "Edge-caching origin-controlled option description",
+      "Only cache file types that are usually static, such as images and PDFs. Includes JS and CSS, but not HTML or JSON.",
+    description:
+      "Edge-caching origin-controlled option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionAll": {
-    message: "All files",
-    description: "Edge-caching option: origin-controlled-all profile",
+    message: "All files (advanced)",
+    description:
+      "Edge-caching option: origin-controlled-all profile (Render's words)",
   },
   "services.edgeCachingOptionAllDesc": {
     message:
-      "Cache every eligible response unless its Cache-Control header says otherwise. Make sure dynamic content sets Cache-Control so it isn't cached.",
+      "Cache all of this service's responses unless prevented by a Cache-Control or Set-Cookie header.",
     description:
-      "Edge-caching origin-controlled-all option description, with the dynamic-content warning",
-  },
-  "services.edgeCachingPurgeOnDeploy": {
-    message: "The cache is purged on every successful deploy.",
-    description: "Note under the edge-caching options",
+      "Edge-caching origin-controlled-all option description in the open list (Render's words)",
   },
   "services.edgeCachingPaidOnly": {
     message: "Edge Caching is only available for paid instances.",
     description:
       "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
-  "services.edgeCachingSave": {
-    message: "Save edge caching",
-    description: "Edge-caching save button",
+  "services.edgeCachingLastPurged": {
+    message: "Last purged",
+    description:
+      "Label of the row beside Purge cache that says when the edge cache was last purged (Render's words, w1/m1127)",
   },
-  "services.edgeCachingSaving": {
-    message: "Saving…",
-    description: "Edge-caching save button while the mutation is in flight",
+  "services.edgeCachingLastPurgedHelp": {
+    message:
+      "Purging cache instantly invalidates cached files to display the latest content. Ideal after hotfixes or when content is stale.",
+    description: "Tooltip on the Last purged label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingLastPurgedNever": {
+    message: "Never",
+    description:
+      "Last purged value when nothing has purged the cache since caching was turned on (Render's words)",
+  },
+  "services.edgeCachingLastPurgedBy": {
+    message: "{time} by {member}",
+    description:
+      'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
   "services.edgeCachingSaved": {
     message: "Edge caching updated.",
@@ -3069,13 +3093,19 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Edge-caching purge button and confirm action",
   },
   "services.edgeCachingPurgeConfirmTitle": {
-    message: "Purge the edge cache?",
-    description: "Confirm-dialog title for purging the edge cache",
+    message: "Purge edge cache?",
+    description:
+      "Confirm-dialog title for purging the edge cache (Render's words)",
   },
   "services.edgeCachingPurgeConfirmBody": {
     message:
-      "Every cached response is discarded. Until the cache warms up again, requests go to your service.",
-    description: "Confirm-dialog body for purging the edge cache",
+      "This action will remove all cached files from the edge so users receive the latest content. You can't undo this action.",
+    description:
+      "Confirm-dialog body for purging the edge cache (Render's words)",
+  },
+  "services.edgeCachingPurgeConfirmAction": {
+    message: "Confirm and purge",
+    description: "Primary button of the purge confirm dialog (Render's words)",
   },
   "services.edgeCachingPurged": {
     message: "Cache purge started.",
@@ -3090,25 +3120,26 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Confirm-dialog title when enabling edge caching from no-cache",
   },
-  "services.edgeCachingWidenConfirmTitle": {
-    message: "Cache all eligible files?",
-    description:
-      "Confirm-dialog title when widening edge caching from static files to all files",
-  },
-  "services.edgeCachingEnableStaticConfirmBody": {
+  "services.edgeCachingEnableConfirmHeaders": {
     message:
-      "Common static file responses without opt-out Cache-Control headers will be cached and shared across visitors. Set Cache-Control: no-store or private on any response that should not be cached. The cache is purged on every successful deploy.",
+      "Static assets will be cached at the edge based on your app's Cache-Control headers.",
     description:
-      "Confirm-dialog notices when enabling common static file edge caching",
+      "First paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableAllConfirmBody": {
-    message:
-      "Every eligible response without opt-out Cache-Control headers will be cached and shared across visitors. Make sure dynamic or authenticated routes set Cache-Control: no-store or private so they are not cached. The cache is purged on every successful deploy.",
-    description: "Confirm-dialog notices when enabling all-files edge caching",
+  "services.edgeCachingEnableConfirmRedeploy": {
+    message: "The cache will be purged automatically on redeploy.",
+    description:
+      "Second paragraph of the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmOrigin": {
+    message: "Cached responses will not reach your application server.",
+    description:
+      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
   },
   "services.edgeCachingEnableConfirmAction": {
-    message: "Confirm and save",
-    description: "Primary button label in the edge-caching confirmation dialog",
+    message: "Confirm",
+    description:
+      "Primary button of the Enable edge caching? dialog (Render's words); the choice is then saved with Save changes",
   },
   "services.edgeCachingPendingActivate": {
     message:
@@ -3121,26 +3152,6 @@ const enServices: Record<string, TranslationEntry> = {
       "Edge caching remains active until your next deploy applies the Free plan.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingRecentActivity": {
-    message: "Recent cache activity",
-    description:
-      "Heading for the compact recent edge-cache activity strip in Settings",
-  },
-  "services.edgeCachingViewAllEvents": {
-    message: "View all events",
-    description:
-      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
-  },
-  "services.edgeCachingActivityBy": {
-    message: "by {actor}",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings",
-  },
-  "services.edgeCachingActivityByYou": {
-    message: "by you",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
   },
   "services.runtimeLabel": {
     message: "Runtime",

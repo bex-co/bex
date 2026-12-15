@@ -4,6 +4,7 @@ import type { DataCenterRef } from "@/common/lib/data-center";
 import {
   ArrowRightLeft,
   ChevronDown,
+  Eraser,
   Plus,
   RotateCw,
   Tags,
@@ -34,11 +35,15 @@ import { SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS } from "@/features/notifications/
 import { ComputePlanSectionSkeleton } from "@/features/services/components/compute-plan-frames";
 import { FreeUsageNoticeSkeleton } from "@/features/services/components/free-service-notices";
 import { PaidOnlyFooterSkeleton } from "@/features/services/components/paid-only-section";
+import { EdgeCachingFileTypesHelp } from "@/features/services/components/edge-caching-copy";
 import {
   commandPromptPrefix,
   rootDirPrefix,
 } from "@/features/services/lib/format";
-import { edgeCachePlanState } from "@/features/services/lib/edge-cache-state";
+import {
+  EDGE_CACHE_PROFILE_COPY,
+  edgeCachePlanState,
+} from "@/features/services/lib/edge-cache-state";
 import {
   DEFAULT_SERVICE_PORT,
   settingsPort,
@@ -108,24 +113,6 @@ export type SettingsSkeletonService = SettingsSectionsService & {
 const PLACEHOLDER_SERVICE_ID = "srv-00000000000000000000";
 
 const TOUCH_SELECT_MIN_HEIGHT = "max-lg:min-h-11 pointer-coarse:min-h-11";
-
-const EDGE_CACHE_OPTIONS = [
-  {
-    key: "no-cache",
-    labelKey: "services.edgeCachingOptionNone",
-    descKey: "services.edgeCachingOptionNoneDesc",
-  },
-  {
-    key: "origin-controlled",
-    labelKey: "services.edgeCachingOptionStatic",
-    descKey: "services.edgeCachingOptionStaticDesc",
-  },
-  {
-    key: "origin-controlled-all",
-    labelKey: "services.edgeCachingOptionAll",
-    descKey: "services.edgeCachingOptionAllDesc",
-  },
-] as const;
 
 const DEPLOY_COMMAND_COPY = {
   start: {
@@ -1251,8 +1238,14 @@ function EdgeCachingCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
-  const { savedPaid, gated, pendingStop, pendingActivate } =
-    edgeCachePlanState(service);
+  const {
+    savedPaid,
+    savedProfile,
+    canPurge,
+    gated,
+    pendingStop,
+    pendingActivate,
+  } = edgeCachePlanState(service);
 
   return (
     <Card>
@@ -1262,37 +1255,16 @@ function EdgeCachingCardSkeleton({
       />
       <CardContent className="space-y-4">
         <div className="space-y-2">
-          <div className="relative w-fit text-sm font-medium">
-            <ReservedText>
-              {t("services.edgeCachingFileTypesLabel")}
-            </ReservedText>
-          </div>
-          <div className="grid grid-cols-1 gap-2">
-            {EDGE_CACHE_OPTIONS.map((option) => (
-              <div
-                key={option.key}
-                className="border-border flex items-start gap-3 rounded-lg border p-3 text-left"
-              >
-                <Skeleton className="mt-0.5 size-4 shrink-0 rounded-full" />
-                <span className="min-w-0 flex-1">
-                  <span className="relative block w-fit text-sm font-medium">
-                    <ReservedText>{t(option.labelKey)}</ReservedText>
-                  </span>
-                  <span className="relative block w-fit text-xs">
-                    <ReservedText>{t(option.descKey)}</ReservedText>
-                  </span>
-                </span>
-              </div>
-            ))}
-          </div>
-          {pendingStop || savedPaid ? (
+          <EditableFieldRowSkeleton
+            label={t("services.edgeCachingFileTypesLabel")}
+            hint={<EdgeCachingFileTypesHelp />}
+            selectLabel={t(EDGE_CACHE_PROFILE_COPY[savedProfile].labelKey)}
+            disabled={!savedPaid}
+          />
+          {pendingStop ? (
             <p className="relative w-fit text-sm">
               <ReservedText>
-                {t(
-                  pendingStop
-                    ? "services.edgeCachingPendingStop"
-                    : "services.edgeCachingPurgeOnDeploy",
-                )}
+                {t("services.edgeCachingPendingStop")}
               </ReservedText>
             </p>
           ) : null}
@@ -1304,22 +1276,34 @@ function EdgeCachingCardSkeleton({
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ReservedButton
-            variant="default"
-            size="sm"
-            className={TOUCH_TARGET_HEIGHT}
+        {canPurge ? (
+          <div
+            data-skeleton-row="edge-cache-last-purged"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           >
-            {t("services.edgeCachingSave")}
-          </ReservedButton>
-          <ReservedButton
-            variant="outline"
-            size="sm"
-            className={TOUCH_TARGET_HEIGHT}
-          >
-            {t("services.edgeCachingPurgeAction")}
-          </ReservedButton>
-        </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-1 text-sm font-medium">
+                <span className="relative">
+                  <ReservedText>
+                    {t("services.edgeCachingLastPurged")}
+                  </ReservedText>
+                </span>
+                <span aria-hidden="true" className="size-5" />
+              </div>
+              <div className="flex min-h-5 items-center text-xs">
+                <Skeleton className="h-4 w-32" />
+              </div>
+            </div>
+            <ReservedButton
+              variant="outline"
+              size="sm"
+              className={TOUCH_TARGET_HEIGHT}
+            >
+              <Eraser aria-hidden="true" />
+              {t("services.edgeCachingPurgeAction")}
+            </ReservedButton>
+          </div>
+        ) : null}
       </CardContent>
       {gated ? (
         <PaidOnlyFooterSkeleton message={t("services.edgeCachingPaidOnly")} />

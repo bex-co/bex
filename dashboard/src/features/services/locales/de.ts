@@ -3043,20 +3043,34 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingDescription": {
     message:
-      "Cache Antworten am Edge, damit wiederholte Anfragen ausgeliefert werden, ohne diesen Service zu erreichen.",
-    description: "Settings tab edge-caching section description",
+      "Liefere statische Inhalte am Edge aus, um die Performance zu verbessern und die Last auf deinem Service zu verringern.",
+    description:
+      "Settings tab edge-caching section description (Render's words, w1/m1127)",
   },
   "services.edgeCachingFileTypesLabel": {
     message: "Cachebare Dateitypen",
     description: "Edge-caching radio group label",
+  },
+  "services.edgeCachingFileTypesHelp": {
+    message:
+      "Lege fest, welche Dateitypen bex für deinen Service cachen darf. Mit {header}-Headern kannst du dieses Verhalten feinjustieren.",
+    description:
+      "Help under the Cacheable File Types label (Render's words with bex for Render, w1/m1127); {header} is the code-formatted Cache-Control header name",
+  },
+  "services.edgeCachingFileTypesEdit": {
+    message: "Cachebare Dateitypen bearbeiten",
+    description:
+      "Accessible label for the Cacheable File Types edit-pencil button",
   },
   "services.edgeCachingOptionNone": {
     message: "Keine",
     description: "Edge-caching option: no-cache profile",
   },
   "services.edgeCachingOptionNoneDesc": {
-    message: "Jede Antwort wird von deinem Service ausgeliefert.",
-    description: "Edge-caching no-cache option description",
+    message:
+      "Deaktiviere Edge-Caching und liefere alle Inhalte direkt von deinem Service aus.",
+    description:
+      "Edge-caching no-cache option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionStatic": {
     message: "Gängige statische Dateien",
@@ -3064,35 +3078,45 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingOptionStaticDesc": {
     message:
-      "Cache gängige statische Dateitypen wie CSS, JavaScript, Bilder und Schriftarten, sofern der Cache-Control-Header der Antwort nichts anderes vorgibt.",
-    description: "Edge-caching origin-controlled option description",
+      "Cacht nur Dateitypen, die üblicherweise statisch sind, etwa Bilder und PDFs. Einschließlich JS und CSS, aber nicht HTML oder JSON.",
+    description:
+      "Edge-caching origin-controlled option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionAll": {
-    message: "Alle Dateien",
-    description: "Edge-caching option: origin-controlled-all profile",
+    message: "Alle Dateien (fortgeschritten)",
+    description:
+      "Edge-caching option: origin-controlled-all profile (Render's words)",
   },
   "services.edgeCachingOptionAllDesc": {
     message:
-      "Cache jede geeignete Antwort, sofern ihr Cache-Control-Header nichts anderes vorgibt. Stelle sicher, dass dynamische Inhalte Cache-Control setzen, damit sie nicht gecacht werden.",
+      "Cacht alle Antworten dieses Service, sofern kein Cache-Control- oder Set-Cookie-Header es verhindert.",
     description:
-      "Edge-caching origin-controlled-all option description, with the dynamic-content warning",
-  },
-  "services.edgeCachingPurgeOnDeploy": {
-    message: "Der Cache wird bei jedem erfolgreichen Deployment geleert.",
-    description: "Note under the edge-caching options",
+      "Edge-caching origin-controlled-all option description in the open list (Render's words)",
   },
   "services.edgeCachingPaidOnly": {
     message: "Edge-Caching ist nur für kostenpflichtige Instanzen verfügbar.",
     description:
       "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
-  "services.edgeCachingSave": {
-    message: "Edge-Caching speichern",
-    description: "Edge-caching save button",
+  "services.edgeCachingLastPurged": {
+    message: "Zuletzt geleert",
+    description:
+      "Label of the row beside Purge cache that says when the edge cache was last purged (Render's words, w1/m1127)",
   },
-  "services.edgeCachingSaving": {
-    message: "Speichern…",
-    description: "Edge-caching save button while the mutation is in flight",
+  "services.edgeCachingLastPurgedHelp": {
+    message:
+      "Das Leeren des Caches macht gecachte Dateien sofort ungültig, damit die neuesten Inhalte angezeigt werden. Ideal nach Hotfixes oder bei veralteten Inhalten.",
+    description: "Tooltip on the Last purged label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingLastPurgedNever": {
+    message: "Nie",
+    description:
+      "Last purged value when nothing has purged the cache since caching was turned on (Render's words)",
+  },
+  "services.edgeCachingLastPurgedBy": {
+    message: "{time} von {member}",
+    description:
+      'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
   "services.edgeCachingSaved": {
     message: "Edge-Caching aktualisiert.",
@@ -3113,8 +3137,13 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingPurgeConfirmBody": {
     message:
-      "Jede gecachte Antwort wird verworfen. Bis der Cache wieder aufgewärmt ist, gehen Anfragen an deinen Service.",
-    description: "Confirm-dialog body for purging the edge cache",
+      "Diese Aktion entfernt alle gecachten Dateien vom Edge, damit Nutzer die neuesten Inhalte erhalten. Du kannst diese Aktion nicht rückgängig machen.",
+    description:
+      "Confirm-dialog body for purging the edge cache (Render's words)",
+  },
+  "services.edgeCachingPurgeConfirmAction": {
+    message: "Bestätigen und leeren",
+    description: "Primary button of the purge confirm dialog (Render's words)",
   },
   "services.edgeCachingPurged": {
     message: "Cache-Leerung gestartet.",
@@ -3129,25 +3158,27 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Confirm-dialog title when enabling edge caching from no-cache",
   },
-  "services.edgeCachingWidenConfirmTitle": {
-    message: "Alle geeigneten Dateien zwischenspeichern?",
-    description:
-      "Confirm-dialog title when widening edge caching from static files to all files",
-  },
-  "services.edgeCachingEnableStaticConfirmBody": {
+  "services.edgeCachingEnableConfirmHeaders": {
     message:
-      "Übliche statische Dateiantworten ohne ausschließende Cache-Control-Header werden zwischengespeichert und über Besucher hinweg geteilt. Setze Cache-Control: no-store oder private für Antworten, die nicht zwischengespeichert werden sollen. Der Cache wird bei jedem erfolgreichen Deployment geleert.",
+      "Statische Assets werden anhand der Cache-Control-Header deiner App am Edge gecacht.",
     description:
-      "Confirm-dialog notices when enabling common static file edge caching",
+      "First paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableAllConfirmBody": {
+  "services.edgeCachingEnableConfirmRedeploy": {
     message:
-      "Jede geeignete Antwort ohne ausschließende Cache-Control-Header wird zwischengespeichert und über Besucher hinweg geteilt. Stelle sicher, dass dynamische oder authentifizierte Routen Cache-Control: no-store oder private setzen, damit sie nicht zwischengespeichert werden. Der Cache wird bei jedem erfolgreichen Deployment geleert.",
-    description: "Confirm-dialog notices when enabling all-files edge caching",
+      "Der Cache wird bei einem erneuten Deployment automatisch geleert.",
+    description:
+      "Second paragraph of the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmOrigin": {
+    message: "Gecachte Antworten erreichen deinen Anwendungsserver nicht.",
+    description:
+      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
   },
   "services.edgeCachingEnableConfirmAction": {
-    message: "Bestätigen und speichern",
-    description: "Primary button label in the edge-caching confirmation dialog",
+    message: "Bestätigen",
+    description:
+      "Primary button of the Enable edge caching? dialog (Render's words); the choice is then saved with Save changes",
   },
   "services.edgeCachingPendingActivate": {
     message:
@@ -3160,26 +3191,6 @@ const deServices: Record<string, TranslationEntry> = {
       "Edge-Caching bleibt aktiv, bis dein nächstes Deployment den Free-Tarif anwendet.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingRecentActivity": {
-    message: "Letzte Cache-Aktivitäten",
-    description:
-      "Heading for the compact recent edge-cache activity strip in Settings",
-  },
-  "services.edgeCachingViewAllEvents": {
-    message: "Alle Ereignisse anzeigen",
-    description:
-      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
-  },
-  "services.edgeCachingActivityBy": {
-    message: "von {actor}",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings",
-  },
-  "services.edgeCachingActivityByYou": {
-    message: "von dir",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
   },
   "services.runtimeLabel": {
     message: "Runtime",

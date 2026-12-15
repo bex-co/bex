@@ -19,10 +19,10 @@ vi.mock("sonner", () => ({
 }));
 
 import {
-  EDGE_CACHE_EVENT_TYPES,
   useEdgeCache,
-  useEdgeCacheEvents,
+  useEdgeCacheLastPurge,
 } from "@/features/services/hooks/use-edge-cache";
+import { EdgeCacheLastPurgeDocument } from "@/graphql/definitions";
 
 beforeEach(() => {
   mockUseMutation.mockReset();
@@ -90,86 +90,114 @@ describe("useEdgeCache", () => {
   });
 });
 
-describe("useEdgeCacheEvents", () => {
-  it("queries the edge-cache event types within a 720h window and maps actor emails", () => {
+describe("useEdgeCacheLastPurge", () => {
+  it("asks for the newest deploy start, purge or enable, as Render's section does", () => {
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      refetch: vi.fn(),
+    });
+
+    const { result } = renderHook(() => useEdgeCacheLastPurge("srv-web"));
+
+    const [document, options] = mockUseQuery.mock.calls[0];
+    expect(document).toBe(EdgeCacheLastPurgeDocument);
+    const field = EdgeCacheLastPurgeDocument.definitions
+      .flatMap((d) => ("selectionSet" in d ? d.selectionSet.selections : []))
+      .find((s) => s.kind === "Field" && s.name.value === "serviceEvents");
+    const args = Object.fromEntries(
+      (field && "arguments" in field ? (field.arguments ?? []) : []).map(
+        (a) => [a.name.value, "value" in a.value ? a.value.value : null],
+      ),
+    );
+    expect(args.type).toBe(
+      "deploy_started,edge_cache_purged,edge_cache_enabled",
+    );
+    expect(args.limit).toBe("1");
+    expect(options.variables.serviceId).toBe("srv-web");
+    expect(options.skip).toBe(false);
+    // bex-api's widest event window, with no end, so an event made after the
+    // page opened is read too.
+    expect(Object.keys(options.variables).sort()).toEqual([
+      "serviceId",
+      "startTime",
+    ]);
+    const span = Date.now() - Date.parse(options.variables.startTime);
+    expect(span).toBeGreaterThanOrEqual(720 * 60 * 60 * 1000);
+    expect(span).toBeLessThan(720 * 60 * 60 * 1000 + 60_000);
+    // Loading before the first answer, so the row shows no "Never" yet.
+    expect(result.current.loading).toBe(true);
+    expect(result.current.lastPurge).toBeNull();
+  });
+
+  it("reads the newest event and refetches it on refresh", () => {
     const refetch = vi.fn().mockResolvedValue({});
     mockUseQuery.mockReturnValue({
       data: {
         serviceEvents: [
           {
-            id: "evt-1",
             type: "edge_cache_purged",
             timestamp: "2026-12-04T10:00:00Z",
             details: {
+              trigger: null,
               edgeCacheTrigger: {
-                user: { id: "usr-1", email: "alice@example.com" },
+                manual: true,
+                system: false,
+                user: {
+                  id: "usr-1",
+                  email: "alice@example.com",
+                  avatarDownload: { url: "https://avatars.example/a.png" },
+                },
               },
             },
           },
-          {
-            id: "evt-2",
-            type: "edge_cache_enabled",
-            timestamp: "2026-12-04T09:00:00Z",
-            details: { edgeCacheTrigger: { user: { id: "usr-2", email: "" } } },
-          },
-          null,
         ],
       },
       loading: false,
       refetch,
     });
 
-    const { result } = renderHook(() => useEdgeCacheEvents("srv-web"));
-
-    const [, options] = mockUseQuery.mock.calls[0];
-    expect(options.variables.serviceId).toBe("srv-web");
-    expect(options.variables.type).toBe(EDGE_CACHE_EVENT_TYPES);
-    expect(options.variables.limit).toBe(5);
-    const spanMs =
-      Date.parse(options.variables.endTime) -
-      Date.parse(options.variables.startTime);
-    expect(spanMs).toBe(720 * 60 * 60 * 1000);
+    const { result } = renderHook(() => useEdgeCacheLastPurge("srv-web"));
 
     expect(result.current.loading).toBe(false);
-    expect(result.current.events).toEqual([
-      {
-        id: "evt-1",
-        type: "edge_cache_purged",
-        timestamp: "2026-12-04T10:00:00Z",
-        actorEmail: "alice@example.com",
+    expect(result.current.lastPurge).toEqual({
+      timestamp: "2026-12-04T10:00:00Z",
+      by: {
+        email: "alice@example.com",
+        avatarURL: "https://avatars.example/a.png",
       },
-      {
-        id: "evt-2",
-        type: "edge_cache_enabled",
-        timestamp: "2026-12-04T09:00:00Z",
-        actorEmail: null,
-      },
-    ]);
-
+    });
     act(() => {
       result.current.refresh();
     });
     expect(refetch).toHaveBeenCalledTimes(1);
-    const refreshedVars = refetch.mock.calls[0][0];
-    expect(refreshedVars.serviceId).toBe("srv-web");
-    expect(refreshedVars.type).toBe(EDGE_CACHE_EVENT_TYPES);
-    expect(
-      Date.parse(refreshedVars.endTime) - Date.parse(refreshedVars.startTime),
-    ).toBe(720 * 60 * 60 * 1000);
-    expect(Date.parse(refreshedVars.endTime)).toBeGreaterThan(
-      Date.parse(options.variables.endTime),
-    );
   });
 
-  it("degrades silently to an empty list when data is unavailable", () => {
+  it("asks nothing for a service that caches nothing", () => {
+    const refetch = vi.fn();
+    mockUseQuery.mockReturnValue({ data: undefined, loading: false, refetch });
+
+    const { result } = renderHook(() =>
+      useEdgeCacheLastPurge("srv-web", false),
+    );
+
+    expect(mockUseQuery.mock.calls[0][1].skip).toBe(true);
+    act(() => {
+      result.current.refresh();
+    });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(result.current.lastPurge).toBeNull();
+  });
+
+  it("reads Never when the events cannot be read", () => {
     mockUseQuery.mockReturnValue({
       data: undefined,
       loading: false,
       refetch: vi.fn().mockRejectedValue(new Error("network")),
     });
 
-    const { result } = renderHook(() => useEdgeCacheEvents("srv-web"));
-    expect(result.current.events).toEqual([]);
+    const { result } = renderHook(() => useEdgeCacheLastPurge("srv-web"));
+    expect(result.current.lastPurge).toBeNull();
     expect(result.current.loading).toBe(false);
     expect(() => result.current.refresh()).not.toThrow();
   });

@@ -224,16 +224,14 @@ vi.mock("@/features/services/hooks/use-maintenance-mode", () => ({
 // Edge Caching section calls setCacheProfile/purgeServiceCache via Apollo;
 // mock it so section-presence assertions don't need an Apollo client.
 vi.mock("@/features/services/hooks/use-edge-cache", () => ({
-  EDGE_CACHE_RENDER_EVENT_TYPES:
-    "EdgeCacheEnabled,EdgeCacheDisabled,EdgeCachePurged",
   useEdgeCache: () => ({
     setCacheProfile: vi.fn(async () => true),
     purgeCache: vi.fn(async () => true),
     saving: false,
     purging: false,
   }),
-  useEdgeCacheEvents: () => ({
-    events: [],
+  useEdgeCacheLastPurge: () => ({
+    lastPurge: null,
     loading: false,
     refresh: vi.fn(),
   }),
@@ -816,8 +814,9 @@ describe("ServiceSettingsPage", () => {
     expect(await sectionHrefs()).toContain("#edge-caching");
     const section = document.getElementById("edge-caching")!;
     expect(
-      within(section).getByRole("radio", { name: /Common static files/ }),
-    ).toHaveAttribute("aria-checked", "true");
+      within(section).getByRole("combobox", { name: "Cacheable File Types" }),
+    ).toHaveTextContent(/^Common static files$/);
+    expect(section).toHaveTextContent("Last purgedNeverPurge cache");
   });
 
   // Render's Runtime picker is for a repo-backed service: bex-api's setRuntime
