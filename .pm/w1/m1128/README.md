@@ -33,5 +33,5 @@ Total: **9 tasks, about 4h30m**.
 - **Recommendation recorded in place of an open decision (not a user decision):** remove both dashboard controls, under [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): ADR018 records no sign-off for either. The alternative, keeping either control, needs the user's sign-off in its ADR018 row. The API's explicit port fields are left in place and recorded as awaiting sign-off (t005), as their retirement reaches API clients.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a service's port and shutdown delay are set where Render users set them, and the dashboard has no controls Render's lacks.
-- **Why now:** [w1/m1124](../blocked/m1124/README.md) and [w1/m1125](../blocked/m1125/README.md) reshape the same General card and section list.
+- **Why now:** [w1/m1124](../done/m1124/README.md) and [w1/m1125](../blocked/m1125/README.md) reshape the same General card and section list.
 - **Render parity:** included: the dashboard changes, and t001 may change API message text.
