@@ -3137,11 +3137,22 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 		return AppView{}, err
 	}
 
+	// Refuse at create what every later env write refuses: a malformed name
+	// or an unrepresentable value. This is a pure function of the requested
+	// spec, so it answers on its own merits before the billing gate below —
+	// as an invalid build-source create and custom domain do — never masked
+	// by the billing refusal a valid create meets. The duplicate-name probe
+	// and the repository check stay behind the gate: they are store and
+	// network lookups, not pure reads of the request.
+	if err := checkSpecEnv(desired.Env); err != nil {
+		return AppView{}, err
+	}
+
 	// Every check below, up to the dry-run return, is read-only — they run for
 	// a dry-run exactly as for the real create, so a preview never answers
 	// "would succeed" for a create the real call refuses (w8/045): the billing
-	// gate (402s included — real-create parity), the duplicate name, a reserved
-	// env key, an inaccessible repository, a registry credential that cannot
+	// gate (402s included — real-create parity), the duplicate name, an
+	// inaccessible repository, a registry credential that cannot
 	// apply, and the custom-domain gate (reserved/dashboard host, caps, a host
 	// another service owns). Only the writes after the return are skipped.
 	// A build source runs no instance, so no plan is billed for it, and it
@@ -3171,12 +3182,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	releasing := holder != nil && !holder.DeletionTimestamp.IsZero()
 	if holder != nil && !releasing {
 		return AppView{}, errServiceNameInUse(req.Name)
-	}
-
-	// Refuse at create what every later env write refuses: a malformed name
-	// or an unrepresentable value.
-	if err := checkSpecEnv(desired.Env); err != nil {
-		return AppView{}, err
 	}
 
 	// Refuse an inaccessible repository before anything is written (w4/105).

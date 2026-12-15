@@ -47,6 +47,8 @@ func TestInvalidBuildSourceCreateMeetsNoBillingGate(t *testing.T) {
 		{"git without a repo url", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: &BuildSourceGit{Runtime: "node"}}},
 		{"git docker context on a non-docker runtime", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Runtime: "node", DockerContext: "./app"}}},
 		{"git env var with both value and generateValue", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: validGit(), EnvVars: []envVarInput{{Key: "A", Value: "1", ValueSet: true, GenerateValue: true}}}},
+		{"git with a malformed env name", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: validGit(), EnvVars: []envVarInput{{Key: "BAD KEY", Value: "x"}}}},
+		{"git with a NUL env value", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: validGit(), EnvVars: []envVarInput{{Key: "QA", Value: "q\x00a"}}}},
 		{"image without a url", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Image: &BuildSourceImage{}}},
 		{"image owned by another workspace", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Image: &BuildSourceImage{OwnerID: "tea-other", ImageURL: "nginx:1"}}},
 		{"unknown region", CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Bad", Git: func() *BuildSourceGit { g := validGit(); g.Region = "atlantis"; return g }()}},
