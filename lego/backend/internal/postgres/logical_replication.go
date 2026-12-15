@@ -374,34 +374,15 @@ func requirePublishable(d *appv1alpha1.Database) error {
 		map[string]any{"database": d.Name, "status": status})
 }
 
-// checkLogicalReplicationRequest applies Render's prerequisites and the
-// request's own validity, reading nothing but the CR and the workspace plan,
-// and returns the spec it leads to.
+// checkLogicalReplicationRequest applies the request's own validity first —
+// live credentials, schema names, the subscription form, naming something to
+// enable: pure functions of the request and the fetched CR, so an invalid
+// enable answers its own 400 on any plan — then Render's stored-resource
+// prerequisites (a paid database plan, the minimum storage), then the
+// workspace plan feature gate last. It reads nothing but the CR and, for a
+// valid request, the workspace plan, and returns the spec it leads to.
 func (s *Service) checkLogicalReplicationRequest(ctx context.Context, d *appv1alpha1.Database, req LogicalReplicationRequest) (*logicalReplicationChange, error) {
-	workspace := d.Labels[core.LabelTenant]
 	params := map[string]any{"database": d.Name}
-	plan, ok, err := s.WorkspacePlanOf(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	// Fail closed: a workspace whose plan cannot be read gets nothing.
-	if !ok || !core.PlanIncludes(plan, core.FeatureLogicalReplication) {
-		message := "logical replication requires the Pro plan or higher; this database's workspace plan could not be read"
-		if ok && plan != "" {
-			message = core.PlanFeatureMessage(plan, core.FeatureLogicalReplication)
-		}
-		params["plan"] = plan
-		return nil, core.NewBadRequestError(LogicalReplicationPlanRequiredCode, message, params)
-	}
-	if isFreePlan(d.Spec.Plan) {
-		return nil, core.NewBadRequestError(LogicalReplicationFreePlanCode, "logical replication is not available for a free database; change it to a paid plan first", params)
-	}
-	storage := tiers.Postgres.EffectiveStorageGB(d.Spec.Plan, d.Spec.StorageGB, d.Status.AllocatedStorageGB)
-	if storage < tiers.PostgresLogicalReplicationMinStorageGB {
-		params["storageGB"], params["minStorageGB"] = storage, tiers.PostgresLogicalReplicationMinStorageGB
-		return nil, core.NewBadRequestError(LogicalReplicationStorageTooSmallCode,
-			fmt.Sprintf("logical replication requires at least %d GB of storage; this database has %d GB", tiers.PostgresLogicalReplicationMinStorageGB, storage), params)
-	}
 	change := &logicalReplicationChange{previous: d.Spec.LogicalReplication, next: &appv1alpha1.DatabaseLogicalReplication{}, subscription: -1, recovered: d.Spec.Recovery != nil}
 	if change.previous != nil {
 		change.next = change.previous.DeepCopy()
@@ -456,6 +437,28 @@ func (s *Service) checkLogicalReplicationRequest(ctx context.Context, d *appv1al
 	if !change.publisher && !change.subscriberRole && change.subscription < 0 {
 		return nil, core.NewBadRequestError(logicalReplicationInvalidRequestCode,
 			"name what to enable: a publisherRole and its schemas, a subscriberRole, or a subscription", params)
+	}
+	if isFreePlan(d.Spec.Plan) {
+		return nil, core.NewBadRequestError(LogicalReplicationFreePlanCode, "logical replication is not available for a free database; change it to a paid plan first", params)
+	}
+	storage := tiers.Postgres.EffectiveStorageGB(d.Spec.Plan, d.Spec.StorageGB, d.Status.AllocatedStorageGB)
+	if storage < tiers.PostgresLogicalReplicationMinStorageGB {
+		params["storageGB"], params["minStorageGB"] = storage, tiers.PostgresLogicalReplicationMinStorageGB
+		return nil, core.NewBadRequestError(LogicalReplicationStorageTooSmallCode,
+			fmt.Sprintf("logical replication requires at least %d GB of storage; this database has %d GB", tiers.PostgresLogicalReplicationMinStorageGB, storage), params)
+	}
+	plan, ok, err := s.WorkspacePlanOf(ctx, d.Labels[core.LabelTenant])
+	if err != nil {
+		return nil, err
+	}
+	// Fail closed: a workspace whose plan cannot be read gets nothing.
+	if !ok || !core.PlanIncludes(plan, core.FeatureLogicalReplication) {
+		message := "logical replication requires the Pro plan or higher; this database's workspace plan could not be read"
+		if ok && plan != "" {
+			message = core.PlanFeatureMessage(plan, core.FeatureLogicalReplication)
+		}
+		params["plan"] = plan
+		return nil, core.NewBadRequestError(LogicalReplicationPlanRequiredCode, message, params)
 	}
 	return change, nil
 }
