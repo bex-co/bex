@@ -1,6 +1,6 @@
 # w22 · m1129 — The control plane stops sending ~170 no-op Kubernetes API requests a second: the namespace reconciler reads before it writes
 
-**Worker:** worker22 **Goal:** bex-api's namespace reconciler converges every workspace's namespaces with a handful of LISTs a pass instead of a failed create and a GET per object, so the Kubernetes API servers and etcd stop spending most of their requests on writes that change nothing. **Status:** blocked (t001, t002, t004, t005 done in `a785066bc7`, live on production; t003's start sample is read and its hour ends at 2026-12-15T04:45Z)
+**Worker:** worker22 **Goal:** bex-api's namespace reconciler converges every workspace's namespaces with a handful of LISTs a pass instead of a failed create and a GET per object, so the Kubernetes API servers and etcd stop spending most of their requests on writes that change nothing. **Status:** done
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | A pass reads each managed kind once and writes only what is missing or differs — **DONE** | 1h30 | — |
 | [t002](done/t002.md) | The NetworkPolicy and RoleBinding prunes read the pass's snapshot, limited to the pass's own namespaces — **DONE** | 30m | t001 |
-| [t003](t003.md) | Production before and after, sampled from all three API servers | 45m | t001, t002 |
+| [t003](done/t003.md) | Production before and after, sampled from all three API servers — **DONE** | 45m | t001, t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 45m | t003 |
-| [t006](t006.md) | Closeout | 10m | t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t005 |
 
 Total: **6 tasks, ~3h55m**.
 
@@ -35,7 +35,7 @@ Total: **6 tasks, ~3h55m**.
 - **Cause:** `NamespaceReconciler.ReconcileOnce` (`lego/backend/internal/store/namespaces.go`) runs every 60 seconds (`defaultNamespaceResync`) on both replicas, started once in `lego/backend/cmd/api/main.go` with no lock. `applyObject` creates first and reads only on `AlreadyExists`. [w4/648](../../../w4/done/648.md) stopped the no-op Updates but kept the Create and the Get.
 - **Goal linkage:** pillars 1, 2 and 4 ([ADR008](../../../../docs/ADR008-vision.md)). Every API answer that reads Kubernetes, every operator reconcile, every deploy and the scheduler share these API servers and etcd.
 - **Expected outcome:** about 160 fewer API requests a second and most of etcd's write path freed. The reconciler's cost grows with the number of kinds, not with workspaces × objects × replicas. At 1,000 workspaces today's code would send about 1,900 requests a second.
-- **Why now:** it is the largest single load on the shared control plane, and it grows with every new workspace. [m1089](../m1089/README.md) t003's profile of bex-api may show this loop; if it does, it points here instead of filing a new item.
+- **Why now:** it is the largest single load on the shared control plane, and it grows with every new workspace. [m1089](../../blocked/m1089/README.md) t003's profile of bex-api may show this loop; if it does, it points here instead of filing a new item.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes. The namespaces, quotas and policies converge to the same objects.
 - **Considered and left out (2026-12-14):**
   - **One replica per pass through `RunExclusive`:** it is a try-lock held only while a pass runs (`lego/backend/internal/store/advisory.go`), and the replicas tick out of phase, so both would still run. After t001 a pass is about five LISTs, so two replicas cost about 0.17 requests a second together.
@@ -73,7 +73,7 @@ Total: **6 tasks, ~3h55m**.
   - etcd: 310.3 requests a second, 242.7 of them for the five kinds.
   - Prometheus, 24 hours to 03:10Z: each etcd member fsyncs its WAL 87.5–87.8 times a second. kube-apiserver uses 0.640 cores and etcd 0.571 cores across the three control-plane nodes. bex-api used 0.218 cores in the hour to 03:10Z.
 - **Early reads (these do not satisfy point 4, which needs the full hour):**
-  - In 80 seconds from the start sample, this reconciler sent no failed create. The five kinds took 0.19 LISTs a second. Their 1.7 GETs a second are mostly the operator's NetworkPolicy reads, answered 404 ([m1132](../m1132/README.md)).
+  - In 80 seconds from the start sample, this reconciler sent no failed create. The five kinds took 0.19 LISTs a second. Their 1.7 GETs a second are mostly the operator's NetworkPolicy reads, answered 404 ([m1132](../../blocked/m1132/README.md)).
   - In the same window, rolebindings took 2.44 `POST`→`409` a second with no GET after them. This reconciler reads after every 409, so these come from another controller. They match `leases` `POST`→`409` one for one (2.44 a second; since boot, 0.100 against rolebindings' 0.09 excess of POSTs over GETs). CNPG's Cluster reconcile ran at four times its usual rate in the window (`clusters` GET 11.2 a second against 2.7 since boot).
   - Prometheus, the 25 minutes to 03:55Z: WAL fsyncs fell to 18.7–18.9 a second per member. kube-apiserver used 0.41 cores, etcd 0.26 cores and bex-api 0.059 cores.
 - **Next (t003, then t006):**
@@ -82,3 +82,50 @@ Total: **6 tasks, ~3h55m**.
   - Write the before and after table here and check point 4.
   - Count the rolebindings creates that track `leases` `POST`→`409` apart from the reconciler's own. If they keep the sum at or above 0.1 a second, name them as what remains.
 
+
+## Unblock record (2026-12-15T05:44Z)
+
+- **Finding (verified on production):** the date gate `2026-12-15T04:50Z` has passed, so t003 resumes.
+  - Pin `8332ebf9be91` is still production's newest and carries `a785066bc7`. It does not carry m1132's `434f98c80f`, so the operator's reads in the window come from the old code.
+  - Both bex-api pods still run `bex-operator@sha256:82f2faa1…`, started 03:18:34Z and 03:18:48Z and not restarted since.
+  - All three API servers kept the start times the start sample names, so that sample holds.
+
+## Production before and after (t003, 2026-12-15)
+
+- **End sample.** Read the same way as the start sample, 119.4 to 119.5 minutes after it on each server:
+
+  | server started | read at | total | POST | POST→409 | GET | LIST | request s | etcd | etcd, 5 kinds |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 2026-12-11T08:55:17Z | 05:44:55.0Z | 32589405 | 11296333 | 11295950 | 11404570 | 3491584 | 100671 | 44163915 | 37519189 |
+  | 2026-12-11T08:58:57Z | 05:44:56.7Z | 19927667 | 5062698 | 5062117 | 5224663 | 1554727 | 50945 | 24793634 | 16954572 |
+  | 2026-12-11T09:02:14Z | 05:44:53.4Z | 24991450 | 7402957 | 7402489 | 7697704 | 2325434 | 76498 | 33140205 | 24883636 |
+
+- **Before and after.** After is the fleet's sum over the two hours between the samples. Before is the unblock record's since-boot rate. For Prometheus, before is the 24 hours to 03:10Z (bex-api: the hour to 03:10Z), and after is the same two hours, with the hour to 05:45Z in brackets.
+
+  | | before | after | change |
+  | --- | --- | --- | --- |
+  | API requests a second, all | 235.2 | 90.2 | −145.0 |
+  | the five kinds, every verb | 169.8 | 3.6 | −166.2 |
+  | the five kinds, `POST`→`409` | 72.7 | 0.408, all CloudNativePG's | −72.3 |
+  | the five kinds, GET | 74.4 | 2.62, of which 1.95 are the operator's NetworkPolicy 404s ([m1132](../../blocked/m1132/README.md)) | −71.8 |
+  | the five kinds, LIST | 22.5 | 0.29 | −22.2 |
+  | request seconds a second, WATCH and CONNECT left out | 0.692 | 0.282 | −59% |
+  | the five kinds' request seconds a second | 0.518 | 0.016 | −97% |
+  | etcd requests a second from the API servers | 310.3 | 96.9 | −69% |
+  | the five kinds' etcd requests a second | 242.7 | 4.54 | −98% |
+  | etcd WAL fsyncs a second, per member | 87.5–87.8 | 18.8–19.0 (16.6–16.8) | −78% |
+  | kube-apiserver cores, three control-plane nodes | 0.640 | 0.433 (0.394) | −32% |
+  | etcd cores, three control-plane nodes | 0.571 | 0.264 (0.242) | −54% |
+  | bex-api cores, both replicas | 0.218 | 0.103 (0.105) | −53% |
+
+- **Point 4, failed creates: 0.408 a second, every one CloudNativePG's. This reconciler sends none, so its share is under the 0.1 bar; the rest is named below and filed.**
+  - namespaces, networkpolicies, resourcequotas and limitranges took no `POST`→`409` in the two hours. The five kinds' other `POST`s, about one a minute, each created an object (201).
+  - Every failed create was a RoleBinding, all on one of the three servers. CloudNativePG 1.30.1's Cluster reconcile creates its RoleBinding and then its primary Lease on every pass, and ignores `AlreadyExists` (`internal/controller/cluster_create.go` `createRoleBinding`, `internal/controller/primary_lease.go` `reconcilePrimaryLease`; upstream `main` is the same).
+  - On that server, the rolebindings and leases `POST`→`409` counters each rose by exactly 2,924. This reconciler reads after any 409, and rolebindings took only 45 GETs in the window.
+  - These creates came in bursts while CloudNativePG worked through failovers, switchovers and restarts, until about 04:50Z by its log. From 05:45:39Z to 05:52:43Z the five kinds took no `POST`→`409` on any server.
+  - The same creates ran at 0.0998 a second since the servers started, so they were already inside the before's 72.7. No item owned them: [w22/098](../../098.md) does now.
+- **Point 4, fleet: holds.** 90.2 a second is 145.0 below 235.2, and 145.8 below the evidence's 236, against a bar of at least 140.
+  - The five kinds fell by 166.2 a second. The rest of the fleet ran 21.2 a second above its since-boot rate in this window, none of it this milestone's: secrets GETs +7.4, App `PUT`s +3.4, middleware GETs +1.2, CloudNativePG Cluster GETs +1.1.
+  - From 05:45:39Z to 05:52:43Z the fleet answered 63.2 a second.
+- **etcd and CPU.** Before is a 24-hour average and after a 2-hour one, so time of day is not controlled. WAL fsyncs fell to under a quarter, in line with the five kinds' 98% fewer etcd requests.
+- **How to repeat it:** read `kubectl get --raw /metrics` through the load balancer until all three `process_start_time_seconds` values are seen, sum the series the start sample's notes name, and diff per server. Prometheus: `rate(etcd_disk_wal_fsync_duration_seconds_bucket{le="+Inf"}[2h])` and `sum by (container)(rate(container_cpu_usage_seconds_total{namespace="kube-system",container=~"kube-apiserver|etcd"}[2h]))`.
