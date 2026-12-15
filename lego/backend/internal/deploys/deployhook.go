@@ -417,6 +417,31 @@ func (s *Service) DeployHookHandler() http.Handler {
 		if !s.reserveServiceDeploy(r.Context(), w, a, tokenState) {
 			return
 		}
+		// Render: "Deploying a specific commit through the Dashboard or a
+		// deploy hook disables auto-deploys" (w4/m431), so a ref pins the
+		// commit and turns auto-deploy off in the same write.
+		ref := r.URL.Query().Get("ref")
+		params := TriggerParams{
+			CommitID:          ref,
+			ImageURL:          r.URL.Query().Get("imgURL"),
+			DisableAutoDeploy: ref != "",
+		}
+		// Validation first, in triggerFetched's own order (deleting, then
+		// validateTrigger), as the authenticated Trigger verb's: a suspended
+		// service, a ref this service cannot build, or an unusable imgURL is
+		// refused on its own merits, never masked by the billing refusal a
+		// valid hook meets below. Both checks are pure reads of the fetched
+		// App and the query params, so triggerFetched re-judging them on the
+		// same App cannot diverge. The token already named this service, so
+		// the refusal discloses nothing the non-enforced path would not.
+		if err := core.NotFoundIfDeleting(a); err != nil {
+			core.WriteErr(w, inHookVocabulary(err))
+			return
+		}
+		if err := s.validateTrigger(core.AppPublicName(a), a, params); err != nil {
+			core.WriteErr(w, inHookVocabulary(err))
+			return
+		}
 		// codex #6: enforce the same billing lifecycle gate as the authenticated
 		// Trigger verb — a delinquent workspace must not trigger builds via an
 		// unguessable deploy-hook URL.
@@ -424,15 +449,7 @@ func (s *Service) DeployHookHandler() http.Handler {
 			core.WriteErr(w, err)
 			return
 		}
-		// Render: "Deploying a specific commit through the Dashboard or a
-		// deploy hook disables auto-deploys" (w4/m431), so a ref pins the
-		// commit and turns auto-deploy off in the same write.
-		ref := r.URL.Query().Get("ref")
-		d, err := s.triggerFetched(r.Context(), core.AppPublicName(a), a, TriggerParams{
-			CommitID:          ref,
-			ImageURL:          r.URL.Query().Get("imgURL"),
-			DisableAutoDeploy: ref != "",
-		}, store.TriggerDeployHook)
+		d, err := s.triggerFetched(r.Context(), core.AppPublicName(a), a, params, store.TriggerDeployHook)
 		if err != nil {
 			core.WriteErr(w, inHookVocabulary(err))
 			return

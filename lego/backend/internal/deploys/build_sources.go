@@ -271,6 +271,19 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
+	// Validation first, in triggerFetched's own order (deleting, then
+	// validateTrigger), as Trigger's: a suspended carrier or a commit this
+	// source cannot build is refused on its own merits, never masked by the
+	// billing refusal a valid build meets below. Both checks are pure reads
+	// of the fetched carrier and the request, so triggerFetched re-judging
+	// them on the same App cannot diverge; target resolution (a lookup)
+	// stays behind the gate with it.
+	if err := core.NotFoundIfDeleting(carrier); err != nil {
+		return TriggerBuildResult{}, err
+	}
+	if err := s.validateTrigger(id, carrier, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}); err != nil {
+		return TriggerBuildResult{}, err
+	}
 	if err := s.RequireBillingMutation(ctx, carrier.Labels[core.LabelTenant]); err != nil {
 		return TriggerBuildResult{}, err
 	}
