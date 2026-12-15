@@ -1,6 +1,6 @@
-# w2 · m1196 — An exported usage hour never changes: one replica meters at a time, and every writer leaves a row Stripe has seen alone
+# w2 · m1199 — An exported usage hour never changes: one replica meters at a time, and every writer leaves a row Stripe has seen alone
 
-**Worker:** worker2 **Goal:** once a `usage_hourly` row has been sent to Stripe, nothing in bex changes it. Today that holds only by timing (the 48-hour seal) and convention, not by construction. After this milestone the usage rollup runs on one replica at a time, on ticks aligned to the hour. Overwrite writers refuse a row that has been attempted or emitted. Additive writers move a late amount into the open hour, as agent-model usage already does, and a database trigger backs both up. Any write that reaches an exported row is counted and alerts. It is the prerequisite for exporting before 48 hours ([w2/m1197](../m1197/README.md)), and it closes today's double-replica race on its own. **Status:** todo
+**Worker:** worker2 **Goal:** once a `usage_hourly` row has been sent to Stripe, nothing in bex changes it. Today that holds only by timing (the 48-hour seal) and convention, not by construction. After this milestone the usage rollup runs on one replica at a time, on ticks aligned to the hour. Overwrite writers refuse a row that has been attempted or emitted. Additive writers move a late amount into the open hour, as agent-model usage already does, and a database trigger backs both up. Any write that reaches an exported row is counted and alerts. It is the prerequisite for exporting before 48 hours ([w2/m1200](../m1200/README.md)), and it closes today's double-replica race on its own. **Status:** todo
 
 ## Tasks (in order)
 
@@ -32,7 +32,7 @@ Total: **10 tasks, ~8h25m**.
 
 ## Source + Goal linkage
 
-- **Source:** the user's question on 2026-12-15 UTC why bex waits 48 hours before sending usage to Stripe, and the research that followed. Three independent agents (a design read, an adversarial hunt for late writes, and a production measurement) checked the code and 30 days of production data. `/pm to w2` filed the result with [w2/m1197](../m1197/README.md).
+- **Source:** the user's question on 2026-12-15 UTC why bex waits 48 hours before sending usage to Stripe, and the research that followed. Three independent agents (a design read, an adversarial hunt for late writes, and a production measurement) checked the code and 30 days of production data. `/pm to w2` filed the result with [w2/m1200](../m1200/README.md).
 - **The protection is conventional today.**
   - The emitter sends a row once `window_start < now − 48h` (`lego/backend/internal/billing/emitter.go:211`, `store/billing.go:168`).
   - Nothing stops a later write to it. Only agent-model usage guards on export state (`store/agent_model_usage.go:165`).
@@ -49,6 +49,6 @@ Total: **10 tasks, ~8h25m**.
 - **Real rewriters exist.** The disk meter re-meters every disk row from its oldest hole forward (`usage/service.go:2058–2080`). The custom-domain meter re-meters a window whose cursor failed to advance (`usage/custom_domains.go:104–138`).
 - **Goal linkage:** [ADR040](../../../docs/ADR040-billing-metronome.md) §3: an exported row is final, and the invoice bills what the usage page shows ([ADR008](../../../docs/ADR008-vision.md)).
 - **Expected outcome:** "exported means final" is enforced by the code and the database. Any breach is visible, and the double-replica tier race is gone.
-- **Why now:** [w2/m1197](../m1197/README.md) cuts the export delay from 48 hours to minutes, which removes the timing margin that hides these writes today. The tier race can double-bill now.
+- **Why now:** [w2/m1200](../m1200/README.md) cuts the export delay from 48 hours to minutes, which removes the timing margin that hides these writes today. The tier race can double-bill now.
 - **Dedupe:** `pm-search` for watermark, seal horizon, export latency, `SEAL_HOURS` and late writes (2026-12-15) found only [w2/m1178](../m1178/README.md), which this milestone serves. `w9/m1191` is about meter-value digits, not export timing.
 - **Render parity is omitted:** an internal metering and export mechanism. REST, GraphQL, MCP and the dashboard are unchanged.
