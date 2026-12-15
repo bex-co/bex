@@ -245,13 +245,21 @@ const ruCommon: Record<string, TranslationEntry> = {
     message: "Документация",
     description: "Topbar help-menu link to bex documentation",
   },
-  "common.topbarCliGuide": {
-    message: "Руководство по CLI",
-    description: "Topbar help-menu link to the bex CLI guide",
+  "common.topbarApiReference": {
+    message: "Справочник API",
+    description: "Topbar help-menu link to the bex API reference",
   },
-  "common.topbarRepository": {
-    message: "Репозиторий на GitHub",
-    description: "Topbar help-menu link to the bex source repository",
+  "common.topbarMcpServer": {
+    message: "MCP-сервер",
+    description: "Topbar help-menu link to the bex MCP server docs",
+  },
+  "common.topbarCommunity": {
+    message: "Сообщество",
+    description: "Topbar help-menu link to the bex community (Discord)",
+  },
+  "common.topbarFeedback": {
+    message: "Обратная связь",
+    description: "Topbar help-menu link to file feedback as a GitHub issue",
   },
   "common.topbarWorkspaceSettings": {
     message: "Настройки рабочего пространства",

@@ -219,21 +219,43 @@ beforeEach(() => {
 });
 
 describe("dashboard topbar navigation", () => {
-  it("links to the bex docs and CLI guide", async () => {
+  it("lists Render's Help entries in order, a divider, then Contact support", async () => {
     const user = userEvent.setup();
     render(<HelpMenu />);
 
     await user.click(
       screen.getByRole("button", { name: "Help and resources" }),
     );
+    await screen.findByRole("menuitem", { name: "Documentation" });
 
+    const items = screen.getAllByRole("menuitem");
     expect(
-      await screen.findByRole("menuitem", { name: "Documentation" }),
-    ).toHaveAttribute("href", "https://bex.co/docs");
-    expect(screen.getByRole("menuitem", { name: "CLI guide" })).toHaveAttribute(
-      "href",
-      "https://bex.co/docs/cli",
-    );
+      items.map((item) => [item.textContent, item.getAttribute("href")]),
+    ).toEqual([
+      ["Documentation", "https://bex.co/docs"],
+      ["API reference", "https://bex.co/docs/platform/api-reference"],
+      ["MCP Server", "https://bex.co/docs/mcp-server"],
+      ["Community", "https://discord.gg/eWZvE4RSBw"],
+      ["Feedback", "https://github.com/bex-co/bex/issues/new"],
+      ["Contact support", "mailto:support@bex.co"],
+    ]);
+    for (const item of items.slice(0, 5)) {
+      expect(item).toHaveAttribute("target", "_blank");
+    }
+    expect(items[5]).not.toHaveAttribute("target");
+    const separators = screen.getAllByRole("separator");
+    expect(separators).toHaveLength(1);
+    expect(
+      items[4].compareDocumentPosition(separators[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      separators[0].compareDocumentPosition(items[5]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("menuitem", { name: "CLI guide" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows a switchable project / environment / service hierarchy", async () => {

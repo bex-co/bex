@@ -239,13 +239,21 @@ const ptCommon: Record<string, TranslationEntry> = {
     message: "Documentação",
     description: "Topbar help-menu link to bex documentation",
   },
-  "common.topbarCliGuide": {
-    message: "Guia da CLI",
-    description: "Topbar help-menu link to the bex CLI guide",
+  "common.topbarApiReference": {
+    message: "Referência da API",
+    description: "Topbar help-menu link to the bex API reference",
   },
-  "common.topbarRepository": {
-    message: "Repositório do GitHub",
-    description: "Topbar help-menu link to the bex source repository",
+  "common.topbarMcpServer": {
+    message: "Servidor MCP",
+    description: "Topbar help-menu link to the bex MCP server docs",
+  },
+  "common.topbarCommunity": {
+    message: "Comunidade",
+    description: "Topbar help-menu link to the bex community (Discord)",
+  },
+  "common.topbarFeedback": {
+    message: "Feedback",
+    description: "Topbar help-menu link to file feedback as a GitHub issue",
   },
   "common.topbarWorkspaceSettings": {
     message: "Configurações do workspace",

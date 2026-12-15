@@ -1,7 +1,14 @@
 import { useEffect, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import { CircleHelp, Library, SquareTerminal } from "lucide-react";
-import { GithubIcon } from "@/common/components/github-icon";
+import {
+  BookOpen,
+  CircleHelp,
+  LifeBuoy,
+  Library,
+  MessageSquare,
+  Plug,
+  Users,
+} from "lucide-react";
 import { Authenticated } from "@/common/components/authenticated";
 import { UserNav } from "@/common/components/user-nav.tsx";
 import { Button } from "@/common/components/ui/button";
@@ -9,10 +16,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { SidebarTrigger, useSidebar } from "@/common/components/ui/sidebar.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { supportMailto } from "@/common/lib/support";
 import { cn } from "@/common/lib/utils/utils";
 import { DashboardBreadcrumbs } from "./dashboard-breadcrumbs";
 import { GlobalSearch } from "./global-search";
@@ -92,19 +101,50 @@ export function HelpMenu() {
           </a>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <a href="https://bex.co/docs/cli" target="_blank" rel="noreferrer">
-            <SquareTerminal />
-            {t("common.topbarCliGuide")}
+          <a
+            href="https://bex.co/docs/platform/api-reference"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <BookOpen />
+            {t("common.topbarApiReference")}
           </a>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <a
-            href="https://github.com/bex-co/bex"
+            href="https://bex.co/docs/mcp-server"
             target="_blank"
             rel="noreferrer"
           >
-            <GithubIcon />
-            {t("common.topbarRepository")}
+            <Plug />
+            {t("common.topbarMcpServer")}
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a
+            href="https://discord.gg/eWZvE4RSBw"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <Users />
+            {t("common.topbarCommunity")}
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a
+            href="https://github.com/bex-co/bex/issues/new"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <MessageSquare />
+            {t("common.topbarFeedback")}
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <a href={supportMailto()}>
+            <LifeBuoy />
+            {t("common.contactSupportSentence")}
           </a>
         </DropdownMenuItem>
       </DropdownMenuContent>

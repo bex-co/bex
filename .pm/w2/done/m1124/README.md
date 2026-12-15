@@ -42,7 +42,7 @@ Total: **9 tasks, ~5h25m**.
   - `w34-routine/002` has waited since 2026-11-21 for exactly this channel.
 - **Assumption (the user's, not a worker's):** mail to `support@bex.co` reaches someone. `bex.co` has Cloudflare MX records, but DNS does not show whether Email Routing has a `support@` rule. A worker does not create mail routes; if a test mail cannot be confirmed, record that in t006 and ship the links anyway (the address is the user's decision).
 - **Not here:**
-  - the Help menu's entries: [w2/131](../../131.md);
+  - the Help menu's entries: [w2/131](../../done/131.md);
   - ADR018's Help & support row and the pricing ledger's Email/Chat rows: [w2/132](../../132.md);
   - bex.co's own help pages in `bex-co/eden-cms-v2`, which are not filed because pushing there needs the user's permission (the gate of `w4/730`);
   - plain-text "contact support" in API error messages (`lego/backend/internal/sandbox/service.go`, `lego/backend/internal/apps/disks.go`, `lego/operator/internal/controller/build_failure.go`), which are API text, not dashboard links;

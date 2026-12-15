@@ -229,13 +229,21 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "ドキュメント",
     description: "Topbar help-menu link to bex documentation",
   },
-  "common.topbarCliGuide": {
-    message: "CLI ガイド",
-    description: "Topbar help-menu link to the bex CLI guide",
+  "common.topbarApiReference": {
+    message: "API リファレンス",
+    description: "Topbar help-menu link to the bex API reference",
   },
-  "common.topbarRepository": {
-    message: "GitHub リポジトリ",
-    description: "Topbar help-menu link to the bex source repository",
+  "common.topbarMcpServer": {
+    message: "MCP サーバー",
+    description: "Topbar help-menu link to the bex MCP server docs",
+  },
+  "common.topbarCommunity": {
+    message: "コミュニティ",
+    description: "Topbar help-menu link to the bex community (Discord)",
+  },
+  "common.topbarFeedback": {
+    message: "フィードバック",
+    description: "Topbar help-menu link to file feedback as a GitHub issue",
   },
   "common.topbarWorkspaceSettings": {
     message: "ワークスペース設定",

@@ -229,13 +229,21 @@ const koCommon: Record<string, TranslationEntry> = {
     message: "문서",
     description: "Topbar help-menu link to bex documentation",
   },
-  "common.topbarCliGuide": {
-    message: "CLI 가이드",
-    description: "Topbar help-menu link to the bex CLI guide",
+  "common.topbarApiReference": {
+    message: "API 레퍼런스",
+    description: "Topbar help-menu link to the bex API reference",
   },
-  "common.topbarRepository": {
-    message: "GitHub 저장소",
-    description: "Topbar help-menu link to the bex source repository",
+  "common.topbarMcpServer": {
+    message: "MCP 서버",
+    description: "Topbar help-menu link to the bex MCP server docs",
+  },
+  "common.topbarCommunity": {
+    message: "커뮤니티",
+    description: "Topbar help-menu link to the bex community (Discord)",
+  },
+  "common.topbarFeedback": {
+    message: "피드백",
+    description: "Topbar help-menu link to file feedback as a GitHub issue",
   },
   "common.topbarWorkspaceSettings": {
     message: "워크스페이스 설정",

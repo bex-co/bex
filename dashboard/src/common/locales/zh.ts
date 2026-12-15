@@ -228,13 +228,21 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "文档",
     description: "Topbar help-menu link to bex documentation",
   },
-  "common.topbarCliGuide": {
-    message: "CLI 指南",
-    description: "Topbar help-menu link to the bex CLI guide",
+  "common.topbarApiReference": {
+    message: "API 参考",
+    description: "Topbar help-menu link to the bex API reference",
   },
-  "common.topbarRepository": {
-    message: "GitHub 仓库",
-    description: "Topbar help-menu link to the bex source repository",
+  "common.topbarMcpServer": {
+    message: "MCP 服务器",
+    description: "Topbar help-menu link to the bex MCP server docs",
+  },
+  "common.topbarCommunity": {
+    message: "社区",
+    description: "Topbar help-menu link to the bex community (Discord)",
+  },
+  "common.topbarFeedback": {
+    message: "反馈",
+    description: "Topbar help-menu link to file feedback as a GitHub issue",
   },
   "common.topbarWorkspaceSettings": {
     message: "工作区设置",
