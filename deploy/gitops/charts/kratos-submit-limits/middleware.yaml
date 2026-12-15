@@ -13,9 +13,9 @@
 # caller's own entries (traefik.values.yaml, w8/402).
 #
 # The buckets live in each Traefik pod's memory, per router: production's two
-# edge pods and its two entrypoints each count apart, and a configuration
-# reload, or a client idle for one refill period, starts a full bucket
-# (docs/ADR012-auth.md §8h). Delivered a sync wave ahead of the IngressRoutes
+# edge pods each count apart, and a configuration reload, or a client idle
+# for one refill period, starts a full bucket (docs/ADR012-auth.md §8h). Only
+# the websecure routes use them; the web routes redirect (kratos-submit-https). Delivered a sync wave ahead of the IngressRoutes
 # that use them, as Hydra's cli-dashboard-redirect is.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -97,3 +97,19 @@ spec:
       - https://dashboard.bex.co
     accessControlAllowCredentials: true
     addVaryHeader: true
+---
+# The four submits over plain HTTP (w7/107): Traefik's stock redirectScheme
+# answers each 307 to the same https URL, so the browser repeats the POST
+# with its body on websecure, where its budget is, and the route's service,
+# noop@internal, never forwards it to Kratos. permanent: false is what gives
+# 307 for a POST (308 if true), the code bex's tenant redirect sends.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-submit-https
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: false

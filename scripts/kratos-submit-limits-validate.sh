@@ -6,8 +6,11 @@
 #   1. route exactly the four submits, POST /self-service/{login,registration,
 #      recovery,verification} on Kratos's public host, through the CORS
 #      headers and that flow's own RateLimit, to Kratos's public Service, on
-#      both entrypoints (websecure on Kratos's certificate, and web, which
-#      Kratos's own Ingress also serves), with the same routes on each;
+#      websecure with Kratos's certificate; and answer the same four on web,
+#      which Kratos's own Ingress also serves, with the stock redirectScheme's
+#      307 to https and noop@internal, never Kratos (w7/107: a budgeted web
+#      route would be a second budget per client, and no web route would let
+#      the submits reach Kratos unbudgeted);
 #   2. key every RateLimit on True-Client-IP alone, which the entrypoints'
 #      bex-client-ip-headers sanitizer sets to the real client (never
 #      X-Forwarded-For, whose entries a caller writes), with a positive
@@ -16,9 +19,10 @@
 #      the edge's 429;
 #   4. be delivered by the kratos Application.
 #
-# A budget on any other route, a forged-header key, a missing entrypoint or a
-# route left unbudgeted is silent until someone guesses a password or bombs
-# an inbox, so each fails here. Called by scripts/gitops-validate.sh;
+# A budget on any other route, a forged-header key, a missing entrypoint, a
+# web route that forwards to Kratos or a route left unbudgeted is silent
+# until someone guesses a password or bombs an inbox, so each fails here.
+# Called by scripts/gitops-validate.sh;
 # scripts/kratos-submit-limits-validate.test.sh drives it against mutated
 # copies via CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES / KRATOS_APP.
 # Requires: kubectl (kustomize), yq v4.
@@ -42,18 +46,21 @@ host="$(yq -N '.ingress.public.hosts[0].host' "$KRATOS_VALUES")"
 cert="$(yq -N '.ingress.public.tls[0].secretName' "$KRATOS_VALUES")"
 
 # --- 1. the routes ----------------------------------------------------------
-want_routes=""
+want_routes="" want_http_routes=""
 for flow in "${FLOWS[@]}"; do
-  want_routes+="Host(\`$host\`) && Method(\`POST\`) && Path(\`/self-service/$flow\`)|kratos-submit-cors,kratos-$flow-submits|kratos-public:http"$'\n'
+  match="Host(\`$host\`) && Method(\`POST\`) && Path(\`/self-service/$flow\`)"
+  want_routes+="$match|kratos-submit-cors,kratos-$flow-submits|kratos-public:http"$'\n'
+  want_http_routes+="$match|kratos-submit-https|noop@internal:TraefikService"$'\n'
 done
 want_routes="${want_routes%$'\n'}"
+want_http_routes="${want_http_routes%$'\n'}"
 
 # One rendered object, by kind and name, as its own document.
 object() { yq "select(.kind == \"$1\" and .metadata.name == \"$2\")" <<<"$render"; }
 
 routes_of() {
   object IngressRoute "$1" | yq -N '.spec.routes[] |
-    .match + "|" + ([.middlewares[].name] | join(",")) + "|" + ([.services[] | .name + ":" + (.port | tostring)] | join(","))'
+    .match + "|" + ([.middlewares[].name] | join(",")) + "|" + ([.services[] | .name + ":" + ((.port // .kind) | tostring)] | join(","))'
 }
 
 ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|" + (.spec.tls.secretName // "no-tls")' <<<"$render" | sort)"
@@ -61,11 +68,18 @@ want_ingressroutes="kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecur
 [ "$ingressroutes" = "$want_ingressroutes" ] \
   || bad "the submit IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves)"
 
-for route in kratos-submits kratos-submits-http; do
-  got="$(routes_of "$route")"
-  [ "$got" = "$want_routes" ] \
-    || bad "$route routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through the CORS headers and its own budget to Kratos:"$'\n'"$want_routes"
-done
+got="$(routes_of kratos-submits)"
+[ "$got" = "$want_routes" ] \
+  || bad "kratos-submits routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through the CORS headers and its own budget to Kratos:"$'\n'"$want_routes"
+got="$(routes_of kratos-submits-http)"
+[ "$got" = "$want_http_routes" ] \
+  || bad "kratos-submits-http routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each redirected to https and never forwarded to Kratos:"$'\n'"$want_http_routes"
+
+redirect="$(object Middleware kratos-submit-https | yq -N '[((.spec // {}) | keys | join(",")),
+   ((.spec.redirectScheme // {}) | to_entries | map(.key + "=" + (.value | tostring)) | sort | join(",")),
+   .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
+[ "$redirect" = "redirectScheme|permanent=false,scheme=https|-1" ] \
+  || bad "kratos-submit-https is '$redirect' (want a redirectScheme to https alone, permanent: false so a POST gets 307 and keeps its body, at sync wave -1)"
 
 # --- 2. the budgets ---------------------------------------------------------
 limiters="$(yq -N 'select(.kind == "Middleware" and .spec.rateLimit != null) | .metadata.name' <<<"$render" | sort)"

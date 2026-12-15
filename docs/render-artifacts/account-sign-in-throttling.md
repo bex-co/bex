@@ -51,8 +51,8 @@ The buckets are Traefik's own, held in memory, so they are looser than the table
 
 - **Idle reset.** A client's bucket is forgotten after `1 + period / average` seconds without a request: 31 s for sign-in and sign-up, 301 s for recovery and verification. A client that waits that long starts again with a full burst. One address therefore gets at most about 10 sign-in guesses per 31 s, or 5 recovery mails per 5 minutes, through one bucket.
 - **Per replica.** Each Traefik replica keeps its own buckets. Production runs 2 replicas.
-- **Per entrypoint.** HTTPS (`websecure`) and HTTP (`web`) keep separate buckets. The origin also answers `auth.bex.co` on plain HTTP, so both must be budgeted.
+- **Per entrypoint.** HTTPS (`websecure`) and HTTP (`web`) would keep separate buckets. The origin also answers `auth.bex.co` on plain HTTP, so since w7/107 the `web` routes answer a submit `307` to HTTPS and forward nothing, which leaves one budget per client.
 - **Reloads.** Every Traefik configuration reload empties every bucket. Production reloads about 470 times a day as Apps and domains change.
 - **IPv6** is counted per address, not per /64.
 
-Taken together, one address can reach about 4 × 10 sign-in guesses per 31 s, against unlimited before. That is still too few to guess a password. A shared bucket across replicas, kept through reloads, needs Traefik's Redis-backed RateLimit and a platform Redis, filed as a follow-up. A per-account lockout is not built: Kratos has none and `.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM` rules out a bex-side one.
+Taken together, one address can reach about 2 × 10 sign-in guesses per 31 s, against unlimited before. That is still too few to guess a password. A shared bucket across replicas, kept through reloads, needs Traefik's Redis-backed RateLimit and a platform Redis, filed as a follow-up. A per-account lockout is not built: Kratos has none and `.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM` rules out a bex-side one.

@@ -2,8 +2,8 @@
 # Self-test for scripts/kratos-submit-limits-validate.sh (w7/m1091). Every
 # shape it refuses is silent in production until someone guesses passwords or
 # fills an inbox: a submit routed around its budget, a budget keyed on a
-# header the caller writes, an entrypoint left unbudgeted, or a 429 the
-# browser cannot read.
+# header the caller writes, an entrypoint left unbudgeted, a web route that
+# forwards to Kratos (w7/107), or a 429 the browser cannot read.
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
@@ -64,23 +64,14 @@ assert "canonical chart passes" 0 "$(fixture green)"
 for route in kratos-submits kratos-submits-http; do
   sel="select(.metadata.name == \"$route\")"
 
-  # A submit left out: password guessing on it is unbudgeted.
+  # A submit left out: on websecure it is unbudgeted, on web it falls through
+  # to Kratos's own Ingress unbudgeted.
   d="$(fixture "$route-dropped")"
   edit "$d" chart/ingressroute.yaml "($sel | .spec.routes) |= .[:3]"
   assert "$route without the verification submit" 1 "$d" "$route routes are"
 
-  # Its budget swapped for another flow's: the two would share nothing, but
-  # recovery's mail budget would then be login's.
-  d="$(fixture "$route-swapped")"
-  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[1].name) = \"kratos-login-submits\""
-  assert "$route recovery on login's budget" 1 "$d" "$route routes are"
-
-  # No CORS ahead of the limiter: the browser hides the 429 from the dashboard.
-  d="$(fixture "$route-no-cors")"
-  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= .[1:]"
-  assert "$route login without CORS" 1 "$d" "$route routes are"
-
-  # Every method, not only POST: page loads and the flow read-back would be throttled.
+  # Every method, not only POST: page loads and the flow read-back would be
+  # throttled, or redirected.
   d="$(fixture "$route-any-method")"
   edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\" && Method[(]\`POST\`[)]\"; \"\")"
   assert "$route login on every method" 1 "$d" "$route routes are"
@@ -94,12 +85,71 @@ for route in kratos-submits kratos-submits-http; do
   d="$(fixture "$route-host")"
   edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].match) |= sub(\"auth.bex.co\"; \"auth.example.com\")"
   assert "$route registration on another host" 1 "$d" "$route routes are"
-
-  # Not Kratos's public Service.
-  d="$(fixture "$route-service")"
-  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[3].services[0].name) = \"kratos-admin\""
-  assert "$route verification to the admin Service" 1 "$d" "$route routes are"
 done
+
+sel='select(.metadata.name == "kratos-submits")'
+
+# Its budget swapped for another flow's: the two would share nothing, but
+# recovery's mail budget would then be login's.
+d="$(fixture swapped)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[1].name) = \"kratos-login-submits\""
+assert "recovery on login's budget" 1 "$d" "kratos-submits routes are"
+
+# No CORS ahead of the limiter: the browser hides the 429 from the dashboard.
+d="$(fixture no-cors)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= .[1:]"
+assert "login without CORS" 1 "$d" "kratos-submits routes are"
+
+# Not Kratos's public Service.
+d="$(fixture service)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[3].services[0].name) = \"kratos-admin\""
+assert "verification to the admin Service" 1 "$d" "kratos-submits routes are"
+
+# ── RED: the web routes forward nothing to Kratos (w7/107) ───────────────────
+sel='select(.metadata.name == "kratos-submits-http")'
+
+# The m1091 shape: a budgeted web route is a second budget per client.
+d="$(fixture http-budgeted)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0]) |= (.middlewares = [{\"name\": \"kratos-submit-cors\"}, {\"name\": \"kratos-login-submits\"}] | .services = [{\"name\": \"kratos-public\", \"port\": \"http\"}])"
+assert "a budgeted web login forwarded to Kratos" 1 "$d" "never forwarded to Kratos"
+
+# Redirected, but with Kratos behind it: whatever the redirect lets through,
+# a request it reads as https already, reaches Kratos unbudgeted.
+d="$(fixture http-forwards)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].services) = [{\"name\": \"kratos-public\", \"port\": \"http\"}]"
+assert "a redirected web registration forwarded to Kratos" 1 "$d" "kratos-submits-http routes are"
+
+# No redirect: noop@internal answers an empty 200 and the submit looks lost.
+d="$(fixture http-no-redirect)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares) = []"
+assert "a web recovery without the redirect" 1 "$d" "kratos-submits-http routes are"
+
+sel='select(.metadata.name == "kratos-submit-https")'
+
+# 308 instead of 307: bex's tenant redirect and Render send 307 for a POST.
+d="$(fixture redirect-permanent)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectScheme.permanent) = true"
+assert "a permanent redirect" 1 "$d" "kratos-submit-https is"
+
+d="$(fixture redirect-forced)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectScheme.forcePermanentRedirect) = true"
+assert "a forced 308" 1 "$d" "kratos-submit-https is"
+
+d="$(fixture redirect-scheme)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectScheme.scheme) = \"http\""
+assert "a redirect to http" 1 "$d" "kratos-submit-https is"
+
+d="$(fixture redirect-port)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectScheme.port) = \"8443\""
+assert "a redirect to another port" 1 "$d" "kratos-submit-https is"
+
+d="$(fixture redirect-no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "the redirect without its sync wave" 1 "$d" "kratos-submit-https is"
+
+d="$(fixture redirect-gone)"
+edit "$d" chart/middleware.yaml "del($sel)"
+assert "the redirect removed" 1 "$d" "kratos-submit-https is"
 
 # One entrypoint left out: the origin serves Kratos on plain HTTP too.
 d="$(fixture no-web)"
