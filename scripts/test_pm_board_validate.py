@@ -87,6 +87,7 @@ class BoardValidateTest(unittest.TestCase):
         board = self.board()
         board.write({".pm/w2/m5/README.md": "# m5 again\n", ".pm/w2/m5/t001.md": task("w2/m5/t001")})
         self.assertRed(board, ".pm/w2/m5 adds milestone m5, already used by w1")
+        self.assertRed(board, "pm-next-free.py")
 
     def test_the_duplicate_is_caught_committed_staged_and_untracked(self):
         for stage in ("untracked", "staged", "committed"):

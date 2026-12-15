@@ -75,6 +75,7 @@ import urllib.parse
 from collections import Counter
 
 import pm_gates
+import pm_numbers
 
 WORKSTREAM_RE = r"w\d+(?:-[a-z0-9]+)*"
 MILESTONE_DIR = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:(?:done|blocked)/)?(m\d+)/")
@@ -163,14 +164,15 @@ def check_duplicates(
     rehomed = {number for number, count in added_count.items() if removed[number] >= count}
     # What the base branch holds now, less what this change moves or removes.
     taken = current | (milestone_dirs(tree_files(root, base)) - deleted)
+    free = pm_numbers.next_free({int(n[1:]) for n, _, _ in taken})
     problems = []
     for number, ws, directory in sorted(added):
         elsewhere = sorted({other for n, other, _ in taken if n == number and other != ws})
         if elsewhere and (number, ws) not in held and number not in rehomed:
             problems.append(
                 f"{directory} adds milestone {number}, already used by {', '.join(elsewhere)}; "
-                "take the next free number (git fetch origin main, then the highest in the tree and "
-                "`git ls-tree -r --name-only origin/main -- .pm`, plus one)"
+                f"take the next free number: run `python3 scripts/pm-next-free.py` (it fetches origin/main; "
+                f"m{free} was free in this check)"
             )
         here = sorted(d for n, w, d in current if n == number and w == ws)
         if len(here) > 1:
