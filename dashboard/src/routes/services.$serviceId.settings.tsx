@@ -148,7 +148,10 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       reason={settingsDenied.reason}
     />
   );
-  useScrollToHashedSection(sections);
+  // Log Stream's place is known once the shell knows the plan or the
+  // eligibility read answers; a hash scrolled to before that would be pushed
+  // down when the section appears (a direct load, w1/m1200).
+  useScrollToHashedSection(sections, plan != null || !logStreams.loading);
   // What the Source card, or a repo-backed service's Source rows, show and edit.
   const sourceProps: ServiceSourceCardProps | null = service
     ? {
@@ -537,7 +540,10 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * row is scrolled to when it is drawn, else its section (Build's
  * no-permission card, for a member who may not change settings).
  */
-function useScrollToHashedSection(sections: readonly string[]) {
+function useScrollToHashedSection(
+  sections: readonly string[],
+  settled: boolean,
+) {
   const hash = useLocation({ select: (location) => location.hash });
   const section = sections.includes(hash) ? hash : SETTINGS_ROW_ANCHORS[hash];
   const rendered = section !== undefined && sections.includes(section);
@@ -547,12 +553,12 @@ function useScrollToHashedSection(sections: readonly string[]) {
       scrolledHash.current = null;
       return;
     }
-    if (!rendered || scrolledHash.current === hash) return;
+    if (!rendered || !settled || scrolledHash.current === hash) return;
     scrolledHash.current = hash;
     (
       document.getElementById(hash) ?? document.getElementById(section)
     )?.scrollIntoView();
-  }, [rendered, hash, section]);
+  }, [rendered, settled, hash, section]);
 }
 
 /**

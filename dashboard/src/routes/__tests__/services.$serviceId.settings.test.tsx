@@ -2292,6 +2292,32 @@ describe("ServiceSettingsPage", () => {
     expect(screen.queryByText("Add header")).not.toBeInTheDocument();
   });
 
+  // A direct load in a Pro or Scale workspace: the shell does not know the
+  // plan yet, so Log Stream's section appears only once eligibility answers,
+  // above Delete or suspend. Scrolling before that would leave the button
+  // group pushed below the fold (dev-1 walk, w1/m1200).
+  it("waits for Log Stream's place before landing #suspend", async () => {
+    workspacePlan.plan = "";
+    logStreamState.loading = true;
+    const { scroll, reload } = await loadAtHash("suspend", svc());
+    await waitFor(() =>
+      expect(document.getElementById("suspend")).not.toBeNull(),
+    );
+    expect(scroll.mock.contexts).not.toContain(
+      document.getElementById("suspend"),
+    );
+
+    logStreamState.loading = false;
+    logStreamState.eligibility = { canDrop: true, canRedirect: true };
+    act(() => reload());
+    expect(document.getElementById("service-log-stream")).not.toBeNull();
+    await waitFor(() =>
+      expect(scroll.mock.contexts).toContain(
+        document.getElementById("suspend"),
+      ),
+    );
+  });
+
   it("lands an old #static-site link on the Publish Directory row", async () => {
     const { scroll } = await loadAtHash(
       "static-site",

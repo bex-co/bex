@@ -1,6 +1,6 @@
 # w1 · m1200 — Delete or suspend, a member's view without permission, and a static site's Publish Directory read as Render's
 
-**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../blocked/m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** todo (t001–t005 and t008–t010 done; t006's dev-1 walk, t007, the production walk, and t011 remain)
+**Worker:** worker1 **Goal:** the three parts of a service's Settings page that [w1/m1125](../blocked/m1125/README.md) left different from Render's read as Render's: Delete or suspend is Render's bare button group with Render's dialogs, a member who may not change settings sees Render's one card in place of each of Build and Deploy, and a static site's Publish Directory is a row of Build. **Status:** todo (t001–t006 and t008–t010 done; t007, the production walk, and t011 remain)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | The Delete _Type_ and Suspend _Type_ dialogs are Render's, and Resume resumes on click — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | A member who may not change settings sees Render's "Build & Deploy" card in place of each of Build and Deploy — **DONE** | 1h15m | t001 |
 | [t005](done/t005.md) | A static site's Publish Directory is a row of Build, and the Static Site section goes — **DONE** | 1h | t001 |
-| [t006](t006.md) | Index, loading frames, anchors and eight locales, walked on dev-1 | 1h | t003, t004, t005 |
+| [t006](done/t006.md) | Index, loading frames, anchors and eight locales, walked on dev-1 — **DONE** | 1h | t003, t004, t005 |
 | [t007](t007.md) | Production walk as the QA user in `bex-canary` | 45m | t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 20m | t006 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
