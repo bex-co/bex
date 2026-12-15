@@ -7328,18 +7328,12 @@ func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, valu
 // verified, as on Render (checkSubdomainPolicy, w4/m965); until one verifies,
 // the service has no public address, which Render's confirmation also warns of.
 func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (AppView, error) {
-	// The enum is validated before authorization — a malformed value is a 400
-	// regardless of who asked. The App-dependent guards below need the App.
-	if policy != "" {
-		if _, err := normalizeSubdomainPolicy(policy); err != nil {
-			return AppView{}, err
-		}
-	}
+	// Authorize first, so a caller who may not write is told so before any
+	// word about the value; then parseSubdomainPolicy refuses "" and the unknown.
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	// An explicit "" is refused once the caller is known to be allowed to write.
 	if _, err := parseSubdomainPolicy(policy); err != nil {
 		return AppView{}, err
 	}
