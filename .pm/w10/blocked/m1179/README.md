@@ -1,6 +1,6 @@
 # w10 · m1179 — A nightly disk backup fits on its service's node, however full that node is
 
-**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** todo (t001, t002, t004, t005 done 2026-12-15; t003, the production check, waits for the first nightly window after the rollout)
+**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** blocked (t001, t002, t004, t005 done 2026-12-15 in `eb4f4d4f7c`; t003, the production check, waits for production's pin to carry `eb4f4d4f7c` and for the first 02:00–02:59Z backup window after that, then t006 closes)
 
 ## Tasks (in order)
 
