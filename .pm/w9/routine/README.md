@@ -4,7 +4,7 @@ Routines `/loopx w9` runs on schedule whenever the queue is drained; new board i
 
 Budget: 4 runs/day
 
-The `alert-triage` row was added on 2026-12-15 by [w9/m1171](../m1171/README.md) t003, at the user's request of 2026-12-14 (`/pm them to w9`) that a warning firing with no board item owning it becomes one ([ADR130](../../../docs/ADR130-registry-storage-ownership-and-capacity.md) D5).
+The `alert-triage` row was added on 2026-12-15 by [w9/m1171](../blocked/m1171/README.md) t003, at the user's request of 2026-12-14 (`/pm them to w9`) that a warning firing with no board item owning it becomes one ([ADR130](../../../docs/ADR130-registry-storage-ownership-and-capacity.md) D5).
 
 | name | command | every | when | paths |
 | --- | --- | --- | --- | --- |

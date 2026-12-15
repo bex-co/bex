@@ -27,7 +27,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../../m1171/README.md) holds the rest of the plan.
+- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../m1171/README.md) holds the rest of the plan.
 - **Measured on production 2026-12-14.** All reads were read-only: the kubelet stats summary, Zot's catalog and manifests through a loopback port-forward (the build-plane push credential was held in memory only), and `SELECT`s on the bex database. No repository, sandbox or workspace name is recorded here.
   - **Volume:** 72.7 of 98.3 GiB used (73.9%). It was 41.2 GiB on 2026-11-18. Reachable content, deduplicated, is 69.8 GiB, so GC is reclaiming what is unreferenced: the space is held by content that something still references.
   - **By kind** (each blob shared across repositories is split between them):

@@ -1,6 +1,6 @@
 # ADR130 — Registry storage: every repository has an owner that deletes it, and the volume's size is forecast
 
-**Status:** Accepted, 2026-12-15 (w9/m1170 t005). It carries out D1–D3 in report mode with w9/m1170. [w9/m1171](../.pm/w9/m1171/README.md) turns the sweep's deletion on and carries out D4 and D5.
+**Status:** Accepted, 2026-12-15 (w9/m1170 t005). It carries out D1–D3 in report mode with w9/m1170. [w9/m1171](../.pm/w9/blocked/m1171/README.md) turns the sweep's deletion on and carries out D4 and D5.
 
 **Related decisions:** [ADR060](ADR060-build-worker-reliability-and-performance.md) D4 owns the build path's registry: retention by plan, GC, and the volume. [ADR104](ADR104-sandbox-render-parity.md) D11 requires that sandbox images be deleted. [ADR023 § Sandbox snapshot storage](ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8) meters a suspended sandbox's image and holds the reaper, the workspace purge and the deleted-workspace sweep (w22/017). [ADR047](ADR047-cloud-coding-agent-sessions.md) D6 and D12 price an agent session and keep a stopped turn's disk. [ADR022](ADR022-tenant-isolation.md) owns the registry's ACLs and credentials.
 
@@ -54,7 +54,7 @@ A new writer adds its row to this table, with what deletes its content, before i
 - The sweep deletes by tag, only the tags bex writes, with the reaper's credential, and never by digest.
 - A failed catalog, OpenSandbox or database read ends the attribution with nothing reported and nothing deleted. With the lookup down, everything would look unowned.
 - A shape outside `snapshots/<ws>-sandbox/` is not the sweep's to delete. App and cache repositories stay under Zot retention and their Apps' teardown.
-- `BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES` is `report` (the default) or `delete`. In report mode the sweep logs counts and exports D3's series, and deletes nothing in a workspace that exists. Deletion is switched on after a clean week of reports ([w9/m1171](../.pm/w9/m1171/README.md) t001).
+- `BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES` is `report` (the default) or `delete`. In report mode the sweep logs counts and exports D3's series, and deletes nothing in a workspace that exists. Deletion is switched on after a clean week of reports ([w9/m1171](../.pm/w9/blocked/m1171/README.md) t001).
 
 ### D3 — Every byte under `snapshots/` is attributed
 
@@ -72,7 +72,7 @@ A new writer adds its row to this table, with what deletes its content, before i
 This replaces ADR060 D4's "growing the PVC before it fills again is an operational duty":
 
 - The volume's size, and the reason for it, live in `deploy/gitops/base/zot.yaml`. On 2026-12-15 it is 200 GiB. The app repositories that have not yet reached their plan's count of builds reach about 150 GiB when they do (an upper bound, since later builds share base layers). On top of that come sandbox content and in-flight layers.
-- The forecast is each App repository's plan count times its bytes per build, plus what the other repositories hold. Alerts fire on the forecast against capacity and on days to full ([w9/m1171](../.pm/w9/m1171/README.md) t002).
+- The forecast is each App repository's plan count times its bytes per build, plus what the other repositories hold. Alerts fire on the forecast against capacity and on days to full ([w9/m1171](../.pm/w9/blocked/m1171/README.md) t002).
 - **The method** (`lego/operator/internal/registry/forecast.go`). Every hour the operator reads the catalog through the builder credential, then each repository's tags and manifests, at most 5,000 repositories and 20,000 reads a round. Each repository is one kind:
   - `app_builds`: an App's image repository. Its builds are the distinct images its tags name; cosign's signature tags are left out. Its forecast is `shared + count × unique / builds`. `unique` is the bytes of the blobs only one of its builds uses, and `shared` is the rest. `count` is what retention keeps: the App's `app.bex.co/kept-builds`, else the catch-all's 10 live builds, or the 5 pushed ones for a Build Source. Below its count the repository grows by its mean new bytes per build, at its count it stays, and above it retention trims it. Later builds share more base layers than this assumes, so it is an upper bound.
   - `build_cache` (`<repo>_cache`), `sandbox` (under `snapshots/`) and `other` (the rest): each at what it holds now. Sandbox content has no count to grow to: the sweep (D2) bounds a leak, and `ZotRegistryFullSoon` sees a burst.
@@ -89,12 +89,12 @@ This replaces ADR060 D4's "growing the PVC before it fills again is an operation
 
 ### D5 — A firing registry warning reaches the board
 
-`ZotRegistryFillingUp` should have been firing from about 2026-12-07, and no board item owned it. A warning that fires for a day becomes a board item ([w9/m1171](../.pm/w9/m1171/README.md) t003).
+`ZotRegistryFillingUp` should have been firing from about 2026-12-07, and no board item owned it. A warning that fires for a day becomes a board item ([w9/m1171](../.pm/w9/blocked/m1171/README.md) t003).
 
 ### Not decided here
 
 - Whether an agent session's retained image is billed: [w22/005](../.pm/w22/done/005.md) stands (absorbed). This ADR decides only who deletes it.
-- A separate volume for `snapshots/` ([w9/m1171](../.pm/w9/m1171/README.md) t004).
+- A separate volume for `snapshots/` ([w9/m1171](../.pm/w9/blocked/m1171/README.md) t004).
 
 ## Consequences
 

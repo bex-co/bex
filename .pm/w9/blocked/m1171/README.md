@@ -1,13 +1,13 @@
 # w9 · m1171 — The sweep deletes what no one owns, the registry's size is forecast, and a firing warning reaches the board
 
-**Worker:** worker9 **Goal:** carry out ADR130 past [m1170](../blocked/m1170/README.md)'s report mode:
+**Worker:** worker9 **Goal:** carry out ADR130 past [m1170](../m1170/README.md)'s report mode:
 
 - the sweep deletes the images of gone sandboxes;
 - Zot's size is forecast from each repository's plan count and bytes per build, with alerts on the forecast and on days to full;
 - a warning that fires with no board item owning it becomes one;
 - the evidence decides whether `snapshots/` needs a volume of its own.
 
-The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** todo (t002 and t003 done)
+The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** blocked (pin must carry `a3c9a90efe`, `c448206e49`; date gate: 2026-12-22; then t001, which waits for m1170 t008 and seven clean days of report mode; t002 and t003 done)
 
 ## Tasks (in order)
 
@@ -31,13 +31,23 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 
 ## Source + Goal linkage
 
-- **Source:** the same investigation and request as [m1170](../blocked/m1170/README.md) (2026-12-14). Its README holds the measurements.
-- **Goal linkage:** ADR130 D2–D5. Build and deploy pushes in every workspace depend on this volume ([ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Render's kept-build counts per plan stay as they are.
+- **Source:** the same investigation and request as [m1170](../m1170/README.md) (2026-12-14). Its README holds the measurements.
+- **Goal linkage:** ADR130 D2–D5. Build and deploy pushes in every workspace depend on this volume ([ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Render's kept-build counts per plan stay as they are.
 - **Expected outcome:** a leak is deleted within a sweep round after its grace. The volume's need is known before it arrives, from the forecast rather than from 70% and 85% alerts. No warning fires for days unowned, as `ZotRegistryFillingUp` did from about 2026-12-07.
 - **Why now:** m1170 restores headroom, but by hand. Without these three, the next leak or plan upgrade repeats the same week.
   - Deletion waits for a week of report mode so that a false positive is seen before it costs anyone an image.
-  - [ADR010](../../../docs/ADR010-observability.md) already asks that a silence name its `.pm` item, after four alerts fired for weeks. t003 makes that a routine instead of a habit.
+  - [ADR010](../../../../docs/ADR010-observability.md) already asks that a silence name its `.pm` item, after four alerts fired for weeks. t003 makes that a routine instead of a habit.
 - **Render parity is omitted:** nothing changes on REST, GraphQL, MCP or the dashboard.
 - **Decision state:**
   - The user's `/pm them to w9` (2026-12-14) asked for the alert-to-board routine (t003) along with the rest.
   - t004's outcome is the worker's to measure and record against ADR130. It is not a user decision: it is internal infrastructure with no parity bearing.
+
+## Park record (2026-12-15)
+
+- **t002 and t003 shipped in `c448206e49`:** the registry forecast with its alerts, `scripts/alerts-unowned.sh` and the `alert-triage` routine. `01794b731e` fixed the red that m1170's alert left in the dashboard coverage check.
+- **t001 cannot start yet.**
+  - It depends on [m1170](../m1170/README.md) t008, which waits for production's pin to carry `a3c9a90efe`. Production's pin was `8332ebf9be91`, which does not carry it, so the sweep's report mode is not running yet.
+  - A clean week of reports cannot end before 2026-12-22.
+- **Next, once the gate clears:**
+  - t001 reads the date m1170 t008 recorded. If seven days have not passed since then, it parks the milestone again with `date gate:` that date plus seven days.
+  - Otherwise t001 switches the sweep to `delete`. t004 and t005 follow.
