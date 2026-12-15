@@ -479,24 +479,23 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4);
   });
 
-  it("previews an image service's Deploy card, not Build & Deploy", () => {
+  // Build and Deploy are two sections, as on Render (w1/m1125): an image
+  // service previews its Image and Deploy, a repo-backed one its Build and
+  // Deploy.
+  it.each([
+    ["an image", null, ["source", "deploy"]],
+    ["a repo-backed", "https://github.com/acme/app", ["build", "deploy"]],
+  ])("previews %s service's own Deploy section", (_, repo, regions) => {
     const { container } = render(
-      <ServiceSettingsSkeleton service={{ type: "web_service", repo: null }} />,
+      <ServiceSettingsSkeleton service={{ type: "web_service", repo }} />,
     );
-    expect(
-      container.querySelector('[data-skeleton-region="build"]'),
-    ).toBeNull();
-    expect(
-      container.querySelector('[data-skeleton-region="deploy"]'),
-    ).not.toBeNull();
-
-    const { container: repo } = render(
-      <ServiceSettingsSkeleton
-        service={{ type: "web_service", repo: "https://github.com/acme/app" }}
-      />,
-    );
-    expect(repo.querySelector('[data-skeleton-region="build"]')).not.toBeNull();
-    expect(repo.querySelector('[data-skeleton-region="deploy"]')).toBeNull();
+    const drawn = [
+      ...container.querySelectorAll<HTMLElement>(
+        "[data-skeleton-frame] > div > [data-skeleton-region]",
+      ),
+    ].map((region) => region.dataset.skeletonRegion);
+    const start = drawn.indexOf(regions[0]);
+    expect(drawn.slice(start, start + 2)).toEqual(regions);
   });
 
   it("reserves the Docker Build Context Directory row in a Dockerfile build's Build card (w8/m128)", () => {
@@ -2151,46 +2150,65 @@ describe("service settings structural card skeletons (w3/175)", () => {
     [
       "a running web service",
       { type: "web_service" },
-      "Suspend Service",
+      "Suspend",
       "stop it from serving traffic",
+      "removes it, its deployment, and its URL",
     ],
     [
       "a running static site",
       { type: "static_site" },
-      "Suspend Service",
+      "Suspend",
       "stop it from serving traffic",
+      "removes it, its deployment, and its URL",
     ],
     [
       "a running cron job",
       { type: "cron_job" },
-      "Suspend Service",
+      "Suspend",
       "cancels a run in progress",
+      "removes it and its deployment.",
     ],
     [
       "a running worker",
       { type: "background_worker" },
-      "Suspend Service",
+      "Suspend",
       "stop it from running",
+      "removes it and its deployment.",
     ],
     [
       "a suspended web service",
       { type: "web_service", suspended: true },
-      "Resume Service",
+      "Resume",
       "start serving traffic again",
+      "removes it, its deployment, and its URL",
     ],
     [
       "a suspended cron job",
       { type: "cron_job", suspended: true },
-      "Resume Service",
+      "Resume",
       "resumes scheduled runs",
+      "removes it and its deployment.",
     ],
   ])(
-    "reserves the ready Suspend copy and touch button for %s",
-    (_, shape, title, descriptionFragment) => {
-      const card = settingsCard({ ...imageSource, ...shape }, "suspend");
-      expect(card?.textContent).toContain(title);
-      expect(card?.textContent).toContain(descriptionFragment);
-      expect(card?.querySelector(".max-lg\\:h-11")).not.toBeNull();
+    "reserves the ready Delete or suspend rows and touch buttons for %s",
+    (_, shape, verb, suspendFragment, deleteFragment) => {
+      const card = settingsCard(
+        { ...imageSource, ...shape },
+        "delete-or-suspend",
+      );
+      expect(card?.querySelector('[data-slot="card-title"]')).toHaveTextContent(
+        "Delete or suspend",
+      );
+      const [remove, suspend] = [
+        ...(card?.querySelectorAll<HTMLElement>("[data-skeleton-row]") ?? []),
+      ];
+      expect(remove.dataset.skeletonRow).toBe("delete");
+      expect(remove).toHaveTextContent(deleteFragment);
+      expect(remove).toHaveTextContent("Delete Service");
+      expect(suspend.dataset.skeletonRow).toBe("suspend");
+      expect(suspend).toHaveTextContent(suspendFragment);
+      expect(suspend).toHaveTextContent(verb);
+      expect(card?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
     },
   );
 
@@ -2213,8 +2231,8 @@ describe("service settings structural card skeletons (w3/175)", () => {
     );
     expect(freeWithCmd?.textContent).not.toContain("paid plans");
 
-    const nativeDeploy = settingsCard(web, "build", 1);
-    const dockerDeploy = settingsCard({ ...web, ...dockerSource }, "build", 1);
+    const nativeDeploy = settingsCard(web, "deploy");
+    const dockerDeploy = settingsCard({ ...web, ...dockerSource }, "deploy");
     expect(nativeDeploy?.textContent).toContain("Start Command");
     expect(dockerDeploy?.textContent).toContain("Docker Command");
     // Native Start Command is required (only Pre-Deploy carries Optional);
@@ -2280,14 +2298,14 @@ describe("service settings structural card skeletons (w3/175)", () => {
     const webSections = [
       "general",
       "build",
+      "deploy",
       "domains",
+      "edge-caching",
       "notifications",
       "port",
       "health-checks",
-      "edge-caching",
       "maintenance",
-      "suspend",
-      "danger-zone",
+      "delete-or-suspend",
     ] as const;
     for (const section of webSections) {
       const card = settingsCard(web, section);

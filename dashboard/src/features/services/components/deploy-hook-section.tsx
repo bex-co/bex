@@ -1,12 +1,5 @@
 import { useState } from "react";
 import { Eye, EyeOff, RotateCw } from "lucide-react";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -17,37 +10,19 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDeployHook } from "@/features/services/hooks/use-deploy-hook";
 
-export interface DeployHookSectionProps {
+interface DeployHookRowsProps {
   serviceId: string;
 }
 
 const MASKED_DEPLOY_HOOK = "••••••••••••••••••••••••••••••••";
 
 /**
- * Settings control for the service's secret Deploy Hook URL (w2/m33): masked by
- * default, reveal/copy on demand, and destructive rotation behind a warning.
- * Standalone card for a cron job, whose Deploy section is its schedule; every
- * other type renders {@link DeployHookRows} inside its Deploy card (w5/m52,
- * w5/m124).
+ * The service's secret Deploy Hook URL (w2/m33), as rows of the Deploy card
+ * (w5/m52): masked by default, reveal/copy on demand, and destructive
+ * rotation behind a warning. A cron job's Settings have none, as on Render
+ * (w1/m1125).
  */
-export function DeployHookSection({ serviceId }: DeployHookSectionProps) {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("services.deployHookTitle")}</CardTitle>
-        <CardDescription>{t("services.deployHookDescription")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <DeployHookRows serviceId={serviceId} />
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The Deploy Hook control's inner rows (URL + reveal/copy + rotate), without a
- *  Card wrapper — embedded in the Deploy card (w5/m52). */
-export function DeployHookRows({ serviceId }: DeployHookSectionProps) {
+export function DeployHookRows({ serviceId }: DeployHookRowsProps) {
   const { t } = useTranslations();
   const { url, loading, error, regenerate, regenerating } =
     useDeployHook(serviceId);

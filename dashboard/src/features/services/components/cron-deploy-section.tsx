@@ -36,14 +36,17 @@ export interface CronDeploySectionProps {
   rootDir?: string | null;
   /** spec.startCommand: what a native cron runs when it has no override. */
   startCommand: string | null;
-  /** Auto-Deploy row for a Build-Source-linked cron job (which has no Build card). */
+  /**
+   * The Auto-Deploy row, last in Deploy as on Render (w1/m1125): a
+   * repo-backed cron job's, or a Build-Source-linked one's On/Off.
+   */
   autoDeploy?: ReactNode;
 }
 
 /**
  * The cron job Settings tab's "Deploy" section (Render parity, w5/m18):
- * Schedule + Command, each an independent edit-in-place row (w5/m50). Replaces
- * Custom Domains for a `cron_job`, which has no HTTP traffic to serve.
+ * Schedule + Command, each an independent edit-in-place row (w5/m50), then
+ * Auto-Deploy (w1/m1125). There is no Deploy Hook, as on Render.
  * `updateCronJob` patches both fields, so saving one row carries the other's
  * persisted value unchanged.
  *

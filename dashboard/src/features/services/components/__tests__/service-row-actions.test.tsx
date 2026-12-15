@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServiceRowActions } from "@/features/services/components/service-row-actions";
-import { SuspendServiceCard } from "@/features/services/components/suspend-service-card";
+import { SuspendServiceRow } from "@/features/services/components/suspend-service-row";
 import type { ServiceView } from "@/features/services/types";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -148,7 +148,7 @@ beforeEach(() => {
 
 describe.each([
   ["resource list", ServiceRowActions],
-  ["settings", SuspendServiceCard],
+  ["settings", SuspendServiceRow],
 ] as const)("%s protected confirmation freshness", (surface, Component) => {
   async function openProtectedConfirmation() {
     const onRun = vi.fn().mockResolvedValue({
@@ -487,7 +487,7 @@ describe("ServiceRowActions", () => {
   // ("suspended") as a reason the call in flight cannot run.
   it.each([
     ["resource list", ServiceRowActions],
-    ["settings", SuspendServiceCard],
+    ["settings", SuspendServiceRow],
   ] as const)(
     "%s: a dispatched Suspend's dialog reads no reason from the state it caused",
     async (surface, Component) => {
@@ -577,7 +577,7 @@ describe("ServiceRowActions", () => {
       const onRun = vi.fn();
       const user = userEvent.setup();
       render(
-        <SuspendServiceCard
+        <SuspendServiceRow
           service={{ ...service, suspended }}
           pending={null}
           onRun={onRun}
@@ -680,7 +680,7 @@ describe.each([
       const user = userEvent.setup();
       render(
         surface === "settings" ? (
-          <SuspendServiceCard service={target} pending={null} onRun={onRun} />
+          <SuspendServiceRow service={target} pending={null} onRun={onRun} />
         ) : (
           <ServiceRowActions service={target} pending={null} onRun={onRun} />
         ),
@@ -733,7 +733,7 @@ describe.each([
     const cron = { ...service, type: "cron_job", suspended: true };
     const onRun = vi.fn().mockResolvedValue({ status: "success" });
     const user = userEvent.setup();
-    render(<SuspendServiceCard service={cron} pending={null} onRun={onRun} />);
+    render(<SuspendServiceRow service={cron} pending={null} onRun={onRun} />);
 
     expect(screen.getByText(copy.cronResume)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: copy.resume }));

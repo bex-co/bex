@@ -20,15 +20,20 @@ export interface ServiceNotificationsRowProps {
   /** The service's own workspace, whose notification policy "default" follows. */
   ownerId: string | null | undefined;
   notificationsToSend: string | null | undefined;
+  /** A cron job: Render names the row by its type (w1/m1125). */
+  cron?: boolean;
 }
 
 /** The per-service deploy-notification override — the select variant of the
  *  shared edit-in-place row (Render's disabled `notificationsToSend` select).
- *  "Use workspace default" names the workspace's saved level (w3/m271). */
+ *  "Use workspace default" names the workspace's saved level (w3/m271). Its
+ *  label and help are Render's, "Cron Job Notifications" for a cron job and
+ *  "Service Notifications" for every other type (w1/m1125). */
 export function ServiceNotificationsRow({
   serviceId,
   ownerId,
   notificationsToSend,
+  cron = false,
 }: ServiceNotificationsRowProps) {
   const { t } = useTranslations();
   const { setNotificationsToSend, busy } = useServiceNotifications();
@@ -54,10 +59,18 @@ export function ServiceNotificationsRow({
 
   return (
     <EditableFieldRow
-      label={t("services.notificationsLabel")}
-      hint={t("services.notificationsHint")}
+      label={t(
+        cron
+          ? "services.notificationsLabelCron"
+          : "services.notificationsLabel",
+      )}
+      hint={t(
+        cron ? "services.notificationsHintCron" : "services.notificationsHint",
+      )}
       value={current}
-      editLabel={t("services.notificationsEdit")}
+      editLabel={t(
+        cron ? "services.notificationsEditCron" : "services.notificationsEdit",
+      )}
       busy={busy}
       options={options}
       disabled={createDenied}

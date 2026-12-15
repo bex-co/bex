@@ -1,17 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { cn } from "@/common/lib/utils/utils";
 import { useDeleteService } from "@/features/services/hooks/use-delete-service";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -22,23 +17,25 @@ import {
 } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
 
-export interface DeleteServiceCardProps {
+interface DeleteServiceRowProps {
   service: ServiceView;
 }
 
 /**
- * The Settings-tab danger zone (w5/m14): a destructive-bordered card whose
- * "Delete service" button opens a type-to-confirm dialog. Typing Render's
- * exact "sudo delete <type words> <name>" phrase arms the confirm button
- * (live capture: docs/render-artifacts/protected-environments.md) — a typo is
- * a no-op, not a destroyed service. On success the deleted App is evicted
+ * The delete row of Settings' "Delete or suspend" section, before the suspend
+ * row as on Render (w1/m1125; once the Danger Zone card, w5/m14, whose
+ * `#danger-zone` anchor it carries): its "Delete Service" button opens a
+ * type-to-confirm dialog. Typing Render's exact "sudo delete <type words>
+ * <name>" phrase arms the confirm button (live capture:
+ * docs/render-artifacts/protected-environments.md) — a typo is a no-op, not
+ * a destroyed service. On success the deleted App is evicted
  * from the cache (see useDeleteService) and the user lands back on the
  * services list, where the deleted row is already gone. The button follows the
  * service's delete decision, so in a protected environment a Developer reads
  * Render's "This action is limited to admins." before typing the phrase, never
  * a 403 after it (w4/724).
  */
-export function DeleteServiceCard({ service }: DeleteServiceCardProps) {
+export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const { remove, deleting } = useDeleteService();
@@ -78,23 +75,22 @@ export function DeleteServiceCard({ service }: DeleteServiceCardProps) {
   }
 
   return (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="text-destructive">
-          {t("services.dangerZoneTitle")}
-        </CardTitle>
-        <CardDescription>
-          {/* Only a publicly routable type actually has a URL to remove — a
-              private service has an internal address and a worker/cron job has
-              none at all, so the URL clause would be untrue for them (w6/029). */}
-          {t(
-            publiclyRoutable(service.type)
-              ? "services.dangerZoneDescription"
-              : "services.dangerZoneDescriptionNoUrl",
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <div
+      id="danger-zone"
+      data-slot="delete-row"
+      className={cn("space-y-3", SECTION_NAVIGATION_TARGET_CLASS)}
+    >
+      <p className="text-muted-foreground text-sm">
+        {/* Only a publicly routable type actually has a URL to remove — a
+            private service has an internal address and a worker/cron job has
+            none at all, so the URL clause would be untrue for them (w6/029). */}
+        {t(
+          publiclyRoutable(service.type)
+            ? "services.dangerZoneDescription"
+            : "services.dangerZoneDescriptionNoUrl",
+        )}
+      </p>
+      <div>
         <PermissionTooltip reason={deleteReason}>
           <Button
             variant="destructive"
@@ -106,7 +102,7 @@ export function DeleteServiceCard({ service }: DeleteServiceCardProps) {
             {t("services.deleteButton")}
           </Button>
         </PermissionTooltip>
-      </CardContent>
+      </div>
 
       {/* AlertDialog via ConfirmDialog (w7/053). Deleting a service destroys
           data and leaves no second signal that it happened, so it must
@@ -151,6 +147,6 @@ export function DeleteServiceCard({ service }: DeleteServiceCardProps) {
           onValueChange={setConfirmation}
         />
       </ConfirmDialog>
-    </Card>
+    </div>
   );
 }

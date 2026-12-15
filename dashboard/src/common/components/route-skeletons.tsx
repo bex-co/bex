@@ -4072,11 +4072,7 @@ export function ServiceSettingsSkeleton({
       <ResponsiveSectionNavigationSkeleton count={sections.length} />
       <div className={SECTIONED_BODY_CLASS}>
         {sections.map((section) => (
-          <Region
-            key={section}
-            name={section}
-            className={section === "build" ? "space-y-6" : undefined}
-          >
+          <Region key={section} name={section}>
             <SettingsSectionSkeleton section={section} service={shape} />
           </Region>
         ))}

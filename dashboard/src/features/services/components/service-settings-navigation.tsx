@@ -1,21 +1,17 @@
 import {
   Bell,
-  CirclePause,
-  CirclePlay,
   FileText,
   Globe2,
   GitBranch,
   Hammer,
   ScrollText,
   HeartPulse,
-  KeyRound,
   Network,
   Package,
   Plug,
   Rocket,
   Settings2,
   TriangleAlert,
-  Webhook,
   Wrench,
   Zap,
   type LucideIcon,
@@ -41,15 +37,13 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
     labelKey: "services.computeTitle",
     icon: Package,
   },
+  build: {
+    labelKey: "services.buildTitle",
+    icon: Hammer,
+  },
   deploy: {
     labelKey: "services.deployTitle",
     icon: Rocket,
-  },
-  // The section holds both the Build and the Deploy cards; its entry names
-  // both, as Render's does, so Deploy is reachable from the index.
-  build: {
-    labelKey: "services.buildDeployNav",
-    icon: Hammer,
   },
   source: {
     labelKey: "services.buildTitle",
@@ -66,10 +60,6 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
   networking: {
     labelKey: "services.networkingTitle",
     icon: Network,
-  },
-  "registry-credential": {
-    labelKey: "services.registryCredentialSettingsTitle",
-    icon: KeyRound,
   },
   notifications: {
     labelKey: "services.settingsNotificationsTitle",
@@ -91,54 +81,32 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
     labelKey: "services.maintenanceModeTitle",
     icon: Wrench,
   },
-  "deploy-hook": {
-    labelKey: "services.deployHookTitle",
-    icon: Webhook,
-  },
   "service-log-stream": {
     labelKey: "observability.serviceTitle",
     icon: ScrollText,
   },
-  suspend: {
-    labelKey: "services.suspendCardTitle",
-    icon: CirclePause,
-  },
-  "danger-zone": {
-    labelKey: "services.dangerZoneTitle",
+  "delete-or-suspend": {
+    labelKey: "services.deleteOrSuspendTitle",
     icon: TriangleAlert,
   },
 };
 
-// A suspended service's card offers Resume, under the Suspend anchor.
-const RESUME_ITEM: SectionItem = {
-  labelKey: "services.resumeCardTitle",
-  icon: CirclePlay,
-};
-
 export function ServiceSettingsNavigation({
   sections,
-  suspended,
   imageSource,
   className,
 }: {
   sections: ServiceSettingsSectionId[];
-  suspended: boolean;
   imageSource: boolean;
   className?: string;
 }) {
   const { t } = useTranslations();
-  // A cron job's Deploy is a section of its own, so its Build section holds
-  // the Build card alone and is named by its heading: no label twice.
-  const separateDeploy = sections.includes("deploy");
   const items = sections.map((section) => {
-    const item =
-      section === "suspend" && suspended ? RESUME_ITEM : SECTION_ITEMS[section];
+    const item = SECTION_ITEMS[section];
     const label =
       section === "source"
         ? settingsSourceTitleKey(imageSource)
-        : section === "build" && separateDeploy
-          ? "services.buildTitle"
-          : item.labelKey;
+        : item.labelKey;
     return { href: `#${section}`, label: t(label), icon: item.icon };
   });
 

@@ -120,4 +120,35 @@ describe("ServiceNotificationsRow", () => {
 
     expect(setNotificationsToSend).toHaveBeenCalledWith("srv-1", "failure");
   });
+
+  // Render's row: "Cron Job Notifications" on a cron job, "Service
+  // Notifications" on every other type, each with Render's help (w1/m1125).
+  it.each([
+    [
+      "a service",
+      false,
+      "Service Notifications",
+      "Set notifications to receive for your service. This setting will override your workspace's default settings.",
+      "Edit service notifications",
+    ],
+    [
+      "a cron job",
+      true,
+      "Cron Job Notifications",
+      "Set notifications to receive for your cron job. This setting will override your workspace's default settings.",
+      "Edit cron job notifications",
+    ],
+  ])("labels %s's row as Render does", (_, cron, label, help, edit) => {
+    render(
+      <ServiceNotificationsRow
+        serviceId="srv-1"
+        ownerId="tea-1"
+        notificationsToSend={null}
+        cron={cron}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: label })).toBeInTheDocument();
+    expect(screen.getByText(help)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: edit })).toBeInTheDocument();
+  });
 });

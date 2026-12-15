@@ -1925,12 +1925,29 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.notificationsHint": {
     message:
-      "이 서비스에 한해 워크스페이스 기본값을 재정의합니다. 워크스페이스 기본값은 워크스페이스 설정 → 알림에서 지정합니다.",
-    description: "Settings tab: service notification policy explanation",
+      "서비스에 대해 받을 알림을 설정합니다. 이 설정은 워크스페이스의 기본 설정보다 우선합니다.",
+    description:
+      "Settings tab: the service notification row's help, Render's words for every type but a cron job (w1/m1125)",
+  },
+  "services.notificationsLabelCron": {
+    message: "Cron Job 알림",
+    description:
+      "Settings tab: a cron job's notification row label, Render's \"Cron Job Notifications\" (w1/m1125)",
+  },
+  "services.notificationsHintCron": {
+    message:
+      "Cron Job에 대해 받을 알림을 설정합니다. 이 설정은 워크스페이스의 기본 설정보다 우선합니다.",
+    description:
+      "Settings tab: a cron job's notification row help, Render's words (w1/m1125)",
   },
   "services.notificationsEdit": {
     message: "서비스 알림 편집",
     description: "Accessible label for the service-notifications edit button",
+  },
+  "services.notificationsEditCron": {
+    message: "Cron Job 알림 편집",
+    description:
+      "Accessible label for a cron job's notification row edit button (w1/m1125)",
   },
   "services.notificationsOptionDefault": {
     message: "워크스페이스 기본값 사용 ({level})",
@@ -3270,11 +3287,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: Build card title, Render's split Build section (w5/m52)",
   },
-  "services.buildDeployNav": {
-    message: "빌드 및 배포",
-    description:
-      "Settings section index: the one entry for the Build and Deploy cards, which the page renders as one section (Render names it Build & Deploy)",
-  },
   "services.buildDescription": {
     message: "bex가 저장소에서 서비스를 빌드하는 방식을 구성합니다.",
     description: "Settings tab: Build card description",
@@ -4591,10 +4603,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardTitle": {
-    message: "서비스 일시 중지",
-    description: "Settings tab suspend section title",
-  },
   "services.suspendCardDescription": {
     message:
       "서비스를 일시 중지하면 서비스가 종료되고 트래픽 처리가 중단됩니다. URL과 인증서는 유지되며 언제든지 재개할 수 있습니다.",
@@ -4606,11 +4614,6 @@ const koServices: Record<string, TranslationEntry> = {
       "서비스를 일시 중지하면 서비스가 종료되고 실행이 중단됩니다. 언제든지 재개할 수 있습니다.",
     description:
       "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardTitle": {
-    message: "서비스 재개",
-    description:
-      "Settings tab resume section title (shown when service is suspended)",
   },
   "services.resumeCardDescription": {
     message:
@@ -4627,9 +4630,10 @@ const koServices: Record<string, TranslationEntry> = {
     message: "이 Cron Job을 재개하면 예약된 실행이 다시 시작됩니다.",
     description: "Settings tab resume section description for a cron job",
   },
-  "services.dangerZoneTitle": {
-    message: "위험 구역",
-    description: "Settings tab delete section title (destructive)",
+  "services.deleteOrSuspendTitle": {
+    message: "삭제 또는 일시 중지",
+    description:
+      "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
   },
   "services.dangerZoneDescription": {
     message:
@@ -5060,15 +5064,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "자격 증명 추가",
     description:
       "First item of every Credential dropdown: opens the Add Credential dialog in place (w4/m670)",
-  },
-  "services.registryCredentialSettingsTitle": {
-    message: "이미지 레지스트리 자격 증명",
-    description: "Service Settings private-image credential card title",
-  },
-  "services.registryCredentialSettingsDescription": {
-    message:
-      "이 비공개 이미지 또는 Dockerfile 베이스 이미지를 가져올 때 사용할 저장된 자격 증명을 선택하세요.",
-    description: "Service Settings private-image credential card description",
   },
   "services.registryCredentialSave": {
     message: "자격 증명 저장",

@@ -1,19 +1,19 @@
 # w1 · m1125 — A service's Settings sections are Render's, in Render's order
 
-**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** todo
+**Worker:** worker1 **Goal:** each service type's Settings page and its index list Render's sections, with Render's titles and in Render's order: Build and Deploy apart, Registry Credential inside Build, one Delete or suspend section, and a cron job laid out as Render's. **Status:** todo (t001–t004, t006–t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's Settings sections per service type in `docs/render-artifacts/service-settings-page.md` | 45m | — |
-| [t002](t002.md) | `serviceSettingsSections` follows Render's order, with Build and Deploy as two sections for a repo-backed service | 1h15m | t001 |
-| [t003](t003.md) | Registry Credential becomes a row of Build; Suspend and Delete become one "Delete or suspend" section | 1h | t002 |
-| [t004](t004.md) | A cron job: Render's order, Auto-Deploy in Deploy, "Cron Job Notifications", and no Deploy Hook section | 45m | t002 |
+| [t001](done/t001.md) | Record Render's Settings sections per service type in `docs/render-artifacts/service-settings-page.md` — **DONE** | 45m | — |
+| [t002](done/t002.md) | `serviceSettingsSections` follows Render's order, with Build and Deploy as two sections for a repo-backed service — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Registry Credential becomes a row of Build; Suspend and Delete become one "Delete or suspend" section — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | A cron job: Render's order, Auto-Deploy in Deploy, "Cron Job Notifications", and no Deploy Hook section — **DONE** | 45m | t002 |
 | [t005](t005.md) | Index, loading frames, anchors and eight locales | 45m | t003, t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 5h45m**.
@@ -39,3 +39,7 @@ Total: **9 tasks, about 5h45m**.
 - **Expected outcome:** someone moving from Render finds every setting where Render puts it.
 - **Why now:** Render has since split Build from Deploy, and [w1/m1124](../blocked/m1124/README.md), [w1/m1126](../m1126/README.md)–[w1/m1128](../m1128/README.md) rework the same page; one ordering pass avoids reworking the frames five times.
 - **Render parity:** included: the dashboard changes; no API change.
+
+## Triage (2026-12-14, `/loopx w1`)
+
+**Work.** The premise held on `main` at `5006fd1d27`: `settings-sections.ts` still put Deploy inside Build ("Build & Deploy" in the index), Registry Credential, Suspend and the cron job's Deploy Hook in sections of their own, Notifications before Health Checks and Log Stream last. Render's bundle, read again the same day under the entry `index-DIMk472h.js`, still has the order t001 records. DoD 4's production walk needs these commits on production, so the milestone parks on the pin once the rest has shipped.

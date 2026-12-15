@@ -7,7 +7,7 @@ import {
   SetStartCommandDocument,
   UpdateCronJobDocument,
 } from "@/graphql/definitions";
-import { BuildDeploySection } from "@/features/services/components/build-deploy-section";
+import { BuildSection } from "@/features/services/components/build-deploy-section";
 import { CronDeploySection } from "@/features/services/components/cron-deploy-section";
 import { DeployCard } from "@/features/services/components/deploy-card";
 
@@ -102,15 +102,11 @@ async function save(user: User, expectedTitle?: string) {
 // Render's Settings (w6/m782; build-deploy-section.test.tsx has the others).
 function renderBuildCommand(buildCommand: string | null) {
   render(
-    <BuildDeploySection
+    <BuildSection
       serviceId="app"
       rootDir={null}
       buildCommand={buildCommand}
-      autoDeploy={false}
-      preDeployCommand={null}
-      showPreDeployCommand={false}
       showBuildCommand
-      showDeployCard={false}
       staticSite
     />,
   );

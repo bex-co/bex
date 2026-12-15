@@ -21,7 +21,7 @@ import { FreeUsageNotice } from "@/features/services/components/free-service-not
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
 import {
   AutoDeployFieldRow,
-  BuildDeploySection,
+  BuildSection,
 } from "@/features/services/components/build-deploy-section";
 import { DeployCard } from "@/features/services/components/deploy-card";
 import {
@@ -35,8 +35,7 @@ import {
 } from "@/features/services/hooks/use-build-sources";
 import { CustomDomainsSection } from "@/features/services/components/custom-domains-section";
 import { CronDeploySection } from "@/features/services/components/cron-deploy-section";
-import { DeleteServiceCard } from "@/features/services/components/delete-service-card";
-import { SuspendServiceCard } from "@/features/services/components/suspend-service-card";
+import { DeleteOrSuspendSection } from "@/features/services/components/delete-or-suspend-section";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { StaticSiteSection } from "@/features/services/components/static-site-section";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
@@ -44,26 +43,29 @@ import { ServicePortRow } from "@/features/services/components/service-port-row"
 import { ServiceNotificationsRow } from "@/features/services/components/service-notifications-row";
 import { DisplayNameRow } from "@/features/services/components/display-name-row";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
-import { DeployHookSection } from "@/features/services/components/deploy-hook-section";
 import { MaxShutdownDelayRow } from "@/features/services/components/max-shutdown-delay-row";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
 import { MaintenanceModeSection } from "@/features/services/components/maintenance-mode-section";
 import { EdgeCachingSection } from "@/features/services/components/edge-caching-section";
 import { RuntimeRow } from "@/features/services/components/runtime-row";
-import { RegistryCredentialSection } from "@/features/services/components/registry-credential-section";
+import { RegistryCredentialRow } from "@/features/services/components/registry-credential-section";
 import { LogStreamSection } from "@/features/observability/components/log-stream-section";
 import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
 import { ServiceSettingsNavigation } from "@/features/services/components/service-settings-navigation";
 import {
   isCron,
+  isDockerBuild,
   isStaticSite,
   runsBuildCommand,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
+  hasRegistryCredentialRow,
   hasRuntimeRow,
   serviceSettingsSections,
+  SETTINGS_ROW_ANCHORS,
   type ServiceSettingsSectionId,
+  type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
 import { isImageSettingsSource } from "@/features/services/lib/settings-source";
 import { settingsPort } from "@/features/services/lib/port";
@@ -103,13 +105,12 @@ function RouteComponent() {
 }
 
 /**
- * The Settings tab (w5/m7, w1/m11.5, w5/m13): the mutable service label and
- * Instance Type section Render's settings page leads with, then Build & Deploy
- * (a repo-backed service's Build card opens with Source, Branch and Runtime,
- * as Render's Build section does, w3-routine/241), Custom Domains, and the
- * platform subdomain (Render parity). Which sections a service has, and their
- * order, is serviceSettingsSections: the navigation and the pending skeleton
- * draw the same list (w5/m124).
+ * The Settings tab (w5/m7, w1/m11.5, w5/m13): Render's sections in Render's
+ * order (w1/m1125): General, then Build (a repo-backed service's opens with
+ * Source, Branch and Runtime, as Render's does, w3-routine/241) and Deploy,
+ * and so on to one "Delete or suspend" section. Which sections a service has,
+ * and their order, is serviceSettingsSections: the navigation and the
+ * pending skeleton draw the same list (w5/m124).
  */
 export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   const { service, loading, refetch, ownerId } = useServer(serviceId, {
@@ -252,40 +253,52 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         ) {
           return <SettingsSectionSkeleton section="deploy" service={service} />;
         }
-        const buildSourceAutoDeploy = service.buildSourceId ? (
+        // Auto-Deploy follows the repo's pushes, or for a service linked to a
+        // build source that source's builds (On / Off, ADR097); an Existing
+        // Image service has nothing to follow (w5/m124).
+        const autoDeploy = service.repo ? (
+          <AutoDeployFieldRow
+            serviceId={serviceId}
+            autoDeploy={service.autoDeploy ?? false}
+            autoDeployTrigger={service.autoDeployTrigger}
+            pushDeliveryMethod={service.pushDeliveryMethod}
+          />
+        ) : service.buildSourceId ? (
           <AutoDeployFieldRow
             serviceId={serviceId}
             autoDeploy={service.autoDeploy ?? false}
             buildSourceBacked
           />
         ) : undefined;
-        return cron ? (
-          <CronDeploySection
-            serviceId={serviceId}
-            schedule={service.schedule ?? null}
-            command={service.command ?? null}
-            runtime={service.runtime ?? null}
-            builder={service.builder ?? null}
-            repo={service.repo ?? null}
-            rootDir={service.rootDir ?? null}
-            startCommand={service.startCommand ?? null}
-            autoDeploy={buildSourceAutoDeploy}
-          />
-        ) : (
-          // An Existing Image service has no build, so the Deploy card a
-          // repo-backed service shows under Build stands alone (w4/m166). A
-          // service linked to a build source builds nothing either; its
-          // command is a Start Command for a native source (w2/m262) and its
-          // Auto-Deploy governs fan-out when the Build Source builds (ADR097).
+        if (cron) {
+          return (
+            <CronDeploySection
+              serviceId={serviceId}
+              schedule={service.schedule ?? null}
+              command={service.command ?? null}
+              runtime={service.runtime ?? null}
+              builder={service.builder ?? null}
+              repo={service.repo ?? null}
+              rootDir={service.rootDir ?? null}
+              startCommand={service.startCommand ?? null}
+              autoDeploy={autoDeploy}
+            />
+          );
+        }
+        // A static site runs no container: no Pre-Deploy or start command
+        // (w1/m33), so its Deploy is Auto-Deploy and the Deploy Hook. A
+        // repo-backed service's commands run from its Root Directory.
+        return (
           <DeployCard
             serviceId={serviceId}
             commandKind={deployCommandKind(service, linkedSource)}
             command={service.startCommand ?? null}
+            rootDir={service.repo ? (service.rootDir ?? null) : null}
             preDeployCommand={service.preDeployCommand ?? null}
-            showPreDeployCommand
+            showPreDeployCommand={!staticSite}
             freePlan={service.plan === "free"}
-            showCommand
-            autoDeploy={buildSourceAutoDeploy}
+            showCommand={!staticSite}
+            autoDeploy={autoDeploy}
             live={hasServed(service)}
           />
         );
@@ -296,7 +309,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       case "build":
         if (!service?.repo || !sourceProps) return null;
         return (
-          <BuildDeploySection
+          <BuildSection
             serviceId={serviceId}
             sourceRows={
               <>
@@ -312,6 +325,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                 ) : null}
               </>
             }
+            registryCredentialRow={
+              hasRegistryCredentialRow(service) ? (
+                <RegistryCredentialRow
+                  key={serviceId}
+                  serviceId={serviceId}
+                  registryCredentialId={service.registryCredentialId}
+                  onChanged={() => void refetch()}
+                />
+              ) : null
+            }
             rootDir={service.rootDir}
             runtime={service.runtime}
             builder={service.builder}
@@ -322,18 +345,8 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             dockerfilePath={service.dockerfilePath}
             dockerContext={service.dockerContext}
             buildFilter={service.buildFilter}
-            autoDeploy={service.autoDeploy ?? false}
-            autoDeployTrigger={service.autoDeployTrigger}
-            pushDeliveryMethod={service.pushDeliveryMethod}
-            preDeployCommand={service.preDeployCommand}
-            // A cron job runs its own Command and keeps its deploy concerns in
-            // its Deploy (Schedule/Command) section: no Deploy card, so
-            // Auto-Deploy folds into Build and its hook stands alone (w5/m52).
-            // A static site runs no container, so no Pre-Deploy or start
-            // command (w1/m33).
-            showDeployCard={!cron}
-            showPreDeployCommand={!cron && !staticSite}
-            freePlan={service.plan === "free"}
+            // A cron job runs its own Command and a static site no container
+            // (w1/m33): Verify Settings reviews no start command for either.
             showStartCommand={!cron && !staticSite}
             showDockerfilePath={!staticSite}
             // Build Command shows for every native build — static sites (w7/m41)
@@ -381,16 +394,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             onSaved={refetch}
           />
         );
-      case "registry-credential":
-        if (!service) return null;
-        return (
-          <RegistryCredentialSection
-            key={serviceId}
-            serviceId={serviceId}
-            registryCredentialId={service.registryCredentialId}
-            onChanged={() => void refetch()}
-          />
-        );
       case "notifications":
         // The per-service deploy-failure override (w4/m21).
         return (
@@ -406,6 +409,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                 serviceId={serviceId}
                 ownerId={ownerId}
                 notificationsToSend={service?.notificationsToSend}
+                cron={cron}
               />
             </CardContent>
           </Card>
@@ -475,8 +479,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             maintenanceMode={service.maintenanceMode}
           />
         );
-      case "deploy-hook":
-        return <DeployHookSection serviceId={serviceId} />;
       case "service-log-stream":
         if (!service) return null;
         return (
@@ -486,19 +488,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             streams={logStreams}
           />
         );
-      case "suspend":
+      case "delete-or-suspend":
+        // Delete (type-to-confirm on the immutable id) then Suspend or Resume.
         if (!service) return null;
         return (
-          <SuspendServiceCard
+          <DeleteOrSuspendSection
             service={service}
             pending={pending?.id === service.id ? pending.action : null}
             onRun={run}
           />
         );
-      case "danger-zone":
-        // Type-to-confirm delete: the confirm matches the immutable id.
-        if (!service) return null;
-        return <DeleteServiceCard service={service} />;
       default: {
         const unrendered: never = id;
         return unrendered;
@@ -510,7 +509,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
     <div className={cn("service-settings-layout", SECTIONED_GRID_CLASS)}>
       <ServiceSettingsNavigation
         sections={sections}
-        suspended={service?.suspended ?? false}
         imageSource={
           service ? isImageSettingsSource(service, service.type) : false
         }
@@ -519,14 +517,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
 
       <div className={SECTIONED_BODY_CLASS}>
         {sections.map((id) => (
-          <section
-            key={id}
-            id={id}
-            className={cn(
-              SECTION_NAVIGATION_TARGET_CLASS,
-              id === "build" && "space-y-6",
-            )}
-          >
+          <section key={id} id={id} className={SECTION_NAVIGATION_TARGET_CLASS}>
             {renderSection(id)}
           </section>
         ))}
@@ -539,16 +530,17 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * Scroll the section the URL's hash names into view once it renders. The
  * router scrolls to a hash as it navigates, but a section that waits for the
  * service read is not on the page yet: a cron job's Compute section, where its
- * Compute URL and the header's plan badge send it (w3/m554). A repo-backed
- * service's `#source` (links from before w3-routine/241) and `#deploy` (the
- * service header's Auto-Deploy Settings button, w35/m1083) live inside its
- * Build section.
+ * Compute URL and the header's plan badge send it (w3/m554). An anchor from
+ * before w1/m1125 names a row inside a section (SETTINGS_ROW_ANCHORS): a
+ * repo-backed service's `#source` and `#registry-credential` rows of Build,
+ * and the `#danger-zone` and `#suspend` rows of "Delete or suspend" (the
+ * header's suspended notice links the latter). The row is scrolled to when
+ * it is drawn, else its section.
  */
 function useScrollToHashedSection(sections: readonly string[]) {
   const hash = useLocation({ select: (location) => location.hash });
-  const rendered =
-    sections.includes(hash) ||
-    ((hash === "source" || hash === "deploy") && sections.includes("build"));
+  const section = sections.includes(hash) ? hash : SETTINGS_ROW_ANCHORS[hash];
+  const rendered = section !== undefined && sections.includes(section);
   const scrolledHash = useRef<string | null>(null);
   useEffect(() => {
     if (!hash) {
@@ -557,19 +549,23 @@ function useScrollToHashedSection(sections: readonly string[]) {
     }
     if (!rendered || scrolledHash.current === hash) return;
     scrolledHash.current = hash;
-    document.getElementById(hash)?.scrollIntoView();
-  }, [rendered, hash]);
+    (
+      document.getElementById(hash) ?? document.getElementById(section)
+    )?.scrollIntoView();
+  }, [rendered, hash, section]);
 }
 
 /**
- * The Deploy card's command copy: an Existing Image service's, or for a
+ * The Deploy card's command copy: a repo-backed service's Start Command, or
+ * Docker Command for a Docker build; an Existing Image service's; or for a
  * service linked to a build source (w2/m262) a Start Command for a native
  * source, a Docker Command for a Dockerfile one, the image's for an image one.
  */
 function deployCommandKind(
-  service: { buildSourceId?: string | null },
+  service: SettingsSectionsService,
   linkedSource: BuildSourceOption | null,
 ): "start" | "docker" | "image" {
+  if (service.repo) return isDockerBuild(service) ? "docker" : "start";
   if (!service.buildSourceId) return "image";
   if (linkedSource?.nativeRuntime) return "start";
   return linkedSource?.kind === "image" ? "image" : "docker";

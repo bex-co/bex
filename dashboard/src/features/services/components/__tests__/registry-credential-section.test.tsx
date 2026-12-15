@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { RegistryCredentialSection } from "@/features/services/components/registry-credential-section";
+import { RegistryCredentialRow } from "@/features/services/components/registry-credential-section";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -347,12 +347,12 @@ describe("RegistryCredentialSelect", () => {
   });
 });
 
-describe("RegistryCredentialSection", () => {
+describe("RegistryCredentialRow", () => {
   it("changes the binding and refreshes after success", async () => {
     const user = userEvent.setup();
     const onChanged = vi.fn();
     renderInRouter(
-      <RegistryCredentialSection
+      <RegistryCredentialRow
         serviceId="srv-web"
         registryCredentialId="rgc-private"
         onChanged={onChanged}
@@ -373,7 +373,7 @@ describe("RegistryCredentialSection", () => {
   it("adds a credential from Settings and saves it as the binding", async () => {
     const user = userEvent.setup();
     renderInRouter(
-      <RegistryCredentialSection
+      <RegistryCredentialRow
         serviceId="srv-web"
         registryCredentialId="rgc-private"
       />,
@@ -393,7 +393,7 @@ describe("RegistryCredentialSection", () => {
   it("clears the current binding with the backend's explicit empty value", async () => {
     const user = userEvent.setup();
     renderInRouter(
-      <RegistryCredentialSection
+      <RegistryCredentialRow
         serviceId="srv-web"
         registryCredentialId="rgc-private"
       />,

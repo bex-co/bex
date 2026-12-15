@@ -1,13 +1,7 @@
 import { Loader2 } from "lucide-react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/common/components/ui/card";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Button } from "@/common/components/ui/button";
+import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isCron, publiclyRoutable } from "@/features/services/lib/service-type";
 import type { ServiceView, LifecycleAction } from "@/features/services/types";
@@ -26,6 +20,7 @@ import {
 } from "@/features/capabilities/lib/resource-actions";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
 import { useState } from "react";
+import { cn } from "@/common/lib/utils/utils";
 import { ResumeServiceButton } from "@/features/services/components/resume-service-button";
 import type { en } from "@/i18n";
 
@@ -34,7 +29,7 @@ const ACTION_LABEL: Record<"suspend" | "resume", keyof typeof en> = {
   resume: "services.actionResume",
 };
 
-export interface SuspendServiceCardProps {
+export interface SuspendServiceRowProps {
   service: ServiceView;
   pending: LifecycleAction | null;
   onRun: (
@@ -45,15 +40,16 @@ export interface SuspendServiceCardProps {
 }
 
 /**
- * Settings-tab suspend/resume card: mirrors the bottom-of-settings pattern
- * from Render's own dashboard. Shows "Suspend Service" when live and
- * "Resume Service" when suspended. Gated by serverActions (w6/m143).
+ * The suspend (or, while suspended, resume) row of Settings' "Delete or
+ * suspend" section, after the delete row as on Render (w1/m1125). It carries
+ * the `#suspend` anchor of the card it replaced. Gated by serverActions
+ * (w6/m143).
  */
-export function SuspendServiceCard({
+export function SuspendServiceRow({
   service,
   pending,
   onRun,
-}: SuspendServiceCardProps) {
+}: SuspendServiceRowProps) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const serverActions = useServerActions(service.id, service.suspended);
@@ -130,32 +126,27 @@ export function SuspendServiceCard({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          {t(
-            isSuspended
-              ? "services.resumeCardTitle"
-              : "services.suspendCardTitle",
-          )}
-        </CardTitle>
-        <CardDescription>
-          {t(
-            isSuspended
-              ? isCronJob
-                ? "services.resumeCardDescriptionCron"
-                : service.crashLoopSuspended
-                  ? "services.resumeCardDescriptionCrashLoop"
-                  : "services.resumeCardDescription"
-              : isCronJob
-                ? "services.suspendCronDescription"
-                : hasUrl
-                  ? "services.suspendCardDescription"
-                  : "services.suspendCardDescriptionNoUrl",
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <div
+      id="suspend"
+      data-slot="suspend-row"
+      className={cn("space-y-3", SECTION_NAVIGATION_TARGET_CLASS)}
+    >
+      <p className="text-muted-foreground text-sm">
+        {t(
+          isSuspended
+            ? isCronJob
+              ? "services.resumeCardDescriptionCron"
+              : service.crashLoopSuspended
+                ? "services.resumeCardDescriptionCrashLoop"
+                : "services.resumeCardDescription"
+            : isCronJob
+              ? "services.suspendCronDescription"
+              : hasUrl
+                ? "services.suspendCardDescription"
+                : "services.suspendCardDescriptionNoUrl",
+        )}
+      </p>
+      <div>
         {isSuspended ? (
           <ResumeServiceButton
             service={service}
@@ -179,7 +170,7 @@ export function SuspendServiceCard({
             </Button>
           </PermissionTooltip>
         )}
-      </CardContent>
+      </div>
 
       <ConfirmDialog
         open={confirmOpen}
@@ -230,6 +221,6 @@ export function SuspendServiceCard({
       >
         <ConfirmGateStatus reason={blockedReason} />
       </ProtectedConfirmationDialog>
-    </Card>
+    </div>
   );
 }

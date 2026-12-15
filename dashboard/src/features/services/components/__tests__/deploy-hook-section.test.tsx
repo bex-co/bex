@@ -12,7 +12,7 @@ vi.mock("@/common/hooks/use-copy-to-clipboard", () => ({
   useCopyToClipboard: () => ({ copied: false, copy: mockCopy }),
 }));
 
-import { DeployHookSection } from "@/features/services/components/deploy-hook-section";
+import { DeployHookRows } from "@/features/services/components/deploy-hook-section";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
@@ -44,10 +44,10 @@ beforeEach(() => {
   mockUseDeployHook.mockReturnValue(hookResult());
 });
 
-describe("DeployHookSection", () => {
+describe("DeployHookRows", () => {
   it("masks the credential until the user reveals it", async () => {
     const user = userEvent.setup();
-    render(<DeployHookSection serviceId="web" />);
+    render(<DeployHookRows serviceId="web" />);
 
     const field = screen.getByLabelText("Deploy Hook URL");
     expect(field).not.toHaveValue(hookURL);
@@ -64,7 +64,7 @@ describe("DeployHookSection", () => {
 
   it("copies the full URL even while the field is masked", async () => {
     const user = userEvent.setup();
-    render(<DeployHookSection serviceId="web" />);
+    render(<DeployHookRows serviceId="web" />);
 
     await user.click(
       screen.getByRole("button", { name: "Copy Deploy Hook URL" }),
@@ -74,7 +74,7 @@ describe("DeployHookSection", () => {
 
   it("warns that integrations break before rotating", async () => {
     const user = userEvent.setup();
-    render(<DeployHookSection serviceId="web" />);
+    render(<DeployHookRows serviceId="web" />);
 
     await user.click(screen.getByRole("button", { name: "Regenerate Hook" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -100,7 +100,7 @@ describe("DeployHookSection", () => {
         mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
       );
       const user = userEvent.setup();
-      render(<DeployHookSection serviceId="web" />);
+      render(<DeployHookRows serviceId="web" />);
 
       const rotate = screen.getByRole("button", { name: "Regenerate Hook" });
       expect(rotate).toBeDisabled();
@@ -115,7 +115,7 @@ describe("DeployHookSection", () => {
     mockUseDeployHook.mockReturnValue(
       hookResult({ url: null, error: new Error("forbidden") }),
     );
-    render(<DeployHookSection serviceId="web" />);
+    render(<DeployHookRows serviceId="web" />);
 
     expect(
       screen.getByText("Couldn't load the Deploy Hook URL."),

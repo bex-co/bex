@@ -1935,12 +1935,29 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.notificationsHint": {
     message:
-      "このサービスについて、ワークスペースの既定値を上書きします。ワークスペースの既定値は、ワークスペース設定の「通知」で設定します。",
-    description: "Settings tab: service notification policy explanation",
+      "このサービスについて受け取る通知を設定します。この設定はワークスペースの既定の設定より優先されます。",
+    description:
+      "Settings tab: the service notification row's help, Render's words for every type but a cron job (w1/m1125)",
+  },
+  "services.notificationsLabelCron": {
+    message: "Cron Job の通知",
+    description:
+      "Settings tab: a cron job's notification row label, Render's \"Cron Job Notifications\" (w1/m1125)",
+  },
+  "services.notificationsHintCron": {
+    message:
+      "この Cron Job について受け取る通知を設定します。この設定はワークスペースの既定の設定より優先されます。",
+    description:
+      "Settings tab: a cron job's notification row help, Render's words (w1/m1125)",
   },
   "services.notificationsEdit": {
     message: "サービスの通知を編集",
     description: "Accessible label for the service-notifications edit button",
+  },
+  "services.notificationsEditCron": {
+    message: "Cron Job の通知を編集",
+    description:
+      "Accessible label for a cron job's notification row edit button (w1/m1125)",
   },
   "services.notificationsOptionDefault": {
     message: "ワークスペースの既定値を使用（{level}）",
@@ -3286,11 +3303,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: Build card title, Render's split Build section (w5/m52)",
   },
-  "services.buildDeployNav": {
-    message: "ビルドとデプロイ",
-    description:
-      "Settings section index: the one entry for the Build and Deploy cards, which the page renders as one section (Render names it Build & Deploy)",
-  },
   "services.buildDescription": {
     message: "bex がリポジトリからサービスをビルドする方法を設定します。",
     description: "Settings tab: Build card description",
@@ -4616,10 +4628,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardTitle": {
-    message: "サービスを一時停止",
-    description: "Settings tab suspend section title",
-  },
   "services.suspendCardDescription": {
     message:
       "サービスを一時停止すると、サービスがシャットダウンし、トラフィックの処理を停止します。URL と証明書は保持され、いつでも再開できます。",
@@ -4631,11 +4639,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "サービスを一時停止すると、サービスがシャットダウンし、実行を停止します。いつでも再開できます。",
     description:
       "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardTitle": {
-    message: "サービスを再開",
-    description:
-      "Settings tab resume section title (shown when service is suspended)",
   },
   "services.resumeCardDescription": {
     message:
@@ -4652,9 +4655,10 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "この Cron Job を再開すると、スケジュール実行が再開されます。",
     description: "Settings tab resume section description for a cron job",
   },
-  "services.dangerZoneTitle": {
-    message: "危険ゾーン",
-    description: "Settings tab delete section title (destructive)",
+  "services.deleteOrSuspendTitle": {
+    message: "削除または一時停止",
+    description:
+      "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
   },
   "services.dangerZoneDescription": {
     message:
@@ -5087,15 +5091,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "認証情報を追加",
     description:
       "First item of every Credential dropdown: opens the Add Credential dialog in place (w4/m670)",
-  },
-  "services.registryCredentialSettingsTitle": {
-    message: "イメージレジストリ認証情報",
-    description: "Service Settings private-image credential card title",
-  },
-  "services.registryCredentialSettingsDescription": {
-    message:
-      "このプライベートイメージまたは Dockerfile のベースイメージの取得に使用する、保存済みの認証情報を選択してください。",
-    description: "Service Settings private-image credential card description",
   },
   "services.registryCredentialSave": {
     message: "認証情報を保存",

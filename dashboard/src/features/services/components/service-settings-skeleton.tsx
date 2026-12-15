@@ -57,6 +57,7 @@ import {
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
+  hasRegistryCredentialRow,
   hasRuntimeRow,
   type ServiceSettingsSectionId,
   type SettingsSectionsService,
@@ -563,7 +564,7 @@ function CronDeployCardSkeleton({
           }
           optional={!operational}
         />
-        {service.buildSourceId ? (
+        {service.repo || service.buildSourceId ? (
           <AutoDeployRowSkeleton service={service} />
         ) : null}
       </CardContent>
@@ -624,12 +625,15 @@ function AutoDeployRowSkeleton({
 function DeployCardSkeleton({
   service,
   commandKind,
+  rootDir = null,
   showPreDeployCommand,
   showCommand,
   showAutoDeploy,
 }: {
   service: SettingsSkeletonService;
   commandKind: "start" | "docker" | "image";
+  /** The repo-backed card's prompt; the image card passes none (w5/m51). */
+  rootDir?: string | null;
   showPreDeployCommand: boolean;
   showCommand: boolean;
   showAutoDeploy: boolean;
@@ -639,6 +643,28 @@ function DeployCardSkeleton({
   const startCommand = commandKind === "start";
   const preDeployPaidOnly =
     service.plan === "free" && !service.preDeployCommand;
+  // DeployCard's order: a Docker Command before Pre-Deploy, a Start Command
+  // after it, as on Render (w1/m1125).
+  const preDeployRow = showPreDeployCommand ? (
+    <EditableFieldRowSkeleton
+      label={t("services.preDeployLabel")}
+      hint={t("services.preDeployHint")}
+      valuePrefix={commandPromptPrefix(rootDir)}
+      optional
+      disabled={preDeployPaidOnly}
+      underRowText={
+        preDeployPaidOnly ? t("services.preDeployPaidOnly") : undefined
+      }
+    />
+  ) : null;
+  const commandRow = showCommand ? (
+    <EditableFieldRowSkeleton
+      label={t(copy.label)}
+      hint={t(copy.hint)}
+      valuePrefix={startCommand ? commandPromptPrefix(rootDir) : undefined}
+      optional={!startCommand}
+    />
+  ) : null;
 
   return (
     <Card>
@@ -647,29 +673,8 @@ function DeployCardSkeleton({
         description={t("services.deploySectionDescription")}
       />
       <CardContent className="space-y-6">
-        {showPreDeployCommand ? (
-          <EditableFieldRowSkeleton
-            label={t("services.preDeployLabel")}
-            hint={t("services.preDeployHint")}
-            valuePrefix={commandPromptPrefix(service.rootDir)}
-            optional
-            disabled={preDeployPaidOnly}
-            underRowText={
-              preDeployPaidOnly ? t("services.preDeployPaidOnly") : undefined
-            }
-          />
-        ) : null}
-
-        {showCommand ? (
-          <EditableFieldRowSkeleton
-            label={t(copy.label)}
-            hint={t(copy.hint)}
-            valuePrefix={
-              startCommand ? commandPromptPrefix(service.rootDir) : undefined
-            }
-            optional={!startCommand}
-          />
-        ) : null}
+        {startCommand ? preDeployRow : commandRow}
+        {startCommand ? commandRow : preDeployRow}
 
         {showAutoDeploy ? <AutoDeployRowSkeleton service={service} /> : null}
 
@@ -808,6 +813,77 @@ function BuildPathListSkeleton({
   );
 }
 
+function BuildFiltersSkeleton({
+  service,
+}: {
+  service: SettingsSkeletonService;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="relative">
+            <ReservedText>{t("services.buildFilterLabel")}</ReservedText>
+          </span>
+          <ReservedBadge variant="outline">
+            {t("services.buildDeployRootDirOptional")}
+          </ReservedBadge>
+        </div>
+        <div className="relative mt-1 w-fit text-sm">
+          <ReservedText>{t("services.buildFilterHint")}</ReservedText>
+        </div>
+      </div>
+      <BuildPathListSkeleton
+        title={t("services.buildFilterIncludedTitle")}
+        hint={t("services.buildFilterIncludedHint")}
+        addLabel={t("services.buildFilterAddIncluded")}
+        rows={service.buildFilter?.paths?.length ?? 0}
+      />
+      <BuildPathListSkeleton
+        title={t("services.buildFilterIgnoredTitle")}
+        hint={t("services.buildFilterIgnoredHint")}
+        addLabel={t("services.buildFilterAddIgnored")}
+        rows={service.buildFilter?.ignoredPaths?.length ?? 0}
+      />
+      <div className="flex justify-end gap-2">
+        <ReservedButton variant="default" className={TOUCH_TARGET_HEIGHT}>
+          {t("services.buildFilterSave")}
+        </ReservedButton>
+      </div>
+    </div>
+  );
+}
+
+/** The Build section's Registry Credential row (RegistryCredentialRow). */
+function RegistryCredentialRowSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-4" data-skeleton-row="registry-credential">
+      <div className="space-y-2">
+        <div className="relative w-fit text-sm leading-none font-medium">
+          <ReservedText>
+            {t("services.createRegistryCredentialLabel")}
+          </ReservedText>
+        </div>
+        <Skeleton
+          className={cn("h-9 w-full rounded-md", TOUCH_TARGET_HEIGHT)}
+        />
+        <p className="relative min-h-10 w-fit text-sm">
+          <ReservedText>
+            {t("services.registryCredentialEmpty")}{" "}
+            {t("services.registryCredentialManage")}
+          </ReservedText>
+        </p>
+      </div>
+      <ReservedButton variant="default" className={TOUCH_TARGET_HEIGHT}>
+        {t("services.registryCredentialSave")}
+      </ReservedButton>
+    </div>
+  );
+}
+
+/** BuildSection: its rows in Render's order (w1/m1125). */
 function BuildSectionSkeleton({
   service,
 }: {
@@ -819,94 +895,52 @@ function BuildSectionSkeleton({
   const docker = isDockerBuild(service);
   const showBuildCommand = runsBuildCommand(service);
   const showDockerfile = !staticSite && docker;
-  const includedRows = service.buildFilter?.paths?.length ?? 0;
-  const ignoredRows = service.buildFilter?.ignoredPaths?.length ?? 0;
 
   return (
-    <>
-      <Card>
-        <CardHeadingSkeleton
-          title={t("services.buildTitle")}
-          description={t("services.buildDescription")}
+    <Card>
+      <CardHeadingSkeleton
+        title={t("services.buildTitle")}
+        description={t("services.buildDescription")}
+      />
+      <CardContent className="space-y-6">
+        <SourceRowsSkeleton service={service} />
+        {hasRuntimeRow(service) ? (
+          <RuntimeRowSkeleton service={service} />
+        ) : null}
+        <EditableFieldRowSkeleton
+          label={t("services.buildDeployRootDirLabel")}
+          hint={t("services.buildDeployRootDirHint")}
+          optional
         />
-        <CardContent className="space-y-6">
-          <SourceRowsSkeleton service={service} />
-          {hasRuntimeRow(service) ? (
-            <RuntimeRowSkeleton service={service} />
-          ) : null}
+        {cron ? <BuildFiltersSkeleton service={service} /> : null}
+        {hasRegistryCredentialRow(service) ? (
+          <RegistryCredentialRowSkeleton />
+        ) : null}
+        {showBuildCommand ? (
           <EditableFieldRowSkeleton
-            label={t("services.buildDeployRootDirLabel")}
-            hint={t("services.buildDeployRootDirHint")}
-            optional
+            label={t("services.buildCommandLabel")}
+            hint={t("services.buildCommandHint")}
+            valuePrefix={commandPromptPrefix(service.rootDir)}
+            optional={staticSite}
           />
-          {showBuildCommand ? (
+        ) : null}
+        {showDockerfile ? (
+          <>
             <EditableFieldRowSkeleton
-              label={t("services.buildCommandLabel")}
-              hint={t("services.buildCommandHint")}
-              valuePrefix={commandPromptPrefix(service.rootDir)}
-              optional={staticSite}
+              label={t("services.dockerfilePathLabel")}
+              hint={t("services.dockerfilePathHint")}
+              optional
             />
-          ) : null}
-          {showDockerfile ? (
-            <>
-              <EditableFieldRowSkeleton
-                label={t("services.dockerfilePathLabel")}
-                hint={t("services.dockerfilePathHint")}
-                optional
-              />
-              <EditableFieldRowSkeleton
-                label={t("services.dockerContextLabel")}
-                hint={t("services.dockerContextHint")}
-                optional
-              />
-            </>
-          ) : null}
-          <div className="space-y-4">
-            <div>
-              <div className="flex items-center gap-2 text-sm">
-                <span className="relative">
-                  <ReservedText>{t("services.buildFilterLabel")}</ReservedText>
-                </span>
-                <ReservedBadge variant="outline">
-                  {t("services.buildDeployRootDirOptional")}
-                </ReservedBadge>
-              </div>
-              <div className="relative mt-1 w-fit text-sm">
-                <ReservedText>{t("services.buildFilterHint")}</ReservedText>
-              </div>
-            </div>
-            <BuildPathListSkeleton
-              title={t("services.buildFilterIncludedTitle")}
-              hint={t("services.buildFilterIncludedHint")}
-              addLabel={t("services.buildFilterAddIncluded")}
-              rows={includedRows}
+            <EditableFieldRowSkeleton
+              label={t("services.dockerContextLabel")}
+              hint={t("services.dockerContextHint")}
+              optional
             />
-            <BuildPathListSkeleton
-              title={t("services.buildFilterIgnoredTitle")}
-              hint={t("services.buildFilterIgnoredHint")}
-              addLabel={t("services.buildFilterAddIgnored")}
-              rows={ignoredRows}
-            />
-            <div className="flex justify-end gap-2">
-              <ReservedButton variant="default" className={TOUCH_TARGET_HEIGHT}>
-                {t("services.buildFilterSave")}
-              </ReservedButton>
-            </div>
-          </div>
-          {cron ? <AutoDeployRowSkeleton service={service} /> : null}
-        </CardContent>
-      </Card>
-
-      {!cron ? (
-        <DeployCardSkeleton
-          service={service}
-          commandKind={docker ? "docker" : "start"}
-          showPreDeployCommand={!staticSite}
-          showCommand={!staticSite}
-          showAutoDeploy
-        />
-      ) : null}
-    </>
+          </>
+        ) : null}
+        {cron ? null : <BuildFiltersSkeleton service={service} />}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -1081,39 +1115,6 @@ function ServiceNetworkingCardSkeleton({
   );
 }
 
-function RegistryCredentialCardSkeleton() {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t("services.registryCredentialSettingsTitle")}
-        description={t("services.registryCredentialSettingsDescription")}
-      />
-      <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <div className="relative w-fit text-sm leading-none font-medium">
-            <ReservedText>
-              {t("services.createRegistryCredentialLabel")}
-            </ReservedText>
-          </div>
-          <Skeleton
-            className={cn("h-9 w-full rounded-md", TOUCH_TARGET_HEIGHT)}
-          />
-          <p className="relative min-h-10 w-fit text-sm">
-            <ReservedText>
-              {t("services.registryCredentialEmpty")}{" "}
-              {t("services.registryCredentialManage")}
-            </ReservedText>
-          </p>
-        </div>
-        <ReservedButton variant="default" className={TOUCH_TARGET_HEIGHT}>
-          {t("services.registryCredentialSave")}
-        </ReservedButton>
-      </CardContent>
-    </Card>
-  );
-}
-
 function NotificationsCardSkeleton({
   service,
 }: {
@@ -1121,6 +1122,7 @@ function NotificationsCardSkeleton({
 }) {
   const { t } = useTranslations();
   const current = service.notificationsToSend || "default";
+  const cron = isCronType(service.type);
   const levelKey =
     current in SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS
       ? SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS[
@@ -1141,8 +1143,16 @@ function NotificationsCardSkeleton({
       />
       <CardContent>
         <EditableFieldRowSkeleton
-          label={t("services.notificationsLabel")}
-          hint={t("services.notificationsHint")}
+          label={t(
+            cron
+              ? "services.notificationsLabelCron"
+              : "services.notificationsLabel",
+          )}
+          hint={t(
+            cron
+              ? "services.notificationsHintCron"
+              : "services.notificationsHint",
+          )}
           selectLabel={selectLabel}
         />
       </CardContent>
@@ -1346,22 +1356,11 @@ function MaintenanceCardSkeleton({
   );
 }
 
-function DeployHookCardSkeleton() {
-  const { t } = useTranslations();
-  return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t("services.deployHookTitle")}
-        description={t("services.deployHookDescription")}
-      />
-      <CardContent className="space-y-4">
-        <DeployHookRowsSkeleton />
-      </CardContent>
-    </Card>
-  );
-}
-
-function SuspendCardSkeleton({
+/**
+ * DeleteOrSuspendSection: the delete row, then the suspend (or resume) row,
+ * each its description and button (w1/m1125).
+ */
+function DeleteOrSuspendCardSkeleton({
   service,
 }: {
   service: SettingsSkeletonService;
@@ -1370,7 +1369,7 @@ function SuspendCardSkeleton({
   const isSuspended = Boolean(service.suspended);
   const cron = isCronType(service.type);
   const hasUrl = publiclyRoutable(service.type);
-  const descriptionKey = isSuspended
+  const suspendKey = isSuspended
     ? cron
       ? "services.resumeCardDescriptionCron"
       : service.crashLoopSuspended
@@ -1383,47 +1382,49 @@ function SuspendCardSkeleton({
         : "services.suspendCardDescriptionNoUrl";
 
   return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t(
-          isSuspended
-            ? "services.resumeCardTitle"
-            : "services.suspendCardTitle",
-        )}
-        description={t(descriptionKey)}
-      />
-      <CardContent>
-        <ReservedButton
-          variant={isSuspended ? "default" : "outline"}
-          className={TOUCH_TARGET_HEIGHT}
-        >
-          {t(isSuspended ? "services.actionResume" : "services.actionSuspend")}
-        </ReservedButton>
-      </CardContent>
-    </Card>
-  );
-}
-
-function DangerZoneCardSkeleton({
-  service,
-}: {
-  service: SettingsSkeletonService;
-}) {
-  const { t } = useTranslations();
-  return (
     <Card className="border-destructive/50">
-      <CardHeadingSkeleton
-        title={t("services.dangerZoneTitle")}
-        description={t(
-          publiclyRoutable(service.type)
-            ? "services.dangerZoneDescription"
-            : "services.dangerZoneDescriptionNoUrl",
-        )}
-      />
-      <CardContent>
-        <ReservedButton variant="destructive" className={TOUCH_TARGET_HEIGHT}>
-          {t("services.deleteButton")}
-        </ReservedButton>
+      <CardHeader>
+        <CardTitle className="relative w-fit">
+          <ReservedText>{t("services.deleteOrSuspendTitle")}</ReservedText>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="space-y-3" data-skeleton-row="delete">
+          <p className="relative w-fit text-sm">
+            <ReservedText>
+              {t(
+                hasUrl
+                  ? "services.dangerZoneDescription"
+                  : "services.dangerZoneDescriptionNoUrl",
+              )}
+            </ReservedText>
+          </p>
+          <div>
+            <ReservedButton
+              variant="destructive"
+              className={TOUCH_TARGET_HEIGHT}
+            >
+              {t("services.deleteButton")}
+            </ReservedButton>
+          </div>
+        </div>
+        <div className="space-y-3" data-skeleton-row="suspend">
+          <p className="relative w-fit text-sm">
+            <ReservedText>{t(suspendKey)}</ReservedText>
+          </p>
+          <div>
+            <ReservedButton
+              variant={isSuspended ? "default" : "outline"}
+              className={TOUCH_TARGET_HEIGHT}
+            >
+              {t(
+                isSuspended
+                  ? "services.actionResume"
+                  : "services.actionSuspend",
+              )}
+            </ReservedButton>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
@@ -1457,14 +1458,24 @@ export function SettingsSectionSkeleton({
     case "source":
       return <SettingsSourceCardSkeleton service={service} />;
     case "deploy":
-      return isCronType(type) ? (
-        <CronDeployCardSkeleton service={service} />
+      if (isCronType(type)) return <CronDeployCardSkeleton service={service} />;
+      // A repo-backed service's Deploy (RepoDeployCard), or an image or
+      // build-source service's; a static site runs no container (w1/m33).
+      return service.repo ? (
+        <DeployCardSkeleton
+          service={service}
+          commandKind={isDockerBuild(service) ? "docker" : "start"}
+          rootDir={service.rootDir}
+          showPreDeployCommand={!isStaticSiteType(type)}
+          showCommand={!isStaticSiteType(type)}
+          showAutoDeploy
+        />
       ) : (
         <DeployCardSkeleton
           service={service}
           commandKind="image"
-          showPreDeployCommand
-          showCommand
+          showPreDeployCommand={!isStaticSiteType(type)}
+          showCommand={!isStaticSiteType(type)}
           showAutoDeploy={Boolean(service.buildSourceId)}
         />
       );
@@ -1476,8 +1487,6 @@ export function SettingsSectionSkeleton({
       return <DomainsCardSkeleton service={service} />;
     case "networking":
       return <ServiceNetworkingCardSkeleton service={service} />;
-    case "registry-credential":
-      return <RegistryCredentialCardSkeleton />;
     case "notifications":
       return <NotificationsCardSkeleton service={service} />;
     case "port":
@@ -1488,14 +1497,10 @@ export function SettingsSectionSkeleton({
       return <EdgeCachingCardSkeleton service={service} />;
     case "maintenance":
       return <MaintenanceCardSkeleton service={service} />;
-    case "deploy-hook":
-      return <DeployHookCardSkeleton />;
     case "service-log-stream":
       return <LogStreamCardSkeleton />;
-    case "suspend":
-      return <SuspendCardSkeleton service={service} />;
-    case "danger-zone":
-      return <DangerZoneCardSkeleton service={service} />;
+    case "delete-or-suspend":
+      return <DeleteOrSuspendCardSkeleton service={service} />;
     default: {
       const unrendered: never = section;
       return unrendered;

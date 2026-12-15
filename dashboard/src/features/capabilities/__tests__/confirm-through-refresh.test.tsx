@@ -98,7 +98,7 @@ import {
   resetAccessGenerationForTests,
 } from "@/features/capabilities/lib/access-generation";
 import { CAPABILITY_FRESHNESS_MS } from "@/features/capabilities/lib/capability-policy";
-import { SuspendServiceCard } from "@/features/services/components/suspend-service-card";
+import { SuspendServiceRow } from "@/features/services/components/suspend-service-row";
 import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
 import { ServiceRowActions } from "@/features/services/components/service-row-actions";
 import { DeployActions } from "@/features/deploys/components/deploy-actions";
@@ -348,12 +348,12 @@ const onRun = vi.fn();
 
 const consumers: Consumer[] = [
   {
-    name: "Settings → Suspend (SuspendServiceCard)",
+    name: "Settings → Suspend (SuspendServiceRow)",
     confirmLabel: "Suspend",
     render: () => {
       onRun.mockReset().mockResolvedValue({ status: "success" });
       renderWithProvider(
-        <SuspendServiceCard service={svc()} pending={null} onRun={onRun} />,
+        <SuspendServiceRow service={svc()} pending={null} onRun={onRun} />,
       );
       return { dispatched: () => onRun.mock.calls.length };
     },
@@ -566,7 +566,7 @@ describe("drafts survive a routine refresh", () => {
       })
       .mockResolvedValue({ status: "success" });
     renderWithProvider(
-      <SuspendServiceCard service={svc()} pending={null} onRun={onRun} />,
+      <SuspendServiceRow service={svc()} pending={null} onRun={onRun} />,
     );
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Suspend" }));

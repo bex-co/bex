@@ -24,7 +24,6 @@ import {
 } from "@/common/hooks/use-translations";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import { DeployCard } from "@/features/services/components/deploy-card";
 import {
   buildFilterPatternError,
   relativePathError,
@@ -54,13 +53,19 @@ import type { BuildFilterView } from "@/features/services/types";
 
 type TranslationKey = Parameters<Translate>[0];
 
-export interface BuildDeploySectionProps {
+export interface BuildSectionProps {
   serviceId: string;
   /**
    * The Build card's first rows: Source and Branch, then Runtime, as Render's
    * Build section opens with Source (w3-routine/241).
    */
   sourceRows?: ReactNode;
+  /**
+   * Render's Registry Credential row, drawn for a Dockerfile build between
+   * Root Directory and Dockerfile Path (w1/m1125); the page decides whether
+   * the service has one (hasRegistryCredentialRow).
+   */
+  registryCredentialRow?: ReactNode;
   /** spec.rootDir; empty/null builds from the repo root. */
   rootDir: string | null;
   /** Render runtime; docker enables Dockerfile Path and uses Docker Command. */
@@ -89,23 +94,11 @@ export interface BuildDeploySectionProps {
    * deploys). Optional so callers that don't select it fall back to no filter.
    */
   buildFilter?: BuildFilterView | null;
-  /** spec.autoDeploy — whether a signed git push redeploys this App. */
-  autoDeploy: boolean;
-  /** Render's Auto-Deploy enum — off | commit | checksPass (w1/m181). */
-  autoDeployTrigger?: string | null;
-  /** Server-computed push deliverability for THIS repo — see autoDeployHintKey. */
-  pushDeliveryMethod?: string | null;
-  /** spec.preDeployCommand; empty/null means no pre-deploy step (w1/m33). */
-  preDeployCommand: string | null;
   /**
-   * Whether to show the Pre-Deploy Command field — true for web/private/worker,
-   * false for cron_job/static_site (the pre-deploy step doesn't apply there, and
-   * the backend rejects setPreDeployCommand for them).
+   * Whether the service runs a start command of its own (web/private/worker),
+   * which Verify Settings reviews on a Root Directory change; false for a
+   * cron job (its Command) and a static site (no container).
    */
-  showPreDeployCommand: boolean;
-  /** Free plan: the pre-deploy field is disabled (w8/m131). */
-  freePlan?: boolean;
-  /** False for cron/static services, which have no service start command here. */
   showStartCommand?: boolean;
   /** False for static services, which have no Dockerfile build settings. */
   showDockerfilePath?: boolean;
@@ -123,14 +116,6 @@ export interface BuildDeploySectionProps {
    * draining long-running instances, so confirmations say so.
    */
   cron?: boolean;
-  /**
-   * Whether to render a separate "Deploy" card (Pre-Deploy, Start/Docker
-   * Command, Auto-Deploy, Deploy Hook) after the "Build" card (Render's split,
-   * w5/m52). False for a cron_job, whose deploy concerns live in its own Deploy
-   * (Schedule/Command) section — there Auto-Deploy folds into the Build card and
-   * the Deploy Hook stays a standalone card.
-   */
-  showDeployCard?: boolean;
   /**
    * A release has gone live (`hasServed`). False while the first deploy failed
    * or is still running: a confirmation then promises no version that keeps
@@ -241,13 +226,15 @@ export function AutoDeployFieldRow({
 }
 
 /**
- * The Settings tab's Build and Deploy cards (w5/m13). The Build card opens
- * with the service's Source rows (sourceRows), as Render's Build section does
- * (w3-routine/241).
+ * The Settings tab's Build section (w5/m13): its rows in Render's order
+ * (docs/render-artifacts/service-settings-page.md). It opens with the
+ * service's Source rows (sourceRows), as Render's Build section does
+ * (w3-routine/241); Deploy is a section of its own (w1/m1125).
  */
-export function BuildDeploySection({
+export function BuildSection({
   serviceId,
   sourceRows,
+  registryCredentialRow,
   rootDir,
   runtime = null,
   builder = null,
@@ -257,24 +244,17 @@ export function BuildDeploySection({
   dockerfilePath = null,
   dockerContext = null,
   buildFilter,
-  autoDeploy,
-  autoDeployTrigger,
-  pushDeliveryMethod = null,
-  preDeployCommand,
-  showPreDeployCommand,
-  freePlan,
   showStartCommand = false,
   showDockerfilePath = true,
   buildCommand = null,
   showBuildCommand = false,
   staticSite = false,
   cron = false,
-  showDeployCard = true,
   live = true,
-}: BuildDeploySectionProps) {
+}: BuildSectionProps) {
   const { t } = useTranslations();
-  // Every setting on these cards, Auto-Deploy and Build Filters included, is
-  // can_create (docs/ADR024-members.md).
+  // Every setting on this card, Build Filters included, is can_create
+  // (docs/ADR024-members.md).
   const { denied: createDisabled, reason: createReason } =
     useCapabilityGate("canCreate");
   const { setRootDir, busy } = useRootDir();
@@ -390,183 +370,157 @@ export function BuildDeploySection({
     }
   }
 
-  // Auto-Deploy select (Render's disabled-select-with-pencil, w5/m53) — lives in
-  // the Deploy card (web/static) or, for a cron_job with no Deploy card, folds
-  // into the bottom of the Build card.
-  const autoDeployRow = (
-    <AutoDeployFieldRow
+  const buildFilters = (
+    <BuildFilterEditor
       serviceId={serviceId}
-      autoDeploy={autoDeploy}
-      autoDeployTrigger={autoDeployTrigger}
-      pushDeliveryMethod={pushDeliveryMethod}
+      buildFilter={buildFilter ?? null}
     />
   );
 
   return (
-    <>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("services.buildTitle")}</CardTitle>
-          <CardDescription>{t("services.buildDescription")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {sourceRows}
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("services.buildTitle")}</CardTitle>
+        <CardDescription>{t("services.buildDescription")}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        {sourceRows}
+        <EditableFieldRow
+          label={t("services.buildDeployRootDirLabel")}
+          hint={t("services.buildDeployRootDirHint")}
+          value={rootDir ?? ""}
+          placeholder={t("services.buildDeployRootDirPlaceholder")}
+          editLabel={t("services.buildDeployEdit")}
+          optional
+          mono
+          busy={busy}
+          validate={pathValidate(rootDirError)}
+          disabled={createDisabled}
+          disabledReason={createReason}
+          onSave={openVerifyRootDir}
+        />
+
+        <VerifyRootDirDialog
+          open={verifyDraftRootDir !== null}
+          onOpenChange={(open) => {
+            if (!open) closeVerifyRootDir();
+          }}
+          kind={verifyKind}
+          showBuildpackCommand={showBuildpackCommand}
+          cron={cron}
+          busy={busy}
+          contentTestId="rootDir-modal-content"
+          initial={{
+            rootDir: verifyDraftRootDir ?? rootDir ?? "",
+            buildCommand: buildCommand ?? "",
+            startCommand: cron ? cronRunCommand : (startCommand ?? ""),
+            publishPath: publishPath ?? "",
+            dockerfilePath: dockerfilePath ?? "",
+            dockerContext: dockerContext ?? "",
+            dockerCommand: cron ? cronRunCommand : (startCommand ?? ""),
+          }}
+          onSubmit={submitVerifyRootDir}
+        />
+
+        {cron && buildFilters}
+
+        {registryCredentialRow}
+
+        {showBuildCommand && (
           <EditableFieldRow
-            label={t("services.buildDeployRootDirLabel")}
-            hint={t("services.buildDeployRootDirHint")}
-            value={rootDir ?? ""}
-            placeholder={t("services.buildDeployRootDirPlaceholder")}
-            editLabel={t("services.buildDeployEdit")}
-            optional
+            label={t("services.buildCommandLabel")}
+            hint={t("services.buildCommandHint")}
+            // Render's root-directory affordance (w5/m48/t004, w5/m51): the
+            // command runs from rootDir, so the input carries an "<rootDir>/ $"
+            // prompt (bare "$" when no root dir is set).
+            valuePrefix={commandPromptPrefix(rootDir)}
+            value={buildCommand ?? ""}
+            placeholder={t("services.buildCommandPlaceholder")}
+            editLabel={t("services.buildCommandEdit")}
+            // Render's Settings refuse a blank Build Command on every type
+            // but a static site ("Cannot be blank", its dashboard bundle
+            // read 2026-12-04, w6/m782). Its API takes one, as bex-api does,
+            // and the build then runs no command.
+            optional={staticSite}
+            validate={
+              staticSite
+                ? undefined
+                : (draft) =>
+                    draft.trim() === "" ? t("services.buildCommandBlank") : null
+            }
             mono
-            busy={busy}
-            validate={pathValidate(rootDirError)}
+            normalize={commandText}
+            busy={buildCommandBusy}
+            confirm={{
+              title: (value) =>
+                t("services.buildCommandConfirmTitle", { value }),
+              body: rebuildBody({
+                live: "services.buildCommandConfirmBody",
+                liveStatic: "services.buildCommandConfirmBodyStatic",
+                cron: "services.buildCommandConfirmBodyCron",
+                neverLive: "services.buildCommandConfirmBodyNeverLive",
+              }),
+              emptyValue: t("services.buildCommandConfirmEmpty"),
+            }}
             disabled={createDisabled}
             disabledReason={createReason}
-            onSave={openVerifyRootDir}
+            onSave={(value) => setBuildCommand(serviceId, value)}
           />
+        )}
 
-          <VerifyRootDirDialog
-            open={verifyDraftRootDir !== null}
-            onOpenChange={(open) => {
-              if (!open) closeVerifyRootDir();
+        {dockerfileBuild && (
+          <EditableFieldRow
+            label={t("services.dockerfilePathLabel")}
+            hint={t("services.dockerfilePathHint")}
+            value={dockerfilePath ?? ""}
+            placeholder={t("services.dockerfilePathPlaceholder")}
+            editLabel={t("services.dockerfilePathEdit")}
+            optional
+            mono
+            busy={dockerfilePathBusy}
+            validate={pathValidate(relativePathError)}
+            confirm={{
+              title: (value) =>
+                t("services.dockerfilePathConfirmTitle", { value }),
+              body: t("services.dockerfilePathConfirmBody"),
+              emptyValue: t("services.dockerfilePathConfirmEmpty"),
             }}
-            kind={verifyKind}
-            showBuildpackCommand={showBuildpackCommand}
-            cron={cron}
-            busy={busy}
-            contentTestId="rootDir-modal-content"
-            initial={{
-              rootDir: verifyDraftRootDir ?? rootDir ?? "",
-              buildCommand: buildCommand ?? "",
-              startCommand: cron ? cronRunCommand : (startCommand ?? ""),
-              publishPath: publishPath ?? "",
-              dockerfilePath: dockerfilePath ?? "",
-              dockerContext: dockerContext ?? "",
-              dockerCommand: cron ? cronRunCommand : (startCommand ?? ""),
-            }}
-            onSubmit={submitVerifyRootDir}
+            disabled={createDisabled}
+            disabledReason={createReason}
+            onSave={(value) => setDockerfilePath(serviceId, value)}
           />
+        )}
 
-          {showBuildCommand && (
-            <EditableFieldRow
-              label={t("services.buildCommandLabel")}
-              hint={t("services.buildCommandHint")}
-              // Render's root-directory affordance (w5/m48/t004, w5/m51): the
-              // command runs from rootDir, so the input carries an "<rootDir>/ $"
-              // prompt (bare "$" when no root dir is set).
-              valuePrefix={commandPromptPrefix(rootDir)}
-              value={buildCommand ?? ""}
-              placeholder={t("services.buildCommandPlaceholder")}
-              editLabel={t("services.buildCommandEdit")}
-              // Render's Settings refuse a blank Build Command on every type
-              // but a static site ("Cannot be blank", its dashboard bundle
-              // read 2026-12-04, w6/m782). Its API takes one, as bex-api does,
-              // and the build then runs no command.
-              optional={staticSite}
-              validate={
-                staticSite
-                  ? undefined
-                  : (draft) =>
-                      draft.trim() === ""
-                        ? t("services.buildCommandBlank")
-                        : null
-              }
-              mono
-              normalize={commandText}
-              busy={buildCommandBusy}
-              confirm={{
-                title: (value) =>
-                  t("services.buildCommandConfirmTitle", { value }),
-                body: rebuildBody({
-                  live: "services.buildCommandConfirmBody",
-                  liveStatic: "services.buildCommandConfirmBodyStatic",
-                  cron: "services.buildCommandConfirmBodyCron",
-                  neverLive: "services.buildCommandConfirmBodyNeverLive",
-                }),
-                emptyValue: t("services.buildCommandConfirmEmpty"),
-              }}
-              disabled={createDisabled}
-              disabledReason={createReason}
-              onSave={(value) => setBuildCommand(serviceId, value)}
-            />
-          )}
-
-          {dockerfileBuild && (
-            <EditableFieldRow
-              label={t("services.dockerfilePathLabel")}
-              hint={t("services.dockerfilePathHint")}
-              value={dockerfilePath ?? ""}
-              placeholder={t("services.dockerfilePathPlaceholder")}
-              editLabel={t("services.dockerfilePathEdit")}
-              optional
-              mono
-              busy={dockerfilePathBusy}
-              validate={pathValidate(relativePathError)}
-              confirm={{
-                title: (value) =>
-                  t("services.dockerfilePathConfirmTitle", { value }),
-                body: t("services.dockerfilePathConfirmBody"),
-                emptyValue: t("services.dockerfilePathConfirmEmpty"),
-              }}
-              disabled={createDisabled}
-              disabledReason={createReason}
-              onSave={(value) => setDockerfilePath(serviceId, value)}
-            />
-          )}
-
-          {/* Render's Docker Build Context Directory sits beside Dockerfile
+        {/* Render's Docker Build Context Directory sits beside Dockerfile
               Path, relative to the Root Directory (w8/m128). */}
-          {dockerfileBuild && (
-            <EditableFieldRow
-              label={t("services.dockerContextLabel")}
-              hint={t("services.dockerContextHint")}
-              value={dockerContext ?? ""}
-              placeholder={t("services.dockerContextPlaceholder")}
-              editLabel={t("services.dockerContextEdit")}
-              optional
-              mono
-              busy={dockerContextBusy}
-              validate={pathValidate(rootDirError)}
-              confirm={{
-                title: (value) =>
-                  t("services.dockerContextConfirmTitle", { value }),
-                body: t("services.dockerContextConfirmBody"),
-                emptyValue: t("services.dockerContextConfirmEmpty"),
-              }}
-              disabled={createDisabled}
-              disabledReason={createReason}
-              onSave={(value) => setDockerContext(serviceId, value)}
-            />
-          )}
-
-          <BuildFilterEditor
-            serviceId={serviceId}
-            buildFilter={buildFilter ?? null}
+        {dockerfileBuild && (
+          <EditableFieldRow
+            label={t("services.dockerContextLabel")}
+            hint={t("services.dockerContextHint")}
+            value={dockerContext ?? ""}
+            placeholder={t("services.dockerContextPlaceholder")}
+            editLabel={t("services.dockerContextEdit")}
+            optional
+            mono
+            busy={dockerContextBusy}
+            validate={pathValidate(rootDirError)}
+            confirm={{
+              title: (value) =>
+                t("services.dockerContextConfirmTitle", { value }),
+              body: t("services.dockerContextConfirmBody"),
+              emptyValue: t("services.dockerContextConfirmEmpty"),
+            }}
+            disabled={createDisabled}
+            disabledReason={createReason}
+            onSave={(value) => setDockerContext(serviceId, value)}
           />
+        )}
 
-          {/* A cron_job has no Deploy card (its Deploy section holds the
-              schedule), so Auto-Deploy folds into the bottom of Build. */}
-          {!showDeployCard && autoDeployRow}
-        </CardContent>
-      </Card>
-
-      {showDeployCard && (
-        <DeployCard
-          id="deploy"
-          serviceId={serviceId}
-          commandKind={dockerCommand ? "docker" : "start"}
-          command={startCommand}
-          rootDir={rootDir}
-          preDeployCommand={preDeployCommand}
-          showPreDeployCommand={showPreDeployCommand}
-          freePlan={freePlan}
-          showCommand={showStartCommand}
-          autoDeploy={autoDeployRow}
-          live={live}
-        />
-      )}
-    </>
+        {/* A cron job's Build Filters follow Root Directory, as Render's
+              cron Build section has them; a server's come last. */}
+        {!cron && buildFilters}
+      </CardContent>
+    </Card>
   );
 }
 

@@ -15,7 +15,7 @@ import { Observable } from "rxjs";
 import { toast } from "sonner";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import { ServerDocument } from "@/graphql/definitions";
-import { DeleteServiceCard } from "@/features/services/components/delete-service-card";
+import { DeleteServiceRow } from "@/features/services/components/delete-service-row";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
 import { useServer } from "@/features/services/hooks/use-server";
 import { blankSelection } from "@/test/mocks/blank-selection";
@@ -150,7 +150,7 @@ const link = new ApolloLink(
 
 function SettingsTab() {
   const { service: view } = useServer("srv-1", { poll: false });
-  return view ? <DeleteServiceCard service={view} /> : null;
+  return view ? <DeleteServiceRow service={view} /> : null;
 }
 
 function renderDetail() {

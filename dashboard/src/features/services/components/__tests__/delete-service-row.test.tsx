@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DeleteServiceCard } from "@/features/services/components/delete-service-card";
+import { DeleteServiceRow } from "@/features/services/components/delete-service-row";
 import type { ServiceView } from "@/features/services/types";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
@@ -83,7 +83,7 @@ beforeEach(() => {
 // w4/724: Render lets only an Admin delete a protected environment's service.
 // The card had no gate at all, so a Developer there typed the phrase, read
 // "Forbidden" and was left in the dialog; now the button says why first.
-describe("DeleteServiceCard — the service's delete decision (w4/724)", () => {
+describe("DeleteServiceRow — the service's delete decision (w4/724)", () => {
   it.each([
     ["a Developer in a protected environment", "developer", ADMIN_ONLY_REASON],
     ["a Viewer", "viewer", ROLE_REASON],
@@ -92,7 +92,7 @@ describe("DeleteServiceCard — the service's delete decision (w4/724)", () => {
     async (_who, caller, reason) => {
       adminOnlyAs(caller);
       const user = userEvent.setup();
-      render(<DeleteServiceCard service={svc()} />);
+      render(<DeleteServiceRow service={svc()} />);
       expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "web");
 
       const button = screen.getByRole("button", { name: "Delete Service" });
@@ -106,17 +106,17 @@ describe("DeleteServiceCard — the service's delete decision (w4/724)", () => {
   );
 
   it("keeps Delete for an Admin, and for anyone outside a protected environment", () => {
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
     expect(
       screen.getByRole("button", { name: "Delete Service" }),
     ).toBeEnabled();
   });
 });
 
-describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () => {
+describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () => {
   it("opens the confirm dialog and keeps confirm disabled until the sudo phrase matches", async () => {
     const user = userEvent.setup();
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
 
     await user.click(screen.getByRole("button", { name: "Delete Service" }));
 
@@ -140,7 +140,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
 
   it("a typo is a no-op, not a destroyed service", async () => {
     const user = userEvent.setup();
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
 
     await user.click(screen.getByRole("button", { name: "Delete Service" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -159,7 +159,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
 
   it("on an exact match, deletes and redirects to the services list", async () => {
     const user = userEvent.setup();
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
 
     await user.click(screen.getByRole("button", { name: "Delete Service" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -175,7 +175,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
   it("builds the phrase from Render's type words and the service name (bare name is not enough)", async () => {
     const user = userEvent.setup();
     render(
-      <DeleteServiceCard
+      <DeleteServiceRow
         service={svc({ id: "stable-id", name: "Customer API" })}
       />,
     );
@@ -198,7 +198,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
   it("names non-web types with their own Render type words", async () => {
     const user = userEvent.setup();
     render(
-      <DeleteServiceCard
+      <DeleteServiceRow
         service={svc({ id: "rep", name: "reporter", type: "cron_job" })}
       />,
     );
@@ -213,7 +213,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
   it("stays put when the delete fails (no redirect)", async () => {
     remove.mockResolvedValue({ status: "error" });
     const user = userEvent.setup();
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
 
     await user.click(screen.getByRole("button", { name: "Delete Service" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -234,7 +234,7 @@ describe("DeleteServiceCard — sudo type-to-confirm danger zone (w5/m14)", () =
       })
       .mockResolvedValueOnce({ status: "success" });
     const user = userEvent.setup();
-    render(<DeleteServiceCard service={svc()} />);
+    render(<DeleteServiceRow service={svc()} />);
 
     await user.click(screen.getByRole("button", { name: "Delete Service" }));
     const dialog = await screen.findByRole("alertdialog");

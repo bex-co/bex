@@ -518,6 +518,44 @@ async function sectionHrefs(): Promise<Array<string | null>> {
     .map((link) => link.getAttribute("href"));
 }
 
+// Open Settings at a hash while the service read is pending, then land the
+// read: the section or row the hash names renders only then. Returns the
+// scrollIntoView mock, cleared of the calls made before the read landed, and
+// a re-render.
+async function loadAtHash(hash: string, service: ServiceView) {
+  let reload = () => {};
+  function Page() {
+    const [, setTick] = useState(0);
+    reload = () => setTick((tick) => tick + 1);
+    return <ServiceSettingsPage serviceId="app" />;
+  }
+  const rootRoute = createRootRoute();
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/services/$serviceId/settings",
+        component: Page,
+      }),
+    ]),
+    history: createMemoryHistory({
+      initialEntries: [`/services/app/settings#${hash}`],
+    }),
+    context: { client: {} as never, session: null },
+  });
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+  serverState.service = null;
+  serverState.loading = true;
+  render(<RouterProvider router={router} />);
+  await sectionHrefs();
+  scroll.mockClear();
+
+  serverState.service = service;
+  serverState.loading = false;
+  act(() => reload());
+  return { scroll, reload };
+}
+
 beforeEach(() => {
   linkedSourceState.source = null;
   serverState.service = null;
@@ -542,11 +580,14 @@ beforeEach(() => {
 // regions the page renders, in the same order, and as many navigation slots
 // as the page has links.
 describe("settings skeleton parity", () => {
-  // A repo-backed service's Source opens its Build section; any other source
-  // has a section of its own (w3-routine/241).
-  const W = ["general", "source"];
-  const R = ["general", "build"];
-  const END = ["suspend", "danger-zone"];
+  // Render's order (docs/render-artifacts/service-settings-page.md,
+  // w1/m1125). A repo-backed service's Source opens its Build section; any
+  // other source has a section of its own (w3-routine/241). Deploy follows as
+  // a section of its own for every type, and one "Delete or suspend" ends
+  // every page.
+  const W = ["general", "source", "deploy"];
+  const R = ["general", "build", "deploy"];
+  const END = ["delete-or-suspend"];
   it.each([
     [
       "web_service",
@@ -555,10 +596,10 @@ describe("settings skeleton parity", () => {
         ...R,
         "domains",
         "networking",
+        "edge-caching",
         "notifications",
         "port",
         "health-checks",
-        "edge-caching",
         "maintenance",
         ...END,
       ],
@@ -568,63 +609,34 @@ describe("settings skeleton parity", () => {
       "image",
       [
         ...W,
-        "deploy",
         "domains",
         "networking",
+        "edge-caching",
         "notifications",
         "port",
         "health-checks",
-        "edge-caching",
         "maintenance",
         ...END,
       ],
     ],
     ["private_service", "repo", [...R, "notifications", "port", ...END]],
-    [
-      "private_service",
-      "image",
-      [...W, "deploy", "notifications", "port", ...END],
-    ],
+    ["private_service", "image", [...W, "notifications", "port", ...END]],
     ["background_worker", "repo", [...R, "notifications", ...END]],
-    ["background_worker", "image", [...W, "deploy", "notifications", ...END]],
+    ["background_worker", "image", [...W, "notifications", ...END]],
     [
       "cron_job",
       "repo",
-      [
-        "general",
-        "compute",
-        "build",
-        "deploy",
-        "notifications",
-        "deploy-hook",
-        ...END,
-      ],
+      ["general", "compute", "build", "deploy", "notifications", ...END],
     ],
     [
       "cron_job",
       "image",
-      [
-        "general",
-        "compute",
-        "source",
-        "deploy",
-        "notifications",
-        "deploy-hook",
-        ...END,
-      ],
+      ["general", "compute", "source", "deploy", "notifications", ...END],
     ],
     [
       "cron_job",
       "build-source",
-      [
-        "general",
-        "compute",
-        "source",
-        "deploy",
-        "notifications",
-        "deploy-hook",
-        ...END,
-      ],
+      ["general", "compute", "source", "deploy", "notifications", ...END],
     ],
     [
       "static_site",
@@ -719,17 +731,17 @@ describe("ServiceSettingsPage", () => {
     expect(hrefs).toEqual([
       "#general",
       "#build",
+      "#deploy",
       "#domains",
       "#networking",
+      "#edge-caching",
       "#notifications",
       // The port section sits beside Health Checks, the other routing-adjacent
       // setting, for the two types that bind a port (w4/m121/t003).
       "#port",
       "#health-checks",
-      "#edge-caching",
       "#maintenance",
-      "#suspend",
-      "#danger-zone",
+      "#delete-or-suspend",
     ]);
     for (const href of hrefs) {
       expect(document.getElementById(href!.slice(1))).toBeInTheDocument();
@@ -964,57 +976,56 @@ describe("ServiceSettingsPage", () => {
       ).toBeInTheDocument();
     });
 
-    // Links from before the merge name #source (the Source row) and the header's
-    // Auto-Deploy Settings button names #deploy (the Deploy card, w35/m1083):
-    // both live inside #build and render only once the service read lands.
+    // Anchors from before w1/m1125 name rows now inside a section: #source
+    // and #registry-credential in Build, #danger-zone and #suspend in "Delete
+    // or suspend" (the header's suspended notice links #suspend). #deploy,
+    // the header's Auto-Deploy Settings button (w35/m1083), is a section of
+    // its own. Each renders only once the service read lands.
     it.each([
-      ["source", "Source row"],
-      ["deploy", "Deploy card"],
+      ["source", "#build #source"],
+      ["registry-credential", "#build #registry-credential"],
+      ["deploy", "section#deploy"],
+      ["danger-zone", "#delete-or-suspend #danger-zone"],
+      ["suspend", "#delete-or-suspend #suspend"],
     ])(
-      "scrolls a repo-backed service's #%s to the Build section's %s",
-      async (hash) => {
-        let reload = () => {};
-        function Page() {
-          const [, setTick] = useState(0);
-          reload = () => setTick((tick) => tick + 1);
-          return <ServiceSettingsPage serviceId="app" />;
-        }
-        const rootRoute = createRootRoute();
-        const router = createRouter({
-          routeTree: rootRoute.addChildren([
-            createRoute({
-              getParentRoute: () => rootRoute,
-              path: "/services/$serviceId/settings",
-              component: Page,
-            }),
-          ]),
-          history: createMemoryHistory({
-            initialEntries: [`/services/app/settings#${hash}`],
+      "scrolls a repo-backed Docker service's #%s to %s",
+      async (hash, selector) => {
+        const { scroll } = await loadAtHash(
+          hash,
+          svc({
+            repo: "https://github.com/acme/app",
+            runtime: "docker",
+            builder: "dockerfile",
           }),
-          context: { client: {} as never, session: null },
-        });
-        const scroll = vi.mocked(Element.prototype.scrollIntoView);
-        serverState.service = null;
-        serverState.loading = true;
-        render(<RouterProvider router={router} />);
-        await sectionHrefs();
-        scroll.mockClear();
+        );
 
-        serverState.service = svc({
+        await waitFor(() => {
+          const target = document.querySelector(selector);
+          expect(target).not.toBeNull();
+          expect(scroll.mock.contexts).toContain(target);
+        });
+      },
+    );
+
+    // A native build has no Registry Credential row: the old anchor lands on
+    // the Build section it lived in.
+    it("scrolls a native service's #registry-credential to its Build section", async () => {
+      const { scroll } = await loadAtHash(
+        "registry-credential",
+        svc({
           repo: "https://github.com/acme/app",
           runtime: "node",
           builder: "native",
-        });
-        serverState.loading = false;
-        act(() => reload());
+        }),
+      );
 
-        await waitFor(() =>
-          expect(scroll.mock.contexts).toContain(
-            document.querySelector(`#build #${hash}`),
-          ),
-        );
-      },
-    );
+      await waitFor(() =>
+        expect(scroll.mock.contexts).toContain(
+          document.querySelector("section#build"),
+        ),
+      );
+      expect(document.getElementById("registry-credential")).toBeNull();
+    });
   });
 
   // static_site is the other publicly-routed type and has no coverage of this
@@ -1048,9 +1059,7 @@ describe("ServiceSettingsPage", () => {
       "#source",
       "#deploy",
       "#notifications",
-      "#deploy-hook",
-      "#suspend",
-      "#danger-zone",
+      "#delete-or-suspend",
     ]);
     for (const href of hrefs) {
       expect(document.getElementById(href!.slice(1))).toBeInTheDocument();
@@ -1281,7 +1290,7 @@ describe("ServiceSettingsPage", () => {
       expect(document.getElementById("service-log-stream")).toBeNull();
     });
 
-    it("shows a Pro workspace's service the default destination before Suspend", async () => {
+    it("shows a Pro workspace's service the default destination after Notifications", async () => {
       logStreamState.eligibility = { canDrop: true, canRedirect: false };
       logStreamState.defaultStream = {
         endpoint: "logs.example.com:514",
@@ -1293,7 +1302,7 @@ describe("ServiceSettingsPage", () => {
 
       const hrefs = await sectionHrefs();
       expect(hrefs.indexOf("#service-log-stream")).toBe(
-        hrefs.indexOf("#suspend") - 1,
+        hrefs.indexOf("#notifications") + 1,
       );
       expect(
         await screen.findByTestId("service-logstream-endpoint"),
@@ -1358,21 +1367,84 @@ describe("ServiceSettingsPage", () => {
     });
   });
 
-  it("offers Resume under the Suspend anchor for a suspended service", async () => {
-    serverState.service = svc({ suspended: true });
+  // Render's Log Stream comes after Notifications on a server's page, before
+  // them on a cron job's, and not at all on a static site's (w1/m1125).
+  it.each([
+    [
+      "web_service",
+      {},
+      ["#notifications", "#service-log-stream", "#port", "#health-checks"],
+    ],
+    [
+      "cron_job",
+      { url: null, schedule: "*/15 * * * *", command: "node cron.js" },
+      ["#deploy", "#service-log-stream", "#notifications"],
+    ],
+  ] as const)(
+    "places a %s's Log Stream as Render does",
+    async (type, overrides, around) => {
+      logStreamState.eligibility = { canDrop: true, canRedirect: false };
+      serverState.service = svc({ type, ...overrides });
+      renderSettings();
+
+      const hrefs = await waitFor(async () => {
+        const links = await sectionHrefs();
+        expect(links).toContain("#service-log-stream");
+        return links;
+      });
+      const start = hrefs.indexOf(around[0]);
+      expect(hrefs.slice(start, start + around.length)).toEqual(around);
+    },
+  );
+
+  it("gives a static site no Log Stream section, as on Render", async () => {
+    logStreamState.eligibility = { canDrop: true, canRedirect: true };
+    serverState.service = svc({
+      type: "static_site",
+      repo: "https://github.com/acme/docs",
+    });
     renderSettings();
 
-    const navigation = await screen.findByRole("navigation", {
-      name: "Settings sections",
-    });
-    const resume = within(navigation).getByRole("link", {
-      name: "Resume Service",
-    });
-    expect(resume).toHaveAttribute("href", "#suspend");
-    expect(
-      within(navigation).queryByRole("link", { name: "Suspend Service" }),
-    ).toBeNull();
+    expect(await sectionHrefs()).not.toContain("#service-log-stream");
+    expect(document.getElementById("service-log-stream")).toBeNull();
   });
+
+  // Render's last section: one "Delete or suspend", its delete row then its
+  // suspend row (Resume while suspended), whatever the service's state.
+  it.each([
+    ["a running", false, "Suspend"],
+    ["a suspended", true, "Resume"],
+  ])(
+    "ends %s service's page with Delete or suspend, delete first",
+    async (_, suspended, verb) => {
+      serverState.service = svc({ suspended });
+      renderSettings();
+
+      const navigation = await screen.findByRole("navigation", {
+        name: "Settings sections",
+      });
+      const links = within(navigation).getAllByRole("link");
+      expect(links.at(-1)).toHaveAttribute("href", "#delete-or-suspend");
+      expect(links.at(-1)).toHaveTextContent("Delete or suspend");
+      const section = document.getElementById("delete-or-suspend")!;
+      expect(
+        within(section).getByRole("heading", { name: "Delete or suspend" }),
+      ).toBeInTheDocument();
+      const rows = section.querySelectorAll<HTMLElement>(
+        '[data-slot="card-content"] > *',
+      );
+      expect([...rows].map((row) => row.id)).toEqual([
+        "danger-zone",
+        "suspend",
+      ]);
+      expect(
+        within(rows[0]).getByRole("button", { name: "Delete Service" }),
+      ).toBeInTheDocument();
+      expect(
+        within(rows[1]).getByRole("button", { name: verb }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("gives a repo-backed service no separate image Deploy card", async () => {
     serverState.service = svc({
@@ -1781,9 +1853,7 @@ describe("ServiceSettingsPage", () => {
       "#source",
       "#deploy",
       "#notifications",
-      "#deploy-hook",
-      "#suspend",
-      "#danger-zone",
+      "#delete-or-suspend",
     ]);
     expect(document.getElementById("build")).toBeNull();
     expect(screen.queryByText("Root Directory")).not.toBeInTheDocument();
@@ -1978,41 +2048,15 @@ describe("ServiceSettingsPage", () => {
   // The section waits for the service read, so the router's own hash scroll
   // ran before it existed: the page scrolls it into view once it renders.
   it("scrolls #compute into view once a cron job's section renders", async () => {
-    let reload = () => {};
-    function Page() {
-      const [, setTick] = useState(0);
-      reload = () => setTick((tick) => tick + 1);
-      return <ServiceSettingsPage serviceId="app" />;
-    }
-    const rootRoute = createRootRoute();
-    const router = createRouter({
-      routeTree: rootRoute.addChildren([
-        createRoute({
-          getParentRoute: () => rootRoute,
-          path: "/services/$serviceId/settings",
-          component: Page,
-        }),
-      ]),
-      history: createMemoryHistory({
-        initialEntries: ["/services/app/settings#compute"],
+    const { scroll, reload } = await loadAtHash(
+      "compute",
+      svc({
+        type: "cron_job",
+        url: null,
+        schedule: "*/15 * * * *",
+        command: "npm run report",
       }),
-      context: { client: {} as never, session: null },
-    });
-    const scroll = vi.mocked(Element.prototype.scrollIntoView);
-    serverState.service = null;
-    serverState.loading = true;
-    render(<RouterProvider router={router} />);
-    await sectionHrefs();
-    scroll.mockClear();
-
-    serverState.service = svc({
-      type: "cron_job",
-      url: null,
-      schedule: "*/15 * * * *",
-      command: "npm run report",
-    });
-    serverState.loading = false;
-    act(() => reload());
+    );
 
     await waitFor(() =>
       expect(scroll.mock.contexts).toContain(
@@ -2115,7 +2159,10 @@ describe("ServiceSettingsPage", () => {
     expect(await sectionHrefs()).not.toContain("#registry-credential");
   });
 
-  it("offers registry credential attach for a repository Docker build", async () => {
+  // Render draws Registry Credential as a row of Build, after Root Directory
+  // and before Dockerfile Path, for a Docker build (w1/m1125); the section
+  // of its own is gone from the page and its index.
+  it("offers registry credential attach as a Build row for a repository Docker build", async () => {
     serverState.service = svc({
       repo: "https://github.com/acme/private-base",
       runtime: "docker",
@@ -2123,29 +2170,40 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    expect(
-      await screen.findByText("Image registry credential", {
-        selector: ":not(a)",
-      }),
-    ).toBeInTheDocument();
+    expect(await sectionHrefs()).not.toContain("#registry-credential");
+    const build = document.getElementById("build")!;
+    const row = await within(build).findByRole("combobox", {
+      name: "Registry Credential",
+    });
+    const rows = [
+      ...build.querySelectorAll<HTMLElement>('[data-slot="card-content"] > *'),
+    ];
+    const at = (text: string) =>
+      rows.findIndex((el) => el.textContent?.startsWith(text));
+    const registry = rows.findIndex((el) => el.contains(row));
+    expect(rows[registry].id).toBe("registry-credential");
+    expect(at("Root Directory")).toBe(registry - 1);
+    expect(at("Dockerfile Path")).toBe(registry + 1);
   });
 
-  it("hides registry credential attach for a native repository build", async () => {
+  it.each([
+    ["a native repository build", { runtime: "node", builder: "native" }],
+    [
+      "a Docker build linked to a build source",
+      { runtime: "docker", builder: "dockerfile", buildSourceId: "bds-1" },
+    ],
+  ] as const)("has no registry credential row for %s", async (_, overrides) => {
     serverState.service = svc({
       repo: "https://github.com/acme/native",
-      runtime: "node",
-      builder: "native",
+      ...overrides,
     });
     renderSettings();
 
-    await screen.findByText("Build", {
-      selector: '#build [data-slot="card-title"]',
-    });
+    await sectionHrefs();
     expect(
-      screen.queryByText("Image registry credential", {
-        selector: ":not(a)",
-      }),
+      screen.queryByRole("combobox", { name: "Registry Credential" }),
     ).not.toBeInTheDocument();
+    expect(document.getElementById("registry-credential")).toBeNull();
   });
 
   it("shows the Build Command row for a native-runtime repo service (w5/m51)", async () => {

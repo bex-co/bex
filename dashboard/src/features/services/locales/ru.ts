@@ -1952,12 +1952,29 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.notificationsHint": {
     message:
-      "Переопределите значение по умолчанию рабочего пространства для этого сервиса. Значение по умолчанию задаётся в разделе «Настройки рабочего пространства» → «Уведомления».",
-    description: "Settings tab: service notification policy explanation",
+      "Выберите, какие уведомления получать для вашего сервиса. Эта настройка переопределяет настройки рабочего пространства по умолчанию.",
+    description:
+      "Settings tab: the service notification row's help, Render's words for every type but a cron job (w1/m1125)",
+  },
+  "services.notificationsLabelCron": {
+    message: "Уведомления Cron Job",
+    description:
+      "Settings tab: a cron job's notification row label, Render's \"Cron Job Notifications\" (w1/m1125)",
+  },
+  "services.notificationsHintCron": {
+    message:
+      "Выберите, какие уведомления получать для вашего Cron Job. Эта настройка переопределяет настройки рабочего пространства по умолчанию.",
+    description:
+      "Settings tab: a cron job's notification row help, Render's words (w1/m1125)",
   },
   "services.notificationsEdit": {
     message: "Изменить уведомления сервиса",
     description: "Accessible label for the service-notifications edit button",
+  },
+  "services.notificationsEditCron": {
+    message: "Изменить уведомления Cron Job",
+    description:
+      "Accessible label for a cron job's notification row edit button (w1/m1125)",
   },
   "services.notificationsOptionDefault": {
     message: "Использовать значение рабочего пространства ({level})",
@@ -3334,11 +3351,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: Build card title, Render's split Build section (w5/m52)",
   },
-  "services.buildDeployNav": {
-    message: "Сборка и деплой",
-    description:
-      "Settings section index: the one entry for the Build and Deploy cards, which the page renders as one section (Render names it Build & Deploy)",
-  },
   "services.buildDescription": {
     message: "Настройте, как bex собирает ваш сервис из репозитория.",
     description: "Settings tab: Build card description",
@@ -4670,10 +4682,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardTitle": {
-    message: "Приостановить сервис",
-    description: "Settings tab suspend section title",
-  },
   "services.suspendCardDescription": {
     message:
       "Приостановка завершит работу вашего сервиса и остановит обслуживание трафика. Его URL и сертификаты сохраняются, и вы можете возобновить его в любой момент.",
@@ -4685,11 +4693,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "Приостановка завершит работу вашего сервиса. Вы можете возобновить его в любой момент.",
     description:
       "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardTitle": {
-    message: "Возобновить сервис",
-    description:
-      "Settings tab resume section title (shown when service is suspended)",
   },
   "services.resumeCardDescription": {
     message:
@@ -4706,9 +4709,10 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Возобновление этого Cron Job возобновит запуски по расписанию.",
     description: "Settings tab resume section description for a cron job",
   },
-  "services.dangerZoneTitle": {
-    message: "Опасная зона",
-    description: "Settings tab delete section title (destructive)",
+  "services.deleteOrSuspendTitle": {
+    message: "Удалить или приостановить",
+    description:
+      "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
   },
   "services.dangerZoneDescription": {
     message:
@@ -5140,15 +5144,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Добавить учётные данные",
     description:
       "First item of every Credential dropdown: opens the Add Credential dialog in place (w4/m670)",
-  },
-  "services.registryCredentialSettingsTitle": {
-    message: "Учётные данные реестра образов",
-    description: "Service Settings private-image credential card title",
-  },
-  "services.registryCredentialSettingsDescription": {
-    message:
-      "Выберите сохранённые учётные данные для загрузки этого приватного образа или базового образа Dockerfile.",
-    description: "Service Settings private-image credential card description",
   },
   "services.registryCredentialSave": {
     message: "Сохранить учётные данные",

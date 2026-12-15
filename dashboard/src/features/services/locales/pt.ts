@@ -1952,12 +1952,29 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.notificationsHint": {
     message:
-      "Substitua o padrão do workspace para este serviço. O padrão do workspace é definido em Configurações do workspace → Notificações.",
-    description: "Settings tab: service notification policy explanation",
+      "Defina as notificações que você recebe para o seu serviço. Esta configuração substitui as configurações padrão do seu workspace.",
+    description:
+      "Settings tab: the service notification row's help, Render's words for every type but a cron job (w1/m1125)",
+  },
+  "services.notificationsLabelCron": {
+    message: "Notificações do Cron Job",
+    description:
+      "Settings tab: a cron job's notification row label, Render's \"Cron Job Notifications\" (w1/m1125)",
+  },
+  "services.notificationsHintCron": {
+    message:
+      "Defina as notificações que você recebe para o seu Cron Job. Esta configuração substitui as configurações padrão do seu workspace.",
+    description:
+      "Settings tab: a cron job's notification row help, Render's words (w1/m1125)",
   },
   "services.notificationsEdit": {
     message: "Editar notificações do serviço",
     description: "Accessible label for the service-notifications edit button",
+  },
+  "services.notificationsEditCron": {
+    message: "Editar notificações do Cron Job",
+    description:
+      "Accessible label for a cron job's notification row edit button (w1/m1125)",
   },
   "services.notificationsOptionDefault": {
     message: "Usar o padrão do workspace ({level})",
@@ -3332,11 +3349,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: Build card title, Render's split Build section (w5/m52)",
   },
-  "services.buildDeployNav": {
-    message: "Build e deploy",
-    description:
-      "Settings section index: the one entry for the Build and Deploy cards, which the page renders as one section (Render names it Build & Deploy)",
-  },
   "services.buildDescription": {
     message:
       "Configure como o bex faz o build do seu serviço a partir do seu repositório.",
@@ -4670,10 +4682,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Cron Runs page: the list's count, for assistive tech, beside RUN (Render's \"30 runs\", w3/m556)",
   },
-  "services.suspendCardTitle": {
-    message: "Suspender serviço",
-    description: "Settings tab suspend section title",
-  },
   "services.suspendCardDescription": {
     message:
       "Suspender o seu serviço o desliga e o impede de atender tráfego. Sua URL e seus certificados são mantidos, e você pode retomá-lo a qualquer momento.",
@@ -4685,11 +4693,6 @@ const ptServices: Record<string, TranslationEntry> = {
       "Suspender o seu serviço o desliga e o impede de ser executado. Você pode retomá-lo a qualquer momento.",
     description:
       "Settings tab suspend section description, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.resumeCardTitle": {
-    message: "Retomar serviço",
-    description:
-      "Settings tab resume section title (shown when service is suspended)",
   },
   "services.resumeCardDescription": {
     message:
@@ -4706,9 +4709,10 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Retomar este Cron Job retoma as execuções agendadas.",
     description: "Settings tab resume section description for a cron job",
   },
-  "services.dangerZoneTitle": {
-    message: "Zona de perigo",
-    description: "Settings tab delete section title (destructive)",
+  "services.deleteOrSuspendTitle": {
+    message: "Excluir ou suspender",
+    description:
+      "Settings tab: the last section's title, Render's \"Delete or suspend\": the delete row, then the suspend or resume row (w1/m1125)",
   },
   "services.dangerZoneDescription": {
     message:
@@ -5145,15 +5149,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Adicionar credencial",
     description:
       "First item of every Credential dropdown: opens the Add Credential dialog in place (w4/m670)",
-  },
-  "services.registryCredentialSettingsTitle": {
-    message: "Credencial de registro de imagens",
-    description: "Service Settings private-image credential card title",
-  },
-  "services.registryCredentialSettingsDescription": {
-    message:
-      "Escolha a credencial armazenada usada para baixar esta imagem privada ou a imagem base do Dockerfile.",
-    description: "Service Settings private-image credential card description",
   },
   "services.registryCredentialSave": {
     message: "Salvar credencial",

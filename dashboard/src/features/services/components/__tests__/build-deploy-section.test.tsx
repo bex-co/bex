@@ -3,8 +3,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AutoDeployFieldRow,
-  BuildDeploySection,
+  BuildSection,
+  type BuildSectionProps,
 } from "@/features/services/components/build-deploy-section";
+import { DeployCard } from "@/features/services/components/deploy-card";
+import { isDockerBuild } from "@/features/services/lib/service-type";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
@@ -83,6 +86,59 @@ beforeEach(() => {
   setDockerContext.mockClear();
   setDockerContext.mockResolvedValue(true);
 });
+
+type BuildDeploySectionProps = BuildSectionProps & {
+  autoDeploy: boolean;
+  autoDeployTrigger?: string | null;
+  pushDeliveryMethod?: string | null;
+  preDeployCommand: string | null;
+  showPreDeployCommand: boolean;
+  freePlan?: boolean;
+  showDeployCard?: boolean;
+};
+
+/**
+ * A repo-backed service's Build section and its Deploy card, drawn from one
+ * service's props as the Settings page draws the two (w1/m1125). A cron job's
+ * Deploy is CronDeploySection, so its case passes showDeployCard={false}.
+ */
+function BuildDeploySection({
+  showDeployCard = true,
+  autoDeploy,
+  autoDeployTrigger,
+  pushDeliveryMethod,
+  preDeployCommand,
+  showPreDeployCommand,
+  freePlan,
+  ...build
+}: BuildDeploySectionProps) {
+  return (
+    <>
+      <BuildSection {...build} />
+      {showDeployCard ? (
+        <DeployCard
+          serviceId={build.serviceId}
+          commandKind={isDockerBuild(build) ? "docker" : "start"}
+          command={build.startCommand ?? null}
+          rootDir={build.rootDir}
+          preDeployCommand={preDeployCommand}
+          showPreDeployCommand={showPreDeployCommand}
+          showCommand={build.showStartCommand ?? false}
+          freePlan={freePlan}
+          autoDeploy={
+            <AutoDeployFieldRow
+              serviceId={build.serviceId}
+              autoDeploy={autoDeploy}
+              autoDeployTrigger={autoDeployTrigger}
+              pushDeliveryMethod={pushDeliveryMethod}
+            />
+          }
+          live={build.live ?? true}
+        />
+      ) : null}
+    </>
+  );
+}
 
 /** Confirm a rebuild-affecting save through the row's AlertDialog. */
 async function confirmSave(user: ReturnType<typeof userEvent.setup>) {
