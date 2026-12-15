@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/blang/semver/v4"
@@ -282,12 +283,24 @@ func (c *Checker) readState() (state, error) {
 // readable is saved, and saves the result, which it returns. Reading again
 // first keeps what another command saved in the meantime.
 func (c *Checker) updateState(fallback state, change func(*state)) state {
+	// A lookup finishing late must not overwrite another command's
+	// NotifiedAt between the read and the rename. Lock a stable sibling
+	// because each write replaces the cache file itself.
+	var locked bool
+	if c.CachePath != "" && os.MkdirAll(filepath.Dir(c.CachePath), 0o700) == nil {
+		if lock, err := os.OpenFile(c.CachePath+".lock", os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			defer lock.Close()
+			locked = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) == nil
+		}
+	}
 	next := fallback
 	if saved, err := c.readState(); err == nil {
 		next = saved
 	}
 	change(&next)
-	c.writeState(next)
+	if locked {
+		c.writeState(next)
+	}
 	return next
 }
 
@@ -304,9 +317,6 @@ func (c *Checker) writeState(s state) {
 		return
 	}
 	dir := filepath.Dir(c.CachePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
 	tmp, err := os.CreateTemp(dir, filepath.Base(c.CachePath)+".*")
 	if err != nil {
 		return

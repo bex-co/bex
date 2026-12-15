@@ -271,7 +271,8 @@ func TestCancelRecordsNoNotice(t *testing.T) {
 func TestShowDefersToANoticeAnotherCommandShowed(t *testing.T) {
 	f := newNoticeFixture(t, time.Now().Add(-48*time.Hour))
 	first := Start(person, f.checker, "1.0.0", selfRun)
-	second := Start(person, f.checker, "1.0.0", selfRun)
+	other := *f.checker // Separate commands share only the on-disk cache.
+	second := Start(person, &other, "1.0.0", selfRun)
 	if _, shown := show(first); !shown {
 		t.Fatal("the first command did not tell")
 	}
