@@ -9039,6 +9039,44 @@ dashboards:
                "legendFormat": "{{namespace}}/{{app}}"
               }
              ]
+            },
+            {
+             "id": 28,
+             "type": "timeseries",
+             "title": "Sandbox registry bytes by owner",
+             "description": "What the orphan sweep attributes under snapshots/ each round, by kind (rootfs, snapshot, image) and owner state (owned, unowned_grace, unowned; docs/ADR130 D3). A blob two repositories share counts in each, so the lines sum to more than the volume holds. SandboxRegistryUnownedBytes fires when unowned stays over 1 GiB (the red line) for a day: the sweep's log names each repository with no owner.",
+             "gridPos": {
+              "h": 8,
+              "w": 12,
+              "x": 0,
+              "y": 132
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "bytes",
+               "min": 0,
+               "custom": { "thresholdsStyle": { "mode": "line" } },
+               "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                 { "color": "green", "value": null },
+                 { "color": "red", "value": 1073741824 }
+                ]
+               }
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "max by (kind, owner_state) (bex_sandbox_registry_bytes)",
+               "legendFormat": "{{kind}} {{owner_state}}"
+              }
+             ]
             }
           ]
         }
