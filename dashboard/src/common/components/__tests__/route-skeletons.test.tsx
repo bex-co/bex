@@ -2337,10 +2337,17 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(runtime?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
 
     const paidEdge = settingsCard(web, "edge-caching");
-    const freeEdge = settingsCard({ ...web, plan: "free" }, "edge-caching");
-    expect(paidEdge?.textContent).toContain(
-      "The cache is purged on every successful deploy.",
+    const cachingEdge = settingsCard(
+      { ...web, cacheProfile: "origin-controlled" },
+      "edge-caching",
     );
+    const freeEdge = settingsCard({ ...web, plan: "free" }, "edge-caching");
+    // Render's Last purged row and Purge cache only while the service caches.
+    expect(paidEdge?.textContent).not.toContain("Last purged");
+    expect(
+      cachingEdge?.querySelector('[data-skeleton-row="edge-cache-last-purged"]')
+        ?.textContent,
+    ).toBe("Last purgedPurge cache");
     expect(
       freeEdge?.querySelector('[data-skeleton-item="paid-only-footer"]')
         ?.textContent,

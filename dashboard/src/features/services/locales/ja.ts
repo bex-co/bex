@@ -3002,20 +3002,34 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingDescription": {
     message:
-      "レスポンスをエッジにキャッシュし、同じリクエストをこのサービスに到達させずに配信します。",
-    description: "Settings tab edge-caching section description",
+      "静的コンテンツをエッジから配信して、パフォーマンスを向上させ、サービスの負荷を軽減します。",
+    description:
+      "Settings tab edge-caching section description (Render's words, w1/m1127)",
   },
   "services.edgeCachingFileTypesLabel": {
     message: "キャッシュ可能なファイルタイプ",
     description: "Edge-caching radio group label",
+  },
+  "services.edgeCachingFileTypesHelp": {
+    message:
+      "bex がサービスのためにキャッシュできるファイルタイプを指定します。{header} ヘッダーでこの動作を細かく調整できます。",
+    description:
+      "Help under the Cacheable File Types label (Render's words with bex for Render, w1/m1127); {header} is the code-formatted Cache-Control header name",
+  },
+  "services.edgeCachingFileTypesEdit": {
+    message: "キャッシュ可能なファイルタイプを編集",
+    description:
+      "Accessible label for the Cacheable File Types edit-pencil button",
   },
   "services.edgeCachingOptionNone": {
     message: "なし",
     description: "Edge-caching option: no-cache profile",
   },
   "services.edgeCachingOptionNoneDesc": {
-    message: "すべてのレスポンスをサービスから配信します。",
-    description: "Edge-caching no-cache option description",
+    message:
+      "エッジキャッシュを無効にし、すべてのコンテンツをサービスから直接配信します。",
+    description:
+      "Edge-caching no-cache option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionStatic": {
     message: "一般的な静的ファイル",
@@ -3023,35 +3037,45 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingOptionStaticDesc": {
     message:
-      "CSS、JavaScript、画像、フォントなどの一般的な静的ファイルタイプをキャッシュします。ただし、レスポンスの Cache-Control ヘッダーで別の指定がある場合はそれに従います。",
-    description: "Edge-caching origin-controlled option description",
+      "画像や PDF など、通常は静的なファイルタイプのみをキャッシュします。JS と CSS は含みますが、HTML と JSON は含みません。",
+    description:
+      "Edge-caching origin-controlled option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionAll": {
-    message: "すべてのファイル",
-    description: "Edge-caching option: origin-controlled-all profile",
+    message: "すべてのファイル（上級者向け）",
+    description:
+      "Edge-caching option: origin-controlled-all profile (Render's words)",
   },
   "services.edgeCachingOptionAllDesc": {
     message:
-      "Cache-Control ヘッダーで別の指定がない限り、対象となるすべてのレスポンスをキャッシュします。動的コンテンツがキャッシュされないよう、必ず Cache-Control を設定してください。",
+      "Cache-Control ヘッダーまたは Set-Cookie ヘッダーで妨げられない限り、このサービスのすべてのレスポンスをキャッシュします。",
     description:
-      "Edge-caching origin-controlled-all option description, with the dynamic-content warning",
-  },
-  "services.edgeCachingPurgeOnDeploy": {
-    message: "キャッシュはデプロイが成功するたびに消去されます。",
-    description: "Note under the edge-caching options",
+      "Edge-caching origin-controlled-all option description in the open list (Render's words)",
   },
   "services.edgeCachingPaidOnly": {
     message: "エッジキャッシュは有料インスタンスでのみ利用できます。",
     description:
       "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
-  "services.edgeCachingSave": {
-    message: "エッジキャッシュを保存",
-    description: "Edge-caching save button",
+  "services.edgeCachingLastPurged": {
+    message: "最終消去",
+    description:
+      "Label of the row beside Purge cache that says when the edge cache was last purged (Render's words, w1/m1127)",
   },
-  "services.edgeCachingSaving": {
-    message: "保存中…",
-    description: "Edge-caching save button while the mutation is in flight",
+  "services.edgeCachingLastPurgedHelp": {
+    message:
+      "キャッシュを消去すると、キャッシュされたファイルが即座に無効になり、最新のコンテンツが表示されます。ホットフィックスの後やコンテンツが古いときに最適です。",
+    description: "Tooltip on the Last purged label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingLastPurgedNever": {
+    message: "なし",
+    description:
+      "Last purged value when nothing has purged the cache since caching was turned on (Render's words)",
+  },
+  "services.edgeCachingLastPurgedBy": {
+    message: "{time}（{member}）",
+    description:
+      'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
   "services.edgeCachingSaved": {
     message: "エッジキャッシュを更新しました。",
@@ -3071,8 +3095,13 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingPurgeConfirmBody": {
     message:
-      "キャッシュされたすべてのレスポンスが破棄されます。キャッシュが再び温まるまで、リクエストはサービスに送られます。",
-    description: "Confirm-dialog body for purging the edge cache",
+      "この操作により、エッジからキャッシュされたすべてのファイルが削除され、ユーザーは最新のコンテンツを受け取ります。この操作は元に戻せません。",
+    description:
+      "Confirm-dialog body for purging the edge cache (Render's words)",
+  },
+  "services.edgeCachingPurgeConfirmAction": {
+    message: "確認して消去",
+    description: "Primary button of the purge confirm dialog (Render's words)",
   },
   "services.edgeCachingPurged": {
     message: "キャッシュの消去を開始しました。",
@@ -3087,25 +3116,27 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Confirm-dialog title when enabling edge caching from no-cache",
   },
-  "services.edgeCachingWidenConfirmTitle": {
-    message: "対象の全ファイルをキャッシュしますか？",
-    description:
-      "Confirm-dialog title when widening edge caching from static files to all files",
-  },
-  "services.edgeCachingEnableStaticConfirmBody": {
+  "services.edgeCachingEnableConfirmHeaders": {
     message:
-      "オプトアウトの Cache-Control ヘッダーがない一般的な静的ファイルレスポンスはキャッシュされ、訪問者間で共有されます。キャッシュしたくないレスポンスには Cache-Control: no-store または private を設定してください。キャッシュはデプロイが成功するたびに自動的に消去されます。",
+      "静的アセットは、アプリの Cache-Control ヘッダーに基づいてエッジでキャッシュされます。",
     description:
-      "Confirm-dialog notices when enabling common static file edge caching",
+      "First paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableAllConfirmBody": {
+  "services.edgeCachingEnableConfirmRedeploy": {
+    message: "キャッシュは再デプロイ時に自動的に消去されます。",
+    description:
+      "Second paragraph of the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmOrigin": {
     message:
-      "オプトアウトの Cache-Control ヘッダーがないすべての対象レスポンスはキャッシュされ、訪問者間で共有されます。動的ルートや認証が必要なルートには Cache-Control: no-store または private を設定し、キャッシュされないようにしてください。キャッシュはデプロイが成功するたびに自動的に消去されます。",
-    description: "Confirm-dialog notices when enabling all-files edge caching",
+      "キャッシュされたレスポンスはアプリケーションサーバーに届きません。",
+    description:
+      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
   },
   "services.edgeCachingEnableConfirmAction": {
-    message: "確認して保存",
-    description: "Primary button label in the edge-caching confirmation dialog",
+    message: "確認",
+    description:
+      "Primary button of the Enable edge caching? dialog (Render's words); the choice is then saved with Save changes",
   },
   "services.edgeCachingPendingActivate": {
     message:
@@ -3118,26 +3149,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "次回のデプロイで Free プランが適用されるまで、エッジキャッシュは有効なままです。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingRecentActivity": {
-    message: "最近のキャッシュアクティビティ",
-    description:
-      "Heading for the compact recent edge-cache activity strip in Settings",
-  },
-  "services.edgeCachingViewAllEvents": {
-    message: "すべてのイベントを表示",
-    description:
-      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
-  },
-  "services.edgeCachingActivityBy": {
-    message: "実行者: {actor}",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings",
-  },
-  "services.edgeCachingActivityByYou": {
-    message: "実行者: あなた",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
   },
   "services.runtimeLabel": {
     message: "ランタイム",

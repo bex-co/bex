@@ -32,6 +32,22 @@ import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-con
 export interface EditableFieldSelectOption {
   value: string;
   label: string;
+  /** Shown under the label in the open list, never in the closed select. */
+  description?: string;
+}
+
+/**
+ * Select variant: a dialog a choice opens before it is saved, as Render's
+ * Edge Caching opens "Enable edge caching?" when the picker leaves None
+ * (w1/m1127). Confirm keeps the choice for Save; Cancel or Escape puts the
+ * previous choice back.
+ */
+export interface EditableFieldDraftConfirm {
+  /** Whether moving the draft from `from` to `to` opens the dialog. */
+  opens: (from: string, to: string) => boolean;
+  title: string;
+  body: ReactNode;
+  confirmLabel: string;
 }
 
 /** Confirm dialog shown before {@link EditableFieldRow} persists a change —
@@ -111,6 +127,8 @@ export interface EditableFieldRowProps {
   describe?: (value: string) => ReactNode | null;
   /** Confirm dialog shown before onSave for rebuild-affecting fields. */
   confirm?: EditableFieldConfirm;
+  /** Select variant: a dialog some choices open before Save. */
+  confirmDraft?: EditableFieldDraftConfirm;
   /** Called when Edit is pressed, e.g. to start loading the combobox's
    *  options only once they are needed. */
   onEdit?: () => void;
@@ -167,6 +185,7 @@ export function EditableFieldRow({
   onDraftChange,
   describe,
   confirm,
+  confirmDraft,
   onEdit,
   onSave,
 }: EditableFieldRowProps) {
@@ -175,6 +194,10 @@ export function EditableFieldRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingDraft, setConfirmingDraft] = useState(false);
+  // The choice confirmDraft's Cancel puts back; cleared by its Confirm, which
+  // runs before the dialog reports itself closed.
+  const draftBeforeConfirmRef = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -239,6 +262,22 @@ export function EditableFieldRow({
   function updateDraft(next: string) {
     setDraft(next);
     onDraftChange?.(next);
+  }
+
+  function chooseOption(next: string) {
+    if (confirmDraft?.opens(draft, next)) {
+      draftBeforeConfirmRef.current = draft;
+      setConfirmingDraft(true);
+    }
+    updateDraft(next);
+  }
+
+  function closeDraftConfirm(open: boolean) {
+    setConfirmingDraft(open);
+    const previous = draftBeforeConfirmRef.current;
+    if (open || previous === null) return;
+    draftBeforeConfirmRef.current = null;
+    updateDraft(previous);
   }
 
   function startEdit() {
@@ -336,7 +375,7 @@ export function EditableFieldRow({
           <Select
             value={shown}
             disabled={disabled || !editing || busy}
-            onValueChange={updateDraft}
+            onValueChange={chooseOption}
           >
             <SelectTrigger
               ref={triggerRef}
@@ -356,16 +395,36 @@ export function EditableFieldRow({
                 }
               }}
             >
-              <SelectValue />
+              {/* An option's description stays in the open list. */}
+              <SelectValue>
+                {options.find((option) => option.value === shown)?.label}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent className="max-w-(--radix-select-content-available-width)">
+            <SelectContent
+              className={cn(
+                "max-w-(--radix-select-content-available-width)",
+                // Descriptions wrap under the field rather than widen the
+                // list past it.
+                options.some((option) => option.description) &&
+                  "w-(--radix-select-trigger-width)",
+              )}
+            >
               {options.map((option) => (
                 <SelectItem
                   key={option.value}
                   value={option.value}
                   className="whitespace-normal"
                 >
-                  {option.label}
+                  {option.description ? (
+                    <span className="flex flex-col items-start">
+                      {option.label}
+                      <span className="text-muted-foreground text-xs">
+                        {option.description}
+                      </span>
+                    </span>
+                  ) : (
+                    option.label
+                  )}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -449,6 +508,21 @@ export function EditableFieldRow({
 
       {disabled && disabledReason != null && (
         <p className="text-muted-foreground text-sm">{disabledReason}</p>
+      )}
+
+      {confirmDraft && (
+        <ConfirmDialog
+          open={confirmingDraft}
+          onOpenChange={closeDraftConfirm}
+          title={confirmDraft.title}
+          description={confirmDraft.body}
+          cancelLabel={t("services.editRowCancel")}
+          confirmLabel={confirmDraft.confirmLabel}
+          destructive={false}
+          onConfirm={() => {
+            draftBeforeConfirmRef.current = null;
+          }}
+        />
       )}
 
       {confirm && (

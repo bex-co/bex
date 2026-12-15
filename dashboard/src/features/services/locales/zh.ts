@@ -2923,20 +2923,33 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Settings tab edge-caching section title (Render parity)",
   },
   "services.edgeCachingDescription": {
-    message: "在边缘缓存响应，重复请求无需到达此服务即可得到响应。",
-    description: "Settings tab edge-caching section description",
+    message: "在边缘提供静态内容，以提升性能并降低服务负载。",
+    description:
+      "Settings tab edge-caching section description (Render's words, w1/m1127)",
   },
   "services.edgeCachingFileTypesLabel": {
     message: "可缓存的文件类型",
     description: "Edge-caching radio group label",
+  },
+  "services.edgeCachingFileTypesHelp": {
+    message:
+      "指定 bex 可以为你的服务缓存哪些文件类型。你可以通过 {header} 响应头微调此行为。",
+    description:
+      "Help under the Cacheable File Types label (Render's words with bex for Render, w1/m1127); {header} is the code-formatted Cache-Control header name",
+  },
+  "services.edgeCachingFileTypesEdit": {
+    message: "编辑可缓存的文件类型",
+    description:
+      "Accessible label for the Cacheable File Types edit-pencil button",
   },
   "services.edgeCachingOptionNone": {
     message: "无",
     description: "Edge-caching option: no-cache profile",
   },
   "services.edgeCachingOptionNoneDesc": {
-    message: "每个响应都由你的服务提供。",
-    description: "Edge-caching no-cache option description",
+    message: "停用边缘缓存，所有内容都直接由你的服务提供。",
+    description:
+      "Edge-caching no-cache option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionStatic": {
     message: "常见静态文件",
@@ -2944,35 +2957,45 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingOptionStaticDesc": {
     message:
-      "缓存 CSS、JavaScript、图片和字体等常见静态文件类型，除非响应的 Cache-Control 头另有指示。",
-    description: "Edge-caching origin-controlled option description",
+      "仅缓存通常为静态的文件类型，例如图片和 PDF。包括 JS 和 CSS，但不包括 HTML 或 JSON。",
+    description:
+      "Edge-caching origin-controlled option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionAll": {
-    message: "所有文件",
-    description: "Edge-caching option: origin-controlled-all profile",
+    message: "所有文件（高级）",
+    description:
+      "Edge-caching option: origin-controlled-all profile (Render's words)",
   },
   "services.edgeCachingOptionAllDesc": {
     message:
-      "缓存所有符合条件的响应，除非其 Cache-Control 头另有指示。请确保动态内容设置了 Cache-Control，以免被缓存。",
+      "缓存此服务的所有响应，除非 Cache-Control 或 Set-Cookie 响应头阻止缓存。",
     description:
-      "Edge-caching origin-controlled-all option description, with the dynamic-content warning",
-  },
-  "services.edgeCachingPurgeOnDeploy": {
-    message: "每次成功部署都会清除缓存。",
-    description: "Note under the edge-caching options",
+      "Edge-caching origin-controlled-all option description in the open list (Render's words)",
   },
   "services.edgeCachingPaidOnly": {
     message: "边缘缓存仅适用于付费实例。",
     description:
       "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
-  "services.edgeCachingSave": {
-    message: "保存边缘缓存设置",
-    description: "Edge-caching save button",
+  "services.edgeCachingLastPurged": {
+    message: "上次清除",
+    description:
+      "Label of the row beside Purge cache that says when the edge cache was last purged (Render's words, w1/m1127)",
   },
-  "services.edgeCachingSaving": {
-    message: "正在保存…",
-    description: "Edge-caching save button while the mutation is in flight",
+  "services.edgeCachingLastPurgedHelp": {
+    message:
+      "清除缓存会立即使已缓存的文件失效，以显示最新内容。适合在热修复之后或内容过时时使用。",
+    description: "Tooltip on the Last purged label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingLastPurgedNever": {
+    message: "从未",
+    description:
+      "Last purged value when nothing has purged the cache since caching was turned on (Render's words)",
+  },
+  "services.edgeCachingLastPurgedBy": {
+    message: "{time}，由 {member}",
+    description:
+      'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
   "services.edgeCachingSaved": {
     message: "边缘缓存已更新。",
@@ -2992,8 +3015,13 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingPurgeConfirmBody": {
     message:
-      "所有已缓存的响应都将被丢弃。在缓存重新预热之前，请求将发送到你的服务。",
-    description: "Confirm-dialog body for purging the edge cache",
+      "此操作将从边缘移除所有已缓存的文件，让用户获取最新内容。此操作无法撤销。",
+    description:
+      "Confirm-dialog body for purging the edge cache (Render's words)",
+  },
+  "services.edgeCachingPurgeConfirmAction": {
+    message: "确认并清除",
+    description: "Primary button of the purge confirm dialog (Render's words)",
   },
   "services.edgeCachingPurged": {
     message: "缓存清除已开始。",
@@ -3008,25 +3036,25 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Confirm-dialog title when enabling edge caching from no-cache",
   },
-  "services.edgeCachingWidenConfirmTitle": {
-    message: "缓存所有符合条件的文件？",
+  "services.edgeCachingEnableConfirmHeaders": {
+    message: "静态资源将根据你的应用的 Cache-Control 响应头在边缘缓存。",
     description:
-      "Confirm-dialog title when widening edge caching from static files to all files",
+      "First paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableStaticConfirmBody": {
-    message:
-      "未设置禁止缓存 Cache-Control 响应头的常见静态文件将被缓存并在访客间共享。请对不应缓存的响应设置 Cache-Control: no-store 或 private。每次成功部署后都会自动清除缓存。",
+  "services.edgeCachingEnableConfirmRedeploy": {
+    message: "重新部署时将自动清除缓存。",
     description:
-      "Confirm-dialog notices when enabling common static file edge caching",
+      "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableAllConfirmBody": {
-    message:
-      "所有未设置禁止缓存 Cache-Control 响应头的符合条件响应都将被缓存并在访客间共享。请确保动态或需鉴权的路由设置了 Cache-Control: no-store 或 private，以免被缓存。每次成功部署后都会自动清除缓存。",
-    description: "Confirm-dialog notices when enabling all-files edge caching",
+  "services.edgeCachingEnableConfirmOrigin": {
+    message: "缓存的响应不会到达你的应用服务器。",
+    description:
+      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
   },
   "services.edgeCachingEnableConfirmAction": {
-    message: "确认并保存",
-    description: "Primary button label in the edge-caching confirmation dialog",
+    message: "确认",
+    description:
+      "Primary button of the Enable edge caching? dialog (Render's words); the choice is then saved with Save changes",
   },
   "services.edgeCachingPendingActivate": {
     message: "下次部署启用付费计算套餐后生效。",
@@ -3037,26 +3065,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "在下次部署应用 Free 套餐前，边缘缓存仍会保持启用。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingRecentActivity": {
-    message: "近期缓存动态",
-    description:
-      "Heading for the compact recent edge-cache activity strip in Settings",
-  },
-  "services.edgeCachingViewAllEvents": {
-    message: "查看全部事件",
-    description:
-      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
-  },
-  "services.edgeCachingActivityBy": {
-    message: "操作人：{actor}",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings",
-  },
-  "services.edgeCachingActivityByYou": {
-    message: "操作人：你",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
   },
   "services.runtimeLabel": {
     message: "运行时",

@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { RadioDot } from "@/common/components/radio-dot";
+import { Eraser, Info } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -8,125 +7,120 @@ import {
   CardDescription,
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
+import { Skeleton } from "@/common/components/ui/skeleton";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useNow } from "@/common/hooks/use-now";
-import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatMediumDateTime, formatTimeAgo } from "@/common/lib/format";
+import { withNodes } from "@/common/lib/i18n-placeholder";
+import { UserAvatar } from "@/features/avatars/components/avatar";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
-import { cn } from "@/common/lib/utils/utils";
+import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { EdgeCachingFileTypesHelp } from "@/features/services/components/edge-caching-copy";
 import {
   PaidOnlyCardContent,
   PaidOnlyFooter,
 } from "@/features/services/components/paid-only-section";
 import {
-  EDGE_CACHE_RENDER_EVENT_TYPES,
-  type EdgeCacheEventView,
   useEdgeCache,
-  useEdgeCacheEvents,
+  useEdgeCacheLastPurge,
 } from "@/features/services/hooks/use-edge-cache";
 import {
   CACHE_PROFILES,
-  type CacheProfile,
+  EDGE_CACHE_PROFILE_COPY,
+  type LastPurge,
   edgeCachePlanState,
-  needsEnableConfirmation,
+  opensEnableDialog,
 } from "@/features/services/lib/edge-cache-state";
 
-const PROFILE_OPTIONS: Record<
-  CacheProfile,
-  { labelKey: string; descKey: string }
-> = {
-  "no-cache": {
-    labelKey: "services.edgeCachingOptionNone",
-    descKey: "services.edgeCachingOptionNoneDesc",
-  },
-  "origin-controlled": {
-    labelKey: "services.edgeCachingOptionStatic",
-    descKey: "services.edgeCachingOptionStaticDesc",
-  },
-  "origin-controlled-all": {
-    labelKey: "services.edgeCachingOptionAll",
-    descKey: "services.edgeCachingOptionAllDesc",
-  },
-};
+/** "Last purged" with Render's tooltip. */
+function LastPurgedLabel() {
+  const { t } = useTranslations();
+  const help = t("services.edgeCachingLastPurgedHelp");
+  return (
+    <div className="flex items-center gap-1 text-sm font-medium">
+      {t("services.edgeCachingLastPurged")}
+      <Tooltip>
+        {/* Drawn 20px so the label's line keeps its height on a phone; the
+            12px around it make the 44px touch target the region asks for. */}
+        <TooltipTrigger
+          type="button"
+          aria-label={help}
+          data-touch-exempt=""
+          className="text-muted-foreground focus-visible:outline-ring relative flex size-5 items-center justify-center rounded-sm after:absolute after:-inset-3 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <Info aria-hidden="true" className="size-3.5" />
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-64 text-center">
+          {help}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
 
-const EVENT_LABEL_KEY: Record<string, string> = {
-  edge_cache_enabled: "services.eventsTypeEdgeCacheEnabled",
-  edge_cache_disabled: "services.eventsTypeEdgeCacheDisabled",
-  edge_cache_purged: "services.eventsTypeEdgeCachePurged",
-};
-
-const MAX_RECENT_EVENTS = 3;
-
-function RecentEdgeCacheActivity({
-  serviceId,
-  events,
+/**
+ * Render's Last purged value: the time of the newest purge or deploy, with
+ * the member who purged it by hand, or "Never" when there is none or caching
+ * was turned on since.
+ */
+function LastPurgedValue({
+  lastPurge,
+  loading,
 }: {
-  serviceId: string;
-  events: EdgeCacheEventView[];
+  lastPurge: LastPurge;
+  loading: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const now = useNow();
-  const viewerEmail = useViewerEmail();
+  if (loading) {
+    return <Skeleton className="h-4 w-32" data-testid="last-purged-loading" />;
+  }
+  if (!lastPurge) {
+    return <>{t("services.edgeCachingLastPurgedNever")}</>;
+  }
+  const time = (
+    <time
+      dateTime={lastPurge.timestamp}
+      title={formatMediumDateTime(lastPurge.timestamp, i18n.language)}
+      suppressHydrationWarning
+    >
+      {formatTimeAgo(lastPurge.timestamp, {
+        now,
+        language: i18n.language,
+        justNow: t("common.justNow"),
+      })}
+    </time>
+  );
+  const { by } = lastPurge;
+  if (!by) return time;
   return (
-    <div className="space-y-2 border-t pt-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs font-medium">
-          {t("services.edgeCachingRecentActivity")}
-        </span>
-        <Link
-          to="/services/$serviceId/events"
-          params={{ serviceId }}
-          search={{ et: EDGE_CACHE_RENDER_EVENT_TYPES }}
-          className="text-primary text-xs font-medium underline-offset-4 hover:underline"
-        >
-          {t("services.edgeCachingViewAllEvents")}
-        </Link>
-      </div>
-      <ul className="space-y-1.5">
-        {events.map((event) => {
-          const labelKey = EVENT_LABEL_KEY[event.type];
-          const label = labelKey ? t(labelKey) : event.type;
-          const validDate = !Number.isNaN(Date.parse(event.timestamp));
-          return (
-            <li
-              key={event.id}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs"
-            >
-              <span className="min-w-0">
-                <span className="font-medium">{label}</span>
-                {event.actorEmail ? (
-                  <span className="text-muted-foreground">
-                    {" "}
-                    {isViewerEmail(event.actorEmail, viewerEmail)
-                      ? t("services.edgeCachingActivityByYou")
-                      : t("services.edgeCachingActivityBy", {
-                          actor: event.actorEmail,
-                        })}
-                  </span>
-                ) : null}
+    <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1">
+      {withNodes(
+        {
+          time,
+          member: (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <UserAvatar
+                email={by.email}
+                imageURL={by.avatarURL}
+                size="small"
+              />
+              <span title={by.email} className="text-foreground truncate">
+                {by.email}
               </span>
-              {validDate ? (
-                <time
-                  dateTime={event.timestamp}
-                  title={formatMediumDateTime(event.timestamp, i18n.language)}
-                  suppressHydrationWarning
-                  className="text-muted-foreground shrink-0 tabular-nums"
-                >
-                  {formatTimeAgo(event.timestamp, {
-                    now,
-                    language: i18n.language,
-                    justNow: t("common.justNow"),
-                  })}
-                </time>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+            </span>
+          ),
+        },
+        (values) => t("services.edgeCachingLastPurgedBy", values),
+      )}
+    </span>
   );
 }
 
@@ -143,13 +137,14 @@ export interface EdgeCachingSectionProps {
 }
 
 /**
- * Settings section for Render's Edge Caching: which responses the edge caches
- * (none, common static files, or every eligible response), saved explicitly
- * with Render's enable/widen confirmation dialog, plus a confirmed purge while
- * the running plan is actively caching and a compact recent-activity strip.
- * On a Free plan it is Render's paid-only section: the rows dimmed and inert
- * under "Edge Caching is only available for paid instances." and Upgrade
- * (w1/m1126). web_service only; the Settings page gates rendering by type.
+ * Settings section for Render's Edge Caching (w1/m1127): Render's
+ * description, the Cacheable File Types field with its help and options, and,
+ * while the service caches, "Last purged" beside Purge cache. Choosing a
+ * caching option while the field reads None opens Render's "Enable edge
+ * caching?", and Purge cache opens Render's "Purge edge cache?". On a Free
+ * plan it is Render's paid-only section: the rows dimmed and inert under
+ * "Edge Caching is only available for paid instances." and Upgrade (w1/m1126).
+ * web_service only; the Settings page gates rendering by type.
  */
 export function EdgeCachingSection({
   serviceId,
@@ -160,18 +155,15 @@ export function EdgeCachingSection({
 }: EdgeCachingSectionProps) {
   const { t } = useTranslations();
   const { setCacheProfile, purgeCache, saving, purging } = useEdgeCache();
-  const { events: recentEvents, refresh: refreshEvents } =
-    useEdgeCacheEvents(serviceId);
   // The cache profile is a setting; purging the cache is an operation a
   // Contributor keeps (can_operate).
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const { denied: operateDenied, reason: operateReason } =
     useCapabilityGate("canOperate");
-
   const {
     savedPaid,
-    savedProfile: saved,
+    savedProfile,
     canPurge,
     gated,
     pendingActivate,
@@ -182,41 +174,12 @@ export function EdgeCachingSection({
     cacheProfile,
     savedCacheProfile,
   });
-  // null follows the saved profile, so a save (or a refetch) re-syncs it.
-  const [draft, setDraft] = useState<CacheProfile | null>(null);
-  const selected = draft ?? saved;
-  const dirty = selected !== saved;
-  const [confirmEnable, setConfirmEnable] = useState(false);
+  const {
+    lastPurge,
+    loading: lastPurgeLoading,
+    refresh: refreshLastPurge,
+  } = useEdgeCacheLastPurge(serviceId, canPurge);
   const [confirmPurge, setConfirmPurge] = useState(false);
-
-  const locked = !savedPaid || saving || createDenied;
-  const radio = useCardRadioGroup(CACHE_PROFILES, selected, setDraft, locked);
-
-  const commitSave = async () => {
-    if (await setCacheProfile(serviceId, selected)) {
-      setDraft(null);
-      refreshEvents();
-    }
-  };
-
-  const handleSaveClick = () => {
-    if (needsEnableConfirmation(saved, selected)) {
-      setConfirmEnable(true);
-      return;
-    }
-    void commitSave();
-  };
-
-  const enableConfirmTitle =
-    saved === "origin-controlled" && selected === "origin-controlled-all"
-      ? t("services.edgeCachingWidenConfirmTitle")
-      : t("services.edgeCachingEnableConfirmTitle");
-  const enableConfirmBody =
-    selected === "origin-controlled-all"
-      ? t("services.edgeCachingEnableAllConfirmBody")
-      : t("services.edgeCachingEnableStaticConfirmBody");
-
-  const visibleEvents = recentEvents.slice(0, MAX_RECENT_EVENTS);
 
   return (
     <Card>
@@ -228,55 +191,49 @@ export function EdgeCachingSection({
       </CardHeader>
       <PaidOnlyCardContent gated={gated} className="space-y-4">
         <div className="space-y-2">
-          <div id="edge-caching-file-types" className="text-sm font-medium">
-            {t("services.edgeCachingFileTypesLabel")}
-          </div>
-          <div
-            role="radiogroup"
-            aria-labelledby="edge-caching-file-types"
-            aria-disabled={!savedPaid || undefined}
-            className="grid grid-cols-1 gap-2"
-          >
-            {CACHE_PROFILES.map((profile) => {
-              const option = PROFILE_OPTIONS[profile];
-              const checked = profile === selected;
-              return (
-                <button
-                  key={profile}
-                  {...radio(profile)}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  disabled={locked}
-                  onClick={() => setDraft(profile)}
-                  className={cn(
-                    "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                    checked
-                      ? "border-primary ring-1 ring-primary"
-                      : "border-border enabled:hover:border-muted-foreground/50",
-                  )}
-                >
-                  <RadioDot checked={checked} className="mt-0.5" />
-                  <span>
-                    <span className="block text-sm font-medium">
-                      {t(option.labelKey)}
-                    </span>
-                    <span className="text-muted-foreground block text-xs">
-                      {t(option.descKey)}
-                    </span>
+          <EditableFieldRow
+            label={t("services.edgeCachingFileTypesLabel")}
+            hint={<EdgeCachingFileTypesHelp />}
+            value={savedProfile}
+            editLabel={t("services.edgeCachingFileTypesEdit")}
+            options={CACHE_PROFILES.map((profile) => ({
+              value: profile,
+              label: t(EDGE_CACHE_PROFILE_COPY[profile].labelKey),
+              description: t(EDGE_CACHE_PROFILE_COPY[profile].descKey),
+            }))}
+            busy={saving}
+            // The paid-only footer and the pending-stop line explain a Free
+            // plan's locked field; a role that cannot change settings reads
+            // its own reason.
+            disabled={!savedPaid || createDenied}
+            disabledReason={savedPaid ? createReason : undefined}
+            confirmDraft={{
+              opens: opensEnableDialog,
+              title: t("services.edgeCachingEnableConfirmTitle"),
+              body: (
+                <span className="block space-y-2">
+                  <span className="block">
+                    {t("services.edgeCachingEnableConfirmHeaders")}
                   </span>
-                </button>
-              );
-            })}
-          </div>
-          {/* A gated section says why in its footer. */}
+                  <span className="block">
+                    {t("services.edgeCachingEnableConfirmRedeploy")}
+                  </span>
+                  <span className="block">
+                    {t("services.edgeCachingEnableConfirmOrigin")}
+                  </span>
+                </span>
+              ),
+              confirmLabel: t("services.edgeCachingEnableConfirmAction"),
+            }}
+            onSave={async (profile) => {
+              const ok = await setCacheProfile(serviceId, profile);
+              if (ok) refreshLastPurge();
+              return ok;
+            }}
+          />
           {pendingStop ? (
             <p className="text-muted-foreground text-sm">
               {t("services.edgeCachingPendingStop")}
-            </p>
-          ) : savedPaid ? (
-            <p className="text-muted-foreground text-sm">
-              {t("services.edgeCachingPurgeOnDeploy")}
             </p>
           ) : null}
           {pendingActivate ? (
@@ -284,41 +241,36 @@ export function EdgeCachingSection({
               {t("services.edgeCachingPendingActivate")}
             </p>
           ) : null}
-          {/* The plan already explains a free service's locked picker. */}
-          {savedPaid && createReason ? (
-            <p className="text-muted-foreground text-sm">{createReason}</p>
-          ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <PermissionTooltip reason={savedPaid ? createReason : undefined}>
-            <Button
-              size="sm"
-              disabled={!savedPaid || !dirty || saving || createDenied}
-              onClick={handleSaveClick}
-            >
-              {saving
-                ? t("services.edgeCachingSaving")
-                : t("services.edgeCachingSave")}
-            </Button>
-          </PermissionTooltip>
-          <PermissionTooltip reason={canPurge ? operateReason : undefined}>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!canPurge || purging || operateDenied}
-              onClick={() => setConfirmPurge(true)}
-            >
-              {t("services.edgeCachingPurgeAction")}
-            </Button>
-          </PermissionTooltip>
-        </div>
-
-        {visibleEvents.length > 0 ? (
-          <RecentEdgeCacheActivity
-            serviceId={serviceId}
-            events={visibleEvents}
-          />
+        {canPurge ? (
+          <div
+            data-slot="edge-cache-last-purged"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+          >
+            <div className="min-w-0 space-y-1">
+              <LastPurgedLabel />
+              {/* As tall as the member's avatar in every state, so the row
+                  never moves when its value arrives. */}
+              <div className="text-muted-foreground flex min-h-5 items-center text-xs">
+                <LastPurgedValue
+                  lastPurge={lastPurge}
+                  loading={lastPurgeLoading}
+                />
+              </div>
+            </div>
+            <PermissionTooltip reason={operateReason}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={purging || operateDenied}
+                onClick={() => setConfirmPurge(true)}
+              >
+                <Eraser aria-hidden="true" />
+                {t("services.edgeCachingPurgeAction")}
+              </Button>
+            </PermissionTooltip>
+          </div>
         ) : null}
       </PaidOnlyCardContent>
       {gated ? (
@@ -329,32 +281,18 @@ export function EdgeCachingSection({
       ) : null}
 
       <ConfirmDialog
-        open={confirmEnable}
-        onOpenChange={setConfirmEnable}
-        destructive={false}
-        title={enableConfirmTitle}
-        description={enableConfirmBody}
-        cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("services.edgeCachingEnableConfirmAction")}
-        pending={saving}
-        onConfirm={() => {
-          setConfirmEnable(false);
-          void commitSave();
-        }}
-      />
-
-      <ConfirmDialog
         open={confirmPurge}
         onOpenChange={setConfirmPurge}
+        destructive={false}
         title={t("services.edgeCachingPurgeConfirmTitle")}
         description={t("services.edgeCachingPurgeConfirmBody")}
         cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("services.edgeCachingPurgeAction")}
+        confirmLabel={t("services.edgeCachingPurgeConfirmAction")}
         pending={purging}
         onConfirm={() => {
           setConfirmPurge(false);
           void purgeCache(serviceId).then((ok) => {
-            if (ok) refreshEvents();
+            if (ok) refreshLastPurge();
           });
         }}
       />

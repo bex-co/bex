@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
-  EdgeCacheEventsDocument,
+  EdgeCacheLastPurgeDocument,
   PurgeServiceCacheDocument,
   SetCacheProfileDocument,
 } from "@/graphql/definitions";
@@ -13,38 +13,19 @@ import {
   ProtectedConfirmationDismissed,
   withProtectedRetry,
 } from "@/features/services/lib/protected-confirmation";
+import {
+  type LastPurge,
+  lastPurgeOf,
+} from "@/features/services/lib/edge-cache-state";
 
-/** Comma-joined edge-cache event types matching `service-event-catalog.ts`. */
-export const EDGE_CACHE_EVENT_TYPES =
-  "edge_cache_enabled,edge_cache_disabled,edge_cache_purged";
+// bex-api reads events at most 720 hours back (BEX_MAX_QUERY_HOURS).
+const LAST_PURGE_WINDOW_MS = 720 * 60 * 60 * 1000;
 
-/** Render's `?et=` query param value for the Edge Cache event group. */
-export const EDGE_CACHE_RENDER_EVENT_TYPES =
-  "EdgeCacheEnabled,EdgeCacheDisabled,EdgeCachePurged";
-
-const EDGE_CACHE_EVENTS_LIMIT = 5;
-const EDGE_CACHE_EVENTS_WINDOW_MS = 720 * 60 * 60 * 1000;
-const EDGE_CACHE_REFRESH_SKEW_MS = 5_000;
-
-export interface EdgeCacheEventView {
-  id: string;
-  type: string;
-  timestamp: string;
-  actorEmail: string | null;
-}
-
-export interface UseEdgeCacheEventsResult {
-  events: EdgeCacheEventView[];
+export interface UseEdgeCacheLastPurgeResult {
+  /** null reads "Never". */
+  lastPurge: LastPurge;
   loading: boolean;
   refresh: () => void;
-}
-
-function edgeCacheEventsWindow(skewMs = 0) {
-  const end = Date.now() + skewMs;
-  return {
-    startTime: new Date(end - EDGE_CACHE_EVENTS_WINDOW_MS).toISOString(),
-    endTime: new Date(end).toISOString(),
-  };
 }
 
 export interface UseEdgeCacheResult {
@@ -115,57 +96,38 @@ export function useEdgeCache(): UseEdgeCacheResult {
 }
 
 /**
- * Reads the most recent edge-cache activity (`edge_cache_enabled`,
- * `edge_cache_disabled`, `edge_cache_purged`) for Settings → Edge Caching.
- * Errors and empty histories degrade silently so the Settings card never
- * flashes an error or empty table chrome.
+ * Reads Render's "Last purged" for Settings → Edge Caching (w1/m1127): the
+ * service's newest deploy start, edge cache purge or edge cache enable, as
+ * Render's section asks for them. An error or an empty history reads "Never"
+ * rather than flashing an error in the Settings card. `enabled` false (a
+ * service that caches nothing, which draws no Last purged row) asks nothing.
+ * The window has no end, so an event made after the page opened is read.
  */
-export function useEdgeCacheEvents(serviceId: string): UseEdgeCacheEventsResult {
-  const [window] = useState(() => edgeCacheEventsWindow());
-  const variables = useMemo(
-    () => ({
-      serviceId,
-      type: EDGE_CACHE_EVENT_TYPES,
-      startTime: window.startTime,
-      endTime: window.endTime,
-      limit: EDGE_CACHE_EVENTS_LIMIT,
-    }),
-    [serviceId, window.startTime, window.endTime],
+export function useEdgeCacheLastPurge(
+  serviceId: string,
+  enabled = true,
+): UseEdgeCacheLastPurgeResult {
+  const [startTime] = useState(() =>
+    new Date(Date.now() - LAST_PURGE_WINDOW_MS).toISOString(),
   );
-  const { data, loading, refetch } = useQuery(EdgeCacheEventsDocument, {
-    variables,
+  const { data, loading, refetch } = useQuery(EdgeCacheLastPurgeDocument, {
+    variables: { serviceId, startTime },
+    skip: !enabled,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
 
-  const events = useMemo<EdgeCacheEventView[]>(() => {
-    const out: EdgeCacheEventView[] = [];
-    for (const row of data?.serviceEvents ?? []) {
-      if (!row?.id || !row.type || !row.timestamp) continue;
-      const email = row.details?.edgeCacheTrigger?.user?.email?.trim() || null;
-      out.push({
-        id: row.id,
-        type: row.type,
-        timestamp: row.timestamp,
-        actorEmail: email,
-      });
-    }
-    return out;
-  }, [data]);
+  const lastPurge = useMemo(
+    () => lastPurgeOf(data?.serviceEvents?.[0]),
+    [data],
+  );
 
   const refresh = useCallback(() => {
-    const nextWindow = edgeCacheEventsWindow(EDGE_CACHE_REFRESH_SKEW_MS);
-    void refetch({
-      serviceId,
-      type: EDGE_CACHE_EVENT_TYPES,
-      startTime: nextWindow.startTime,
-      endTime: nextWindow.endTime,
-      limit: EDGE_CACHE_EVENTS_LIMIT,
-    }).catch(() => {});
-  }, [refetch, serviceId]);
+    if (enabled) void refetch().catch(() => {});
+  }, [enabled, refetch]);
 
   return {
-    events,
+    lastPurge,
     loading: loading && data === undefined,
     refresh,
   };

@@ -23,30 +23,42 @@ mutation PurgeServiceCache($id: String!, $confirm: String) {
   }
 }
 
-# Recent edge-cache activity (`edge_cache_enabled`, `edge_cache_disabled`,
-# `edge_cache_purged`) shown inline in Settings → Edge Caching (w2/m770).
-query EdgeCacheEvents(
-  $serviceId: String!
-  $type: String!
-  $startTime: String!
-  $endTime: String!
-  $limit: Int
-) {
+# Render's "Last purged" (w1/m1127): the newest deploy start, edge cache
+# purge or edge cache enable, as Render's serverCacheEvents asks for
+# DeployStarted, EdgeCachePurged and EdgeCacheEnabled with limit 1. A deploy
+# purges the cache, so its start counts; an enable reads "Never". A deploy's
+# trigger has no system flag, so only an edge-cache trigger carries one.
+# No `id`: the events stay inside this answer rather than normalized beside
+# the Events page's, whose `details` select other fields of the same events.
+query EdgeCacheLastPurge($serviceId: String!, $startTime: String!) {
   serviceEvents(
     serviceId: $serviceId
-    type: $type
+    type: "deploy_started,edge_cache_purged,edge_cache_enabled"
     startTime: $startTime
-    endTime: $endTime
-    limit: $limit
+    limit: 1
   ) {
-    id
     type
     timestamp
     details {
-      edgeCacheTrigger {
+      trigger {
+        manual
         user {
           id
           email
+          avatarDownload {
+            url
+          }
+        }
+      }
+      edgeCacheTrigger {
+        manual
+        system
+        user {
+          id
+          email
+          avatarDownload {
+            url
+          }
         }
       }
     }

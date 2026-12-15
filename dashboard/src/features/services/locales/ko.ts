@@ -2987,20 +2987,33 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingDescription": {
     message:
-      "엣지에서 응답을 캐시하여 반복 요청이 이 서비스에 도달하지 않고 처리되게 합니다.",
-    description: "Settings tab edge-caching section description",
+      "정적 콘텐츠를 엣지에서 제공하여 성능을 높이고 서비스 부하를 줄입니다.",
+    description:
+      "Settings tab edge-caching section description (Render's words, w1/m1127)",
   },
   "services.edgeCachingFileTypesLabel": {
     message: "캐시 가능한 파일 유형",
     description: "Edge-caching radio group label",
+  },
+  "services.edgeCachingFileTypesHelp": {
+    message:
+      "bex가 서비스에 대해 캐시할 수 있는 파일 유형을 지정합니다. {header} 헤더로 이 동작을 세밀하게 조정할 수 있습니다.",
+    description:
+      "Help under the Cacheable File Types label (Render's words with bex for Render, w1/m1127); {header} is the code-formatted Cache-Control header name",
+  },
+  "services.edgeCachingFileTypesEdit": {
+    message: "캐시 가능한 파일 유형 편집",
+    description:
+      "Accessible label for the Cacheable File Types edit-pencil button",
   },
   "services.edgeCachingOptionNone": {
     message: "없음",
     description: "Edge-caching option: no-cache profile",
   },
   "services.edgeCachingOptionNoneDesc": {
-    message: "모든 응답을 서비스에서 제공합니다.",
-    description: "Edge-caching no-cache option description",
+    message: "엣지 캐싱을 끄고 모든 콘텐츠를 서비스에서 직접 제공합니다.",
+    description:
+      "Edge-caching no-cache option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionStatic": {
     message: "일반 정적 파일",
@@ -3008,35 +3021,45 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingOptionStaticDesc": {
     message:
-      "응답의 Cache-Control 헤더에서 달리 지정하지 않는 한 CSS, JavaScript, 이미지, 글꼴 같은 일반 정적 파일 유형을 캐시합니다.",
-    description: "Edge-caching origin-controlled option description",
+      "이미지나 PDF처럼 일반적으로 정적인 파일 유형만 캐시합니다. JS와 CSS는 포함하지만 HTML과 JSON은 포함하지 않습니다.",
+    description:
+      "Edge-caching origin-controlled option description in the open list (Render's words)",
   },
   "services.edgeCachingOptionAll": {
-    message: "모든 파일",
-    description: "Edge-caching option: origin-controlled-all profile",
+    message: "모든 파일(고급)",
+    description:
+      "Edge-caching option: origin-controlled-all profile (Render's words)",
   },
   "services.edgeCachingOptionAllDesc": {
     message:
-      "Cache-Control 헤더에서 달리 지정하지 않는 한 캐시할 수 있는 모든 응답을 캐시합니다. 동적 콘텐츠가 캐시되지 않도록 Cache-Control을 설정해야 합니다.",
+      "Cache-Control 또는 Set-Cookie 헤더로 막지 않는 한 이 서비스의 모든 응답을 캐시합니다.",
     description:
-      "Edge-caching origin-controlled-all option description, with the dynamic-content warning",
-  },
-  "services.edgeCachingPurgeOnDeploy": {
-    message: "캐시는 배포가 성공할 때마다 비워집니다.",
-    description: "Note under the edge-caching options",
+      "Edge-caching origin-controlled-all option description in the open list (Render's words)",
   },
   "services.edgeCachingPaidOnly": {
     message: "엣지 캐싱은 유료 인스턴스에서만 사용할 수 있습니다.",
     description:
       "Footer of a Free web service's Edge Caching section, beside the Paid badge and Upgrade (Render's words, w1/m1126)",
   },
-  "services.edgeCachingSave": {
-    message: "엣지 캐싱 저장",
-    description: "Edge-caching save button",
+  "services.edgeCachingLastPurged": {
+    message: "마지막으로 비운 시각",
+    description:
+      "Label of the row beside Purge cache that says when the edge cache was last purged (Render's words, w1/m1127)",
   },
-  "services.edgeCachingSaving": {
-    message: "저장하는 중…",
-    description: "Edge-caching save button while the mutation is in flight",
+  "services.edgeCachingLastPurgedHelp": {
+    message:
+      "캐시를 비우면 캐시된 파일이 즉시 무효화되어 최신 콘텐츠가 표시됩니다. 핫픽스 후나 콘텐츠가 오래되었을 때 유용합니다.",
+    description: "Tooltip on the Last purged label (Render's words, w1/m1127)",
+  },
+  "services.edgeCachingLastPurgedNever": {
+    message: "없음",
+    description:
+      "Last purged value when nothing has purged the cache since caching was turned on (Render's words)",
+  },
+  "services.edgeCachingLastPurgedBy": {
+    message: "{time}, {member}",
+    description:
+      'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
   "services.edgeCachingSaved": {
     message: "엣지 캐싱을 업데이트했습니다.",
@@ -3056,8 +3079,13 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingPurgeConfirmBody": {
     message:
-      "캐시된 모든 응답이 삭제됩니다. 캐시가 다시 채워질 때까지 요청은 서비스로 전달됩니다.",
-    description: "Confirm-dialog body for purging the edge cache",
+      "이 작업은 엣지에서 캐시된 모든 파일을 제거하여 사용자가 최신 콘텐츠를 받도록 합니다. 이 작업은 되돌릴 수 없습니다.",
+    description:
+      "Confirm-dialog body for purging the edge cache (Render's words)",
+  },
+  "services.edgeCachingPurgeConfirmAction": {
+    message: "확인 후 비우기",
+    description: "Primary button of the purge confirm dialog (Render's words)",
   },
   "services.edgeCachingPurged": {
     message: "캐시 비우기를 시작했습니다.",
@@ -3072,25 +3100,25 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Confirm-dialog title when enabling edge caching from no-cache",
   },
-  "services.edgeCachingWidenConfirmTitle": {
-    message: "대상 전체 파일을 캐싱할까요?",
+  "services.edgeCachingEnableConfirmHeaders": {
+    message: "정적 자산은 앱의 Cache-Control 헤더에 따라 엣지에 캐시됩니다.",
     description:
-      "Confirm-dialog title when widening edge caching from static files to all files",
+      "First paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableStaticConfirmBody": {
-    message:
-      "제외 Cache-Control 헤더가 없는 일반 정적 파일 응답은 캐시되어 방문자 간에 공유됩니다. 캐시되면 안 되는 응답에는 Cache-Control: no-store 또는 private을 설정하세요. 캐시는 배포가 성공할 때마다 자동으로 비워집니다.",
+  "services.edgeCachingEnableConfirmRedeploy": {
+    message: "재배포 시 캐시가 자동으로 비워집니다.",
     description:
-      "Confirm-dialog notices when enabling common static file edge caching",
+      "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableAllConfirmBody": {
-    message:
-      "제외 Cache-Control 헤더가 없는 모든 대상 응답은 캐시되어 방문자 간에 공유됩니다. 동적 경로나 인증이 필요한 경로에는 Cache-Control: no-store 또는 private을 설정하여 캐시되지 않도록 하세요. 캐시는 배포가 성공할 때마다 자동으로 비워집니다.",
-    description: "Confirm-dialog notices when enabling all-files edge caching",
+  "services.edgeCachingEnableConfirmOrigin": {
+    message: "캐시된 응답은 애플리케이션 서버에 도달하지 않습니다.",
+    description:
+      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
   },
   "services.edgeCachingEnableConfirmAction": {
-    message: "확인 후 저장",
-    description: "Primary button label in the edge-caching confirmation dialog",
+    message: "확인",
+    description:
+      "Primary button of the Enable edge caching? dialog (Render's words); the choice is then saved with Save changes",
   },
   "services.edgeCachingPendingActivate": {
     message: "다음 배포에서 유료 컴퓨팅 플랜이 적용된 후 활성화됩니다.",
@@ -3102,26 +3130,6 @@ const koServices: Record<string, TranslationEntry> = {
       "다음 배포에서 Free 플랜이 적용되기 전까지 엣지 캐싱이 계속 활성화됩니다.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
-  },
-  "services.edgeCachingRecentActivity": {
-    message: "최근 캐시 활동",
-    description:
-      "Heading for the compact recent edge-cache activity strip in Settings",
-  },
-  "services.edgeCachingViewAllEvents": {
-    message: "모든 이벤트 보기",
-    description:
-      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
-  },
-  "services.edgeCachingActivityBy": {
-    message: "실행자: {actor}",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings",
-  },
-  "services.edgeCachingActivityByYou": {
-    message: "실행자: 나",
-    description:
-      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
   },
   "services.runtimeLabel": {
     message: "런타임",
