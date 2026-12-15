@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fromRenderLog } from "../../lib/map";
 import { ProjectLogViewPage } from "../project-log-view-page";
 import type { ProjectLogViewType } from "../../lib/project-log-views";
 import type { ProjectLogViewerProps } from "../project-log-viewer";
@@ -201,6 +202,44 @@ describe("ProjectLogViewPage", () => {
     expect(
       screen.queryByText("This project has no resources with logs yet."),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the temporary filters on a range change and the saved view on context links", () => {
+    const onSearchChange = vi.fn();
+    const search = {
+      savedSearchId: "svs-app",
+      r: "live" as const,
+      q: "boom",
+      l: [["LEVEL", "warning"]] as [string, string][],
+      contextLine: "id:old",
+    };
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={search}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    const props = viewerProps.at(-1)!;
+    fireEvent.click(screen.getByRole("button", { name: "viewer" }));
+    expect(onSearchChange).toHaveBeenCalledExactlyOnceWith({
+      ...search,
+      r: "24h",
+      contextLine: undefined,
+      rangeStart: undefined,
+      rangeEnd: undefined,
+    });
+    const href = props.contextHref?.(
+      fromRenderLog({ timestamp: "2026-12-01T01:30:00.000Z", id: "marked" }),
+    );
+    expect(
+      Object.fromEntries(new URL(href!, "https://example.org").searchParams),
+    ).toEqual({
+      savedSearchId: "svs-app",
+      r: "2026-12-01@01:20:00~2026-12-01@01:40:00",
+      contextLine: "id:marked",
+    });
   });
 
   it("lets the URL's range win over the view's", () => {

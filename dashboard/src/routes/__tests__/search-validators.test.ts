@@ -114,12 +114,18 @@ const NO_LOG_FILTERS = {
   contextLine: undefined,
 };
 // A project log view's keys (w3/m505), and View in context's marked line.
-const NO_PROJECT_LOG_SEARCH = {
+const NO_PROJECT_SEARCH = {
   savedSearchId: undefined,
   r: undefined,
   rangeStart: undefined,
   rangeEnd: undefined,
   contextLine: undefined,
+};
+
+const NO_PROJECT_LOG_SEARCH = {
+  ...NO_PROJECT_SEARCH,
+  q: undefined,
+  l: undefined,
 };
 
 describe.each([
@@ -591,13 +597,53 @@ describe.each([
     { savedSearchId: "svs-1", r: "live" },
     { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1", r: "live" },
   ],
+  [
+    "/project/$projectId/observability/logs/application",
+    ProjectApplicationLogsRoute,
+    {
+      q: 404,
+      l: [
+        ["LEVEL", "warn"],
+        ["METHOD", "GET"],
+        ["LEVEL", "error"],
+      ],
+      r: "2026-02-30@01:00:00~2026-03-02@02:00:00",
+      rangeStart: "stale",
+    },
+    { ...NO_PROJECT_LOG_SEARCH, q: "404", l: [["LEVEL", "warn"]] },
+  ],
+  [
+    "/project/$projectId/observability/logs/request",
+    ProjectRequestLogsRoute,
+    {
+      q: "a + &",
+      l: '[["STATUS_CODE",500],["BAD","x"],["METHOD","GET"]]',
+      r: "2026-01-02@01:00:00~2026-01-02@02:00:00",
+      rangeEnd: "stale",
+    },
+    {
+      ...NO_PROJECT_LOG_SEARCH,
+      q: "a + &",
+      l: [
+        ["METHOD", "GET"],
+        ["STATUS_CODE", "500"],
+      ],
+      r: "2026-01-02@01:00:00~2026-01-02@02:00:00",
+    },
+  ],
+  [
+    "/project/$projectId/observability/logs/request",
+    ProjectRequestLogsRoute,
+    { q: {}, l: "{", r: "custom", rangeEnd: "stale" },
+    NO_PROJECT_LOG_SEARCH,
+  ],
   // A Service Metrics view's URL names the view alone, as Render's: its
   // range and filters are the page's own (w2/m854).
   [
     "/project/$projectId/observability/metrics",
     ProjectMetricsRoute,
     { savedSearchId: "svs-1", r: "live" },
-    { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1" },
+    { ...NO_PROJECT_SEARCH, savedSearchId: "svs-1" },
   ],
   [
     "/project/$projectId/observability/metrics",
@@ -608,7 +654,7 @@ describe.each([
       rangeStart: "2026-12-01T00:00:00.000Z",
       rangeEnd: "2026-12-02T00:00:00.000Z",
     },
-    { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1" },
+    { ...NO_PROJECT_SEARCH, savedSearchId: "svs-1" },
   ],
   [
     "/databases/$databaseId/logs",

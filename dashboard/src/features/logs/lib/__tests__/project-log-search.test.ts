@@ -22,6 +22,8 @@ describe("project log view search", () => {
       parseProjectLogSearch({ savedSearchId: "svs-1", r: "1h" }),
     ).toStrictEqual({
       savedSearchId: "svs-1",
+      q: undefined,
+      l: undefined,
       r: "1h",
       rangeStart: undefined,
       rangeEnd: undefined,
@@ -40,6 +42,16 @@ describe("project log view search", () => {
       parseProjectLogSearch({ r: "custom", rangeStart: start, rangeEnd: end }),
     ).toMatchObject({ r: "custom", rangeStart: start, rangeEnd: end });
     expect(
+      projectLogRange(
+        parseProjectLogSearch({
+          r: "custom",
+          rangeStart: start,
+          rangeEnd: end,
+        }),
+        DEFAULT_LOG_RANGE,
+      ),
+    ).toMatchObject({ id: "custom", startTime: start, endTime: end });
+    expect(
       parseProjectLogSearch({ r: "custom", rangeStart: end, rangeEnd: start }),
     ).toMatchObject({ r: undefined, rangeStart: undefined });
   });
@@ -50,6 +62,12 @@ describe("project log view search", () => {
       "2026-11-18T06:00:00.000Z",
     );
     if (typeof custom === "string") throw new Error(custom);
+    expect(projectLogRangeSearch(custom)).toStrictEqual({
+      r: "2026-11-18@00:00:00~2026-11-18@06:00:00",
+      contextLine: undefined,
+      rangeStart: undefined,
+      rangeEnd: undefined,
+    });
     for (const range of [parseRangePreset("24h")!, custom]) {
       const search = parseProjectLogSearch({
         savedSearchId: "svs-1",
@@ -65,6 +83,16 @@ describe("project log view search", () => {
       rangeEnd: undefined,
       contextLine: undefined,
     });
+  });
+
+  it("does not collapse a subsecond custom range to an invalid zero-length window", () => {
+    const range = makeCustomRange(
+      "2026-12-01T00:00:00.100Z",
+      "2026-12-01T00:00:00.900Z",
+    );
+    if (typeof range === "string") throw new Error(range);
+    const parsed = parseProjectLogSearch({ ...projectLogRangeSearch(range) });
+    expect(projectLogRange(parsed, DEFAULT_LOG_RANGE).id).toBe("custom");
   });
 
   it("falls back to the view's own range when the URL names none", () => {

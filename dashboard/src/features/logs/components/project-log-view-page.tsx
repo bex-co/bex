@@ -6,7 +6,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { DEFAULT_LOG_RANGE } from "../lib/log-range";
 import {
   projectLogContextHref,
+  projectLogFilters,
+  projectLogFilterSearch,
   projectLogRange,
+  projectLogRangeSearch,
   type ProjectLogSearch,
 } from "../lib/project-log-search";
 import type { LogLine } from "../types";
@@ -71,21 +74,32 @@ export function ProjectLogViewPage({
         skeleton={<ProjectLogViewPageSkeleton />}
         noResources={<NoResourcesWithLogs />}
       >
-        {({ viewId, missingView, scope, viewRange, onRangeChange }) => (
-          <>
-            {missingView ? <MissingViewWarning /> : null}
-            <ProjectLogViewer
-              key={viewId}
-              scope={scope}
-              logType={viewLogType(viewType)}
-              range={projectLogRange(search, viewRange ?? DEFAULT_LOG_RANGE)}
-              onRangeChange={onRangeChange}
-              contextLine={search.contextLine}
-              contextHref={contextHref}
-              createEventSource={createEventSource}
-            />
-          </>
-        )}
+        {({ viewId, missingView, scope, viewRange, onRangeChange }) => {
+          const range = projectLogRange(search, viewRange ?? DEFAULT_LOG_RANGE);
+          return (
+            <>
+              {missingView ? <MissingViewWarning /> : null}
+              <ProjectLogViewer
+                key={JSON.stringify([projectId, savedSearchId, viewId])}
+                scope={scope}
+                logType={viewLogType(viewType)}
+                range={range}
+                onRangeChange={onRangeChange}
+                urlFilters={projectLogFilters(search)}
+                onFiltersChange={(filters) =>
+                  onSearchChange({
+                    savedSearchId,
+                    ...projectLogRangeSearch(range),
+                    ...projectLogFilterSearch(filters, viewType),
+                  })
+                }
+                contextLine={search.contextLine}
+                contextHref={contextHref}
+                createEventSource={createEventSource}
+              />
+            </>
+          );
+        }}
       </ProjectViewPage>
     </LogsGate>
   );

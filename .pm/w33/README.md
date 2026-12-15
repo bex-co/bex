@@ -8,7 +8,7 @@
 
 - [x] **m1185** — [Submit log searches with Enter](done/m1185/README.md) (7 tasks) ← Log Explorer parity review, item 2, 2026-12-14 — **DONE 2026-12-15**. Enter submits one search using the current reader’s fields. Typing alone leaves the URL, history and live connection unchanged.
 
-- [ ] **m1186** — [Share a Project log search in a link](m1186/README.md) (7 tasks) ← Log Explorer parity review, item 3, 2026-12-14
+- [x] **m1186** — [Share a Project log search in a link](done/m1186/README.md) (7 tasks) ← Log Explorer parity review, item 3, 2026-12-14 — **DONE 2026-12-15**. Shared links restore the saved view, submitted text, supported chips and UTC range. View in context retains the saved scope.
 
 - [ ] **m1187** — [Open a matching deploy log line in context](m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14
 

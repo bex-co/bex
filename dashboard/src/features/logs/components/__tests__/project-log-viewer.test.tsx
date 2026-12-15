@@ -18,6 +18,7 @@ import { ProjectLogViewer } from "../project-log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import {
+  EMPTY_LOG_FILTERS,
   LOG_TYPE_APP,
   LOG_TYPE_REQUEST,
   type LogLine,
@@ -208,6 +209,42 @@ beforeEach(() => {
 });
 
 describe("ProjectLogViewer", () => {
+  it("corrects a late search URL after clearing without disturbing a new draft", () => {
+    const write = vi.fn();
+    const page = (text: string) => (
+      <ProjectLogViewer
+        scope={SCOPE}
+        logType={LOG_TYPE_APP}
+        range={LIVE_TAIL}
+        onRangeChange={() => undefined}
+        urlFilters={{ ...EMPTY_LOG_FILTERS, text }}
+        onFiltersChange={write}
+      />
+    );
+    const { rerender } = render(page(""));
+    const box = () => screen.getByLabelText("Search logs");
+    const submit = (text: string) => {
+      fireEvent.change(box(), { target: { value: text } });
+      fireEvent.keyDown(box(), { key: "Enter" });
+    };
+    submit("first");
+    submit("");
+    expect(write.mock.calls.map(([filters]) => filters.text)).toEqual([
+      "first",
+      "",
+    ]);
+    fireEvent.change(box(), { target: { value: "next draft" } });
+    write.mockClear();
+    rerender(page("first"));
+    expect(write).toHaveBeenCalledExactlyOnceWith(EMPTY_LOG_FILTERS);
+    expect(box()).toHaveValue("next draft");
+    expect(useHistorySpy.mock.calls.at(-1)![1].text).toBe("");
+    rerender(page(""));
+    write.mockClear();
+    submit("");
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("reads the view's scope with its log type, history and tail alike", () => {
     viewer(LOG_TYPE_REQUEST, LIVE_TAIL);
     const [resource, filters, , , , scope] = useHistorySpy.mock.calls.at(-1)!;

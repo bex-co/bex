@@ -5,18 +5,26 @@ import {
   type RangeSelection,
 } from "@/features/metrics/lib/range";
 import { SavedSearchType } from "@/graphql/definitions";
-import type { LogLine } from "../types";
-import { documentTimeRange, viewRangePresets } from "./view-filters";
+import type { LogLine, LogFilters, StructuredFilterKey } from "../types";
+import type { ProjectLogViewType } from "./project-log-views";
 import {
+  documentTimeRange,
+  viewRangePresets,
+  VIEW_FIELDS_BY_TYPE,
+  viewFieldLogLabel,
+} from "./view-filters";
+import {
+  logRangeFromSearch,
+  toLogRange,
   LIVE_TAIL,
   isCustomLogRange,
-  toLogRange,
   type LogRange,
-  type LogRangeID,
 } from "./log-range";
 import {
   logContextSearch,
-  parseLogRangeAlias,
+  renderLogRange,
+  renderLogLabels,
+  logFiltersFromSearch,
   searchHref,
   str,
 } from "./log-search";
@@ -25,24 +33,59 @@ import {
  * A project observability view's URL (w3/m505), in Render's keys:
  * `/project/{prj}/observability/logs/application?savedSearchId=svs-…&r=1h`.
  * `savedSearchId` names the view and `r` the range, Render's `r=live` for
- * Live tail (w3/m537); a custom range keeps the
- * Logs tab's `rangeStart`/`rangeEnd` beside `r=custom`. Every key comes back
+ * Live tail. A custom window is two UTC instants in `r`. Older links put
+ * `rangeStart` and `rangeEnd` beside `r=custom`. The temporary search
+ * (`q` and `l`) never changes the saved filter document. Every key comes back
  * (undefined when absent or rejected) because the router merges the validated
  * search over the raw one, and a key it omits lingers (w7/m42).
  */
 export interface ProjectLogSearch {
   savedSearchId?: string;
-  r?: LogRangeID;
+  q?: string;
+  l?: [string, string][];
+  r?: string;
   rangeStart?: string;
   rangeEnd?: string;
   /** The line a View in context link marks (w3/m528): its key. */
   contextLine?: string;
 }
 
+// Render uses the saved view's field names in label pairs. Use the same
+// allowlist in both directions so a request field cannot reach Application Logs.
+function projectLogLabels(
+  filters: Partial<Pick<LogFilters, StructuredFilterKey>>,
+  viewType: ProjectLogViewType,
+): ProjectLogSearch["l"] {
+  const pairs: [string, string][] = [];
+  for (const field of VIEW_FIELDS_BY_TYPE[viewType]) {
+    const key = viewFieldLogLabel(field);
+    const value = key && filters[key];
+    if (value) pairs.push([field, value]);
+  }
+  return pairs.length ? pairs : undefined;
+}
+
+export function projectLogFilters(search: ProjectLogSearch): LogFilters {
+  return logFiltersFromSearch({ text: search.q, ...renderLogLabels(search.l) });
+}
+
+export function projectLogFilterSearch(
+  filters: LogFilters,
+  viewType: ProjectLogViewType,
+): Pick<ProjectLogSearch, "q" | "l"> {
+  return {
+    q: filters.text || undefined,
+    l: projectLogLabels(filters, viewType),
+  };
+}
+
 export function parseProjectLogSearch(
   search: Record<string, unknown>,
+  viewType: ProjectLogViewType = SavedSearchType.ApplicationLogs,
 ): ProjectLogSearch {
   const out: ProjectLogSearch = {
+    q: str(search.q),
+    l: projectLogLabels(renderLogLabels(search.l), viewType),
     savedSearchId: str(search.savedSearchId),
     r: undefined,
     rangeStart: undefined,
@@ -61,7 +104,8 @@ export function parseProjectLogSearch(
   }
   // Render's own `r` tokens without a bex preset map onto the nearest one,
   // as the Logs tab's alias does.
-  out.r = parseLogRangeAlias(search.r);
+  const { range } = renderLogRange(search.r);
+  out.r = range === "custom" ? str(search.r) : range;
   return out;
 }
 
@@ -101,9 +145,22 @@ export function projectLogRange(
   search: ProjectLogSearch,
   fallback: RangeSelection,
 ): LogRange {
-  return search.r === LIVE_TAIL.id
-    ? LIVE_TAIL
-    : toLogRange(projectMetricsRange(search, fallback));
+  if (search.r === LIVE_TAIL.id) return LIVE_TAIL;
+  if (search.r?.includes("~"))
+    return logRangeFromSearch(renderLogRange(search.r), fallback);
+  return toLogRange(projectMetricsRange(search, fallback));
+}
+
+function customRangeKey(start: string, end: string): string {
+  const utc = (ms: number) =>
+    new Date(ms).toISOString().slice(0, 19).replace("T", "@");
+  const from = Date.parse(start);
+  // Render writes whole seconds. Keep even the shortest window nonempty.
+  const until = Math.max(
+    Date.parse(end),
+    Math.floor(from / 1000) * 1000 + 1000,
+  );
+  return utc(from) + "~" + utc(until);
 }
 
 /** A range as the URL's keys, every one written so a stale bound clears,
@@ -112,9 +169,11 @@ export function projectLogRangeSearch(
   range: LogRange,
 ): Pick<ProjectLogSearch, "r" | "rangeStart" | "rangeEnd" | "contextLine"> {
   return {
-    r: range.id,
-    rangeStart: isCustomLogRange(range) ? range.startTime : undefined,
-    rangeEnd: isCustomLogRange(range) ? range.endTime : undefined,
+    r: isCustomLogRange(range)
+      ? customRangeKey(range.startTime, range.endTime)
+      : range.id,
+    rangeStart: undefined,
+    rangeEnd: undefined,
     contextLine: undefined,
   };
 }
@@ -137,9 +196,7 @@ export function projectLogContextHref(
     viewType === SavedSearchType.RequestLogs ? "request" : "application";
   return searchHref(`/project/${projectId}/observability/logs/${kind}`, {
     savedSearchId,
-    r: context.range,
-    rangeStart: context.rangeStart,
-    rangeEnd: context.rangeEnd,
+    r: customRangeKey(context.rangeStart, context.rangeEnd),
     contextLine: context.contextLine,
   });
 }

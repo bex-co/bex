@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, deepEqual, redirect } from "@tanstack/react-router";
 import { ProjectLogViewPageSkeleton } from "@/common/components/route-skeletons";
 import {
   RESOURCE_STATE_TITLE_OPTIONS,
@@ -28,7 +28,8 @@ export const Route = createFileRoute(
 )({
   component: RouteComponent,
   pendingComponent: ProjectLogViewPageSkeleton,
-  validateSearch: parseProjectLogSearch,
+  validateSearch: (search: Record<string, unknown>) =>
+    parseProjectLogSearch(search, SavedSearchType.ApplicationLogs),
   beforeLoad: async ({ context, params, search, cause }) => {
     if (search.savedSearchId) return;
     const first = await defaultSavedSearchId(
@@ -73,15 +74,7 @@ function RouteComponent() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const write = (next: ProjectLogSearch) => {
-    if (
-      next.savedSearchId === search.savedSearchId &&
-      next.r === search.r &&
-      next.rangeStart === search.rangeStart &&
-      next.rangeEnd === search.rangeEnd &&
-      next.contextLine === search.contextLine
-    ) {
-      return;
-    }
+    if (deepEqual(search, next)) return;
     // Functional form: its result is committed as is, so a cleared custom
     // bound really leaves the URL (w7/m42).
     void navigate({ search: () => next, replace: true });

@@ -1,3 +1,4 @@
+import { useLogFilterState } from "../hooks/use-log-filter-state";
 import { useMemo, useState, type ReactNode } from "react";
 import { Boxes, Database, LockKeyhole, ScrollText } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
@@ -74,6 +75,8 @@ export interface ProjectLogViewerProps {
   /** Live tail tails; every other range is a snapshot (w3/m537). */
   range: LogRange;
   onRangeChange: (range: LogRange) => void;
+  urlFilters?: LogFilters;
+  onFiltersChange?: (filters: LogFilters) => void;
   /** The line a View in context link marks (w3/m528): the view opens on it,
    *  on the link's custom range. */
   contextLine?: string;
@@ -105,13 +108,23 @@ export function ProjectLogViewer({
   logType,
   range,
   onRangeChange,
+  urlFilters = EMPTY_LOG_FILTERS,
+  onFiltersChange,
   contextLine,
   contextHref,
   createEventSource,
 }: ProjectLogViewerProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
-  const [search, setSearch] = useState(EMPTY_LOG_FILTERS);
+  const {
+    filters: search,
+    commit,
+    searchVersion,
+  } = useLogFilterState(urlFilters, (_, next) => onFiltersChange?.(next));
+  const searchKey = useMemo(
+    () => JSON.stringify([scope, logType, range, searchVersion]),
+    [scope, logType, range, searchVersion],
+  );
   const queryFilters = useMemo<LogFilters>(() => {
     const filters = { ...search, type: logType };
     // Application Logs carry no request line, so no request filter.
@@ -378,11 +391,9 @@ export function ProjectLogViewer({
           skeleton (ProjectLogViewPageSkeleton) holds the same two rows. */}
       <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
         <LogSearchBox
-          key={JSON.stringify([scope, logType])}
+          key={searchKey}
           filters={queryFilters}
-          onCommit={(patch) =>
-            setSearch((previous) => ({ ...previous, ...patch }))
-          }
+          onCommit={commit}
           fields={searchFields(logType === LOG_TYPE_REQUEST)}
           values={valueField ? { [valueField]: discovered.values } : undefined}
           onEditField={setValueField}

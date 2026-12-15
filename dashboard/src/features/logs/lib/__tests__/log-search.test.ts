@@ -297,14 +297,12 @@ describe("Render's log link: labels, search text and a custom window (w3/m707)",
     ).toEqual({ instance: "srv-web-a" });
   });
 
-  it.each([
-    "[[",
-    "{}",
-    "INSTANCE",
-    "7",
-  ])("ignores an l value that is not Render's array (%j)", (l) => {
-    expect(parseLogSearch({ l })).toStrictEqual(CLEARED_LOG_SEARCH);
-  });
+  it.each(["[[", "{}", "INSTANCE", "7"])(
+    "ignores an l value that is not Render's array (%j)",
+    (l) => {
+      expect(parseLogSearch({ l })).toStrictEqual(CLEARED_LOG_SEARCH);
+    },
+  );
 
   it("reads Render's q as the search text", () => {
     expect(parseLogSearch({ q: "timeout" })).toEqual({ text: "timeout" });
@@ -552,9 +550,7 @@ describe("View in context links (w3/m528)", () => {
       path: "/project/prj-a/observability/logs/request",
       search: {
         savedSearchId: "svs-1",
-        r: "custom",
-        rangeStart: "2026-11-20T10:20:15.250Z",
-        rangeEnd: "2026-11-20T10:40:15.250Z",
+        r: "2026-11-20@10:20:15~2026-11-20@10:40:15",
         contextLine: "id:abc",
       },
     });

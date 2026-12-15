@@ -1,4 +1,4 @@
-import { useUrlEcho } from "@/common/hooks/use-url-echo";
+import { useLogFilterState } from "../hooks/use-log-filter-state";
 import { useMemo, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
@@ -69,10 +69,6 @@ const KEY_VALUE_LEVELS = LOG_LEVELS.filter((level) => level !== "error");
 // alone (its `log-filters-*.js`, w4/824). A link naming an instance still
 // narrows the read, and shows as its chip.
 const SEARCH_FIELDS = searchFields(false, { instances: false });
-
-function searchKey({ text, instance, level }: DatastoreLogFilters) {
-  return JSON.stringify([text, instance, level]);
-}
 
 // The Logs tab of a managed datastore — Postgres (`dpg-`) or Key Value (`red-`).
 // The two are one viewer: the same window/text/instance/level filters (the
@@ -207,25 +203,11 @@ function DatastoreLogs({
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
   const live = isLiveTail(range);
-  // Adopt back/forward before issuing a read. An echo of our own patch
-  // leaves any text typed since submission alone.
-  const url = urlFilters ?? { text: "", instance: "", level: "" };
-  const echo = useUrlEcho(searchKey(url));
-  const [local, setLocal] = useState(url);
-  const [searchVersion, setSearchVersion] = useState(0);
-  const active = echo.foreign ? url : local;
-  if (echo.foreign) {
-    setLocal(url);
-    setSearchVersion(searchVersion + 1);
-  }
-  echo.showing(searchKey(active));
-  const { text: queryText, instance, level } = active;
-  const changeSearch = (patch: Partial<DatastoreLogFilters>) => {
-    const next = { ...active, ...patch };
-    if (searchKey(active) === searchKey(next)) return;
-    setLocal(next);
-    onFiltersChange?.(patch);
-  };
+  const { filters, searchVersion, commit } = useLogFilterState(
+    urlFilters ?? { text: "", instance: "", level: "" },
+    (patch) => onFiltersChange?.(patch),
+  );
+  const { text: queryText, instance, level } = filters;
 
   // A relative range is resampled whenever the reader's predicate changes —
   // resource, committed search or instance — in this same render, so the first
@@ -448,7 +430,7 @@ function DatastoreLogs({
         <LogSearchBox
           key={JSON.stringify([resource, sandbox, searchVersion])}
           filters={queryFilters}
-          onCommit={changeSearch}
+          onCommit={commit}
           fields={SEARCH_FIELDS}
           values={{
             level: kind === "keyvalue" ? KEY_VALUE_LEVELS : LOG_LEVELS,
