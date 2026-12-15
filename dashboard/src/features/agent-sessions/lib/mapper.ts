@@ -1,9 +1,10 @@
 // Maps bex-api's Render-shaped GraphQL `AgentSession` (the generated
-// AgentSessionFields fragment) onto the normalized `AgentSessionView`, deriving
+// detail and summary fragments) onto the normalized `AgentSessionView`, deriving
 // the phase-keyed helpers once so pages never re-encode the lifecycle enum.
 
 import type {
   AgentSessionFieldsFragment,
+  AgentSessionSummaryFieldsFragment,
   AgentSessionMintFieldsFragment,
   AgentSessionQueuedMessageFieldsFragment,
   AgentSessionTurnMetaQuery,
@@ -74,9 +75,16 @@ export function parseSandboxStartFailureCause(
   return SANDBOX_START_FAILURE_CAUSES.find((cause) => cause === value) ?? null;
 }
 
+// Both projections use the same lifecycle and row defaults. The embedded
+// config is a union so a preview can never become the full retry prompt.
+type SessionFields = (
+  AgentSessionFieldsFragment | AgentSessionSummaryFieldsFragment
+) &
+  Partial<Omit<AgentSessionFieldsFragment, "agentConfig">>;
+
 /** Projects one wire `AgentSession` onto its normalized view. */
 export function toAgentSessionView(
-  wire: AgentSessionFieldsFragment & {
+  wire: SessionFields & {
     childCount?: number;
     pendingMessages?: number;
   },
@@ -108,15 +116,20 @@ export function toAgentSessionView(
     agentConfig: {
       agent: config?.agent ?? "",
       model: config?.model ?? null,
-      modelEndpoint: config?.modelEndpoint ?? null,
-      task: config?.task ?? "",
+      modelEndpoint:
+        config && "modelEndpoint" in config
+          ? (config.modelEndpoint ?? null)
+          : null,
+      task: config && "task" in config ? (config.task ?? "") : "",
+      ...(config &&
+        "taskPreview" in config && { taskPreview: config.taskPreview }),
       template: config?.template ?? null,
       githubCli: config?.githubCli ?? null,
     },
     sandboxId: wire.sandboxId ?? null,
     sshAddress: wire.sshAddress ?? null,
     phase,
-    status: wire.status,
+    status: wire.status ?? phase,
     headSha: wire.headSha ?? null,
     prUrl: wire.prUrl || null,
     // A real GitHub PR number is ≥ 1; the wire default 0 (no PR — a repo-less
@@ -174,7 +187,7 @@ export function toAgentSessionView(
 
 /** Maps a nullable list of wire sessions to views, dropping any null entries. */
 export function toAgentSessionViews(
-  wire: ReadonlyArray<AgentSessionFieldsFragment | null> | null | undefined,
+  wire: ReadonlyArray<SessionFields | null> | null | undefined,
 ): AgentSessionView[] {
   return (wire ?? []).flatMap((s) => (s ? [toAgentSessionView(s)] : []));
 }
@@ -318,7 +331,12 @@ const MIN_WORD_BOUNDARY_RATIO = 0.8;
  */
 function truncateForDisplay(raw: string, maxLen: number): string {
   if (raw.length <= maxLen) return raw;
-  const capped = raw.slice(0, maxLen);
+  // A UTF-16 boundary can fall between the two halves of an emoji.
+  const end = raw.charCodeAt(maxLen);
+  const capped = raw.slice(
+    0,
+    end >= 0xdc00 && end <= 0xdfff ? maxLen - 1 : maxLen,
+  );
   const boundary = capped.lastIndexOf(" ");
   const cut =
     boundary >= Math.floor(maxLen * MIN_WORD_BOUNDARY_RATIO)
@@ -327,9 +345,17 @@ function truncateForDisplay(raw: string, maxLen: number): string {
   return cut.trimEnd() + "…";
 }
 
+type SessionNameConfig = Partial<
+  Pick<AgentSessionConfigView, "task" | "taskPreview">
+>;
+
+function namePrompt(config: SessionNameConfig) {
+  return config.task?.trim() || config.taskPreview?.trim() || "";
+}
+
 /** The subset of a session its name derives from. */
 export type NamedAgentSession = Pick<AgentSessionView, "repo"> & {
-  agentConfig: Pick<AgentSessionConfigView, "task">;
+  agentConfig: SessionNameConfig;
 };
 
 /** A session's row/mention name — its task prompt, falling back to the raw id. */
@@ -337,20 +363,20 @@ export function sessionTitle(
   view: Pick<AgentSessionView, "id"> & {
     /** The caller-supplied title (w21/m258); absent on a legacy session. */
     title?: string | null;
-    agentConfig: Pick<AgentSessionConfigView, "task">;
+    agentConfig: SessionNameConfig;
   },
 ): string {
   const title = view.title?.trim();
   if (title) return title;
   // No title: the first line of the task, not the whole prompt.
-  const firstLine = view.agentConfig.task.trim().split("\n", 1)[0]?.trim();
+  const firstLine = namePrompt(view.agentConfig).split("\n", 1)[0]?.trim();
   return firstLine || view.id;
 }
 
 export function sessionTitleShort(
   view: Pick<AgentSessionView, "id"> & {
     title?: string | null;
-    agentConfig: Pick<AgentSessionConfigView, "task">;
+    agentConfig: SessionNameConfig;
   },
   maxLen: number = SESSION_TITLE_MAX,
 ): string {
@@ -387,7 +413,7 @@ export function agentSessionDisplayName(
   fallback: string,
 ): AgentSessionDisplayName {
   const source =
-    session.repo.trim() || session.agentConfig.task.trim() || fallback;
+    session.repo.trim() || namePrompt(session.agentConfig) || fallback;
   return {
     text: truncateForDisplay(source, SESSION_TITLE_MAX),
     full: truncateForDisplay(source, SESSION_TOOLTIP_MAX),

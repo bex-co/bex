@@ -3,6 +3,7 @@ package agentsessions
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -17,20 +18,29 @@ const (
 
 var tagPattern = regexp.MustCompile(`^[a-z0-9:_-]{1,64}$`)
 
+// taskFirstLine bounds derived titles and list previews without scanning
+// or copying the remainder of a long prompt.
+func taskFirstLine(task string, limit int) string {
+	line := strings.TrimLeftFunc(task, unicode.IsSpace)
+	for i, r := range line {
+		if r == '\n' || limit == 0 {
+			line = line[:i]
+			break
+		}
+		limit--
+	}
+	return strings.TrimSpace(line)
+}
+
 // validateTitleAndTags normalizes the create-time display title and tags
 // (ADR094 D3). An empty title becomes the task's first line. Tags are unique,
 // at most 20, each [a-z0-9:_-]{1,64}; a bad one is a named 400, never dropped.
 func validateTitleAndTags(req *CreateRequest) error {
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
-		task, _, _ := strings.Cut(strings.TrimSpace(req.AgentConfig.Task), "\n")
-		title = strings.TrimSpace(task)
-	}
-	if utf8.RuneCountInString(title) > maxTitleChars {
-		if req.Title != "" {
-			return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "title exceeds 200 characters", map[string]any{"field": "title"})
-		}
-		title = string([]rune(title)[:maxTitleChars]) // a derived title is clipped, never refused
+		title = taskFirstLine(req.AgentConfig.Task, maxTitleChars)
+	} else if utf8.RuneCountInString(title) > maxTitleChars {
+		return core.NewBadRequestError("AGENT_SESSION_INPUT_INVALID", "title exceeds 200 characters", map[string]any{"field": "title"})
 	}
 	req.Title = title
 	tags, err := normalizeTags(req.Tags)

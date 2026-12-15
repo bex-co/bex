@@ -1,5 +1,6 @@
 import type {
   AgentSessionQuery,
+  AgentSessionSummaryFieldsFragment,
   AgentSessionTurnMetaQuery,
 } from "@/graphql/definitions";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
@@ -200,6 +201,26 @@ export function wireSessionDetail(
       },
       outcome: null,
       ...over,
+    },
+  };
+}
+
+// Match the list and tree projections, which never carry the full task.
+export function wireSessionSummary(
+  detail: NonNullable<AgentSessionQuery["agentSession"]>,
+): AgentSessionSummaryFieldsFragment {
+  const { agent, model, template, githubCli, task } = detail.agentConfig;
+  return {
+    ...detail,
+    agentConfig: {
+      __typename: "AgentSessionConfig",
+      agent,
+      model,
+      template,
+      githubCli,
+      taskPreview: Array.from(task.trim().split("\n", 1)[0].trim())
+        .slice(0, 240)
+        .join(""),
     },
   };
 }

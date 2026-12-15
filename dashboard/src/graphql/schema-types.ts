@@ -520,6 +520,7 @@ export type AgentSessionConfig = {
   model: Maybe<Scalars['String']['output']>;
   modelEndpoint: Maybe<Scalars['String']['output']>;
   task: Scalars['String']['output'];
+  taskPreview: Scalars['String']['output'];
   template: Maybe<Scalars['String']['output']>;
 };
 

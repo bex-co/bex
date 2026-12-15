@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
   Archive,
@@ -22,7 +22,7 @@ import {
 } from "@/common/components/ui/sidebar.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
-import { useAgentSessions } from "@/features/agent-sessions/hooks/use-agent-sessions";
+import { useSidebarSessions } from "@/features/agent-sessions/hooks/use-sidebar-sessions";
 import {
   agentSessionStatusPhraseKey,
   sessionTitleShort,
@@ -32,8 +32,6 @@ import {
   type SessionNode,
 } from "@/features/agent-sessions/lib/lineage";
 import { parseAgentSessionArchivedFilter } from "@/features/agent-sessions/types";
-import { createWorkspaceLocalStore } from "@/features/onboarding/lib/workspace-local-store";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 /** Substring match for prose titles — avoids the mention picker's subsequence fallback. */
 function sessionSearchMatch(query: string, candidate: string): boolean {
@@ -41,18 +39,6 @@ function sessionSearchMatch(query: string, candidate: string): boolean {
   if (q === "") return true;
   return candidate.toLowerCase().includes(q);
 }
-
-/**
- * Whose sessions the rail lists (w7/m296). Devin's sidebar defaults to "the
- * non-archived sessions that you started"; Everyone widens it to every
- * member's. Remembered per workspace; SSR and hydration render "mine".
- */
-type OwnerFilter = "mine" | "all";
-const ownerFilterStore = createWorkspaceLocalStore<OwnerFilter>(
-  "bex.agentSessions.sidebarOwner",
-  "mine",
-  (raw) => (raw === "all" ? "all" : "mine"),
-);
 
 const OWNER_FILTERS = [
   { value: "mine", labelKey: "agentSessions.sidebarMine" },
@@ -100,12 +86,8 @@ export function AgentSessionsNavSection() {
         (state.location.search as Record<string, unknown>).archived,
       ),
   });
-  const { currentWorkspaceId } = useWorkspace();
-  const ownerFilter = ownerFilterStore.useValue(currentWorkspaceId);
-  const { sessions, loading } = useAgentSessions({
-    limit: 20,
-    mine: ownerFilter === "mine",
-  });
+  const { sessions, loading, ownerFilter, setOwnerFilter } =
+    useSidebarSessions();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -159,9 +141,7 @@ export function AgentSessionsNavSection() {
                 key={value}
                 type="button"
                 aria-pressed={ownerFilter === value}
-                onClick={() =>
-                  ownerFilterStore.write(currentWorkspaceId, value)
-                }
+                onClick={() => setOwnerFilter(value)}
                 className="text-sidebar-foreground/70 aria-pressed:bg-sidebar aria-pressed:text-sidebar-foreground flex h-5 cursor-pointer items-center rounded px-1.5 text-xs aria-pressed:shadow-xs"
               >
                 {t(labelKey)}
@@ -238,7 +218,7 @@ export function AgentSessionsNavSection() {
  * `SidebarMenuAction` — never nested inside the button's anchor, which would
  * be invalid HTML and would swallow the row's own navigation.
  */
-function SessionRow({
+const SessionRow = memo(function SessionRowItem({
   node,
   activeId,
   showCreator,
@@ -337,7 +317,7 @@ function SessionRow({
       ) : null}
     </SidebarMenuItem>
   );
-}
+});
 
 /** "· alice@example.com": the starter's roster label, or the raw subject. */
 function SessionCreator({ subject }: { subject: string }) {

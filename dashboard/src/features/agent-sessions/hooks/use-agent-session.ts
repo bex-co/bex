@@ -41,9 +41,12 @@ export function useAgentSession(id: string): UseAgentSessionResult {
     [data],
   );
 
-  // Poll fast until settled: not yet loaded (treated as active), or still
-  // non-terminal; drop to the baseline once terminal.
-  const active = session ? !session.isTerminal : true;
+  // A sidebar or tree poll can settle the normalized row before this query
+  // receives the matching outcome, retry details and cost. Keep the next
+  // fast read until the two states agree.
+  const active =
+    !session?.isTerminal ||
+    (session.outcome != null && session.outcome.state !== session.state);
   useEffect(() => {
     if (!id) return;
     startPolling(

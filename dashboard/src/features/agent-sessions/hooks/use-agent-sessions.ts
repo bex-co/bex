@@ -1,11 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAgentSessionPolling } from "./use-agent-session-polling";
 import { useQuery } from "@apollo/client/react";
 import { AgentSessionsDocument } from "@/graphql/definitions";
 import {
@@ -73,6 +67,31 @@ export interface UseAgentSessionsResult {
 /** The backend's default page size (agentsessions defaultListLimit). */
 export const AGENT_SESSION_PAGE_SIZE = 50;
 
+/** Keep loader, rail and picker reads on the same Apollo field keys. */
+export function agentSessionsVariables(
+  ownerId: string | null,
+  {
+    archived,
+    phases,
+    repo,
+    tag,
+    mine,
+    prStates,
+    limit,
+  }: UseAgentSessionsOptions = {},
+) {
+  return {
+    ownerId,
+    archived: agentSessionArchivedQueryValue(archived),
+    phases: phases?.length ? phases : null,
+    repo: repo || null,
+    tag: tag || null,
+    mine: mine || null,
+    prStates: prStates?.length ? prStates : null,
+    limit: limit ?? AGENT_SESSION_PAGE_SIZE,
+  };
+}
+
 /**
  * Reads bex-api's `agentSessions(ownerId)` query and maps each Render-shaped
  * `AgentSession` onto a normalized view (ADR047 D9). Metadata only — the live
@@ -85,61 +104,39 @@ export const AGENT_SESSION_PAGE_SIZE = 50;
  * also the `!authenticated` guard — the workspace context only resolves for a
  * signed-in caller.
  */
-export function useAgentSessions({
-  poll = true,
-  archived,
-  phases,
-  repo,
-  tag,
-  mine,
-  prStates,
-  limit,
-}: UseAgentSessionsOptions = {}): UseAgentSessionsResult {
+export function useAgentSessions(
+  options: UseAgentSessionsOptions = {},
+): UseAgentSessionsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const backendArchived = agentSessionArchivedQueryValue(archived);
-  const effectiveLimit = limit ?? AGENT_SESSION_PAGE_SIZE;
-  const { data, loading, error, refetch, startPolling, fetchMore } = useQuery(
-    AgentSessionsDocument,
-    {
-      variables: {
-        ownerId: currentWorkspaceId,
-        archived: backendArchived,
-        phases: phases?.length ? phases : null,
-        repo: repo || null,
-        tag: tag || null,
-        mine: mine || null,
-        prStates: prStates?.length ? prStates : null,
-        limit: effectiveLimit,
-      },
-      skip: !resolved,
-      fetchPolicy: "cache-first",
-      errorPolicy: "all",
-      pollInterval: poll ? AGENT_SESSION_IDLE_POLL_MS : 0,
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const variables = agentSessionsVariables(currentWorkspaceId, options);
+  const { limit: effectiveLimit } = variables;
+  const {
+    data,
+    loading,
+    error,
+    refetch,
+    startPolling,
+    stopPolling,
+    fetchMore,
+  } = useQuery(AgentSessionsDocument, {
+    variables,
+    skip: !resolved,
+    fetchPolicy: "cache-first",
+    errorPolicy: "all",
+    skipPollAttempt: skipPollWhenHidden,
+  });
 
   const sessions = useMemo(
     () => toAgentSessionViews(data?.agentSessions),
-    [data],
+    [data?.agentSessions],
   );
 
   // Keyset pagination (ADR065 D3): cursor = the last item's id; a page shorter
   // than the page size is the end. Exhaustion belongs to the request it was
   // found for, so a filter change (or a page landing after one) never marks
   // another list exhausted.
-  const pageSize = limit ?? AGENT_SESSION_PAGE_SIZE;
-  const requestKey = JSON.stringify([
-    currentWorkspaceId,
-    archived ?? "",
-    phases ?? [],
-    repo ?? "",
-    tag ?? "",
-    mine ?? false,
-    prStates ?? [],
-    limit ?? 0,
-  ]);
+  const requestKey = JSON.stringify(variables);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exhaustedFor, setExhaustedFor] = useState<string | null>(null);
   const exhausted = exhaustedFor === requestKey;
@@ -168,25 +165,24 @@ export function useAgentSessions({
           };
         },
       });
-      if ((result.data?.agentSessions.length ?? 0) < pageSize) {
+      if ((result.data?.agentSessions.length ?? 0) < effectiveLimit) {
         setExhaustedFor(key);
       }
     } finally {
       setLoadingMore(false);
     }
-  }, [fetchMore, pageSize, requestKey]);
+  }, [fetchMore, effectiveLimit, requestKey]);
 
-  // Switch cadence on whether anything is still converging: any non-terminal
-  // row polls fast; an all-terminal (or not-yet-loaded → treated as active)
-  // list falls back to the baseline.
-  const anyActive =
-    sessions.length === 0 || sessions.some((s) => !s.isTerminal);
-  useEffect(() => {
-    if (!resolved || !poll) return;
-    startPolling(
-      anyActive ? AGENT_SESSION_ACTIVE_POLL_MS : AGENT_SESSION_IDLE_POLL_MS,
-    );
-  }, [anyActive, resolved, poll, startPolling]);
+  // Stay warm until the first response. An empty page is settled too.
+  const anyActive = data === undefined || sessions.some((s) => !s.isTerminal);
+  const interval = anyActive
+    ? AGENT_SESSION_ACTIVE_POLL_MS
+    : AGENT_SESSION_IDLE_POLL_MS;
+  useAgentSessionPolling(
+    startPolling,
+    stopPolling,
+    resolved && options.poll !== false ? interval : 0,
+  );
 
   return {
     sessions,
@@ -195,6 +191,6 @@ export function useAgentSessions({
     refetch,
     loadMore,
     loadingMore,
-    hasMore: !exhausted && sessions.length >= pageSize,
+    hasMore: !exhausted && sessions.length >= effectiveLimit,
   };
 }

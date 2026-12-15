@@ -11,6 +11,7 @@ import { ApolloProvider } from "@apollo/client/react";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
   AgentModelSource,
+  AgentSessionsDocument,
   type AgentSessionQuery,
 } from "@/graphql/definitions";
 import { SessionModelCost } from "@/features/agent-sessions/components/session-model-cost";
@@ -22,7 +23,11 @@ import { useAgentSessionTurnResult } from "@/features/agent-sessions/hooks/use-a
 import { useAgentSessionTurnSkills } from "@/features/agent-sessions/hooks/use-agent-session-turn-skills";
 import { sessionTreeId } from "@/features/agent-sessions/lib/lineage";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
-import { wireSessionDetail, wireTurn } from "@/test/mocks/agent-session";
+import {
+  wireSessionDetail,
+  wireSessionSummary,
+  wireTurn,
+} from "@/test/mocks/agent-session";
 
 function Prompt({ turn }: { turn: number }) {
   const skills = useAgentSessionTurnSkills("ags-1", turn);
@@ -60,10 +65,12 @@ type Session = NonNullable<AgentSessionQuery["agentSession"]>;
 
 function mount(over: Partial<Session> = {}) {
   const operations: string[] = [];
+  const state = over.phase === "completed" ? "succeeded" : "working";
   const session = wireSessionDetail([], {
+    state,
     outcome: {
       __typename: "AgentSessionOutcome",
-      state: "idle",
+      state,
       steerable: true,
       turn: 3,
       result: null,
@@ -94,7 +101,7 @@ function mount(over: Partial<Session> = {}) {
             sessions: session.parentSessionId
               ? [
                   {
-                    ...session,
+                    ...wireSessionSummary(session),
                     id: "ags-parent",
                     phase: "running",
                     parentSessionId: null,
@@ -170,7 +177,7 @@ function mount(over: Partial<Session> = {}) {
       <Detail />
     </ApolloProvider>,
   );
-  return { operations, session };
+  return { operations, session, client };
 }
 
 async function tick(ms = 20) {
@@ -210,6 +217,30 @@ describe("session detail GraphQL traffic", () => {
     ]);
     await tick(30000);
     expect(operations).toEqual(["AgentSession"]);
+  });
+
+  it("keeps the fast detail read until it catches up with a settled sidebar row", async () => {
+    vi.useFakeTimers();
+    const { operations, session, client } = mount();
+    await tick();
+    operations.length = 0;
+    session.phase = "failed";
+    session.state = "failed";
+    session.outcome!.state = "failed";
+    session.failureReason = "setup failed";
+    act(() => {
+      client.cache.writeQuery({
+        query: AgentSessionsDocument,
+        variables: { ownerId: session.ownerId },
+        data: { agentSessions: [wireSessionSummary(session)] },
+      });
+    });
+    await tick();
+    await tick(5000);
+    expect(operations).toContain("AgentSession");
+    operations.length = 0;
+    await tick(5000);
+    expect(operations).not.toContain("AgentSession");
   });
 
   it("activates the tree on the first child and slows down for an empty answer", async () => {

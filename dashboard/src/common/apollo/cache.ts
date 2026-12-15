@@ -40,6 +40,9 @@ export const apolloCacheConfig: InMemoryCacheConfig = {
     // setWorkspaceIPAllowList full-replaces the workspace's inbound IP rules
     // (w9/m388), so its result replaces the cached list outright.
     Workspace: { fields: { ipAllowList: { merge: false } } },
+    // List and tree polls select a preview. Keep the detail task for Retry
+    // and preserve the preview when a mutation refreshes the full config.
+    AgentSessionConfig: { merge: true },
     AgentSession: {
       fields: { outcome: { merge: mergeAgentSessionOutcome } },
     },

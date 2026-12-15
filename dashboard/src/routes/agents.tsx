@@ -18,7 +18,7 @@ import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  AGENT_SESSION_PAGE_SIZE,
+  agentSessionsVariables,
   useAgentSessions,
 } from "@/features/agent-sessions/hooks/use-agent-sessions";
 import { NewSessionComposer } from "@/features/agent-sessions/components/new-session-composer";
@@ -28,7 +28,6 @@ import {
   SessionPrStateFilter,
 } from "@/features/agent-sessions/components/session-pr-state-filter";
 import {
-  agentSessionArchivedQueryValue,
   parseAgentSessionArchivedFilter,
   parseAgentSessionPhase,
   parseAgentSessionPrState,
@@ -58,27 +57,24 @@ export const Route = createFileRoute("/agents")({
     prState: search.prState,
   }),
   loader: ({ context, cause, deps }) => {
-    if (
-      typeof window !== "undefined" &&
-      agentSessionsPageMode(deps) === "composer"
-    )
-      void mentionEditorChunk.preload();
+    if (agentSessionsPageMode(deps) === "composer") {
+      // The composer and rail share the workspace's remembered owner filter.
+      // Only the history page needs its own filtered, paginated request.
+      if (typeof window !== "undefined") void mentionEditorChunk.preload();
+      return;
+    }
     const ownerId = context.workspaceId;
     if (ownerId == null) return;
     return prefetchInParallel([
       () =>
         context.client.query({
           query: AgentSessionsDocument,
-          variables: {
-            ownerId,
-            archived: agentSessionArchivedQueryValue(deps.archived),
-            phases: deps.phase ? [deps.phase] : null,
-            repo: null,
-            tag: deps.tag ?? null,
-            mine: null,
-            prStates: deps.prState ? [deps.prState] : null,
-            limit: AGENT_SESSION_PAGE_SIZE,
-          },
+          variables: agentSessionsVariables(ownerId, {
+            archived: deps.archived,
+            phases: deps.phase ? [deps.phase] : undefined,
+            tag: deps.tag,
+            prStates: deps.prState ? [deps.prState] : undefined,
+          }),
           fetchPolicy: titleLoaderFetchPolicy(cause),
           errorPolicy: "all",
         }),

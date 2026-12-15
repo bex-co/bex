@@ -4284,13 +4284,28 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     case "SyncBlueprint":
       return { syncBlueprint: null };
+    case "AgentSessionPresence":
+      return {
+        agentSessions: agentSessionsFor(variables.ownerId)
+          .slice(0, 1)
+          .map(({ id }) => ({ id, __typename: "AgentSession" })),
+      };
     case "AgentSessions": {
       // The list's PR-state filter; the stub honors no other filter.
       const prStates = variables.prStates ?? [];
       return {
-        agentSessions: agentSessionsFor(variables.ownerId).filter(
-          (s) => prStates.length === 0 || prStates.includes(s.prState),
-        ),
+        agentSessions: agentSessionsFor(variables.ownerId)
+          .filter((s) => prStates.length === 0 || prStates.includes(s.prState))
+          .slice(0, variables.limit ?? 50)
+          .map(({ agentConfig: { task, ...config }, ...session }) => ({
+            ...session,
+            agentConfig: {
+              ...config,
+              taskPreview: Array.from(task.trim().split("\n", 1)[0].trim())
+                .slice(0, 240)
+                .join(""),
+            },
+          })),
       };
     }
     case "AgentSession": {

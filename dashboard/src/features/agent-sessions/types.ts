@@ -213,7 +213,10 @@ export interface AgentSessionConfigView {
   agent: string;
   model: string | null;
   modelEndpoint: string | null;
+  /** Full prompt for Retry. Empty on list and tree rows. */
   task: string;
+  /** First line for row titles and mentions, capped at 240 code points. */
+  taskPreview?: string;
   template: string | null;
   /** The session's own gh binding (w10/m561); null inherits. */
   githubCli: boolean | null;

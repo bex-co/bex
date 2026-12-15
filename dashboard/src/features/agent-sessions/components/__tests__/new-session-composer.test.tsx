@@ -116,12 +116,16 @@ vi.mock("@/features/agent-sessions/lib/attachments", async (orig) => ({
 }));
 
 let priorSessions: AgentSessionView[] = [];
-vi.mock("@/features/agent-sessions/hooks/use-agent-sessions", () => ({
-  useAgentSessions: () => ({
+let mentionRows: AgentSessionView[] | undefined;
+let mentionsLoading = false;
+vi.mock("../../hooks/use-composer-sessions", () => ({
+  useMentionSessions: () => ({
+    sessions: mentionRows,
+    loading: mentionsLoading,
+  }),
+  useComposerSessions: (hasRepos: boolean) => ({
     sessions: priorSessions,
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(),
+    showExamples: hasRepos && priorSessions.length === 0,
   }),
 }));
 
@@ -240,6 +244,8 @@ beforeEach(() => {
   uploads.length = 0;
   capabilitiesState.capabilities.attachments.enabled = true;
   priorSessions = [];
+  mentionRows = undefined;
+  mentionsLoading = false;
   reposState.repos = defaultRepos;
   reposState.loading = false;
   capabilitiesState.capabilities.enabled = true;
@@ -503,6 +509,21 @@ describe("NewSessionComposer", () => {
     await user.click(screen.getByRole("button", { name: "Start session" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0].repo).toBe("acme/anvils");
+  });
+
+  it("keeps the repo picker ready during the workspace lookup and uses all rows for empty copy", async () => {
+    mentionsLoading = true;
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    const task = await screen.findByLabelText("Task");
+    await user.type(task, "scope this @");
+    expect(
+      await screen.findByRole("option", { name: /widgets/ }),
+    ).toBeInTheDocument();
+    mentionsLoading = false;
+    mentionRows = [agentSession("as-other", "Workspace task")];
+    await user.type(task, "sessions:missing", { skipClick: true });
+    expect(await screen.findByText("No matches")).toBeInTheDocument();
   });
 
   it("previews categories and entities under headers on a bare @", async () => {

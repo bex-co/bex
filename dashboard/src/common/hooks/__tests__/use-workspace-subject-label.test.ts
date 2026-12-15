@@ -40,6 +40,38 @@ describe("useWorkspaceSubjectLabel (w4/602)", () => {
     expect(result.current).toBe("usr-gone");
   });
 
+  it("shares one index across rows and rebuilds it when the roster changes", () => {
+    const first = vi.fn(() => "usr-one");
+    const members = [
+      {
+        get userId() {
+          return first();
+        },
+      },
+      null,
+      ...roster.workspaceMembers,
+    ];
+    query.mockReturnValue({
+      data: { workspaceMembers: members },
+      loading: false,
+    });
+    const { result, rerender } = renderHook(() =>
+      useWorkspaceSubjectLabel("usr-ada"),
+    );
+    expect(result.current).toBe("ada@example.com");
+    first.mockClear();
+    renderHook(() => useWorkspaceSubjectLabel("usr-missing"));
+    expect(first).not.toHaveBeenCalled();
+    query.mockReturnValue({
+      data: {
+        workspaceMembers: [{ userId: "usr-ada", email: "updated@example.com" }],
+      },
+      loading: false,
+    });
+    rerender();
+    expect(result.current).toBe("updated@example.com");
+  });
+
   it("uses a label the caller already holds from first paint, without the roster", () => {
     query.mockReturnValue({ data: undefined, loading: false });
     const { result } = renderHook(() =>

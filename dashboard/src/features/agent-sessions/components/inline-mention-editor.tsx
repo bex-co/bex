@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useMemo,
   useState,
 } from "react";
 import { mergeAttributes, type Range } from "@tiptap/core";
@@ -21,6 +22,7 @@ import {
   type SuggestionProps,
 } from "@tiptap/suggestion";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useMentionSessions } from "../hooks/use-composer-sessions";
 import { MentionPicker } from "@/features/agent-sessions/components/mention-picker";
 import {
   isRepoMentionId,
@@ -76,8 +78,6 @@ type MentionMenuProps = BaseSuggestionProps & {
 
 const mentionPluginKey = new PluginKey("agent-composer-mention");
 
-type Translate = ReturnType<typeof useTranslations>["t"];
-
 /** Mutable editor inputs live outside React's render data flow. */
 class EditorRuntime {
   constructor(
@@ -86,7 +86,6 @@ class EditorRuntime {
     public placeholder: string,
     public onChange: (document: ComposerDocument) => void,
     public onSubmit: () => void,
-    public t: Translate,
     public onReposEmpty?: () => void,
   ) {}
 
@@ -96,7 +95,6 @@ class EditorRuntime {
     placeholder: string,
     onChange: (document: ComposerDocument) => void,
     onSubmit: () => void,
-    t: Translate,
     onReposEmpty?: () => void,
   ) {
     this.source = source;
@@ -104,7 +102,6 @@ class EditorRuntime {
     this.placeholder = placeholder;
     this.onChange = onChange;
     this.onSubmit = onSubmit;
-    this.t = t;
     this.onReposEmpty = onReposEmpty;
   }
 }
@@ -129,7 +126,6 @@ export const InlineMentionEditor = forwardRef<
   },
   ref,
 ) {
-  const { t } = useTranslations();
   const [runtime] = useState(
     () =>
       new EditorRuntime(
@@ -138,7 +134,6 @@ export const InlineMentionEditor = forwardRef<
         placeholder,
         onChange,
         onSubmit,
-        t,
         onReposEmpty,
       ),
   );
@@ -150,7 +145,6 @@ export const InlineMentionEditor = forwardRef<
       placeholder,
       onChange,
       onSubmit,
-      t,
       onReposEmpty,
     );
   }, [
@@ -161,7 +155,6 @@ export const InlineMentionEditor = forwardRef<
     reposLoading,
     runtime,
     source,
-    t,
   ]);
 
   const suggestion: Omit<
@@ -171,22 +164,6 @@ export const InlineMentionEditor = forwardRef<
     pluginKey: mentionPluginKey,
     char: "@",
     allowedPrefixes: [" ", "\n"],
-    items: ({ query, editor }) => {
-      const state = mentionStateFromQuery(query);
-      // Sessions surface at both the universal level and the `@sessions:`
-      // second level, so drop already-mentioned ones wherever they'd appear —
-      // a selected session should never be offered again.
-      const selectedSessions = new Set(
-        readComposerDocument(editor.getJSON()).sessionIds,
-      );
-      const availableSource: MentionSource = {
-        ...runtime.source,
-        sessions: runtime.source.sessions.filter(
-          (session) => !selectedSessions.has(session.id),
-        ),
-      };
-      return mentionOptions(state, availableSource, runtime.t);
-    },
     command: ({ editor, range, props: option }) => {
       if (option.kind === "category") {
         editor
@@ -430,17 +407,33 @@ function insertMention(
 
 const MentionSuggestionMenu = forwardRef<MentionMenuHandle, MentionMenuProps>(
   function MentionSuggestionMenu(
-    { editor, query, items, command, source, reposLoading, onReposEmpty },
+    { editor, query, command, source, reposLoading, onReposEmpty },
     ref,
   ) {
     const { t } = useTranslations();
     const idBase = useId();
+    const state = useMemo(() => mentionStateFromQuery(query), [query]);
+    const workspace = useMentionSessions(state.category !== "repos");
+    // Keep categories, repos and local choices usable during the first fetch.
+    const rows = workspace.sessions ?? source.sessions;
+    const items = useMemo(() => {
+      const selected = new Set(
+        readComposerDocument(editor.getJSON()).sessionIds,
+      );
+      return mentionOptions(
+        state,
+        {
+          repos: source.repos,
+          sessions: rows.filter((row) => !selected.has(row.id)),
+        },
+        t,
+      );
+    }, [editor, rows, source.repos, state, t]);
     const [highlightState, setHighlightState] = useState({ query, index: 0 });
     const highlight =
       highlightState.query === query
         ? Math.min(highlightState.index, Math.max(items.length - 1, 0))
         : 0;
-    const state = mentionStateFromQuery(query);
     const reposEmpty =
       state.category === "repos" && source.repos.length === 0 && !reposLoading;
 
@@ -505,7 +498,15 @@ const MentionSuggestionMenu = forwardRef<MentionMenuHandle, MentionMenuProps>(
         idBase={idBase}
         options={items}
         highlight={highlight}
-        emptyText={t(mentionEmptyText(state, source, reposLoading))}
+        emptyText={t(
+          workspace.loading && !workspace.sessions
+            ? "common.loading"
+            : mentionEmptyText(
+                state,
+                { repos: source.repos, sessions: rows },
+                reposLoading,
+              ),
+        )}
         onHighlight={setHighlight}
         onSelect={command}
       />

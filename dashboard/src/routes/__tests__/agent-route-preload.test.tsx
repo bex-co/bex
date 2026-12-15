@@ -70,3 +70,19 @@ describe("agent route intent preloads", () => {
     expect(conversation).not.toHaveBeenCalled();
   });
 });
+
+it("leaves composer rows to the rail and still prefetches exact filtered pages", async () => {
+  vi.spyOn(mentionEditorChunk, "preload").mockReturnValue(undefined);
+  const query = vi.fn(async (_options: { variables: unknown }) => ({
+    data: { agentSessions: [] },
+  }));
+  const context = { workspaceId: "tea-1", client: { query } };
+  await listLoader({ ...input, context });
+  expect(query).not.toHaveBeenCalled();
+  await listLoader({ ...input, context, deps: { archived: "archived" } });
+  await listLoader({ ...input, context, deps: { prState: "open" } });
+  expect(query.mock.calls.map(([call]) => call.variables)).toEqual([
+    expect.objectContaining({ limit: 50, archived: "true", prStates: null }),
+    expect.objectContaining({ limit: 50, archived: null, prStates: ["open"] }),
+  ]);
+});

@@ -2,10 +2,13 @@ import { useLayoutEffect } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AGENT_SESSION_ACTIVE_POLL_MS,
+  AGENT_SESSION_IDLE_POLL_MS,
   useAgentSessions,
   type UseAgentSessionsOptions,
 } from "@/features/agent-sessions/hooks/use-agent-sessions";
 
+const startPolling = vi.fn();
 const fetchMore = vi.fn();
 let listed: ReturnType<typeof wireSession>[] = [];
 // The variables the hook's latest render queried with.
@@ -22,7 +25,7 @@ vi.mock("@apollo/client/react", () => ({
       loading: false,
       error: undefined,
       refetch: vi.fn(),
-      startPolling: vi.fn(),
+      startPolling,
       fetchMore,
     };
   },
@@ -148,4 +151,21 @@ describe("useAgentSessions PR-state filter", () => {
     renderHook(() => useAgentSessions({ poll: false, prStates: [] }));
     expect(queriedVariables?.prStates).toBeNull();
   });
+});
+
+it("settles an empty Mine list and speeds up only while a session is live", () => {
+  listed = [];
+  startPolling.mockClear();
+  const { rerender } = renderHook(() =>
+    useAgentSessions({ mine: true, limit: 20 }),
+  );
+  expect(startPolling).toHaveBeenCalledExactlyOnceWith(
+    AGENT_SESSION_IDLE_POLL_MS,
+  );
+  listed = [{ ...wireSession("ags-1"), phase: "running" }];
+  rerender();
+  expect(startPolling).toHaveBeenLastCalledWith(AGENT_SESSION_ACTIVE_POLL_MS);
+  listed = [];
+  rerender();
+  expect(startPolling).toHaveBeenLastCalledWith(AGENT_SESSION_IDLE_POLL_MS);
 });

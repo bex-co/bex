@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -169,4 +170,30 @@ func TestChildCountIsTheSameOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestGraphQLSessionTaskPreview(t *testing.T) {
+	svc, st, fga, _ := fixture()
+	schema := environmentSchema(t, svc)
+	for _, tc := range []struct{ task, want string }{
+		{"", ""},
+		{" \r\n ", ""},
+		{"  First line  ", "First line"},
+		{"\n  First line \r\nNext line", "First line"},
+		{strings.Repeat("x", 100000), strings.Repeat("x", 240)},
+		{strings.Repeat("💻", 241), strings.Repeat("💻", 240)},
+	} {
+		id := seedSession(st, fga, func(row *store.AgentSession) {
+			row.AgentConfig, _ = json.Marshal(AgentConfig{Agent: "codex", Task: tc.task})
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, Context: caller("alice"),
+			RequestString: `{ agentSession(id:"` + id + `") { agentConfig { taskPreview task } } }`})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		config := result.Data.(map[string]any)["agentSession"].(map[string]any)["agentConfig"].(map[string]any)
+		if config["taskPreview"] != tc.want || config["task"] != tc.task {
+			t.Fatalf("task length %d: preview = %.250q, full task preserved = %t", len(tc.task), config["taskPreview"], config["task"] == tc.task)
+		}
+	}
 }

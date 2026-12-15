@@ -22,6 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useNow } from "@/common/hooks/use-now";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -72,6 +73,27 @@ import {
 import { EditTagsDialog } from "@/features/agent-sessions/components/edit-tags-dialog";
 import { SessionSettingsDialog } from "@/features/agent-sessions/components/session-settings-dialog";
 import { SandboxWaitStatus } from "@/features/agent-sessions/components/sandbox-wait-status";
+
+function LiveSessionDuration({ session }: { session: AgentSessionView }) {
+  return <SessionDuration session={session} nowMs={useNow(1_000)} />;
+}
+
+function SessionDuration({
+  session,
+  nowMs,
+}: {
+  session: AgentSessionView;
+  nowMs?: number;
+}) {
+  const { t } = useTranslations();
+  const duration = formatDurationShort(agentSessionDurationMs(session, nowMs));
+  // Server and client clocks can straddle a second during hydration.
+  return (
+    <span suppressHydrationWarning>
+      {t("agentSessions.metaDuration", { duration })}
+    </span>
+  );
+}
 
 export interface SessionDetailHeaderProps {
   session: AgentSessionView;
@@ -153,17 +175,6 @@ export function SessionDetailHeader({
       setDeleteOpen(false);
     }
   }
-
-  // Tick a live clock only while the session is still running; terminal
-  // sessions resolve to a fixed elapsed from the mapper and never re-render here.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (session.isTerminal) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [session.isTerminal]);
-
-  const duration = formatDurationShort(agentSessionDurationMs(session, nowMs));
 
   const displayName = agentSessionDisplayName(
     session,
@@ -285,12 +296,11 @@ export function SessionDetailHeader({
               {session.branch}
             </span>
           ) : null}
-          {/* The duration ticks off Date.now(), which the SSR pass and
-              hydration read at different moments; the client clock replaces
-              it on the next tick (w9/080, the RelativeAge convention). */}
-          <span suppressHydrationWarning>
-            {t("agentSessions.metaDuration", { duration })}
-          </span>
+          {session.isTerminal ? (
+            <SessionDuration session={session} />
+          ) : (
+            <LiveSessionDuration session={session} />
+          )}
           <span>{t("agentSessions.metaTurns", { count: session.turns })}</span>
           {/* The model the session runs (w10/m516): a message can switch it. */}
           {session.agentConfig.model ? (

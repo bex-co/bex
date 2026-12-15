@@ -23,6 +23,26 @@ export interface WorkspaceSubject {
   pending: boolean;
 }
 
+// Apollo shares an immutable member array across the rows. Index it once
+// per result and release it along with the old workspace or roster.
+const rosterIndexes = new WeakMap<
+  readonly (RosterMember | null)[],
+  Map<string, RosterMember>
+>();
+
+function membersById(members: readonly (RosterMember | null)[]) {
+  let index = rosterIndexes.get(members);
+  if (!index) {
+    index = new Map();
+    for (const member of members) {
+      if (member?.userId && !index.has(member.userId))
+        index.set(member.userId, member);
+    }
+    rosterIndexes.set(members, index);
+  }
+  return index;
+}
+
 /**
  * Resolve a stored identity subject (audit actor, API-key createdBy, webhook
  * createdBy, deploy triggeredByUser) through the authorized workspace roster.
@@ -39,8 +59,7 @@ export function useWorkspaceSubject(
 
   return useMemo(() => {
     if (known) return { label: known, member: null, pending: false };
-    const member =
-      members.find((candidate) => candidate?.userId === subject) ?? null;
+    const member = membersById(members).get(subject) ?? null;
     const label = member?.email || member?.userId;
     if (label) return { label, member, pending: false };
     return loading

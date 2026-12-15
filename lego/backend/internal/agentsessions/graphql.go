@@ -22,6 +22,7 @@ var agentConfigGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"model":         gqlutil.StrField(func(v AgentConfig) any { return v.Model }),
 		"modelEndpoint": gqlutil.StrField(func(v AgentConfig) any { return v.ModelEndpoint }),
 		"task":          gqlutil.ReqStrField(func(v AgentConfig) any { return v.Task }),
+		"taskPreview":   gqlutil.ReqStrField(func(v AgentConfig) any { return taskFirstLine(v.Task, 240) }),
 		"template":      gqlutil.StrField(func(v AgentConfig) any { return v.Template }),
 		"githubCli": &graphql.Field{Type: graphql.Boolean, Description: "This session's own gh binding: null inherits the workspace's GitHub CLI setting, false turned gh off for it, true turned it on against an inherited off. A child session is governed by its tree's chain and its own binding can only turn gh off.",
 			Resolve: gqlutil.Field(func(v AgentConfig) any { return v.GitHubCLI })},

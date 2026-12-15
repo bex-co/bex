@@ -39,7 +39,7 @@ import { useConnectGitAccount } from "@/features/git/hooks/use-connect-git";
 import { useGitConnections } from "@/features/git/hooks/use-git-connection";
 import { useOnGitConnectionsChange } from "@/features/git/hooks/use-on-git-connections-change";
 import { useRefetchOnFocus } from "@/common/hooks/use-refetch-on-focus";
-import { useAgentSessions } from "@/features/agent-sessions/hooks/use-agent-sessions";
+import { useComposerSessions } from "../hooks/use-composer-sessions";
 import { useAgentSessionCapabilities } from "@/features/agent-sessions/hooks/use-agent-session-capabilities";
 import { useAgentSessionMutations } from "@/features/agent-sessions/hooks/use-agent-session-mutations";
 import { useAttachmentUploads } from "@/features/agent-sessions/hooks/use-attachment-uploads";
@@ -122,7 +122,6 @@ export function NewSessionComposer() {
   const { currentWorkspaceId } = useWorkspace();
   const { create } = useAgentSessionMutations();
   const { repos, loading: reposLoading, refetch: refetchRepos } = useRepos();
-  const { sessions } = useAgentSessions({ poll: false });
   const {
     capabilities,
     loading: capabilitiesLoading,
@@ -205,7 +204,7 @@ export function NewSessionComposer() {
   const [reachedForRepo, setReachedForRepo] = useState(false);
   const onReposEmpty = useCallback(() => setReachedForRepo(true), []);
   const showGitHubCallout = githubMissing && (Boolean(repo) || reachedForRepo);
-  const showExamples = !noRepos && sessions.length === 0;
+  const { sessions, showExamples } = useComposerSessions(repos.length > 0);
   const platformUnavailable = capabilities?.enabled === false;
   const form = useForm<ComposerValues>({
     defaultValues: { agent: "claude" },

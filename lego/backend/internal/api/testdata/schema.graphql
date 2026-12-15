@@ -475,6 +475,7 @@ type AgentSessionConfig {
   model: String
   modelEndpoint: String
   task: String!
+  taskPreview: String!
   template: String
 }
 

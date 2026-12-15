@@ -166,6 +166,39 @@ query AgentSessionCapabilities($ownerId: String) {
   }
 }
 
+# Rows, mentions and tree cards need just a first line. The settings dialog
+# walks the tree's automation and gh bindings to show inherited settings.
+fragment AgentSessionSummaryFields on AgentSession {
+  id
+  ownerId
+  repo
+  branch
+  title
+  tags
+  automationId
+  createdBy
+  parentSessionId
+  rootSessionId
+  depth
+  agentConfig {
+    agent
+    model
+    template
+    taskPreview
+    githubCli
+  }
+  phase
+  state
+  prUrl
+  prNumber
+  prState
+  waitingFor
+  waitingSince
+  createdAt
+  updatedAt
+  archivedAt
+}
+
 # One filtered page (ADR065 D3): the backend defaults to the unarchived
 # working set, newest first, limit 50. `archived` selects false|true|all;
 # `cursor` is the prior page's last session id (a shorter/empty page = end).
@@ -193,7 +226,15 @@ query AgentSessions(
     cursor: $cursor
     limit: $limit
   ) {
-    ...AgentSessionFields
+    ...AgentSessionSummaryFields
+  }
+}
+
+# Only an empty Mine rail needs to distinguish a first run from sessions
+# started by teammates. Never poll this read or transfer a second page.
+query AgentSessionPresence($ownerId: String!) {
+  agentSessions(ownerId: $ownerId, limit: 1) {
+    id
   }
 }
 
@@ -229,7 +270,7 @@ query AgentSessionTree($id: String!) {
   agentSessionTree(id: $id) {
     rootSessionId
     sessions {
-      ...AgentSessionFields
+      ...AgentSessionSummaryFields
     }
   }
 }

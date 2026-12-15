@@ -6,7 +6,24 @@ import type {
   AgentSessionPhase,
   AgentSessionView,
 } from "@/features/agent-sessions/types";
-import { agentSessionView } from "@/test/mocks/agent-session";
+import { InMemoryCache } from "@apollo/client";
+import { print } from "graphql";
+import {
+  AgentSessionDocument,
+  AgentSessionsDocument,
+  AgentSessionTreeDocument,
+} from "@/graphql/definitions";
+import { apolloCacheConfig } from "@/common/apollo/cache";
+import {
+  sessionTitleShort,
+  toAgentSessionView,
+  toAgentSessionViews,
+} from "../../lib/mapper";
+import {
+  agentSessionView,
+  wireSessionDetail,
+  wireSessionSummary,
+} from "@/test/mocks/agent-session";
 import i18n from "@/i18n/init";
 
 const steer = vi.fn();
@@ -45,6 +62,59 @@ function view(
 }
 
 describe("FailureCallout", () => {
+  it.each([AgentSessionsDocument, AgentSessionTreeDocument])(
+    "requests only a bounded task in summaries %#",
+    (document) => {
+      const query = print(document);
+      expect(query).toMatch(/\btaskPreview\b/);
+      expect(query).not.toMatch(
+        /\b(task|outcome|secretNames|deliveryNote|failureReason|failureReasonCode|failureCause|headSha|environmentBuildId|sshAddress|maxSpendUSD)\b/,
+      );
+      expect(print(AgentSessionDocument)).toMatch(/\btask\b/);
+    },
+  );
+
+  it("retries the full prompt after a sidebar poll updates the same session", async () => {
+    const task = "x".repeat(139) + "💻" + "y".repeat(99_850) + "\nLast line";
+    const detail = wireSessionDetail([], {
+      phase: "failed",
+      state: "failed",
+      outcome: {
+        __typename: "AgentSessionOutcome",
+        state: "failed",
+        steerable: true,
+        turn: 1,
+        deliveryNote: null,
+        failureReasonCode: null,
+        result: "saved",
+        cost: null,
+        pullRequest: null,
+      },
+    }).agentSession!;
+    detail.agentConfig.task = task;
+    const cache = new InMemoryCache(apolloCacheConfig);
+    const query = { query: AgentSessionDocument, variables: { id: detail.id } };
+    cache.writeQuery({ ...query, data: { agentSession: detail } });
+    const summary = wireSessionSummary(detail);
+    cache.writeQuery({
+      query: AgentSessionsDocument,
+      variables: { ownerId: detail.ownerId },
+      data: { agentSessions: [summary] },
+    });
+    const cached = cache.readQuery(query)?.agentSession;
+    expect(cached?.agentConfig.task).toBe(task);
+    expect(cached?.outcome?.result).toBe("saved");
+    const session = toAgentSessionView(cached!);
+    const [row] = toAgentSessionViews([summary]);
+    expect(sessionTitleShort(row)).toEqual(sessionTitleShort(session));
+    expect(sessionTitleShort(row)).toBe("x".repeat(139) + "…");
+    render(<FailureCallout session={session} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry" }));
+    expect(steer).toHaveBeenCalledWith(detail.id, task);
+  });
+
   it("renders nothing for a non-failed session", () => {
     const { container } = render(<FailureCallout session={view("running")} />);
     expect(container).toBeEmptyDOMElement();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionDetailHeader } from "@/features/agent-sessions/components/session-detail-header";
 import type {
@@ -23,7 +23,12 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 import type { AgentSessionModelCost } from "@/features/agent-sessions/hooks/use-agent-session-model-cost";
 import type { AppliedSecret } from "@/features/agent-sessions/hooks/use-agent-session-applied-secrets";
 
+import * as files from "../session-files-sheet";
+import * as terminal from "../session-terminal-sheet";
+import * as cost from "../session-model-cost";
+
 const navigateMock = vi.fn();
+const headerRead = vi.fn(() => navigateMock);
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,
@@ -37,7 +42,7 @@ vi.mock("@tanstack/react-router", () => ({
       {children}
     </a>
   ),
-  useNavigate: () => navigateMock,
+  useNavigate: () => headerRead(),
 }));
 const archiveMock = vi.fn().mockResolvedValue(undefined);
 const unarchiveMock = vi.fn().mockResolvedValue(undefined);
@@ -485,6 +490,50 @@ describe("SessionDetailHeader", () => {
     const row = screen.getByText("1 turn").parentElement!;
     expect(row).toHaveClass("h-4", "whitespace-nowrap", "overflow-x-auto");
     expect(row).not.toHaveClass("flex-wrap");
+  });
+
+  it("ticks only the duration and stops the clock when the session settles", () => {
+    vi.useFakeTimers();
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const fileButton = vi.spyOn(files, "SessionFilesButton");
+    const terminalSheet = vi.spyOn(terminal, "SessionTerminalSheet");
+    const model = vi.spyOn(cost, "SessionModelCost");
+    capabilities.terminalEnabled = true;
+    try {
+      const session = view({
+        phase: "running",
+        sandboxId: "sbx-example",
+        createdAt: new Date().toISOString(),
+      });
+      const zed = vi.fn(() => null);
+      Object.defineProperty(session, "sshAddress", { get: zed });
+      const { rerender, unmount } = render(
+        <SessionDetailHeader session={session} />,
+      );
+      const controls = [headerRead, fileButton, terminalSheet, model, zed];
+      for (const control of controls) {
+        expect(control).toHaveBeenCalled();
+        control.mockClear();
+      }
+      for (let i = 1; i <= 10; i++) {
+        act(() => vi.advanceTimersByTime(1000));
+        expect(screen.getByText("Duration " + i + "s")).toBeInTheDocument();
+      }
+      for (const control of controls) expect(control).not.toHaveBeenCalled();
+      const settled = view({
+        createdAt: session.createdAt,
+        updatedAt: new Date().toISOString(),
+      });
+      rerender(<SessionDetailHeader session={settled} />);
+      unmount();
+      timers.mockClear();
+      render(<SessionDetailHeader session={settled} />);
+      expect(timers.mock.calls.some(([, delay]) => delay === 1000)).toBe(false);
+    } finally {
+      capabilities.terminalEnabled = false;
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   // w9/080: the running-session duration ticks off Date.now(), so the SSR
