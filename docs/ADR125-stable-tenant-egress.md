@@ -101,7 +101,7 @@ The egress gateway needs datapath settings production does not have. All of them
 - `egressGateway.enabled=true`.
 - `devices=eth0,enp7s0`. Today Cilium runs only on the private NIC. BPF masquerading and the egress IP both need the public one, or pod egress through `eth0` would not be masqueraded at all.
 
-This is the riskiest part of the milestone: it changes how every node forwards Services and masquerades pods. It runs in its own `app-cluster.yml` run, with the previous flags as the rollback. The kind matrix (D10) passed with the same flags on 2026-11-23; the production run must still confirm Services, the edge NodePorts and the datastore listeners under kube-proxy replacement before kube-proxy is removed. `scripts/clusterapi-validate.sh` or `scripts/gitops-validate.sh` refuses a workflow that drops them.
+This is the riskiest part of the milestone: it changes how every node forwards Services and masquerades pods. It runs in its own `app-cluster.yml` run, with the previous flags as the rollback. The kind matrix (D10) passed with the same flags on 2026-11-23; the production run must still confirm Services, the edge NodePorts and the datastore listeners under kube-proxy replacement before kube-proxy is removed. That includes a pooled Postgres's `<id>-a:6432`, whose endpoints are an EndpointSlice the operator writes beside Kubernetes' own ([ADR009 § The pooled internal URL](ADR009-postgresql-management.md#the-pooled-internal-url-is-the-direct-one-on-port-6432-w6m1095)): a client there must reach PgBouncer, and `<id>-a:5432` the primary. `scripts/clusterapi-validate.sh` or `scripts/gitops-validate.sh` refuses a workflow that drops them.
 
 ### D10 — The egress meter and the SMTP deny
 

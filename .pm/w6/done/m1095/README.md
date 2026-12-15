@@ -1,6 +1,6 @@
 # w6 · m1095 — A Postgres's pooled internal URL is its direct internal URL on port 6432, as on Render
 
-**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** blocked (t001–t004 and t006–t008 done in `80b857265e`; t005 waits for production to run it)
+**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [The operator serves PgBouncer on the direct host's port 6432](done/t002.md) — **DONE** | 2h | t001, w22/072 |
 | t003 | [REST, GraphQL, MCP and Blueprints hand out the direct host on 6432](done/t003.md) — **DONE** | 1h | t002 |
 | t004 | [Verify on dev-6, across a failover](done/t004.md) — **DONE** | 1h | t003 |
-| t005 | [Check a pooled service on production](t005.md) | 30m | t004 |
+| t005 | [Check a pooled service on production](done/t005.md) — **DONE** | 30m | t004 |
 | t006 | [Render parity](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 30m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -42,3 +42,9 @@
 - **Why now:** w22/072 has just made the direct host Render's `<id>-a`. The pooled URL is now the only internal URL whose shape differs from Render's.
 - **Dependency:** t002 waits for w22/072's stash (`loopx/w22/072`) to land. That stash changes the same host plumbing: `DatabasePrivateHost`, `dialURI` and the Secret's `uri`. t001 can start now.
 - **Render parity task included (t006):** the URL appears on REST, GraphQL, MCP, the dashboard and Blueprints.
+
+## Progress
+
+- **2026-12-15 (`/loopx w6`, `/pm unblock`, verified evidence):** the gate cleared. `git merge-base --is-ancestor 80b857265e 8332ebf9be91` passes, the newest `chore(deploy): pin platform images to 8332ebf9be91` (`24477b2f38`) names `bex-operator@sha256:82f2faa1…`, and production's `bex-api` and `bex-controller-manager` run that digest. No scope change: t005 runs, then t009 closes.
+- **t005 done on production (2026-12-15 UTC, pin `8332ebf9be91`; [record](done/t005.md)).** In `bex-canary`, a disposable `basic-256mb` pooled Postgres and a web service from one inline Blueprint: the service's `connectionPoolString` read `<id>-a:6432` and reached the primary through PgBouncer, `<id>-a:5432` reached it directly with `LISTEN`/`NOTIFY`, and `<id>-pooler.<ns>.svc:6432` still connected. Both were deleted. Production turned out to run kube-proxy beside Cilium (`kube-proxy-replacement=false`), not Cilium's replacement: ADR009's dataplane bullet is corrected, and ADR125 D9's production run now checks `<id>-a:6432` before kube-proxy goes. ADR018's pooler row cites the check.
+- **Closed 2026-12-15** (t009): every definition-of-done line holds.
