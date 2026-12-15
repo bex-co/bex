@@ -2053,7 +2053,16 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			// neighbour's workspaces as gone (ADR043 D9 scopes every prune the
 			// same way).
 			if (registryReaper != nil || deps.SandboxSharedFilesystemAgent != nil) && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
-				go (&sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Metrics: deps.SandboxMeter.StorageMetrics}).Run(ctx)
+				sweeper := &sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Metrics: deps.SandboxMeter.StorageMetrics}
+				// It also attributes every image of a workspace that exists,
+				// reporting (or, when switched on, deleting) the ones nothing
+				// owns (ADR130 D2, w9/m1170).
+				if registryReaper != nil && deps.SandboxClient != nil {
+					sweeper.Owners = st
+					sweeper.Live = sandbox.TenantSandboxes{Client: deps.SandboxClient, Keys: st}
+					sweeper.Sandboxes = cfg.SandboxOrphanSweepSandboxes
+				}
+				go sweeper.Run(ctx)
 			}
 			// Idle suspension (w2/m278): exec/file activity is recorded in the
 			// store; the sweeper itself starts once the Service exists.

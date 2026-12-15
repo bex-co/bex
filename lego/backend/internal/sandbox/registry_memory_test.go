@@ -17,6 +17,8 @@ limitations under the License.
 package sandbox
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // memoryRegistry is a Zot-shaped distribution API held in memory: the catalog
@@ -49,6 +52,55 @@ type memoryRegistry struct {
 	failDeletes bool
 	// attempts counts every tag delete the registry was asked for.
 	attempts int
+	// images holds the manifest and config a tag serves (addImage); a tag
+	// added without one answers 404 on its manifest.
+	images map[string]map[string]memoryImage
+	// failReads lists the repositories whose manifest reads fail with a 500.
+	failReads map[string]bool
+}
+
+// memoryImage is one tag's single-image manifest: a config blob, its layers
+// (digest -> size), and the creation time its config states (none when zero).
+type memoryImage struct {
+	config  string
+	layers  map[string]int64
+	created time.Time
+}
+
+// memoryConfigBytes is every memoryImage's config blob size.
+const memoryConfigBytes = 100
+
+func digestOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// addImage tags repo:tag with an image whose layers are named, so a layer two
+// tags share is one blob; created zero leaves the config without a time.
+func (r *memoryRegistry) addImage(repo, tag string, created time.Time, layers map[string]int64) {
+	r.add(repo, tag)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.images == nil {
+		r.images = map[string]map[string]memoryImage{}
+	}
+	if r.images[repo] == nil {
+		r.images[repo] = map[string]memoryImage{}
+	}
+	named := map[string]int64{}
+	for name, size := range layers {
+		named[digestOf(name)] = size
+	}
+	r.images[repo][tag] = memoryImage{config: digestOf(repo + ":" + tag), layers: named, created: created}
+}
+
+func (r *memoryRegistry) failReadsOf(repo string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failReads == nil {
+		r.failReads = map[string]bool{}
+	}
+	r.failReads[repo] = true
 }
 
 func newMemoryRegistry(t *testing.T) *memoryRegistry {
@@ -178,6 +230,39 @@ func (r *memoryRegistry) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		sort.Strings(tags)
 		_, _ = fmt.Fprintf(w, `{"name":%q,"tags":[%s]}`, repo, quoteAll(tags))
+	case req.Method == http.MethodGet && strings.Contains(path, "/manifests/"):
+		i := strings.LastIndex(path, "/manifests/")
+		repo, tag := path[:i], path[i+len("/manifests/"):]
+		if r.failReads[repo] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		image, ok := r.images[repo][tag]
+		if !ok || !r.repos[repo][tag] {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var layers []string
+		for digest, size := range image.layers {
+			layers = append(layers, fmt.Sprintf(`{"digest":%q,"size":%d}`, digest, size))
+		}
+		sort.Strings(layers)
+		_, _ = fmt.Fprintf(w, `{"schemaVersion":2,"config":{"digest":%q,"size":%d},"layers":[%s]}`, image.config, memoryConfigBytes, strings.Join(layers, ","))
+	case req.Method == http.MethodGet && strings.Contains(path, "/blobs/"):
+		i := strings.LastIndex(path, "/blobs/")
+		repo, digest := path[:i], path[i+len("/blobs/"):]
+		for _, image := range r.images[repo] {
+			if image.config != digest {
+				continue
+			}
+			if image.created.IsZero() {
+				_, _ = fmt.Fprint(w, `{"architecture":"amd64"}`)
+			} else {
+				_, _ = fmt.Fprintf(w, `{"architecture":"amd64","created":%q}`, image.created.Format(time.RFC3339Nano))
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
 	case req.Method == http.MethodDelete && strings.Contains(path, "/manifests/"):
 		i := strings.LastIndex(path, "/manifests/")
 		repo, tag := path[:i], path[i+len("/manifests/"):]

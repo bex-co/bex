@@ -43,12 +43,17 @@ spec:
         mountConfig: false
         persistence: true
         # The registry must absorb concurrent large image pushes between Zot's
-        # hourly retention/GC passes. The former 40 GiB volume filled under
-        # frequent large Beancount builds and turned uploads into opaque 500s;
-        # 100 GiB keeps normal occupancy below the 60-65% operating target while
-        # leaving room for concurrent in-flight layers between collections.
+        # retention/GC passes; a full volume turns every push into an opaque
+        # 500 (40 GiB filled under large Beancount builds). On 2026-12-14 the
+        # 100 GiB volume held 72.7 GiB (73.9%): 32.0 GiB of app builds kept 30,
+        # 22.6 GiB under snapshots/, 7.3 GiB of builds kept 5 and 15, 4.5 GiB of
+        # build cache. Once each app holds its plan's count of builds the app
+        # repositories reach about 150 GiB (an upper bound), so 200 GiB, grown
+        # online on 2026-12-15 (w9/m1170 t002), keeps occupancy under the 60-65%
+        # target with room for snapshots/ and in-flight layers. ADR130 D4 owns
+        # the size: it is forecast from the plans, not grown when an alert fires.
         pvc:
-          storage: 100Gi
+          storage: 200Gi
         # Zot streams image layers to the PVC, so storage is the primary sizing
         # axis. These requests keep the registry out of BestEffort QoS while the
         # limits leave headroom for concurrent push/pull and retention/GC work.

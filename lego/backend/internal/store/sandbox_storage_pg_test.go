@@ -358,6 +358,139 @@ func TestSandboxStorageReapAndCapPG(t *testing.T) {
 	}
 }
 
+// TestSandboxStorageQuickSuspendReapedPG (w9/m1170 t004): a sandbox suspended
+// through the request path and resumed or ended before a poll saw it suspended
+// still committed an image, so its end queues that image for the reaper. One
+// that can still resume keeps its image, an agent session's sandbox (no storage
+// ref) stays out, and none of it bills: no usage row, nothing open, nothing for
+// the cap or the unsized queue, no unsized loss. A poll that does see the
+// sandbox suspended opens the object from its own time, as before.
+func TestSandboxStorageQuickSuspendReapedPG(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := context.Background()
+	if err := Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `TRUNCATE tenants CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewPGStore(pool)
+	tenant, err := s.CreateTenant(ctx, "sandbox-storage-quick-suspend", PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := tenant.ID
+	t0 := time.Date(2026, 12, 14, 22, 6, 0, 0, time.UTC)
+	observe := func(id, ref, phase string, polled bool, at time.Time) {
+		t.Helper()
+		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
+			WorkspaceID: ws, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
+			StorageRef: ref, Polled: polled, ObservedAt: at,
+		}); err != nil {
+			t.Fatalf("observe %s %s: %v", id, phase, err)
+		}
+	}
+	// The production sequence: created, suspended by the SDK, resumed by a
+	// connection 4 s later, terminated 7 s after that, with no poll between.
+	quick := func(id, ref string, start time.Time) {
+		observe(id, ref, "running", true, start)
+		observe(id, ref, "suspending", false, start.Add(time.Second))
+		observe(id, ref, "suspended", false, start.Add(2*time.Second))
+		observe(id, ref, "resuming", false, start.Add(5*time.Second))
+	}
+	quick("ended", "os-ended", t0)
+	observe("ended", "os-ended", "terminated", false, t0.Add(12*time.Second))
+	// The same, then gone from the complete list instead of terminated by a verb.
+	quick("vanished", "os-vanished", t0)
+	observe("vanished", "os-vanished", "running", true, t0.Add(30*time.Second))
+	// Resumed and still running: its pod may still be pulling the image.
+	quick("resumed", "os-resumed", t0)
+	observe("resumed", "os-resumed", "running", true, t0.Add(30*time.Second))
+	// Suspended through the request path only and not ended: it can still resume.
+	observe("suspended", "os-suspended", "running", true, t0)
+	observe("suspended", "os-suspended", "suspended", false, t0.Add(2*time.Second))
+	// An agent session's sandbox has no storage ref (ADR047 D6, w22/005).
+	quick("agent", "", t0)
+	observe("agent", "", "terminated", false, t0.Add(12*time.Second))
+	if err := s.TerminateMissingSandboxMeters(ctx, ws, []string{"resumed", "suspended", "agent"}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	reapable, err := s.ListReapableSandboxStorage(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range reapable {
+		got = append(got, o.ObjectID+":"+o.Ref)
+	}
+	if strings.Join(got, ",") != "ended:os-ended,vanished:os-vanished" {
+		t.Errorf("reapable = %v, want the terminated and the vanished sandboxes' images and not the resumed, suspended or agent ones", got)
+	}
+
+	// Nothing bills, and nothing reads as open, unsized, or lost.
+	if _, err := s.AccrueSandboxStorage(ctx, t0.Add(2*time.Hour), 100); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.UsageMonthToDate(ctx, ws, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Kind == UsageKindSandboxSnapshotGBSeconds {
+			t.Errorf("a quick suspend billed storage: %+v", r)
+		}
+	}
+	if unsized, err := s.ClaimUnsizedSandboxStorage(ctx, t0.Add(time.Hour), 100); err != nil || len(unsized) != 0 {
+		t.Errorf("unsized queue = %+v err=%v, want empty: nothing was retained long enough to size", unsized, err)
+	}
+	if bytes, err := s.SandboxStorageBytes(ctx, ws); err != nil || bytes != 0 {
+		t.Errorf("cap reads %d bytes err=%v, want 0", bytes, err)
+	}
+	if st, err := s.SandboxStorageStats(ctx, t0.Add(2*time.Hour)); err != nil || st.Open != 0 || st.UnsizedClosed != 0 || st.ReapPending != 2 {
+		t.Errorf("stats = %+v err=%v, want nothing open, no unsized loss, 2 awaiting reap", st, err)
+	}
+
+	// The suspended one is then polled while still suspended: the object opens
+	// from the poll's time, as it did without the note, and is billed from there.
+	polled := t0.Add(30 * time.Second)
+	observe("suspended", "os-suspended", "suspended", true, polled)
+	unsized, err := s.ClaimUnsizedSandboxStorage(ctx, polled, 100)
+	if err != nil || len(unsized) != 1 || unsized[0].ObjectID != "suspended" || !unsized[0].StartedAt.Equal(polled) || unsized[0].EndedAt != nil {
+		t.Fatalf("after the poll: unsized = %+v err=%v, want the suspended sandbox open from %s", unsized, err, polled)
+	}
+	if err := s.SetSandboxStorageBytes(ctx, ws, "suspended", polled, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AccrueSandboxStorage(ctx, polled.Add(time.Hour), 100); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.UsageMonthToDate(ctx, ws, t0.Add(48*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored int64
+	for _, r := range rows {
+		if r.Kind == UsageKindSandboxSnapshotGBSeconds {
+			if r.ServiceID != "suspended" {
+				t.Errorf("storage billed for %s", r.ServiceID)
+			}
+			stored += r.Total
+		}
+	}
+	if stored != 3600 {
+		t.Errorf("stored = %d GB-seconds, want 3600 (1 GB for the hour since the poll)", stored)
+	}
+}
+
 // TestSandboxStorageQueueRotatesAndPrunes: the unsized queue hands out the
 // objects tried least recently first, so ones whose size cannot be read do not
 // starve newer ones; and a settled, closed object past the retention window is

@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
 func loadFor(t *testing.T, env map[string]string) (*Config, []string, error) {
@@ -187,6 +188,17 @@ func TestLoadConfigSandboxSnapshotRegistry(t *testing.T) {
 	gc, _ := read(map[string]string{"BEX_SANDBOX_SNAPSHOT_REGISTRY_GC_USER": "reaper", "BEX_SANDBOX_SNAPSHOT_REGISTRY_GC_PASSWORD": "gc-pw"})
 	if gc.SandboxSnapshotRegistryGCUser != "reaper" || gc.SandboxSnapshotRegistryGCPass != "gc-pw" {
 		t.Errorf("gc credential = %q/%q", gc.SandboxSnapshotRegistryGCUser, gc.SandboxSnapshotRegistryGCPass)
+	}
+	// The orphan sweep reports unowned sandbox images unless told to delete
+	// them (ADR130 D2); anything else is a warning and a report.
+	for env, want := range map[string]sandbox.SandboxSweepMode{"": sandbox.SandboxSweepReport, "report": sandbox.SandboxSweepReport, "delete": sandbox.SandboxSweepDelete, " delete ": sandbox.SandboxSweepDelete, "yes": sandbox.SandboxSweepReport} {
+		cfg, warnings := read(map[string]string{"BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES": env})
+		if cfg.SandboxOrphanSweepSandboxes != want {
+			t.Errorf("BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=%q = %q, want %q", env, cfg.SandboxOrphanSweepSandboxes, want)
+		}
+		if warned := hasWarning(warnings, "BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES"); warned != (env == "yes") {
+			t.Errorf("BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=%q warned %v", env, warned)
+		}
 	}
 	// The operator-minted Secret.
 	if cfg, _ := read(nil); cfg.SandboxSnapshotRegistrySecret != "" {

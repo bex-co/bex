@@ -395,9 +395,13 @@ type Config struct {
 	// the user and password variables, which stay as an override for a registry
 	// the operator does not manage. With the Secret, a gone sandbox's images are
 	// deleted with its reaper user.
-	SandboxSnapshotRegistrySecret      string
-	SandboxSnapshotRegistryGCUser      string
-	SandboxSnapshotRegistryGCPass      string
+	SandboxSnapshotRegistrySecret string
+	SandboxSnapshotRegistryGCUser string
+	SandboxSnapshotRegistryGCPass string
+	// SandboxOrphanSweepSandboxes is what the orphan sweep does with a rootfs
+	// image no owner claims in a workspace that exists (ADR130 D2): report
+	// (the default) or delete (BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES).
+	SandboxOrphanSweepSandboxes        sandbox.SandboxSweepMode
 	SandboxSnapshotRegistryUser        string
 	SandboxSnapshotRegistryPassword    string
 	SandboxSnapshotRepoPrefix          string
@@ -875,6 +879,15 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	}
 	cfg.SandboxSnapshotRegistryGCUser = getenv("BEX_SANDBOX_SNAPSHOT_REGISTRY_GC_USER")
 	cfg.SandboxSnapshotRegistryGCPass = getenv("BEX_SANDBOX_SNAPSHOT_REGISTRY_GC_PASSWORD")
+	switch mode := sandbox.SandboxSweepMode(strings.TrimSpace(getenv("BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES"))); mode {
+	case "", sandbox.SandboxSweepReport:
+		cfg.SandboxOrphanSweepSandboxes = sandbox.SandboxSweepReport
+	case sandbox.SandboxSweepDelete:
+		cfg.SandboxOrphanSweepSandboxes = mode
+	default:
+		p.warnf("BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=%q is not report or delete; the sweep reports", mode)
+		cfg.SandboxOrphanSweepSandboxes = sandbox.SandboxSweepReport
+	}
 	cfg.SandboxSnapshotRegistryUser = getenv("BEX_SANDBOX_SNAPSHOT_REGISTRY_USER")
 	cfg.SandboxSnapshotRegistryPassword = getenv("BEX_SANDBOX_SNAPSHOT_REGISTRY_PASSWORD")
 	cfg.SandboxSnapshotRepoPrefix = strings.Trim(p.str("BEX_SANDBOX_SNAPSHOT_REPO_PREFIX", sandbox.DefaultSnapshotRepoPrefix), "/")

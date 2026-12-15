@@ -2064,6 +2064,19 @@ groups:
           summary: "Suspended sandboxes hold {{ $value | humanize1024 }}B of registry, up half in a week"
           description: "The registry growth the sandbox path causes (ADR104 D11) is above 100 GB and grew by half over seven days. Check which workspaces hold it (bex_sandbox_storage_bytes is per fleet; SELECT workspace_id, sum(bytes) FROM sandbox_storage_objects WHERE ended_at IS NULL GROUP BY 1), the per-workspace cap BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE, and ZotRegistryFillingUp. Runbook: docs/ADR104-sandbox-render-parity.md D11"
 
+      # ADR130 D3 (w9/m1170 t007): bytes under snapshots/ of workspaces that
+      # exist that no owner has claimed for a day. Every bex-api replica sweeps
+      # and sets the same gauge, so max across replicas, then sum the kinds.
+      - alert: SandboxRegistryUnownedBytes
+        expr: |
+          sum(max by (kind) (bex_sandbox_registry_bytes{owner_state="unowned"})) > 1073741824
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize1024 }}B of sandbox images in the registry have no owner"
+          description: "The orphan sweep (lego/backend/internal/sandbox/orphan_sweep.go) attributes every repository under snapshots/ of a workspace that exists, and over 1 GiB has had no owner past its 24h grace for a day: a path ends sandboxes, snapshots or images without deleting their images (ADR130 D1). The sweep's log names each one (\"has no owner\"). Find the path that leaves them and close it; BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=delete deletes unowned rootfs images, and ZotRegistryFillingUp is the volume's own alert. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md D2-D3"
+
       - alert: BillingExportBacklog
         expr: |
           bex_billing_enabled == 1

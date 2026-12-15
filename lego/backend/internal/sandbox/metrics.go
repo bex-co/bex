@@ -223,7 +223,17 @@ type StorageMetrics struct {
 	// failed steps.
 	orphanReaped   prometheus.Counter
 	orphanFailures prometheus.Counter
+	// registryBytes is every byte under the snapshot prefix of a workspace
+	// that exists, by kind and owner state (ADR130 D3), set once per sweep
+	// round that read the whole of it.
+	registryBytes *prometheus.GaugeVec
 }
+
+// The closed label sets of bex_sandbox_registry_bytes (ADR130 D3).
+var (
+	registryKinds       = []string{registryKindRootfs, registryKindSnapshot, registryKindImage}
+	registryOwnerStates = []string{ownerStateOwned, ownerStateUnownedGrace, ownerStateUnowned}
+)
 
 // NewStorageMetrics registers the storage meter's series. The state label is a
 // closed set: open (retained now), unsized_open (retained, not sized yet, so not
@@ -257,8 +267,26 @@ func NewStorageMetrics(reg prometheus.Registerer) *StorageMetrics {
 			Help: "Failed steps of the registry orphan sweep: a catalog or workspace read that skipped a round, or a repository whose images could not be deleted; each is retried by a later round.",
 		}),
 	}
-	reg.MustRegister(m.objects, m.bytes, m.sizeFailures, m.reapFailures, m.orphanReaped, m.orphanFailures)
+	m.registryBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "bex_sandbox_registry_bytes",
+		Help: "Registry bytes under the snapshot prefix of workspaces that exist, by kind (rootfs, snapshot, image) and owner state (owned, unowned_grace, unowned), from the orphan sweep's last complete round (ADR130 D3). Each repository's tags' manifests, deduplicated within the repository, so a blob two repositories share counts in each.",
+	}, []string{"kind", "owner_state"})
+	reg.MustRegister(m.objects, m.bytes, m.sizeFailures, m.reapFailures, m.orphanReaped, m.orphanFailures, m.registryBytes)
 	return m
+}
+
+// setRegistryBytes publishes one round's attribution: every kind and owner
+// state, a missing one as 0, so a state that empties reads 0 and not its last
+// value.
+func (m *StorageMetrics) setRegistryBytes(bytes map[string]map[string]int64) {
+	if m == nil {
+		return
+	}
+	for _, kind := range registryKinds {
+		for _, state := range registryOwnerStates {
+			m.registryBytes.WithLabelValues(kind, state).Set(float64(bytes[kind][state]))
+		}
+	}
 }
 
 func (m *StorageMetrics) set(s store.SandboxStorageStats) {

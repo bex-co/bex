@@ -1,21 +1,21 @@
 # w9 · m1170 — The registry holds no sandbox image whose sandbox is gone, and the Zot volume has headroom again
 
-**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** todo
+**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** todo (t001–t007, t009 and t010 done; t008 waits for production to run t004, t006 and t007)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Delete the rootfs images whose sandbox is gone, and confirm GC gives the space back](t001.md) | 45m | — |
-| t002 | [Grow Zot's volume to 200Gi online and record the size in `zot.yaml`](t002.md) | 30m | — |
-| t003 | [Find the path that leaves a sandbox's rootfs image with no owner](t003.md) | 1h | — |
-| t004 | [Close that path: a sandbox that ends along it leaves no image](t004.md) | 2h | t003 |
-| t005 | [ADR130: every registry repository has an owner, and the registry's size is forecast](t005.md) | 1h30m | t003 |
-| t006 | [`OrphanSweeper` also finds the images of gone sandboxes in existing workspaces, in report mode](t006.md) | 3h | t005 |
-| t007 | [Every byte under `snapshots/` is attributed, and unowned bytes alert](t007.md) | 1h30m | t006 |
+| t001 | [Delete the rootfs images whose sandbox is gone, and confirm GC gives the space back](done/t001.md) — **DONE** | 45m | — |
+| t002 | [Grow Zot's volume to 200Gi online and record the size in `zot.yaml`](done/t002.md) — **DONE** | 30m | — |
+| t003 | [Find the path that leaves a sandbox's rootfs image with no owner](done/t003.md) — **DONE** | 1h | — |
+| t004 | [Close that path: a sandbox that ends along it leaves no image](done/t004.md) — **DONE** | 2h | t003 |
+| t005 | [ADR130: every registry repository has an owner, and the registry's size is forecast](done/t005.md) — **DONE** | 1h30m | t003 |
+| t006 | [`OrphanSweeper` also finds the images of gone sandboxes in existing workspaces, in report mode](done/t006.md) — **DONE** | 3h | t005 |
+| t007 | [Every byte under `snapshots/` is attributed, and unowned bytes alert](done/t007.md) — **DONE** | 1h30m | t006 |
 | t008 | [Production: the space is back, the closed path leaves nothing, and the sweep's report reads clean](t008.md) | 45m | t001, t002, t004, t007 |
-| t009 | [Simplify](t009.md) | 15m | t008 |
-| t010 | [Test coverage](t010.md) | 45m | t008 |
+| t009 | [Simplify](done/t009.md) — **DONE** | 15m | t008 |
+| t010 | [Test coverage](done/t010.md) — **DONE** | 45m | t008 |
 | t011 | [Closeout](t011.md) | 10m | t010 |
 
 ## Definition of done

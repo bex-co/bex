@@ -77,10 +77,18 @@ func retainsImage(phase string) bool { return phase == "suspended" || phase == "
 
 // syncSandboxStorage drives the storage object from a phase transition, inside
 // the cursor's transaction: a polled `suspended` opens it (idempotently), and
-// leaving suspended/suspending for anything else closes it.
+// leaving suspended/suspending for anything else closes it. Any other
+// suspending or suspended sample (the request path's, a poll still in Pausing)
+// records the image's ref without opening anything, so a sandbox resumed or
+// ended before a poll saw it suspended still has its image reaped (w9/m1170).
 func syncSandboxStorage(ctx context.Context, tx pgx.Tx, obs SandboxMeterObservation, priorPhase string) error {
 	if obs.Polled && obs.Phase == "suspended" && obs.StorageRef != "" {
 		return startSandboxStorageTx(ctx, tx, obs.WorkspaceID, obs.SandboxID, StorageKindRootfs, obs.StorageRef, obs.ObservedAt)
+	}
+	if retainsImage(obs.Phase) && obs.StorageRef != "" {
+		if err := noteSandboxImageTx(ctx, tx, obs.WorkspaceID, obs.SandboxID, obs.StorageRef, obs.ObservedAt); err != nil {
+			return err
+		}
 	}
 	if retainsImage(priorPhase) && !retainsImage(obs.Phase) {
 		if err := endSandboxStorageTx(ctx, tx, obs.WorkspaceID, obs.SandboxID, obs.ObservedAt); err != nil {

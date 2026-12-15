@@ -1,0 +1,68 @@
+# SandboxRegistryUnownedBytes (ADR130 D3, w9/m1170 t007). Over 1 GiB of
+# unowned bytes held for 24h fires; 23h or exactly 1 GiB stays silent. Every
+# bex-api replica reports the same gauge, so two replicas do not double it,
+# while two kinds add up. Owned bytes never count.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: one byte over 1 GiB held for a day fires, and not before
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "1073741825+0x1500"
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="owned"}'
+        values: "500000000000+0x1500"
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts: []
+      - eval_time: 24h1m
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1GiB of sandbox images in the registry have no owner"
+              description: "The orphan sweep (lego/backend/internal/sandbox/orphan_sweep.go) attributes every repository under snapshots/ of a workspace that exists, and over 1 GiB has had no owner past its 24h grace for a day: a path ends sandboxes, snapshots or images without deleting their images (ADR130 D1). The sweep's log names each one (\"has no owner\"). Find the path that leaves them and close it; BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=delete deletes unowned rootfs images, and ZotRegistryFillingUp is the volume's own alert. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md D2-D3"
+
+  - name: exactly 1 GiB never fires
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "1073741824+0x1600"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts: []
+
+  - name: two replicas reporting the same bytes do not double them
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-b", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts: []
+
+  - name: two kinds add up past 1 GiB
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="image", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="snapshot", owner_state="unowned_grace"}'
+        values: "50000000000+0x1600"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1.172GiB of sandbox images in the registry have no owner"
+              description: "The orphan sweep (lego/backend/internal/sandbox/orphan_sweep.go) attributes every repository under snapshots/ of a workspace that exists, and over 1 GiB has had no owner past its 24h grace for a day: a path ends sandboxes, snapshots or images without deleting their images (ADR130 D1). The sweep's log names each one (\"has no owner\"). Find the path that leaves them and close it; BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=delete deletes unowned rootfs images, and ZotRegistryFillingUp is the volume's own alert. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md D2-D3"

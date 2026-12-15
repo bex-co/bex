@@ -355,6 +355,24 @@ func endSandboxStorageTx(ctx context.Context, tx pgx.Tx, workspaceID, objectID s
 	return err
 }
 
+// noteSandboxImageTx records where a suspending sandbox's image will be, for a
+// sandbox with no object yet: a closed, empty, never-sized period at at. It
+// bills nothing (accrual reads sized objects, the cap and the unsized queue
+// open ones, the unsized-loss count periods longer than StorageUnsizedGrace),
+// and a polled `suspended` later reopens it from the poll's time, as it would
+// have opened it. What it adds is a row for queueSandboxImageReapTx: a suspend
+// and a resume inside one poll interval still commit and push an image, and
+// without a row the sandbox's end queued nothing, so the image stayed for good
+// (w9/m1170 t003).
+func noteSandboxImageTx(ctx context.Context, tx pgx.Tx, workspaceID, objectID, ref string, at time.Time) error {
+	at = storageSecond(at)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO sandbox_storage_objects (workspace_id, object_id, kind, ref, started_at, accrued_through, ended_at)
+		VALUES ($1, $2, $3, $4, $5, $5, $5)
+		ON CONFLICT (workspace_id, object_id) DO NOTHING`, workspaceID, objectID, StorageKindRootfs, ref, at)
+	return err
+}
+
 // queueSandboxImageReapTx queues a gone sandbox's image for the reaper, whether
 // the object closed now or when the sandbox last resumed: a resumed sandbox that
 // is later terminated still leaves its old tags in the registry. A resume alone

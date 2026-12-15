@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,11 +113,13 @@ func (r *RegistryConfig) repository(workspaceID, ref string) (string, error) {
 	if !registryRef.MatchString(ref) {
 		return "", fmt.Errorf("sandbox storage: %q is not a registry-safe sandbox id", ref)
 	}
-	container := r.Container
-	if container == "" {
-		container = DefaultSnapshotContainer
-	}
-	return r.namespacePath(workspaceID) + "/" + ref + "-" + container, nil
+	return r.namespacePath(workspaceID) + "/" + ref + "-" + r.container(), nil
+}
+
+// container is the sandbox container's name, the suffix of a sandbox's
+// repository.
+func (r *RegistryConfig) container() string {
+	return cmp.Or(r.Container, DefaultSnapshotContainer)
 }
 
 // credentials is the user and password a registry call sends: the Secret's
@@ -331,6 +334,75 @@ func manifestBytes(body []byte) (int64, error) {
 	return total, nil
 }
 
+// repositoryUsage is what a repository holds, for the orphan sweep's
+// attribution (ADR130 D3): its tags' manifests' config and layer bytes, each
+// blob counted once, the newest creation time its images' configs state (zero
+// when none does), and whether it lists a tag at all (Zot keeps an emptied
+// repository in its catalog). A repository or tag gone between reads holds
+// nothing, and a tag that is not a single image (an index) adds nothing.
+func (r *RegistryConfig) repositoryUsage(ctx context.Context, repo string) (bytes int64, newest time.Time, tagged bool, err error) {
+	escaped := escapeRepository(repo)
+	tags, err := r.listTags(ctx, escaped, repo)
+	if isRegistryNotFound(err) || (err == nil && len(tags) == 0) {
+		return 0, newest, false, nil
+	}
+	if err != nil {
+		return 0, newest, false, err
+	}
+	blobs := map[string]int64{}
+	for _, tag := range tags {
+		body, _, err := r.get(ctx, "/v2/"+escaped+"/manifests/"+url.PathEscape(tag), manifestAccept)
+		if isRegistryNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return 0, newest, false, err
+		}
+		var m struct {
+			Config struct {
+				Digest string `json:"digest"`
+				Size   int64  `json:"size"`
+			} `json:"config"`
+			Layers []struct {
+				Digest string `json:"digest"`
+				Size   int64  `json:"size"`
+			} `json:"layers"`
+		}
+		if err := json.Unmarshal(body, &m); err != nil {
+			return 0, newest, false, fmt.Errorf("registry manifest %s:%s: bad manifest", repo, tag)
+		}
+		if m.Config.Digest == "" {
+			continue
+		}
+		blobs[m.Config.Digest] = max(m.Config.Size, 0)
+		for _, l := range m.Layers {
+			blobs[l.Digest] = max(l.Size, 0)
+		}
+		config, _, err := r.get(ctx, "/v2/"+escaped+"/blobs/"+url.PathEscape(m.Config.Digest), "")
+		if isRegistryNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return 0, newest, false, err
+		}
+		var c struct {
+			Created time.Time `json:"created"`
+		}
+		if json.Unmarshal(config, &c) == nil && c.Created.After(newest) {
+			newest = c.Created
+		}
+	}
+	for _, size := range blobs {
+		bytes += size
+	}
+	return bytes, newest, true, nil
+}
+
+func isRegistryNotFound(err error) bool {
+	var re *registryError
+	return errors.As(err, &re) && re.status == http.StatusNotFound
+}
+
 // ImageReaper deletes the images of a sandbox that is gone from the registry.
 type ImageReaper interface {
 	// DeleteImages removes every snapshot image the registry holds for the
@@ -369,8 +441,7 @@ func (r *RegistryReaper) DeleteImages(ctx context.Context, workspaceID, ref stri
 func (r *RegistryReaper) deleteTags(ctx context.Context, repo string, owns func(tag string) bool) (int, error) {
 	escaped := escapeRepository(repo)
 	tags, err := r.listTags(ctx, escaped, repo)
-	var re *registryError
-	if errors.As(err, &re) && re.status == http.StatusNotFound {
+	if isRegistryNotFound(err) {
 		return 0, nil
 	}
 	if err != nil {
@@ -434,8 +505,7 @@ func (r *RegistryConfig) importedRepository(workspaceID, buildID string) string 
 // not an error.
 func (r *RegistryReaper) deleteTag(ctx context.Context, escapedRepo, tag string) error {
 	_, _, err := r.request(ctx, http.MethodDelete, "/v2/"+escapedRepo+"/manifests/"+url.PathEscape(tag), "")
-	var re *registryError
-	if errors.As(err, &re) && re.status == http.StatusNotFound {
+	if isRegistryNotFound(err) {
 		return nil
 	}
 	return err
