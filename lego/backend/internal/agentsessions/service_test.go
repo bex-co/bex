@@ -104,15 +104,15 @@ func TestAgentSelectorIsClosedAndResolvesOnlyAbsoluteImagePaths(t *testing.T) {
 		if err := validateCreate(&req); err != nil {
 			t.Fatalf("validate supported agent %q: %v", id, err)
 		}
-		if got := agentCommand(req.AgentConfig.Agent); got != want || !strings.HasPrefix(got, "/") {
-			t.Errorf("agentCommand(%q) = %q, want absolute %q", id, got, want)
+		if got := agentsession.AgentProfileCommand(req.AgentConfig.Agent); got != want || !strings.HasPrefix(got, "/") {
+			t.Errorf("AgentProfileCommand(%q) = %q, want absolute %q", id, got, want)
 		}
 	}
-	codexArgs, codexEnv := agentRuntimeConfig(" CODEX ")
+	codexArgs, codexEnv := agentsession.AgentProfileRuntimeJSON(" CODEX ")
 	if codexArgs != "" || codexEnv != `{"DEFAULT_AUTH_REQUEST":"{\"methodId\":\"api-key\"}","NO_BROWSER":"1"}` {
 		t.Fatalf("codex runtime config = args %q env %q", codexArgs, codexEnv)
 	}
-	geminiArgs, geminiEnv := agentRuntimeConfig("gemini")
+	geminiArgs, geminiEnv := agentsession.AgentProfileRuntimeJSON("gemini")
 	if geminiArgs != `["--acp"]` || geminiEnv != "" {
 		t.Fatalf("gemini runtime config = args %q env %q", geminiArgs, geminiEnv)
 	}
@@ -1139,7 +1139,7 @@ func fixture() (*Service, *fakeStore, *fakeFGA, *fakeLifecycle) {
 func fixtureModelKeys(workspaces ...string) *fakeModelKeys {
 	keys := &fakeModelKeys{data: map[string]map[string]string{}}
 	for _, ws := range workspaces {
-		keys.data[modelKeySecretPath(ws)] = map[string]string{sandbox.ModelAPIKeyEnvVar: "sk-fixture-" + ws}
+		keys.data[agentsession.ModelKeySecretPath(ws)] = map[string]string{sandbox.ModelAPIKeyEnvVar: "sk-fixture-" + ws}
 	}
 	return keys
 }
@@ -1663,8 +1663,8 @@ func TestAttachTicketBuildsStreamURLFromAPIPublicURL(t *testing.T) {
 func TestCreateKeepsWorkspaceModelKeyBehindProxy(t *testing.T) {
 	svc, _, _, lifecycle := fixture()
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{
-		modelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-a-secret"},
-		modelKeySecretPath("tea-b"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-b-secret"},
+		agentsession.ModelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-a-secret"},
+		agentsession.ModelKeySecretPath("tea-b"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-b-secret"},
 	}}
 	if _, err := svc.Create(caller("alice"), createInput()); err != nil {
 		t.Fatal(err)
@@ -1724,7 +1724,7 @@ func TestCreateProxyModeKeepsRealKeyOutOfTheSandbox(t *testing.T) {
 	svc, _, _, lifecycle := fixture()
 	svc.ModelProxyURL = "http://bex-ssh-gateway.bex-system.svc.cluster.local:8084"
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{
-		modelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-REAL-tea-a"},
+		agentsession.ModelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-REAL-tea-a"},
 	}}
 	if _, err := svc.Create(caller("alice"), createInput()); err != nil {
 		t.Fatal(err)
@@ -1745,7 +1745,7 @@ func TestCreateWithoutProxyFailsClosed(t *testing.T) {
 	svc, _, _, lifecycle := fixture()
 	svc.ModelProxyURL = ""
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{
-		modelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-REAL-tea-a"},
+		agentsession.ModelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-REAL-tea-a"},
 	}}
 	if _, err := svc.Create(caller("alice"), createInput()); !errors.Is(err, core.ErrAgentSessionsUnavailable) {
 		t.Fatalf("create without model proxy = %v, want unavailable", err)
@@ -2224,7 +2224,7 @@ func TestCapabilitiesProjection(t *testing.T) {
 		"tea-b": {Connected: false, InstallURL: "https://github.com/apps/bex/installations/new"},
 	}}
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{
-		modelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-a"},
+		agentsession.ModelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: "sk-tea-a"},
 	}}
 
 	// Fully provisioned workspace: Ready, profiles present, GitHub connected.

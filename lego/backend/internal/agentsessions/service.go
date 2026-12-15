@@ -190,19 +190,6 @@ type SandboxLifecycle interface {
 	AgentTemplates() []sandbox.AgentTemplate
 }
 
-// modelKeySecretPath delegates to the one shared definition in the agentsession
-// contract (ADR047 D7), shared by readiness and the ADR062 model-credential mint
-// so they cannot drift on where the BYO key lives. workspaceID (tea-<xid>) is
-// opaque and unguessable, so
-// folding it into the OpenBao path achieves per-workspace isolation without the
-// store's tenant-context mechanism. Workspace admins set and clear it through
-// the agent environment's write-only modelApiKey / clearModelApiKey
-// (writeModelKey), which also records the model_key_set_at flag that route
-// decisions read.
-func modelKeySecretPath(workspaceID string) string {
-	return agentsession.ModelKeySecretPath(workspaceID)
-}
-
 type Service struct {
 	*core.Base
 	// WaitPoll is wait_agent_sessions' safety re-read interval (default 2 s);
@@ -473,7 +460,7 @@ func (s *Service) modelAPIKey(ctx context.Context, workspaceID string) (string, 
 	if s.ModelKeys == nil {
 		return "", nil
 	}
-	data, err := s.ModelKeys.Get(ctx, modelKeySecretPath(workspaceID))
+	data, err := s.ModelKeys.Get(ctx, agentsession.ModelKeySecretPath(workspaceID))
 	if err != nil {
 		log.Printf("agent-session capabilities: read model-key readiness failed (workspace=%s): %v", workspaceID, err)
 		return "", core.NewAgentSessionDependencyUnavailableError()
@@ -1886,14 +1873,6 @@ func (s *Service) finishCancel(ctx context.Context, record store.AgentSession) (
 	return canceled, nil
 }
 
-func agentCommand(agent string) string {
-	return agentsession.AgentProfileCommand(agent)
-}
-
-func agentRuntimeConfig(agent string) (argsJSON, envJSON string) {
-	return agentsession.AgentProfileRuntimeJSON(agent)
-}
-
 // defaultCredentialURL is the trusted in-cluster Git smart-HTTP proxy origin the
 // sandbox clones from (BEX_AGENT_REPO_URL). It MUST be the fully-qualified
 // `.svc.cluster.local` name, not the short `.svc` form: the sandbox's phase-split
@@ -1967,7 +1946,7 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 	}
 	env := map[string]string{
 		"BEX_AGENT_PROFILE":          config.Agent,
-		"BEX_AGENT_COMMAND":          agentCommand(config.Agent),
+		"BEX_AGENT_COMMAND":          agentsession.AgentProfileCommand(config.Agent),
 		"BEX_AGENT_PROMPT":           config.Task,
 		"BEX_AGENT_BRANCH":           record.Branch,
 		envRepoURL:                   repoURL,
@@ -2016,7 +1995,7 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 	}
 	// ADR102 D9: a session that can still spawn gets its Pod-bound spawn URL.
 	s.withSpawnEnv(env, record)
-	argsJSON, childEnvJSON := agentRuntimeConfig(config.Agent)
+	argsJSON, childEnvJSON := agentsession.AgentProfileRuntimeJSON(config.Agent)
 	if argsJSON != "" {
 		env["BEX_AGENT_ARGS"] = argsJSON
 	}

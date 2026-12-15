@@ -169,7 +169,7 @@ func TestCapabilitiesCountPlatformRouteAsModelKeyReady(t *testing.T) {
 		t.Fatal("capabilities without the route skipped its BYO key read")
 	}
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{
-		modelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: ""},
+		agentsession.ModelKeySecretPath("tea-a"): {sandbox.ModelAPIKeyEnvVar: ""},
 	}}
 	capsB, err := svc.Capabilities(caller("bob"), "")
 	if err != nil {

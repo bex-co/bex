@@ -93,13 +93,9 @@ func BuildSourcesAllowed(ctx context.Context) bool {
 	return allowed
 }
 
-func buildSourcesAllowed(ctx context.Context) bool {
-	return BuildSourcesAllowed(ctx)
-}
-
 // serviceAppsFor is ServiceApps unless ctx is the build-source surface's.
 func serviceAppsFor(ctx context.Context, items []appv1alpha1.App) []appv1alpha1.App {
-	if buildSourcesAllowed(ctx) {
+	if BuildSourcesAllowed(ctx) {
 		return items
 	}
 	return ServiceApps(items)
@@ -109,7 +105,7 @@ func serviceAppsFor(ctx context.Context, items []appv1alpha1.App) []appv1alpha1.
 // not-found a service lookup answers, so a service verb never acts on one —
 // unless ctx is the build-source surface's.
 func notServiceAppFor(ctx context.Context, err error, app *appv1alpha1.App) error {
-	if err == nil && IsBuildSource(app) && !buildSourcesAllowed(ctx) {
+	if err == nil && IsBuildSource(app) && !BuildSourcesAllowed(ctx) {
 		return apierrors.NewNotFound(schema.GroupResource{Group: appv1alpha1.SchemeGroupVersion.Group, Resource: "apps"}, app.Name)
 	}
 	return err

@@ -589,7 +589,7 @@ var errModelKeyWrite = errors.New("agent environment: model key write failed")
 // delete leaves the flag over a missing key, which the mint refuses as
 // ErrModelKeyMissing: a cleared key is never used again.
 func (s *Service) writeModelKey(ctx context.Context, workspaceID, key string, patch store.AgentEnvironmentPatch) (store.AgentEnvironment, error) {
-	path := modelKeySecretPath(workspaceID)
+	path := agentsession.ModelKeySecretPath(workspaceID)
 	put, rotation := false, false
 	row, err := s.Environments.UpsertAgentEnvironmentLocked(ctx, workspaceID, patch, func(ctx context.Context, current store.AgentEnvironment) error {
 		rotation = current.ModelKeySet()

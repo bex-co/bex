@@ -304,12 +304,6 @@ func (a *oryAuth) platformClient(_ context.Context, clientID string) (bool, erro
 // byte-stable. It is not overridable into a second semantic matrix.
 const DefaultAPIScope = core.ScopeAPICompatibility
 
-// scopeGranted reports an exact member of Hydra's space-separated scope
-// string. Near-matches (prefix, substring) do not count.
-func scopeGranted(granted, want string) bool {
-	return core.ContainsScope(granted, want)
-}
-
 // IsPlatformClient exposes the operator-owned platform-client lookup as a
 // core.PlatformClientResolver for non-mint audience/scope classification.
 func (a *oryAuth) IsPlatformClient(ctx context.Context, clientID string) (bool, error) {

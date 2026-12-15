@@ -136,12 +136,12 @@ func TestMalformedGrantIntrospectsInactive(t *testing.T) {
 	}
 }
 
-func TestScopeGrantedParsesHydrasSpaceSeparatedScope(t *testing.T) {
-	if scopeGranted("openid "+DefaultAPIScope, DefaultAPIScope) != true {
+func TestContainsScopeParsesHydrasSpaceSeparatedScope(t *testing.T) {
+	if core.ContainsScope("openid "+DefaultAPIScope, DefaultAPIScope) != true {
 		t.Error("scope present in the granted set must read granted")
 	}
 	for _, not := range []string{"", "openid offline_access", "openid not" + DefaultAPIScope + " x", DefaultAPIScope + "-readonly"} {
-		if scopeGranted(not, DefaultAPIScope) {
+		if core.ContainsScope(not, DefaultAPIScope) {
 			t.Errorf("scope %q must not read as granted", not)
 		}
 	}
