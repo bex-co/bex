@@ -659,20 +659,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	if s.Store == nil {
 		return EndpointView{}, core.ErrWebhooksUnavailable
 	}
-	workspaceID := s.WorkspaceOrDefault(ctx)
-	plan, hasPlan, err := s.WorkspacePlanOf(ctx, workspaceID)
-	if err != nil {
-		return EndpointView{}, err
-	}
-	// Reject Hobby before validation. Paid plans compete for the last slot
-	// under the store's workspace lock, even when no endpoints exist yet.
-	limit := store.MaxWebhookEndpointsPerWorkspace
-	if hasPlan {
-		if !core.PlanAllows(plan, core.FeatureWebhooks) {
-			return EndpointView{}, core.NewBadRequestError(PlanLimitCode, core.PlanFeatureMessage(plan, core.FeatureWebhooks), map[string]any{"plan": plan})
-		}
-		limit = core.WebhookDestinationLimit(plan)
-	}
+	// Validation first: the name, URL and event types are pure functions of
+	// the request, so an invalid create refuses on its own merits before the
+	// plan gate a valid create meets below — on Hobby the caller reads which
+	// field was wrong, never the plan refusal in its place.
 	name, err := normalizeName(req.Name)
 	if err != nil {
 		return EndpointView{}, err
@@ -684,6 +674,21 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	types, err := normalizeEventTypes(req.EventTypes)
 	if err != nil {
 		return EndpointView{}, err
+	}
+	workspaceID := s.WorkspaceOrDefault(ctx)
+	plan, hasPlan, err := s.WorkspacePlanOf(ctx, workspaceID)
+	if err != nil {
+		return EndpointView{}, err
+	}
+	// Paid plans compete for the last slot under the store's workspace lock,
+	// even when no endpoints exist yet, so the limit is judged before the
+	// write below.
+	limit := store.MaxWebhookEndpointsPerWorkspace
+	if hasPlan {
+		if !core.PlanAllows(plan, core.FeatureWebhooks) {
+			return EndpointView{}, core.NewBadRequestError(PlanLimitCode, core.PlanFeatureMessage(plan, core.FeatureWebhooks), map[string]any{"plan": plan})
+		}
+		limit = core.WebhookDestinationLimit(plan)
 	}
 	secret, err := NewSecret()
 	if err != nil {
