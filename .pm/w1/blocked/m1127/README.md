@@ -1,6 +1,6 @@
 # w1 · m1127 — Edge Caching shows when it was last purged and by whom, with Render's dialogs
 
-**Worker:** worker1 **Goal:** a paid web service's Edge Caching section reads as Render's: its description, Cacheable File Types, a Last purged row (time and who, or Never) beside Purge cache, and Render's enable and purge dialogs. **Status:** todo (t001–t003 and t005–t007 done)
+**Worker:** worker1 **Goal:** a paid web service's Edge Caching section reads as Render's: its description, Cacheable File Types, a Last purged row (time and who, or Never) beside Purge cache, and Render's enable and purge dialogs. **Status:** blocked (t001–t003 and t005–t007 done in `29aeec6e94`; t004 waits for its production walk, then t008)
 
 ## Tasks (in order)
 
@@ -27,8 +27,8 @@ Total: **8 tasks, about 4h30m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w1` (2026-12-14: a service's Settings page), verified against Render's bundle and docs and bex's `main` at `39c9e63788`, filed by `/pmx them to w1`. Item 4.
 - **Evidence (2026-12-14):** Render's public dashboard bundle, read 2026-12-14 without sign-in (entry `index-CyDLP_q0.js`, 504 chunks; the Settings page is in `index-C1TLYQNg.js`). Chunk hashes and minified names change with every Render deploy, so find the code by the strings quoted here. The Edge Caching section component queries the newest enable or purge service event and draws "Last purged" from it; its strings are quoted in t002 and t003. bex's `edge-caching-section.tsx` has its own copy, no Last purged row, and a widen dialog Render does not have.
-- **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team can see whether and when the cache was purged and who did it, and knows before enabling that cached hits skip its logs.
-- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../blocked/m1125/README.md) and [w1/m1126](../blocked/m1126/README.md).
+- **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../m1125/README.md) and [w1/m1126](../m1126/README.md).
 - **Render parity:** included: the dashboard changes, and t001 may add a system purge event, which reaches REST, GraphQL and MCP's event lists. t001 found that Render's section reads a deploy's purge from its `DeployStarted`, so bex reads `deploy_started` too and no event was added (2026-12-14).
