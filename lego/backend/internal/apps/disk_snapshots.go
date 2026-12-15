@@ -241,9 +241,10 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey, 
 	if len(s.SnapshotSecret) == 0 {
 		return DiskView{}, errDiskSnapshotsNotConfigured()
 	}
-	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-		return DiskView{}, err
-	}
+	// Validation first: a forged, expired or another disk's key, and an
+	// instanceId that is not this service's, are 400s on their own merits,
+	// never masked by the billing refusal a valid restore meets below, as
+	// an invalid custom domain's are.
 	claims, err := snapshotticket.Verify(s.SnapshotSecret, strings.TrimSpace(snapshotKey), s.Now())
 	if err != nil {
 		// Expired, forged, or tampered — all the same answer, and crucially the
@@ -257,6 +258,9 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey, 
 		return DiskView{}, fmt.Errorf("%w: that snapshot belongs to another disk", core.ErrBadRequest)
 	}
 	if err := s.validateDiskRestoreInstanceID(ctx, disk, a, instanceID); err != nil {
+		return DiskView{}, err
+	}
+	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return DiskView{}, err
 	}
 	if err := s.rollouts().PatchLocked(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
