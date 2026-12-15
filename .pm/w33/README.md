@@ -4,6 +4,14 @@
 
 ## Milestones
 
+- [ ] **m1184** — [Search deploy and Build Source logs before paging](m1184/README.md) (9 tasks) ← Log Explorer parity review, item 1, 2026-12-14
+
+- [ ] **m1185** — [Submit log searches with Enter](m1185/README.md) (7 tasks) ← Log Explorer parity review, item 2, 2026-12-14
+
+- [ ] **m1186** — [Share a Project log search in a link](m1186/README.md) (7 tasks) ← Log Explorer parity review, item 3, 2026-12-14
+
+- [ ] **m1187** — [Open a matching deploy log line in context](m1187/README.md) (7 tasks) ← Log Explorer parity review, item 4, 2026-12-14
+
 - [x] **m1144** — [Ask for manual secrets only when creating a Blueprint](done/m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14 — **DONE 2026-12-14**. Only the initial setup prompts for manual values. Later syncs skip manual entries on added and recreated resources too.
 
 - [x] **m1145** — [Refresh Blueprint port references only on sync](done/m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14 — **DONE 2026-12-14**. A port edit waits for sync. A new image can finish resolving its first serving port once.
@@ -82,6 +90,8 @@
 - [x] **m1112** — [Bring Dashboard Static-Site Redirects/Rewrites and Headers editors to Render parity](done/m1112/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w5` (2026-12-13, Static Sites Render parity, item 4; verified and deduped against `origin/main` `3dcb933b94`, orthogonal to `w34-routine/blocked/105`; follows `m1111` for server `id`/`priority` GraphQL selection) — **DONE 2026-12-14**: updated `RoutesEditor` (`dashboard/src/features/services/components/static-site-section.tsx`) to Render's `Source | Destination | Action` column order with keyboard-accessible Move up / Move down priority reordering (disabled at list ends and held disabled for read-only roles via `useCapabilityGate("canCreate")`); selected `StaticRoute.{id,priority}` and `StaticHeader.id` in `static-site.graphql` and `server.graphql` (updating `schema-types.ts`, `definitions.ts`, `types.ts`, `status.ts`, and stripping read-only fields before mutation in `use-static-site.ts`), unified `RoutesEditor` and `HeadersEditor` on `useEdgeRuleEditor` with server-`id`-seeded / monotonic client row keys (`row._key`) and `useUnsavedChangesWarning`; exported `MAX_STATIC_ROUTES`/`MAX_STATIC_HEADERS` (100) and added canonical private/loopback/link-local/CGNAT/unspecified/IPv6/cluster-internal external-rewrite host validation (`type === "rewrite"` only, keeping `type === "redirect"` to local URLs allowed and staying strictly orthogonal to `w34-routine/blocked/105`) in `static-rule-validation.ts` plus 100-rule limit notices and over-cap Save blocking in both editors across all 8 service locales; updated `docs/ADR018/deployment-sources-iac.md`. Verified with `cd dashboard && yarn lint && yarn test` (1,106 files / 17,471 tests, including `locale-parity.test.ts`, `schema-validity.test.ts`, `validation-corpus.test.ts`, and `services.$serviceId.redirects.test.tsx`).
 
 ## Inbox
+
+- [ ] **036** — [Keep new live log lines that arrive within the same millisecond](036.md) (~50m) ← Log Explorer parity review, item 5, 2026-12-14
 
 - [ ] **033** — [Skip `generateValue` when a service already has the variable](033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14
 
