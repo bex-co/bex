@@ -26,7 +26,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 3, verified and filed by the user at `origin/main` `2fce26c595`. It is the dashboard half of [m1097](../m1097/README.md), whose README carries the Render API contract.
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 3, verified and filed by the user at `origin/main` `2fce26c595`. It is the dashboard half of [m1097](../blocked/m1097/README.md), whose README carries the Render API contract.
   - **Render's dashboard bundle** (entry `index-CyDLP_q0.js`, read 2026-12-13):
     - `NewDatabase-*.js` has `datadogAPIKey` and `datadogSite` fields, also used by its recovery form. Their help texts are "The API key to use for sending metrics to Datadog. Setting this will enable Datadog monitoring." and "The region key to use for sending metrics to Datadog."
     - `VariablesActionButtons-*.js` has a "Datadog API Key" row with a toggle labelled "Configured" or "Not configured".
