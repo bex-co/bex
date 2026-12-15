@@ -342,6 +342,7 @@ func usesDirectResourceAddress(path string, target *cobra.Command, arg string) b
 		"jobs list", "jobs create", "jobs cancel",
 		"kv-cli", "environments",
 		"ea blueprints plan", "ea blueprints approve", "ea blueprints update",
+		"blueprints plan", "blueprints approve", "blueprints update",
 		"sandbox-groups delete", "sandbox-groups default set", "sandbox-groups environment remove":
 		return typedResourceID.MatchString(arg)
 	default:

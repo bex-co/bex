@@ -1168,6 +1168,7 @@ func TestBexNestedHelp(t *testing.T) {
 		absent  []string
 	}{
 		{"workspace set", []string{"$HOME/.bex/cli.yaml", "$HOME/.bex/state", "BEX_CLI_CONFIG_DIR", "BEX_CLI_CONFIG_PATH", "RENDER_CLI_CONFIG_PATH", "RENDER_CLI_CONFIG_DIR"}, []string{"$HOME/.render"}},
+		{"blueprints", []string{"bex blueprints validate"}, []string{"render.com", "render blueprints"}},
 		{"blueprints validate", []string{"render.yaml", "bex blueprints validate"}, []string{"bex.yaml"}},
 		// w7/045: double-quoted command references and "your Render workspace"
 		// in the sandbox family (top-level since v2.35.0; it was `ea sandboxes`),
@@ -1191,11 +1192,18 @@ func TestBexNestedHelp(t *testing.T) {
 		{"sandbox-groups environment set", []string{"bex sandbox-groups environment set sbg-abc123 production", "an ID or a name in the active workspace"}, []string{"render ", "Render"}},
 		{"sandbox-groups environment remove", []string{"bex sandbox-groups environment remove sbg-abc123 -o json"}, []string{"render ", "Render"}},
 		{"sandbox-groups create", []string{"--environment <ENVIRONMENT>", "bex sandbox-groups create --name agents --environment production", "\"bex sandboxes create\""}, []string{"render ", "Render"}},
-		// v2.35.0 `ea blueprints`: bex's state dir and config-dir input.
+		// v2.35.0 `ea blueprints` (hidden since v2.44.0, which serves the same
+		// commands at the root `blueprints`): bex's state dir and config-dir
+		// input, and a next step that names the root path.
+		{"blueprints list", nil, []string{"render.com", "Render ", "render "}},
+		{"blueprints create", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "Bex reads the pushed repository", "render.yaml"}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "render.com", "Render ", "render "}},
+		{"blueprints plan", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex blueprints approve\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "render.com", "Render ", "render "}},
+		{"blueprints approve", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex blueprints plan\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "render.com", "Render ", "render "}},
+		{"blueprints update", []string{"~/.bex/state/manual-env-vars/", "\"bex blueprints approve\""}, []string{"~/.render", "render.com", "Render ", "render "}},
 		{"ea blueprints create", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "Bex reads the pushed repository", "render.yaml"}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "Render ", "render "}},
-		{"ea blueprints plan", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex ea blueprints approve\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "Render ", "render "}},
-		{"ea blueprints approve", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex ea blueprints plan\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "Render ", "render "}},
-		{"ea blueprints update", []string{"~/.bex/state/manual-env-vars/", "\"bex ea blueprints approve\""}, []string{"~/.render", "Render ", "render "}},
+		{"ea blueprints plan", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex blueprints approve\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "Render ", "render "}},
+		{"ea blueprints approve", []string{"~/.bex/state/manual-env-vars/", "BEX_CLI_CONFIG_DIR", "\"bex blueprints plan\""}, []string{"~/.render", "RENDER_CLI_CONFIG_DIR", "Render ", "render "}},
+		{"ea blueprints update", []string{"~/.bex/state/manual-env-vars/", "\"bex blueprints approve\""}, []string{"~/.render", "Render ", "render "}},
 		{"jobs create", []string{"bex jobs create srv-abc123", "--plan-id plan-srv-006"}, []string{"render.com/docs", "render jobs create", "services get"}},
 		// w32/008: the v2.35.0 help pages that linked render.com/docs name the
 		// Bex page on the same topic.
@@ -1299,7 +1307,7 @@ func helpTree(t *testing.T) map[string]string {
 // Bex page in branding.helpDocsLinks.
 func TestNoHelpLinksRenderDocs(t *testing.T) {
 	pages := helpTree(t)
-	for _, known := range []string{"ssh", "ea blueprints", "jobs create", "sandbox-groups images import"} {
+	for _, known := range []string{"ssh", "blueprints create", "jobs create", "sandbox-groups images import"} {
 		if _, ok := pages[known]; !ok {
 			t.Fatalf("the help walk did not reach %q (%d pages): the help layout changed", known, len(pages))
 		}

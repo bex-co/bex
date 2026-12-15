@@ -142,7 +142,12 @@ var runtimeStdout = map[string]stdoutMode{
 	"ea blueprints plan":    nextStepOutput,
 	"ea blueprints approve": nextStepOutput,
 	"ea blueprints update":  nextStepOutput,
-	"logout":                plainOutput,
+	// v2.44.0 registers the same commands at the root, as a public alpha.
+	"blueprints create":  nextStepOutput,
+	"blueprints plan":    nextStepOutput,
+	"blueprints approve": nextStepOutput,
+	"blueprints update":  nextStepOutput,
+	"logout":             plainOutput,
 	// The interactive wizard's success screen ends "Run `render pg get <name>`".
 	"postgres create": wizardOutput,
 	// Every non-JSON/YAML create opens "Created Render Key Value" (w8/419).

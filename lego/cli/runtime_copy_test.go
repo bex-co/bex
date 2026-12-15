@@ -73,12 +73,23 @@ func runAgainst(t *testing.T, apiURL string, args ...string) (string, string) {
 // The data values a rewrite must never touch.
 var renderShapedData = []string{"render-x", "render.yaml", "https://render.com/acme/render-x", "RENDER_EXTERNAL_URL"}
 
+// v2.44.0 moved `blueprints create|plan|approve|update` out of `ea` (the
+// hidden `ea blueprints` still works) and its next steps name the root path
+// from either one.
 func TestBlueprintNextStepsNameBex(t *testing.T) {
-	create := []string{"ea", "blueprints", "create", "--repo", "https://github.com/acme/render-x", "--branch", "main"}
+	for _, prefix := range [][]string{{"blueprints"}, {"ea", "blueprints"}} {
+		t.Run(strings.Join(prefix, " "), func(t *testing.T) {
+			testBlueprintNextSteps(t, prefix)
+		})
+	}
+}
+
+func testBlueprintNextSteps(t *testing.T, prefix []string) {
+	create := append(append([]string{}, prefix...), "create", "--repo", "https://github.com/acme/render-x", "--branch", "main")
 
 	t.Run("text", func(t *testing.T) {
 		stdout, stderr := runAgainst(t, blueprintAPI(t, "planned").URL, append(create, "-o", "text")...)
-		if !strings.Contains(stdout, "Next:\n  bex ea blueprints approve exs-runtime1") {
+		if !strings.Contains(stdout, "Next:\n  bex blueprints approve exs-runtime1") {
 			t.Fatalf("text next step does not name bex:\n%s\nstderr: %s", stdout, stderr)
 		}
 		if strings.Contains(stdout, "render ea ") {
@@ -103,7 +114,7 @@ func TestBlueprintNextStepsNameBex(t *testing.T) {
 		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
 			t.Fatalf("json output: %v\n%s\nstderr: %s", err, stdout, stderr)
 		}
-		want := `Nothing to approve. If this is unexpected, update "render.yaml" and push your changes to the remote "main" branch, then re-plan with "bex ea blueprints plan exs-runtime1".`
+		want := `Nothing to approve. If this is unexpected, update "render.yaml" and push your changes to the remote "main" branch, then re-plan with "bex blueprints plan exs-runtime1".`
 		if out.Meta.Next != want {
 			t.Fatalf("meta.next = %q, want %q", out.Meta.Next, want)
 		}
@@ -124,7 +135,7 @@ func TestBlueprintNextStepsNameBex(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(stdout), &out); err != nil {
 			t.Fatalf("yaml output: %v\n%s\nstderr: %s", err, stdout, stderr)
 		}
-		if out.Meta.Next != `fix the errors above, then run "bex ea blueprints plan exs-runtime1"` {
+		if out.Meta.Next != `fix the errors above, then run "bex blueprints plan exs-runtime1"` {
 			t.Fatalf("meta.next = %q", out.Meta.Next)
 		}
 		if out.Data.Blueprint.Name != "render-x" || out.Data.Blueprint.Path != "render.yaml" {
@@ -172,16 +183,19 @@ func TestBlueprintApproveNextStepNamesBex(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(api.Close)
-	stdout, stderr := runAgainst(t, api.URL, "ea", "blueprints", "approve", "exs-d0k8jv3e4t2s73a1b2c0", "-o", "json")
-	var out struct {
-		Meta struct{ Next string }
-	}
-	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
-		t.Fatalf("json output: %v\n%s\nstderr: %s", err, stdout, stderr)
-	}
-	want := "Bex will start applying your planned changes. Monitor progress at the provided dashboard URL, or check the affected services with `bex services` and `bex deploys` commands."
-	if out.Meta.Next != want {
-		t.Fatalf("meta.next = %q, want %q", out.Meta.Next, want)
+	for _, prefix := range [][]string{{"blueprints"}, {"ea", "blueprints"}} {
+		args := append(append([]string{}, prefix...), "approve", "exs-d0k8jv3e4t2s73a1b2c0", "-o", "json")
+		stdout, stderr := runAgainst(t, api.URL, args...)
+		var out struct {
+			Meta struct{ Next string }
+		}
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+			t.Fatalf("%v: json output: %v\n%s\nstderr: %s", prefix, err, stdout, stderr)
+		}
+		want := "Bex will start applying your planned changes. Monitor progress at the provided dashboard URL, or check the affected services with `bex services` and `bex deploys` commands."
+		if out.Meta.Next != want {
+			t.Fatalf("%v: meta.next = %q, want %q", prefix, out.Meta.Next, want)
+		}
 	}
 }
 

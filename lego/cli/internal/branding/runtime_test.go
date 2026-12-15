@@ -42,12 +42,12 @@ func knownWords(words ...string) func(string) bool {
 }
 
 func TestRewriteCommandRefs(t *testing.T) {
-	known := knownWords("ea", "workspace", "services", "deploys", "login", "psql")
+	known := knownWords("ea", "blueprints", "workspace", "services", "deploys", "login", "psql")
 	for in, want := range map[string]string{
-		"render ea blueprints approve exs-1":                      "bex ea blueprints approve exs-1",
+		"render blueprints approve exs-1":                         "bex blueprints approve exs-1",
 		"  render services list":                                  "  bex services list",
 		"no workspace set. Use `render workspace set` to set one": "no workspace set. Use `bex workspace set` to set one",
-		`then re-plan with "render ea blueprints plan exs-1".`:    `then re-plan with "bex ea blueprints plan exs-1".`,
+		`then re-plan with "render blueprints plan exs-1".`:       `then re-plan with "bex blueprints plan exs-1".`,
 		"run 'render workspace set <name|ID>'":                    "run 'bex workspace set <name|ID>'",
 		"echo x | render services":                                "echo x | bex services",
 		"`render services` and `render deploys` commands":         "`bex services` and `bex deploys` commands",
@@ -85,16 +85,16 @@ func TestRewriteCommandRefs(t *testing.T) {
 }
 
 func rewriteBex(s string) string {
-	return RewriteCommandRefs(s, knownWords("ea", "services", "deploys"))
+	return RewriteCommandRefs(s, knownWords("ea", "blueprints", "services", "deploys"))
 }
 
 func TestRewriteJSONNextTouchesOnlyMetaNext(t *testing.T) {
 	doc := map[string]any{
 		"data": map[string]any{
-			"blueprint": map[string]any{"name": "render-x", "path": "render.yaml", "next": "render ea blueprints plan x"},
+			"blueprint": map[string]any{"name": "render-x", "path": "render.yaml", "next": "render blueprints plan x"},
 			"notices":   []any{map[string]any{"message": "`render services` <&> RENDER_API_KEY"}},
 		},
-		"meta": map[string]any{"next": "render ea blueprints approve exs-1 <now> & \"quoted\""},
+		"meta": map[string]any{"next": "render blueprints approve exs-1 <now> & \"quoted\""},
 	}
 	in, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -105,10 +105,10 @@ func TestRewriteJSONNextTouchesOnlyMetaNext(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("output is not JSON: %v\n%s", err, out)
 	}
-	if next := got["meta"].(map[string]any)["next"]; next != "bex ea blueprints approve exs-1 <now> & \"quoted\"" {
+	if next := got["meta"].(map[string]any)["next"]; next != "bex blueprints approve exs-1 <now> & \"quoted\"" {
 		t.Fatalf("meta.next = %q", next)
 	}
-	want := bytes.Replace(in, []byte(`"render ea blueprints approve exs-1`), []byte(`"bex ea blueprints approve exs-1`), 1)
+	want := bytes.Replace(in, []byte(`"render blueprints approve exs-1`), []byte(`"bex blueprints approve exs-1`), 1)
 	if !bytes.Equal(out, want) {
 		t.Fatalf("bytes outside meta.next changed:\n got %s\nwant %s", out, want)
 	}
@@ -145,8 +145,8 @@ func TestRewriteYAMLNextTouchesOnlyMetaNext(t *testing.T) {
 }
 
 func TestRewriteTextNextTouchesOnlyTheNextLine(t *testing.T) {
-	in := "Blueprint render-x (exs-1)\n  `render services` in a notice\n\n\x1b[1mNext:\x1b[0m\n  render ea blueprints approve exs-1\n"
-	want := "Blueprint render-x (exs-1)\n  `render services` in a notice\n\n\x1b[1mNext:\x1b[0m\n  bex ea blueprints approve exs-1\n"
+	in := "Blueprint render-x (exs-1)\n  `render services` in a notice\n\n\x1b[1mNext:\x1b[0m\n  render blueprints approve exs-1\n"
+	want := "Blueprint render-x (exs-1)\n  `render services` in a notice\n\n\x1b[1mNext:\x1b[0m\n  bex blueprints approve exs-1\n"
 	if got := rewriteTextNext(in, rewriteBex); got != want {
 		t.Fatalf("rewriteTextNext = %q, want %q", got, want)
 	}
@@ -192,11 +192,11 @@ func TestBrandRuntimeOutputWrapsErrorsAndListedStdout(t *testing.T) {
 
 func TestRuntimeOutputFollowsTheOutputFormat(t *testing.T) {
 	root := &cobra.Command{Use: "bex"}
-	root.AddCommand(&cobra.Command{Use: "ea"})
+	root.AddCommand(&cobra.Command{Use: "ea"}, &cobra.Command{Use: "blueprints"})
 	for format, write := range map[command.Output]string{
-		command.JSON: `{"meta":{"next":"render ea blueprints approve exs-1"}}`,
-		command.YAML: "meta:\n    next: render ea blueprints approve exs-1\n",
-		command.TEXT: "Next:\n  render ea blueprints approve exs-1\n",
+		command.JSON: `{"meta":{"next":"render blueprints approve exs-1"}}`,
+		command.YAML: "meta:\n    next: render blueprints approve exs-1\n",
+		command.TEXT: "Next:\n  render blueprints approve exs-1\n",
 	} {
 		c := &cobra.Command{Use: "create"}
 		c.SetContext(command.SetFormatInContext(context.Background(), &format))
@@ -205,7 +205,7 @@ func TestRuntimeOutputFollowsTheOutputFormat(t *testing.T) {
 		if n, err := w.Write([]byte(write)); err != nil || n != len(write) {
 			t.Fatalf("%s: Write = %d, %v", format, n, err)
 		}
-		if !bytes.Contains(out.Bytes(), []byte("bex ea blueprints approve exs-1")) || bytes.Contains(out.Bytes(), []byte("render ea")) {
+		if !bytes.Contains(out.Bytes(), []byte("bex blueprints approve exs-1")) || bytes.Contains(out.Bytes(), []byte("render blueprints")) {
 			t.Errorf("%s: output = %q", format, out.String())
 		}
 	}
