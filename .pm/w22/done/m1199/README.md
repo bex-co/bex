@@ -1,6 +1,6 @@
 # w22 · m1199 — CloudNativePG's Cluster reconcile reads its RoleBinding and primary Lease before creating them, so its passes stop sending failed creates
 
-**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../done/m1129/README.md) counts, failovers included. **Status:** todo (t001, t002, t003 done)
+**Worker:** worker22 **Goal:** bex's CloudNativePG build stops sending a `POST` answered `409` for each Cluster's RoleBinding and primary Lease on every reconcile. Production's API servers then send under 0.1 failed creates a second for the five kinds [w22/m1129](../m1129/README.md) counts, failovers included. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | [t001](done/t001.md) | Patch 0004: the Cluster reconcile reads its RoleBinding and primary Lease from the manager's cache and creates only on NotFound, keeping the Lease's adoption; tests fail against 1.30.1's create-first calls — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | Publish build `bex.5`, qualify it as a candidate on kind on both architectures, show on a local cluster that a switchover sends neither failed create, and pin it — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Offer the change upstream: a branch on `bex-co/cloudnative-pg` against upstream `main`, with the user's DCO-signed issue and pull request filed as their own note in w21/123's shape — **DONE** | 30m | t001 |
-| [t004](t004.md) | Production: every instance moves to `bex.5`'s manager with no PostgreSQL restart. Over an hour that includes a failover, rolebindings and leases `POST`→`409` each stay under 0.01 a second | 45m | t002 |
-| [t005](t005.md) | Simplify | 15m | t003, t004 |
-| [t006](t006.md) | Test coverage | 30m | t003, t004 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t004](done/t004.md) | Production: every instance moves to `bex.5`'s manager with no PostgreSQL restart. Over an hour that includes a failover, rolebindings and leases `POST`→`409` each stay under 0.01 a second — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t003, t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t003, t004 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~4h40m**.
 
@@ -38,8 +38,8 @@ Total: **7 tasks, ~4h40m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/098](../done/098.md), found by [w22/m1129](../done/m1129/README.md) t003 on 2026-12-15. From 03:45Z to 05:45Z, all three production API servers saw rolebindings and leases `POST`→`409` each rise by exactly 2,924 (0.408 a second). They came in bursts of about 2.4 a second during failovers and restarts, and averaged 0.0998 a second since the servers started. bex-api's reconciler sent none after m1129.
-- **Goal linkage:** pillars 1, 2 and 4 ([ADR008](../../../docs/ADR008-vision.md)). Every API answer that reads Kubernetes, every operator reconcile and every deploy share these API servers and etcd. A create whose compare fails still costs etcd a raft round and a WAL fsync, as m1129 measured.
+- **Source:** promoted from inbox note [w22/098](../098.md), found by [w22/m1129](../m1129/README.md) t003 on 2026-12-15. From 03:45Z to 05:45Z, all three production API servers saw rolebindings and leases `POST`→`409` each rise by exactly 2,924 (0.408 a second). They came in bursts of about 2.4 a second during failovers and restarts, and averaged 0.0998 a second since the servers started. bex-api's reconciler sent none after m1129.
+- **Goal linkage:** pillars 1, 2 and 4 ([ADR008](../../../../docs/ADR008-vision.md)). Every API answer that reads Kubernetes, every operator reconcile and every deploy share these API servers and etcd. A create whose compare fails still costs etcd a raft round and a WAL fsync, as m1129 measured.
 - **Expected outcome:** about 0.8 fewer failed creates a second across a failover-heavy two hours. That brings m1129's under-0.1 bar within reach for the API servers as a whole, not only bex-api. The cost no longer grows with the number of Clusters × reconciles.
 - **Why now:** the item's own size. It spans a patch, an image build, a qualification, a pin, an upstream branch and an hour on production around a failover, which is more than an hour across more than one task.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes. The databases, their RoleBindings and their Leases stay the same objects.
