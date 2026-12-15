@@ -250,7 +250,7 @@ func TestGraphQLServerQueryReturnsHealthCheckPath(t *testing.T) {
 // --- MCP ---
 
 func TestMCPCreateWebServiceThreadsHealthCheckPath(t *testing.T) {
-	req := createWebServiceArgs{Name: "w", Image: "nginx:v1", HealthCheckPath: "/healthz"}.toCreateRequest()
+	req := createWebServiceArgs{Name: "w", Image: "nginx:v1", HealthCheckPath: strPtr("/healthz")}.toCreateRequest()
 	if req.HealthCheckPath != "/healthz" {
 		t.Errorf("create_web_service healthCheckPath not threaded: %+v", req)
 	}

@@ -1,9 +1,9 @@
 {
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "5a70a99ba792851d787e6a52a1d10425c1ce3b23",
-    "commit": "5a70a99ba792851d787e6a52a1d10425c1ce3b23",
-    "commitDate": "2026-12-11T21:18:12Z"
+    "ref": "63c776087a9104a1d37b9be3c0d8e9c0dbfba665",
+    "commit": "63c776087a9104a1d37b9be3c0d8e9c0dbfba665",
+    "commitDate": "2026-12-15T14:29:15Z"
   },
   "tools": {
     "approve_blueprint": {

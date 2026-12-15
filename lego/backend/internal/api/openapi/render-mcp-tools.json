@@ -1,6 +1,6 @@
 {
   "pin": {
-    "capturedAt": "2026-12-13",
+    "capturedAt": "2026-12-15",
     "capturedBy": "scripts/render-mcp-capture.py --ref main (MCP stdio tools/list, once per upstream feature)",
     "latestRelease": {
       "tag": "v0.3.0",
@@ -39,14 +39,15 @@
       "w3/m746 (2026-12-03): re-captured at e67b4a0 (2026-12-03). Upstream added list_projects (cursor and the shared workspaceId; e67b4a0, #290), which bex's same-named tool now answers in upstream's arguments and result, keeping limit as an optional bex extension; and narrowed create_workflow's runtime enum to node and python (077dd23, #283), a Workflows tool bex declines. The commits in between changed behavior behind an unchanged tool list (empty lists answer [] not null, #233; query_render_postgres requires TLS, #280; a call with no workspace uses the credential's only one behind FEATURES_ENABLED=sole-workspace, #282) and added submit_feedback (#239, #289), which the server registers only when FEEDBACK_SLACK_WEBHOOK_URL is set, so this capture does not list it. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
       "w5/m774 (2026-12-04): re-captured at aad66ef (2026-12-05T00:14Z), and from now on once per feature upstream's cmd/features.go lists in knownFeatures: a tool only a feature registers carries \"feature\", and source.features names the features captured and declined (durability-2.1, Render Workflows). Upstream added list_blueprints (limit and cursor; 42dcd75, #245), which bex's same-named tool now answers in upstream's arguments and text; suspend_service and resume_service behind FEATURES_ENABLED=service-suspend (e293e85, #291), which bex's same-named tools now answer in upstream's result, keeping confirm as an optional bex argument; and update_environment_variables' optional deploy (aad66ef, #293), which bex now takes. #291 also changed the run_cron_job refusal for a suspended cron job to name resume_service. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
       "w5/205 (2026-12-05): re-captured at b9c331b (2026-12-05T00:25Z). Upstream added list_environment_variables (serviceId; the service's own variable names, sorted, never a value; 2ce7ec5, #295), which bex now serves to upstream's arguments and result; and list_services' optional type (one of the five service types) and mode (compact answers each service's id, name and type; full, the default, the whole service; b9c331b, #297), which bex's same-named tool now takes. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
-      "w22/086 (2026-12-13): re-captured at 5a70a99 (2026-12-11T21:18Z). Upstream added update_workflow, start_task_run and cancel_task_run, and list_flows' optional workflowId (#316), all Render Workflows tools, a deliberate non-goal (.pm/DO_NOT_DO.md), recorded in mcpKnownUpstreamOnly. upstream's knownFeatures now lists resource-workspace (#292) and workflows-feedback (#308), neither of which changes the tool list, and no longer sole-workspace, whose rule #285 made unconditional. The commits since b9c331b change behavior behind an unchanged tool list; each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved."
+      "w22/086 (2026-12-13): re-captured at 5a70a99 (2026-12-11T21:18Z). Upstream added update_workflow, start_task_run and cancel_task_run, and list_flows' optional workflowId (#316), all Render Workflows tools, a deliberate non-goal (.pm/DO_NOT_DO.md), recorded in mcpKnownUpstreamOnly. upstream's knownFeatures now lists resource-workspace (#292) and workflows-feedback (#308), neither of which changes the tool list, and no longer sole-workspace, whose rule #285 made unconditional. The commits since b9c331b change behavior behind an unchanged tool list; each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
+      "w2/m1157 (2026-12-15): re-captured at 63c7760 (2026-12-15T14:29Z). Upstream added rootDir to create_web_service, create_static_site and create_cron_job, and healthCheckPath to create_web_service (01fc094, #318); bex already took both as extensions and now checks them in Render's words. The commits in between change behavior behind an unchanged tool list (a repository-access hint on four create tools, #317; dependency bumps); each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved."
     ]
   },
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "5a70a99ba792851d787e6a52a1d10425c1ce3b23",
-    "commit": "5a70a99ba792851d787e6a52a1d10425c1ce3b23",
-    "commitDate": "2026-12-11T21:18:12Z",
+    "ref": "63c776087a9104a1d37b9be3c0d8e9c0dbfba665",
+    "commit": "63c776087a9104a1d37b9be3c0d8e9c0dbfba665",
+    "commitDate": "2026-12-15T14:29:15Z",
     "features": {
       "captured": [
         "resource-workspace",
@@ -221,6 +222,7 @@
         "plan",
         "region",
         "repo",
+        "rootDir",
         "runtime",
         "schedule",
         "startCommand",
@@ -297,6 +299,9 @@
           ]
         },
         "repo": {
+          "type": "string"
+        },
+        "rootDir": {
           "type": "string"
         },
         "runtime": {
@@ -508,6 +513,7 @@
         "name",
         "publishPath",
         "repo",
+        "rootDir",
         "workspaceId"
       ],
       "required": [
@@ -540,6 +546,9 @@
         "repo": {
           "type": "string"
         },
+        "rootDir": {
+          "type": "string"
+        },
         "workspaceId": {
           "type": "string"
         }
@@ -561,10 +570,12 @@
         "dockerContext",
         "dockerfilePath",
         "envVars",
+        "healthCheckPath",
         "name",
         "plan",
         "region",
         "repo",
+        "rootDir",
         "runtime",
         "startCommand",
         "workspaceId"
@@ -598,6 +609,9 @@
         },
         "envVars": {
           "type": "array"
+        },
+        "healthCheckPath": {
+          "type": "string"
         },
         "name": {
           "type": "string"
@@ -639,6 +653,9 @@
           ]
         },
         "repo": {
+          "type": "string"
+        },
+        "rootDir": {
           "type": "string"
         },
         "runtime": {

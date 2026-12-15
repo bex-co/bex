@@ -4,7 +4,7 @@ Every entry on [Render's changelog](https://render.com/changelog), back to its f
 
 `scripts/render-changelog-drift.sh` reads Render's Atom feed (`https://render.com/changelog/feed.xml`, the ten newest entries) and the changelog page (every entry). The `render-changelog` job in [`render-schema-drift.yml`](../../.github/workflows/render-schema-drift.yml) runs it every Monday. It fails when an entry has no row, when a row's entry is no longer on the changelog, or when a row breaks the rules below. It never writes this file: a person reads the entry and adds the row. `scripts/render-changelog-drift.test.sh` checks the script against fixture feeds, and this table's rules on every push. A feature Render ships in its dashboard without a changelog entry, or keeps behind a per-workspace flag, is caught by [dashboard-operations.md](dashboard-operations.md) instead: every GraphQL operation and flag gate in Render's public dashboard bundle, read by the weekly `render-dashboard-ops` job (w1/m645). A runtime's default version, which Render moves on its per-language version pages without a changelog entry, is compared with bex's dated tables by the daily [`render-version-drift`](../../.github/workflows/render-version-drift.yml) job (`scripts/render-version-drift.sh`, w3-routine/m637). Any other docs page Render rewrites without a changelog entry is caught by [docs-pages.md](docs-pages.md): a row and a text hash for every page in Render's `llms.txt`, read by the weekly `render-docs` job (w4/m688).
 
-Read 2026-12-13: 180 entries.
+Read 2026-12-15: 181 entries.
 
 ## Dispositions
 

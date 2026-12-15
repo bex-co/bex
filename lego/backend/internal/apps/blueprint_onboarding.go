@@ -1350,7 +1350,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBlueprintArgs) (*mcp.CallToolResult, BlueprintPlanResult, error) {
 		res, err := s.createBlueprintTool(ctx, in)
-		return nil, res, err
+		return nil, res, withRepoAccessHint(err)
 	}, func(in createBlueprintArgs) error { _, _, err := in.source(); return err })
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_blueprint",

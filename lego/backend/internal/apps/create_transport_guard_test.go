@@ -357,7 +357,7 @@ var mcpCreateRules = map[string]wireRule{
 	"secretFiles[].content":            to("SecretFiles"),
 	"autoDeploy":                       to("AutoDeploy").given("yes", "no"),
 	"notifyOnFail":                     to("NotifyOnFail"),
-	"healthCheckPath":                  to("HealthCheckPath"),
+	"healthCheckPath":                  to("HealthCheckPath").given("/health-a", "/health-b"),
 	"maxShutdownDelaySeconds":          to("MaxShutdownDelaySeconds"),
 	"preDeployCommand":                 to("PreDeployCommand"),
 	"maintenanceMode.enabled":          to("MaintenanceMode"),

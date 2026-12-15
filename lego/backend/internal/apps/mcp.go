@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 
@@ -243,7 +245,7 @@ type createWebServiceArgs struct {
 	BuildSourceID        string          `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, buildFilter, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string         `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit for automatic image-host matching, empty to explicitly use none"`
 	Branch               string          `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
-	RootDir              string          `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
+	RootDir              *string         `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildFilter          *buildFilterArg `json:"buildFilter,omitempty" jsonschema:"Render's Build Filters: glob patterns (paths/ignoredPaths) gating git-push auto-deploys; omit for no filter"`
 	Runtime              string          `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
 	// buildCommand/startCommand stay optional in the JSON Schema so runtime
@@ -264,7 +266,7 @@ type createWebServiceArgs struct {
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
 	AutoDeploy              string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	NotifyOnFail            string                  `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member), or ignore (never email anyone for this service); default if omitted"`
-	HealthCheckPath         string                  `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to gate pod readiness (spec.healthCheckPath); must start with /; omit or leave empty for the default TCP check that only verifies the process is listening. web_service only: any other type refuses a path (a private_service gets the default TCP check)"`
+	HealthCheckPath         *string                 `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to gate pod readiness (spec.healthCheckPath); must start with /, and an empty string is refused as on Render; omit it for the default TCP check that only verifies the process is listening. web_service only: any other type refuses a path (a private_service gets the default TCP check)"`
 	MaxShutdownDelaySeconds *int32                  `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"maximum seconds to wait after SIGTERM before SIGKILL (1-300; default 30). Attaching a disk returns it to 30: a service with a disk keeps the default, as on Render"`
 	PreDeployCommand        string                  `json:"preDeployCommand,omitempty" jsonschema:"a command run to completion against the new image before it serves traffic (Render's Pre-Deploy Command, e.g. a DB migration); a non-zero exit fails the deploy"`
 	MaintenanceMode         *maintenanceModeArg     `json:"maintenanceMode,omitempty" jsonschema:"Render's maintenanceMode object at create time; web_service only, omit for disabled"`
@@ -441,6 +443,74 @@ func (a createWebServiceArgs) checkType() error {
 	return nil
 }
 
+// mcpRepoAccessHint is what an agent is told after a create failed because bex
+// cannot read the repository, branch or Blueprint file. Render's server
+// (render-mcp-server 1ffa7b3, #317) appends the same advice, naming the
+// member's Git Deployment Credentials; bex's Git access belongs to the
+// workspace (.pm/DO_NOT_DO.md #GIT-WORKSPACE-OWNED), so this names the
+// workspace's GitHub connection and the bex GitHub app instead.
+const mcpRepoAccessHint = "If the repository is private, the workspace's GitHub connection may not have access to it. Before retrying, confirm the repository, branch and file exist, then ask the user to connect the repository's owner under the workspace's GitHub connection and grant the bex GitHub app access to this repository."
+
+// repoAccessCodes are the codes of a coded refusal that says bex could not
+// read the repository, branch or Blueprint file.
+var repoAccessCodes = []string{
+	string(BlueprintFetchRepoNotFound), string(BlueprintFetchBranchNotFound),
+	string(BlueprintFetchFileNotFound), github.CodeGitHubAccessDenied,
+}
+
+// withRepoAccessHint appends mcpRepoAccessHint to a repository-access refusal
+// of create_web_service, create_static_site, create_cron_job and
+// create_blueprint, and returns any other error as it is.
+func withRepoAccessHint(err error) error {
+	var coded *core.CodedError
+	switch {
+	case errors.As(err, &coded) && slices.Contains(repoAccessCodes, coded.Code):
+	case errors.Is(err, core.ErrBadRequest) && strings.Contains(err.Error(), github.RepoNotGrantedMessage):
+	default:
+		return err
+	}
+	return &repoAccessHintError{err}
+}
+
+// repoAccessHintError is err with the hint after its message; errors.Is and
+// errors.As still see err, so its code and status are unchanged.
+type repoAccessHintError struct{ error }
+
+func (e *repoAccessHintError) Error() string { return e.error.Error() + " " + mcpRepoAccessHint }
+func (e *repoAccessHintError) Unwrap() error { return e.error }
+
+// checkHealthCheckPath is Render's create_web_service refusal of a
+// healthCheckPath that is present and does not start with "/", "" included
+// (render-mcp-server pkg/service/tools.go, 01fc094 #318). Render reads it
+// before the workspace, so it also runs ahead of a call naming none.
+func (a createWebServiceArgs) checkHealthCheckPath() error {
+	if a.HealthCheckPath == nil || strings.HasPrefix(*a.HealthCheckPath, "/") {
+		return nil
+	}
+	return core.BadRequestSentence(fmt.Sprintf("healthCheckPath must start with '/', for example '/healthz'; got %q. Omit it to create the service without a health check", *a.HealthCheckPath))
+}
+
+// trimmedRootDir is the rootDir a create sends: Render trims it, and an absent
+// one is the repository root.
+func trimmedRootDir(rootDir *string) string {
+	return strings.TrimSpace(derefString(rootDir))
+}
+
+// checkMCPRootDir is Render's refusal of a create tool's rootDir that is
+// present and, once trimmed, empty or absolute (render-mcp-server
+// pkg/service/tools.go, 01fc094 #318). Render reads it after the workspace,
+// so unlike healthCheckPath it does not run ahead of a call naming none.
+func checkMCPRootDir(rootDir *string) error {
+	if rootDir == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*rootDir)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
+		return core.BadRequestSentence(fmt.Sprintf("rootDir must be a subdirectory path relative to the repository root, for example 'backend'; got %q. Omit it to use the repository root", trimmed))
+	}
+	return nil
+}
+
 func (a createCronJobArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
@@ -463,8 +533,14 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := a.checkNativeCommands(); err != nil {
 		return CreateRequest{}, err
 	}
+	if err := a.checkHealthCheckPath(); err != nil {
+		return CreateRequest{}, err
+	}
 	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := a.dockerDetails().conflict(); err != nil {
@@ -519,7 +595,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		Image:                   a.Image,
 		RegistryCredentialID:    clonePtr(a.RegistryCredentialID),
 		Branch:                  a.Branch,
-		RootDir:                 a.RootDir,
+		RootDir:                 trimmedRootDir(a.RootDir),
 		BuildFilter:             a.BuildFilter.toView(),
 		Runtime:                 a.Runtime,
 		BuildCommand:            derefString(a.BuildCommand),
@@ -532,7 +608,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		SecretFiles:             toSecretFiles(a.SecretFiles),
 		AutoDeploy:              parseYesNo(a.AutoDeploy),
 		NotifyOnFail:            a.NotifyOnFail,
-		HealthCheckPath:         a.HealthCheckPath,
+		HealthCheckPath:         derefString(a.HealthCheckPath),
 		MaxShutdownDelaySeconds: clonePtr(a.MaxShutdownDelaySeconds),
 		PreDeployCommand:        a.PreDeployCommand,
 		MaintenanceMode:         a.MaintenanceMode.toView(),
@@ -555,7 +631,7 @@ type createCronJobArgs struct {
 	BuildSourceID        string  `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand or command; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit for automatic image-host matching, empty to explicitly use none"`
 	Branch               string  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
-	RootDir              string  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
+	RootDir              *string `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	Runtime              string  `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
 	// Optional in the schema for the same reason as create_web_service's pair
 	// (w4/114); checkNativeCommands requires both for a native runtime (w37/022).
@@ -587,6 +663,9 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 	}
 	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := a.dockerDetails().conflict(); err != nil {
@@ -627,7 +706,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		Image:                a.Image,
 		RegistryCredentialID: clonePtr(a.RegistryCredentialID),
 		Branch:               a.Branch,
-		RootDir:              a.RootDir,
+		RootDir:              trimmedRootDir(a.RootDir),
 		Runtime:              a.Runtime,
 		BuildCommand:         derefString(a.BuildCommand),
 		StartCommand:         startCommand,
@@ -798,7 +877,7 @@ type createStaticSiteArgs struct {
 	Name               string                  `json:"name" jsonschema:"the static site name (a DNS label, 1-30 chars)"`
 	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
-	RootDir            string                  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
+	RootDir            *string                 `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildCommand       string                  `json:"buildCommand" jsonschema:"command used to build the static site (e.g. npm run build; pass an empty string if no build step is needed)"`
 	PublishPath        string                  `json:"publishPath,omitempty" jsonschema:"the built output directory to serve as the site root, e.g. dist, build, or public (defaults to public when omitted or blank)"`
 	EnvVars            []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) build-time environment variables"`
@@ -815,6 +894,9 @@ type createStaticSiteArgs struct {
 // createRequest is create_static_site's whole wire-to-request step.
 func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest, error) {
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
 	allowList, err := serviceAllowListInputs(a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
@@ -848,7 +930,7 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		Type:          appv1alpha1.TypeStaticSite,
 		Repo:          a.Repo,
 		Branch:        a.Branch,
-		RootDir:       a.RootDir,
+		RootDir:       trimmedRootDir(a.RootDir),
 		BuildCommand:  a.BuildCommand,
 		PublishPath:   publishPath,
 		SecretFiles:   toSecretFiles(a.SecretFiles),
@@ -1032,7 +1114,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			return nil, serviceAndDeploy{}, err
 		}
 		return s.createdServiceResult(ctx)(s.Create(ctx, req))
-	}, createWebServiceArgs.checkRuntime, createWebServiceArgs.checkNativeCommands)
+	}, createWebServiceArgs.checkRuntime, createWebServiceArgs.checkNativeCommands, createWebServiceArgs.checkHealthCheckPath)
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_cron_job",
@@ -1665,7 +1747,7 @@ func (s *Service) renderServiceResult(ctx context.Context) func(AppView, error) 
 func (s *Service) createdServiceResult(ctx context.Context) func(AppView, error) (*mcp.CallToolResult, serviceAndDeploy, error) {
 	return func(app AppView, err error) (*mcp.CallToolResult, serviceAndDeploy, error) {
 		if err != nil {
-			return nil, serviceAndDeploy{}, err
+			return nil, serviceAndDeploy{}, withRepoAccessHint(err)
 		}
 		out := serviceAndDeploy{Service: s.mcpService(ctx, app), DeployID: app.LatestDeployID}
 		return mcputil.WithWarning(out, core.ProxiedAllowListWarning(app.IPAllowListProxiedDomains)), out, nil

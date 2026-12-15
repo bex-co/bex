@@ -94,14 +94,14 @@ func TestGraphQLCreateAndReadRootDir(t *testing.T) {
 }
 
 func TestMCPCreateWebServiceThreadsRootDir(t *testing.T) {
-	req := createWebServiceArgs{Name: "w", Repo: "https://github.com/x/mono", RootDir: "services/web"}.toCreateRequest()
+	req := createWebServiceArgs{Name: "w", Repo: "https://github.com/x/mono", RootDir: strPtr("services/web")}.toCreateRequest()
 	if req.RootDir != "services/web" {
 		t.Errorf("create_web_service rootDir not threaded: %+v", req)
 	}
 }
 
 func TestMCPCreateCronJobThreadsRootDir(t *testing.T) {
-	req := createCronJobArgs{Name: "nightly", Schedule: "0 0 * * *", Repo: "https://github.com/x/mono", RootDir: "jobs/nightly"}.toCreateRequest()
+	req := createCronJobArgs{Name: "nightly", Schedule: "0 0 * * *", Repo: "https://github.com/x/mono", RootDir: strPtr("jobs/nightly")}.toCreateRequest()
 	if req.RootDir != "jobs/nightly" {
 		t.Errorf("create_cron_job rootDir not threaded: %+v", req)
 	}
