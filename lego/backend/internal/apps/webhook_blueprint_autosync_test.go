@@ -316,6 +316,9 @@ services:
     type: web
     runtime: image
     image: {url: pinned:latest}
+    envVars:
+      - {key: NO_PROMPT, sync: false}
+      - {key: NO_SEED, value: ignored, sync: false}
 `
 	fs := newFakeBlueprintStore(store.Blueprint{
 		ID: "blp-1", TenantID: "tea-a", Name: "app",
@@ -335,6 +338,7 @@ services:
 		Blueprints:    fs,
 		DomainTraffic: allowDomainTraffic{},
 		GitFetcher:    fetcher,
+		EnvSeeder:     &fakeSeeder{},
 	}
 	w := &BlueprintAutoSyncWorker{Svc: svc}
 	if err := w.tick(context.Background()); err != nil {
@@ -348,6 +352,9 @@ services:
 	}
 	if terminal.State != store.BlueprintAutoSyncIntentCompleted {
 		t.Fatalf("intent state = %q, want completed (sync err may have failed)", terminal.State)
+	}
+	if len(svc.EnvSeeder.(*fakeSeeder).seeds) != 0 {
+		t.Fatal("automatic update seeded manual values")
 	}
 	var a appv1alpha1.App
 	key := client.ObjectKey{Namespace: "tea-a", Name: core.CRName("tea-a", "web")}

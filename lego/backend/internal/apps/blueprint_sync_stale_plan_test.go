@@ -103,12 +103,7 @@ func TestBlueprintSyncOpensOnlyThePlanApproveWouldApply(t *testing.T) {
 	if err != nil || failed.PlanningOutcome != PlanningFailed || failed.Sync == nil {
 		t.Fatalf("plan a broken file = %+v err=%v, want a failed plan", failed, err)
 	}
-	svc.GitFetcher = fakeBlueprintFetcher{contents: onboardingManifest + `  - type: worker
-    name: jobs
-    runtime: image
-    image:
-      url: docker.io/library/nginx:1.27
-`}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: onboardingManifest + manualWorker}
 	third, err := svc.PlanBlueprint(ctx, bpID, "tea-a")
 	if err != nil || third.PlanningOutcome != PlanningPlanned {
 		t.Fatalf("plan a worker = %+v err=%v, want planned", third, err)

@@ -131,38 +131,57 @@ describe("useBlueprintSync", () => {
     ]);
   });
 
-  it("approves the plan on screen with its values, then reads it again", async () => {
-    const link = new MockLink([
-      {
-        request: syncQuery,
-        result: { data: { blueprintSync: sync("created") } },
-      },
-      {
-        request: approveRequest,
-        result: {
-          data: {
-            approveBlueprint: {
-              __typename: "BlueprintApprovedSync",
-              id: SYNC,
-              state: "success",
+  it.each([
+    {
+      plan: "initial",
+      prompts: sync("created").requiredManualEnvVars,
+      answers: approveRequest.variables.manualEnvVars,
+    },
+    { plan: "update", prompts: [], answers: [] },
+  ])(
+    "approves the $plan plan with only the requested values",
+    async ({ prompts, answers }) => {
+      const link = new MockLink([
+        {
+          request: syncQuery,
+          result: {
+            data: {
+              blueprintSync: sync("created", {
+                requiredManualEnvVars: prompts,
+              }),
             },
           },
         },
-      },
-      {
-        request: syncQuery,
-        result: { data: { blueprintSync: sync("success") } },
-      },
-    ]);
-    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
-    await waitFor(() => expect(result.current.sync?.state).toBe("created"));
+        {
+          request: {
+            ...approveRequest,
+            variables: { ...approveRequest.variables, manualEnvVars: answers },
+          },
+          result: {
+            data: {
+              approveBlueprint: {
+                __typename: "BlueprintApprovedSync",
+                id: SYNC,
+                state: "success",
+              },
+            },
+          },
+        },
+        {
+          request: syncQuery,
+          result: { data: { blueprintSync: sync("success") } },
+        },
+      ]);
+      const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+      await waitFor(() => expect(result.current.sync?.state).toBe("created"));
 
-    await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
+      await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
 
-    expect(result.current.approveError).toBeNull();
-    await waitFor(() => expect(result.current.sync?.state).toBe("success"));
-    expect(result.current.sync?.actions[0].state).toBe("success");
-  });
+      expect(result.current.approveError).toBeNull();
+      await waitFor(() => expect(result.current.sync?.state).toBe("success"));
+      expect(result.current.sync?.actions[0].state).toBe("success");
+    },
+  );
 
   it("says when someone planned again before the approval", async () => {
     const link = new MockLink([

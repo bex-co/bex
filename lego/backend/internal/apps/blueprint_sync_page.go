@@ -392,16 +392,12 @@ func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID st
 }
 
 func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprintSync) (BlueprintSyncDetail, error) {
-	actions, required, err := plannedSyncRecord(p)
+	actions, required, err := plannedSyncRecord(b, p)
 	if err != nil {
 		return BlueprintSyncDetail{}, err
 	}
 	if actions == nil {
 		actions = []BlueprintPlanAction{}
-	}
-	// Only a sync that waits needs values to be approved.
-	if p.State != store.BlueprintSyncStateCreated {
-		required = []ManualEnvVar{}
 	}
 	v := toBlueprintSyncView(p.BlueprintSync)
 	d := BlueprintSyncDetail{

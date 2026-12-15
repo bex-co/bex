@@ -278,6 +278,15 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 	if refused || moved["planningOutcome"] != PlanningNoChanges || moved["blueprint"].(map[string]any)["branch"] != "dev" {
 		t.Fatalf("branch update_blueprint = %v, want the move planned", moved)
 	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: onboardingManifest + manualWorker}
+	plan, refused = call("plan_blueprint", map[string]any{"blueprintId": id})
+	if refused || plan["planningOutcome"] != PlanningPlanned || !noManualPrompts(plan) {
+		t.Fatalf("worker update = %v", plan)
+	}
+	approved, refused = call("approve_blueprint", map[string]any{"blueprintId": id, "syncId": plan["sync"].(map[string]any)["id"]})
+	if refused || approved["state"] != store.BlueprintSyncStateSuccess || apps() != 2 {
+		t.Fatalf("approving worker update = %v", approved)
+	}
 }
 
 func TestParseBlueprintRepoURL(t *testing.T) {

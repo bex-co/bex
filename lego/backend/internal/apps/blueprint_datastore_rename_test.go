@@ -47,20 +47,6 @@ func datastoreManifest(dbPlan, kvPlan string) string {
 		"services:\n  - type: keyvalue\n    name: cache\n    ipAllowList: []\n    plan: " + kvPlan + "\n"
 }
 
-// datastoreBlueprint is an approved Blueprint of manifest.
-func datastoreBlueprint(t *testing.T, manifest string) (*Service, *fakeBlueprintStore, context.Context, string) {
-	t.Helper()
-	svc, st, ctx := newOnboardingService(t, manifest)
-	res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	return svc, st, ctx, res.Blueprint.ID
-}
-
 // onlyDatabase is the workspace's one Postgres.
 func onlyDatabase(t *testing.T, svc *Service) appv1alpha1.Database {
 	t.Helper()
@@ -139,7 +125,7 @@ func TestASyncRenamesItsDatastoresBackInsteadOfCreatingCopies(t *testing.T) {
 		{"free", "free", "free"},
 	} {
 		t.Run(plans.name, func(t *testing.T) {
-			svc, _, ctx, bpID := datastoreBlueprint(t, datastoreManifest(plans.db, plans.kv))
+			svc, _, ctx, bpID := approvedBlueprint(t, datastoreManifest(plans.db, plans.kv))
 			dbID, kvID := renameBothOutside(t, svc)
 
 			// While renamed, the Blueprint still lists both, by id and live name.
@@ -196,7 +182,7 @@ func TestEverySyncPathRenamesItsDatastoresBack(t *testing.T) {
 		}},
 	} {
 		t.Run(path.name, func(t *testing.T) {
-			svc, _, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+			svc, _, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 			dbID, kvID := renameBothOutside(t, svc)
 			path.sync(ctx, svc, bpID)
 			if db := onlyDatabase(t, svc); db.Name != dbID || db.Spec.Name != "db" {
@@ -212,7 +198,7 @@ func TestEverySyncPathRenamesItsDatastoresBack(t *testing.T) {
 // A renamed datastore whose declared plan also changed plans one update
 // naming name and plan together, and the sync writes both.
 func TestASyncRenamesItsDatabaseBackAndWritesItsChangedPlan(t *testing.T) {
-	svc, _, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+	svc, _, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 	db := onlyDatabase(t, svc)
 	renameOutside(t, svc, &db, "db-renamed")
 	svc.GitFetcher = fakeBlueprintFetcher{contents: datastoreManifest("basic-1gb", "starter")}
@@ -241,7 +227,7 @@ func TestASyncRenamesItsDatabaseBackAndWritesItsChangedPlan(t *testing.T) {
 // back, and adopting that one would leave the Blueprint's own unmanaged: the
 // plan and the sync refuse, naming both, and nothing is written.
 func TestASyncRefusesWhenItsDatastoresNameWasTakenMeanwhile(t *testing.T) {
-	svc, _, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+	svc, _, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 	db := onlyDatabase(t, svc)
 	renameOutside(t, svc, &db, "db-renamed")
 	other := &appv1alpha1.Database{
@@ -280,7 +266,7 @@ func TestASyncRefusesWhenItsDatastoresNameWasTakenMeanwhile(t *testing.T) {
 // under its live name: the plan says so, and approving it keeps the
 // datastore and ends the Blueprint's management of it.
 func TestASyncDetachesADroppedRenamedDatastoreByItsID(t *testing.T) {
-	svc, st, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+	svc, st, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 	db := onlyDatabase(t, svc)
 	renameOutside(t, svc, &db, "db-renamed")
 	svc.GitFetcher = fakeBlueprintFetcher{contents: "services:\n  - type: keyvalue\n    name: cache\n    ipAllowList: []\n    plan: starter\n"}
@@ -317,7 +303,7 @@ func TestASyncDetachesADroppedRenamedDatastoreByItsID(t *testing.T) {
 // A datastore renamed outside the file whose entry omits plan is priced on
 // the plan it keeps, as the sync leaves it, never on the create default.
 func TestARenamedDatabaseIsPricedOnItsKeptPlan(t *testing.T) {
-	svc, _, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+	svc, _, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 	db := onlyDatabase(t, svc)
 	renameOutside(t, svc, &db, "db-renamed")
 	planless := "databases:\n  - name: db\n" +
@@ -343,7 +329,7 @@ func TestARenamedDatabaseIsPricedOnItsKeptPlan(t *testing.T) {
 // the next plan records its id even when the sync changes nothing, so a
 // rename after it is followed.
 func TestAClaimWithoutAnIDLearnsItAtTheNextPlan(t *testing.T) {
-	svc, st, ctx, bpID := datastoreBlueprint(t, datastoreManifest("basic-256mb", "starter"))
+	svc, st, ctx, bpID := approvedBlueprint(t, datastoreManifest("basic-256mb", "starter"))
 	st.mu.Lock()
 	st.claimIDs = nil
 	st.mu.Unlock()

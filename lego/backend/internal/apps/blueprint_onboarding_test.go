@@ -191,6 +191,20 @@ func newOnboardingService(t *testing.T, manifest string) (*Service, *fakeBluepri
 	return svc, st, ctx
 }
 
+// approvedBlueprint is an approved Blueprint of manifest.
+func approvedBlueprint(t *testing.T, manifest string) (*Service, *fakeBlueprintStore, context.Context, string) {
+	t.Helper()
+	svc, st, ctx := newOnboardingService(t, manifest)
+	res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	return svc, st, ctx, res.Blueprint.ID
+}
+
 func coded(t *testing.T, err error) string {
 	t.Helper()
 	var c *core.CodedError
@@ -441,6 +455,12 @@ func TestBlueprintOnboardingRefusals(t *testing.T) {
 
 // The REST face speaks Render's shapes and status codes: create 201, plan 201
 // with a sync and 200 without, approve 200.
+func noManualPrompts(result map[string]any) bool {
+	sync, _ := result["sync"].(map[string]any)
+	prompts, ok := sync["requiredManualEnvVars"].([]any)
+	return ok && len(prompts) == 0
+}
+
 func TestBlueprintOnboardingREST(t *testing.T) {
 	svc, _, ctx := newOnboardingService(t, `
 services:
@@ -480,6 +500,15 @@ services:
 	code, planned := call(http.MethodPost, "/v1/blueprints/"+id+"/syncs", "")
 	if code != http.StatusOK || planned["planningOutcome"] != PlanningNoChanges || planned["sync"] != nil {
 		t.Fatalf("plan = %d %v, want 200 no_changes with a null sync", code, planned)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: onboardingManifest + manualWorker}
+	code, planned = call(http.MethodPost, "/v1/blueprints/"+id+"/syncs", "")
+	if code != http.StatusCreated || planned["planningOutcome"] != PlanningPlanned || !noManualPrompts(planned) {
+		t.Fatalf("adding a worker: %d %v", code, planned)
+	}
+	code, approved = call(http.MethodPost, "/v1/blueprints/"+id+"/approve", `{}`)
+	if code != http.StatusOK || approved["state"] != store.BlueprintSyncStateSuccess {
+		t.Fatalf("approving the worker: %d %v", code, approved)
 	}
 	// bex's earlier create body still creates and applies at once.
 	svc.GitFetcher = fakeBlueprintFetcher{contents: "services:\n  - type: web\n    name: legacy\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1.27\n"}
@@ -901,3 +930,138 @@ func TestBlueprintCopyRetrySeedsPromptsWithOriginalSuffix(t *testing.T) {
 	}
 	t.Fatal("the retried copy did not receive its declared prompt value")
 }
+
+// The action is a create in all three cases. Only the first belongs to setup.
+func TestBlueprintManualEnvOnlyAtSetup(t *testing.T) {
+	svc, st, ctx := newOnboardingService(t, onboardingManifest)
+	seeds := svc.EnvSeeder.(*fakeSeeder)
+	svc.EnvNames = seeds
+	const repo = "https://github.com/a/app"
+	created, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Blueprint.ID
+	again, err := svc.PlanBlueprint(ctx, id, "tea-a")
+	if err != nil || again.Sync == nil || len(again.Sync.RequiredManualEnvVars) != 1 || again.Sync.RequiredManualEnvVars[0] != (ManualEnvVar{ServiceType: "web", ServiceName: "api", Key: "API_TOKEN"}) {
+		t.Fatalf("re-plan before approval: %+v, %v", again.Sync, err)
+	}
+	answer := again.Sync.RequiredManualEnvVars[0]
+	answer.Value = new("initial")
+	if _, err := svc.ApproveBlueprint(ctx, id, "tea-a", again.Sync.ID, []ManualEnvVar{answer}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seeds.seeds) != 1 || seeds.seeds[0].literals["API_TOKEN"] != "initial" {
+		t.Fatalf("initial seeds: %+v", seeds.seeds)
+	}
+
+	const update = onboardingManifest + `  - type: web
+    name: second
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - {key: MANUAL, sync: false}
+      - {key: LITERAL, value: ignored, sync: false}
+buildSources:
+  - name: shared
+    git:
+      repo: https://github.com/a/app
+      runtime: docker
+      envVars:
+        - {key: BUILD_TOKEN, sync: false}
+        - {key: BUILD_LITERAL, value: ignored, sync: false}
+`
+	svc.GitFetcher = fakeBlueprintFetcher{contents: update}
+	preview, err := svc.PreviewBlueprint(ctx, "tea-a", repo, "main", "", id)
+	if err != nil || preview.Validation == nil || preview.Validation.Plan == nil {
+		t.Fatalf("preview: %+v, %v", preview.Validation, err)
+	}
+	if p := preview.Validation.Plan; len(p.RequiredManualEnvVars) != 0 || len(p.SyncFalseVars) != 0 {
+		t.Errorf("update preview asks for %v / %v", p.RequiredManualEnvVars, p.SyncFalseVars)
+	}
+	plan, err := svc.PlanBlueprint(ctx, id, "tea-a")
+	if err != nil || plan.Sync == nil || plan.PlanningOutcome != PlanningPlanned {
+		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+	if len(plan.Sync.RequiredManualEnvVars) != 0 {
+		t.Errorf("update prompts: %v", plan.Sync.RequiredManualEnvVars)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, id, "tea-a", plan.Sync.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	appKey(t, svc, "second")
+	if len(seeds.seeds) != 1 {
+		t.Fatalf("update seeded manual values: %+v", seeds.seeds)
+	}
+
+	if err := svc.Delete(ctx, "second"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := svc.PlanBlueprint(ctx, id, "tea-a")
+	if err != nil || next.Sync == nil || len(next.Sync.RequiredManualEnvVars) != 0 || planAction(t, next.Sync.Actions, "second").Operation != BlueprintPlanCreate {
+		t.Fatalf("recreate: %+v, %v", next.Sync, err)
+	}
+	// An update planned by the previous version can still be waiting.
+	key := ids.BlueprintSyncStorageID(next.Sync.ID)
+	old := st.planned[key]
+	old.RequiredManualEnvVars = json.RawMessage(`[{"serviceType":"web","serviceName":"second","key":"MANUAL"}]`)
+	st.planned[key] = old
+	waiting, err := svc.PlannedSync(ctx, id, "tea-a")
+	if err != nil || waiting == nil || len(waiting.RequiredManualEnvVars) != 0 {
+		t.Fatalf("stored plan: %+v, %v", waiting, err)
+	}
+	detail, err := svc.GetBlueprintSync(ctx, id, "tea-a", next.Sync.ID)
+	if err != nil || len(detail.RequiredManualEnvVars) != 0 {
+		t.Fatalf("sync page: %v, %v", detail.RequiredManualEnvVars, err)
+	}
+	stale := ManualEnvVar{ServiceType: "web", ServiceName: "second", Key: "MANUAL", Value: new("stale")}
+	if _, err := svc.ApproveBlueprint(ctx, id, "tea-a", next.Sync.ID, []ManualEnvVar{stale}); err == nil || coded(t, err) != "BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN" {
+		t.Fatalf("stale answer: %v", err)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, id, "tea-a", next.Sync.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	appKey(t, svc, "second")
+	if len(seeds.seeds) != 1 {
+		t.Fatalf("recreate seeded manual values: %+v", seeds.seeds)
+	}
+}
+
+func TestBlueprintManualEnvIgnoredOnSync(t *testing.T) {
+	svc, _, ctx, id := approvedBlueprint(t, recreateManifest)
+	seeds := svc.EnvSeeder.(*fakeSeeder)
+	svc.EnvNames = seeds
+	const ignored = onboardingManifest + "      - {key: LITERAL, value: ignored, sync: false}\n"
+	svc.GitFetcher = fakeBlueprintFetcher{contents: ignored}
+	if p, err := svc.PlanBlueprint(ctx, id, "tea-a"); err != nil || p.PlanningOutcome != PlanningNoChanges {
+		t.Errorf("manual-only plan: %s, %v", plannedActions(p), err)
+	}
+	if _, err := svc.SyncBlueprint(ctx, id, "tea-a", ignored, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(seeds.seeds) != 0 {
+		t.Errorf("manual-only sync seeded %+v", seeds.seeds)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: ignored + "      - {key: SESSION, generateValue: true}\n"}
+	p, err := svc.PlanBlueprint(ctx, id, "tea-a")
+	if err != nil || p.Sync == nil || planAction(t, p.Sync.Actions, "api").Message != "creates environment variable SESSION" {
+		t.Fatalf("mixed plan: %+v, %v", p.Sync, err)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, id, "tea-a", p.Sync.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(seeds.seeds) != 1 || len(seeds.seeds[0].literals) > 0 || strings.Join(seeds.seeds[0].generates, ",") != "SESSION" {
+		t.Fatalf("mixed seeds: %+v", seeds.seeds)
+	}
+	if p, err := svc.PlanBlueprint(ctx, id, "tea-a"); err != nil || p.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("repeat plan: %s, %v", plannedActions(p), err)
+	}
+}
+
+const manualWorker = `  - type: worker
+    name: jobs
+    runtime: image
+    image: {url: docker.io/library/nginx:1.27}
+    envVars:
+      - {key: JOBS_TOKEN, sync: false}
+`

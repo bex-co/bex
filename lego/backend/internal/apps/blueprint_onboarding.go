@@ -333,7 +333,7 @@ func (s *Service) planStoredBlueprint(ctx context.Context, bpID, ownerID string)
 // on (w2/m256 t014), and a plan still waiting for approval stays the newest,
 // which approval applies, as on Render (w32/073).
 func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStore, b *store.Blueprint, manifest, commitSHA string) (BlueprintPlanResult, error) {
-	validation, err := s.blueprintValidationFor(ctx, b.Repo, b.Branch, manifest, b.ID)
+	validation, err := s.validateBlueprintManifest(ctx, b.Repo, b.Branch, manifest, *b, nil)
 	if err != nil {
 		return BlueprintPlanResult{}, err
 	}
@@ -378,10 +378,7 @@ func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStor
 		*b = settled
 		return BlueprintPlanResult{PlanningOutcome: PlanningNoChanges, Notices: blueprintWarningNotices(validation)}, nil
 	}
-	required, err := requiredManualEnvVars(*b, manifest, actions)
-	if err != nil {
-		return BlueprintPlanResult{}, err
-	}
+	required := validation.Plan.RequiredManualEnvVars
 	rawRequired, err := json.Marshal(required)
 	if err != nil {
 		return BlueprintPlanResult{}, err
@@ -453,19 +450,6 @@ func planChangesAnything(actions []BlueprintPlanAction) bool {
 		}
 		return false
 	})
-}
-
-// requiredManualEnvVars lists the sync:false values without a manifest value
-// on services the plan creates — the values approval must supply (an existing
-// service keeps the value it already has). Each entry names the service as the
-// Blueprint declares it (including any create_new suffix), not its normalized
-// resource slug (w6/193).
-func requiredManualEnvVars(b store.Blueprint, manifest string, actions []BlueprintPlanAction) ([]ManualEnvVar, error) {
-	parsed, _, err := compileStack(DeployRequest{Repo: b.Repo, Branch: b.Branch, ContainingSource: true, Manifest: manifest, resourceSuffix: b.ResourceSuffix})
-	if err != nil {
-		return nil, err
-	}
-	return requiredManualEnvVarsFromStack(parsed, actions), nil
 }
 
 // requiredManualEnvVarsFromStack lists the sync:false values without a manifest
@@ -567,7 +551,7 @@ func (s *Service) PlannedSync(ctx context.Context, bpID, ownerID string) (*SyncW
 	if err != nil || p == nil {
 		return nil, err
 	}
-	actions, required, err := plannedSyncRecord(*p)
+	actions, required, err := plannedSyncRecord(b, *p)
 	if err != nil {
 		return nil, err
 	}
@@ -592,7 +576,7 @@ func waitingPlan(ctx context.Context, plans blueprintPlanStore, blueprintID stri
 
 // plannedSyncRecord decodes the actions a sync recorded (nil when it recorded
 // none) and the manual env vars approving it needs.
-func plannedSyncRecord(p store.PlannedBlueprintSync) ([]BlueprintPlanAction, []ManualEnvVar, error) {
+func plannedSyncRecord(b store.Blueprint, p store.PlannedBlueprintSync) ([]BlueprintPlanAction, []ManualEnvVar, error) {
 	var actions []BlueprintPlanAction
 	if len(p.PlanActions) > 0 {
 		if err := json.Unmarshal(p.PlanActions, &actions); err != nil {
@@ -600,7 +584,9 @@ func plannedSyncRecord(p store.PlannedBlueprintSync) ([]BlueprintPlanAction, []M
 		}
 	}
 	required := []ManualEnvVar{}
-	if len(p.RequiredManualEnvVars) > 0 {
+	// A waiting update saved before the creation-only rule can still list
+	// prompts. Show and accept answers only for the initial approval.
+	if !blueprintUpdate(b) && p.State == store.BlueprintSyncStateCreated && len(p.RequiredManualEnvVars) > 0 {
 		if err := json.Unmarshal(p.RequiredManualEnvVars, &required); err != nil {
 			return nil, nil, fmt.Errorf("read sync %s's manual env vars: %w", ids.BlueprintSyncPublicID(p.ID), err)
 		}
@@ -692,11 +678,11 @@ func (s *Service) ApproveBlueprint(ctx context.Context, bpID, ownerID, planned s
 		return ApprovedSync{}, core.NewConflictError("BLUEPRINT_PLAN_CHANGED",
 			fmt.Sprintf("%s is no longer this Blueprint's newest plan (%s is); review the newest plan, then approve it", reviewed, syncID), params)
 	}
-	values, err := approvalEnvVarValues(latest.RequiredManualEnvVars, supplied)
+	approvedActions, required, err := plannedSyncRecord(b, latest)
 	if err != nil {
 		return ApprovedSync{}, err
 	}
-	approvedActions, _, err := plannedSyncRecord(latest)
+	values, err := approvalEnvVarValues(required, supplied)
 	if err != nil {
 		return ApprovedSync{}, err
 	}
@@ -751,13 +737,7 @@ func planErrorSummary(p store.PlannedBlueprintSync) string {
 // them per service resource slug for the apply. A plan recorded before w6/193
 // stored the slug directly; blueprintResourceSlug is idempotent, so those
 // in-flight plans still approve.
-func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar) (map[string]string, error) {
-	var required []ManualEnvVar
-	if len(requiredJSON) > 0 {
-		if err := json.Unmarshal(requiredJSON, &required); err != nil {
-			return nil, err
-		}
-	}
+func approvalEnvVarValues(required, supplied []ManualEnvVar) (map[string]string, error) {
 	id := func(v ManualEnvVar) string { return v.ServiceType + "\x00" + v.ServiceName + "\x00" + v.Key }
 	want := map[string]ManualEnvVar{}
 	for _, r := range required {

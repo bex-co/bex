@@ -859,35 +859,41 @@ func withCurrentSettings(req CreateRequest, existing *appv1alpha1.App) CreateReq
 // ValidateBlueprint and PreviewBlueprint. repo/branch feed the same parse a
 // create would run; both empty for a manifest-only validate.
 func (s *Service) blueprintValidationFor(ctx context.Context, repo, branch, bexYAML, blueprintID string) (BlueprintValidation, error) {
-	var suffix string
+	var b store.Blueprint
 	if blueprintID != "" {
 		if s.Blueprints == nil {
 			return BlueprintValidation{}, ErrBlueprintsUnavailable
 		}
-		b, err := s.Blueprints.GetBlueprint(ctx, blueprintID, s.resolveTenantID(ctx))
+		var err error
+		b, err = s.Blueprints.GetBlueprint(ctx, blueprintID, s.resolveTenantID(ctx))
 		if err != nil {
 			return BlueprintValidation{}, store.MapError(err)
 		}
-		suffix = b.ResourceSuffix
 	}
-	return s.blueprintValidationWithSuffix(ctx, repo, branch, bexYAML, blueprintID, suffix, nil)
+	return s.validateBlueprintManifest(ctx, repo, branch, bexYAML, b, nil)
 }
 
-// blueprintValidationWithSuffix validates bexYAML as the Blueprint blueprintID
-// ("" for one not yet created) that manages its resources under suffix. snap
-// is the caller's workspace snapshot to read through, nil to take a new one.
-func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branch, bexYAML, blueprintID, suffix string, snap *workspaceSnapshot) (BlueprintValidation, error) {
+// A Blueprint stays created until its first approval. Both initial plans
+// and updates can create resources and have a sync in the created state.
+func blueprintUpdate(b store.Blueprint) bool {
+	return b.ID != "" && b.Status != store.BlueprintStatusCreated
+}
+
+// validateBlueprintManifest uses the same lifecycle and resource names as
+// the apply. An unsaved file is a preview of a new Blueprint.
+func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, bexYAML string, b store.Blueprint, snap *workspaceSnapshot) (BlueprintValidation, error) {
+	blueprintID := b.ID
 	// One memo for the whole validation: it writes nothing, so every check of
 	// the platform's host claims (domains, maintenance URIs) reads one index.
 	ctx = core.WithRequestMemo(ctx)
 	if repo == "" {
 		ctx = context.WithValue(ctx, unresolvedRepoKey{}, true)
 	}
-	source, ir, problems := compileBlueprintIRFor(bexYAML, suffix)
+	source, ir, problems := compileBlueprintIRFor(bexYAML, b.ResourceSuffix)
 	if len(problems) > 0 {
 		return BlueprintValidation{Errors: blueprintCompilerValidationErrors(problems)}, nil
 	}
-	st, err := parseCompiledStack(blueprintParseOverrides{repo: repo, branch: branch, containing: true}, source, ir)
+	st, err := parseCompiledStack(blueprintParseOverrides{repo: repo, branch: branch, containing: true, blueprintUpdate: blueprintUpdate(b)}, source, ir)
 	if grantErr := s.requireBlueprintValidationKeyGrants(ctx, ir, st, blueprintID); grantErr != nil {
 		return BlueprintValidation{}, grantErr
 	}
@@ -983,7 +989,12 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 			plan.Mode = "current_state"
 			plan.Actions = actionPlan.Actions
 			plan.TotalActions = len(actionPlan.Actions)
-			plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, actionPlan.Actions)
+		}
+		if blueprintUpdate(b) {
+			plan.RequiredManualEnvVars = []ManualEnvVar{}
+		} else {
+			plan.SyncFalseVars = syncFalseVarsFromBlueprintIR(ir)
+			plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, plan.Actions)
 		}
 		// Priced as the apply leaves it: an existing resource whose entry
 		// omits plan on the plan it keeps (w33/006).
@@ -1459,7 +1470,8 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 				preview.SuggestedName = name
 			}
 		}
-		validation, err = s.blueprintValidationWithSuffix(ctx, repo, branch, contents, selfID, preview.ResourceSuffix, snap)
+		creating := store.Blueprint{ID: selfID, ResourceSuffix: preview.ResourceSuffix, Status: store.BlueprintStatusCreated}
+		validation, err = s.validateBlueprintManifest(ctx, repo, branch, contents, creating, snap)
 	}
 	if err != nil {
 		return BlueprintPreview{}, err
@@ -2100,7 +2112,10 @@ const BlueprintAwaitingApprovalCode = "BLUEPRINT_AWAITING_APPROVAL"
 // It also returns the plan's actions, which the run records for its page
 // (w3/m678).
 func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, branch string, run store.BlueprintSync, manifest string, envVarValues map[string]string, snap *workspaceSnapshot) (store.Blueprint, *parsedStack, []BlueprintPlanAction, error) {
-	parsed, ir, err := compileStack(DeployRequest{Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest, EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix})
+	parsed, ir, err := compileStack(DeployRequest{
+		Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest,
+		EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix, blueprintUpdate: blueprintUpdate(b),
+	})
 	if err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
@@ -2378,6 +2393,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		Confirm:             confirm,
 		EnvVarValues:        envVarValues,
 		resourceSuffix:      b.ResourceSuffix,
+		blueprintUpdate:     blueprintUpdate(admitted),
 	}
 	var applyErr error
 	if prepared == nil {
@@ -3117,8 +3133,6 @@ func blueprintValidationPlanFromIR(ir BlueprintIR, st parsedStack) BlueprintVali
 	for _, group := range st.envGroups {
 		plan.EnvGroups = append(plan.EnvGroups, group.name)
 	}
-	plan.SyncFalseVars = syncFalseVarsFromBlueprintIR(ir)
-	plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, nil)
 	plan.TotalActions = len(plan.Services) + len(plan.Databases) + len(plan.KeyValue) + len(plan.EnvGroups)
 	return plan
 }

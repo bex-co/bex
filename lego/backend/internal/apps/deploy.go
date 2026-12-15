@@ -166,6 +166,7 @@ type DeployRequest struct {
 	resourceSuffix string
 	// One-step create can receive answers before the copy names are known.
 	acceptDeclaredServicePrompts bool
+	blueprintUpdate              bool // a later sync, even for resources it creates
 	// plannedActions is the admitted sync's stored plan_actions slice, so
 	// deployParsedStack records action_states parallel to it (w3/136).
 	plannedActions []BlueprintPlanAction
@@ -3188,7 +3189,7 @@ func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
 	}
 	st, err := parseCompiledStack(blueprintParseOverrides{
 		repo: req.Repo, branch: req.Branch, containing: req.ContainingSource,
-		envVarValues: req.EnvVarValues, declaredServiceNames: declaredNames,
+		envVarValues: req.EnvVarValues, declaredServiceNames: declaredNames, blueprintUpdate: req.blueprintUpdate,
 	}, source, ir)
 	if err != nil {
 		return parsedStack{}, BlueprintIR{}, err
@@ -3264,6 +3265,7 @@ type blueprintParseOverrides struct {
 	envVarValues         map[string]string
 	resourceKind         BlueprintResourceKind
 	declaredServiceNames map[string]string
+	blueprintUpdate      bool
 }
 
 // BlueprintEnvVarValueKey qualifies a sync:false value with the Blueprint
@@ -4559,10 +4561,17 @@ func classifyServiceEnv(overrides blueprintParseOverrides, a bexService) ([]appv
 			return nil, serviceEnv{}, atEnvEntry(i, fmt.Errorf("%w: %s envVars[%q]: invalid environment variable name (%s)",
 				core.ErrBadRequest, a.Name, e.Key, core.EnvKeyRule))
 		}
+		// Render ignores manual entries on updates. Exclude them before
+		// resolving seeds and sibling copies, including on new resources.
+		// References and generateValue keep their existing precedence.
+		manual := e.Sync != nil && !*e.Sync && !e.GenerateValue && e.FromDatabase == nil && e.FromService == nil
+		if overrides.blueprintUpdate && manual {
+			continue
+		}
 		// The value this entry stores: its literal, or the prompt answer a
 		// sync:false key without one seeds.
 		value := e.Value
-		if e.Sync != nil && !*e.Sync && !e.hasValue() {
+		if manual && !e.hasValue() {
 			value, _ = overrides.envVarValue(a.Name, e.Key)
 		}
 		if !core.ValidEnvValue(value) {
@@ -4581,7 +4590,7 @@ func classifyServiceEnv(overrides blueprintParseOverrides, a bexService) ([]appv
 			se.refVars = append(se.refVars, envRef{bexEnvVar: e, index: i})
 		case e.GenerateValue:
 			se.seedGenerates = append(se.seedGenerates, e.Key)
-		case e.Sync != nil && !*e.Sync:
+		case manual:
 			// A literal seeds immediately; an omitted value is a create-time prompt
 			// that DeployRequest.EnvVarValues may seed exactly once.
 			if e.hasValue() {

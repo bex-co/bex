@@ -99,6 +99,16 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
     read = { sync: waitingSync, error: undefined };
   });
 
+  it("approves a new service without secret fields when the plan asks for none", async () => {
+    read.sync = { ...waitingSync, requiredManualEnvVars: [] };
+    const user = userEvent.setup();
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+
+    expect(screen.queryByLabelText(/api: /)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith({});
+  });
+
   it("reveals on focus/hover, masks on blur, toggles visibility, generates random values, and submits them", async () => {
     const user = userEvent.setup();
     render(<BlueprintSyncPage syncId="exe-wait" />);

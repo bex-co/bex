@@ -479,3 +479,34 @@ services:
 		t.Fatalf("parse of a copy cycle = %v, want the cycle refusal", err)
 	}
 }
+
+func TestBlueprintManualEnvCopiesUseOnlyLiveValuesOnUpdate(t *testing.T) {
+	svc, _, ctx, id := approvedBlueprint(t, recreateManifest)
+	sec := &secrets.Service{Base: svc.Base, Store: newMemKV()}
+	svc.EnvSeeder, svc.EnvNames, svc.EnvCopier = sec, sec, secrets.NewEnvCopier(sec)
+	const update = recreateManifest + `    envVars:
+      - {key: TOKEN, value: ignored, sync: false}
+  - name: consumer
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPIED
+        fromService: {type: web, name: api, envVarKey: TOKEN}
+`
+	if _, err := svc.SyncBlueprint(ctx, id, "tea-a", update, "", nil); err == nil || !strings.Contains(err.Error(), "has no such variable") {
+		t.Fatalf("copy missing TOKEN: %v", err)
+	}
+	if _, err := sec.SetEnvVar(ctx, "api", "TOKEN", secrets.EnvVarWrite{Value: "edited", ValueSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SyncBlueprint(ctx, id, "tea-a", update, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for service, key := range map[string]string{"api": "TOKEN", "consumer": "COPIED"} {
+		got, err := sec.GetEnvVar(ctx, service, key)
+		if err != nil || got.Value != "edited" {
+			t.Fatalf("%s %s: %v, %v", service, key, got, err)
+		}
+	}
+}

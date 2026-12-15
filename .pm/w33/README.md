@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m1144** — [Ask for manual secrets only when creating a Blueprint](m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14
+- [x] **m1144** — [Ask for manual secrets only when creating a Blueprint](done/m1144/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 1, 2026-12-14 — **DONE 2026-12-14**. Only the initial setup prompts for manual values. Later syncs skip manual entries on added and recreated resources too.
 
 - [ ] **m1145** — [Refresh Blueprint port references only on sync](m1145/README.md) (7 tasks) ← w33 Blueprint environment brainstorm, item 2, 2026-12-14
 
