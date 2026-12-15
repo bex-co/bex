@@ -100,7 +100,7 @@ One component serves web services, private services, background workers, cron jo
 | Auto-Deploy | present (toggle) | unchanged |
 | Build Filters | static sites only | every repository-backed type |
 
-**No Port field ([w1/m1128](../../.pm/w1/m1128/README.md), 2026-12-15).** Render's create form has no port field: Render's bundle has none on any service page (read 2026-12-14), and a service serves on `PORT` ("You can override this value by setting the environment variable", [render.com/docs/web-services](https://render.com/docs/web-services)). bex's form had kept its own Port row beside the start command since w4/m121; it is gone, the Existing Image tab no longer explains a port, and `createService` is sent no port for any type or source. A `PORT` typed into the form's environment is sent as a variable like any other.
+**No Port field ([w1/m1128](../../.pm/w1/blocked/m1128/README.md), 2026-12-15).** Render's create form has no port field: Render's bundle has none on any service page (read 2026-12-14), and a service serves on `PORT` ("You can override this value by setting the environment variable", [render.com/docs/web-services](https://render.com/docs/web-services)). bex's form had kept its own Port row beside the start command since w4/m121; it is gone, the Existing Image tab no longer explains a port, and `createService` is sent no port for any type or source. A `PORT` typed into the form's environment is sent as a variable like any other.
 
 ## The image check (isDeployableImage)
 
