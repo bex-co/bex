@@ -1039,7 +1039,16 @@ sg --detach && fail "--detach without a base ref must be a usage error"
 
 # running: a gh that takes a few seconds holds the run open.
 stub "[$(r success completed 10)]"
-printf '#!/bin/sh\nsleep 4\ncat "%s"\n' "$tmp/runs.json" >"$tmp/gh"
+cat >"$tmp/gh" <<STUB
+#!/bin/sh
+# The status writer ignores hangups. The commands it starts must not inherit
+# that disposition (internal/sandbox's exec tests inspect shell traps).
+python3 -B -c 'import signal
+if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
+    open("$tmp/ignored-hup", "w").close()'
+sleep 4
+cat "$tmp/runs.json"
+STUB
 chmod +x "$tmp/gh"
 sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
 grep -qx "state=running" "$tmp/out" || fail "--detach must print state=running: $(cat "$tmp/out")"
@@ -1051,8 +1060,10 @@ status_is 2 running
 rc=0
 sg --detach HEAD || rc=$?
 [ "$rc" = 3 ] || fail "a second --detach while running: want exit 3, got $rc"
-# passed: the verdict holds for HEAD's tree.
+# The detached gate survives a hangup without changing what the tests see.
+kill -HUP "$(sed -n 's/^pid=//p' "$BEX_SHIP_GATES_STATUS_FILE")"
 wait_state passed
+[ ! -f "$tmp/ignored-hup" ] || fail "detached commands inherited ignored SIGHUP"
 status_is 0 passed
 grep -qx "exit=0" "$tmp/out" || fail "passed status lacks exit=0: $(cat "$tmp/out")"
 # passed for another tree is stale, not a pass.

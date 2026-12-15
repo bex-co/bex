@@ -232,7 +232,14 @@ if [ "$detach" = 1 ]; then
     st_pid=$BASHPID
     status_write running ""
     rc=0
-    BEX_SHIP_GATES_DETACHED=1 bash "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
+    # Keep the status writer alive on hangup. Give the gate its own session
+    # so commands it tests see normal signals, including Python's ignored PIPE.
+    BEX_SHIP_GATES_DETACHED=1 python3 -B -c '
+import os, signal, sys
+os.setsid()
+for sig in (signal.SIGHUP, signal.SIGPIPE):
+    signal.signal(sig, signal.SIG_DFL)
+os.execvp("bash", ["bash", *sys.argv[1:]])' "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
     if [ "$rc" = 0 ]; then status_write passed "$(date +%s)" 0; else status_write failed "$(date +%s)" "$rc"; fi
   ) >/dev/null 2>&1 </dev/null &
   disown $! 2>/dev/null || true
