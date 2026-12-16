@@ -156,11 +156,13 @@ spec:
     - expression: >-
         object.spec.containers.all(c, c.?volumeMounts.orValue([]).all(m,
           !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim)) ||
-          m.?subPath.orValue('').matches('^sfs-[0-9a-v]{20}$'))) &&
+          (m.?subPath.orValue('').matches('^sfs-[0-9a-v]{20}$') &&
+          m.mountPath != '/' && m.mountPath != '/opt' && m.mountPath != '/tmp' &&
+          !m.mountPath.matches('^/(opt/opensandbox|tmp/\\.bex-keep)(/.*)?$')))) &&
         object.spec.?initContainers.orValue([]).all(c, c.?volumeMounts.orValue([]).all(m,
           !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim))))
       reason: Forbidden
-      message: a sandbox container mounts the shared-filesystems claim only at shared filesystems' directories (subPath sfs-<id>, one per mount), and init containers never mount it
+      message: a sandbox container mounts the shared-filesystems claim only at shared filesystems' directories (subPath sfs-<id>, one per mount), never at, inside, or over (a parent of) the runtime's /opt/opensandbox or /tmp/.bex-keep mounts, and init containers never mount it
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

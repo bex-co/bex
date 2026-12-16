@@ -211,8 +211,8 @@ func cleanMountPath(raw string) (string, error) {
 		}
 	}
 	for _, dir := range runtimeMounts {
-		if within(clean, dir) {
-			return "", refuse(fmt.Sprintf("must not be %s or inside it, where the sandbox runtime keeps its own files", dir))
+		if within(clean, dir) || within(dir, clean) {
+			return "", refuse(fmt.Sprintf("must not be %s, inside it, or over it (a parent of it), where the sandbox runtime keeps its own files", dir))
 		}
 	}
 	return clean, nil
