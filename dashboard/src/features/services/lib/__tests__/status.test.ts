@@ -778,6 +778,12 @@ describe("deriveStatus", () => {
     expect(isSleeping(s)).toBe(true);
   });
 
+  it("shows an untiered Hibernated App as Sleeping (its plan arrives as \"\")", () => {
+    const s = svc({ suspended: false, phase: "Hibernated", plan: "" });
+    expect(deriveStatus(s)).toEqual({ key: "sleeping", variant: "secondary" });
+    expect(isSleeping(s)).toBe(true);
+  });
+
   it("does not treat a suspended or running App as sleeping", () => {
     expect(isSleeping(svc({ suspended: true, phase: "Hibernated" }))).toBe(
       false,

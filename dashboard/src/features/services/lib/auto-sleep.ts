@@ -6,11 +6,12 @@ import { isWebServiceType } from "@/features/services/lib/service-type";
 
 /**
  * Whether an App on this plan auto-sleeps at all. Only the free tier sleeps
- * (paid tiers are always-on — w1/m4); an untiered bare-CR App (plan null)
- * defaults to free in the operator, so it sleeps too.
+ * (paid tiers are always-on — w1/m4); an untiered bare-CR App defaults to
+ * free in the operator, so it sleeps too. Its plan reaches here as null
+ * (absent) or "" (bex-api's spelling of an omitted plan), never "free".
  */
 export function planSleeps(plan: string | null): boolean {
-  return plan === null || plan === "free";
+  return plan === null || plan === "" || plan === "free";
 }
 
 /**

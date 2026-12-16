@@ -21,6 +21,9 @@ describe("auto-sleep eligibility", () => {
 
   it("also requires a free or untiered plan", () => {
     expect(autoSleepEligible("web_service", null)).toBe(true);
+    // bex-api omits the plan of an untiered App as "" on the wire (its view
+    // omits Plan for an empty tier), and the operator sleeps that App.
+    expect(autoSleepEligible("web_service", "")).toBe(true);
     expect(autoSleepEligible("web_service", "free")).toBe(true);
     expect(autoSleepEligible("web_service", "starter")).toBe(false);
     expect(autoSleepEligible("private_service", "free")).toBe(false);
@@ -30,6 +33,7 @@ describe("auto-sleep eligibility", () => {
 describe("planSleeps", () => {
   it("is true only for free/untiered plans (paid tiers stay always-on)", () => {
     expect(planSleeps(null)).toBe(true); // untiered bare CR defaults to free
+    expect(planSleeps("")).toBe(true); // the wire's spelling of that omission
     expect(planSleeps("free")).toBe(true);
     expect(planSleeps("starter")).toBe(false);
     expect(planSleeps("pro_plus")).toBe(false);
