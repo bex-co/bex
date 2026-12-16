@@ -1,6 +1,6 @@
 # w22 · m1176 — The Metrics page's request and latency charts answer from Loki in under 1.5 s, and a 7-day range never times out
 
-**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 waits for production's pin to carry it, then times the busiest services' reads and, 7 days on, the `metrics` p95)
+**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 step 1 timed on production 2026-12-16, its step 2 reads the `metrics` p95 after 2026-12-22T09:28Z)
 
 ## Tasks (in order)
 
@@ -37,6 +37,41 @@ Total: **8 tasks, ~5h50m**.
 - **Expected on production.** Local Loki 3.6.7 with production's config: a 7-day read of 370,000 lines went from 4.21 s (count) and 4.36 s (p90) to 1.70 s and 1.96 s cold, a 12-hour read of 212,000 lines from 1.28 s and 1.39 s as one clipped read to 0.61 s and 0.69 s split, and with the cache a poll 5 or 30 s later answers in 0.02 to 0.04 s. Production's figures were higher (6.8 s at 12 hours): Loki ran at its 1-core limit there.
 - **Restart.** Argo's sync of `loki.yaml` rolls Loki's single pod once: log reads and the request charts fail while it restarts, and the log shipper holds lines in its WAL until Loki is back. A single-binary Loki reads its config only at start.
 - **For t004.** Time the reads when no other heavy query runs, and read Loki's CPU and memory: the cache adds up to 100 MB to a 615 MB 7-day peak. A cached result is kept 12 hours, so a request line reaching Loki more than 10 minutes late can be missing from a chart read before it arrived for up to 12 hours (ADR010).
+
+## Unblock record (2026-12-16, `/loopx w22`): Loki has run the change since 2026-12-15T09:27Z, and t004's reads are timed
+
+- **Affected:** t004 (step 1 done, step 2 waits), then t005 and t008. **Source:** verified evidence, no user decision.
+- **The pin gate holds.** Pin `14b240d06635` (commit `f1b49e891e`) carries `e65ee82b85`, as did `e65ee82b85b8` (`02e4a6c9e7`, 10:00Z), the first pin to carry it.
+- **When Loki took the change.** Argo applies `deploy/gitops/base/loki.yaml` from main, so the pin does not date it.
+  - StatefulSet revision `loki-dbbf64986` (the new config checksum, 3 CPU and 1536 MiB limits) was created at 2026-12-15T09:25:53Z. Its pod's container started at 09:26:06Z and was Ready by 09:27:15Z (kube-state-metrics); until then the 1-core pod of 2026-12-14T07:00Z ran.
+  - The pod was recreated at 12:45:14Z on the same revision, when Alertmanager, kube-state-metrics and Prometheus restarted too: no config change.
+  - The running config has `cache_results: true`, an embedded results cache of 100 MB kept 12 h, and `max_cache_freshness_per_query: 10m`.
+  - So the 7 days of point 3 run from 2026-12-15T09:28Z to 2026-12-22T09:28Z.
+- **Method (t004 step 1).**
+  - The reads are bex-api's own `NewLokiRequestMetricsSource` with the dashboard's windows: 12 h at a 300 s step and 7 days at 5,040 s (`dashboard/src/features/metrics/lib/range.ts`), and p90 latency, the Network card's default.
+  - They ran from a workstation through a port-forward to production Loki, on pooled connections: each call carried about 0.18 s of round trip that bex-api, in the cluster, does not pay. Loki's own time is given beside it.
+  - A **cold** read is one Loki's results cache holds nothing for: its query was made unique with `type=~"request|<nonce>"`, which selects the same streams, and Loki's stats showed no cache entry found. Loki honours no `Cache-Control: no-cache` here. The plain query's first read was cold too: nobody had read it in 12 h.
+  - "Both at once" reads the requests and latency charts together, as the Network card does.
+  - Timed 2026-12-16T05:50Z to 06:03Z. Loki used 0.03 cores in the 30 minutes before. The busiest and second busiest request-log services over the last day are both bex's own, with 450,000 and 118,000 request lines a day; they are named here by rank. The second busiest of the before row had about 53,000 a day, so that row compares a busier service with it.
+  - The harness was a throwaway test file and is not committed. To repeat it, call `NewLokiRequestMetricsSource(<Loki URL>, client)` with `RequestMetricsRequest{Namespace, App, Metric, Quantile: 0.9, Start: now-span, End: now, Resolution: step}`, with a client whose transport records each call's time and Loki's `data.stats`.
+
+| Service, range | Lines read | Requests alone, cold | p90 latency alone, cold | Both at once, cold (requests / latency) | Polls 5 and 30 s later | Before (one read) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Busiest, 12 h | 281,000 | 1.04–1.56 s, 4 runs (Loki 0.81–1.11 s) | 1.07–1.16 s, 5 runs (Loki 0.89–0.98 s) | 1.74 / 1.91, 2.91 / 3.07, 1.59 / 2.07, 2.62 / 1.70 s (Loki 1.41–2.32 s) | 0.32–0.42 s | 6.8 s |
+| Busiest, 7 days | 5,590,000 | 14.5, 14.0 s (Loki 14.3, 13.8 s) | 17.1, 17.0 s (Loki 16.9, 16.8 s) | 24.2 / **31.1 s** (Loki 24.0 / 30.9 s) | 0.69–0.78 s | over 60 s |
+| Second busiest, 12 h | 128,000 | 0.88, 0.67 s | 0.69, 0.70 s | 1.21 / 0.87 s | 0.39–0.45 s | 1.9 s |
+| Second busiest, 7 days | 1,500,000 | 5.37, 3.80 s | 4.96, 4.77 s | 6.38 / 9.25 s | 0.38–0.43 s | 20 to 22 s |
+
+- **Against point 2.**
+  - **12 hours: holds for a read alone and for every poll**, not for the page's first cold open. The busiest service's reads take at most 1.56 s alone from the workstation, the one over 1.5 s on a fresh port-forward stream, and 1.11 s in Loki (before: 6.8 s). Polls take 0.32 to 0.42 s. Opened together cold, the two reads take 1.9 to 3.1 s.
+  - **7 days: does not hold for the busiest service.** Alone, its reads take 14 to 17 s (before: over 60 s), inside GraphQL's 25 s budget (`gqlExecTimeout`) but over 10 s. Opened together, the latency read took 31.1 s, past that budget and bex-api's 30 s Loki client timeout, so the latency chart's first 7-day read on that service still fails. The second busiest holds, at most 9.3 s. Polls hold at every range: the cache answers the whole buckets.
+  - **Why.** The scan is CPU-bound. During the 7-day reads Loki used 2.5 to 2.65 of its 3 cores and was CFS-throttled in 34% to 48% of periods. It read about 400,000 lines a second for a count and 330,000 with `| json latency_ns="Duration"`. A read alone already uses every core, so two at once take about twice as long. Its 4-core node has 90% of its memory requested, so the limit cannot rise much. Memory peaked at 700 MiB of 1536 MiB.
+  - **The item that follows** is [w22/102](../../102.md): the busiest service's 7-day reads, and the first cold open of both charts at 12 hours.
+- **Early `metrics` reading.** From 2026-12-15T09:28Z to 2026-12-16T06:00Z: 36 calls, p50 0.018 s, p95 0.226 s, p99 0.41 s, mean 0.049 s (`bex_api_graphql_operation_duration_seconds`, every bex-api pod). This is not point 3's 7-day reading.
+- **Next, from 2026-12-22T09:28Z:**
+  - t004 step 2 reads the `metrics` operation's p95 and p99 over 2026-12-15T09:28Z to 2026-12-22T09:28Z against the before figures (point 3).
+  - In a QA session in `bex-canary`, it also times the CPU and memory charts from the page opening.
+  - Then t005 and t008. Point 2's 7-day half is named as carried by w22/102, as t004's acceptance allows.
 
 ## Source + Goal linkage
 
