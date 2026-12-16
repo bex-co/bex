@@ -346,14 +346,18 @@ func addSandboxUsage(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID, kin
 	var total int64
 	for _, chunk := range chunks {
 		var unbilled bool
-		err := tx.QueryRow(ctx, `
+		err := addToOpenUsageHour(kind, ResourceKindSandbox, chunk.window, func(window time.Time) (bool, error) {
+			err := tx.QueryRow(ctx, `
 				INSERT INTO usage_hourly
 				    (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity, unbilled)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 				ON CONFLICT (resource_kind, service_id, kind, tier, window_start)
 				DO UPDATE SET quantity = usage_hourly.quantity + EXCLUDED.quantity
+				WHERE `+usageRowOpenSQL+`
 				RETURNING unbilled`,
-			workspaceID, sandboxID, kind, tier, ResourceKindSandbox, chunk.window, chunk.quantity, chunk.unbilled).Scan(&unbilled)
+				workspaceID, sandboxID, kind, tier, ResourceKindSandbox, window, chunk.quantity, chunk.unbilled).Scan(&unbilled)
+			return !rowMissing(err), ignoreRowMissing(err)
+		})
 		if err != nil {
 			return total, err
 		}

@@ -345,13 +345,26 @@ func addObjectStorageUsageTx(ctx context.Context, tx pgx.Tx, workspaceID, kind s
 	if quantity <= 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
-		SELECT t.id, t.id, $2, '', $3, $4, $5 FROM tenants t WHERE t.id = $1
-		ON CONFLICT (resource_kind, service_id, kind, tier, window_start)
-		DO UPDATE SET quantity = usage_hourly.quantity + EXCLUDED.quantity`,
-		workspaceID, kind, ResourceKindObjectStorage, window.UTC().Truncate(time.Hour), quantity)
-	return err
+	return addToOpenUsageHour(kind, ResourceKindObjectStorage, window.UTC().Truncate(time.Hour), func(window time.Time) (bool, error) {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
+			SELECT t.id, t.id, $2, '', $3, $4, $5 FROM tenants t WHERE t.id = $1
+			ON CONFLICT (resource_kind, service_id, kind, tier, window_start)
+			DO UPDATE SET quantity = usage_hourly.quantity + EXCLUDED.quantity
+			WHERE `+usageRowOpenSQL,
+			workspaceID, kind, ResourceKindObjectStorage, window, quantity)
+		if err != nil || tag.RowsAffected() == 1 {
+			return err == nil, err
+		}
+		// No row written: the workspace is gone (nothing to add to), or its row
+		// is exported.
+		var exported bool
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM usage_hourly
+			WHERE resource_kind = $1 AND service_id = $2 AND kind = $3 AND tier = '' AND window_start = $4)`,
+			ResourceKindObjectStorage, workspaceID, kind, window).Scan(&exported)
+		return !exported, err
+	})
 }
 
 // ObjectStorageEgressSince is the bytes every workspace read out of object

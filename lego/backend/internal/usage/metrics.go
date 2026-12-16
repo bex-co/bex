@@ -32,6 +32,7 @@ import (
 // stops publishing.
 type Metrics struct {
 	oldestUnmetered *prometheus.GaugeVec
+	lateWrites      prometheus.Gauge
 }
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
@@ -41,7 +42,11 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help: "Start, in Unix seconds, of the oldest hour per coverage source that the rollup can still meter but has not; 0 when every hour inside the 48 h catch-up window is metered. An hour past that window is skipped for good.",
 		}, []string{"source"}),
 	}
-	registerer.MustRegister(m.oldestUnmetered)
+	m.lateWrites = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "bex", Subsystem: "usage", Name: "late_write_records",
+		Help: "Rows in usage_late_writes: writes the usage_hourly trigger kept off an exported row after they bypassed the Go guards (w2/m1203). It only grows; alert on its increase.",
+	})
+	registerer.MustRegister(m.oldestUnmetered, m.lateWrites)
 	return m
 }
 
@@ -71,6 +76,11 @@ func (s *Service) publishUnmeteredHours(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, unmeteredReadTimeout)
 	defer cancel()
 	now := s.Now().UTC()
+	if n, err := s.Store.UsageLateWriteRecords(ctx); err != nil {
+		log.Printf("usage: read late-write records: %v", err)
+	} else {
+		s.Metrics.lateWrites.Set(float64(n))
+	}
 	oldest, err := s.oldestFillableHoles(ctx, now)
 	if err != nil {
 		log.Printf("usage: read oldest unmetered hours: %v", err)

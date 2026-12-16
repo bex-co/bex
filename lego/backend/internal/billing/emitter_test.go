@@ -260,8 +260,8 @@ func TestEmitOnceFloorAndSealHorizon(t *testing.T) {
 	if wantFloor := now.Add(-BackfillHorizon); !c.floor.Equal(wantFloor) {
 		t.Errorf("floor = %s, want %s (now − 34d, epoch unset)", c.floor, wantFloor)
 	}
-	if wantSeal := now.Add(-DefaultSealHours); !c.sealBefore.Equal(wantSeal) {
-		t.Errorf("sealBefore = %s, want %s (now − 48h)", c.sealBefore, wantSeal)
+	if wantSeal := now.Truncate(time.Hour).Add(-DefaultSealHours - time.Hour); !c.sealBefore.Equal(wantSeal) {
+		t.Errorf("sealBefore = %s, want %s (the hour's start − 49h: no hour a catch-up can write)", c.sealBefore, wantSeal)
 	}
 	if c.requirePaymentMethod {
 		t.Error("default emitter unexpectedly enabled payment-method withholding")

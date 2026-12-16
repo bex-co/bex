@@ -101,6 +101,8 @@ type memUsageStore struct {
 	egressIdentityErr     error
 	egressIdentityRecords int
 	routerHistory         func(string, time.Time) ([]string, error)
+	// lateWrites is what UsageLateWriteRecords answers.
+	lateWrites int64
 	// holes is what UnmeteredUsageHoles answers, or holesErr fails it;
 	// closedAtLast captures each CloseUsageSourceStreamsAtLastReading call.
 	holes        []store.UsageHole
@@ -123,6 +125,12 @@ func (m *memUsageStore) UnmeteredUsageHoles(_ context.Context, _ time.Time) ([]s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.holes), m.holesErr
+}
+
+func (m *memUsageStore) UsageLateWriteRecords(context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lateWrites, nil
 }
 
 func (m *memUsageStore) AppRouterNamesSince(_ context.Context, id string, since time.Time) ([]string, error) {

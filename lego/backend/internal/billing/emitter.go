@@ -203,12 +203,23 @@ func (e *Emitter) fastSeal() time.Duration {
 	return e.FastSeal
 }
 
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
 // seal is the outbox finality horizon at now. fastOnly leaves Before at the
 // zero time, so only the fast kinds can qualify.
 func (e *Emitter) seal(now time.Time, fastOnly bool) store.UsageSeal {
 	seal := store.UsageSeal{FastKinds: e.activeFastKinds(), HoldKinds: e.HoldKinds}
 	if !fastOnly {
-		seal.Before = now.Add(-e.SealHours)
+		// SealHours is a minimum: the seal also stays clear of every hour the
+		// catch-up can still write, which now - 48 h does not (the App
+		// catch-up reaches the hour starting at now - 48 h rounded down, the
+		// disk catch-up one more), so a row's export is final by construction.
+		seal.Before = earlier(now.Add(-e.SealHours), store.UsageSettledBefore(now))
 	}
 	if len(seal.FastKinds) > 0 {
 		seal.FastBefore = now.Add(-e.fastSeal())

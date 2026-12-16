@@ -201,8 +201,8 @@ func TestFastPassExportsCostRowsWithoutTheSeal(t *testing.T) {
 	// is caught up hourly.
 	st.selCalls = nil
 	e.emitOnce(context.Background(), false)
-	if full := st.selCalls[0].seal; !full.Before.Equal(now.Add(-48*time.Hour)) || !full.FastBefore.Equal(seal.FastBefore) {
-		t.Fatalf("full pass seal = %+v, want the 48h horizon plus the fast horizon", full)
+	if full := st.selCalls[0].seal; !full.Before.Equal(now.Truncate(time.Hour).Add(-49*time.Hour)) || !full.FastBefore.Equal(seal.FastBefore) {
+		t.Fatalf("full pass seal = %+v, want the settled horizon (49h, hour-aligned) plus the fast horizon", full)
 	}
 }
 

@@ -297,6 +297,7 @@ func main() {
 	metricRegistry := prometheus.NewRegistry()
 	metricRegistry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	billingMetrics := billing.NewMetrics(metricRegistry)
+	store.RegisterUsageWriteMetrics(metricRegistry)
 	pushMetrics := notifications.NewPushMetrics(metricRegistry)
 	webhookMetrics := webhooks.NewMetrics(metricRegistry)
 	// Shared by Completer, Service, and ModelAuthFailer (w5/m81 + w5/m88). Created
@@ -501,6 +502,9 @@ func main() {
 		// either, and the tier ceiling alone binds.
 		deps.AgentSpendCharging = thresholdCharges != nil
 
+		// One replica meters at a time: both reading a cursor before either
+		// writes double-bills an hour whose served tier differs (w2/m1203).
+		usageSvc.Exclusive = st.RunExclusive
 		go usageSvc.Run(ctx)
 
 		// Audit log retention (w4/m10 + w2/m39): purges audit_events and SSH

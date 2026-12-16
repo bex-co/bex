@@ -79,6 +79,8 @@ type UsageStore interface {
 	CurrentUsageCoverage(ctx context.Context, workspaceID string, now time.Time) (store.UsageCoverage, error)
 	// Every coverage stream's oldest unmetered hour, fleet-wide (w6/m334).
 	UnmeteredUsageHoles(ctx context.Context, now time.Time) ([]store.UsageHole, error)
+	// UsageLateWriteRecords counts the writes the database kept off exported rows.
+	UsageLateWriteRecords(ctx context.Context) (int64, error)
 	LatestUsageWindow(ctx context.Context, resourceKind, serviceID, kind string) (time.Time, error)
 	// The provisioned-disk meter reads control-plane rows rather than the
 	// cluster, so it needs its own window integration and its own cursor.
@@ -130,6 +132,9 @@ type Service struct {
 	Billing BillingReader
 	// Metrics publishes the rollup's unmetered-hour ages; nil publishes nothing.
 	Metrics *Metrics
+	// Exclusive runs a pass on one replica at a time (store.PGStore.RunExclusive);
+	// nil runs every pass, which is right for one replica.
+	Exclusive func(ctx context.Context, name string, fn func(context.Context) error) (bool, error)
 	// billingCache memoizes the Stripe reads BillingFor makes, keyed by
 	// (tenant, period), for a short TTL: /v1/usage is polled (dashboard every 60s)
 	// across three surfaces, but the billing figure only moves ~hourly, so this
@@ -652,9 +657,6 @@ func summarise(workspaceID string, rows []store.UsageSummaryRow) Summary {
 
 // --- Metering + retention loop ---
 
-// Interval is the default rollup cadence.
-const Interval = time.Hour
-
 // CompactInterval is the default retention-compaction cadence (w8/m4). Daily
 // is plenty: eligibility only changes at month boundaries.
 const CompactInterval = 24 * time.Hour
@@ -679,15 +681,47 @@ const catchupLimit = store.UsageCatchupWindow
 const CatchupWindow = catchupLimit
 
 // Run is the metering + retention loop: catches up missed windows on startup,
-// rolls up every Interval, and compacts spent months every CompactInterval,
-// until ctx is cancelled. Only call when Store is set; with PromBase empty the
-// metering side is skipped and only compaction runs.
+// rolls up shortly after every hour boundary (RollupOffset past it), and
+// compacts spent months every CompactInterval, until ctx is cancelled. Only
+// call when Store is set; with PromBase empty the metering side is skipped and
+// only compaction runs.
 func (s *Service) Run(ctx context.Context) {
-	s.RunWithIntervals(ctx, Interval, CompactInterval)
+	s.RunWithIntervals(ctx, RollupOffset, CompactInterval)
 }
 
-// RunWithIntervals is like Run but with explicit cadences — for tests.
-func (s *Service) RunWithIntervals(ctx context.Context, rollup, compact time.Duration) {
+// RollupOffset is how long after an hour boundary the rollup ticks, so
+// Prometheus has the closed hour's last scrapes (w2/m1203).
+const RollupOffset = 2 * time.Minute
+
+// RollupLockName is the cross-replica advisory lock the catch-up and every
+// rollup tick run under.
+const RollupLockName = "usage:rollup"
+
+// nextRollupTick is the first hour boundary plus offset strictly after now.
+func nextRollupTick(now time.Time, offset time.Duration) time.Time {
+	t := now.UTC().Truncate(time.Hour).Add(offset)
+	for !t.After(now) {
+		t = t.Add(time.Hour)
+	}
+	return t
+}
+
+// exclusive runs fn on one bex-api replica at a time: a replica that does not
+// get the lock skips the pass and the holder covers it. With no Exclusive
+// wired (one replica, or a test) fn always runs.
+func (s *Service) exclusive(ctx context.Context, fn func(context.Context)) {
+	if s.Exclusive == nil {
+		fn(ctx)
+		return
+	}
+	if _, err := s.Exclusive(ctx, RollupLockName, func(ctx context.Context) error { fn(ctx); return nil }); err != nil {
+		log.Printf("usage: rollup lock: %v", err)
+	}
+}
+
+// RunWithIntervals is like Run but with an explicit rollup offset past each
+// hour boundary and compaction cadence, for tests.
+func (s *Service) RunWithIntervals(ctx context.Context, offset, compact time.Duration) {
 	// The rollup tick runs whenever anything is meterable. Prometheus-backed
 	// meters (instance, egress, build, datastore storage) stay structurally off
 	// without a Prometheus base — catchUp and rollup skip them — but the
@@ -695,13 +729,12 @@ func (s *Service) RunWithIntervals(ctx context.Context, rollup, compact time.Dur
 	// has to keep billing while the cluster or Prometheus is unreachable
 	// (docs/ADR082-persistent-disks.md D9). Gating the whole loop on
 	// Prometheus would silently stop charging for volumes that still exist.
-	rollupTicker := time.NewTicker(rollup)
-	defer rollupTicker.Stop()
-	rollupC := rollupTicker.C
+	rollupTimer := time.NewTimer(time.Until(nextRollupTick(s.Now(), offset)))
+	defer rollupTimer.Stop()
 	// Published before the catch-up too, so a restart reports what the store
 	// holds instead of nothing until the catch-up ends.
 	s.publishUnmeteredHours(ctx)
-	s.catchUp(ctx)
+	s.exclusive(ctx, s.catchUp)
 	s.publishUnmeteredHours(ctx)
 	compactTicker := time.NewTicker(compact)
 	defer compactTicker.Stop()
@@ -710,9 +743,11 @@ func (s *Service) RunWithIntervals(ctx context.Context, rollup, compact time.Dur
 		select {
 		case <-ctx.Done():
 			return
-		case t := <-rollupC:
-			s.rollup(ctx, t)
+		case <-rollupTimer.C:
+			now := s.Now()
+			s.exclusive(ctx, func(ctx context.Context) { s.rollup(ctx, now) })
 			s.publishUnmeteredHours(ctx)
+			rollupTimer.Reset(time.Until(nextRollupTick(s.Now(), offset)))
 		case <-compactTicker.C:
 			s.compact(ctx)
 		}

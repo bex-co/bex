@@ -295,6 +295,7 @@ func (s *PGStore) UpsertUsageWindow(ctx context.Context, kind, source string, wi
 
 type usageSourceExecer interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 func upsertUsageRows(ctx context.Context, exec usageSourceExecer, rows []HourlyRow) error {
@@ -309,13 +310,30 @@ func upsertUsageRows(ctx context.Context, exec usageSourceExecer, rows []HourlyR
 // upsertUsageHourly is UpsertUsageHourly inside the caller's transaction.
 func upsertUsageHourly(ctx context.Context, exec usageSourceExecer, row HourlyRow) error {
 	rk := NormalizeResourceKind(row.ResourceKind)
-	if _, err := exec.Exec(ctx, `
+	tag, err := exec.Exec(ctx, `
 		INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (resource_kind, service_id, kind, tier, window_start)
-		DO UPDATE SET quantity = EXCLUDED.quantity`,
-		row.WorkspaceID, row.ServiceID, row.Kind, row.Tier, rk, row.WindowStart, row.Quantity); err != nil {
+		DO UPDATE SET quantity = EXCLUDED.quantity
+		WHERE `+usageRowOpenSQL,
+		row.WorkspaceID, row.ServiceID, row.Kind, row.Tier, rk, row.WindowStart, row.Quantity)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// The row was attempted or emitted: leave it as Stripe saw it. A rewrite
+		// that would not have changed it (a re-meter of the same hour) is no
+		// breach, so only a differing quantity is counted.
+		var exported int64
+		if err := exec.QueryRow(ctx, `
+			SELECT quantity FROM usage_hourly
+			WHERE resource_kind = $1 AND service_id = $2 AND kind = $3 AND tier = $4 AND window_start = $5`,
+			rk, row.ServiceID, row.Kind, row.Tier, row.WindowStart).Scan(&exported); err != nil {
+			return err
+		}
+		if exported != row.Quantity {
+			countUsageWriteAfterExport(row.Kind, usageWriteRefused, rk, row.WindowStart)
+		}
 	}
 	for _, observation := range row.SourceHealth {
 		if err := upsertUsageSourceObservation(ctx, exec, UsageSourceRecord{
@@ -653,6 +671,13 @@ const UsageCatchupWindow = 48 * time.Hour
 // window, not the next one), so the boundary takes that hour too.
 func usageSettledBefore(latestClosed time.Time) time.Time {
 	return latestClosed.Add(-UsageCatchupWindow - time.Hour)
+}
+
+// UsageSettledBefore is usageSettledBefore at the hour containing now: no
+// meter writes an hour that started before it, so an export seal at or before
+// it never overlaps the catch-up (w2/m1203).
+func UsageSettledBefore(now time.Time) time.Time {
+	return usageSettledBefore(now.UTC().Truncate(time.Hour))
 }
 
 // evaluateStreamCoverage walks one stream's expected window range and reports

@@ -2221,6 +2221,30 @@ groups:
           summary: "{{ $labels.source }} usage has an hour unmetered for over 24h"
           description: "The usage rollup has not metered an hour of the {{ $labels.source }} source for more than 24h. Once that hour is past the 48h catch-up window it is skipped for good: never billed, and Metered through passes it (w4/496). Restore the source (Prometheus, the meter behind it, or bex-api's rollup) within the next day; the next hourly pass meters the hour. Runbook: docs/ADR023-usage-metering.md (Degraded hours and the watermark)"
 
+      # An exported usage_hourly row is final (w2/m1203, ADR040 section 3). Go
+      # writers refuse such a row (overwrites) or move the amount to the open
+      # hour (additions); a database trigger keeps the row if a write
+      # bypasses both. Counters are summed across replicas; the trigger's
+      # record count is shared database state, collapsed with max.
+      - alert: UsageWriteReachedExportedRow
+        expr: |
+          sum(increase(bex_usage_write_after_export_total{outcome="refused"}[1h])) > 0
+            or
+          max(delta(bex_usage_late_write_records[2h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A usage write reached a row already exported to Stripe"
+          description: "A meter tried to change a usage_hourly row after its export was attempted (outcome refused), or a write bypassed the Go guards and the usage_hourly_keep_exported trigger kept the row (bex_usage_late_write_records grew). Stripe was sent the original quantity, which stays. Find the writer from the bex-api log line 'usage: write to exported' and the usage_late_writes rows; the missing amount, if any, needs a repair through scripts/stripe-billing-reconcile.sh. Runbook: docs/ADR023-usage-metering.md"
+
+      - alert: UsageLateAdditionsRedirected
+        expr: sum(increase(bex_usage_write_after_export_total{outcome="redirected"}[1h])) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many usage additions for exported hours were moved to the open hour"
+          description: "More than 20 sandbox or object-storage amounts in an hour belonged to an hour already exported and were added to the open hour instead. A few follow an outage of a meter's source and are expected; this many means a meter is running far behind (the OpenSandbox list, the CPU reader, the storage accrual). Find the meter from the kind label and restore its source. Runbook: docs/ADR023-usage-metering.md"
+
       # Public object-storage egress against Wasabi's fair-use rule
       # (docs/ADR112-object-storage.md D4, w21/m417 t004). The gauge is the
       # month-to-date total of every object-store download bex serves (all
