@@ -118,6 +118,20 @@ func CheckURL(ctx context.Context, raw string, resolve logstreams.Resolver) (str
 	return logstreams.CheckEndpoint(ctx, raw, resolve)
 }
 
+// CheckURLForm is CheckURL's pure half: the https scheme and the endpoint
+// syntax, deciding nothing about the host. Put judges it before the plan
+// gate, so a malformed URL answers its 400 on any plan; resolution and the
+// public-host refusal stay behind the gate in CheckURL, as logstreams
+// keeps its endpoint check's lookup half there.
+func CheckURLForm(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(raw), "https://") {
+		return "", fmt.Errorf("%w: url must be an https:// URL", core.ErrBadRequest)
+	}
+	form, _, err := logstreams.CheckEndpointForm(raw)
+	return form, err
+}
+
 // authorizePutCreate is createOtelIntegration's head for the adapter's
 // surface-required provider: it authorizes before the adapter judges it, so
 // an unauthorized caller reads the authz refusal, never a 400 naming which
@@ -178,13 +192,13 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 		rawURL = *in.URL
 	}
 	// Validation first (authorization already ran above): the merged
-	// provider, the url's presence, and Datadog's token are pure functions
-	// of the fetched setting and the input, so they refuse on their own
-	// merits before the plan gate a valid write meets below, as
+	// provider, the url's presence and form, and Datadog's token are pure
+	// functions of the fetched setting and the input, so they refuse on
+	// their own merits before the plan gate a valid write meets below, as
 	// logstreams' presence checks do. CheckURL's trimmed form is what the
 	// keep comparison judged before, so trimming here keeps it identical.
 	// The URL resolution/public-host check stays behind the gate: it is a
-	// lookup, as logstreams' endpoint check is.
+	// lookup, as logstreams' endpoint check keeps its lookup half there.
 	if !ValidProvider(provider) {
 		return View{}, fmt.Errorf("%w: provider must be one of %s", core.ErrBadRequest, strings.Join(providers, ", "))
 	}
@@ -202,6 +216,9 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	}
 	if provider == ProviderDatadog && !hasToken {
 		return View{}, fmt.Errorf("%w: token (a Datadog organization API key) is required for DATADOG", core.ErrBadRequest)
+	}
+	if _, err := CheckURLForm(rawURL); err != nil {
+		return View{}, err
 	}
 	if err := s.RequirePlanFeature(ctx, ws, core.FeatureMetricsStream); err != nil {
 		return View{}, err
