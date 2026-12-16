@@ -14,7 +14,13 @@
 
 import { useState } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const billingMock = vi.hoisted(() => ({
@@ -22,6 +28,7 @@ const billingMock = vi.hoisted(() => ({
   openCheckout: vi.fn(),
   openPortal: vi.fn(),
   refetch: vi.fn().mockResolvedValue(undefined),
+  options: [] as { active?: boolean; pollInterval?: number }[],
 }));
 
 vi.mock("@/features/workspaces/context/hooks", () => ({
@@ -31,7 +38,11 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
 vi.mock("@/features/usage/hooks/use-billing-onboarding", async () => {
   const React = await import("react");
   return {
-    useBillingOnboarding: () => {
+    useBillingOnboarding: (options: {
+      active?: boolean;
+      pollInterval?: number;
+    }) => {
+      billingMock.options.push(options);
       const [paymentMethodReady, setPaymentMethodReady] = React.useState(false);
       billingMock.setPaymentReady = setPaymentMethodReady;
       return {
@@ -119,6 +130,7 @@ beforeEach(() => {
   billingMock.openCheckout.mockReset();
   billingMock.openPortal.mockReset();
   billingMock.refetch.mockReset().mockResolvedValue(undefined);
+  billingMock.options.length = 0;
 });
 
 describe("PaymentRequiredProvider", () => {
@@ -152,6 +164,42 @@ describe("PaymentRequiredProvider", () => {
     );
     expect(billingMock.openCheckout).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("reads readiness every 25 s until Checkout opens, then every 2 s while the card binds (w22/101)", async () => {
+    const action = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValue(paymentRequiredError());
+    render(
+      <PaymentRequiredProvider>
+        <PaidAction action={action} />
+      </PaymentRequiredProvider>,
+    );
+    // Closed, the dialog reads nothing.
+    expect(billingMock.options.at(-1)).toMatchObject({ active: false });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run paid action" }));
+    await screen.findByRole("dialog");
+    // Each read waits on Stripe, and nothing can bind a card before Checkout.
+    expect(billingMock.options.at(-1)).toMatchObject({
+      active: true,
+      pollInterval: 25_000,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add test payment method" }),
+    );
+    expect(billingMock.openCheckout).toHaveBeenCalledOnce();
+    expect(billingMock.options.at(-1)).toMatchObject({
+      active: true,
+      pollInterval: 2_000,
+    });
+
+    // Bound: the dialog stops reading altogether (w9/m62 t003).
+    act(() => billingMock.setPaymentReady?.(true));
+    await waitFor(() =>
+      expect(billingMock.options.at(-1)).toMatchObject({ active: false }),
+    );
   });
 
   it("cancels without retrying or leaking a generic error", async () => {

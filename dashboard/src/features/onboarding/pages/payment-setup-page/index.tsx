@@ -31,6 +31,7 @@ import { safeNext } from "@/common/lib/safe-next";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useBillingOnboarding } from "@/features/usage/hooks/use-billing-onboarding";
+import { useBillingConfirmPoll } from "@/features/usage/hooks/use-billing-confirm-poll";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { paymentSetupPath, paymentSetupState } from "../../lib/payment-setup";
 import { SelfHostExit } from "./self-host-exit";
@@ -45,13 +46,15 @@ import { PaymentMethodRejectionAlert } from "@/features/usage/components/payment
  * backstop for API callers and non-manager members).
  *
  * Same-tab Stripe Checkout returns here (`?billing=success|cancelled`); the
- * wall then polls readiness at the dialog's 2s cadence until the signed
- * webhook commits the marker (Stripe's success redirect alone is not proof),
- * and continues to the guarded `next` the moment the server says the gate is
- * open. Exits that are not a dead end: self-hosting (the free path, which
- * deletes the account behind a typed confirmation — see SelfHostExit) and sign
- * out. A caller who cannot bind a card here (not a billing manager) or a
- * workspace that no longer needs one is forwarded straight through.
+ * wall then polls readiness every 2 s until the signed webhook commits the
+ * marker (Stripe's success redirect alone is not proof), and continues to the
+ * guarded `next` the moment the server says the gate is open. Before Checkout
+ * it reads at the 25 s baseline, since each read waits on Stripe
+ * (useBillingConfirmPoll, w22/101). Exits that are not a dead end:
+ * self-hosting (the free path, which deletes the account behind a typed
+ * confirmation — see SelfHostExit) and sign out. A caller who cannot bind a
+ * card here (not a billing manager) or a workspace that no longer needs one is
+ * forwarded straight through.
  */
 export default function PaymentSetupPage() {
   const { t } = useTranslations();
@@ -64,9 +67,10 @@ export default function PaymentSetupPage() {
   const billingForbidden =
     capabilities.loaded && !capabilities.canManageBilling;
   const { currentWorkspace } = useWorkspace();
+  const { pollInterval } = useBillingConfirmPoll(search.billing === "success");
   const billing = useBillingOnboarding({
     active: !billingForbidden,
-    pollInterval: 2_000,
+    pollInterval,
     returnPath: paymentSetupPath(next),
   });
   const state = paymentSetupState({

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -188,15 +188,50 @@ describe("PaymentSetupPage", () => {
     expect(router.state.location.pathname).toBe("/setup/payment");
   });
 
-  it("returns Stripe to the wall itself, deep link intact, and polls at the dialog's cadence", async () => {
+  it("returns Stripe to the wall itself, deep link intact, and reads readiness every 25 s while no Checkout has started (w22/101)", async () => {
     billing.readiness = readiness();
     renderWall("/setup/payment?next=%2Fservices%2Fnew%3Ftype%3Dweb");
     await screen.findByText("Payment method required");
-    expect(billing.options[0]).toMatchObject({
+    // Every read waits on Stripe: a wall left open before Checkout must not
+    // read it 1,800 times an hour.
+    expect(billing.options.at(-1)).toMatchObject({
       active: true,
-      pollInterval: 2000,
+      pollInterval: 25_000,
       returnPath: "/setup/payment?next=%2Fservices%2Fnew%3Ftype%3Dweb",
     });
+    expect(
+      billing.options.every(
+        (options) =>
+          (options as { pollInterval: number }).pollInterval >= 25_000,
+      ),
+    ).toBe(true);
+  });
+
+  it("reads readiness every 2 s after Checkout returns, until the card shows, for at most ten minutes (w22/101)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      billing.readiness = readiness();
+      const { router } = renderWall(
+        "/setup/payment?billing=success&next=%2Fservices%2Fnew",
+      );
+      await screen.findByText(
+        "Payment method received — confirming with Stripe…",
+      );
+      expect(billing.options.at(-1)).toMatchObject({ pollInterval: 2_000 });
+
+      // Nine minutes on, the webhook still has not landed: still 2 s.
+      act(() => vi.advanceTimersByTime(9 * 60_000));
+      expect(billing.options.at(-1)).toMatchObject({ pollInterval: 2_000 });
+
+      // Past ten minutes a tab left open drops to the baseline.
+      act(() => vi.advanceTimersByTime(60_000));
+      await waitFor(() =>
+        expect(billing.options.at(-1)).toMatchObject({ pollInterval: 25_000 }),
+      );
+      expect(router.state.location.pathname).toBe("/setup/payment");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("labels the live-mode button without the test qualifier", async () => {

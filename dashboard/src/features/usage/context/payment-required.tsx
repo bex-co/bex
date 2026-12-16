@@ -26,6 +26,7 @@ import { isPaymentRequiredError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { BillingOnboardingView } from "../components/billing-onboarding";
+import { useBillingConfirmPoll } from "../hooks/use-billing-confirm-poll";
 import { useBillingOnboarding } from "../hooks/use-billing-onboarding";
 import {
   PaymentRequiredContext,
@@ -49,16 +50,19 @@ export function PaymentRequiredProvider({
   const { currentWorkspaceId } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  // Arms the fast (2s) readiness poll; cleared once a payment method is bound so
-  // the dialog stops hammering bex-api after it's satisfied, re-armed on reopen
+  // Arms the readiness poll; cleared once a payment method is bound so the
+  // dialog stops hammering bex-api after it's satisfied, re-armed on reopen
   // (w9/m62 t003). Driven by adjust-state-during-render below (not an effect).
   const [pollActive, setPollActive] = useState(true);
   const [prevOpen, setPrevOpen] = useState(open);
   const pendingRef = useRef<PendingAction | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 25 s until Checkout opens in its new tab, then 2 s while the card binds
+  // (w22/101): each read waits on Stripe.
+  const confirmPoll = useBillingConfirmPoll();
   const billing = useBillingOnboarding({
     active: open && pollActive,
-    pollInterval: 2_000,
+    pollInterval: confirmPoll.pollInterval,
     checkoutTarget: "new-tab",
   });
   const paymentMethodReady = billing.readiness?.paymentMethodReady ?? false;
@@ -182,7 +186,7 @@ export function PaymentRequiredProvider({
   );
 
   // A fresh object every render would re-render every consumer (and, since
-  // w6/m42, invalidate the agent-session mutation identities) on each 2s
+  // w6/m42, invalidate the agent-session mutation identities) on each
   // readiness poll while the dialog is open — memoize on the stable run.
   const gate = useMemo(() => ({ run }), [run]);
 
@@ -203,7 +207,10 @@ export function PaymentRequiredProvider({
             error={billing.error}
             checkoutBusy={billing.checkoutBusy}
             portalBusy={billing.portalBusy}
-            onCheckout={() => void billing.openCheckout()}
+            onCheckout={() => {
+              confirmPoll.startConfirming();
+              void billing.openCheckout();
+            }}
             onPortal={() => void billing.openPortal()}
           />
           {retrying && (
