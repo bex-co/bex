@@ -1,6 +1,6 @@
 # w22 · m1175 — A web deploy goes live within seconds of its app listening: a 1 s startup check for every web service, and port detection at Ready
 
-**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; t003 waits for production's pin to carry it, then times two fixture deploys and 14 days of deploys)
+**Worker:** worker22 **Goal:** a web deploy goes live within a few seconds of its app answering, as disk services already do, without the 10 s startup check period or the fixed 20 s wait before an image's port is detected. **Status:** blocked (t001, t002, t005, t006 done in `fe9168f6a6`; production has run it since 2026-12-15T10:05Z and t003's fixture deploys are timed; its 14-day reading of production's deploys waits until 2026-12-29T10:06Z)
 
 ## Tasks (in order)
 
@@ -32,6 +32,51 @@ Total: **7 tasks, ~5h35m**.
 - **Expected on production.** A configured-port web deploy's startup check passes within about 1 s of its server listening, where it waited up to 10 s. An image deploy whose lowest listener answers HTTP has its port chosen within about a second of Ready, where it waited for the grace (20 s from the container's start).
 - **Side effect to check in t004.** A stall diagnosis waits for one probe period plus its timeout (`probeHadTimeToFail`). For a web service whose server is not yet listening, the deploy log's first `==> No open ports detected, continuing to scan...` line can now come about 6 s after start instead of 15 s, as it already did for disk services.
 - **For t003.** Before figures: 30 days to 2026-12-15, `deploys.app_started_at` → `finished_at` for live deploys. Every deploy writes a new template, so each one after the operator upgrade carries the 1 s check; running instances keep 10 s until then. The production operator needs its node listener readers Ready for the port to be chosen at Ready.
+
+## Unblock record (2026-12-15, `/loopx w22`): production runs `fe9168f6a6`, and t003's fixture deploys are timed
+
+- **Affected:** t003 (step 1 done, step 2 waits), then t004 and t007. **Source:** verified evidence, no user decision.
+- **The pin gate holds.** Pin `6891292baf61` (commit `196bbabe0e`) carries `fe9168f6a6`, and so did the pin before it, `e65ee82b85b8` (commit `02e4a6c9e7`, 10:00Z), the first to carry it (`8332ebf9be91` does not).
+- **When it first ran.**
+  - Pin `e65ee82b85b8` moved the operator to `bex-operator@sha256:f2672a87…`, built by deploy run 49507234541 at `e65ee82b85b8`. Its pod took the leader lease at 2026-12-15T10:05:02Z and was Ready at 10:05:15Z. Pin `6891292baf61` replaced it with `sha256:3cd3a891…` at 16:40:41Z, with no gap.
+  - So the 14 days run from 2026-12-15T10:05Z to 2026-12-29T10:05Z. No web deploy went live on production between 10:05Z and the fixtures below.
+  - `bex-listener-reader` is Ready on all 7 tenant nodes that run services. The 3 tenant nodes without one are build-only (`bex.co/build-only` taint) and run no service.
+- **The two groups, as the before figures read them.**
+  - _Configured port_: a web service whose `apps.port_mode` is empty, a native runtime (Node, Python, …) or a Docker service still on the older mode. It is checked on its configured port, 10000.
+  - _Image_: `web-image-v1`, every Docker web service created since image ports, Git-built or prebuilt. Its HTTP port is detected (`deploys.detected_http_port`).
+  - Over the 30 days to 2026-12-15T10:05Z: configured port 37 deploys, p50 8.3 s, none on the free plan; image 22 deploys, p50 22.8 s, 2 on the free plan.
+- **Fixture deploys.** The QA user worked in `bex-canary` with a key minted for the run (`qa-20261215-w22-m1175`, revoked). It created three free web services and deployed each one again:
+  - `qa-20261215-w22-m1175-node` (`srv-dcgs4fk93tss73cpg1gg`, disposable): `render-examples/express-hello-world`, `node`, no health check path. Configured port, with the kubelet's TCP check.
+  - `qa-20261215-w22-m1175-port` (`srv-dcgs1vk93tss73cpg1a0`, disposable): bex's `examples/hello-go`, Docker, health check path `/healthz`. Image group, its port detected as 10000.
+  - `qa-20261215-w22-m1175-image` (`srv-dcgs20s93tss73cpg1c0`, disposable): `docker.io/traefik/whoami` `v1.10.3`, then `v1.11.0` and `v1.10.1`. Each is a new image, so each deploy detected its port again.
+
+  Times are UTC on 2026-12-15. Container start and Ready are the kubelet's whole seconds (kube-state-metrics), so a start → live can be up to 1 s shorter than it reads. The port choice is the operator's `Detected HTTP on port N; serving it` line, and live is `deploys.finished_at`.
+
+  | deploy | container started | Ready | port chosen | live | start → live |
+  | --- | --- | --- | --- | --- | --- |
+  | node, first | 22:45:28 | 22:45:33 | configured 10000 | 22:45:34.466 | 6.5 s |
+  | node, redeploy | 22:49:15 | 22:49:19 | configured 10000 | 22:49:19.781 | 4.8 s |
+  | hello-go, first | 22:38:34 | 22:38:39 | 10000 at 22:38:39.161 | 22:38:39.719 | 5.7 s |
+  | hello-go, redeploy (a new build) | 22:46:51 | 22:46:55 | 10000 at 22:46:55.480 | 22:46:56.147 | 5.1 s |
+  | whoami `v1.10.3`, first | 22:36:58 | 22:37:03 | 80 at 22:37:04.170 | 22:37:06.960 | 9.0 s |
+  | whoami `v1.11.0`, rolling | 22:42:19 | 22:42:22 | 80 at 22:42:23.086 | 22:42:24.504 | 5.5 s |
+  | whoami `v1.10.1`, rolling | 22:46:21 | 22:46:25 | 80 at 22:46:25.605 | 22:46:26.934 | 5.9 s |
+
+- **What the change did.** Every new template carried the 1 s startup check (`periodSeconds: 1`, `failureThreshold: 900`). Every image deploy had its port chosen within 1.2 s of the second its pod turned Ready, 4.1 to 6.2 s after its container started, where the grace waited 20 s. The ports were whoami's 80 and hello-go's 10000, and every public URL answered 200: none went live on the wrong port.
+- **Where the rest of the time goes.**
+  - _Container start → Ready, 3 to 5 s in every deploy._ The node app listened about 3 s after its container started: on its first deploy the startup check failed 3 times, 1 s apart, then passed. hello-go and whoami listen at once, but their checks are bex's `health-probe` run as an exec probe (hello-go's health check path, whoami's open-port check), and the exec runs inside the instance's CPU limit. On the free plan's 0.1 CPU the kubelet timed each run at 1.2 to 2.3 s on average: startup 1.16 s and 1.81 s, readiness 1.41 s and 2.26 s.
+  - Across production's tenant pods, an exec readiness check takes a median 1.25 s per run at 0.1 CPU (8 pods, these fixtures among them), 0.32 s at 0.25 CPU (4), 0.26 s at 0.5 CPU (8) and 0.15 to 0.2 s at 1 and 2 CPU (7). A TCP check takes 1 to 2 ms.
+  - _Ready → live, 0.7 to 4.0 s._ The port choice above, then bex-api closed the deploy between 0.5 s before and 2.7 s after the operator logged `app running`.
+- **Against the definition of done, so far.** These are seven deploys of free fixtures, not the 14-day reading.
+  - Point 3 (image, at most 5 s): hello-go took 5.7 and 5.1 s and the rolling whoami deploys 5.5 and 5.9 s, against a before p50 of 22.8 s. The 20 s grace is gone from each; what is left is mostly the free plan's exec checks.
+  - Point 2 (configured port, at most 3 s): node took 6.5 and 4.8 s, against a before p50 of 8.3 s, about 3 s of it the app's own start. The before group had no free deploys, and its apps start as they start, so the 14-day reading decides. If the p50 stays above 3 s, t003 names why (the app's own start, the readiness run after the startup check, bex-api's close) and files the item that follows.
+- **For the 14-day reading (t003 step 2).**
+  - Read the deploys created from 2026-12-15T10:05:02Z to 2026-12-29T10:05:02Z with `status` `live` or `deactivated`, for web services (`apps.type` empty or `web_service`): `finished_at - app_started_at[1]`.
+  - Split them by `apps.port_mode` (empty, `web-image-v1`) and by `deploys.plan`, since a free instance's exec check costs about 1 s more per run.
+  - For the wrong port, compare each image deploy's `detected_http_port` with its service's earlier deploys: a change names a deploy to look at.
+  - The fixtures above were deleted with their deploys, so they are not in it.
+- **Fixtures:** all three free, $0 at list price. `node` lived 22:42:06–22:51:08 (9 min), `port` 22:36:46–22:51:08 (14 min) and `image` 22:36:51–22:51:08 (14 min). Each `DELETE` answered 204 and then `GET` 404. `bex-canary` lists only `hello-go`, no pod or Job of theirs is left, the key is revoked and the QA session is logged out.
+- **Remaining gate:** `date gate: 2026-12-29T10:06Z`, which needs nobody. Then t003 step 2, t004 and t007.
 
 ## Source + Goal linkage
 
