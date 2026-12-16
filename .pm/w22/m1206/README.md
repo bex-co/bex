@@ -1,0 +1,79 @@
+# w22 · m1206 — The busiest service's 7-day request and latency charts answer within 10 s opened together cold, and its 12-hour pair within 1.5 s
+
+**Worker:** worker22 **Goal:** a service's Network card answers its first, cold read at every range without Loki scanning the whole window. The busiest request-log service's 7-day requests and p90 latency charts both answer within 10 s when read together cold, where the latency read took 31.1 s, past GraphQL's 25 s. Its 12-hour pair answers within 1.5 s, where it took 1.9 to 3.1 s. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Answer the Render parity question and choose the mechanism — per-minute counts and latency buckets recorded from the request log, or a warmed results cache | 1h15m | — |
+| [t002](t002.md) | Record each service's per-minute request count and latency buckets from the request log, with a marker that tells a missed minute from a quiet one | 1h30m | t001 |
+| [t003](t003.md) | bex-api reads an unfiltered request or latency chart from the recorded series where they cover its window, and from Loki for the rest | 2h | t002 |
+| [t004](t004.md) | Production — the busiest service's 12-hour and 7-day pairs read together cold, and the recorded values against Loki's | 45m | t003 |
+| [t005](t005.md) | Render parity | 30m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t008](t008.md) | Closeout | 10m | t007 |
+
+Total: **8 tasks, ~7h05m**.
+
+## Definition of done
+
+1. A test pins the mechanism t001 chooses and fails with it removed. For recorded series, the tests also pin that:
+   - a covered unfiltered read sends Loki no query;
+   - a bucket before the series begin, or one with a minute the marker lacks, is read from Loki, never as zero;
+   - a host or path filter and the host breakdown still read Loki;
+   - counts equal Loki's `count_over_time` on the same lines bucket for bucket, on pinned Loki.
+2. On production, timed with [m1176 t004's method](../blocked/m1176/README.md#unblock-record-2026-12-16-loopx-w22-loki-has-run-the-change-since-2026-12-15t0927z-and-t004s-reads-are-timed) through bex-api's own read path with Loki's results cache cold:
+   - the busiest request-log service's 7-day requests and p90 latency reads each answer within 10 s when read together;
+   - its 12-hour pair each answer within 1.5 s when read together.
+3. The values do not move. Over the same 7 days on production:
+   - each request-count bucket equals Loki's count of the same lines;
+   - each p90 bucket is within the bound t001 sets against `quantile_over_time` on the same lines, or is identical if t001 keeps the raw quantile.
+4. REST `GET /v1/metrics/http-requests` and `/v1/metrics/http-latency`, GraphQL `metrics`, MCP `get_metrics` and the dashboard's Network card answer the same read with the same shape (t005).
+
+## Design question (t001 settles it)
+
+- **The Render parity question: what does Render's own Metrics page do for a 7-day range?**
+  - The resolution its Total Requests and Response Times queries send at 7 days, and at 14 and 30.
+  - Whether its latency percentiles are exact or derived from histogram buckets.
+  - Known on 2026-12-16:
+    - [render.com/docs/service-metrics](https://render.com/docs/service-metrics) names p50, p75, p90 and p99 but no resolution and no method. It says nothing about a free instance's spin-up.
+    - Render's range items carry a request resolution (`ut()` in `service-metrics-utils-*.js`).
+    - Its Outbound Bandwidth reads at 10 minutes up to 7 days and an hour past that ([metrics-page.md § Free service Metrics page](../../../docs/render-artifacts/metrics-page.md#free-service-metrics-page-w4m728-2026-12-01)).
+    - bex's 7-day step is 5,040 s (`dashboard/src/features/metrics/lib/range.ts`).
+- **Option A, recorded series (the leaning):**
+  - **What it is.** Loki's ruler, inside the single binary, evaluates recording rules every minute over every `type="request"` stream: lines per namespace, app, status and method, lines per latency bucket, and a per-minute marker. It remote-writes them to Prometheus, whose production retention is 30 days (`deploy/gitops/overlays/prod/kustomization.yaml`), so 14- and 30-day ranges are covered too once the series fill.
+  - **Exact counts.** Each minute's count is exact, so a bucket's sum is exact wherever every minute was recorded. Traefik's counter read through `increase()` is not ([w4/m119](../../w4/done/m119/README.md)), and neither is a counter in the log shipper, which misses the first line of a new series the same way. The lines are the request log's, so a Free service's cold-start wake is in them ([w4/605](../../w4/done/605.md)).
+  - **Percentiles.** Every percentile, All included, reads one bucket series. All becomes one Prometheus read where it is four Loki scans today. A percentile from buckets is interpolated inside its bucket: t001 picks the boundaries and measures the error against `quantile_over_time`.
+  - **Costs.**
+    - A minute the ruler misses (a Loki restart, a line later than the evaluation delay) must be read from Loki, never counted as zero.
+    - A write path into Prometheus that only Loki should use. Tenants cannot reach `monitoring` today (`deny-tenant-ingress`, `deploy/gitops/base/network-policies.yaml`), but `bex-system` can.
+    - Host and path filters and the host breakdown stay on Loki: those are unbounded line fields ([ADR010 § Log labels](../../../docs/ADR010-observability.md#log-labels-and-the-cardinality-budget)).
+    - The series fill forward from the day they start, so a 7-day read is served whole only 7 days later.
+- **Option B, a warmed cache.** One runner reads the default reads (requests and p90, 12 hours and 7 days) for the busiest services every few minutes, so a first open computes only the newest minutes.
+  - It is smaller.
+  - It serves only the reads it warms: every other percentile, All, a status filter, and 14 and 30 days stay cold.
+  - Its work grows with services times reads, and a Loki restart empties the 100 MB cache.
+- **Not options.**
+  - More CPU for Loki. Its 4-core node has 90% of its memory requested, and one read alone already uses its 3 cores.
+  - Traefik's Prometheus histogram for unfiltered latency: it misses a Free service's cold-start wake (w4/605).
+- **If t001 picks B,** it rewrites t002 and t003 to B before they start and keeps the definition of done.
+
+## Source + Goal linkage
+
+- **Source:** promoted from inbox note [w22/102](../done/102.md), found by [w22/m1176](../blocked/m1176/README.md) t004 on 2026-12-16. m1176's unblock record holds the table. Timed with bex-api's own `NewLokiRequestMetricsSource` through a port-forward, 2026-12-16T05:50Z to 06:03Z:
+  - **Busiest request-log service** (bex's own, about 450,000 request lines a day, 5.59 million in 7 days), 7 days at a 5,040 s step:
+    - alone, the count took 14.0 and 14.5 s and p90 latency 17.0 and 17.1 s;
+    - read together cold, they took 24.2 and 31.1 s;
+    - GraphQL gives a document 25 s (`gqlExecTimeout`, `lego/backend/internal/api/graphql_cost.go:52`), and bex-api's Loki client gives up at 30 s (`core.UpstreamTimeout`, `lego/backend/internal/core/http.go:686`).
+  - **The same service at 12 hours:** 1.04 to 1.56 s alone, 1.9 to 3.1 s together cold. Polls hit Loki's results cache at every range (0.3 to 0.8 s).
+  - **Why.** The scan is CPU-bound. Loki used 2.5 to 2.65 of its 3 cores and was CFS-throttled in 34% to 48% of periods. It read about 400,000 lines a second for a count and 330,000 with the latency field parsed.
+- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md), and [ADR010](../../../docs/ADR010-observability.md). A service's Metrics page is how a customer sees their traffic. At 7 days, the latency chart fails for the busiest service, and every first cold open of a busy service waits on a scan.
+- **Expected outcome:** the Network card's first read answers in about a second at 12 hours and within 10 s at 7 days for the busiest service, whatever was read before it. Loki's CPU goes to log reads, not to rescanning request lines.
+- **Why now:** m1176 shipped what Loki's own configuration could give (14 to 17 s, from over 60 s) and leaves point 2's 7-day half to this item. A 7-day latency read on the busiest service fails today, and the scan grows with traffic.
+- **Render parity included:** the request and latency reads may change source and percentile method. Their values and shapes must stay the same on REST, GraphQL, MCP and the dashboard.
+- **Restarts:**
+  - Argo's sync of `deploy/gitops/base/loki.yaml` restarts Loki's single pod. Log reads and the request charts fail while it restarts, and the log shipper holds lines in its WAL until Loki is back.
+  - A Prometheus flag change restarts Prometheus. Every Prometheus-backed chart and alert pauses meanwhile.
+  - Ship both changes in one window and say so in the commit.
