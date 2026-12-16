@@ -466,6 +466,10 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 		wantStatus  int
 		wantCode    string
 		wantMCPText string
+		// wantMCPCode overrides wantCode for the MCP cell only: MCP's
+		// run_cron_job without cancelActiveRun refuses an active run where
+		// REST/GraphQL (always replace) meet the billing gate instead.
+		wantMCPCode string
 	}{
 		{
 			name: "suspended",
@@ -528,6 +532,10 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 			mcpArgs:    map[string]any{"serviceId": "nightly"},
 			wantStatus: http.StatusConflict,
 			wantCode:   core.BillingErrorEnforced,
+			// The fixture carries a live run: REST/GraphQL replace it and
+			// meet the billing gate, while MCP without cancelActiveRun
+			// refuses the active run first (pure refusal, no gate).
+			wantMCPCode: CronErrorRunActive,
 		},
 		{
 			name: "no successful build yet",
@@ -596,8 +604,12 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(text, tt.wantCode) {
-				t.Fatalf("MCP error=%q, want code %s", text, tt.wantCode)
+			wantMCP := tt.wantCode
+			if tt.wantMCPCode != "" {
+				wantMCP = tt.wantMCPCode
+			}
+			if !strings.Contains(text, wantMCP) {
+				t.Fatalf("MCP error=%q, want code %s", text, wantMCP)
 			}
 		})
 	}
@@ -980,7 +992,10 @@ func TestTriggerCronRunRefusesBeforeFirstReleaseServes(t *testing.T) {
 				t.Fatalf("ListCronRuns after refused trigger = %+v (%v), want empty", runs, listErr)
 			}
 
-			// Precedence: suspended and billing enforcement still fire ahead of no successful build.
+			// Precedence: suspended still fires ahead of no successful build;
+			// the pure no-deploy refusal now fires ahead of billing, as
+			// jobs.Create's does (#493) — see
+			// TestTriggerCronRunPureRefusalsMeetNoBillingGate.
 			suspendedApp := getApp(t, cl, "nightly")
 			suspendedApp.Spec.Suspended = true
 			if err := cl.Update(ctx, suspendedApp); err != nil {
@@ -996,8 +1011,8 @@ func TestTriggerCronRunRefusesBeforeFirstReleaseServes(t *testing.T) {
 			}
 			svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
 			_, _, err = svc.TriggerCronRun(ctx, "nightly", true)
-			if !errors.As(err, &coded) || coded.Code != core.BillingErrorEnforced {
-				t.Fatalf("billing-blocked+unserved trigger = %v, want %s", err, core.BillingErrorEnforced)
+			if !errors.As(err, &coded) || coded.Code != CronErrorNoSuccessfulBuild {
+				t.Fatalf("billing-blocked+unserved trigger = %v, want %s", err, CronErrorNoSuccessfulBuild)
 			}
 			svc.Billing = nil
 
@@ -1685,4 +1700,98 @@ func TestCronRunContainerStartAcrossSurfaces(t *testing.T) {
 			t.Errorf("Service.Runs[%d] = %+v, want %+v", i, view.Runs[i], want[i])
 		}
 	}
+}
+
+// TestTriggerCronRunPureRefusalsMeetNoBillingGate pins the ordering jobs.Create
+// already carries (#493): the served-release and already-active-run refusals
+// are pure reads of the fetched cron job, so they refuse (409) on their own
+// merits before — and without consulting — the billing gate a valid trigger
+// meets. The valid control cell proves the same verb still meets the gate
+// exactly once. ActionCapabilities' cron_run_now precondition mirrors this
+// order (suspended, then no_successful_build, then billing).
+func TestTriggerCronRunPureRefusalsMeetNoBillingGate(t *testing.T) {
+	fixed := time.Date(2026, 12, 7, 12, 5, 0, 0, time.UTC)
+	cronApp := func(mutate func(a *appv1alpha1.App)) *appv1alpha1.App {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "nightly",
+				Namespace: "default",
+				Labels: map[string]string{
+					core.LabelTenant: "tea-billing",
+					core.LabelAppID:  "srv-nightly",
+				},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Type:     appv1alpha1.TypeCronJob,
+				Repo:     "https://github.com/example/cron",
+				Branch:   "main",
+				Schedule: "*/5 * * * *",
+			},
+			Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseRunning, Image: "busybox:1.36"},
+		}
+		if mutate != nil {
+			mutate(app)
+		}
+		return app
+	}
+	seed := func(t *testing.T, app *appv1alpha1.App) (*Service, *cronBillingGate, *cronPatchCountingClient) {
+		t.Helper()
+		svc, _ := newService(nil, app)
+		cl := &cronPatchCountingClient{Client: svc.Client}
+		svc.Client = cl
+		gate := &cronBillingGate{err: core.ErrBillingEnforced}
+		svc.Billing = gate
+		svc.Clock = func() time.Time { return fixed }
+		return svc, gate, cl
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-alice", Method: "session"})
+
+	t.Run("no served release meets no billing gate", func(t *testing.T) {
+		svc, gate, cl := seed(t, cronApp(nil))
+		_, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != CronErrorNoSuccessfulBuild {
+			t.Fatalf("TriggerCronRun(unserved) under enforcement = %v, want %s", err, CronErrorNoSuccessfulBuild)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("unserved refusal consulted the billing gate: %v", gate.calls)
+		}
+		if cl.patches != 0 {
+			t.Fatalf("unserved refusal wrote %d patches, want 0", cl.patches)
+		}
+	})
+
+	t.Run("active run meets no billing gate", func(t *testing.T) {
+		svc, gate, cl := seed(t, cronApp(func(a *appv1alpha1.App) {
+			a.Status.ActiveRevision = "rev-1"
+			a.Spec.RunAt = fixed.Add(-time.Minute).Format(time.RFC3339Nano)
+		}))
+		_, _, err := svc.TriggerCronRun(ctx, "nightly", false)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != CronErrorRunActive {
+			t.Fatalf("TriggerCronRun(active run, cancelActive=false) under enforcement = %v, want %s", err, CronErrorRunActive)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("active-run refusal consulted the billing gate: %v", gate.calls)
+		}
+		if cl.patches != 0 {
+			t.Fatalf("active-run refusal wrote %d patches, want 0", cl.patches)
+		}
+	})
+
+	t.Run("valid trigger meets the billing gate once", func(t *testing.T) {
+		svc, gate, cl := seed(t, cronApp(func(a *appv1alpha1.App) {
+			a.Status.ActiveRevision = "rev-1"
+		}))
+		_, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+		if !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("TriggerCronRun(valid) under enforcement = %v, want ErrBillingEnforced", err)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-billing" {
+			t.Fatalf("billing gate calls = %v, want [tea-billing]", gate.calls)
+		}
+		if cl.patches != 0 {
+			t.Fatalf("billing-refused trigger wrote %d patches, want 0", cl.patches)
+		}
+	})
 }

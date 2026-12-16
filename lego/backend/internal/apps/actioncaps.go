@@ -249,14 +249,14 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		}
 		out = append(out,
 			core.DecideAction(core.ActionCronRunNow, jobsOperate, cronPrecond(func() string {
-				if a.Spec.Suspended { // TriggerCronRun's guard order: suspended, billing, then served release
+				if a.Spec.Suspended { // TriggerCronRun's guard order: suspended, served release, then billing
 					return core.PrecondSuspended
-				}
-				if bill := billing(); bill != "" {
-					return bill
 				}
 				if !releaseServed(a) {
 					return core.PrecondNoSuccessfulBuild
+				}
+				if bill := billing(); bill != "" {
+					return bill
 				}
 				return ""
 			})),

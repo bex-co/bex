@@ -514,7 +514,8 @@ func TestActionCapabilities_CronRowsOnlyForCronJobs(t *testing.T) {
 // TestActionCapabilities_CronRunNowRequiresServedRelease (w22/m845): before a
 // cron job's first release has served, cron_run_now projects
 // no_successful_build across repo, Build-Source, and image cron jobs, keeping
-// permission -> suspended -> billing -> no_successful_build precedence and
+// permission -> suspended -> no_successful_build -> billing precedence (the
+// pure refusal ahead of the gate, as jobs.Create orders it since #493) and
 // clearing once ActiveRevision is populated.
 func TestActionCapabilities_CronRunNowRequiresServedRelease(t *testing.T) {
 	sources := []struct {
@@ -548,14 +549,15 @@ func TestActionCapabilities_CronRunNowRequiresServedRelease(t *testing.T) {
 				t.Fatalf("unserved %s cron_run_now = %+v, want allowed/%s", tc.name, run, core.PrecondNoSuccessfulBuild)
 			}
 
-			// Billing beats no_successful_build, matching TriggerCronRun.
+			// No successful build beats billing, matching TriggerCronRun:
+			// the pure refusal fires without the gate being consulted.
 			svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
 			acts, err = svc.ActionCapabilities(ctx, "nightly")
 			if err != nil {
 				t.Fatalf("ActionCapabilities(billing): %v", err)
 			}
-			if run := actionByID(t, acts, core.ActionCronRunNow); run.Precondition != core.PrecondBillingBlocked {
-				t.Fatalf("billing+unserved cron_run_now = %+v, want %s", run, core.PrecondBillingBlocked)
+			if run := actionByID(t, acts, core.ActionCronRunNow); run.Precondition != core.PrecondNoSuccessfulBuild {
+				t.Fatalf("billing+unserved cron_run_now = %+v, want %s", run, core.PrecondNoSuccessfulBuild)
 			}
 			svc.Billing = nil
 

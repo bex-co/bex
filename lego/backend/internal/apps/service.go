@@ -5552,9 +5552,11 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 			map[string]any{"serviceId": publicID(a)},
 		)
 	}
-	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-		return CronRunView{}, nil, err
-	}
+	// The served-release and active-run refusals are pure reads of the
+	// fetched cron job, so they refuse (409) on their own merits before the
+	// billing gate a valid trigger meets — as jobs.Create's no-deploy
+	// refusal does (#493). ActionCapabilities' cron_run_now precondition
+	// mirrors this order.
 	if !releaseServed(a) {
 		return CronRunView{}, nil, core.NewConflictError(
 			CronErrorNoSuccessfulBuild,
@@ -5571,6 +5573,9 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 				name, active.ID),
 			map[string]any{"serviceId": publicID(a), "runId": active.ID},
 		)
+	}
+	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+		return CronRunView{}, nil, err
 	}
 	runAt := now.Format(time.RFC3339Nano)
 	jobName := appv1alpha1.ManualCronRunJobName(a.Name, runAt)
