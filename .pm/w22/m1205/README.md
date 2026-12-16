@@ -1,6 +1,6 @@
 # w22 · m1205 — A CloudNativePG operator roll moves a 0.1-CPU instance's manager on the first try: the instance reads the new binary under a deadline of its own, not the status server's 20 s
 
-**Worker:** worker22 **Goal:** bex's CloudNativePG build gives the instance manager's `PUT /update` a read deadline long enough for an instance at 100m CPU, kept busy by its own PostgreSQL, to receive the whole 63 MiB manager. Every later operator roll then moves each `free` and `basic-256mb` instance in place on its first try, where `bex.5`'s roll took up to ten tries and 16 minutes. **Status:** todo (t001, t002, t004 done)
+**Worker:** worker22 **Goal:** bex's CloudNativePG build gives the instance manager's `PUT /update` a read deadline long enough for an instance at 100m CPU, kept busy by its own PostgreSQL, to receive the whole 63 MiB manager. Every later operator roll then moves each `free` and `basic-256mb` instance in place on its first try, where `bex.5`'s roll took up to ten tries and 16 minutes. **Status:** todo (t001–t004, t007, t008 done)
 
 ## Tasks (in order)
 
@@ -8,12 +8,12 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Patch 0005: `updateInstanceManager` sets its own read deadline once the operator is authenticated, and every other endpoint keeps the server's 20 s; the tests fail against 1.30.1's handler — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | A local cluster reproduces the failed move on the release's 20 s, then shows an instance running the patched manager take a new binary on the first try at 100m CPU — **DONE** | 1h15m | t001 |
-| [t003](t003.md) | Publish build `bex.6`, qualify it as a candidate on both architectures, and pin it | 45m | t001, t002 |
+| [t003](done/t003.md) | Publish build `bex.6`, qualify it as a candidate on both architectures, and pin it — **DONE** | 45m | t001, t002 |
 | [t004](done/t004.md) | Offer the change upstream: its own branch on `bex-co/cloudnative-pg` against upstream `main`, apart from 0004's, and the user's DCO step as its own note — **DONE** | 30m | t001 |
 | [t005](t005.md) | Production: every instance moves to `bex.6`'s manager with no PostgreSQL restart (the 100m instances still read it under `bex.5`'s 20 s) | 45m | t003 |
 | [t006](t006.md) | Production: the next CloudNativePG image change after `bex.6` moves every `free` and `basic-256mb` instance with no `InstanceManagerUpgradeFailed` | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t004, t006 |
-| [t008](t008.md) | Test coverage | 30m | t004, t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t004, t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t004, t006 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, ~6h10m**.
