@@ -7954,6 +7954,59 @@ dashboards:
                  "legendFormat": "listing answers in the last day"
                 }
               ]
+            },
+            {
+             "id": 25,
+             "type": "timeseries",
+             "title": "Cycle invoice finalization margin",
+             "description": "Time from the export of the newest cycle period's last usage hour to its draft invoice's scheduled finalization (finalization − period end − seal − emitter interval), smallest across replicas (ADR040 §3). Below the red line at 1h a draft can finalize before that hour is exported, and negative means the hour misses the invoice (BillingCycleFinalizesBeforeExport).",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 99 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "red", "value": null },
+                      { "color": "green", "value": 3600 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min(bex_billing_finalization_margin_seconds{billing_reason=\"subscription_cycle\"} and on (job, instance, billing_reason) (bex_billing_finalization_margin_period_end_timestamp_seconds == on () group_left () max(bex_billing_finalization_margin_period_end_timestamp_seconds)))",
+                 "legendFormat": "smallest margin, newest period"
+                }
+              ]
+            },
+            {
+             "id": 26,
+             "type": "timeseries",
+             "title": "Usage writes after export",
+             "description": "Usage writes that reached an hour already exported to Stripe, per hour by outcome, and the growth of the rows the usage_hourly_keep_exported trigger kept. Any refusal or trigger growth is UsageWriteReachedExportedRow; more than 20 redirects to the open hour in an hour is UsageLateAdditionsRedirected.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 99 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (outcome) (increase(bex_usage_write_after_export_total[1h]))",
+                 "legendFormat": "{{outcome}} in the last hour"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max(delta(bex_usage_late_write_records[2h]))",
+                 "legendFormat": "rows the trigger kept, 2h change"
+                }
+              ]
             }
           ]
         }
