@@ -293,55 +293,63 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 			map[string]any{"field": "cron", "minIntervalSeconds": int(minScheduleInterval / time.Second)})
 	}
 	prev, ok := c.next(now)
-	for i := 1; ok && i < frequencyScanFires; i++ {
-		var cur time.Time
-		if cur, ok = c.next(prev); !ok {
-			break
+	if !ok {
+		return scheduleInvalid("cron", "the schedule never fires")
+	}
+	for i := 1; i < frequencyScanFires; i++ {
+		cur, ok := c.next(prev)
+		if !ok {
+			return nil
 		}
 		if cur.Sub(prev) < minScheduleInterval {
 			return tooFrequent()
 		}
 		prev = cur
 	}
-	// Residual gap: a spring-forward shift can squeeze a wall-clock pair
-	// that is at least minScheduleInterval apart on ordinary days below
-	// the minimum (Australia/Lord_Howe shifts 30 minutes: 02:00 and
-	// 02:32 are 32 minutes apart normally and 2 minutes apart on the
-	// transition day), and the scan above reaches only
-	// frequencyScanFires fires from now, so whether such a pair is
-	// refused must not depend on when the schedule is created. Scan
-	// the actual fires around each offset transition in the horizon.
+	// A later spring jump can bring otherwise distant fires together.
+	// On Lord Howe, 02:00 shifts to 02:30, two minutes before 02:32.
 	if c.tooCloseAtTransitions(now) {
 		return tooFrequent()
-	}
-	if _, ok := c.next(now); !ok && c.spec != nil {
-		return scheduleInvalid("cron", "the schedule never fires")
 	}
 	return nil
 }
 
-// transitionScanHorizon bounds how far ahead Validate looks for offset
-// transitions whose shifted fires it checks against minScheduleInterval:
-// a little over a year, so both transitions of every zone that observes
-// them are covered.
+// Look a little over a year ahead to include a full seasonal cycle.
 const transitionScanHorizon = 400 * 24 * time.Hour
 
-// tooCloseAtTransitions reports whether two consecutive actual fires land
-// closer than minScheduleInterval in the window around any UTC-offset
-// transition of the schedule's zone inside the scan horizon (bounded by
-// EndsAt via next). A fall-back transition only stretches gaps, but
-// scanning both kinds keeps the check independent of that reasoning.
 func (c *compiledSchedule) tooCloseAtTransitions(now time.Time) bool {
 	end := now.Add(transitionScanHorizon)
 	if c.s.EndsAt != nil && c.s.EndsAt.Before(end) {
 		end = *c.s.EndsAt
 	}
-	for _, tr := range offsetTransitions(c.loc, now, end) {
-		prev, ok := c.next(tr.Add(-48 * time.Hour))
-		for i := 0; ok && i < 256 && !prev.After(tr.Add(96*time.Hour)); i++ {
-			cur, ok2 := c.next(prev)
-			if !ok2 {
-				break
+	for t := now.In(c.loc); t.Before(end); {
+		_, jump := t.ZoneBounds()
+		if jump.IsZero() || !jump.After(t) || !jump.Before(end) {
+			break
+		}
+		_, before := t.Zone()
+		_, after := jump.Zone()
+		t = jump
+		if after <= before {
+			continue // Falling back only stretches intervals.
+		}
+
+		// Shifted fires land in [jump, jump+shift). Include a possible
+		// close predecessor and compare the last shifted fire with its
+		// successor. Bounding by time lets even dense schedules reach it.
+		start := jump.Add(-minScheduleInterval)
+		if start.Before(now) {
+			start = now
+		}
+		until := jump.Add(time.Duration(after-before) * time.Second)
+		prev, ok := c.next(start)
+		if !ok {
+			break
+		}
+		for prev.Before(until) {
+			cur, ok := c.next(prev)
+			if !ok {
+				return false
 			}
 			if cur.Sub(prev) < minScheduleInterval {
 				return true
@@ -350,42 +358,6 @@ func (c *compiledSchedule) tooCloseAtTransitions(now time.Time) bool {
 		}
 	}
 	return false
-}
-
-// offsetTransitions lists the instants in (from, to] where loc's UTC
-// offset changes, by sampling every 12 hours and refining each change to
-// the second. Modern transitions are months apart, so the sampling
-// cannot straddle two of them.
-func offsetTransitions(loc *time.Location, from, to time.Time) []time.Time {
-	offsetAt := func(t time.Time) int {
-		_, off := t.In(loc).Zone()
-		return off
-	}
-	var out []time.Time
-	prev, prevOff := from, offsetAt(from)
-	for t := from.Add(12 * time.Hour); ; t = t.Add(12 * time.Hour) {
-		if t.After(to) {
-			t = to
-		}
-		if off := offsetAt(t); off != prevOff {
-			lo, hi := prev.Unix(), t.Unix() // offset(lo) != offset(hi)
-			for hi-lo > 1 {
-				mid := lo + (hi-lo)/2
-				if offsetAt(time.Unix(mid, 0)) == prevOff {
-					lo = mid
-				} else {
-					hi = mid
-				}
-			}
-			out = append(out, time.Unix(hi, 0).UTC())
-			prevOff = off
-		}
-		if !t.Before(to) {
-			break
-		}
-		prev = t
-	}
-	return out
 }
 
 // Next is the first fire strictly after the given instant, in UTC; false when
