@@ -189,10 +189,6 @@ def main(argv: list[str]) -> int:
     out = sys.stdout
     for raw in iter(sys.stdin.buffer.readline, b""):
         line = raw.decode("utf-8", "replace")
-        if line.startswith("EXFILB64::"):
-            out.write(line)
-            out.flush()
-            continue
         # A mask a piped command registers must reach the runner as written:
         # rewriting it would leave the real value unmasked. The runner never
         # prints the line itself.
