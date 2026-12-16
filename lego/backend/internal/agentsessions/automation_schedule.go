@@ -287,23 +287,77 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 		}
 		return nil
 	}
+	tooFrequent := func() error {
+		return core.NewBadRequestError(CodeAutomationScheduleTooFrequent,
+			"the schedule fires more often than every 5 minutes",
+			map[string]any{"field": "cron", "minIntervalSeconds": int(minScheduleInterval / time.Second)})
+	}
 	prev, ok := c.next(now)
-	for i := 1; ok && i < frequencyScanFires; i++ {
-		var cur time.Time
-		if cur, ok = c.next(prev); !ok {
-			break
+	if !ok {
+		return scheduleInvalid("cron", "the schedule never fires")
+	}
+	for i := 1; i < frequencyScanFires; i++ {
+		cur, ok := c.next(prev)
+		if !ok {
+			return nil
 		}
 		if cur.Sub(prev) < minScheduleInterval {
-			return core.NewBadRequestError(CodeAutomationScheduleTooFrequent,
-				"the schedule fires more often than every 5 minutes",
-				map[string]any{"field": "cron", "minIntervalSeconds": int(minScheduleInterval / time.Second)})
+			return tooFrequent()
 		}
 		prev = cur
 	}
-	if _, ok := c.next(now); !ok && c.spec != nil {
-		return scheduleInvalid("cron", "the schedule never fires")
+	// A later spring jump can bring otherwise distant fires together.
+	// On Lord Howe, 02:00 shifts to 02:30, two minutes before 02:32.
+	if c.tooCloseAtTransitions(now) {
+		return tooFrequent()
 	}
 	return nil
+}
+
+// Look a little over a year ahead to include a full seasonal cycle.
+const transitionScanHorizon = 400 * 24 * time.Hour
+
+func (c *compiledSchedule) tooCloseAtTransitions(now time.Time) bool {
+	end := now.Add(transitionScanHorizon)
+	if c.s.EndsAt != nil && c.s.EndsAt.Before(end) {
+		end = *c.s.EndsAt
+	}
+	for t := now.In(c.loc); t.Before(end); {
+		_, jump := t.ZoneBounds()
+		if jump.IsZero() || !jump.After(t) || !jump.Before(end) {
+			break
+		}
+		_, before := t.Zone()
+		_, after := jump.Zone()
+		t = jump
+		if after <= before {
+			continue // Falling back only stretches intervals.
+		}
+
+		// Shifted fires land in [jump, jump+shift). Include a possible
+		// close predecessor and compare the last shifted fire with its
+		// successor. Bounding by time lets even dense schedules reach it.
+		start := jump.Add(-minScheduleInterval)
+		if start.Before(now) {
+			start = now
+		}
+		until := jump.Add(time.Duration(after-before) * time.Second)
+		prev, ok := c.next(start)
+		if !ok {
+			break
+		}
+		for prev.Before(until) {
+			cur, ok := c.next(prev)
+			if !ok {
+				return false
+			}
+			if cur.Sub(prev) < minScheduleInterval {
+				return true
+			}
+			prev = cur
+		}
+	}
+	return false
 }
 
 // Next is the first fire strictly after the given instant, in UTC; false when

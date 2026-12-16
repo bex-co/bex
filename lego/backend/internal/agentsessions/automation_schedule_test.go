@@ -327,6 +327,16 @@ func TestAutomationScheduleValidate(t *testing.T) {
 		{"uneven pair refused", AutomationSchedule{Frequency: "custom", Cron: "0,2 * * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
 		{"pair wrapping the hour refused", AutomationSchedule{Frequency: "custom", Cron: "0,58 * * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
 		{"close pair at 3am refused", AutomationSchedule{Frequency: "custom", Cron: "0,2 3 * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
+		{"close pair only at a 30-minute spring shift refused", AutomationSchedule{Frequency: "custom", Cron: "0,32 2 * * *", Timezone: "Australia/Lord_Howe"}, CodeAutomationScheduleTooFrequent},
+		{"same pair accepted where no shift squeezes it", AutomationSchedule{Frequency: "custom", Cron: "0,32 2 * * *", Timezone: "Pacific/Chatham"}, ""},
+		{"ends at the second fire of the shifted pair", AutomationSchedule{
+			Frequency: "custom", Cron: "0,32 2 * * *", Timezone: "Australia/Lord_Howe",
+			EndsAt: tp(time.Date(2026, 10, 3, 15, 32, 0, 0, time.UTC)),
+		}, ""},
+		// Every 11 minutes leaves at least 5 across the hour. At the
+		// jump, 02:22 shifts to 02:52, just 3 minutes before 02:55.
+		{"dense schedule squeezed at spring shift", AutomationSchedule{Frequency: "custom", Cron: "*/11 * * * *", Timezone: "Australia/Lord_Howe"}, CodeAutomationScheduleTooFrequent},
+		{"exactly 5 minutes through spring shift", AutomationSchedule{Frequency: "custom", Cron: "*/5 * * * *", Timezone: "Australia/Lord_Howe"}, ""},
 		{"missing zone", AutomationSchedule{Frequency: "day", At: "09:00"}, CodeAutomationScheduleInvalid},
 		{"Local zone", AutomationSchedule{Frequency: "day", At: "09:00", Timezone: "Local"}, CodeAutomationScheduleInvalid},
 		{"unknown zone", AutomationSchedule{Frequency: "day", At: "09:00", Timezone: "Mars/Olympus"}, CodeAutomationScheduleInvalid},
@@ -380,6 +390,16 @@ func TestAutomationScheduleValidate(t *testing.T) {
 				t.Fatalf("code = %s, want %s (%v)", got, tc.code, err)
 			}
 		})
+	}
+}
+
+func TestAutomationScheduleValidateOnlyFutureFires(t *testing.T) {
+	// Lord Howe jumps from 02:00 to 02:30. At 01:58 only 01:59
+	// remains before the schedule ends at 02:31.
+	now := time.Date(2026, 10, 3, 15, 28, 0, 0, time.UTC)
+	s := AutomationSchedule{Frequency: "custom", Cron: "58,59 1 * * *", Timezone: "Australia/Lord_Howe", EndsAt: tp(now.Add(3 * time.Minute))}
+	if err := s.Validate(now); err != nil {
+		t.Fatalf("one remaining fire should be valid: %v", err)
 	}
 }
 
