@@ -274,6 +274,69 @@ func TestPGCronMinimumAcrossCutover(t *testing.T) {
 	}
 }
 
+// The month's run time is read whole, compaction or not: every other usage
+// reader unions usage_hourly with the usage_monthly leg compaction folds
+// into, but the cron minimum charged from hourly rows alone once compaction
+// had folded the month — with BEX_USAGE_RETENTION_MONTHS=1 the clamp folds
+// the month's rows from the 1st of the next month, before the month is
+// charged at +49h — so a job whose runs already cost more than the minimum
+// was charged the full minimum again on top of its runs.
+func TestPGCronMinimumAfterCompaction(t *testing.T) {
+	st, pool, ctx := newCronMinimumStore(t)
+	s := &Service{Store: st}
+	minimum := pricing.Default.CronMinimumMicroUSD()
+	tenant, err := st.CreateTenant(ctx, "cron-minimum-compacted", store.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkCron := func(name string) store.App {
+		t.Helper()
+		a, err := st.CreateApp(ctx, store.App{
+			TenantID: tenant.ID, Name: name, Type: appv1alpha1.TypeCronJob,
+			Image: "busybox:1", Branch: "main", Port: 3000, Replicas: 1, Tier: "standard",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	overMin := mkCron("over-min")
+	split := mkCron("split")
+	october := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.RecordActiveCronJobs(ctx, october); err != nil {
+		t.Fatal(err)
+	}
+	upsert := func(id string, h time.Time, secs int64) {
+		t.Helper()
+		if err := st.UpsertUsageHourly(ctx, store.HourlyRow{
+			WorkspaceID: tenant.ID, ServiceID: id, Kind: store.UsageKindInstanceSeconds, Tier: "standard",
+			ResourceKind: store.ResourceKindService, WindowStart: h, Quantity: secs,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 120,000 s at standard ≈ $0.80: over the $0.70 minimum on runs alone.
+	upsert(overMin.ID, october.Add(2*time.Hour), 120_000)
+	// Split runs 30,000 s before compaction and 30,000 s after it.
+	upsert(split.ID, october.Add(3*time.Hour), 30_000)
+	if _, err := st.CompactUsage(ctx, october.AddDate(0, 1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	upsert(split.ID, october.Add(4*time.Hour), 30_000)
+
+	if err := s.chargeCronMinimumMonth(ctx, october, minimum); err != nil {
+		t.Fatal(err)
+	}
+	got := cronMinimums(t, ctx, pool)
+	wantSplit := cronMinimumTopUp(minimum, pricing.Default.ServiceInstanceMicroUSD("standard", 60_000))
+	if _, ok := got[overMin.ID]; ok {
+		t.Errorf("over-minimum job charged %d micro-USD after its runs were compacted, want no row", got[overMin.ID].Quantity)
+	}
+	if len(got) != 1 || got[split.ID].Quantity != wantSplit {
+		t.Fatalf("cron minimum rows = %v, want only split at %d (60,000 s across hourly and monthly legs)", got, wantSplit)
+	}
+}
+
 func countKind(rows []store.HourlyRow, kind string) int {
 	n := 0
 	for _, r := range rows {

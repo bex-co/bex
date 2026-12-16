@@ -55,16 +55,24 @@ func (s *PGStore) RecordActiveCronJobs(ctx context.Context, month time.Time) err
 
 // CronJobMonths returns every cron job recorded active in month, with its
 // pre-cutover instance_seconds and post-cutover cron_instance_seconds in the
-// month by tier, ordered by workspace and service.
+// month by tier, ordered by workspace and service. Both legs count, hourly
+// and the monthly leg compaction folds into, like every other month reader:
+// with a one-month hot window the clamp folds a month's hourly rows from
+// the next month's first day, before the month's minimum is charged, and
+// reading hourly alone then undercounts the runs the top-up credits.
 func (s *PGStore) CronJobMonths(ctx context.Context, month time.Time) ([]CronJobMonth, error) {
 	from := MonthStartUTC(month)
 	rows, err := s.Pool.Query(ctx, `
 		SELECT m.workspace_id, m.service_id, u.kind, u.tier, COALESCE(sum(u.quantity), 0)::bigint
 		FROM cron_minimum_months m
-		LEFT JOIN usage_hourly u
-		  ON u.resource_kind = $1 AND u.service_id = m.service_id
-		 AND u.kind IN ($2, $3)
-		 AND u.window_start >= $4 AND u.window_start < $5
+		LEFT JOIN (
+			SELECT service_id, kind, tier, quantity FROM usage_hourly
+			 WHERE resource_kind = $1 AND kind IN ($2, $3)
+			   AND window_start >= $4 AND window_start < $5
+			UNION ALL
+			SELECT service_id, kind, tier, quantity FROM usage_monthly
+			 WHERE resource_kind = $1 AND kind IN ($2, $3) AND month = $6::date
+		) u ON u.service_id = m.service_id
 		WHERE m.month = $6::date
 		GROUP BY m.workspace_id, m.service_id, u.kind, u.tier
 		ORDER BY m.workspace_id, m.service_id, u.kind, u.tier`,
