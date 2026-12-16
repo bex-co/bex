@@ -24,6 +24,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -286,6 +289,45 @@ func TestInvalidBuildSourceBuildMeetsNoBillingGate(t *testing.T) {
 		}
 		if len(gate.calls) != 0 {
 			t.Fatalf("invalid linked build consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("plan on open build of a suspended carrier", func(t *testing.T) {
+		svc, gate := setup(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true })
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", store.Deploy{ID: "dep-1"}, nil, nil)
+		if !errors.Is(err, core.ErrConflict) || errors.Is(err, core.ErrBillingEnforced) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("planOnOpenBuild suspended carrier under enforcement = %v, want the suspended conflict, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid planOnOpenBuild consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("plan on open build of a deleting carrier", func(t *testing.T) {
+		svc, gate := setup(t, func(a *appv1alpha1.App) {
+			a.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+			a.Finalizers = []string{"app.bex.co/finalizer"}
+		})
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", store.Deploy{ID: "dep-1"}, nil, nil)
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("planOnOpenBuild deleting carrier under enforcement = %v, want the not-found refusal, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid planOnOpenBuild consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a valid plan on an open build still meets the gate exactly once", func(t *testing.T) {
+		svc, gate := setup(t, nil)
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", store.Deploy{ID: "dep-1"}, nil, nil)
+		if !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("valid planOnOpenBuild under enforcement = %v, want BILLING_ENFORCED", err)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-acme" {
+			t.Fatalf("valid planOnOpenBuild consulted the billing gate %v, want [tea-acme]", gate.calls)
 		}
 	})
 
