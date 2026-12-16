@@ -327,6 +327,8 @@ func TestAutomationScheduleValidate(t *testing.T) {
 		{"uneven pair refused", AutomationSchedule{Frequency: "custom", Cron: "0,2 * * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
 		{"pair wrapping the hour refused", AutomationSchedule{Frequency: "custom", Cron: "0,58 * * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
 		{"close pair at 3am refused", AutomationSchedule{Frequency: "custom", Cron: "0,2 3 * * *", Timezone: "UTC"}, CodeAutomationScheduleTooFrequent},
+		{"close pair only at a 30-minute spring shift refused", AutomationSchedule{Frequency: "custom", Cron: "0,32 2 * * *", Timezone: "Australia/Lord_Howe"}, CodeAutomationScheduleTooFrequent},
+		{"same pair accepted where no shift squeezes it", AutomationSchedule{Frequency: "custom", Cron: "0,32 2 * * *", Timezone: "Pacific/Chatham"}, ""},
 		{"missing zone", AutomationSchedule{Frequency: "day", At: "09:00"}, CodeAutomationScheduleInvalid},
 		{"Local zone", AutomationSchedule{Frequency: "day", At: "09:00", Timezone: "Local"}, CodeAutomationScheduleInvalid},
 		{"unknown zone", AutomationSchedule{Frequency: "day", At: "09:00", Timezone: "Mars/Olympus"}, CodeAutomationScheduleInvalid},
