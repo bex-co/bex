@@ -146,6 +146,61 @@ func TestGatewayCryptographicPolicyRejectsLegacyRSASHA1(t *testing.T) {
 	}
 }
 
+func TestGatewayOffersPostQuantumKeyExchangeAlongsideLegacyOnes(t *testing.T) {
+	clientSigner := signer(t)
+	config, err := (&Server{
+		Store: &gatewaytest.FakeStore{Key: store.SSHKey{
+			Subject: "user-1", Fingerprint: ssh.FingerprintSHA256(clientSigner.PublicKey()),
+		}},
+		Apps: &gatewaytest.FakeResolver{}, Executor: &gatewaytest.FakeExecutor{}, Signer: signer(t),
+	}).config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.KeyExchanges) == 0 || config.KeyExchanges[0] != ssh.KeyExchangeMLKEM768X25519 {
+		t.Fatalf("key exchanges = %v, want %q first", config.KeyExchanges, ssh.KeyExchangeMLKEM768X25519)
+	}
+	for _, required := range []string{
+		ssh.KeyExchangeMLKEM768X25519,
+		ssh.KeyExchangeCurve25519,
+		"curve25519-sha256@libssh.org",
+		ssh.KeyExchangeECDHP256,
+	} {
+		if !slices.Contains(config.KeyExchanges, required) {
+			t.Fatalf("key exchange %q is missing from %v", required, config.KeyExchanges)
+		}
+	}
+}
+
+func TestGatewayHandshakesWithEachOfferedKeyExchange(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		keyExchange string
+	}{
+		{name: "ML-KEM-768 X25519", keyExchange: ssh.KeyExchangeMLKEM768X25519},
+		{name: "curve25519-sha256", keyExchange: ssh.KeyExchangeCurve25519},
+		{name: "curve25519-sha256@libssh.org", keyExchange: "curve25519-sha256@libssh.org"},
+		{name: "ecdh-sha2-nistp256", keyExchange: ssh.KeyExchangeECDHP256},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientSigner := signer(t)
+			addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, &gatewaytest.FakeExecutor{}, clientSigner)
+			defer stop()
+			client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+				User:            "srv-abcdeabcdeabcdeabcde",
+				Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
+				HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+				Timeout:         2 * time.Second,
+				Config:          ssh.Config{KeyExchanges: []string{tc.keyExchange}},
+			})
+			if err != nil {
+				t.Fatalf("handshake with only %q failed: %v", tc.keyExchange, err)
+			}
+			_ = client.Close()
+		})
+	}
+}
+
 func TestGatewayAcceptsRSASHA2AndRejectsRSASHA1OnTheWire(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
