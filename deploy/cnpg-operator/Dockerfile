@@ -29,6 +29,13 @@
 # its adoption rules, and a create the API server answers AlreadyExists after a
 # cache miss reads the Lease through the API reader.
 #
+# patches/0005-instance-read-a-new-instance-manager-under-its-own-deadline.patch
+# gives the instance manager's PUT /update a read deadline of its own once
+# the operator is authenticated. The release read the new binary, about
+# 63 MiB, under the status server's 20 s ReadTimeout, which covers the whole
+# body: on production's 100m-CPU instances an operator roll needed up to ten
+# tries and 16 minutes (w22/m1205). Every other endpoint keeps the 20 s.
+#
 # Each patch comes out once an upstream release carries an equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies
@@ -68,8 +75,8 @@ RUN for patch in /bex/patches/*.patch; do \
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 # The patched packages' tests, upstream's and the patch's own.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./internal/controller/ ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ \
-    && go test ./internal/controller/... ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
+    go vet ./internal/controller/ ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ ./pkg/management/postgres/webserver/ \
+    && go test ./internal/controller/... ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/... ./pkg/management/postgres/webserver/...
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && commit="$(printf %.9s "$CNPG_COMMIT")-bex.${BEX_REVISION}" \
     && date="$(git log -1 --pretty=format:%ad --date=short "$CNPG_COMMIT")" \
