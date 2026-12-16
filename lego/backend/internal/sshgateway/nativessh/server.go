@@ -343,9 +343,12 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 		ServerVersion: "SSH-2.0-bex",
 		MaxAuthTries:  3,
 		Config: ssh.Config{
-			KeyExchanges: []string{"curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256"},
-			Ciphers:      []string{"chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com", "aes256-ctr", "aes128-ctr"},
-			MACs:         []string{"hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512", "hmac-sha2-256"},
+			KeyExchanges: []string{
+				ssh.KeyExchangeMLKEM768X25519,
+				"curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256",
+			},
+			Ciphers: []string{"chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com", "aes256-ctr", "aes128-ctr"},
+			MACs:    []string{"hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512", "hmac-sha2-256"},
 		},
 		PublicKeyAuthAlgorithms: []string{
 			ssh.KeyAlgoED25519, ssh.KeyAlgoSKED25519, ssh.KeyAlgoECDSA256,
