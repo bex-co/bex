@@ -128,8 +128,8 @@ var _ = Describe("Sandbox Pod admission volumes", func() {
 				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/data", SubPath: sfsID}}),
 			"the claim over the runtime's files": pod([]corev1.Volume{claim("shared-filesystems")},
 				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/opt", SubPath: sfsID}}, nil),
-			"the claim at the runtime's files": pod([]corev1.Volume{claim("shared-filesystems")},
-				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/opt/opensandbox", SubPath: sfsID}}, nil),
+			"the claim inside the runtime's files": pod([]corev1.Volume{claim("shared-filesystems")},
+				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/opt/opensandbox/bin", SubPath: sfsID}}, nil),
 			"the claim over the /tmp keeper": pod([]corev1.Volume{claim("shared-filesystems")},
 				[]corev1.VolumeMount{{Name: "sfs", MountPath: "/tmp", SubPath: sfsID}}, nil),
 		} {
