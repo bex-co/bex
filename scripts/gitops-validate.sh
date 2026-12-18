@@ -663,9 +663,7 @@ objectstores_render="$(kubectl kustomize deploy/gitops/charts/barman-cloud-objec
 for expected in \
   'auth|auth-dbs|s3://bex-tfstate/auth-dbs|https://s3.eu-central-2.wasabisys.com|7d|auth-dbs-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY' \
   'bex-system|bex-db|s3://bex-tfstate/bex-db|https://s3.eu-central-2.wasabisys.com|7d|bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY' \
-  'default|bex-tenant-postgres|s3://bex-incident-20261218/bex-tfstate/postgres|https://s3.eu-central-2.wasabisys.com||bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY'; do
-  # incident rebuild 2026-12-18 (phase 1): tenant Postgres recovers from the read-only
-  # pre-attack copy with no retention; phase 2 restores s3://bex-tfstate/postgres-r20261218|30d.
+  'default|bex-tenant-postgres|s3://bex-tfstate/postgres|https://s3.eu-central-2.wasabisys.com|30d|bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY'; do
   namespace="${expected%%|*}"
   rest="${expected#*|}"
   name="${rest%%|*}"
@@ -775,7 +773,7 @@ tenant_backup_env="$(yq -N '
     .name + "=" + .value] | sort | join("|")' \
   - <<<"$prod_operator_render" | tr -d '\n')"
 # incident rebuild 2026-12-18 (phase 1): BEX_DB_BACKUP_DESTINATION is the read-only pre-attack copy.
-expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-incident-20261218/bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3'
+expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3'
 if [ "$tenant_backup_env" != "$expected_tenant_backup_env" ]; then
   echo "FAIL: prod tenant backup env contract is '$tenant_backup_env' (want '$expected_tenant_backup_env')" >&2
   fail=1
