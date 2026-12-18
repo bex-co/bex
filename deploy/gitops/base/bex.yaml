@@ -33,7 +33,7 @@ spec:
   project: bex-platform
   source:
     repoURL: git@github.com:bex-co/bex.git
-    targetRevision: 9899f9f9ce85701ba8c79165317de85a78cb619b # incident rebuild: pinned to C6 (was main)
+    targetRevision: b99dc436f708d97d6fc2b7afca8860e9fe9e0ffe # incident rebuild: pinned to C8 (was main)
     path: lego/operator/config/default
     kustomize:
       images:
