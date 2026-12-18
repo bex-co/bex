@@ -280,12 +280,12 @@ patches:
       kind: Deployment
       name: bex-api
     patch: |-
-      # incident rebuild 2026-12-18 hold-point: 0 until the restored bex-db is
-      # cleaned (then 2, prune still paused); BEX_CP_PRUNE_PAUSED is removed in
+      # incident rebuild 2026-12-18 hold-point: the restored bex-db is cleaned,
+      # so bex-api runs with prune still paused; BEX_CP_PRUNE_PAUSED is removed in
       # the commit that ends the restore (docs/runbooks/control-plane-restore.md).
       - op: replace
         path: /spec/replicas
-        value: 0
+        value: 2
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
