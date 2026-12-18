@@ -13,11 +13,14 @@ spec:
   project: bex-platform
   source:
     repoURL: git@github.com:bex-co/bex.git
-    targetRevision: main
+    targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
     path: deploy/gitops/charts/bex-postgres
   destination:
     server: https://kubernetes.default.svc
     namespace: bex-system
   syncPolicy:
-    automated: { prune: true, selfHeal: true }
+    # incident rebuild 2026-12-18 hold-point: no automated sync, so the first
+    # (recovery) sync is run by hand once the barman plugin and the restore
+    # source ObjectStore exist; the commit that ends the restore puts back
+    # automated: { prune: true, selfHeal: true }.
     syncOptions: [CreateNamespace=true]

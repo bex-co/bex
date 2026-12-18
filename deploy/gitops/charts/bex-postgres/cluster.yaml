@@ -52,13 +52,26 @@ spec:
   postgresql:
     parameters:
       pg_stat_statements.track: top
+  # incident rebuild 2026-12-18: recover from the pre-attack archive (read-only,
+  # Object-Locked) to the end of its WAL; database/owner make CNPG rotate the
+  # app role's password into a fresh bex-db-app Secret. Revert to initdb in the
+  # commit that ends the restore.
   bootstrap:
-    initdb:
+    recovery:
+      source: pre-incident
       database: bex
       owner: bex
+  externalClusters:
+    - name: pre-incident
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: bex-db-incident-20261218
+          serverName: bex-db
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
         barmanObjectName: bex-db
-        serverName: bex-db
+        # incident rebuild 2026-12-18: new archive identity; the old one is evidence.
+        serverName: bex-db-r20261218

@@ -65,7 +65,7 @@ metadata:
 spec:
   template:
     spec:
-      imageName: bex-worker-k8s-1-35
+      imageName: bex-worker-k8s-1-35-r20261218  # incident rebuild 2026-12-18: freshly baked, hardened snapshot
       placementGroupName: tenant-large
       type: cpx42
 ---

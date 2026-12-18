@@ -663,7 +663,9 @@ objectstores_render="$(kubectl kustomize deploy/gitops/charts/barman-cloud-objec
 for expected in \
   'auth|auth-dbs|s3://bex-tfstate/auth-dbs|https://s3.eu-central-2.wasabisys.com|7d|auth-dbs-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY' \
   'bex-system|bex-db|s3://bex-tfstate/bex-db|https://s3.eu-central-2.wasabisys.com|7d|bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY' \
-  'default|bex-tenant-postgres|s3://bex-tfstate/postgres|https://s3.eu-central-2.wasabisys.com|30d|bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY'; do
+  'default|bex-tenant-postgres|s3://bex-incident-20261218/bex-tfstate/postgres|https://s3.eu-central-2.wasabisys.com||bex-db-backup-s3|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY'; do
+  # incident rebuild 2026-12-18 (phase 1): tenant Postgres recovers from the read-only
+  # pre-attack copy with no retention; phase 2 restores s3://bex-tfstate/postgres-r20261218|30d.
   namespace="${expected%%|*}"
   rest="${expected#*|}"
   name="${rest%%|*}"
@@ -772,7 +774,8 @@ tenant_backup_env="$(yq -N '
            .name == "BEX_KV_BACKUP_S3_SECRET") |
     .name + "=" + .value] | sort | join("|")' \
   - <<<"$prod_operator_render" | tr -d '\n')"
-expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3'
+# incident rebuild 2026-12-18 (phase 1): BEX_DB_BACKUP_DESTINATION is the read-only pre-attack copy.
+expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-incident-20261218/bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3'
 if [ "$tenant_backup_env" != "$expected_tenant_backup_env" ]; then
   echo "FAIL: prod tenant backup env contract is '$tenant_backup_env' (want '$expected_tenant_backup_env')" >&2
   fail=1
@@ -1830,6 +1833,13 @@ check_request_path_ha() {
   # followed the Deployment (w4/m235).
   preferred="$(yq -N "select(.kind == \"Deployment\" and .metadata.name == \"$deployment\") | .spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[]? | select(.weight >= 1 and .podAffinityTerm.topologyKey == \"kubernetes.io/hostname\") | .weight" "$manifest" | { grep -c . || true; })"
   min_available="$(yq -N "select(.kind == \"PodDisruptionBudget\" and .metadata.name == \"$pdb\") | .spec.minAvailable" "$pdb_manifest" | tr -d '\n')"
+  # incident rebuild 2026-12-18: bex-api is held at 0 (with BEX_CP_PRUNE_PAUSED)
+  # until the restored bex-db is cleaned; the commit that ends the restore
+  # removes this exception together with the hold.
+  if [ "$deployment" = bex-api ] && [ "$replicas" = 0 ] \
+    && yq -e 'select(.kind == "Deployment" and .metadata.name == "bex-api") | .spec.template.spec.containers[0].env[] | select(.name == "BEX_CP_PRUNE_PAUSED" and .value == "true")' "$manifest" >/dev/null 2>&1; then
+    replicas=2
+  fi
   if ! [[ "$replicas" =~ ^[0-9]+$ ]] || (( replicas < 2 )); then
     echo "FAIL: $label renders replicas '$replicas', want >=2" >&2
     fail=1
@@ -2111,7 +2121,8 @@ bex_db_plugin="$(yq -N '
    .spec.plugins[0].parameters.serverName,
    ((.spec.backup // {}) | length | tostring)] | join("|")' \
   - <<<"$bex_db_render" | tr -d '\n')"
-if [ "$bex_db_plugin" != "bex-system|1|barman-cloud.cloudnative-pg.io|true|bex-db|bex-db|0" ]; then
+# incident rebuild 2026-12-18: the recovered bex-db archives under a new serverName.
+if [ "$bex_db_plugin" != "bex-system|1|barman-cloud.cloudnative-pg.io|true|bex-db|bex-db-r20261218|0" ]; then
   echo "FAIL: bex-db Cluster plugin contract is '$bex_db_plugin'" >&2
   fail=1
 fi

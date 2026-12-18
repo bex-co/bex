@@ -8,6 +8,8 @@
 #   KRATOS_SECRETS_DEFAULT    kratos "default" secret        (>= 16 chars)
 #   KRATOS_SECRETS_COOKIE     kratos cookie secret           (>= 16 chars)
 #   KRATOS_SECRETS_CIPHER     kratos cipher secret           (exactly 32 chars)
+#   (the five KRATOS_SECRETS_* / HYDRA_SECRETS_* may each be a comma-separated
+#    rotation list NEW,OLD; every element must meet the length rule)
 #   HYDRA_SECRETS_SYSTEM      hydra system secret            (>= 16 chars)
 #   HYDRA_SECRETS_COOKIE      hydra cookie secret            (>= 16 chars)
 #   HYDRA_OIDC_PAIRWISE_SALT  hydra pairwise subject salt    (>= 8 chars)
@@ -89,11 +91,43 @@ require() {
   fi
 }
 
-require KRATOS_SECRETS_DEFAULT 16
-require KRATOS_SECRETS_COOKIE 16
-require KRATOS_SECRETS_CIPHER 32 exact
-require HYDRA_SECRETS_SYSTEM 16
-require HYDRA_SECRETS_COOKIE 16
+# require_list NAME LEN [exact] — like require, for Ory's rotatable secrets: the
+# value may be a comma-separated list "NEW,OLD[,...]" (Ory signs/encrypts with the
+# first and still accepts the rest), and EVERY element must pass the length rule.
+# incident rebuild 2026-12-18: lets a restored database keep reading data written
+# under the old secrets while new data uses the new one. Never prints a value.
+require_list() {
+  local name="$1" len="$2" val="${!1:-}" elem i=0
+  [ -n "$val" ] || { echo "error: $name is missing or empty (.env or environment)" >&2; exit 1; }
+  case "$val" in
+    *[[:space:]]* | *\"* | ,* | *, | *,,*) echo "error: $name must be a comma-separated list without spaces, quotes or empty elements" >&2; exit 1 ;;
+  esac
+  local IFS=,
+  for elem in $val; do
+    i=$((i + 1))
+    if [ "${3:-}" = "exact" ]; then
+      [ "${#elem}" -eq "$len" ] || { echo "error: $name element $i must be exactly $len characters (got ${#elem})" >&2; exit 1; }
+    else
+      [ "${#elem}" -ge "$len" ] || { echo "error: $name element $i must be at least $len characters (got ${#elem})" >&2; exit 1; }
+    fi
+  done
+}
+
+# ory_list VALUE — render a rotation list the way the Ory charts render
+# kratos/hydra.config.secrets.* lists into their own Secret ("a","b"), which the
+# Ory env loader reads back as an array; a single value passes through as is.
+ory_list() {
+  case "$1" in
+    *,*) printf '"%s"' "${1//,/\",\"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+require_list KRATOS_SECRETS_DEFAULT 16
+require_list KRATOS_SECRETS_COOKIE 16
+require_list KRATOS_SECRETS_CIPHER 32 exact
+require_list HYDRA_SECRETS_SYSTEM 16
+require_list HYDRA_SECRETS_COOKIE 16
 require HYDRA_OIDC_PAIRWISE_SALT 8
 require OPENFGA_PRESHARED_KEY 16
 
@@ -211,9 +245,9 @@ fi
 
 apply_secret "$NS" kratos Opaque \
   dsn "$(dsn kratos-db kratos)" \
-  secretsDefault "$KRATOS_SECRETS_DEFAULT" \
-  secretsCookie "$KRATOS_SECRETS_COOKIE" \
-  secretsCipher "$KRATOS_SECRETS_CIPHER" \
+  secretsDefault "$(ory_list "$KRATOS_SECRETS_DEFAULT")" \
+  secretsCookie "$(ory_list "$KRATOS_SECRETS_COOKIE")" \
+  secretsCipher "$(ory_list "$KRATOS_SECRETS_CIPHER")" \
   smtpConnectionURI "$KRATOS_COURIER_SMTP_URI" \
   oidc.yaml "$(kratos_oidc_fragment)"
 
@@ -228,8 +262,8 @@ fi
 
 apply_secret "$NS" hydra Opaque \
   dsn "$(dsn hydra-db hydra)" \
-  secretsSystem "$HYDRA_SECRETS_SYSTEM" \
-  secretsCookie "$HYDRA_SECRETS_COOKIE" \
+  secretsSystem "$(ory_list "$HYDRA_SECRETS_SYSTEM")" \
+  secretsCookie "$(ory_list "$HYDRA_SECRETS_COOKIE")" \
   oidcPairwiseSalt "$HYDRA_OIDC_PAIRWISE_SALT"
 
 # Key names `uri`/`keys` are what the openfga chart's templates hardcode

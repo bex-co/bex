@@ -16,7 +16,7 @@ spec:
     # released as: https://github.com/alibaba/OpenSandbox/releases/download/helm/opensandbox-controller/0.2.0/opensandbox-controller-0.2.0.tgz
     # chart is vendored in THIS repo; Argo reads it via the SSH deploy key (bex-repo secret)
     repoURL: git@github.com:bex-co/bex.git
-    targetRevision: main
+    targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
     path: deploy/gitops/charts/opensandbox-controller
     helm:
       valueFiles:

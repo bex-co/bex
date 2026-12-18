@@ -12,7 +12,7 @@ spec:
   project: bex-platform
   source:
     repoURL: git@github.com:bex-co/bex.git
-    targetRevision: main
+    targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
     path: deploy/gitops/charts/kpack
   destination:
     server: https://kubernetes.default.svc

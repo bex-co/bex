@@ -118,7 +118,9 @@ if [ -n "$pk_minor" ]; then
     [ "$kind" = KubeadmControlPlane ] && control_plane_version="$version"
     image="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$infra\") | .spec.template.spec.imageName" "$file")"
     want="bex-worker-k8s-${version%.*}" want="${want/./-}"
-    if [ "$image" != "$want" ]; then
+    # incident rebuild 2026-12-18: a rebuild-baked snapshot carries a dated
+    # `-rYYYYMMDD` suffix so no older snapshot can match its selector.
+    if [ "$image" != "$want" ] && [[ ! "$image" =~ ^$want-r[0-9]{8}$ ]]; then
       echo "FAIL: $kind/$name runs Kubernetes $version on HCloudMachineTemplate '$infra' with imageName '$image' (want $want, the snapshot of its own minor)" >&2
       fail=1
     fi
