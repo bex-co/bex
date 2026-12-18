@@ -11,12 +11,11 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   configuration:
-    # incident rebuild 2026-12-18 (phase 1): tenant Databases recover from the
-    # Object-Locked pre-attack copy with a read-only key in bex-db-backup-s3.
-    # Phase 2 (a later commit) points this and BEX_DB_BACKUP_DESTINATION at
-    # s3://bex-tfstate/postgres-r20261218 with the writer key and restores
-    # retentionPolicy: 30d.
-    destinationPath: s3://bex-incident-20261218/bex-tfstate/postgres
+    # incident rebuild 2026-12-18 (phase 2): back on the original prefix, the
+    # only one the per-workspace backup policy grants (postgres/<ws>-*). The
+    # restored Databases recover from <serverName>-src copies of the pre-attack
+    # backups and archive into their own, emptied, <serverName>.
+    destinationPath: s3://bex-tfstate/postgres
     endpointURL: https://s3.eu-central-2.wasabisys.com
     s3Credentials:
       accessKeyId:
@@ -34,7 +33,7 @@ spec:
     data:
       compression: gzip
       encryption: AES256
-  # incident rebuild 2026-12-18: no retentionPolicy during phase 1 (read-only source).
+  retentionPolicy: 30d
   # The plugin's native sidecar (initContainers[plugin-barman-cloud], restart
   # Always) runs WAL archiving, base backups and WAL restore inside every
   # tenant instance Pod. Left unset, its resources came from the workspace

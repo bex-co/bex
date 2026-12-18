@@ -90,10 +90,7 @@ patches:
         path: /spec/template/spec/containers/0/env/-
         value:
           name: BEX_DB_BACKUP_DESTINATION
-          # incident rebuild 2026-12-18 (phase 1): same read-only pre-attack copy
-          # as the bex-tenant-postgres ObjectStore; phase 2 moves both to
-          # s3://bex-tfstate/postgres-r20261218.
-          value: s3://bex-incident-20261218/bex-tfstate/postgres
+          value: s3://bex-tfstate/postgres
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
