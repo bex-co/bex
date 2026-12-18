@@ -22,7 +22,7 @@ spec:
         valueFiles:
           - $values/deploy/gitops/base/values/openfga.values.yaml
     - repoURL: git@github.com:bex-co/bex.git
-      targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
+      targetRevision: d03b9dbfed63d76a3edf02471d946602521cc683 # incident rebuild: pinned to C1 (was main)
       ref: values
   destination:
     server: https://kubernetes.default.svc

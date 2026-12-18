@@ -25,12 +25,12 @@ spec:
           # header of the file itself; regenerated from lego/backend/internal/email.
           - $values/deploy/gitops/base/values/kratos-email-templates.values.yaml
     - repoURL: git@github.com:bex-co/bex.git
-      targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
+      targetRevision: d03b9dbfed63d76a3edf02471d946602521cc683 # incident rebuild: pinned to C1 (was main)
       ref: values
     # The per-client budgets of the four self-service submits and the routes
     # that carry them (w7/m1091, docs/ADR012-auth.md §8h).
     - repoURL: git@github.com:bex-co/bex.git
-      targetRevision: 3e997f106a2513c13447eec4cfdb10969d5940db # incident rebuild: pinned (was main)
+      targetRevision: d03b9dbfed63d76a3edf02471d946602521cc683 # incident rebuild: pinned to C1 (was main)
       path: deploy/gitops/charts/kratos-submit-limits
   destination:
     server: https://kubernetes.default.svc
