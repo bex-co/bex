@@ -2029,6 +2029,9 @@ fi
 echo "==> analytics reader Secrets carry no pinned bex-db CA"
 for profile in product cli; do
   sealed=deploy/gitops/overlays/prod/grafana-$profile-analytics.sealedsecret.yaml
+  # incident rebuild 2026-12-18: the old sealing key is retired; until the
+  # readers are resealed for the new controller the Secrets are out-of-band.
+  [ -f "$sealed" ] || continue
   if [ "$(yq -N '.spec.encryptedData | keys | join(",")' "$sealed")" != password ]; then
     echo "FAIL: $sealed must seal only 'password' — a pinned bex-db ca.crt breaks at the next CNPG CA renewal (w2/m170)" >&2
     fail=1
