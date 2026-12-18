@@ -262,9 +262,8 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 2
-  # incident rebuild 2026-12-18 hold-point: the operator stays at 0 until every
-  # projected App is pinned to its last live commit (never a branch HEAD) and the
-  # restored data is cleaned; a later commit sets it back to 1.
+  # incident rebuild 2026-12-18: every projected App is pinned to its last live
+  # commit and the restored data is cleaned, so the operator runs again.
   - target:
       group: apps
       version: v1
@@ -273,7 +272,7 @@ patches:
     patch: |-
       - op: add
         path: /spec/replicas
-        value: 0
+        value: 1
   - target:
       group: apps
       version: v1
