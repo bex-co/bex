@@ -1,8 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  # incident rebuild 2026-12-18: restore source; remove when the restore ends.
-  - incident-source.yaml
   - kratos-db.yaml
   - hydra-db.yaml
   - openfga-db.yaml
