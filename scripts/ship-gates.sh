@@ -57,7 +57,7 @@
 #  11. A tracked shell script at HEAD passes a production credential in a
 #      curl header, user or request body argument
 #      (scripts/secret-argv-validate.sh), where `ps` shows it to every local
-#      user. Blocks: pass it on stdin through scripts/lib/curl-auth.sh instead
+#      user. Blocks: pass it on stdin through scripts/ops/lib/curl-auth.sh instead
 #      (w3/m472).
 #  12. The push changes .pm/ and adds a milestone number another workstream
 #      already uses or leaves an open/blocked task with an id: differing from
@@ -72,7 +72,7 @@
 #  14. The push changes a path cli-test.yml runs on (read from the workflow's
 #      own push paths, less those the backend suite of gate 2 already covers)
 #      and a step of its job fails, run with CI=true as a hosted runner sets
-#      it: scripts/bex-cli-validate.sh, `go test ./...` in lego/cli, and
+#      it: scripts/ops/bex-cli-validate.sh, `go test ./...` in lego/cli, and
 #      `go test ./internal/cliauth ./internal/api` in lego/backend (left to
 #      gate 2 when that runs). Blocks: ed70568c4 turned test (bex CLI) red
 #      with a test that fails only under CI=true, and nothing here ran the
@@ -99,8 +99,13 @@
 #  19. A relative link checked by references.yml is broken at HEAD
 #      (scripts/docs-links-validate.sh). Check every push since moving any
 #      target can break a link in an unchanged document.
+#  20. At HEAD, a workflow job that holds a credential (a secret other than
+#      GITHUB_TOKEN, or id-token: write) runs a script outside scripts/ops/
+#      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
+#      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
+#      can put every change to them before a person.
 #
-# Gates 2, 3, 5, 6, 14, 15 and 19 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19 and 20 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -628,6 +633,8 @@ prepare_tree() {
 # Gate 19 needs committed sources and targets even on a board-only push.
 prepare_tree
 DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
+# Gate 20: credential-holding jobs run scripts only from scripts/ops/.
+python3 -B scripts/ops_boundary_guard.py >&2
 
 # Compute a deterministic SHA-256 fingerprint of a heavy suite's complete
 # tracked input set at HEAD (every blob inside the suite's roots, its workflow's
@@ -685,7 +692,7 @@ if suite == "dashboard":
             selected.add(path)
 elif suite == "cli":
     pats = workflow_patterns(".github/workflows/cli-test.yml")
-    always.add("scripts/bex-cli-validate.sh")
+    always.add("scripts/ops/bex-cli-validate.sh")
     for path in blobs:
         if (path in always
             or path.startswith("lego/cli/")
@@ -822,7 +829,7 @@ if [ -n "$cli_changed" ]; then
       # only under, and no cluster of the caller's.
       export CI=true
       unset KUBECONFIG
-      bash scripts/bex-cli-validate.sh
+      bash scripts/ops/bex-cli-validate.sh
       (cd lego/cli && go test ./...)
       # Gate 2 covers both packages, including any reusable verdicts.
       if [ -z "$backend_changed" ]; then

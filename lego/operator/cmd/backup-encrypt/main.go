@@ -27,7 +27,7 @@ limitations under the License.
 // Wire-compatible with the `age` CLI it replaces: the output is a standard age
 // file addressed to one X25519 recipient, so an object produced here still
 // decrypts with `age -d -i <identity>` and therefore with
-// scripts/restore-keyvalue.sh unchanged.
+// scripts/ops/restore-keyvalue.sh unchanged.
 //
 // Usage: backup-encrypt <plaintext-in> <ciphertext-out>, recipient in
 // AGE_PUBLIC_KEY. The plaintext input is removed on success — it shares an

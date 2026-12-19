@@ -118,13 +118,13 @@ jobs:
             body+="No SSH conversation happened, so this is reachability, not the gateway's handshake. Check the load balancer's targets and Traefik's ssh entrypoint, and whether the GitHub-hosted runner itself lost network before changing the gateway."
           fi
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label ssh-edge-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label ssh-edge-down \
             --color B60205 --description "ssh.bex.co is not completing the SSH handshake (w6/m132)" \
             --title "SSH edge is down at $SSH_EDGE: $class" --body-file issue-body.md
       - name: Close the tracking issue once the edge recovers
         if: steps.probe.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label ssh-edge-down --comment "$SSH_EDGE completed the version exchange and sent KEXINIT again."
+          bash scripts/ops/lib/tracking-issue.sh close --label ssh-edge-down --comment "$SSH_EDGE completed the version exchange and sent KEXINIT again."
       - name: Probe trusted wildcard TLS and intentional 404
         id: tls_probe
         if: always()
@@ -154,7 +154,7 @@ jobs:
               printf 'The certificate is not what failed, so rotating it would not help. Check the load balancer targets and the Traefik default route, and whether the GitHub-hosted runner itself lost network.\n'
             fi
           } > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label onbex-fallback-tls-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label onbex-fallback-tls-down \
             --color B60205 --description "Unknown onbex.co hosts lack trusted fallback TLS" \
             --title "onbex.co fallback edge failed: $class" --body-file issue-body.md
       - name: Close the fallback-TLS issue after recovery
@@ -162,7 +162,7 @@ jobs:
         env:
           ONBEX_PROBE_HOST: ${{ github.event.inputs.host || 'notfound.onbex.co' }}
         run: |
-          bash scripts/lib/tracking-issue.sh close --label onbex-fallback-tls-down --comment "$ONBEX_PROBE_HOST again has trusted wildcard TLS and returns the intentional 404."
+          bash scripts/ops/lib/tracking-issue.sh close --label onbex-fallback-tls-down --comment "$ONBEX_PROBE_HOST again has trusted wildcard TLS and returns the intentional 404."
       - name: Probe the Web Shell WS edge for refusal-shape
         id: shell_ws_probe
         if: always()
@@ -180,13 +180,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat shell-ws-probe.txt)"$'\n```\n\n'
           body+="Alive-but-refusing (401 missing ticket) is healthy; timeout/refused/TLS/wrong-route/503 are not. Confirm Ingress \`bex-ssh-shell\`, cert \`bex-ssh-shell-tls\`, gateway listener on :8080, and Secret \`bex-shell-ticket\` (scripts/shell-ticket-secret.sh)."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label shell-ws-edge-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label shell-ws-edge-down \
             --color B60205 --description "wss://ssh.bex.co/shell is not returning the 401 missing-ticket refusal (w2/m90)" \
             --title "Web Shell WS edge is down: no 401 refusal from $SHELL_WS_URL" --body-file issue-body.md
       - name: Close the Web Shell WS tracking issue once the edge recovers
         if: always() && steps.shell_ws_probe.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label shell-ws-edge-down --comment "$SHELL_WS_URL again returns 401 missing ticket (alive-but-refusing)."
+          bash scripts/ops/lib/tracking-issue.sh close --label shell-ws-edge-down --comment "$SHELL_WS_URL again returns 401 missing ticket (alive-but-refusing)."
       - name: Fail the run when a public edge is unhealthy
         if: always() && (steps.probe.outputs.down == 'true' || steps.tls_probe.outputs.down == 'true' || steps.shell_ws_probe.outputs.down == 'true')
         env:
@@ -270,7 +270,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
       # The SSH key was only ever needed to fetch admin.conf.
       - name: Scrub SSH credentials
@@ -285,7 +285,7 @@ jobs:
         id: probe
         run: |
           rc=0
-          bash scripts/request-logs-liveness.sh 6h > logs-probe.txt 2>&1 || rc=$?
+          bash scripts/ops/request-logs-liveness.sh 6h > logs-probe.txt 2>&1 || rc=$?
           cat logs-probe.txt
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           for t in request app; do
@@ -304,13 +304,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat logs-probe.txt)"$'\n```\n\n'
           body+="First suspect is the ServiceName attribution regex in \`deploy/gitops/base/log-shipper.yaml\` drifting from where App CRs actually live (ADR043 \`tea-<xid>\` namespaces) — the w6/m131 root cause. \`TestShipperRegexAttributesTenantNamespaceServices\` guards the regex in CI; this checks the live pipeline."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label request-logs-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label request-logs-down \
             --color B60205 --description "type=request is producing no tenant lines (w6/m131)" \
             --title "Request logs are dark: no type=request streams for any tenant" --body-file issue-body.md
       - name: Close the request-log tracking issue once it recovers
         if: steps.probe.outputs.request == 'live'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label request-logs-down --comment "type=request streams are being attributed to tenant namespaces again."
+          bash scripts/ops/lib/tracking-issue.sh close --label request-logs-down --comment "type=request streams are being attributed to tenant namespaces again."
       - name: Open or update the app-log tracking issue
         if: always() && steps.probe.outputs.app == 'dark'
         run: |
@@ -318,13 +318,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat logs-probe.txt)"$'\n```\n\n'
           body+="This pipeline reads the namespace straight from pod metadata, so an attribution regex is NOT the suspect (that is the request-log failure mode). Check the Alloy DaemonSet instead: it must be running on every tenant node (\`kubectl -n monitoring get ds\`), its \`app.bex.co/app\` pod selector must still match what the operator stamps, and Loki must be accepting its pushes. Config: \`deploy/gitops/base/log-shipper.yaml\` (\`app_pods\` pipeline)."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label app-logs-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label app-logs-down \
             --color B60205 --description "type=app is producing no tenant lines (w3/m36, w3/m83)" \
             --title "App logs are dark: no type=app streams for any tenant" --body-file issue-body.md
       - name: Close the app-log tracking issue once it recovers
         if: always() && steps.probe.outputs.app == 'live'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label app-logs-down --comment "type=app streams are being attributed to tenant namespaces again."
+          bash scripts/ops/lib/tracking-issue.sh close --label app-logs-down --comment "type=app streams are being attributed to tenant namespaces again."
       - name: Fail the run when a tenant log pipeline is dark
         if: always() && steps.probe.outputs.rc != '0'
         env:
@@ -422,7 +422,7 @@ jobs:
         run: |
           code=0
           title="Tenant view is broken"
-          bash scripts/tenant-view-liveness.sh > tenant-view.txt 2>&1 || code=$?
+          bash scripts/ops/tenant-view-liveness.sh > tenant-view.txt 2>&1 || code=$?
           case "$code" in
             0) stage="none" ;;
             3) stage="1/4 wake (the canary service does not serve)" ;;
@@ -453,13 +453,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat tenant-view.txt)"$'\n```\n\n'
           body+="Read the stage before the pipeline: stage 1 red is a hosting/activator failure, stages 2-4 red with stage 1 green mean the service IS serving and bex-api is answering wrongly — the w6/m110 class, where the series exist and the query names them wrong. Cross-check \`request-logs-liveness\` in this same workflow: green there plus red here isolates the fault to bex-api's query rather than the shipper."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label tenant-view-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label tenant-view-down \
             --color B60205 --description "The tenant view of a running service is broken (w3/m83)" \
             --title "${{ steps.probe.outputs.title }}" --body-file issue-body.md
       - name: Close the tracking issue once the tenant view recovers
         if: steps.probe.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label tenant-view-down --comment "The canary served this probe's request and bex-api reported it back through logs, metrics, and events."
+          bash scripts/ops/lib/tracking-issue.sh close --label tenant-view-down --comment "The canary served this probe's request and bex-api reported it back through logs, metrics, and events."
       - name: Fail the run when the tenant view is broken
         if: steps.probe.outputs.down == 'true'
         run: |

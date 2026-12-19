@@ -55,7 +55,7 @@ jobs:
       # This log is public (w5/m501, ADR019 §Decision 5): mask the tenant
       # identifiers typed into the dispatch before any step's env prints them.
       - name: Mask tenant inputs
-        run: python3 scripts/lib/public_log.py mask-inputs namespace service_id confirm
+        run: python3 scripts/ops/lib/public_log.py mask-inputs namespace service_id confirm
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
           version: v1.36.1
@@ -76,7 +76,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >>"$GITHUB_ENV"
 
       - name: scrub SSH credentials
@@ -89,7 +89,7 @@ jobs:
           SERVICE_ID: ${{ inputs.service_id }}
         run: |
           set -o pipefail
-          bash scripts/disk-snapshot-drill.sh diagnose --public-log 2>&1 | python3 scripts/lib/public_log.py
+          bash scripts/ops/disk-snapshot-drill.sh diagnose --public-log 2>&1 | python3 scripts/ops/lib/public_log.py
 
       - name: Snapshot now
         if: inputs.mode == 'snapshot'
@@ -99,7 +99,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -o pipefail
-          bash scripts/disk-snapshot-drill.sh snapshot --public-log 2>&1 | python3 scripts/lib/public_log.py
+          bash scripts/ops/disk-snapshot-drill.sh snapshot --public-log 2>&1 | python3 scripts/ops/lib/public_log.py
 
       - name: final credential scrub
         if: always()

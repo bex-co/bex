@@ -61,7 +61,7 @@ jobs:
       # This log is public (w5/m501, ADR019 §Decision 5): mask the source
       # KeyValue typed into the dispatch before any step's env prints it.
       - name: Mask tenant inputs
-        run: python3 scripts/lib/public_log.py mask-inputs source_namespace keyvalue_id
+        run: python3 scripts/ops/lib/public_log.py mask-inputs source_namespace keyvalue_id
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
           version: v1.36.1
@@ -99,7 +99,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >>"$GITHUB_ENV"
 
       - name: scrub SSH credentials
@@ -150,13 +150,13 @@ jobs:
             || { echo "live source marker does not match expected value" >&2; exit 1; }
           unset live_value
 
-          DRY_RUN=1 scripts/restore-keyvalue.sh \
+          DRY_RUN=1 scripts/ops/restore-keyvalue.sh \
             --id "$KEYVALUE_ID" \
             --source-namespace "$SOURCE_NAMESPACE" \
             --target-namespace "$TARGET_NAMESPACE" \
             --verify-key "$VERIFY_KEY" \
             --expect "$EXPECTED_VALUE"
-          scripts/restore-keyvalue.sh \
+          scripts/ops/restore-keyvalue.sh \
             --id "$KEYVALUE_ID" \
             --source-namespace "$SOURCE_NAMESPACE" \
             --target-namespace "$TARGET_NAMESPACE" \

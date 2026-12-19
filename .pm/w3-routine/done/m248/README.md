@@ -53,7 +53,7 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
 
 ## Unblock (2026-12-01, loopx w3-routine): the gate cleared, `candidates` is the step
 
-- **Source:** verified evidence. Production Loki was read on 2026-12-01 (read-only, via `scripts/fetch-app-kubeconfig.sh`). No user decision was needed, as the gate said.
+- **Source:** verified evidence. Production Loki was read on 2026-12-01 (read-only, via `scripts/ops/fetch-app-kubeconfig.sh`). No user decision was needed, as the gate said.
 - **Window covered:** Loki keeps 720 h. The oldest retained `bex-system` line is from 2026-11-01T01:16Z, so the window read is 2026-11-01T02:07Z to 2026-12-01T03:12Z. The stretch from 2026-10-30T20:00Z to 11-01T02:07Z aged out before anyone read it.
 - **`slow delivery` lines** (`{namespace="bex-system", container="api"} |= "slow delivery"`, any container, case-insensitive): exactly **one**, at 2026-11-14T03:32:40Z: `total=6.717s ctxErr=<nil> steps=[scopes=2ms candidates=6.711s blueprintTargets=3ms]`. The edge recorded the same delivery as 6.733 s, `200`.
 - **Edge** (Traefik `type=request`, `RequestPath="/v1/webhooks/git"`, same window): 57,876 deliveries (57,869 `200`, 4 `401`, 3 `502`). 16 took over 5 s or ended in 5xx:
@@ -79,7 +79,7 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
 
 ## Unblock (2026-12-03, loopx w3-routine): the gate cleared; one acknowledgement took 25 s and nothing named its step
 
-- **Source:** verified evidence, no user decision. Production was read on 2026-12-03, read-only, through `scripts/fetch-app-kubeconfig.sh`: Loki, Prometheus, `kubectl get` and `kubectl logs`.
+- **Source:** verified evidence, no user decision. Production was read on 2026-12-03, read-only, through `scripts/ops/fetch-app-kubeconfig.sh`: Loki, Prometheus, `kubectl get` and `kubectl logs`.
 - **The gate held.** Pin `97dadfd94331` carries `f984ded79a`. The first pin that carried it is `284ce7dce4ca`, pushed 2026-12-01T07:18:56Z, and the edge logged its first `202` at 07:21:44Z. The window read runs from then to 2026-12-03T07:43Z: 48 h 21 min, twice what the gate asked for.
 - **Edge** (Traefik `type=request`, `RequestPath="/v1/webhooks/git"`): 4,791 deliveries, all from `GitHub-Hookshot`.
   - 4,024 were answered `202` and 767 were answered `200` (deliveries that need no lookup).
@@ -112,7 +112,7 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
 
 ## Unblock + closeout (2026-12-08, loopx w3-routine): gate cleared, DoD met over 107 h of production logs
 
-- **Source:** verified production evidence (read-only via `scripts/fetch-app-kubeconfig.sh`: Loki, Prometheus, `kubectl get`). No user decision was needed.
+- **Source:** verified production evidence (read-only via `scripts/ops/fetch-app-kubeconfig.sh`: Loki, Prometheus, `kubectl get`). No user decision was needed.
 - **Gate verified:** production pin `e545ed02e8b6` (`51b7f26979`) carries `d1382efb9c` (`git merge-base --is-ancestor d1382efb9c e545ed02e8b6` exits 0). The first pin carrying `d1382efb9c` was `6b838aba67fc` (`eacbda8178`, pushed `2026-12-03T13:12:04Z`), and both replicas of `bex-api-7d74f9f5b9` were listening by `2026-12-03T13:18:20Z` (before the assumed `2026-12-04T00:00Z`). The date gate (`2026-12-08T00:00Z`) passed; the window read runs `2026-12-03T13:18:20Z` – `2026-12-08T00:27:00Z` (**107 h 8 min**, 4.46 days).
 - **Edge logs** (`{namespace="bex-system", type="request", service="bex-api"} |= "/v1/webhooks/git"`): **12,538** deliveries, all from `GitHub-Hookshot`:
   - **10,656** answered `202` and **1,882** answered `200`.

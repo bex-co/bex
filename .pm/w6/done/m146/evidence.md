@@ -48,7 +48,7 @@ Full dashboard lint also passed on the merged tree, including both TypeScript pr
 ## Live walkthrough — 2026-10-21 (dev-6, enforced OpenFGA)
 
 - **Setup.** The host load was ~8 (the 2026-10-02 gate was load >120). dev-6 was recovered: the Kratos/Hydra Deployments and courier StatefulSet carrying the 10-02 hand pins were recreated, and `.env` was chmod 600 as `dev-env.sh` requires.
-- **Authorization was enforced.** dev-6's default bex-api runs fail-open (`BEX_ALLOW_INSECURE_AUTHZ=1`; a demoted Viewer still read `canOperate`/`canCreate` true and a REST restart returned 200). A fail-open run proves nothing about permissions, so the walkthrough ran against an isolated OpenFGA seeded by `scripts/authz-model.sh`, through the new opt-in `DEV_OPENFGA_URL`/`DEV_OPENFGA_TOKEN` in `scripts/dev-env.sh`. bex-api then logged no fail-open warning.
+- **Authorization was enforced.** dev-6's default bex-api runs fail-open (`BEX_ALLOW_INSECURE_AUTHZ=1`; a demoted Viewer still read `canOperate`/`canCreate` true and a REST restart returned 200). A fail-open run proves nothing about permissions, so the walkthrough ran against an isolated OpenFGA seeded by `scripts/ops/authz-model.sh`, through the new opt-in `DEV_OPENFGA_URL`/`DEV_OPENFGA_TOKEN` in `scripts/dev-env.sh`. bex-api then logged no fail-open warning.
 - **Sessions and fixtures.** Three real Kratos identities (owner, member, member2) were created email-verified through the dev-6 Kratos admin API and signed in with `qa-login.sh` (`KRATOS_PUB`/`DASH` pointed at dev-6). The owner created the Scale workspace `m146-shared2` and an image web service. The members joined through real invite emails (Mailpit) as Contributor.
 
 | State | Result (desktop 1280×900 unless noted) |

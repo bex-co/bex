@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/secret-install.sh
-source scripts/lib/secret-install.sh
+source scripts/ops/lib/secret-install.sh
 export KUBECONFIG="${KUBECONFIG:-infra/local/bex.kubeconfig}"
 NS="pg-role-retire-$(openssl rand -hex 3)"
 trap 'kubectl delete ns "$NS" --wait=false >/dev/null 2>&1 || true' EXIT

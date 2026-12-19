@@ -67,10 +67,10 @@ jobs:
         run: |
           body="$(cat streak.txt)"
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label ci-red-streak \
+          bash scripts/ops/lib/tracking-issue.sh open --label ci-red-streak \
             --color B60205 --description "A workflow has been failing on main for N runs in a row" \
             --title "A workflow is persistently red on main" --body-file issue-body.md
       - name: Close the tracking issue once every workflow recovers
         if: steps.check.outputs.red == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label ci-red-streak --comment "No workflow is failing persistently on main any more."
+          bash scripts/ops/lib/tracking-issue.sh close --label ci-red-streak --comment "No workflow is failing persistently on main any more."

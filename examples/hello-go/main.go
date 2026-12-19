@@ -1,7 +1,7 @@
 // The "agent": answers 200 OK on every GET. MESSAGE is overridable so a redeploy
 // can visibly change the response; PORT is injected by the platform.
 //
-// Each request is logged so the tenant-view canary (scripts/tenant-view-liveness.sh
+// Each request is logged so the tenant-view canary (scripts/ops/tenant-view-liveness.sh
 // stage 2/4 type=app) always sees a fresh app-stream line after the wake request.
 // Startup-only logging left that stage flaky once the pod stayed warm past the
 // probe's 10-minute query window.

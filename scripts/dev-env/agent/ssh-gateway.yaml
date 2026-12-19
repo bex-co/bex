@@ -22,7 +22,7 @@
 #   - bex-api runs on the HOST, so the two control-plane callback URLs use a
 #     kube-system Service backed by a control-plane host-network bridge;
 #   - BEX_CP_DB_URI is the full bex-db superuser DSN rather than the scoped
-#     `bex_ssh_gateway` role scripts/ssh-gateway-db-role.sh mints: that role is a
+#     `bex_ssh_gateway` role scripts/ops/ssh-gateway-db-role.sh mints: that role is a
 #     production least-privilege boundary, and dev-N has no separate credential
 #     to scope down from.
 ---

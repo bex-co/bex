@@ -3,7 +3,7 @@
 # this is a multi-source Application: the immutable artifact provides the chart, the git
 # source (ref: values) provides base/values/kratos.values.yaml.
 # sync-wave 3: after the CNPG operator (1) and kratos-db (2). Runtime secrets
-# (DSN + cookie/cipher) are NOT in git — scripts/auth-secrets.sh creates the
+# (DSN + cookie/cipher) are NOT in git — scripts/ops/auth-secrets.sh creates the
 # `kratos` Secret out-of-band from .env + the CNPG-generated DB credentials.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

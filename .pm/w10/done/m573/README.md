@@ -97,7 +97,7 @@ Against [Devin Desktop admin controls](https://docs.devin.ai/desktop/controls) (
 
 - **Setup.** bex-api was built from the tree with the m573 changes, on production's catalog: `BEX_AGENT_PLATFORM_MODEL_ROUTE=openrouter`, a placeholder key, and `BEX_AGENT_PLATFORM_MODELS=anthropic/claude-haiku-5.5,anthropic/claude-sonnet-5.5,anthropic/claude-opus-5.5`.
 - **Stand-ins.** The agent-session leg on the shared cluster is held by `dev-9`, so this run did what m568 t006 did:
-  - enforced authz on a dedicated in-memory OpenFGA, seeded by `scripts/authz-model.sh` and passed as `DEV_OPENFGA_URL`;
+  - enforced authz on a dedicated in-memory OpenFGA, seeded by `scripts/ops/authz-model.sh` and passed as `DEV_OPENFGA_URL`;
   - unreachable OpenSandbox, model-proxy and gateway URLs, which is enough for the capabilities read and a create's model check.
 - **Fixtures.** Two Kratos users (`dev-10.local`, emails verified through the Kratos admin API) own workspace A `tea-dc1q2ahjg4r6qhojvc70` (disposable) and workspace B `tea-dc1q2ahjg4r6qhojvc7g` (disposable).
 
@@ -132,13 +132,13 @@ Against [Devin Desktop admin controls](https://docs.devin.ai/desktop/controls) (
 **Production after the deploy, 2026-11-23 (read-only, `hetzner-prod`, pin `1a5a8e872398`, DoD 7 second half — holds).**
 
 - **The image.** Both `bex-api` Pods (started 04:30Z, ready, no restarts) run `bex-operator@sha256:65ef4f0d…`, the digest pin commit `e6c65f5c62` set, and that pin is still the newest on `origin/main`. Its `BEX_AGENT_PLATFORM_MODELS` is unchanged (`anthropic/claude-haiku-5.5,anthropic/claude-sonnet-5.5,anthropic/claude-opus-5.5` after the default `deepseek/deepseek-v4.1-flash-1017`, route `openrouter`). The schema is at migration 0334, so 0333's `enabled_providers` exists.
-- **Every row offers what it did.** `bex-db-2` was the primary (`pg_is_in_recovery()` false). `agent_environments` still has 3 rows. Narrowed: 0. On their own key: 0. `enabled_providers` set: 0. `known_models` set: 0. Read per row with the ids hashed by `scripts/lib/public_log.py`, each of `ws#33990f`, `ws#de645e` and `ws#5856c3` has `disabled_models` `{}`, `known_models` and `enabled_providers` NULL and no own key. Each therefore allows all and offers the whole catalog of four, as before the deploy (`3|0|0`).
+- **Every row offers what it did.** `bex-db-2` was the primary (`pg_is_in_recovery()` false). `agent_environments` still has 3 rows. Narrowed: 0. On their own key: 0. `enabled_providers` set: 0. `known_models` set: 0. Read per row with the ids hashed by `scripts/ops/lib/public_log.py`, each of `ws#33990f`, `ws#de645e` and `ws#5856c3` has `disabled_models` `{}`, `known_models` and `enabled_providers` NULL and no own key. Each therefore allows all and offers the whole catalog of four, as before the deploy (`3|0|0`).
 - **`tian-personal`.** Signed in with `bash scripts/qa-login.sh` and logged out afterwards. `GET https://api.bex.co/v1/agent-environment?ownerId=tea-da2isimlm39c739m4ofg` answered `200` with:
   - `models` and `enabledModels` both the four catalog models in catalog order;
   - `providers: ["deepseek","anthropic"]` and `enabledProviders: null`;
   - `newModels: []`.
   `GET /v1/agent-sessions/capabilities` gave claude the same four `models`.
-- **Reproduce.** Run the read above as `SELECT count(*), count(*) FILTER (WHERE cardinality(disabled_models) > 0), count(*) FILTER (WHERE model_key_set_at IS NOT NULL), count(*) FILTER (WHERE enabled_providers IS NOT NULL), count(*) FILTER (WHERE known_models IS NOT NULL) FROM agent_environments`, which answered `3|0|0|0|0`. Pipe any per-row read through `python3 scripts/lib/public_log.py`. Make the REST read with the cookie jar `qa-login.sh` prints on its `logout` line, then run `--logout` on it.
+- **Reproduce.** Run the read above as `SELECT count(*), count(*) FILTER (WHERE cardinality(disabled_models) > 0), count(*) FILTER (WHERE model_key_set_at IS NOT NULL), count(*) FILTER (WHERE enabled_providers IS NOT NULL), count(*) FILTER (WHERE known_models IS NOT NULL) FROM agent_environments`, which answered `3|0|0|0|0`. Pipe any per-row read through `python3 scripts/ops/lib/public_log.py`. Make the REST read with the cookie jar `qa-login.sh` prints on its `logout` line, then run `--logout` on it.
 
 ## Render parity (t007, Devin, 2026-11-22)
 

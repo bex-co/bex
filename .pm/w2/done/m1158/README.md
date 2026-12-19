@@ -35,7 +35,7 @@ Total: **8 tasks, ~4h55m**.
 
 ## Result (2026-12-15)
 
-- Pin: Render CLI v2.44.0 (`63b32e555741`); `go test ./...` in `lego/cli` and `bash scripts/bex-cli-validate.sh` pass; `scripts/render-schema-drift.sh` says "Render CLI pin v2.44.0 is the latest upstream release" (its REST-operation, SDK and client-artifact findings belong to other items).
+- Pin: Render CLI v2.44.0 (`63b32e555741`); `go test ./...` in `lego/cli` and `bash scripts/ops/bex-cli-validate.sh` pass; `scripts/render-schema-drift.sh` says "Render CLI pin v2.44.0 is the latest upstream release" (its REST-operation, SDK and client-artifact findings belong to other items).
 - Overlays: `blueprints create|plan|approve|update` join the typed-id list and `runtimeStdout`. Upstream's next steps now name `render blueprints …` with no `ea`, so the hidden `ea blueprints` prints the root path too. Tests drive both paths; reverting the map entries fails them.
 - dev-2 walk, Render parity and verdicts: [docs/cli-compatibility-checklist.md](../../../docs/cli-compatibility-checklist.md) § Scoped v2.44.0. Render's own `blueprints` help is shown with bex's branding only; `sandboxes create` with two `--shared-filesystem` answers `400` (one mount: `503`, no store on dev-2), until w2/m1160.
 - Not changed: the generated skills packs under `plugins/` still say `bex ea blueprints` (their text follows Render's skills repository, and the hidden path works).

@@ -52,7 +52,7 @@ var sniProxyDaemonSets = []string{"bex-kv-sni-proxy", "bex-pg-sni-proxy"}
 // oldest pod, terminating ones included, so it reports a roll unfinished
 // until every old pod has drained. Argo CD's built-in health check reads that
 // status, so a long drain would hold the bex-operator Application Progressing.
-// The annotation records the same per-node rule scripts/operator-pins.sh
+// The annotation records the same per-node rule scripts/ops/operator-pins.sh
 // waits for, which the custom health check can then read.
 type SNIProxyRolloutReconciler struct {
 	client.Client

@@ -49,7 +49,7 @@ import (
 //	  go test ./internal/api -run TestMembershipInvariantsE2E -v
 //
 // The OpenFGA at that URL must have a store named "bex" carrying
-// deploy/gitops/authz/model.json (scripts/authz-model.sh). Additive like its
+// deploy/gitops/authz/model.json (scripts/ops/authz-model.sh). Additive like its
 // siblings: every subject and workspace name is unique to the run.
 func TestMembershipInvariantsE2E(t *testing.T) {
 	dbURI := os.Getenv("BEX_TEST_DB_URI")

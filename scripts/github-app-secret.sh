@@ -24,14 +24,14 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/secret-install.sh
-. "$script_dir/lib/secret-install.sh"
+. "$script_dir/ops/lib/secret-install.sh"
 
 NS=bex-system
 
 # Load .env when present (local use); in CI the keys arrive as environment
 # variables instead.
 if [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 
 # require NAME LEN — assert the .env key exists and is at least LEN chars. Never

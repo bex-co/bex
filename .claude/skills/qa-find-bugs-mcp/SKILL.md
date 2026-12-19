@@ -53,7 +53,7 @@ The customer paths are an API key sent as the bearer (`bex_<id>_<secret>`, as a 
 3. `python3 scripts/qa-mcp.py mint-key --jar <jar> --owner-id <tea-…> --out <private dir>/key.json` mints an all-permissions key named `qa-<yyyymmdd>-<nonce>-mcp`. For the boundary journey, mint a second, read-only key with `--permissions '<grant>'`, built from the catalog (`rest GET '/v1/api-keys/permissions?ownerId=<tea-…>'`).
 4. When the hunt ends, or the loop stops, revoke every key this run minted: `python3 scripts/qa-mcp.py revoke-key --jar <jar> --key-file <file>`. It deletes the file only after a `204`, so a failed revoke keeps the handle. Then `bash scripts/qa-login.sh --logout <jar>` and remove that jar and state file, never another run's.
 
-If sign-in or minting fails, finish the anonymous transport and discovery journeys, mark every authenticated journey unverified and report the blocker. Missing credentials belong in `.env`, never chat. Never use `BEX_BOOTSTRAP_CLIENT_SECRET`, `BEX_CANARY_API_KEY`, admin or kubeconfig credentials to stand in for the QA user. The production kubeconfig (`scripts/fetch-app-kubeconfig.sh`) is for read-only diagnosis of a reproduced failure, not for exercising tools.
+If sign-in or minting fails, finish the anonymous transport and discovery journeys, mark every authenticated journey unverified and report the blocker. Missing credentials belong in `.env`, never chat. Never use `BEX_BOOTSTRAP_CLIENT_SECRET`, `BEX_CANARY_API_KEY`, admin or kubeconfig credentials to stand in for the QA user. The production kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`) is for read-only diagnosis of a reproduced failure, not for exercising tools.
 
 ## 2 — Exercise whole MCP journeys
 

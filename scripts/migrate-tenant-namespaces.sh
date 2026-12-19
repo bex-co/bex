@@ -100,7 +100,7 @@ main() {
     done
   done < <(workspaces "$@")
   echo "== done =="
-  echo "Verify with scripts/verify-tenant-isolation.sh (t007), then confirm $SRC_NS holds no tenant workloads."
+  echo "Verify with scripts/ops/verify-tenant-isolation.sh (t007), then confirm $SRC_NS holds no tenant workloads."
 }
 
 main "$@"

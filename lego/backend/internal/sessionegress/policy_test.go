@@ -711,7 +711,7 @@ func legacyIdentityHash(t *testing.T, model string, extra []string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// RenderPolicy is what scripts/verify-sandbox-isolation.sh applies (through
+// RenderPolicy is what scripts/ops/verify-sandbox-isolation.sh applies (through
 // cmd/render-policy): it must be the Manager's own policy, in the shape
 // bex-api-session-egress admits (w6/m162).
 func TestRenderPolicyIsTheManagersPolicy(t *testing.T) {

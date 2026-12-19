@@ -60,4 +60,4 @@
 - **Source:** verified evidence, no user decision needed (the gate was written to clear by itself).
 - **Finding:** the newest production pin on `origin/main` is `359aee37d` (`chore(deploy): pin platform images to 14eaa71b98e5`). It carries `45147b896`, the milestone's last commit (`git merge-base --is-ancestor 45147b896 14eaa71b98e5` exits 0), and with it `aa37bb1ba` and `e1bf536c0`.
 - **Remaining gates:** none. Production runs the milestone, so t013's walk can run.
-- **Next steps:** run t013 on a Scale fixture as written (the QA user via `scripts/qa-login.sh`, read-only database checks through `scripts/fetch-app-kubeconfig.sh`), including the pending-vs-ready look at the org pages. Then close with t017. The acceptance checks are t013's and the definition of done above.
+- **Next steps:** run t013 on a Scale fixture as written (the QA user via `scripts/qa-login.sh`, read-only database checks through `scripts/ops/fetch-app-kubeconfig.sh`), including the pending-vs-ready look at the org pages. Then close with t017. The acceptance checks are t013's and the definition of done above.

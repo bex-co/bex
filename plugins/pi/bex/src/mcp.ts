@@ -7,7 +7,7 @@ const BEX_API_KEY_ENV = "BEX_API_KEY";
  * registration when `oauth.clientId` is omitted, which is why this MUST stay set.
  *
  * The value is Render's public, pre-registered client ID for Pi, which bex seeds too (w4/m743,
- * scripts/auth-bootstrap-client.sh), matching the sibling plugins' `claude`, `cursor` and
+ * scripts/ops/auth-bootstrap-client.sh), matching the sibling plugins' `claude`, `cursor` and
  * `codex`. It is not a secret and there is no client secret: both register it as a public PKCE
  * client.
  */

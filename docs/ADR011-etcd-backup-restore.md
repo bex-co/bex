@@ -4,7 +4,7 @@
 
 > This snapshot's encryption and credential scoping (Tier A of [ADR050-encrypted-platform-backups.md](ADR050-encrypted-platform-backups.md)) are specified there, not here.
 
-Only Argo CD and etcd are long-running; the backup itself is a pod that exists for a few seconds a night, the Secret is inert config it reads, and recovery is operator-triggered through `scripts/restore-etcd.sh` — nothing is deployed for it until a human runs the script:
+Only Argo CD and etcd are long-running; the backup itself is a pod that exists for a few seconds a night, the Secret is inert config it reads, and recovery is operator-triggered through `scripts/ops/restore-etcd.sh` — nothing is deployed for it until a human runs the script:
 
 ![Architecture: in the Hetzner app cluster, Argo CD creates the etcd-backup CronJob from git; its nightly 03:15 UTC pod on the control-plane node runs etcdctl snapshot save against the etcd static pod, reads credentials from the inert Secret etcd-backup-s3, and uploads to external Hetzner Object Storage (etcd-snapshots/), pruning to keep 7; for disaster recovery a human operator fetches a snapshot into a throwaway etcd container on any docker host and kubectl-applies the extracted App CRs after the CAPI and Argo rebuild](assets/ADR011-etcd-backup-restore.svg)
 
@@ -50,8 +50,8 @@ Two paths. Prefer A — everything except App CRs is better rebuilt from git tha
 Reprovision the cluster the normal way (Cluster API + Argo bootstrap — the platform converges from git), then run the executable Path A:
 
 ```sh
-DRY_RUN=1 scripts/restore-etcd.sh
-scripts/restore-etcd.sh --output-dir /secure/recovered-crs
+DRY_RUN=1 scripts/ops/restore-etcd.sh
+scripts/ops/restore-etcd.sh --output-dir /secure/recovered-crs
 ```
 
 The script selects the latest snapshot by default, checks gzip and `etcdutl snapshot status`, restores it into an ephemeral local Docker etcd, extracts App/Database/KeyValue values, removes Kubernetes server metadata/finalizers/status, and emits one reviewable JSON manifest per CR. Its cleanup trap removes the container and restored data. `DRY_RUN=1` still performs those read-only/local checks so it can list the actual extractable resources; it never writes Kubernetes or S3.
@@ -59,11 +59,11 @@ The script selects the latest snapshot by default, checks gzip and `etcdutl snap
 Applying the reviewed manifests is a separate gate. The target kube context must begin `restore-`, and the confirmation token must repeat it:
 
 ```sh
-scripts/restore-etcd.sh --apply-dir /secure/recovered-crs \
+scripts/ops/restore-etcd.sh --apply-dir /secure/recovered-crs \
   --target-context restore-new-cluster --confirm APPLY-restore-new-cluster
 ```
 
-The operator reconciles each re-applied App back to Running (build-from-git Apps rebuild; `spec.image` Apps redeploy directly). `scripts/restore-etcd.sh --help` documents snapshot/image/prefix selection. The production scripted drill and timing are in [the 2026-07-31 all-store record](drills/2026-07-31-scripted-restore-e2e.md).
+The operator reconciles each re-applied App back to Running (build-from-git Apps rebuild; `spec.image` Apps redeploy directly). `scripts/ops/restore-etcd.sh --help` documents snapshot/image/prefix selection. The production scripted drill and timing are in [the 2026-07-31 all-store record](drills/2026-07-31-scripted-restore-e2e.md).
 
 ### B. Full etcd restore in place
 

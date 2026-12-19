@@ -244,7 +244,7 @@ jobs:
       # the reviewed archive with retries and let the scan reuse it.
       - name: Install reviewed Trivy with bounded transport retries
         timeout-minutes: 15
-        run: python3 scripts/install-trivy.py 0.70.0
+        run: python3 scripts/ops/install-trivy.py 0.70.0
       - name: scan amd64 candidate
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -265,7 +265,7 @@ jobs:
           cosign-release: v3.1.4
       - name: Install reviewed Syft with bounded transport retries
         timeout-minutes: 15
-        run: python3 scripts/install-syft.py 1.55.0
+        run: python3 scripts/ops/install-syft.py 1.55.0
       - name: sign and attest the immutable candidate
         env:
           REF: ${{ env.NATIVE_IMAGE }}@${{ steps.candidate.outputs.digest }}

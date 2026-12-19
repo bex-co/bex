@@ -68,7 +68,7 @@ w21/m421 read the operator's queue on production with the series t001 and t004 h
 ### 2026-11-19 — unblocked: a worker session reads production's queue (loopx w5, `/pm unblock`)
 
 - **Affected:** t002, t003 and DoD 2. **Source:** verified evidence plus the `/loopx` dispatch's direction (measure on production; any generated load in `bex-canary`, cleaned up). Not a new user decision.
-- **The gate's second alternative holds.** Production's pin `dff52c596d13` (`a91e9aeb3`) carries t001's `5bfc00af7` (`git merge-base --is-ancestor`). A worker session reads production Prometheus without the obs.bex.co ops gate: `scripts/fetch-app-kubeconfig.sh <path outside the repo>`, then `kubectl -n monitoring port-forward svc/prometheus-server`. `workqueue_*{name="app"}` and `controller_runtime_*{controller="app"}` are stored, and `BexOperatorReconcileQueueSlow` is loaded and inactive. The first alternative (the host's inotify limits for the local kind cluster) still needs the user's sudo and is not used.
+- **The gate's second alternative holds.** Production's pin `dff52c596d13` (`a91e9aeb3`) carries t001's `5bfc00af7` (`git merge-base --is-ancestor`). A worker session reads production Prometheus without the obs.bex.co ops gate: `scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`, then `kubectl -n monitoring port-forward svc/prometheus-server`. `workqueue_*{name="app"}` and `controller_runtime_*{controller="app"}` are stored, and `BexOperatorReconcileQueueSlow` is loaded and inactive. The first alternative (the host's inotify limits for the local kind cluster) still needs the user's sudo and is not used.
 - **Scope change (DoD 2):** measured on production instead of on the mock cluster at about 100 Apps. Basis: the cause t002 exists to find is readable on production at its real fleet (28 to 29 Apps), and the local cluster cannot run here. A production load of about 70 extra services is not generated: at the Free plan's 512 Mi request it needs about 35 GiB against about 19 GiB of headroom on the serving tenant nodes today, so it would page in new nodes or hold real tenants' deploys. t002 measures the per-App cost instead, so the result at 100 Apps is computed from measured numbers, not assumed.
 - **Next:** t002 records production's readings and the cause; t003 fixes it; t005 and t006 follow; t007's live readings wait for the deploy that carries t003.
 
@@ -106,7 +106,7 @@ Production Prometheus (3 days kept), Loki and the operator's own `/metrics`, pin
 
 ### 2026-11-20 — t007's readings so far (loopx w5)
 
-Production Prometheus and Loki through `scripts/fetch-app-kubeconfig.sh` and port-forwards, as t002 read them. 26 Apps besides the fixture.
+Production Prometheus and Loki through `scripts/ops/fetch-app-kubeconfig.sh` and port-forwards, as t002 read them. 26 Apps besides the fixture.
 
 - **Queue, the 20.95 h that exist (2026-11-19T18:10Z to 2026-11-20T15:07Z, 9 operator starts):**
   - App queue wait p50 0.00005 s, p95 0.37 s, p99 7.2 s over 59,176 passes. Reconcile p50 0.10 s, p95 1.15 s. 0.20 of 2 workers busy on average.
@@ -133,7 +133,7 @@ Production Prometheus and Loki through `scripts/fetch-app-kubeconfig.sh` and por
 
 ### 2026-11-20 — t007: the 24 h reading, and close (loopx w5)
 
-Production Prometheus through `scripts/fetch-app-kubeconfig.sh` and a port-forward, as t002 read it. The `bex-operator` job scrapes the metrics Service every 15 s, so the App queue's series is one series that resets at each operator start (and at controller-runtime's hourly native-histogram reset); the split below sums per-bucket deltas of its raw samples with those resets handled. 29 App CRs at the end of the window.
+Production Prometheus through `scripts/ops/fetch-app-kubeconfig.sh` and a port-forward, as t002 read it. The `bex-operator` job scrapes the metrics Service every 15 s, so the App queue's series is one series that resets at each operator start (and at controller-runtime's hourly native-histogram reset); the split below sums per-bucket deltas of its raw samples with those resets handled. 29 App CRs at the end of the window.
 
 - **24 h, 2026-11-19T18:10Z to 2026-11-20T18:10Z (DoD 2 and 3):**
   - App queue wait p50 0.00005 s, **p95 0.33 s**, p99 7.1 s over 66,150 passes, against DoD 2's 5 s. Reconcile p50 0.10 s, p95 1.16 s; 0.19 of 2 workers busy on average. No pass waited 100 s.

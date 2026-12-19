@@ -4,7 +4,7 @@
 This repository is public, `.pm/` and `docs/` included, and git keeps every
 line after it is edited. Only bex's own fixtures may be named there; another
 tenant's ids, service or app names, emails and metering are hashed with
-scripts/lib/public_log.py or left out (.pm/AGENTS.md, "The board is public").
+scripts/ops/lib/public_log.py or left out (.pm/AGENTS.md, "The board is public").
 
 Every `tea-<xid>` id on a line the push adds under .pm/ or docs/ is listed,
 unless it is in scripts/lib/first_party_workspaces.txt (read at <head>), the
@@ -113,7 +113,7 @@ def main(argv: list[str]) -> int:
               "does not list and the line does not mark (disposable)", file=sys.stderr)
     print(
         "workspace_id_guard: this repository is public: mark a QA or drill workspace `(disposable)` on its line, "
-        f"add a new bex fixture to {ALLOWLIST}, and hash another tenant's id with scripts/lib/public_log.py "
+        f"add a new bex fixture to {ALLOWLIST}, and hash another tenant's id with scripts/ops/lib/public_log.py "
         "or leave it out (.pm/AGENTS.md); shipping anyway",
         file=sys.stderr,
     )

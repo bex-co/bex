@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package dbrole single-sources the SSH gateway's least-privilege Postgres
 // role surface: the grant DDL both the production script
-// (scripts/ssh-gateway-db-role.sh) and the CI least-privilege proof
+// (scripts/ops/ssh-gateway-db-role.sh) and the CI least-privilege proof
 // (dbrole_integration_test.go) consume.
 package dbrole
 
@@ -32,7 +32,7 @@ import (
 
 // roleGrantsSQL is the least-privilege grant surface for the gateway's
 // control-plane Postgres role (w7/m56, docs/ADR035-ssh.md §116). It is embedded
-// from the same dbrole.sql that scripts/ssh-gateway-db-role.sh applies in
+// from the same dbrole.sql that scripts/ops/ssh-gateway-db-role.sh applies in
 // production, so the tested boundary (dbrole_integration_test.go) and the shipped
 // boundary cannot drift.
 //

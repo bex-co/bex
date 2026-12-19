@@ -70,7 +70,7 @@ assert "direct gh issue create fails" 1 "$(body "      - uses: $PINNED
 assert "direct gh issue edit fails" 1 "$(body "      - run: gh issue edit 1 --body b")" "ci.yml:4"
 assert "tracking-issue helper passes" 0 "$(body "      # gh issue create is not called directly
       - uses: $PINNED
-      - run: bash scripts/lib/tracking-issue.sh open --label l --title t --body-file f")"
+      - run: bash scripts/ops/lib/tracking-issue.sh open --label l --title t --body-file f")"
 
 # --- ADR083 amendment 2026-11-09 / #CI-RUNNERS: GitHub-hosted runners --------
 ARM=ubuntu-24.04-arm
@@ -283,30 +283,30 @@ assert "a continued command line is one command" 1 "$(prod_job "      - run: |
 assert "the admin.conf fetch makes a job production" 1 "$(body "      - env:
           BEX_SSH_KNOWN_HOSTS: \${{ secrets.BEX_SSH_KNOWN_HOSTS }}
         run: |
-          bash scripts/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
+          bash scripts/ops/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
           kubectl get pods -A
           rm -f -- \"\$RUNNER_TEMP/app.kubeconfig\"")" '`kubectl get`'
 assert "-o before the resource still reads nodes" 1 "$(prod_job "      - run: kubectl -n bex-system get -o name nodes")" '`kubectl get`'
 assert "-o before the verb still describes pods" 1 "$(prod_job "      - run: kubectl -o yaml -n auth describe pods")" '`kubectl describe`'
 assert "a platform component's logs fail (they carry what tenants sent)" 1 "$(prod_job "      - run: kubectl -n bex-system logs deploy/bex-api --tail=30")" '`kubectl logs`'
 assert "stdout sent to stderr still reaches the log" 1 "$(prod_job "      - run: kubectl get pods -A >&2")" '`kubectl get`'
-assert "a --public-log script called without it fails" 1 "$(prod_job "      - run: bash scripts/cluster-diagnose.sh \"\$SID\"")" \
-  'scripts/cluster-diagnose.sh supports --public-log'
+assert "a --public-log script called without it fails" 1 "$(prod_job "      - run: bash scripts/ops/cluster-diagnose.sh \"\$SID\"")" \
+  'scripts/ops/cluster-diagnose.sh supports --public-log'
 assert "redacted, captured, redirected and platform reads pass" 0 "$(prod_job "      - run: |
           set -o pipefail
-          kubectl get pods -A | python3 scripts/lib/public_log.py
+          kubectl get pods -A | python3 scripts/ops/lib/public_log.py
           kubectl get nodes -o wide \\
-            | grep -v NotReady | python3 scripts/lib/public_log.py
+            | grep -v NotReady | python3 scripts/ops/lib/public_log.py
           n=\"\$(kubectl get pods -A -o name | wc -l)\"
           for p in \$(kubectl get pods -A -o name); do :; done
           kubectl wait --for=condition=Ready node --all --timeout=600s >/dev/null
           kubectl get pods -A -o name | grep -q .
           kubectl -n argocd get applications
           kubectl -n auth describe deploy openfga | tail -20
-          kubectl -n bex-system logs deploy/bex-api --tail=30 | python3 scripts/lib/public_log.py
-          kubectl get pods -A 2>&1 | python3 scripts/lib/public_log.py
+          kubectl -n bex-system logs deploy/bex-api --tail=30 | python3 scripts/ops/lib/public_log.py
+          kubectl get pods -A 2>&1 | python3 scripts/ops/lib/public_log.py
           kubectl apply -f manifest.yaml
-          bash scripts/cluster-diagnose.sh \"\$SID\" --public-log")"
+          bash scripts/ops/cluster-diagnose.sh \"\$SID\" --public-log")"
 assert "a reviewed public-log comment passes" 0 "$(prod_job "      - run: |
           # public-log: fixture namespaces only, created by this job
           # (the sweep below deletes them)
@@ -323,7 +323,7 @@ unset PUBLIC_LOG_CHECK
 # is exactly the shape openbao-restore-drill.yml had — the whole reason m66's
 # fix was incomplete — so it is the case that must be proven red.
 assert "unpinned admin.conf fetcher fails" 1 "$(body "      - uses: $PINNED
-      - run: bash scripts/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"")" \
+      - run: bash scripts/ops/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"")" \
   "trust the control-plane host key on first use"
 # RED: the same for the substrate verifier, the other SSH entry point.
 assert "unpinned verify-substrate fails" 1 "$(body "      - uses: $PINNED
@@ -334,7 +334,7 @@ assert "pinned admin.conf fetcher passes" 0 "$(body "      - uses: $PINNED
       - env:
           BEX_SSH_KNOWN_HOSTS: \${{ secrets.BEX_SSH_KNOWN_HOSTS }}
         run: |
-          bash scripts/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
+          bash scripts/ops/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
           kubectl get nodes
           rm -f -- \"\$RUNNER_TEMP/app.kubeconfig\"")"
 # GREEN: a workflow that never fetches admin.conf is unaffected.
@@ -347,7 +347,7 @@ assert "premature kubeconfig scrub fails" 1 "$(body "      - uses: $PINNED
       - env:
           BEX_SSH_KNOWN_HOSTS: \${{ secrets.BEX_SSH_KNOWN_HOSTS }}
         run: |
-          bash scripts/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
+          bash scripts/ops/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
           rm -f -- \"\$RUNNER_TEMP/app.kubeconfig\"
       - run: kubectl get nodes")" \
   "delete app.kubeconfig before their last cluster command"
@@ -356,7 +356,7 @@ assert "duplicate kubeconfig scrub fails" 1 "$(body "      - uses: $PINNED
       - env:
           BEX_SSH_KNOWN_HOSTS: \${{ secrets.BEX_SSH_KNOWN_HOSTS }}
         run: |
-          bash scripts/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
+          bash scripts/ops/fetch-app-kubeconfig.sh \"\$RUNNER_TEMP/app.kubeconfig\"
           rm -f -- \"\$RUNNER_TEMP/app.kubeconfig\"
       - run: kubectl get nodes
       - run: rm -f -- \"\$RUNNER_TEMP/app.kubeconfig\"")" \
@@ -369,14 +369,14 @@ assert "duplicate kubeconfig scrub fails" 1 "$(body "      - uses: $PINNED
 assert "keyless restore workflow fails" 1 "$(body "      - uses: $PINNED
       - env:
           RESTORE_SKIP_DOTENV: \"1\"
-        run: bash scripts/restore-openbao.sh --target-namespace restore-x --verify-path p")" \
+        run: bash scripts/ops/restore-openbao.sh --target-namespace restore-x --verify-path p")" \
   "AGE_BACKUP_PRIVATE_KEY"
 # RED: the key alone is insufficient when the runner has no age executable.
 assert "keyed restore without age runtime fails" 1 "$(body "      - uses: $PINNED
       - env:
           RESTORE_SKIP_DOTENV: \"1\"
           AGE_BACKUP_PRIVATE_KEY: \${{ secrets.AGE_BACKUP_PRIVATE_KEY }}
-        run: bash scripts/restore-openbao.sh --target-namespace restore-x --verify-path p")" \
+        run: bash scripts/ops/restore-openbao.sh --target-namespace restore-x --verify-path p")" \
   "RESTORE_AGE_IMAGE"
 # GREEN: a digest-pinned fallback image gives the restore helper an age runtime.
 assert "keyed restore with pinned age runtime passes" 0 "$(body "      - uses: $PINNED
@@ -384,10 +384,10 @@ assert "keyed restore with pinned age runtime passes" 0 "$(body "      - uses: $
           RESTORE_SKIP_DOTENV: \"1\"
           AGE_BACKUP_PRIVATE_KEY: \${{ secrets.AGE_BACKUP_PRIVATE_KEY }}
           RESTORE_AGE_IMAGE: example.invalid/age@sha256:0000000000000000000000000000000000000000000000000000000000000000
-        run: bash scripts/restore-openbao.sh --target-namespace restore-x --verify-path p")"
+        run: bash scripts/ops/restore-openbao.sh --target-namespace restore-x --verify-path p")"
 # GREEN: a restore invocation that keeps dotenv loading gets the key from .env.
 assert "dotenv restore unaffected" 0 "$(body "      - uses: $PINNED
-      - run: bash scripts/restore-etcd.sh")"
+      - run: bash scripts/ops/restore-etcd.sh")"
 
 # --- check 12: no unlocked package fetch beside a credential -----------------
 # RED: the pre-lock mobile-release.yml shape — npx resolves eas-cli's whole

@@ -28,7 +28,7 @@ A secret scan of main failed. Each run's log names every finding's commit, file 
 Close this issue once every run below is handled.
 
 EOF
-bash "$(dirname "$0")/lib/tracking-issue.sh" append --label secret-scan \
+bash "$(dirname "$0")/ops/lib/tracking-issue.sh" append --label secret-scan \
   --description "A secret scan of main failed" \
   --title "Secret scan: a push to main may carry a credential" \
   --body-file "$header" --line "- $(date -u +%FT%TZ): $what, $run_url"

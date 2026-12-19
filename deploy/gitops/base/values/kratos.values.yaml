@@ -1,12 +1,12 @@
 # Ory Kratos values (chart 0.62.1). No secret material here: the chart's built-in
 # Secret is disabled and everything sensitive (dsn, secretsDefault, secretsCookie,
 # secretsCipher) comes from the out-of-band `kratos` Secret created by
-# scripts/auth-secrets.sh. Public endpoint is exposed at auth.<base-domain> via
+# scripts/ops/auth-secrets.sh. Public endpoint is exposed at auth.<base-domain> via
 # Traefik + cert-manager; the admin API stays cluster-internal (no ingress).
 
 secret:
   enabled: false # do NOT let the chart render a Secret into git/Argo state
-  nameOverride: kratos # created out-of-band by scripts/auth-secrets.sh
+  nameOverride: kratos # created out-of-band by scripts/ops/auth-secrets.sh
 
 kratos:
   automigration:
@@ -78,7 +78,7 @@ kratos:
         # NON-SECRET placeholder — a non-empty value here is only the gate that
         # makes the chart inject COURIER_SMTP_CONNECTION_URI (docs/ADR012-auth.md §11). The
         # real relay URI rides the out-of-band `kratos` Secret key `smtpConnectionURI`
-        # (scripts/auth-secrets.sh, .env `KRATOS_COURIER_SMTP_URI`); the chart strips
+        # (scripts/ops/auth-secrets.sh, .env `KRATOS_COURIER_SMTP_URI`); the chart strips
         # this placeholder from the rendered ConfigMap, so nothing leaks into git.
         connection_uri: set-via-secret
         from_address: no-reply@bex.co
@@ -152,7 +152,7 @@ kratos:
           # normal user never hits this; it only bites accounts that signed up
           # and never verified once their registration session ends. The OIDC
           # mirror of this hook lives in the out-of-band oidc.yaml fragment
-          # (scripts/auth-secrets.sh oidc_fragment); keep the two in lockstep.
+          # (scripts/ops/auth-secrets.sh oidc_fragment); keep the two in lockstep.
           # Recovery is the one session mint outside these hooks; verified on
           # Kratos v26.2.0 (chart 0.62.1, dev-6 2026-08-20): completing recovery
           # marks the recovering address verified, so no unverified session can
@@ -175,7 +175,7 @@ kratos:
           # seamlessly — no re-login. The login hook below still refuses stale
           # unverified accounts at their next login, so an unverified identity
           # cannot persist across sessions. Keep the OIDC mirror in
-          # scripts/auth-secrets.sh's oidc_fragment in lockstep.
+          # scripts/ops/auth-secrets.sh's oidc_fragment in lockstep.
           after:
             password:
               hooks:
@@ -197,7 +197,7 @@ kratos:
           # The settings guard (w7/m465, docs/ADR012-auth.md §9b): its
           # after.profile and after.oidc web_hooks carry a bearer, so they live
           # in the out-of-band oidc.yaml fragment (deployment.extraArgs below,
-          # scripts/lib/kratos-oidc-fragment.sh), not here. Kratos merges them
+          # scripts/ops/lib/kratos-oidc-fragment.sh), not here. Kratos merges them
           # over these values; nothing here may define settings.after hooks of
           # its own, or the merge would replace the guard's.
         verification:
@@ -269,8 +269,8 @@ deployment:
   # w7/m465, GitLab and Bitbucket since w7/m468; Bitbucket through Dex,
   # deploy/gitops/charts/dex) and the Google-login settings guard's web_hooks. Their client
   # secrets and the guard's bearer are secret material, so they can't live in
-  # these git-committed values — instead scripts/auth-secrets.sh writes an
-  # `oidc.yaml` fragment (scripts/lib/kratos-oidc-fragment.sh) into the
+  # these git-committed values — instead scripts/ops/auth-secrets.sh writes an
+  # `oidc.yaml` fragment (scripts/ops/lib/kratos-oidc-fragment.sh) into the
   # out-of-band `kratos` Secret (always present: each provider whose
   # BEX_*_OIDC_* pair is set in .env, else `enabled: false`; the guard always),
   # which Kratos merges over the main config. Kratos accepts repeated --config

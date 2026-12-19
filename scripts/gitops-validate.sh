@@ -45,7 +45,7 @@ scalar() {
 }
 
 echo "==> Helm artifact download recovery, checksum enforcement and mirror reuse"
-bash scripts/helm-artifact.test.sh
+bash scripts/ops/helm-artifact.test.sh
 
 echo "==> privileged manifests and charts have immutable source identities"
 if grep -En 'repoURL: https://|chart:' deploy/gitops/base/*.yaml; then
@@ -60,7 +60,7 @@ fi
 for required in \
   'ARGO_INSTALL_COMMIT: e1becb74c728a992804d39c3ceb2e9e6ae58f0ae' \
   'ARGO_INSTALL_SHA256: 752b5a2681f2522fc78ea12ba2d23be44a4523cfa5d9a55cf1907909cc23fc5d' \
-  'bash scripts/helm-artifact.sh mirror'; do
+  'bash scripts/ops/helm-artifact.sh mirror'; do
   grep -qF "$required" .github/workflows/deploy.yml || {
     echo "FAIL: deploy workflow lost immutable artifact gate: $required" >&2
     fail=1
@@ -72,7 +72,7 @@ for required in \
   'oras manifest push' \
   'public OCI digest' \
   'is not anonymously pullable'; do
-  grep -qF "$required" scripts/helm-artifact.sh || {
+  grep -qF "$required" scripts/ops/helm-artifact.sh || {
     echo "FAIL: Helm mirror no longer proves Argo can anonymously pull reviewed packages: $required" >&2
     fail=1
   }
@@ -205,8 +205,8 @@ for required in \
   }
 done
 for required in \
-  'bash scripts/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"' \
-  'run: bash scripts/operator-pins.sh wait'; do
+  'bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"' \
+  'run: bash scripts/ops/operator-pins.sh wait'; do
   grep -qF "$required" .github/workflows/deploy.yml || {
     echo "FAIL: deploy workflow lost datastore proxy digest gate: $required" >&2
     fail=1
@@ -225,12 +225,12 @@ done
 # Argo rolls the operator onto its digest pin; the deploy waits for that and
 # restarts it only when the rollout stalls or a start-time input changed. An
 # unconditional restart is a second leader handover and fleet sweep (w5/196).
-grep -qF 'bash scripts/operator-pins.sh operator' .github/workflows/deploy.yml || {
-  echo "FAIL: deploy workflow no longer waits for the operator's digest pin (scripts/operator-pins.sh operator)" >&2
+grep -qF 'bash scripts/ops/operator-pins.sh operator' .github/workflows/deploy.yml || {
+  echo "FAIL: deploy workflow no longer waits for the operator's digest pin (scripts/ops/operator-pins.sh operator)" >&2
   fail=1
 }
 if grep -nE 'rollout restart .*(deploy|deployment)/bex-controller-manager' .github/workflows/deploy.yml; then
-  echo "FAIL: deploy workflow restarts the operator after Argo rolled its pin; use scripts/operator-pins.sh operator (w5/196)" >&2
+  echo "FAIL: deploy workflow restarts the operator after Argo rolled its pin; use scripts/ops/operator-pins.sh operator (w5/196)" >&2
   fail=1
 fi
 for required in \
@@ -239,8 +239,8 @@ for required in \
   '[ "${actual}" = "${expected}" ] && break' \
   'wait_for_new_pods "${daemonset}"' \
   '.metadata.deletionTimestamp == null'; do
-  grep -qF -- "$required" scripts/operator-pins.sh || {
-    echo "FAIL: scripts/operator-pins.sh lost datastore proxy digest gate: $required" >&2
+  grep -qF -- "$required" scripts/ops/operator-pins.sh || {
+    echo "FAIL: scripts/ops/operator-pins.sh lost datastore proxy digest gate: $required" >&2
     fail=1
   }
 done
@@ -265,10 +265,10 @@ echo "==> analytics reader SealedSecret custody contract"
 bash scripts/analytics-bootstrap.test.sh || { echo "FAIL: analytics reader SealedSecret custody contract" >&2; fail=1; }
 
 echo "==> onbex DNS-01 token installation safety gates"
-bash scripts/onbex-dns01-token-secret.test.sh || { echo "FAIL: onbex DNS-01 token installation safety gates" >&2; fail=1; }
+bash scripts/ops/onbex-dns01-token-secret.test.sh || { echo "FAIL: onbex DNS-01 token installation safety gates" >&2; fail=1; }
 
 echo "==> Kratos oidc.yaml fragment: social providers and the Google-login settings guard (w7/m465, w7/m468)"
-bash scripts/kratos-oidc-fragment.test.sh || { echo "FAIL: Kratos oidc.yaml fragment" >&2; fail=1; }
+bash scripts/ops/kratos-oidc-fragment.test.sh || { echo "FAIL: Kratos oidc.yaml fragment" >&2; fail=1; }
 
 # Dex, Bitbucket's OIDC bridge (w7/m468, docs/ADR012-auth.md §10): committed
 # off (auth-secrets.sh scales it only while a Bitbucket pair is set, so Argo
@@ -300,7 +300,7 @@ dex_route="$(yq -N 'select(.kind == "Ingress" and .metadata.name == "dex") | .sp
     "https://" + $r.host + $r.http.paths[0].path, $r.http.paths[0].pathType,
     $r.http.paths[0].backend.service.name, $r.http.paths[0].backend.service.port.name,
     .spec.tls[0].secretName, (.metadata.annotations."cert-manager.io/cluster-issuer" // "none")] | join("|")' <<<"$dex_render" | sed '/^$/d')"
-dex_issuer="$(env -i PATH="$PATH" bash -c '. scripts/lib/kratos-oidc-fragment.sh; dex_issuer_url')"
+dex_issuer="$(env -i PATH="$PATH" bash -c '. scripts/ops/lib/kratos-oidc-fragment.sh; dex_issuer_url')"
 [ "$dex_route" = "$dex_issuer|Prefix|dex|http|kratos-public-tls|none" ] \
   || { echo "FAIL: the dex Ingress is '$dex_route' (want the fragment's issuer $dex_issuer on Kratos's certificate, no issuer of its own)" >&2; fail=1; }
 dex_edge="$(yq -N 'select(.kind == "NetworkPolicy" and .metadata.name == "allow-dex-public-edge") | [
@@ -381,7 +381,7 @@ if ! grep -qF -- '- onbex-default-tls.yaml' deploy/gitops/overlays/prod/kustomiz
   fail=1
 fi
 if ! grep -qF -- 'kubectl apply -k deploy/gitops/charts/onbex-default-tls' .github/workflows/deploy.yml \
-  || ! grep -qF -- 'bash scripts/onbex-default-tls-verify.sh notfound.onbex.co' .github/workflows/deploy.yml; then
+  || ! grep -qF -- 'bash scripts/ops/onbex-default-tls-verify.sh notfound.onbex.co' .github/workflows/deploy.yml; then
   echo "FAIL: deploy must bootstrap and publicly verify the Git-owned fallback TLSStore" >&2
   fail=1
 fi
@@ -414,7 +414,7 @@ deploy_tls_shape="$(yq -N '
   select(.name == "install onbex.co DNS-01 token") |
   [.env.BEX_CLOUDFLARE_DNS_TOKEN, .run] | join("|")
 ' .github/workflows/deploy.yml | tr -d '\n')"
-if [ "$deploy_tls_shape" != '${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}|bash scripts/onbex-dns01-token-secret.sh' ]; then
+if [ "$deploy_tls_shape" != '${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}|bash scripts/ops/onbex-dns01-token-secret.sh' ]; then
   echo "FAIL: deploy workflow onbex DNS-01 token installation step drifted" >&2
   fail=1
 fi
@@ -423,7 +423,7 @@ deploy_tls_preflight_shape="$(yq -N '
   select(.name == "validate onbex.co DNS-01 token") |
   [.env.BEX_CLOUDFLARE_DNS_TOKEN, .run] | join("|")
 ' .github/workflows/deploy.yml | tr -d '\n')"
-if [ "$deploy_tls_preflight_shape" != '${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}|bash scripts/onbex-dns01-token-secret.sh --validate-only' ]; then
+if [ "$deploy_tls_preflight_shape" != '${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}|bash scripts/ops/onbex-dns01-token-secret.sh --validate-only' ]; then
   echo "FAIL: deploy workflow onbex DNS-01 token preflight step drifted" >&2
   fail=1
 fi
@@ -445,7 +445,7 @@ fi
 # is consumed by the onbex-dns01 Issuer alone; nothing else may reference it.
 stray_token_refs="$(git grep -lF 'cloudflare-dns-token' -- deploy lego scripts .github \
   | grep -vxF -e deploy/gitops/charts/onbex-default-tls/issuer.yaml \
-    -e scripts/onbex-dns01-token-secret.sh -e scripts/onbex-dns01-token-secret.test.sh \
+    -e scripts/ops/onbex-dns01-token-secret.sh -e scripts/ops/onbex-dns01-token-secret.test.sh \
     -e scripts/gitops-validate.sh -e .github/workflows/ssh-edge-liveness.yml || true)"
 if [ -n "$stray_token_refs" ]; then
   echo "FAIL: traefik/cloudflare-dns-token is referenced outside the onbex DNS-01 renewal path (docs/ADR093 D3): $stray_token_refs" >&2
@@ -835,7 +835,7 @@ bounded_disk_sc_shape="$(yq -N '
 expected_bounded_disk_sc_shape='csi.hetzner.cloud|true|WaitForFirstConsumer|Delete|ext4|ext4-v1|${pvc.name}-luks|${pvc.namespace}|${pvc.name}-luks|${pvc.namespace}'
 [ "$bounded_disk_sc_shape" = "$expected_bounded_disk_sc_shape" ] \
   || { echo "FAIL: bounded disk class geometry or Secret references changed" >&2; fail=1; }
-bash scripts/install-hcloud-csi.sh validate-pin >/dev/null || fail=1
+bash scripts/ops/install-hcloud-csi.sh validate-pin >/dev/null || fail=1
 # Production provisions disks on the encrypted class; the local/default render
 # must NOT name it (the class cannot exist without the hcloud CSI driver, and a
 # nonexistent class strands every mock disk PVC Pending).
@@ -1336,7 +1336,7 @@ done
 # Render the operator chart: its upgrade policy protects single-instance tenant
 # databases, and bex's build must reach the actual Deployment image.
 echo "==> CNPG operator image (bex's build) and in-place instance-manager upgrades"
-cnpg_archive=$(bash scripts/helm-artifact.sh pull cloudnative-pg "$tmp/cnpg")
+cnpg_archive=$(bash scripts/ops/helm-artifact.sh pull cloudnative-pg "$tmp/cnpg")
 yq -r '.spec.source.helm.values' deploy/gitops/base/cnpg-operator.yaml >"$tmp/cnpg-values.yaml"
 helm template cnpg-operator "$cnpg_archive" -n cnpg-system -f "$tmp/cnpg-values.yaml" >"$tmp/cnpg-render.yaml"
 cnpg_image=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/cnpg-render.yaml")
@@ -1372,7 +1372,7 @@ if [ -f "$ZOT" ]; then
   [ "$rev" = "$(awk -F '|' '$1 == "zot" { print $5 }' deploy/helm-artifacts.lock)" ] \
     || { echo "FAIL: zot targetRevision is '$rev' — require the reviewed OCI digest" >&2; fail=1; }
   vals="$(yq '.spec.source.helm.values' "$ZOT")"
-  zot_archive=$(bash scripts/helm-artifact.sh pull zot "$tmp/zot")
+  zot_archive=$(bash scripts/ops/helm-artifact.sh pull zot "$tmp/zot")
   printf '%s\n' "$vals" >"$tmp/zot-values.yaml"
   helm template zot "$zot_archive" -n bex-registry -f "$tmp/zot-values.yaml" >"$tmp/zot-render.yaml"
   zot_image=$(yq -N 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' "$tmp/zot-render.yaml")
@@ -1426,7 +1426,7 @@ declare -A chart_archives
 for chart in kratos hydra openfga openbao traefik; do
   app="deploy/gitops/base/$chart.yaml"
   ns="$(yq '.spec.destination.namespace' "$app")"
-  chart_archives[$chart]=$(bash scripts/helm-artifact.sh pull "$chart" "$tmp/$chart") \
+  chart_archives[$chart]=$(bash scripts/ops/helm-artifact.sh pull "$chart" "$tmp/$chart") \
     || { echo "FAIL: cannot authenticate locked $chart chart" >&2; fail=1; continue; }
   layerings=("deploy/gitops/base/values/$chart.values.yaml")
   for ov in deploy/gitops/overlays/*/values/$chart.values.yaml; do
@@ -3336,11 +3336,11 @@ sfs_store_render="$(kubectl kustomize lego/operator/config/sfs-store)"
 sfs_store_claim="$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "sfs-store") |
   .metadata.namespace + "/" + .spec.volumeClaimTemplates[0].metadata.name + "-" + .metadata.name + "-0-luks:" +
   .spec.volumeClaimTemplates[0].spec.storageClassName' - <<<"$sfs_store_render" | tr -d '\n')"
-sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' scripts/sfs-store-secret.sh)/$(sed -n 's/^secret_name="\(.*\)"$/\1/p' scripts/sfs-store-secret.sh)"
+sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' scripts/ops/sfs-store-secret.sh)/$(sed -n 's/^secret_name="\(.*\)"$/\1/p' scripts/ops/sfs-store-secret.sh)"
 [ "$sfs_store_claim" = "$sfs_store_secret:bex-sfs-store" ] \
-  || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
-grep -qx 'key="encryption-passphrase"' scripts/sfs-store-secret.sh \
-  || { echo "FAIL: scripts/sfs-store-secret.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
+  || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/ops/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
+grep -qx 'key="encryption-passphrase"' scripts/ops/sfs-store-secret.sh \
+  || { echo "FAIL: scripts/ops/sfs-store-secret.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
 # NFS only from the nodes; the agent only from bex-api and Prometheus.
 sfs_store_ingress="$(yq -N '
   (select(.kind == "CiliumNetworkPolicy" and .metadata.name == "sfs-store-nfs-ingress") |
@@ -3411,14 +3411,14 @@ for required in \
   'AGENT_DIGEST: ${{ needs.build.outputs.agent_sandbox_digest }}' \
   'grep -qF "value: ${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}"' \
   'group: bex-production-deploy' \
-  'bash scripts/deploy-superseded.sh "$GITHUB_SHA"' \
+  'bash scripts/ops/deploy-superseded.sh "$GITHUB_SHA"' \
   'refusing stale digest write-back' \
   '[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]' \
   'grep -qF "digest: ${OPENSANDBOX_DIGEST}"' \
   'grep -qF "tag: ${OPENSANDBOX_CONTROLLER_TAG}@${CONTROLLER_DIGEST}"' \
   'deploy/opensandbox/kustomization.yaml' \
   'git push origin HEAD:main' \
-  'bash scripts/opensandbox-server-secret.sh' \
+  'bash scripts/ops/opensandbox-server-secret.sh' \
   'wait for OpenSandbox control plane' \
   'BEX_EXPECTED_OPENSANDBOX_IMAGE' \
   'OPENSANDBOX_CONTROLLER_TAG: v0.2.0-bex-snapjobns-terminalpod' \
@@ -3430,7 +3430,7 @@ for required in \
     || { echo "FAIL: deploy workflow lost OpenSandbox supply-chain/secret step: $required" >&2; fail=1; }
 done
 controller_digest_pattern='r"(?m)^(\s+tag: [^@\s]+@sha256:)[0-9a-f]{64}$"'
-for path in .github/workflows/deploy.yml scripts/deploy-superseded.sh; do
+for path in .github/workflows/deploy.yml scripts/ops/deploy-superseded.sh; do
   grep -qF "$controller_digest_pattern" "$path" \
     || { echo "FAIL: $path hard-codes or omits the generated controller digest matcher" >&2; fail=1; }
   # w6/m470: both generated-field checks know bex.yaml's two SNI proxy pins.
@@ -3443,22 +3443,22 @@ if grep -qF 'git reset --soft HEAD~1' .github/workflows/deploy.yml; then
   echo "FAIL: deploy workflow restored the broken digest write-back retry" >&2
   fail=1
 fi
-bash -n scripts/opensandbox-server-secret.sh \
+bash -n scripts/ops/opensandbox-server-secret.sh \
   || { echo "FAIL: opensandbox-server-secret.sh is not valid shell" >&2; fail=1; }
-grep -qF '"path":"/data/api_key"' scripts/opensandbox-server-secret.sh \
+grep -qF '"path":"/data/api_key"' scripts/ops/opensandbox-server-secret.sh \
   || { echo "FAIL: OpenSandbox Secret convergence no longer removes the legacy shared api_key" >&2; fail=1; }
 # w8/248: the lifecycle server is one Recreate replica, so a restart is a window
 # with no sandbox API. A deploy made three: the Secret mirror, Argo's digest
 # roll and the wait step. The two scripted ones now happen only when needed.
-grep -qF 'bex.co/cp-token-secret-version' scripts/opensandbox-server-secret.sh \
+grep -qF 'bex.co/cp-token-secret-version' scripts/ops/opensandbox-server-secret.sh \
   || { echo "FAIL: the OpenSandbox Secret mirror no longer stamps the Secret version on the server's pod template" >&2; fail=1; }
-if grep -q 'rollout restart' scripts/opensandbox-server-secret.sh; then
+if grep -q 'rollout restart' scripts/ops/opensandbox-server-secret.sh; then
   echo "FAIL: the OpenSandbox Secret mirror restarts the lifecycle server on every deploy again (w8/248)" >&2
   fail=1
 fi
 grep -qF 'opensandbox_converged "$deployment" 180 && continue' .github/workflows/deploy.yml \
   || { echo "FAIL: deploy workflow restarts the OpenSandbox control plane without first checking that it converged (w8/248)" >&2; fail=1; }
-bash -n scripts/verify-sandbox-isolation.sh \
+bash -n scripts/ops/verify-sandbox-isolation.sh \
   || { echo "FAIL: verify-sandbox-isolation.sh is not valid shell" >&2; fail=1; }
 for required_probe in \
   'api.github.com' \
@@ -3514,7 +3514,7 @@ for required_probe in \
   'Hubble drops do not contain the unique denied DNS-exfiltration query' \
   'unix:///var/run/cilium/hubble.sock' \
   'hubble observe'; do
-  grep -qF "$required_probe" scripts/verify-sandbox-isolation.sh \
+  grep -qF "$required_probe" scripts/ops/verify-sandbox-isolation.sh \
     || { echo "FAIL: sandbox isolation verifier lost probe: $required_probe" >&2; fail=1; }
 done
 for required_agent_probe in \
@@ -3528,7 +3528,7 @@ for required_agent_probe in \
   'gateway workload identity cannot access a raw ACP launch route' \
   'agent driver refuses a standalone real-key launch' \
   'agent driver exposes no raw ACP launcher'; do
-  grep -qF "$required_agent_probe" scripts/verify-sandbox-isolation.sh \
+  grep -qF "$required_agent_probe" scripts/ops/verify-sandbox-isolation.sh \
     || { echo "FAIL: sandbox isolation verifier lost m37 probe: $required_agent_probe" >&2; fail=1; }
 done
 
@@ -3537,7 +3537,7 @@ for required_retention_probe in \
   'BEX_VERIFY_AGENT_RETENTION' \
   'verify_agent_retention "$fixture_dir/owner-a.curl" "$agent_session_id"' \
   'verify_agent_retention_released "$namespace_a"'; do
-  grep -qF "$required_retention_probe" scripts/verify-sandbox-isolation.sh \
+  grep -qF "$required_retention_probe" scripts/ops/verify-sandbox-isolation.sh \
     || { echo "FAIL: sandbox isolation verifier lost the retention probe: $required_retention_probe" >&2; fail=1; }
 done
 for required_retention_check in \
@@ -3545,10 +3545,10 @@ for required_retention_check in \
   'the stopped turn'"'"'s disk was not kept' \
   'did not start from the retained image' \
   'the canceled session left images in the registry'; do
-  grep -qF "$required_retention_check" scripts/lib/verify-agent-retention.sh \
+  grep -qF "$required_retention_check" scripts/ops/lib/verify-agent-retention.sh \
     || { echo "FAIL: the retention probe lost a check: $required_retention_check" >&2; fail=1; }
 done
-grep -qF 'BEX_VERIFY_AGENT_RETENTION="${BEX_VERIFY_AGENT_RETENTION:-0}"' scripts/verify-sandbox-isolation-live.sh \
+grep -qF 'BEX_VERIFY_AGENT_RETENTION="${BEX_VERIFY_AGENT_RETENTION:-0}"' scripts/ops/verify-sandbox-isolation-live.sh \
   || { echo "FAIL: the live wrapper does not pass BEX_VERIFY_AGENT_RETENTION on" >&2; fail=1; }
 grep -qF "BEX_VERIFY_AGENT_RETENTION: \${{ inputs.verify_agent_retention && '1' || '0' }}" .github/workflows/isolation-matrix.yml \
   || { echo "FAIL: isolation-matrix.yml lost the verify_agent_retention input" >&2; fail=1; }

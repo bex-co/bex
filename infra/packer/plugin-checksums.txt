@@ -1,5 +1,5 @@
 # Repository-pinned SHA-256 checksums for the exact hcloud Packer plugin
-# artifacts `scripts/packer-plugin-install.sh` may install (w1/m66 F12).
+# artifacts `scripts/ops/packer-plugin-install.sh` may install (w1/m66 F12).
 #
 # WHY THIS FILE EXISTS: .github/workflows/snapshot.yml runs Packer in a job that
 # holds HCLOUD_TOKEN, and the plugin executes inside that job. A version
@@ -16,7 +16,7 @@
 #
 # TO BUMP: change `version` in bex-worker.pkr.hcl, fetch the new release's
 # SHA256SUMS, replace the lines below (keep linux_arm64 for the CI runners and
-# the platform you build on locally), and re-run scripts/packer-plugin-install.sh.
+# the platform you build on locally), and re-run scripts/ops/packer-plugin-install.sh.
 #
 # format: <sha256>  <artifact filename>
 

@@ -40,5 +40,5 @@
 
 - **Affected:** w6/m548 t004 (step 3), t007, t010.
 - **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to 7e481dece7ac` (`a4db56cd9` on `origin/main`), carries `667d4f7dc` (`git merge-base --is-ancestor 667d4f7dc 7e481dece7ac` exits 0), the commit this milestone's gate named.
-- **Remaining gates:** none. The production checks need only the QA user (`bash scripts/qa-login.sh`) and the app cluster's kubeconfig (`scripts/fetch-app-kubeconfig.sh`).
+- **Remaining gates:** none. The production checks need only the QA user (`bash scripts/qa-login.sh`) and the app cluster's kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`).
 - **Next:** t004 step 3 (PATCH twenty-crm `srv-dbnun74vg1gs7387qojg` to 30 as the QA user; it stores none, reads 30, pod grace 30), t007 (the definition of done on a paid disk fixture in `bex-canary`, then delete the fixtures by id), t010 closes.

@@ -140,7 +140,7 @@ The disposable production-equivalent sandbox verifier has an opt-in m37 leg. Aft
 ```sh
 BEX_LIVE_VERIFY=1 BEX_VERIFY_AGENT_DRIVER=1 \
   BEX_API_URL=https://api.bex.co KUBECONFIG=/path/to/app.kubeconfig \
-  bash scripts/verify-sandbox-isolation-live.sh
+  bash scripts/ops/verify-sandbox-isolation-live.sh
 ```
 
 The same leg proves the image's driver refuses a standalone real-key launch. A paid model turn runs through a real agent session on the gateway model proxy (`scripts/agent-session-verify.sh`).

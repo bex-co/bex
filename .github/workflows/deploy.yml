@@ -105,7 +105,7 @@ jobs:
           sparse-checkout: |
             /scripts/gitleaks.sh
             /scripts/ci-fetch-verified.sh
-            /scripts/deploy_latency.py
+            /scripts/ops/deploy_latency.py
       - name: scan the commits this deploy ships for secrets
         id: scan
         env:
@@ -114,7 +114,7 @@ jobs:
         run: |
           # Every commit since production's pin, not only this push's: the
           # batched pushes before it ran no scan, and their commits ship here.
-          before="$(python3 scripts/deploy_latency.py --pinned 2>/dev/null || true)"
+          before="$(python3 scripts/ops/deploy_latency.py --pinned 2>/dev/null || true)"
           if [ -n "$before" ] && ! git merge-base --is-ancestor "$before" "$AFTER_SHA"; then
             before=""
           fi
@@ -203,7 +203,7 @@ jobs:
               min_age=0 ;;
           esac
           set +e
-          python3 scripts/deploy_latency.py --changed --min-pin-age-hours "$min_age"
+          python3 scripts/ops/deploy_latency.py --changed --min-pin-age-hours "$min_age"
           rc=$?
           set -e
           case "$rc" in
@@ -399,7 +399,7 @@ jobs:
       # sandbox API answers 503 meanwhile. Its build is not reproducible, so
       # building on every deploy restarted it on every deploy (w8/254). An image
       # already published for the same build inputs and ISO week is reused while
-      # it still passes the CRITICAL CVE gate; scripts/opensandbox-server-image.sh
+      # it still passes the CRITICAL CVE gate; scripts/ops/opensandbox-server-image.sh
       # holds the rule. The version below must match the build-arg.
       - id: opensandbox_reuse
         name: OpenSandbox server — reuse the image built from the same inputs
@@ -408,7 +408,7 @@ jobs:
           TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
           # Only an image this workflow signed on main is reused.
           SIGNER: https://github.com/${{ github.repository }}/.github/workflows/deploy.yml@refs/heads/main
-        run: bash scripts/opensandbox-server-image.sh "$OPENSANDBOX_IMAGE" 0.2.2 linux/amd64 "$SIGNER" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ops/opensandbox-server-image.sh "$OPENSANDBOX_IMAGE" 0.2.2 linux/amd64 "$SIGNER" >> "$GITHUB_OUTPUT"
       - id: build_opensandbox_fresh
         if: steps.opensandbox_reuse.outputs.digest == ''
         timeout-minutes: 45
@@ -545,7 +545,7 @@ jobs:
       # of scope for this task — see docs/security-review.md §supply-chain.
       - name: Install reviewed Syft with bounded transport retries
         timeout-minutes: 15
-        run: python3 scripts/install-syft.py
+        run: python3 scripts/ops/install-syft.py
       - name: sign images + attest SBOM
         # Bounded so a stalled sigstore/registry call cannot hold the production
         # deploy group for the 6 h job default (run 41942865946, 2026-11-05).
@@ -832,7 +832,7 @@ jobs:
       - name: validate onbex.co DNS-01 token
         env:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
-        run: bash scripts/onbex-dns01-token-secret.sh --validate-only
+        run: bash scripts/ops/onbex-dns01-token-secret.sh --validate-only
 
       # helm/oras read the ambient docker credential store; the chart mirror
       # below pushes to GHCR, so this job needs its own registry login.
@@ -847,7 +847,7 @@ jobs:
       # out of GHCR for linux/amd64. Built from this run's commit, before the
       # write-back rebases. A failure in either step only means both proxies
       # move to the new digest, as every deploy did before, so neither can fail
-      # the deploy (scripts/operator-pins.sh treats a missing command as doubt).
+      # the deploy (scripts/ops/operator-pins.sh treats a missing command as doubt).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         continue-on-error: true
         with:
@@ -871,7 +871,7 @@ jobs:
       # a content-addressed, immutable reference — no more :latest in the running spec.
       # `[skip ci]` keeps this commit from re-triggering deploy.yml (it touches deploy/gitops/**).
       # The two SNI proxy pins in bex.yaml are held while their binary is unchanged
-      # (scripts/operator-pins.sh, w6/m470): a held image runs the same bytes, any
+      # (scripts/ops/operator-pins.sh, w6/m470): a held image runs the same bytes, any
       # doubt moves the pin, and the wait below expects whichever digest was pinned.
       - name: pin image digests in GitOps (write-back)
         env:
@@ -895,7 +895,7 @@ jobs:
           trap 'rm -f "$pin_env"' EXIT
           for attempt in 1 2 3 4 5; do
             superseded_rc=0
-            bash scripts/deploy-superseded.sh "$GITHUB_SHA" || superseded_rc=$?
+            bash scripts/ops/deploy-superseded.sh "$GITHUB_SHA" || superseded_rc=$?
             if [ "$superseded_rc" -eq 0 ]; then
               echo "SUPERSEDED=true" >> "$GITHUB_ENV"
               echo "::notice::not pinned (generated field reshaped, or older than the current pin) — images built but intentionally not pinned; skipping the rollout"
@@ -960,7 +960,7 @@ jobs:
             # controller= moves to OP_DIGEST; each SNI proxy pin moves only when
             # its binary changed, and records the image the wait step expects.
             : >"$pin_env"
-            GITHUB_ENV="$pin_env" bash scripts/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
+            GITHUB_ENV="$pin_env" bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
             sed -Ei "s#(dashboard=${DASHBOARD_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${DASH_DIGEST}#" \
               deploy/gitops/base/dashboard.yaml
             sed -Ei "s#(value: ${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
@@ -1062,7 +1062,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
 
       # The SSH key is needed only to fetch admin.conf. Scrub it immediately;
@@ -1080,7 +1080,7 @@ jobs:
         if: ${{ env.SUPERSEDED != 'true' }}
         env:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
-        run: bash scripts/onbex-dns01-token-secret.sh
+        run: bash scripts/ops/onbex-dns01-token-secret.sh
 
       # Bootstrap the Git-owned Issuer, Certificate and TLSStore right after
       # the token. Argo adopts the same manifests below, but waiting for a newly
@@ -1100,7 +1100,7 @@ jobs:
             kubectl -n traefik get orders.acme.cert-manager.io,challenges.acme.cert-manager.io || true
           fi
           for attempt_index in {1..18}; do
-            if bash scripts/onbex-default-tls-verify.sh notfound.onbex.co; then
+            if bash scripts/ops/onbex-default-tls-verify.sh notfound.onbex.co; then
               exit 0
             fi
             if [ "$attempt_index" -lt 18 ]; then
@@ -1123,7 +1123,7 @@ jobs:
         run: |
           chart_dir=$(mktemp -d)
           trap 'rm -rf -- "$chart_dir"' EXIT
-          bash scripts/helm-artifact.sh mirror "$chart_dir"
+          bash scripts/ops/helm-artifact.sh mirror "$chart_dir"
 
       # --- 3. install Argo CD on the app cluster (idempotent) ---
       # --server-side: the argo install bundles CRDs (applicationsets) whose schema
@@ -1210,13 +1210,13 @@ jobs:
       - name: install internal control-plane credential
         run: |
           timeout 300 bash -c 'until kubectl get namespace bex-system >/dev/null 2>&1; do sleep 5; done'
-          bash scripts/cp-token-secret.sh
+          bash scripts/ops/cp-token-secret.sh
 
       # The shared-filesystems store's LUKS passphrase (w6/m888): created once,
       # before the store's volume is first formatted, and never rotated (a new
       # one would lock the volume). Creates bex-sfs if Argo has not yet.
       - name: install shared-filesystems store volume key
-        run: bash scripts/sfs-store-secret.sh
+        run: bash scripts/ops/sfs-store-secret.sh
 
       # The lifecycle server reuses the already-custodied internal control-plane
       # bearer, but receives it through a namespace-local out-of-band Secret.
@@ -1225,7 +1225,7 @@ jobs:
       - name: mirror OpenSandbox control-plane credential
         run: |
           timeout 300 bash -c 'until kubectl get namespace opensandbox-system >/dev/null 2>&1; do sleep 5; done'
-          bash scripts/opensandbox-server-secret.sh
+          bash scripts/ops/opensandbox-server-secret.sh
 
       # The OpenSandbox Applications are independent Argo children, so waiting
       # only for bex/dashboard can report a green deployment while the sandbox
@@ -1342,7 +1342,7 @@ jobs:
             timeout 300 bash -c "until kubectl -n auth get secret $s >/dev/null 2>&1; do sleep 5; done" \
               || { echo "CNPG credentials $s never appeared — Argo status:"; kubectl -n argocd get applications; exit 1; }
           done
-          bash scripts/auth-secrets.sh
+          bash scripts/ops/auth-secrets.sh
 
       # --- 4c. bootstrap API key --------------------------------------------
       # bex-api has no shared static token (docs/ADR006-bex-api.md#auth): seed the
@@ -1361,7 +1361,7 @@ jobs:
           kubectl -n auth rollout status deploy/hydra --timeout=600s \
             || { echo "hydra not ready — Argo status:"; kubectl -n argocd get applications; exit 1; }
           for i in 1 2 3; do
-            bash scripts/auth-bootstrap-client.sh && break
+            bash scripts/ops/auth-bootstrap-client.sh && break
             [ "$i" -lt 3 ] && { echo "attempt $i failed, retrying in 15s..."; sleep 15; }
           done
 
@@ -1397,14 +1397,14 @@ jobs:
             echo "openfga not ready — diagnosis:"
             kubectl -n auth get pods
             kubectl -n auth describe deploy openfga | tail -20
-            kubectl -n auth describe pods -l app.kubernetes.io/name=openfga | grep -A12 "Events:" | python3 scripts/lib/public_log.py || true
-            kubectl -n auth logs deploy/openfga --all-containers --tail=30 | python3 scripts/lib/public_log.py || true
+            kubectl -n auth describe pods -l app.kubernetes.io/name=openfga | grep -A12 "Events:" | python3 scripts/ops/lib/public_log.py || true
+            kubectl -n auth logs deploy/openfga --all-containers --tail=30 | python3 scripts/ops/lib/public_log.py || true
             kubectl -n auth get jobs || true
             kubectl -n argocd get application openfga -o yaml | grep -B2 -A25 "operationState:" || true
             kubectl -n argocd get applications
             exit 1
           }
-          bash scripts/authz-model.sh
+          bash scripts/ops/authz-model.sh
 
       # --- 4e. OpenBao init/unseal + Kubernetes auth (docs/ADR013-secrets.md) --------
       # OpenBao ships sealed by design (no auto-unseal, docs/ADR013-secrets.md §3):
@@ -1435,8 +1435,8 @@ jobs:
             || { echo "openbao pods never appeared — Argo status:"; kubectl -n argocd get applications; exit 1; }
           kubectl -n secrets wait --for=jsonpath='{.status.phase}'=Running pod -l app.kubernetes.io/name=openbao --timeout=600s \
             || { echo "openbao pods never reached Running:"; kubectl -n secrets get pods; exit 1; }
-          bash scripts/bao-init.sh
-          bash scripts/bao-k8s-auth.sh
+          bash scripts/ops/bao-init.sh
+          bash scripts/ops/bao-k8s-auth.sh
 
       - name: wait for the bex operator
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
@@ -1463,7 +1463,7 @@ jobs:
       - name: roll bex onto the freshly-pushed image
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
         run: |
-          bash scripts/operator-pins.sh operator \
+          bash scripts/ops/operator-pins.sh operator \
             || { echo "operator not on its pin — Argo status:"; kubectl -n argocd get applications; exit 1; }
           kubectl -n bex-system rollout status deploy/bex-api --timeout=300s
           kubectl -n bex-system rollout restart deploy/bex-api
@@ -1473,7 +1473,7 @@ jobs:
           # rotating the credential/Secret, then roll the gateway onto the new
           # image. A new gateway DB method can no longer reach users before its
           # accompanying grant is installed (w5/m72).
-          GRANTS_ONLY=1 bash scripts/ssh-gateway-db-role.sh
+          GRANTS_ONLY=1 bash scripts/ops/ssh-gateway-db-role.sh
           # The old gateway pods drain: they keep their open SSH and Shell
           # sessions for up to an hour (w6/m482, ADR035 § Sessions across a
           # gateway release). Terminating pods are not counted as replicas, so
@@ -1504,7 +1504,7 @@ jobs:
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && needs.build.outputs.operator_digest != '' && env.SUPERSEDED != 'true' }}
         timeout-minutes: 12
         # KV_SNI_PROXY_IMAGE and PG_SNI_PROXY_IMAGE come from the write-back.
-        run: bash scripts/operator-pins.sh wait
+        run: bash scripts/ops/operator-pins.sh wait
 
       # --- 6. roll the dashboard onto the freshly-pushed image ---
       # Same mutable-:latest caveat as step 5 (deploy/gitops/base/dashboard.yaml).

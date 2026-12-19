@@ -48,12 +48,12 @@ jobs:
         run: |
           case "$OPERATION" in
             inventory|observer-channel-smoke) ;;
-            rollout) bash scripts/install-hcloud-csi.sh validate-pin ;;
-            fixture-backup-cleanup) python3 scripts/disk_fixture.py validate-cleanup ;;
-            fixture-backup-status) python3 scripts/disk_fixture.py validate-status ;;
-            fixture-cleanup-observe) python3 scripts/disk_fixture.py validate-observer ;;
+            rollout) bash scripts/ops/install-hcloud-csi.sh validate-pin ;;
+            fixture-backup-cleanup) python3 scripts/ops/disk_fixture.py validate-cleanup ;;
+            fixture-backup-status) python3 scripts/ops/disk_fixture.py validate-status ;;
+            fixture-cleanup-observe) python3 scripts/ops/disk_fixture.py validate-observer ;;
             fixture-bind|fixture-inspect|fixture-backup)
-              python3 scripts/disk_fixture.py validate ;;
+              python3 scripts/ops/disk_fixture.py validate ;;
             *) echo 'unknown scoped CSI operation' >&2; exit 1 ;;
           esac
 
@@ -95,7 +95,7 @@ jobs:
           export BEX_SSH_KEY_PATH="$RUNNER_TEMP/bex-ssh/bex"
           export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           export BEX_SSH_REQUIRE_KNOWN_HOSTS=1
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
       - name: scrub SSH credentials
         if: always()
@@ -106,10 +106,10 @@ jobs:
         # service names and ids print as keyed hashes.
         run: |
           set -o pipefail
-          bash scripts/service-disk-inventory.sh | python3 scripts/lib/public_log.py
+          bash scripts/ops/service-disk-inventory.sh | python3 scripts/ops/lib/public_log.py
       - name: upgrade only CSI and verify every controller/node driver pod
         if: inputs.operation == 'rollout'
-        run: bash scripts/install-hcloud-csi.sh rollout
+        run: bash scripts/ops/install-hcloud-csi.sh rollout
       - name: fixed owned-fixture operation with committed lifetime proof
         if: startsWith(inputs.operation, 'fixture-') && inputs.operation != 'fixture-cleanup-observe'
         env:
@@ -119,7 +119,7 @@ jobs:
         run: |
           case "$OPERATION" in
             fixture-bind|fixture-inspect|fixture-backup|fixture-backup-status|fixture-backup-cleanup)
-              python3 scripts/disk_fixture.py "${OPERATION#fixture-}" --phase "$FIXTURE_PHASE" ;;
+              python3 scripts/ops/disk_fixture.py "${OPERATION#fixture-}" --phase "$FIXTURE_PHASE" ;;
             *) echo 'unknown fixed fixture operation' >&2; exit 1 ;;
           esac
       - name: start owned observer and await actual watch/provider readiness
@@ -129,7 +129,7 @@ jobs:
         env:
           FIXTURE_PHASE: ${{ inputs.fixture_phase }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-        run: python3 scripts/disk_fixture.py observer-start --phase "$FIXTURE_PHASE"
+        run: python3 scripts/ops/disk_fixture.py observer-start --phase "$FIXTURE_PHASE"
       - name: publish readiness while the observer remains active
         if: inputs.operation == 'fixture-cleanup-observe' && steps.observer_ready.outcome == 'success'
         timeout-minutes: 2
@@ -145,11 +145,11 @@ jobs:
       - name: await bounded observer completion
         if: inputs.operation == 'fixture-cleanup-observe'
         timeout-minutes: 103
-        run: python3 scripts/disk_fixture.py observer-wait
+        run: python3 scripts/ops/disk_fixture.py observer-wait
       - name: stop and reap only this observer's child
         if: always() && inputs.operation == 'fixture-cleanup-observe'
         timeout-minutes: 1
-        run: python3 scripts/disk_fixture.py observer-stop
+        run: python3 scripts/ops/disk_fixture.py observer-stop
       - name: retain bounded observer evidence after child shutdown
         if: always() && inputs.operation == 'fixture-cleanup-observe'
         timeout-minutes: 2

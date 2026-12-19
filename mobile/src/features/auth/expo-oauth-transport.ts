@@ -33,7 +33,7 @@ const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
 // bex.read/write/sensitive). Without them the bex-mobile token authenticates but
 // every read (e.g. workspaces) fails the capability gate with insufficient_scope,
 // which surfaces as the "Workspace unavailable" screen. The bex-mobile Hydra
-// client is provisioned to grant exactly these (scripts/auth-bootstrap-client.sh).
+// client is provisioned to grant exactly these (scripts/ops/auth-bootstrap-client.sh).
 // Supervision is read + operate only; bex.sensitive is intentionally not requested.
 const OAUTH_SCOPES = ["openid", "offline_access", "bex.read", "bex.write"];
 

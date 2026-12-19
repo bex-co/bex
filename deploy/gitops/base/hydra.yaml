@@ -3,7 +3,7 @@
 # this is a multi-source Application: the immutable artifact provides the chart, the git
 # source (ref: values) provides base/values/hydra.values.yaml.
 # sync-wave 3: after the CNPG operator (1) and hydra-db (2). Runtime secrets
-# (DSN + system/cookie/pairwise-salt) are NOT in git — scripts/auth-secrets.sh
+# (DSN + system/cookie/pairwise-salt) are NOT in git — scripts/ops/auth-secrets.sh
 # creates the `hydra` Secret out-of-band from .env + the CNPG DB credentials.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

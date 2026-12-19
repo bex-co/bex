@@ -46,7 +46,7 @@ Every item but the production ones holds in code, tests and on dev-7 (t001–t00
   - The pricing table's "Enforce 2FA & Google login" row is `— | ✓ | ✓ | ✓` (`docs/render-artifacts/pricing.md`), so Pro and higher. The pinned OpenAPI's audit-log enum carries `ChangeTeamAllowedLoginMethodsEvent`.
   - Render's sign-in providers are Google, GitHub, GitLab and Bitbucket, plus email and password.
 - **bex today:**
-  - There is no Google sign-in. `scripts/auth-secrets.sh` `oidc_fragment` emits one provider, `id: github`, and `.env.example` names only `BEX_GITHUB_OIDC_*`. ADR027 §1 says Google would be "the same shape", but nothing configures it.
+  - There is no Google sign-in. `scripts/ops/auth-secrets.sh` `oidc_fragment` emits one provider, `id: github`, and `.env.example` names only `BEX_GITHUB_OIDC_*`. ADR027 §1 says Google would be "the same shape", but nothing configures it.
   - The 2FA half: `tenants.require_two_factor` (migration 0261), `core.TwoFactorGate` on `core.Base` (`lego/backend/internal/core/twofactor.go`), its policy in `lego/backend/internal/twofactor/gate.go`, the SSH gateway verb (`internal/agentsession/two_factor.go`, `internal/sshgateway/twofactor.go`), `setWorkspaceRequireTwoFactor` (`internal/workspaces/graphql.go:308`), `core.FeatureTwoFactorEnforcement` (`internal/core/plan_gate.go`), the audit verb mapped to `ChangeTeam2FAEnforcementEvent` (`internal/audit/service.go:219`) and the dashboard's `workspace-two-factor-card.tsx`.
   - `core.Identity` does not record how a caller signed in: no Kratos `authentication_methods` and no Hydra `amr` reach it.
   - `lego/backend/internal/audit/render_inventory_test.go:44` lists `ChangeTeamAllowedLoginMethodsEvent` as `nonGoal: "bex has no allowed-login-methods setting"`.

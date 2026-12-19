@@ -27,13 +27,13 @@ Parse `$ARGUMENTS`:
 ## Phase 2 — Listen to platform service logs
 
 1. Resolve a cluster, in priority order; never print kubeconfig contents:
-   - **Production:** run `bash scripts/fetch-app-kubeconfig.sh /tmp/bex-app.kubeconfig` first (it loads the token from `.env` itself, the SSH key defaults to `~/.ssh/bex`), then `export KUBECONFIG=/tmp/bex-app.kubeconfig`. Delete `/tmp/bex-app.kubeconfig` when the phase ends. A missing key file under a name an older note gave is **not** a reason to skip production: the key is `~/.ssh/bex`, so try the fetch before you write "no production access".
+   - **Production:** run `bash scripts/ops/fetch-app-kubeconfig.sh /tmp/bex-app.kubeconfig` first (it loads the token from `.env` itself, the SSH key defaults to `~/.ssh/bex`), then `export KUBECONFIG=/tmp/bex-app.kubeconfig`. Delete `/tmp/bex-app.kubeconfig` when the phase ends. A missing key file under a name an older note gave is **not** a reason to skip production: the key is `~/.ssh/bex`, so try the fetch before you write "no production access".
    - **Local:** `infra/local/bex.kubeconfig` if the mock cluster is up.
    - Neither reachable → note it in the report and continue to Phase 3.
 2. Check restarts and events: `kubectl -n bex-system get pods` (restart counts) and `kubectl -n bex-system get events --sort-by=.lastTimestamp` (OOMKilled, CrashLoopBackOff, probe failures).
 3. Sweep logs for each platform service (operator, bex-api, ssh-gateway, activator, pg-sni-proxy, kv-sni-proxy, egress-meter, static-server): `kubectl -n bex-system logs --prefix --since=48h deploy/<svc>`, plus `--previous` for any container that restarted. Grep for `panic:`, `runtime error`, `fatal error`, `goroutine `, SIGSEGV, and 5xx bursts.
 4. Deduplicate into distinct crash signatures. For each: root-cause from the stack trace in the source, fix the actual defect, and add a regression test reproducing the crashing input/state. Keep every crashing input as a fuzz seed for Phase 3.
-5. Production logs carry tenant data, and this repository is public ([rule](../../../AGENTS.md)). Before a crash signature, log excerpt or crashing input goes into a seed, test, commit message or PR, replace tenant ids, service and host names and emails with synthetic values, or hash them with `scripts/lib/public_log.py`. Name only bex's own fixture workspaces and services.
+5. Production logs carry tenant data, and this repository is public ([rule](../../../AGENTS.md)). Before a crash signature, log excerpt or crashing input goes into a seed, test, commit message or PR, replace tenant ids, service and host names and emails with synthetic values, or hash them with `scripts/ops/lib/public_log.py`. Name only bex's own fixture workspaces and services.
 
 ## Phase 3 — Fuzz untrusted-input parsers
 

@@ -56,7 +56,7 @@ The read covers the agent sandboxes bound from 2026-11-23 04:31:28Z, the roll ab
 | `f46c44d9ddb1` | 11-24 00:01Z | nothing |
 | `ff5de0a130e6` | 11-24 06:31Z | `40a947b2db` (w6/171): the page ends the stream each re-attach replaces |
 
-**The read.** It ran read-only on the replica `bex-db-1`, with the kubeconfig from `scripts/fetch-app-kubeconfig.sh` in a temporary directory deleted afterwards. A sandbox's billed seconds are `SUM(usage_hourly.quantity)` (`resource_kind = 'sandbox'`, `kind = 'sandbox_compute_seconds'`) divided by its `sandbox_meter_states.weight_milli`. Its idle tail is the end of its last `sandbox_running_intervals` row minus its turn's `agent_session_turns.completed_at`, joined through `agent_session_sandboxes` (`turn`). For every sandbox below, the billed seconds equal its running interval to the second.
+**The read.** It ran read-only on the replica `bex-db-1`, with the kubeconfig from `scripts/ops/fetch-app-kubeconfig.sh` in a temporary directory deleted afterwards. A sandbox's billed seconds are `SUM(usage_hourly.quantity)` (`resource_kind = 'sandbox'`, `kind = 'sandbox_compute_seconds'`) divided by its `sandbox_meter_states.weight_milli`. Its idle tail is the end of its last `sandbox_running_intervals` row minus its turn's `agent_session_turns.completed_at`, joined through `agent_session_sandboxes` (`turn`). For every sandbox below, the billed seconds equal its running interval to the second.
 
 **An automation's median tail is 0.9 s (the bound is 1 minute).**
 

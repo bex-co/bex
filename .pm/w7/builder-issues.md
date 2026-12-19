@@ -6,7 +6,7 @@
 
 Evidence classes used below:
 
-- **[measured]** — read from hetzner-prod via `kubectl` (admin kubeconfig fetched with `scripts/fetch-app-kubeconfig.sh`).
+- **[measured]** — read from hetzner-prod via `kubectl` (admin kubeconfig fetched with `scripts/ops/fetch-app-kubeconfig.sh`).
 - **[code]** — verified by reading the repo at `559e664c`.
 - **[refuted]** — asserted in an earlier revision of this document and disproven by measurement. Kept deliberately: the reasoning trail matters more than looking right.
 

@@ -5,7 +5,7 @@
 # which every local user can read with `ps` (and /proc/<pid>/cmdline, and
 # process accounting) while the request runs. The w3/m302 worker saw
 # HCLOUD_TOKEN, which controls the whole Hetzner project, that way.
-# scripts/lib/curl-auth.sh hands it to curl on stdin instead:
+# scripts/ops/lib/curl-auth.sh hands it to curl on stdin instead:
 # `bex_curl_bearer NAME <curl args>` for a bearer, and
 # `bex_hydra_token_request NAME <client-id> <token-url>` for an OAuth2 client
 # secret in a token request's body.
@@ -51,7 +51,7 @@ cd "${SECRET_ARGV_ROOT:-$(dirname "$0")/..}"
 rev="${1:-}"
 
 list=scripts/production-secrets.txt
-helper=scripts/lib/curl-auth.sh
+helper=scripts/ops/lib/curl-auth.sh
 if [ -n "$rev" ]; then
   table="$(git show "$rev:$list")" || {
     echo "error: cannot read $list at $rev" >&2
@@ -124,7 +124,7 @@ printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/  /' >&2
 cat >&2 << 'EOF'
 
 Pass it to curl on stdin instead (w3/m472):
-  source scripts/lib/curl-auth.sh
+  source scripts/ops/lib/curl-auth.sh
   bex_curl_bearer HCLOUD_TOKEN <curl args...>
   bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET <client-id> <token-url>
   curl ... -d @- <<< "<a body that expands the name>"

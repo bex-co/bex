@@ -41,4 +41,4 @@ jobs:
         run: |
           chart_dir=$(mktemp -d)
           trap 'rm -rf -- "$chart_dir"' EXIT
-          bash scripts/helm-artifact.sh mirror "$chart_dir"
+          bash scripts/ops/helm-artifact.sh mirror "$chart_dir"

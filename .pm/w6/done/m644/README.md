@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Choose 20 templates that cover every runtime and service type, each with its documented check](done/t001.md) — **DONE** | 45m | — |
-| t002 | [Write `scripts/render-examples-live.sh`: deploy one template unchanged, check it, delete it](done/t002.md) — **DONE** | 1h | t001 |
+| t002 | [Write `scripts/ops/render-examples-live.sh`: deploy one template unchanged, check it, delete it](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Run the 20 templates on production in `bex-canary` and triage every failure](done/t003.md) — **DONE** | 2h | t002 |
 | t004 | [Record the live coverage in ADR018 and ADR049](done/t004.md) — **DONE** | 30m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
@@ -16,13 +16,13 @@
 
 ## Definition of done
 
-1. On a production pin named in `docs/render-artifacts/render-examples-live.md`, all 20 templates chosen in t001 were deployed unchanged in `bex-canary` by `scripts/render-examples-live.sh`.
+1. On a production pin named in `docs/render-artifacts/render-examples-live.md`, all 20 templates chosen in t001 were deployed unchanged in `bex-canary` by `scripts/ops/render-examples-live.sh`.
 2. Each template ends in exactly one of these outcomes:
    - live, with its documented check passing;
    - failed, with the failure filed as a w6 inbox note or matched to an open board item;
    - failed, with evidence that Render fails the same way.
 3. `docs/render-artifacts/render-examples-live.md` holds the result table (template, runtime, types, outcome, failing stage, item). No raw log or other evidence file is committed.
-4. `bash scripts/render-examples-live.sh <repo>` reruns any one template from a clean checkout, given only `BEX_API_URL` and a `bex-canary` API key.
+4. `bash scripts/ops/render-examples-live.sh <repo>` reruns any one template from a clean checkout, given only `BEX_API_URL` and a `bex-canary` API key.
 5. After the run, `bex-canary` holds none of the resources the run created.
 6. ADR018's Blueprint row and ADR049's corpus-guard paragraph cite the result page.
 

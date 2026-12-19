@@ -83,7 +83,7 @@ echo "BAO_ROOT_TOKEN pushed to GitHub Actions secrets"
 
 ```sh
 # 8. Verify the next deploy unseals correctly (idempotent path).
-bash scripts/bao-init.sh
+bash scripts/ops/bao-init.sh
 ```
 
 ---
@@ -160,9 +160,9 @@ echo "new unseal keys written to .env"
 #   kubectl -n secrets delete pod openbao-0
 #   kubectl -n secrets wait --for=condition=Ready pod/openbao-0 --timeout=3m  # will NOT be ready (sealed)
 #   set -a; source .env; set +a
-#   bash scripts/bao-init.sh                           # unseals with new keys
+#   bash scripts/ops/bao-init.sh                           # unseals with new keys
 #   kubectl -n secrets wait --for=condition=Ready pod/openbao-0 --timeout=3m  # now Ready
-echo "Verify: delete a non-leader pod and re-run bash scripts/bao-init.sh to confirm new keys unseal"
+echo "Verify: delete a non-leader pod and re-run bash scripts/ops/bao-init.sh to confirm new keys unseal"
 ```
 
 ```sh
@@ -173,7 +173,7 @@ echo "BAO_UNSEAL_KEY_1/2/3 pushed to GitHub Actions secrets"
 
 ```sh
 # 6. Verify end-to-end unseal with the new keys.
-bash scripts/bao-init.sh
+bash scripts/ops/bao-init.sh
 bash scripts/bao-verify.sh
 ```
 

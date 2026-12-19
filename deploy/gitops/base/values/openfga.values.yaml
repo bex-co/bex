@@ -1,6 +1,6 @@
 # OpenFGA values (chart 0.3.10). No secret material here: the DSN and the
 # preshared API key both come from the out-of-band `openfga` Secret created by
-# scripts/auth-secrets.sh (keys `uri` and `keys` — the names this chart's
+# scripts/ops/auth-secrets.sh (keys `uri` and `keys` — the names this chart's
 # templates hardcode). Cluster-internal only: no ingress, playground off,
 # every API call must present the preshared key.
 

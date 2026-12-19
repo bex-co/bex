@@ -67,7 +67,7 @@
   <!-- 0 kubeconfig -->
   <path class="flow" d="M90,264 L258,264"/>
   <g class="badge"><circle cx="110" cy="264" r="10"/><text x="110" y="268">0</text></g>
-  <text class="lbl" x="178" y="238">scripts/fetch-app-kubeconfig.sh</text>
+  <text class="lbl" x="178" y="238">scripts/ops/fetch-app-kubeconfig.sh</text>
   <text class="lbl" x="178" y="253">→ KUBECONFIG</text>
 
   <!-- 1 build note -->

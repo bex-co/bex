@@ -2,7 +2,7 @@ name: OpenBao restore drill (manual)
 
 # OpenBao's Shamir keys intentionally exist only in GitHub Actions secrets, not
 # on operator laptops. This manual workflow is therefore the production runner
-# for scripts/restore-openbao.sh. It writes one disposable marker, takes a fresh
+# for scripts/ops/restore-openbao.sh. It writes one disposable marker, takes a fresh
 # snapshot, restores only into a restore-* namespace, verifies, and tears down.
 on:
   workflow_dispatch:
@@ -106,7 +106,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >>"$GITHUB_ENV"
 
       # The SSH key is needed only for the fetch. Keep app.kubeconfig through
@@ -185,7 +185,7 @@ jobs:
           backup_finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "fresh OpenBao backup completed: $backup_started -> $backup_finished"
 
-          scripts/restore-openbao.sh \
+          scripts/ops/restore-openbao.sh \
             --target-namespace "$TARGET_NAMESPACE" \
             --verify-path "$marker_path" \
             --confirm "$TARGET_NAMESPACE" \

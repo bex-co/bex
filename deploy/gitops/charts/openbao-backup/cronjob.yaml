@@ -11,7 +11,7 @@
 #  - Runs in ns `secrets` (where OpenBao lives), as ServiceAccount bao-snapshot.
 #  - Authenticates to OpenBao via the Kubernetes auth method (role `bao-snapshot`,
 #    policy = read on sys/storage/raft/snapshot only) — set up idempotently by
-#    scripts/bao-k8s-auth.sh. No root token, no static secret.
+#    scripts/ops/bao-k8s-auth.sh. No root token, no static secret.
 #  - Snapshot is ALREADY encrypted (OpenBao encrypts at rest). ADR050 Tier A adds
 #    an OPTIONAL client-side age TRANSPORT layer on top (the `encrypt` init step,
 #    gated on the bex-backup-age ConfigMap's AGE_PUBLIC_KEY) so the S3 object is

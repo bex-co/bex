@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [List the no-Blueprint repositories and the settings each guide gives](done/t001.md) — **DONE** | 1h | — |
-| t002 | [Create a service from a guide's settings in `scripts/render-examples-live.sh`](done/t002.md) — **DONE** | 1h30m | t001 |
+| t002 | [Create a service from a guide's settings in `scripts/ops/render-examples-live.sh`](done/t002.md) — **DONE** | 1h30m | t001 |
 | t003 | [Run them on production in `bex-canary` and triage every failure](done/t003.md) — **DONE** | 3h | t002, w6/185 |
 | t004 | [Record the results in render-examples-live.md and ADR018](done/t004.md) — **DONE** | 30m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
@@ -17,7 +17,7 @@
 ## Definition of done
 
 1. t001's list names each repository and its Render guide or gallery page, with the settings taken from it: runtime, build and start commands, publish directory, environment variables, plan, and the check the guide gives.
-2. Each one was created from its guide's settings by `scripts/render-examples-live.sh` on a production pin the result page names, and ends in exactly one of these outcomes:
+2. Each one was created from its guide's settings by `scripts/ops/render-examples-live.sh` on a production pin the result page names, and ends in exactly one of these outcomes:
    - live, with its check passing;
    - failed, with the failure filed as a w6 inbox note or matched to an open board item;
    - failed, with evidence that Render fails the same way.

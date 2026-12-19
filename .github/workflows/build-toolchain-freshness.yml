@@ -31,7 +31,7 @@ jobs:
       - name: Validate and resolve
         id: check
         run: |
-          . scripts/lib/gh-retry.sh
+          . scripts/ops/lib/gh-retry.sh
           python3 scripts/lib/toolchain-freshness.py validate
           # Three attempts: one upstream 504 once failed the weekly check (run
           # 42046392479).
@@ -49,10 +49,10 @@ jobs:
         run: |
           body="$(python3 scripts/lib/toolchain-freshness.py issue-body "$RUNNER_TEMP/resolve.json")"
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label build-toolchain-stale \
+          bash scripts/ops/lib/tracking-issue.sh open --label build-toolchain-stale \
             --color FBCA04 --description "Pinned build-toolchain digest drift" \
             --title "Build toolchain digest drift" --body-file issue-body.md
       - name: Close the tracking issue once drift clears
         if: steps.check.outputs.action == 'close'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label build-toolchain-stale --comment "Upstream digests match the committed pins again."
+          bash scripts/ops/lib/tracking-issue.sh close --label build-toolchain-stale --comment "Upstream digests match the committed pins again."

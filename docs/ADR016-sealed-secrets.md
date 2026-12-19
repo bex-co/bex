@@ -27,7 +27,7 @@ The static, bex-operated credentials the deploy workflows currently create imper
 | etcd backup S3 creds | `kube-system/etcd-backup-s3` | etcd-backup CronJob ([ADR011-etcd-backup-restore.md](ADR011-etcd-backup-restore.md)) |
 | OpenBao backup S3 | `secrets/openbao-backup-s3` | openbao-backup CronJob ([ADR015-openbao-backup-restore.md](ADR015-openbao-backup-restore.md)) |
 
-> Not sealed here: the Ory/OpenFGA auth secrets and the OpenBao unseal keys. Those are composed at deploy time from generated CNPG credentials (`scripts/auth-secrets.sh`) or are the master-unseal material that by design lives only in `.env` ([ADR013-secrets.md §3](ADR013-secrets.md)) — sealing them buys nothing.
+> Not sealed here: the Ory/OpenFGA auth secrets and the OpenBao unseal keys. Those are composed at deploy time from generated CNPG credentials (`scripts/ops/auth-secrets.sh`) or are the master-unseal material that by design lives only in `.env` ([ADR013-secrets.md §3](ADR013-secrets.md)) — sealing them buys nothing.
 
 ## Sealing a credential
 

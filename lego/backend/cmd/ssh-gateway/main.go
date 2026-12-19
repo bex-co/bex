@@ -153,7 +153,7 @@ func main() {
 	// checking are DDL/authority operations reserved for bex-api, which runs on
 	// the full-privilege app role; the gateway connects as bex_ssh_gateway — a
 	// role scoped to key lookup + its own session/nonce/audit rows (see
-	// scripts/ssh-gateway-db-role.sh) — which by design cannot run them. bex-api
+	// scripts/ops/ssh-gateway-db-role.sh) — which by design cannot run them. bex-api
 	// has already migrated the schema by the time any tenant SSHes in. The
 	// privilege preflight above verifies the DEPLOYED role against every current
 	// method before listeners start, while deploy.yml applies dbrole.sql after the

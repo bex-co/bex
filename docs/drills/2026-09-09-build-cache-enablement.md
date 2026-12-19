@@ -112,7 +112,7 @@ The second condition was re-checked later the same day (next section): the Zot P
 
 ## 2026-09-15 23:30 UTC re-check (w7/m89 t002 + t003)
 
-Read through the production kubeconfig (`scripts/fetch-app-kubeconfig.sh`, trust-on-first-use) with loopback port-forwards to Prometheus and Zot; the build-plane push credential was used in memory for the catalog read only. Nothing was written to the cluster.
+Read through the production kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`, trust-on-first-use) with loopback port-forwards to Prometheus and Zot; the build-plane push credential was used in memory for the catalog read only. Nothing was written to the cluster.
 
 | Item | Observed 2026-09-15 |
 | --- | --- |

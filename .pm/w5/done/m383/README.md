@@ -44,7 +44,7 @@ Total: **8 tasks, about 3h55m**.
 ## Unblock record (2026-11-18, `/pmx them all to w5`)
 
 - **Affected:** w5/m383 (DoD 4; t004 step 4; t008).
-- **Source:** verified evidence, read-only on production with the production kubeconfig (`scripts/fetch-app-kubeconfig.sh`), 2026-11-19 about 07:10Z. Not a user decision.
+- **Source:** verified evidence, read-only on production with the production kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`), 2026-11-19 about 07:10Z. Not a user decision.
 - **Finding:** the registry volume is the declared size. `kubectl -n bex-registry get pvc` shows `zot-pvc-zot-0` at 100Gi (`hcloud-volumes`, Bound); `kubelet_volume_stats` reports a 98.3 GiB filesystem with 41.2 GiB used. bex-api's Deployment does not set `BEX_SANDBOX_IMPORT_PLATFORM_BUDGET_GB`, so it runs the default 80 GB (`lego/backend/cmd/api/config.go`), about 74.5 GiB, below the volume. DoD 4 holds as written.
 - **Residual, recorded for closeout:** the budget bounds imported sandbox images only. Build images share the same volume (41.2 GiB used today), so imports at the full budget plus today's other use would exceed the volume; `ZotRegistryFillingUp` and `ZotRegistryAlmostFull` page before it fills. Closeout should state this in ADR018's budget row rather than lower the budget silently.
 - **Still open, not a closeout gate:** the ADR018 divergence for the platform import budget awaits the user's sign-off. The definition of done does not require it; it stays recorded in ADR018 until the user signs or asks for a change.

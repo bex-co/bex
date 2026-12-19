@@ -27,8 +27,8 @@ chmod +x "$tmp/bin/kubectl"
 # workdir <name> [.env body] [mode] — a repo-root stand-in, with .env when given.
 workdir() {
   local d="$tmp/$1"
-  mkdir -p "$d/scripts/lib"
-  ln -sf "$repo/scripts/lib/env-file.sh" "$d/scripts/lib/env-file.sh"
+  mkdir -p "$d/scripts/ops/lib"
+  ln -sf "$repo/scripts/ops/lib/env-file.sh" "$d/scripts/ops/lib/env-file.sh"
   if [ "$#" -ge 2 ]; then printf '%s\n' "$2" >"$d/.env"; chmod "${3:-600}" "$d/.env"; fi
   printf '%s' "$d"
 }
@@ -91,12 +91,12 @@ done
 #    sets it nowhere else, and none derives a client secret from the clock.
 cd "$repo"
 seeders=0
-for f in scripts/*.sh; do
+for f in scripts/*.sh scripts/ops/*.sh; do
   grep -qE 'port-forward "?(service|svc)/hydra-admin' "$f" || continue
   if grep -nE 'CLIENT_SECRET[A-Za-z_]*=.*(date \+%s|\$STAMP|\$\{STAMP)' "$f" | grep -q .; then
     bad "$f derives a client secret from the clock"
   fi
-  grep -qE 'bash scripts/auth-bootstrap-client\.sh' "$f" || continue
+  grep -qE 'bash scripts/ops/auth-bootstrap-client\.sh' "$f" || continue
   seeders=$((seeders + 1))
   if ! grep -qE '^\. scripts/lib/verify-bootstrap-secret\.sh && bex_verify_bootstrap_secret \|\| exit 1$' "$f"; then
     bad "$f seeds the cluster's bex-bootstrap without bex_verify_bootstrap_secret"

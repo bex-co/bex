@@ -59,10 +59,10 @@ jobs:
         run: |
           body="$(cat drift.txt)"
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label ci-schedule-drift \
+          bash scripts/ops/lib/tracking-issue.sh open --label ci-schedule-drift \
             --color D93F0B --description "A scheduled workflow ran outside its drift window" \
             --title "A scheduled workflow is not running on time" --body-file issue-body.md
       - name: Close the tracking issue once every workflow is back inside its window
         if: steps.check.outputs.late == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label ci-schedule-drift --comment "Every scheduled workflow is back inside its drift window."
+          bash scripts/ops/lib/tracking-issue.sh close --label ci-schedule-drift --comment "Every scheduled workflow is back inside its drift window."

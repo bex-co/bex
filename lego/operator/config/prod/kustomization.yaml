@@ -28,7 +28,7 @@ resources:
   # quotas, and its agent. Prod-only: the CAPD mock has neither the hcloud CSI
   # driver its volume needs nor the gVisor sandbox pool that mounts it. Its
   # namespace, CSI driver and classes come from deploy/gitops/base, and
-  # deploy.yml mints its LUKS passphrase (scripts/sfs-store-secret.sh).
+  # deploy.yml mints its LUKS passphrase (scripts/ops/sfs-store-secret.sh).
   - ../sfs-store
 patches:
   # Tenant Postgres physical backups resolve through the namespaced Barman

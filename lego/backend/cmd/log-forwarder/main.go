@@ -57,7 +57,7 @@ import (
 const (
 	probeAddr = ":9090"
 	// openBaoRole reads the log stream tokens and nothing else
-	// (scripts/bao-k8s-auth.sh, ADR129 D4).
+	// (scripts/ops/bao-k8s-auth.sh, ADR129 D4).
 	openBaoRole = "bex-log-forwarder"
 )
 

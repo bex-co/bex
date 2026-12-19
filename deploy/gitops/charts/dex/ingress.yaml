@@ -1,4 +1,4 @@
-# Dex's public issuer, https://auth.bex.co/dex (scripts/lib/kratos-oidc-fragment.sh
+# Dex's public issuer, https://auth.bex.co/dex (scripts/ops/lib/kratos-oidc-fragment.sh
 # dex_issuer_url): Kratos sends the browser to /dex/auth, Bitbucket sends it
 # back to /dex/callback, and Kratos fetches /dex/.well-known/openid-configuration,
 # /dex/token and /dex/keys. Traefik prefers the longer /dex rule over Kratos's

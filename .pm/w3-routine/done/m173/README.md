@@ -31,7 +31,7 @@
 - `gh api …/environments`: `production-cluster`, `production-deploy`, `production-release` have **no** protection rules; `production-infra` has a branch policy and no reviewers; `production-snapshot` does not exist; only `production-restore` has required reviewers.
 - Repository-scope secrets (names only): `AGE_BACKUP_PRIVATE_KEY`, `ARGOCD_REPO_SSH_KEY`, `BAO_ROOT_TOKEN`, `BAO_UNSEAL_KEY_1..3`, `BEX_SSH_PRIVATE_KEY`, `HCLOUD_TOKEN`, `TF_STATE_*`, `KRATOS_SECRETS_*`, `HYDRA_SECRETS_*`, `OPENFGA_PRESHARED_KEY` and others — 37 in total. Environments hold only `BEX_ONBEX_TLS_CERT`/`_KEY` (`production-deploy`) and `EXPO_TOKEN` (`production-release`). So `production-restore`'s reviewers do not guard the backup decrypt key either.
 - Secret-reading workflows with no `environment:` at all: `cnb-run-image.yml`, `deploy-canary.yml`, `isolation-matrix.yml`, `log-shipper-image.yml`, `ssh-edge-liveness.yml`. Environment lines today: `app-cluster.yml:58`, `cli-release.yml:46`, `deploy.yml:438`, `infra.yml:84`, `mobile-release.yml:59`, `openbao-restore-drill.yml:45`, `keyvalue-restore-drill.yml:51`, `snapshot.yml:37`.
-- Local custody: six sibling checkouts (`bex-security`, `bex5`, `bex6`, `bex7`, `bex8`, `bex10`) hold `.env` at `-rw-r--r--` (permissions checked, contents not read); only `scripts/bao-init.sh:34-44` re-applies `0600`, so any other copy is created world-readable — ADR079 finding 1's regression.
+- Local custody: six sibling checkouts (`bex-security`, `bex5`, `bex6`, `bex7`, `bex8`, `bex10`) hold `.env` at `-rw-r--r--` (permissions checked, contents not read); only `scripts/ops/bao-init.sh:34-44` re-applies `0600`, so any other copy is created world-readable — ADR079 finding 1's regression.
 
 ## Source + Goal linkage
 

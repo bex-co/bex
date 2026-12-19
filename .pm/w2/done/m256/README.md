@@ -65,7 +65,7 @@ t001–t006, t008–t010, t013 done; t012 implemented (its production check ride
 - **验收方式：** 用升级后的 `bex ea blueprints create / approve / plan / update --branch` 对生产走一遍 t007（QA 账号，`bex login` 的 device flow 配合 `scripts/qa-login.sh --login-challenge` 完成；资源加 `qa-` 前缀，结束后删除），同时覆盖 t012 的生产检查。
 - **理由：** launcher 直接使用上游命令实现（无 fork），代码路径与原版 v2.35.0 一致；顺带让客户安装的 bex CLI 获得这组命令。
 - **worker 下一步：**
-  1. 升 pin，跑 `bash scripts/bex-cli-validate.sh` 和 `cd lego/cli && go test ./...`。
+  1. 升 pin，跑 `bash scripts/ops/bex-cli-validate.sh` 和 `cd lego/cli && go test ./...`。
   2. 更新 `docs/cli-compatibility-checklist.md` 的 v2.35 条目。
   3. 发布前在生产走完 t007，证据写入 t007、t012。
   4. 按 t011 收尾。

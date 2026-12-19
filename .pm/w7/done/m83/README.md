@@ -46,6 +46,6 @@ Queue time and run time are separate series, with an alert on the former. The pr
 
 ## Residuals (not blockers)
 
-- **Not live-verified.** The DoD is deliberately repo-verifiable (the `m77` lesson). The prod control-plane SSH host keys have rotated since they were last recorded, so `scripts/fetch-app-kubeconfig.sh` fails closed; the checked-in baseline was verified against the GitOps source of truth instead (Argo syncs `lego/operator/config/default` with `selfHeal: true`). The new scrape job, the metrics port, and the prewarm toleration take effect on the next Argo sync + operator deploy.
+- **Not live-verified.** The DoD is deliberately repo-verifiable (the `m77` lesson). The prod control-plane SSH host keys have rotated since they were last recorded, so `scripts/ops/fetch-app-kubeconfig.sh` fails closed; the checked-in baseline was verified against the GitOps source of truth instead (Argo syncs `lego/operator/config/default` with `selfHeal: true`). The new scrape job, the metrics port, and the prewarm toleration take effect on the next Argo sync + operator deploy.
 - **`BEX_MAX_ACTIVE_BUILDS=4` is a new ceiling**, not a mirror of current production (which runs uncapped). It is set to the D8 pools' physical concurrency (2 warm lg + 2 elastic burst), so it cannot throttle below what the pools can actually run.
 - **kpack dispatch is not trimmed.** `TrimOvershoot` counts kpack Images toward the cap but sheds only Jobs; a buildpack build that overshoots is bounded by the pre-create gate alone.

@@ -2267,7 +2267,7 @@ func TestSubscribeSSEOmitsIDForStamplessLine(t *testing.T) {
 // inventing an error would misreport every quiet service. This test pins that
 // choice so a future "make the empty state honest" change has to confront it
 // rather than quietly break the quiet-service case. The platform-level
-// assertion lives out-of-band in scripts/request-logs-liveness.sh.
+// assertion lives out-of-band in scripts/ops/request-logs-liveness.sh.
 func TestRequestStreamStatesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 	produced := []LogEntry{{
 		Timestamp: "2026-07-05T00:00:01Z",
@@ -2395,7 +2395,7 @@ func TestQuietServiceAndDarkPipelineAreTheSameResponse(t *testing.T) {
 	}
 	// Same wire bytes whether the service was quiet or the shipper was dropping
 	// every line — which is exactly why the guard is a scheduled platform probe
-	// (scripts/request-logs-liveness.sh) and not a field in this response.
+	// (scripts/ops/request-logs-liveness.sh) and not a field in this response.
 	if quiet, dark := body(), body(); quiet != dark {
 		t.Fatalf("expected identical responses, got %q vs %q", quiet, dark)
 	}

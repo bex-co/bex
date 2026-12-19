@@ -51,8 +51,8 @@ esac
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 1; }
 if [ -f "$ENV_FILE" ]; then
-  # shellcheck source=scripts/lib/env-file.sh
-  . scripts/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
+  # shellcheck source=scripts/ops/lib/env-file.sh
+  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 fi
 
 KUBE=(kubectl)

@@ -64,9 +64,9 @@ wait_http() { # url — wait until it answers at all (any HTTP status)
 
 # --- config from .env (never printed): OpenBao root token, OpenFGA key, bootstrap
 if [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
-[ -n "${BAO_ROOT_TOKEN:-}" ] || fail "BAO_ROOT_TOKEN missing (.env) — run scripts/bao-init.sh first"
+[ -n "${BAO_ROOT_TOKEN:-}" ] || fail "BAO_ROOT_TOKEN missing (.env) — run scripts/ops/bao-init.sh first"
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
@@ -88,17 +88,17 @@ wait_http "http://$BAO/v1/sys/seal-status"
 echo "==> scoping the bex-api ServiceAccount in OpenBao (idempotent)"
 kubectl create namespace "$SYS_NS" >/dev/null 2>&1 || true
 kubectl -n "$SYS_NS" create serviceaccount bex-api >/dev/null 2>&1 || true
-BAO_ADDR="http://$BAO" bash scripts/bao-k8s-auth.sh >/dev/null
+BAO_ADDR="http://$BAO" bash scripts/ops/bao-k8s-auth.sh >/dev/null
 # Mint an SA token for OpenBao's Kubernetes auth (what the in-cluster pod projects).
 jwt_file="$bindir/sa-token"
 kubectl -n "$SYS_NS" create token bex-api --duration=1h > "$jwt_file"
 
 echo "==> seeding the bootstrap OAuth2 client + OpenFGA model"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-OPENFGA_URL="http://$OPENFGA" bash scripts/authz-model.sh >/dev/null
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+OPENFGA_URL="http://$OPENFGA" bash scripts/ops/authz-model.sh >/dev/null
 
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 token_for() { # CLIENT_ID SECRET_VAR_NAME -> access token ("" on failure)
   { bex_hydra_token_request "$2" "$1" "http://$HYDRA_PUBLIC/oauth2/token" || true; } | yq '.access_token // ""' -
 }

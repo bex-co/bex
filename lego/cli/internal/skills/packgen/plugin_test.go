@@ -242,7 +242,7 @@ func TestClaudeCodePluginContents(t *testing.T) {
 	}
 	server := mcpServer(t, plugin)
 	// Render's plugin signs in with its fixed public client id `claude`, and
-	// bex seeds the same one (w4/m743, scripts/auth-bootstrap-client.sh).
+	// bex seeds the same one (w4/m743, scripts/ops/auth-bootstrap-client.sh).
 	if oauth, _ := server["oauth"].(map[string]any); server["type"] != "http" || len(oauth) != 1 || oauth["clientId"] != "claude" {
 		t.Errorf("server bex = %v, want type http and exactly oauth {clientId: claude}, as Render's plugin", server)
 	}

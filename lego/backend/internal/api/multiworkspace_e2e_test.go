@@ -53,7 +53,7 @@ import (
 //	  go test ./internal/api/ -run TestMultiWorkspaceTargetingE2E -v
 //
 // The OpenFGA at that URL must have a store named "bex" carrying
-// deploy/gitops/authz/model.json (scripts/authz-model.sh).
+// deploy/gitops/authz/model.json (scripts/ops/authz-model.sh).
 func TestMultiWorkspaceTargetingE2E(t *testing.T) {
 	dbURI := os.Getenv("BEX_TEST_DB_URI")
 	fgaURL := os.Getenv("BEX_TEST_OPENFGA_URL")

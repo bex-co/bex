@@ -45,7 +45,7 @@ On production, as the QA user:
 
 ## Production inventory (t006, read-only, 2026-11-16)
 
-Read from production's control-plane store (`bex-db`, `SET default_transaction_read_only = on`) and the App objects, through the kubeconfig `scripts/fetch-app-kubeconfig.sh` fetched with a one-run host-key pin built from the stable control-plane key's public half (`~/.ssh/bex_cp_host_ed25519.pub`, `SHA256:W/o3ED3…`, the CI pin; w6/m153). The laptop's `~/.ssh/known_hosts` still holds stale keys for all three control-plane addresses, so an unpinned run fails host-key checking.
+Read from production's control-plane store (`bex-db`, `SET default_transaction_read_only = on`) and the App objects, through the kubeconfig `scripts/ops/fetch-app-kubeconfig.sh` fetched with a one-run host-key pin built from the stable control-plane key's public half (`~/.ssh/bex_cp_host_ed25519.pub`, `SHA256:W/o3ED3…`, the CI pin; w6/m153). The laptop's `~/.ssh/known_hosts` still holds stale keys for all three control-plane addresses, so an unpinned run fails host-key checking.
 
 - Workspaces: 74 Hobby, 4 Pro, 3 Scale, 1 Enterprise. Apps: 27 (19 in Scale workspaces, 7 in Hobby, 1 in `default`).
 - Autoscaling: no App on any plan has a policy on, so the Hobby refusal stops nothing that runs today.

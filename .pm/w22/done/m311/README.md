@@ -45,7 +45,7 @@
 
 ## Outcome (2026-11-14)
 
-- **Shipped:** groups, the default group, the per-group `concurrencyLimit` and the 429 on create and resume, REST, GraphQL, MCP and the dashboard's "+ New > Sandbox Group"; the production walk (isolation matrix run 43687264273, the unmodified pinned CLI, the dashboard) is recorded in t007. The matrix gained a probe for the resume path (`scripts/verify-sandbox-isolation.sh`).
+- **Shipped:** groups, the default group, the per-group `concurrencyLimit` and the 429 on create and resume, REST, GraphQL, MCP and the dashboard's "+ New > Sandbox Group"; the production walk (isolation matrix run 43687264273, the unmodified pinned CLI, the dashboard) is recorded in t007. The matrix gained a probe for the resume path (`scripts/ops/verify-sandbox-isolation.sh`).
 - **Not part of this milestone:** the group's optional environment picker (w22/003), the egress alert (w22/002), group paging error codes (w22/004 and w22/016, done).
 - **Left on production on purpose:** group `qa-m311-cli-walk`, the default group of workspace `bex`.
 

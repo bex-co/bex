@@ -54,7 +54,7 @@
   - No other row is marked.
 - **t002 passed: all 37 agree with the pod counter.**
   - **Method.** For each sandbox, the raw samples of `sandbox_pod_cpu_usage_seconds_total{namespace="<workspace>-sandbox",pod="<pod_name>"}` over its running interval, read on production's Prometheus (`prometheus-server` in `monitoring`, `wget` inside the pod).
-  - **Band.** w22/m314's band (`scripts/measure-sandbox-usage.sh`, "busy: metered CPU matches the pod-level counter"): recorded CPU-seconds, with the interval's `cpu_remainder_micros`, between (last − first sample in the interval) × 0.95 − 1 and the last sample × 1.02 + 2.
+  - **Band.** w22/m314's band (`scripts/ops/measure-sandbox-usage.sh`, "busy: metered CPU matches the pod-level counter"): recorded CPU-seconds, with the interval's `cpu_remainder_micros`, between (last − first sample in the interval) × 0.95 − 1 and the last sample × 1.02 + 2.
   - **Result.** 37 of 37 are inside it; 32 equal the counter's last sample to the hundredth. Recorded 11,339.42 CPU-seconds against the counter's 11,341.69 (0.9998). The session sandboxes alone: 11,094.51 against 11,096.02.
   - **The five below 1.0000.** Each pod was scraped before the meter saw its sandbox running, so the CPU it used before its interval opened is the baseline, not part of the reading: at most 0.54 CPU-second.
   - **The session sandboxes:**

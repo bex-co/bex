@@ -51,7 +51,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/secret-install.sh
-. "$script_dir/lib/secret-install.sh"
+. "$script_dir/ops/lib/secret-install.sh"
 
 REGISTRY_NS="${REGISTRY_NS:-bex-registry}"
 
@@ -59,7 +59,7 @@ REGISTRY_NS="${REGISTRY_NS:-bex-registry}"
 # BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 skips it: scripts/mock-cluster.sh passes a
 # freshly generated dev password and must never pick up an operator's real one.
 if [ -f .env ] && [ "${BEX_REGISTRY_SECRETS_NO_ENV_FILE:-}" != 1 ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 
 # require NAME LEN — assert the .env key exists and is at least LEN characters.

@@ -1,6 +1,6 @@
 # w6 · m13 — live-prod verification evidence (recorded 2026-07-13)
 
-Captured against **real prod** (`api.bex.co` / `dashboard.bex.co` + `kubectl` on the Hetzner app cluster via `scripts/fetch-app-kubeconfig.sh`). This is the first of two independent verification passes this milestone ran (see `README.md`'s "Two independent verification passes" for how they were reconciled); a second pass reproduced every result below with its own scratch identities/screenshots and additionally found BUG 3 (documented in `README.md`, not here).
+Captured against **real prod** (`api.bex.co` / `dashboard.bex.co` + `kubectl` on the Hetzner app cluster via `scripts/ops/fetch-app-kubeconfig.sh`). This is the first of two independent verification passes this milestone ran (see `README.md`'s "Two independent verification passes" for how they were reconciled); a second pass reproduced every result below with its own scratch identities/screenshots and additionally found BUG 3 (documented in `README.md`, not here).
 
 **Update — BUG 1 and BUG 2 below are now fixed and regression-tested**, contradicting this file's original "both unfixed" framing (left below for the historical repro detail, which is still accurate): `store.AcceptInvitesForEmail` enforces plan limits at accept time (`lego/backend/internal/store/members.go`), and `deploy/gitops/base/bex-api-apps-rbac.yaml` grants the missing `jobs.batch` read. Both are written to the working tree, uncommitted, awaiting `/land` — see `README.md` for the full fix description and regression tests.
 

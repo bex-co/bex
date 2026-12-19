@@ -6,10 +6,10 @@
 
 | id   | title                                                                      | est | depends_on             |
 | ---- | -------------------------------------------------------------------------- | --- | ---------------------- |
-| t001 | `scripts/restore-etcd.sh` — scripted ADR011 Path A — **DONE**                       | 60m | —                      |
-| t002 | `scripts/restore-openbao.sh` — scripted ADR015 throwaway restore — **DONE**         | 45m | —                      |
-| t003 | `scripts/restore-postgres.sh` — generic CNPG recovery-cluster driver — **DONE**     | 60m | —                      |
-| t004 | `scripts/restore-keyvalue.sh` — AOF-aware RDB seed restore — **DONE**                | 45m | —                      |
+| t001 | `scripts/ops/restore-etcd.sh` — scripted ADR011 Path A — **DONE**                       | 60m | —                      |
+| t002 | `scripts/ops/restore-openbao.sh` — scripted ADR015 throwaway restore — **DONE**         | 45m | —                      |
+| t003 | `scripts/ops/restore-postgres.sh` — generic CNPG recovery-cluster driver — **DONE**     | 60m | —                      |
+| t004 | `scripts/ops/restore-keyvalue.sh` — AOF-aware RDB seed restore — **DONE**                | 45m | —                      |
 | t005 | End-to-end drill: backup → scripted restore → verify → teardown, all stores — DONE | 90m | t001, t002, t003, t004 |
 | t006 | Amend ADR031: script contract + runbooks point at scripts — **DONE**                | 30m | t005                   |
 | t007 | Simplify — **DONE**                                                                 | 20m | t006                   |
@@ -18,7 +18,7 @@
 
 ## Definition of done
 
-`scripts/restore-etcd.sh`, `scripts/restore-openbao.sh`, `scripts/restore-postgres.sh`, and `scripts/restore-keyvalue.sh` exist, are parameterized (snapshot/target selection, PITR `targetTime` where applicable), support `DRY_RUN=1`, and share the safety rails: restore into a **throwaway** target only, never in-place, never touching the live store. One end-to-end drill per store ran against real prod backups using **only the scripts** (no ad-hoc kubectl surgery): a marker/known row was verified in each recovered target and every throwaway was torn down clean, recorded under `drills/`. ADR031's restore sections point at the scripts (prose kept as the explainer, scripts as the executable truth). CI shellchecks the four scripts and runs their `DRY_RUN` self-tests.
+`scripts/ops/restore-etcd.sh`, `scripts/ops/restore-openbao.sh`, `scripts/ops/restore-postgres.sh`, and `scripts/ops/restore-keyvalue.sh` exist, are parameterized (snapshot/target selection, PITR `targetTime` where applicable), support `DRY_RUN=1`, and share the safety rails: restore into a **throwaway** target only, never in-place, never touching the live store. One end-to-end drill per store ran against real prod backups using **only the scripts** (no ad-hoc kubectl surgery): a marker/known row was verified in each recovered target and every throwaway was torn down clean, recorded under `drills/`. ADR031's restore sections point at the scripts (prose kept as the explainer, scripts as the executable truth). CI shellchecks the four scripts and runs their `DRY_RUN` self-tests.
 
 ## Source + Goal linkage
 

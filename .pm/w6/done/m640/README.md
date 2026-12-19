@@ -76,7 +76,7 @@ On pin `9b91284a4a2e` (`c767c1bbd9`; operator `bex-operator@sha256:3838967a…`,
 
 ## Production inventory (t001, 2026-11-25)
 
-Read-only, on the production app cluster (`scripts/fetch-app-kubeconfig.sh`), at about 21:00Z.
+Read-only, on the production app cluster (`scripts/ops/fetch-app-kubeconfig.sh`), at about 21:00Z.
 
 - **Destinations.** Production ran **no** pod this milestone denies: 0 `background_worker` and 0 `cron_job` Apps, and 0 Apps with a pre-deploy command, among its 27 Apps. bex runs no one-off job pods (Create Job answers 410, `jobs.ErrOneOffJobsUnsupported`). So no flow into a worker, cron run or pre-deploy pod existed to find, and **no production tenant relies on reaching one**.
 - **Flows into workspace-labeled pods.** Hubble is on (`enable-hubble=true`), but each agent's ring buffer held only the last ~4 minutes (20:53:42–20:57:45Z). New TCP connections (SYN without ACK) across all 16 agents, by source:

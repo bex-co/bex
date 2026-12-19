@@ -66,7 +66,7 @@ jobs:
           echo "IMAGE_NAME=${IMAGE_NAME}" >>"$GITHUB_ENV"
 
       - name: install Packer (checksum-pinned, rootless)
-        run: bash scripts/hashicorp-install.sh packer "$PACKER_VERSION" "$PACKER_LINUX_ARM64_SHA256"
+        run: bash scripts/ops/hashicorp-install.sh packer "$PACKER_VERSION" "$PACKER_LINUX_ARM64_SHA256"
 
       # NOT `packer init` (w1/m66 F12): init resolves a version constraint over
       # the network and — since Packer 1.14 dropped .packer.lock.hcl — records no
@@ -75,7 +75,7 @@ jobs:
       # downloaded artifact against infra/packer/plugin-checksums.txt (reviewed,
       # in git) and refuses to install on mismatch.
       - name: install the pinned, checksum-verified hcloud plugin
-        run: bash scripts/packer-plugin-install.sh
+        run: bash scripts/ops/packer-plugin-install.sh
 
       - name: packer validate
         working-directory: infra/packer

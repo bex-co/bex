@@ -139,6 +139,12 @@ jobs:
       # temporary repositories with a real bare remote and a fake gh.
       - name: loopx guard self-test
         run: python3 -B -m unittest scripts/test_loopx_guard.py -v
+      # A job that holds a production credential runs scripts only from
+      # scripts/ops/, so one CODEOWNERS line covers them all (2026-12-15).
+      - name: Credential-holding jobs run scripts only from scripts/ops/
+        run: python3 -B scripts/ops_boundary_guard.py
+      - name: Credential script boundary self-test
+        run: python3 -B -m unittest scripts/test_ops_boundary_guard.py -v
       - name: Retired platform paths remain absent
         run: bash scripts/platform-deprecations-validate.sh
       - name: GitHub Actions SHA-pin + inventory guard
@@ -146,12 +152,12 @@ jobs:
       - name: GitHub Actions guard self-test
         run: bash scripts/github-actions-validate.test.sh
       - name: Platform Syft install transport and integrity controls
-        run: python3 -B -m unittest scripts/test_install_syft.py -v
+        run: python3 -B -m unittest scripts/ops/test_install_syft.py -v
       - name: Platform Trivy install reviewed-release controls
-        run: python3 -B -m unittest scripts/test_install_trivy.py -v
+        run: python3 -B -m unittest scripts/ops/test_install_trivy.py -v
       # w6/m156: deploy latency classification and the oldest-commit walk.
       - name: Deploy latency watchdog self-test
-        run: python3 -B -m unittest scripts/test_deploy_latency.py -v
+        run: python3 -B -m unittest scripts/ops/test_deploy_latency.py -v
       # Each test suite's trigger paths cover the files its tests read.
       - name: Test suite trigger paths self-test
         run: python3 -B -m unittest scripts/test_ci_test_inputs.py -v
@@ -169,24 +175,24 @@ jobs:
       # w4/m743: Render's agent client ids (claude, codex, cursor, pi) are seeded
       # with Render's redirect URIs, the MCP audience and the consent page shown.
       - name: Agent OAuth client seeding self-test
-        run: python3 -B -m unittest scripts/test_auth_bootstrap_client.py -v
+        run: python3 -B -m unittest scripts/ops/test_auth_bootstrap_client.py -v
       # w6/m153: the admin.conf fetch retries only mid-roll host-key failures.
       # w21/097: it loads HCLOUD_TOKEN from the repository-root .env only when
       # the caller has not exported one.
       # w3/m472: the stable control-plane key pins the fetch, trust-on-first-use
       # never retries, and HCLOUD_TOKEN stays off curl's argv.
       - name: Kubeconfig fetch self-test (mid-roll retry, .env fallback, pin tiers, token off argv)
-        run: bash scripts/fetch-app-kubeconfig.test.sh
+        run: bash scripts/ops/fetch-app-kubeconfig.test.sh
       # w5/m501: what a production job prints to this public repository's
       # logs — cluster diagnose's --public-log view and the redactor every
       # production job pipes through — carries no tenant identifier, node
       # name or address; stub kubectl, synthetic fixtures.
       - name: Public-log redaction self-test (cluster diagnose, public_log.py)
-        run: bash scripts/cluster-diagnose.test.sh
+        run: bash scripts/ops/cluster-diagnose.test.sh
       # w21: a worker Machine Hetzner refused a server for (a stock-out) is retried
       # by the fleet-rollout wait instead of wedging the app-cluster workflow.
       - name: CAPI fleet wait server-create retry self-test
-        run: bash scripts/wait-capi-rollout.test.sh
+        run: bash scripts/ops/wait-capi-rollout.test.sh
       # w6/m331: the bare-metal host's vSwitch address is added once beside
       # the NICs CAPH recorded, from the bootstrap's own table.
       - name: Bare-metal host vSwitch address self-test
@@ -197,11 +203,11 @@ jobs:
       # bootstrap token and a refused workspace delete, and its sweep removes an
       # earlier run's m35 fixtures and nothing else.
       - name: Sandbox isolation fixture cleanup self-test
-        run: bash scripts/verify-sandbox-isolation-live.test.sh
+        run: bash scripts/ops/verify-sandbox-isolation-live.test.sh
       # w22/024: a measurement leg waits for a new pod's row on the node's
       # cAdvisor instead of stopping when its first read finds none.
       - name: Sandbox measurement pod CPU read self-test
-        run: bash scripts/sandbox-measure.test.sh
+        run: bash scripts/ops/sandbox-measure.test.sh
       # The static-site PSL release gate passes a suffix listed early in the
       # PRIVATE section, with far more than a pipe buffer of list after it;
       # file:// list, stubbed node/go/kubectl.
@@ -239,13 +245,13 @@ jobs:
           SDK_COMPAT_TS_DIR="$RUNNER_TEMP/render-sdk-ts" "$RUNNER_TEMP/render-sdk/bin/python" -B -m unittest discover -s scripts/render-sdk-compat -p 'test_*.py' -v
       - name: CSI reviewed pin and scoped rollout guards
         run: |
-          bash scripts/install-hcloud-csi.test.sh
-          python3 -m unittest scripts/test_hcloud_csi.py -v
-          bash scripts/service-disk-inventory.test.sh
-          python3 -m unittest scripts/test_service_disk_inventory.py -v
-          python3 -m unittest scripts/test_disk_fixture.py -v
+          bash scripts/ops/install-hcloud-csi.test.sh
+          python3 -m unittest scripts/ops/test_hcloud_csi.py -v
+          bash scripts/ops/service-disk-inventory.test.sh
+          python3 -m unittest scripts/ops/test_service_disk_inventory.py -v
+          python3 -m unittest scripts/ops/test_disk_fixture.py -v
           if [ -e deploy/hcloud-csi/reviewed.values.json ] || [ -L deploy/hcloud-csi/reviewed.values.json ]; then
-            bash scripts/install-hcloud-csi.sh validate-pin
+            bash scripts/ops/install-hcloud-csi.sh validate-pin
           fi
       # w3/m173: the live-settings reader behind production-secret confinement.
       - name: GitHub environment drift self-test
@@ -272,7 +278,7 @@ jobs:
         run: bash scripts/oidc-audience-verify.test.sh
       # w6/110 (#134): an activator-held wake is a wake, and stage 4 polls.
       - name: Tenant-view canary stage 4 self-test
-        run: bash scripts/tenant-view-liveness.test.sh
+        run: bash scripts/ops/tenant-view-liveness.test.sh
       # w6/112 (#111): a release tag left off main by a rewrite counts from its copy.
       - name: CLI release staleness self-test
         run: bash scripts/cli-release-staleness.test.sh
@@ -280,10 +286,10 @@ jobs:
       # since the previous bex-cli release — never backend churn, never a
       # wrong-prefix tag as the base — for GitHub releases and the tap commit.
       - name: CLI release notes renderer self-test
-        run: bash scripts/bex-cli-release-notes.test.sh
+        run: bash scripts/ops/bex-cli-release-notes.test.sh
       # w3/m173 t006 (ADR079 F1): .env loaders refuse a group/world-readable file.
       - name: .env permission guard self-test
-        run: bash scripts/env-file.test.sh
+        run: bash scripts/ops/env-file.test.sh
       # A verify run seeds bex-bootstrap only with the secret the cluster
       # already holds (exported or .env), or a random one on a local cluster.
       - name: Verify-script bootstrap secret self-test
@@ -292,7 +298,7 @@ jobs:
         run: bash scripts/gh-secrets.test.sh
       # w3/m174: the out-of-cluster alert-pipeline heartbeat.
       - name: Alerting heartbeat self-test
-        run: bash scripts/alerting-heartbeat.test.sh
+        run: bash scripts/ops/alerting-heartbeat.test.sh
       # w9/m1171 t003 (ADR130 D5): the alert-to-board routine's matcher.
       - name: Unowned-alert matcher self-test
         run: bash scripts/alerts-unowned.test.sh
@@ -324,7 +330,7 @@ jobs:
       - name: secret scanner self-test
         run: bash scripts/gitleaks.test.sh
       - name: gh retry helper self-test
-        run: bash scripts/gh-retry.test.sh
+        run: bash scripts/ops/gh-retry.test.sh
       # w22/m312 t006: the Docker-in-gVisor spike script refuses the production
       # sandbox pool; proven with stubbed kubectl/docker, no cluster.
       - name: Sandbox Docker spike guard self-test
@@ -332,28 +338,28 @@ jobs:
       # w8/248: a deploy restarts the one-replica sandbox lifecycle server only
       # for a changed credential or a Deployment that did not converge.
       - name: OpenSandbox server restart guards self-test
-        run: bash scripts/opensandbox-server-secret.test.sh
+        run: bash scripts/ops/opensandbox-server-secret.test.sh
       # w6/m888: the shared-filesystems store's LUKS passphrase is created
       # once and never rewritten; stubbed kubectl, no cluster.
       - name: Shared-filesystems store volume key self-test
-        run: bash scripts/sfs-store-secret.test.sh
+        run: bash scripts/ops/sfs-store-secret.test.sh
       # w8/254: a deploy reuses the lifecycle server image built from the same
       # inputs, so an unchanged server is not restarted; stubbed docker/trivy.
       - name: OpenSandbox server image reuse self-test
-        run: bash scripts/opensandbox-server-image.test.sh
+        run: bash scripts/ops/opensandbox-server-image.test.sh
       - name: Tracking-issue helper self-test
-        run: bash scripts/tracking-issue.test.sh
+        run: bash scripts/ops/tracking-issue.test.sh
       - name: Repo artifact guard self-test
         run: bash scripts/repo-artifact-guard.test.sh
       # w3/m472: no production credential in a curl command line, where ps
       # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin, and
       # so do OAuth2 client secrets, the bearers minted from them and
-      # CLOUDFLARE_API_TOKEN (scripts/lib/curl-auth.sh).
+      # CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
       - name: Production credential argv guard + self-tests
         run: |
           bash scripts/secret-argv-validate.sh
           bash scripts/secret-argv-validate.test.sh
-          bash scripts/curl-auth.test.sh
+          bash scripts/ops/curl-auth.test.sh
       # w3/042. Its sibling for a probe that is green but late. Two things are
       # proven on every push rather than only when the daily job runs: every
       # scheduled workflow declares a drift window (a new probe without one
@@ -399,9 +405,9 @@ jobs:
       - name: Edge SSH-drain guard self-test
         run: bash scripts/edge-ssh-drain-validate.test.sh
       - name: bao-init unit tests
-        run: bash scripts/bao-init.test.sh
+        run: bash scripts/ops/bao-init.test.sh
       - name: bex CLI installer + formula renderer offline tests
-        run: bash scripts/install-bex.test.sh
+        run: bash scripts/ops/install-bex.test.sh
       - name: Official Key Value CLI verifier safety tests
         run: bash scripts/keyvalue-cli-verify.test.sh
       - name: Render Terraform provider harness offline tests
@@ -411,17 +417,17 @@ jobs:
       - name: Rename-verify snapshot error-handling unit tests
         run: bash scripts/rename-verify.test.sh
       - name: Deploy supersession detection unit tests
-        run: bash scripts/deploy-superseded.test.sh
+        run: bash scripts/ops/deploy-superseded.test.sh
       - name: Operator image pin write-back and SNI proxy wait unit tests
-        run: bash scripts/operator-pins.test.sh
+        run: bash scripts/ops/operator-pins.test.sh
       - name: Packer plugin pin/verify unit tests
-        run: bash scripts/packer-plugin-install.test.sh
+        run: bash scripts/ops/packer-plugin-install.test.sh
       - name: HashiCorp rootless installer unit tests
-        run: bash scripts/hashicorp-install.test.sh
+        run: bash scripts/ops/hashicorp-install.test.sh
       - name: SSH host-key policy unit tests
-        run: bash scripts/ssh-hostkey.test.sh
+        run: bash scripts/ops/ssh-hostkey.test.sh
       - name: SSH gateway grant reconciliation unit tests
-        run: bash scripts/ssh-gateway-db-role.test.sh
+        run: bash scripts/ops/ssh-gateway-db-role.test.sh
       - name: Render MCP tool-pin drift detection unit tests
         run: bash scripts/render-mcp-drift.test.sh
       # w5/m774: the capture reads upstream's feature list and records each
@@ -479,11 +485,11 @@ jobs:
       # plan touching an existing resource, and cleanup after every failure;
       # w6/m653: the peer that checks a private service, and its deletion.
       - name: Render examples live run unit tests
-        run: bash scripts/render-examples-live.test.sh
+        run: bash scripts/ops/render-examples-live.test.sh
       # w6/m663: weekly render-examples selection + cap, skip classification,
       # and per-template issue open/comment/close decisions (offline).
       - name: Render examples weekly live runner unit tests
-        run: python3 -B -m unittest scripts/test_render_examples_live_weekly.py -v
+        run: python3 -B -m unittest scripts/ops/test_render_examples_live_weekly.py -v
       - name: Verified CI download fallback unit tests
         run: bash scripts/ci-fetch-verified.test.sh
       - name: dev-N harness derivation + isolation unit tests
@@ -503,10 +509,10 @@ jobs:
           "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" --version
       - name: Production script shellcheck
         run: >-
-          shellcheck --severity=warning scripts/lib/restore.sh scripts/restore-etcd.sh
-          scripts/restore-openbao.sh scripts/restore-postgres.sh
-          scripts/restore-keyvalue.sh scripts/restore.test.sh
-          scripts/ssh-gateway-db-role.sh scripts/ssh-gateway-db-role.test.sh
+          shellcheck --severity=warning scripts/ops/lib/restore.sh scripts/ops/restore-etcd.sh
+          scripts/ops/restore-openbao.sh scripts/ops/restore-postgres.sh
+          scripts/ops/restore-keyvalue.sh scripts/ops/restore.test.sh
+          scripts/ops/ssh-gateway-db-role.sh scripts/ops/ssh-gateway-db-role.test.sh
           scripts/agent-session-verify.sh
           scripts/adr-registry-validate.sh scripts/adr-registry-validate.test.sh
           scripts/render-mcp-drift.sh scripts/render-mcp-drift.test.sh
@@ -519,15 +525,15 @@ jobs:
           scripts/render-skills-drift.sh scripts/render-skills-drift.test.sh
           scripts/cloudflare-ranges-drift.sh scripts/cloudflare-ranges-drift.test.sh
           scripts/render-examples-corpus.sh scripts/render-examples-corpus.test.sh
-          scripts/render-examples-live.sh scripts/render-examples-live.test.sh
+          scripts/ops/render-examples-live.sh scripts/ops/render-examples-live.test.sh
           scripts/dev-env.sh scripts/dev-env.test.sh
           scripts/sandbox-docker-spike.sh scripts/sandbox-docker-spike.test.sh
-          scripts/fetch-app-kubeconfig.test.sh
-          scripts/lib/ssh-hostkey.sh scripts/lib/curl-auth.sh scripts/curl-auth.test.sh scripts/ssh-hostkey.test.sh
+          scripts/ops/fetch-app-kubeconfig.test.sh
+          scripts/ops/lib/ssh-hostkey.sh scripts/ops/lib/curl-auth.sh scripts/ops/curl-auth.test.sh scripts/ops/ssh-hostkey.test.sh
           scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
-          scripts/wait-capi-rollout.sh scripts/wait-capi-rollout.test.sh
-          scripts/verify-sandbox-isolation-live.sh scripts/verify-sandbox-isolation-live.test.sh
-          scripts/sandbox-measure.test.sh
+          scripts/ops/wait-capi-rollout.sh scripts/ops/wait-capi-rollout.test.sh
+          scripts/ops/verify-sandbox-isolation-live.sh scripts/ops/verify-sandbox-isolation-live.test.sh
+          scripts/ops/sandbox-measure.test.sh
           scripts/verify-static-site-security.sh scripts/verify-static-site-security.test.sh
           scripts/stale-key-name-validate.sh scripts/stale-key-name-validate.test.sh
           scripts/mock-cluster.sh scripts/mock-cluster.test.sh scripts/lib/helm-isolated.sh
@@ -536,27 +542,27 @@ jobs:
           scripts/rust-line-smoke.sh scripts/rust-line-smoke.test.sh
           scripts/ci-schedule-drift.sh scripts/ci-schedule-drift.test.sh
           scripts/image-pin-validate.sh scripts/image-pin-validate.test.sh
-          scripts/hashicorp-install.sh scripts/hashicorp-install.test.sh
+          scripts/ops/hashicorp-install.sh scripts/ops/hashicorp-install.test.sh
           scripts/gitleaks.sh scripts/gitleaks.test.sh scripts/secret-scan-alert.sh
           scripts/lib/image-digest-exists.sh
           scripts/disk-snapshot-secret.sh scripts/disk-snapshot-secret.test.sh
-          scripts/sfs-store-secret.sh scripts/sfs-store-secret.test.sh
+          scripts/ops/sfs-store-secret.sh scripts/ops/sfs-store-secret.test.sh
           scripts/object-storage-s3-credentials.sh scripts/object-storage-s3-credentials.test.sh
           scripts/build-cache-s3-credentials.sh scripts/build-cache-s3-credentials.test.sh
           scripts/s3-contract.sh
-          scripts/request-logs-liveness.sh
-          scripts/cluster-diagnose.sh scripts/cluster-diagnose.test.sh
-          scripts/disk-snapshot-drill.sh scripts/container-policy-drill.sh
-          scripts/lib/canary-api.sh scripts/tenant-view-liveness.sh scripts/tenant-view-liveness.test.sh
+          scripts/ops/request-logs-liveness.sh
+          scripts/ops/cluster-diagnose.sh scripts/ops/cluster-diagnose.test.sh
+          scripts/ops/disk-snapshot-drill.sh scripts/ops/container-policy-drill.sh
+          scripts/ops/lib/canary-api.sh scripts/ops/tenant-view-liveness.sh scripts/ops/tenant-view-liveness.test.sh
           scripts/lib/verify-bootstrap-secret.sh scripts/verify-bootstrap-secret.test.sh
           scripts/cli-release-staleness.sh scripts/cli-release-staleness.test.sh
-          scripts/bex-cli-release-notes.sh scripts/bex-cli-release-notes.test.sh
-          scripts/deploy-canary.sh
+          scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
+          scripts/ops/deploy-canary.sh
           scripts/funnel-counters.sh
       - name: Local cluster lock and kubeconfig publication contracts
         run: bash scripts/mock-cluster.test.sh
       - name: Restore script hermetic safety tests
-        run: bash scripts/restore.test.sh
+        run: bash scripts/ops/restore.test.sh
       # ADR082 D5: the disk-snapshot provisioner's refusals — a shared bucket, a
       # bucket the committed IAM policies do not cover, an unpinned aws-cli
       # image, and any policy edit that would let bex-api write or delete a

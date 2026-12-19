@@ -68,7 +68,7 @@ WAIVED_ALERTS=(
   "PlatformGitOpsMetricsMissing"
   # reason: the always-firing heartbeat (expr vector(1)) has no series by
   # design; its absence is observed outside the cluster by
-  # scripts/alerting-heartbeat.sh, not on a panel (w3/m174).
+  # scripts/ops/alerting-heartbeat.sh, not on a panel (w3/m174).
   "Watchdog"
 )
 

@@ -38,7 +38,7 @@
 
 - **Shipped:** `68b45459b` — ADR116, `internal/oidcissuer`, `oidc_signing_keys` (migration 0296), `/api oidc-rotate-key` and `/api oidc-test-token`, the `oidc.bex.co` Ingress and `BEX_OIDC_ISSUER_URL`, `scripts/oidc-issuer-verify.sh`. Every CI workflow on it passed.
 - **Done:** t001–t004, t008, t009. The definition of done's dev-2 rotation held (t003's table): a token signed before the rotation verified until it expired, a token signed with the old key just before the switch verified after it, and tokens after the switch carry the new `kid`. ADR018 and ADR030 name w2/m476–m480.
-- **Gate (clears by itself):** a production pin carrying `68b45459b`. The deploy batches commits until the production pin is at least 6 hours old (`scripts/deploy_latency.py --changed --min-pin-age-hours 6`); at 09:35Z the pin was 1.4 h old, so the hourly deploy at about 2026-11-18T14:17Z should carry it. Check: `curl -sS https://oidc.bex.co/tea-daif693dqjvc73e7as3g/.well-known/openid-configuration` answers 200 with `"issuer":"https://oidc.bex.co/tea-daif693dqjvc73e7as3g"`.
+- **Gate (clears by itself):** a production pin carrying `68b45459b`. The deploy batches commits until the production pin is at least 6 hours old (`scripts/ops/deploy_latency.py --changed --min-pin-age-hours 6`); at 09:35Z the pin was 1.4 h old, so the hourly deploy at about 2026-11-18T14:17Z should carry it. Check: `curl -sS https://oidc.bex.co/tea-daif693dqjvc73e7as3g/.well-known/openid-configuration` answers 200 with `"issuer":"https://oidc.bex.co/tea-daif693dqjvc73e7as3g"`.
 - **Then:** t005's curl and certificate, t006's command (in `t006.md`) with its result recorded here, t007's production comparison, t010.
 
 ## Unblock 2026-11-18

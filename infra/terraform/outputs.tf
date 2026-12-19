@@ -15,7 +15,7 @@ output "ssh_key_name" {
 
 output "fetch_kubeconfig" {
   description = "One-liner to pull the bootstrap cluster kubeconfig (bring-up/DR only)."
-  value       = var.bootstrap_enabled ? "ssh root@${one(hcloud_server.bootstrap[*].ipv4_address)} 'cat /etc/rancher/k3s/k3s.yaml' | sed 's#https://127.0.0.1:6443#https://${one(hcloud_server.bootstrap[*].ipv4_address)}:6443#' > bootstrap.kubeconfig" : "n/a — bootstrap disabled (self-managed; see scripts/fetch-app-kubeconfig.sh)"
+  value       = var.bootstrap_enabled ? "ssh root@${one(hcloud_server.bootstrap[*].ipv4_address)} 'cat /etc/rancher/k3s/k3s.yaml' | sed 's#https://127.0.0.1:6443#https://${one(hcloud_server.bootstrap[*].ipv4_address)}:6443#' > bootstrap.kubeconfig" : "n/a — bootstrap disabled (self-managed; see scripts/ops/fetch-app-kubeconfig.sh)"
 }
 
 output "traefik_load_balancer_id" {

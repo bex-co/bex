@@ -129,8 +129,13 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/deploy_latency.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
+# manifest_flag_guard.py imports deploy_latency.py from scripts/ops/; gate 20
+# reads every workflow through ops_boundary_guard.py.
+mkdir -p "$repo/scripts/ops"
+cp "$root/scripts/ops/deploy_latency.py" "$repo/scripts/ops/"
+cp "$root/scripts/ops_boundary_guard.py" "$repo/scripts/"
 # Gate 18 reads every workflow secret against this mirror; gate 16 skips what
 # the real .prettierignore skips (.pm/).
 cp "$root/.env.example" "$root/.prettierignore" "$repo/"
@@ -158,7 +163,7 @@ printf 'steps:\n  - run: |\n      image=postgres:17@sha256:%s\n' "$(printf '0123
 mkdir -p "$repo/lego/types" "$repo/lego/backend"
 echo stub >"$repo/lego/types/doc.txt"
 echo stub >"$repo/lego/backend/doc.txt"
-cat >"$repo/scripts/bex-cli-validate.sh" <<STUB
+cat >"$repo/scripts/ops/bex-cli-validate.sh" <<STUB
 #!/bin/sh
 echo "validate CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-}" >>"$tmp/cli.log"
 [ ! -e "$tmp/validate-fails" ]

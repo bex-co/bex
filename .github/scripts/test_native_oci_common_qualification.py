@@ -992,8 +992,8 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
         self.assertIn("/lego/types/imageplatform/**", patterns)
         # w32/m576: the build package writes Render's `==>` forms from types/renderlog.
         self.assertIn("/lego/types/renderlog/**", patterns)
-        # w6/m163: the qualify job installs Syft with scripts/install-syft.py.
-        self.assertIn("/scripts/install-syft.py", patterns)
+        # w6/m163: the qualify job installs Syft with scripts/ops/install-syft.py.
+        self.assertIn("/scripts/ops/install-syft.py", patterns)
         self.assertEqual(patterns[0], "!/**")
         self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 17)
         self.assertIn('/lego/operator/internal/build/**', patterns)
@@ -1542,7 +1542,7 @@ class ProfileRoutingControls(unittest.TestCase):
         self.assertIn("QUALIFICATION_CASE: all\n", original)
         self.assertIn("BEX_NATIVE_TEST_PREPARE_WHEELS:", original)
         self.assertIn("BEX_NATIVE_TEST_SYFT:", original)
-        self.assertIn("python3 scripts/install-syft.py 1.55.0", original)
+        self.assertIn("python3 scripts/ops/install-syft.py 1.55.0", original)
         command = self.run_block(original, "actual generated offline builds, original replays and exact-default SPDX")
         self.assertIn("-timeout 150m", command)
         self.assertIn("-run '^(TestNativeUtilityGeneratedImages|TestNativeOriginalReplayHTTPOracles)$'", command)

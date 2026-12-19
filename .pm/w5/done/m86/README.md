@@ -30,7 +30,7 @@ All platform suites green (`make test`, backend `go test ./...`, `make lint`, `d
 
 ### Operational notes
 
-- Secrets flow: `scripts/auth-bootstrap-client.sh` (needs `BEX_OBS_OAUTH_CLIENT_SECRET`) → `scripts/obs-secrets.sh` (installs `bex-system/bex-ops`, `dashboard/bex-ops`, `monitoring/grafana-oauth`, `monitoring/grafana-admin`; reuses existing values, `ROTATE=1` to rotate, rolls only changed consumers).
+- Secrets flow: `scripts/ops/auth-bootstrap-client.sh` (needs `BEX_OBS_OAUTH_CLIENT_SECRET`) → `scripts/obs-secrets.sh` (installs `bex-system/bex-ops`, `dashboard/bex-ops`, `monitoring/grafana-oauth`, `monitoring/grafana-admin`; reuses existing values, `ROTATE=1` to rotate, rolls only changed consumers).
 - The billing lifecycle also has an operator-owned exclusion path (`SetBillingException`): marking the ops workspace billing-excluded prevents dunning from ever scheduling enforcement against it; the `OPS_WORKSPACE_PROTECTED` refusal in `billing.KubernetesEnforcer.Enforce` is a DB-state-independent backstop, so a delinquent ops workspace retries loudly instead of converging — intended.
 - Declined `/simplify` findings (recorded): `core.BearerGate` promotion (would touch the pre-existing CP-API auth path for a mutually-cross-referenced 6-line pair) and `startControlPlaneServer`'s 11-param signature (pre-existing shape; a dedicated cleanup).
 - Adjacent finding filed as `w5/052`: `name-conflict-e2e.sh`'s Hydra v2.2.0 pin cannot pass the bootstrap lifespan assert (needs v26.x).

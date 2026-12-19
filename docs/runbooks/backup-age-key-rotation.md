@@ -6,7 +6,7 @@ This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, and paid KeyVal
 
 Use one **new** recipient for new backups. Do not put two recipients into `AGE_PUBLIC_KEY` or `BEX_BACKUP_AGE_PUBLIC_KEY`: the current jobs pass that value as one `age -r` argument, not a recipient list. Dual-recipient encryption would also keep new backups decryptable by the retired key, without changing the need to retain that key for old objects. Two-generation overlap belongs on the restore side instead.
 
-`scripts/lib/restore.sh` writes `AGE_BACKUP_PRIVATE_KEY` plus optional `AGE_BACKUP_PRIVATE_KEY_PREVIOUS` into one mode-0600 identity file. Native age tries both identities; neither key enters command arguments or cluster objects. The same file is used by the digest-pinned container fallback. A failed decrypt still fails the restore; plaintext inputs retain their existing behavior.
+`scripts/ops/lib/restore.sh` writes `AGE_BACKUP_PRIVATE_KEY` plus optional `AGE_BACKUP_PRIVATE_KEY_PREVIOUS` into one mode-0600 identity file. Native age tries both identities; neither key enters command arguments or cluster objects. The same file is used by the digest-pinned container fallback. A failed decrypt still fails the restore; plaintext inputs retain their existing behavior.
 
 Do not start another rotation while `_PREVIOUS` protects retained objects. This procedure supports two generations; additional generations need separately custodied identity files until their objects expire. For a compromised key, cut over promptly but retain its recovery copy securely: rotation does not retroactively protect old ciphertext from someone who already copied the key.
 

@@ -67,10 +67,10 @@ wait_http "http://$HYDRA_ADMIN/health/ready"
 wait_http "http://$HYDRA_PUBLIC/.well-known/openid-configuration"
 
 echo "==> seeding bootstrap client"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh | tail -1
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh | tail -1
 
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 # token_for CLIENT_ID SECRET_VAR_NAME -> access token (empty on failure)
 token_for() {
   { bex_hydra_token_request "$2" "$1" "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
@@ -155,9 +155,9 @@ PIDS+=($!)
 wait_http "http://$OPENFGA/healthz"
 # Ensure store + model + seed tuples (idempotent) with the same key bex-api uses.
 if [ -z "${OPENFGA_PRESHARED_KEY:-}" ] && [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
-OPENFGA_URL="http://$OPENFGA" bash scripts/authz-model.sh | tail -1
+OPENFGA_URL="http://$OPENFGA" bash scripts/ops/authz-model.sh | tail -1
 
 stop_api
 start_api "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=$OPENFGA_PRESHARED_KEY"

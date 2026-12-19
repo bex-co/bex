@@ -20,7 +20,7 @@ regexes = ['''^[a-z]{2,4}-[0-9a-v]{20}$''']
 
 # The official Render CLI's OAuth client id is public: the open-source CLI
 # hard-codes it, and bex registers the same id as a secretless public client
-# (scripts/auth-bootstrap-client.sh, BEX_OAUTH_PLATFORM_CLIENTS). It names a
+# (scripts/ops/auth-bootstrap-client.sh, BEX_OAUTH_PLATFORM_CLIENTS). It names a
 # client; no secret goes with it. Matched on the value alone, so any other
 # value under the same key is still reported.
 [[allowlists]]
@@ -51,7 +51,7 @@ regexTarget = "match"
 regexes = ['''(?i)(sha(1|224|256|384|512)|digest|checksum)\w*["']?\s*[:=]+\s*["'`]?[0-9a-f]{40,128}\b''']
 
 # The values the render-examples live runs answer a template's Deploy form
-# with (scripts/render-examples-live-values/) start with bex-placeholder by
+# with (scripts/ops/render-examples-live-values/) start with bex-placeholder by
 # rule (docs/render-artifacts/render-examples-live.md, the value rule): they
 # stand in for a key the run never has. No credential has that shape. Matched
 # on the value (gitleaks may capture its KEY= too), so any other value under

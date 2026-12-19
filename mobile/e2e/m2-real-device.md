@@ -6,7 +6,7 @@ Run this checklist before distributing bex mobile through TestFlight, a Play tes
 
 - One supported physical iPhone/iPad and one supported physical Android device.
 - A phone-reachable HTTPS Hydra/dashboard/bex-api environment.
-- `scripts/auth-bootstrap-client.sh` has provisioned the public `bex-mobile` client with the exact `co.bex.mobile:/oauth2redirect` private-use redirect (accepted-risk custom scheme; see ADR012).
+- `scripts/ops/auth-bootstrap-client.sh` has provisioned the public `bex-mobile` client with the exact `co.bex.mobile:/oauth2redirect` private-use redirect (accepted-risk custom scheme; see ADR012).
 - A test identity with MFA and membership in two workspaces containing visibly different fixtures.
 - A development or release build using the official `co.bex.mobile` bundle/package id; Expo Go is not valid because it does not own the production redirect.
 

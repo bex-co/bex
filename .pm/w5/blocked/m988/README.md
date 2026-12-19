@@ -70,7 +70,7 @@
 
 - **Progress today (t007):** six of the seven Hetzner Cloud worker pools plus Cluster Autoscaler `v1.35.3` rolled cleanly onto Kubernetes `v1.35.12` (`bex-worker-k8s-1-35`, kernel `6.8.0-155`):
   - `bex-tenant-burst` + Cluster Autoscaler `v1.35.3` (`b71988f189`, `app-cluster` run `49210357532`): 2/2 Ready on `v1.35.12`, CA `1/1` Running on `v1.35.3`.
-  - `bex-tenant-0` (`dcca609414`): 7/7 Ready on `v1.35.12` (converged with `SERVER_CREATE_RETRY_SECONDS=35 bash scripts/wait-capi-rollout.sh` after run `49212806187` timed out at 5/7 on transient `cx33` placement refusals).
+  - `bex-tenant-0` (`dcca609414`): 7/7 Ready on `v1.35.12` (converged with `SERVER_CREATE_RETRY_SECONDS=35 bash scripts/ops/wait-capi-rollout.sh` after run `49212806187` timed out at 5/7 on transient `cx33` placement refusals).
   - `bex-tenant-xl` and `bex-tenant-xxl` (`4ea5483fc4`, `app-cluster` run `49225490660`): 0/0 on `v1.35.12`.
   - `bex-platform` (`ac3a0982e5` / `f182c7bbae`, `app-cluster` run `49231293516`): 3/3 Ready on `v1.35.12`; each moved OpenBao Raft member was unsealed (`3/3` Ready on distinct nodes), and all four platform CNPG clusters stayed `2/2` Ready.
   - `bex-sandbox` (`7f4fbabdd5`, applied out of band while `bex-tenant-burst` was scaled `2 → 1` for 8-vCPU headroom and restored `1 → 2` afterwards): 1/1 Ready on `v1.35.12`, gVisor verified (`4.19.0-gvisor`).

@@ -1,6 +1,6 @@
 # w1 · m59 — deploy-run supersession hygiene — neutral conclusion + pre-build staleness skip
 
-**Worker:** worker1 **Goal:** make a superseded `deploy (bex via Argo)` run conclude neutrally (not red) and skip the expensive image build, instead of failing at the write-back guard after building and signing throwaway images. **Status:** done (2026-07-30) — `check-supersession` job skips a queued-behind-newer run (neutral, no build); the write-back guard concludes neutral (green) on a mid-build supersession; detection factored into `scripts/deploy-superseded.sh` + guard test + actionlint (see Closeout)
+**Worker:** worker1 **Goal:** make a superseded `deploy (bex via Argo)` run conclude neutrally (not red) and skip the expensive image build, instead of failing at the write-back guard after building and signing throwaway images. **Status:** done (2026-07-30) — `check-supersession` job skips a queued-behind-newer run (neutral, no build); the write-back guard concludes neutral (green) on a mid-build supersession; detection factored into `scripts/ops/deploy-superseded.sh` + guard test + actionlint (see Closeout)
 
 ## Tasks (in order)
 
@@ -21,9 +21,9 @@ Pushing a second `lego/`/`dashboard/`/`deploy/` change while an older deploy run
 
 The supersession refusal stops looking like a prod deploy failure and stops wasting a build.
 
-- ✅ **Pre-build skip (no wasted build)**: a new `check-supersession` job runs `scripts/deploy-superseded.sh` and gates `build-and-deploy` (`if: needs.check-supersession.outputs.superseded != 'true'`). A run queued behind a newer deploy-triggering commit is **skipped** (neutral) before any `docker/build-push-action`. `cancel-in-progress: false` untouched.
+- ✅ **Pre-build skip (no wasted build)**: a new `check-supersession` job runs `scripts/ops/deploy-superseded.sh` and gates `build-and-deploy` (`if: needs.check-supersession.outputs.superseded != 'true'`). A run queued behind a newer deploy-triggering commit is **skipped** (neutral) before any `docker/build-push-action`. `cancel-in-progress: false` untouched.
 - ✅ **Neutral, not red (mid-build race)**: the write-back guard now runs the same script; on supersession it sets `SUPERSEDED=true`, emits a `::notice::`, and `exit 0` (green). The four rollout steps gate on `env.SUPERSEDED != 'true'`, so nothing stale is pinned or rolled. An errored check still refuses (red) rather than risk a stale pin.
-- ✅ **Detection is one testable place**: `scripts/deploy-superseded.sh` (exit 0 superseded / 1 current / 2 error) shared by both consumers; `scripts/deploy-superseded.test.sh` pins five cases (incl. generated-digest-only = NOT superseded); `github-actions-validate.sh` pins the deploy.yml wiring; `actionlint` validates the workflow expressions.
+- ✅ **Detection is one testable place**: `scripts/ops/deploy-superseded.sh` (exit 0 superseded / 1 current / 2 error) shared by both consumers; `scripts/ops/deploy-superseded.test.sh` pins five cases (incl. generated-digest-only = NOT superseded); `github-actions-validate.sh` pins the deploy.yml wiring; `actionlint` validates the workflow expressions.
 
 Accepted minor inefficiency: on a mid-build supersession the idempotent Argo-sync/secret steps still run (harmless reconciliation from `main`); only the red-risk / pod-churn rollout steps are gated. No tenant-facing REST/GraphQL/MCP/UI surface (CI/deploy-workflow internals).
 

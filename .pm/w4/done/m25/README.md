@@ -20,7 +20,7 @@
 - Kratos schema (gitops base values, layered by every dev-N harness) gained an optional `name` trait; existing identities keep authenticating (verified live with a pre-trait identity) and can add a name via the Ory-Elements-rendered settings flow (verified via the API settings flow and the dashboard).
 - `core.Identity` carries `Name` (session traits) and `ClientID` (introspection stamp), so `CurrentUser` branches on typed data: session/user-OAuth subjects resolve directly in Kratos, client_credentials keys resolve through the `bex.co/created-by` binding (`APIKeyStore.KeyOwner`, wired structurally as `workspaces.KeyOwnerReader` — no adapter). Unowned keys keep the earliest-admin-email fallback with an honest empty name.
 - Members REST (`teamMember.name`) populated; GraphQL/MCP deliberately unchanged (Render's captured dashboard GraphQL and official MCP carry no user name). Dashboard user menu + Settings → Profile show/edit the name.
-- Social login maps GitHub's `name` claim at the single Jsonnet ingestion point (`scripts/auth-secrets.sh`).
+- Social login maps GitHub's `name` claim at the single Jsonnet ingestion point (`scripts/ops/auth-secrets.sh`).
 - Live DoD evidence: `GET /v1/users` → `{"email":"ada@dev4.test","name":"Ada Lovelace"}` for a session token **and** a client_credentials token against dev-4; official CLI `render whoami` prints `Name: Ada Lovelace / Email: ada@dev4.test`; screenshot `.playwright-mcp/m25-user-nav-name.png`. `docs/cli-compatibility-checklist.md` whoami row and `docs/ADR018-render-parity.md` residual updated.
 - Follow-up filed: `w4/020` (`mfaEnabled` false positive — Kratos mints a webauthn stub at password-only registration; pre-existing, found by this milestone's live verify).
 

@@ -20,7 +20,7 @@
 3. `registreasy` has a row and its pass in run `47914568270` (2026-12-07) is recorded.
 4. No row in [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) says "not run on bex" for a guide whose template the live ledger ran. `deploy-forem` and `deploy-node-hapi-app` take their run's disposition.
 5. After the runs, a listing of `bex-canary` shows no Blueprint, service, database, disk or project the runs created, and the run's API key is revoked.
-6. `bash scripts/render-examples-live.test.sh` passes with the new check lines.
+6. `bash scripts/ops/render-examples-live.test.sh` passes with the new check lines.
 
 ## Source + Goal linkage
 

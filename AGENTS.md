@@ -15,4 +15,4 @@ bex is the open-source, AI-native Render alternative: Go in `lego/` (workspace m
 - **A red main never blocks you.** Fix it first in a lone `fix(ci): …` commit if you can; otherwise ship anyway and report it.
 - **The repository is public.** Never print `.env` or a kubeconfig, and never put another tenant's ids, names or emails in commits, tests, docs or the board.
 - **Local dev environments are pre-approved:** `scripts/dev-env.sh <N> …` and `scripts/mock-cluster.sh`, destructive recovery included. Stay inside your own `dev-N`.
-- **Production access:** run `bash scripts/fetch-app-kubeconfig.sh <path outside the repo>` before concluding you have none.
+- **Production access:** run `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` before concluding you have none.

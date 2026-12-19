@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# shellcheck source=scripts/lib/curl-auth.sh
-source "$(dirname "${BASH_SOURCE[0]}")/curl-auth.sh"
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../ops/lib/curl-auth.sh"
 
 # Print the public IP addresses of the Terraform-owned production edge. The
 # Kubernetes Traefik Service is intentionally a NodePort and has no

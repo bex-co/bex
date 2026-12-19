@@ -17,7 +17,7 @@
 
 ## Definition of done
 
-- `lego/cli/go.mod` and `lego/cli/UPSTREAM_RENDER_CLI.md` name v2.44.0 (`63b32e5557416e7ded5b7c032e2057c6349f9bbc`). `bash scripts/bex-cli-validate.sh` and `cd lego/cli && go test ./...` pass, and `scripts/render-schema-drift.sh` reports no CLI release drift when run with a GitHub token.
+- `lego/cli/go.mod` and `lego/cli/UPSTREAM_RENDER_CLI.md` name v2.44.0 (`63b32e5557416e7ded5b7c032e2057c6349f9bbc`). `bash scripts/ops/bex-cli-validate.sh` and `cd lego/cli && go test ./...` pass, and `scripts/render-schema-drift.sh` reports no CLI release drift when run with a GitHub token.
 - On production, in `bex-canary`, with a disposable Blueprint:
   - the unmodified `render` v2.44.0 and the `bex` launcher both complete `blueprints list`, `create`, `plan`, `approve` and `update`;
   - `bex blueprints …` prints `bex` in every next step;

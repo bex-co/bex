@@ -6,7 +6,7 @@
 #
 # Unlike Kratos/Hydra/OpenFGA, OpenBao owns its storage directly (integrated
 # Raft, docs/ADR013-secrets.md#2) instead of a CNPG cluster — no DSN Secret to
-# compose. Init/unseal is out-of-band (scripts/bao-init.sh): unseal keys +
+# compose. Init/unseal is out-of-band (scripts/ops/bao-init.sh): unseal keys +
 # root token live only in .env, never in git (same rule as the Ory secrets).
 
 injector:

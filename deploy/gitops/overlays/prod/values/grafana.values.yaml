@@ -22,7 +22,7 @@ ingress:
         - obs.bex.co
 
 # The confidential client secret for Hydra client `bex-obs` (registered
-# idempotently by scripts/auth-bootstrap-client.sh, ADR088 §3) is delivered
+# idempotently by scripts/ops/auth-bootstrap-client.sh, ADR088 §3) is delivered
 # OUT-OF-BAND: Secret `grafana-oauth` (key `client-secret`) in `monitoring`,
 # SealedSecret custody per docs/ADR016-sealed-secrets.md — never a value in
 # git. GF_* env beats grafana.ini, the chart's idiom for exactly this.

@@ -348,7 +348,7 @@ func (o *openfgaChecker) store(ctx context.Context) (string, error) {
 				return s.ID, nil
 			}
 		}
-		return "", core.Err(`openfga store "bex" not found — run scripts/authz-model.sh`)
+		return "", core.Err(`openfga store "bex" not found — run scripts/ops/authz-model.sh`)
 	})
 	if err != nil {
 		return "", err

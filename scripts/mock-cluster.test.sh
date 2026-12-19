@@ -588,8 +588,8 @@ unset -f wl_kubectl push_json htpasswd_json go_const
 eval "$(awk '/^wl_kubectl\(\)/' scripts/mock-cluster.sh)"
 # registry-secrets.sh itself: BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 keeps a
 # repo .env from replacing the dev password (here .env empties it).
-rs="$tmp/rs-repo"; mkdir -p "$rs/scripts/lib"
-cp scripts/registry-secrets.sh "$rs/scripts/"; cp scripts/lib/secret-install.sh scripts/lib/env-file.sh "$rs/scripts/lib/"
+rs="$tmp/rs-repo"; mkdir -p "$rs/scripts/ops/lib"
+cp scripts/registry-secrets.sh "$rs/scripts/"; cp scripts/ops/lib/secret-install.sh scripts/ops/lib/env-file.sh "$rs/scripts/ops/lib/"
 printf 'BEX_REGISTRY_BUILDER_PASSWORD=\n' >"$rs/.env"; chmod 600 "$rs/.env"
 printf '#!/bin/sh\nexit 0\n' >"$fakebin/htpasswd"; chmod +x "$fakebin/htpasswd"
 set +e

@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 TABLE="${BEX_PRODUCTION_SECRETS_FILE:-scripts/production-secrets.txt}"
 [ -r "$TABLE" ] || { echo "ERROR: production-secret table not readable: $TABLE"; exit 1; }
 
-. scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 
 set_secret_value() {
   local name="$1" environment="$2"

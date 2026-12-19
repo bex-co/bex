@@ -278,7 +278,7 @@ test -s /backup/dump.rdb`},
 			// time: no package manager, and no release tarball fetched from the
 			// internet either — /backup-encrypt is filippo.io/age compiled into
 			// the image bex already builds, signs and digest-pins. Its output is
-			// a standard age file, so scripts/restore-keyvalue.sh decrypts it
+			// a standard age file, so scripts/ops/restore-keyvalue.sh decrypts it
 			// with the stock `age` binary exactly as before.
 			Image:   r.BackupHelperImage,
 			Command: []string{"/backup-encrypt"},

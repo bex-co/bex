@@ -5,7 +5,7 @@
 # Bitbucket.
 #
 # OFF until the installation sets a Bitbucket OAuth consumer: replicas is 0
-# here, and scripts/auth-secrets.sh (every deploy) scales it to 1 only while
+# here, and scripts/ops/auth-secrets.sh (every deploy) scales it to 1 only while
 # BEX_BITBUCKET_OIDC_CLIENT_ID/_SECRET are set, after writing the whole Dex
 # config into the out-of-band `dex` Secret (the connector's secret and
 # Kratos's static client secret never live in git). The dex Application

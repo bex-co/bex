@@ -75,7 +75,7 @@ bex's own production workspaces, as reviewed on 2026-11-16 (w3-routine/m439). Th
 | `bex` | `tea-d98210cbbpdc73dcrkvg` | `qa` | QA skills, repository CI and the CLI; every CLI event retained on 2026-11-16 came from it |
 | `bex-canary` | `tea-daif693dqjvc73e7as3g` | `canary` | `BEX_CANARY_WORKSPACE_ID` ([ADR088](../ADR088-platform-observability-ui.md)) |
 | `tian-personal` | `tea-da2isimlm39c739m4ofg` | `internal` | the QA user's personal workspace |
-| `iso-verify-{a,b}-…`, `m35-{a,b}-…`, `m42-verify-…` | the eleven workspaces with those names on 2026-11-16 | `qa` | left behind by `scripts/verify-tenant-isolation.sh`, `scripts/verify-sandbox-isolation-live.sh` and an earlier verifier when their cleanup failed |
+| `iso-verify-{a,b}-…`, `m35-{a,b}-…`, `m42-verify-…` | the eleven workspaces with those names on 2026-11-16 | `qa` | left behind by `scripts/ops/verify-tenant-isolation.sh`, `scripts/ops/verify-sandbox-isolation-live.sh` and an earlier verifier when their cleanup failed |
 
 A verifier run that leaves a workspace behind creates it as `customer` (migration 0125), so label or delete it after a failed cleanup.
 

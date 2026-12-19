@@ -137,7 +137,7 @@ login_user() { # label email password config-path
   [ -n "${url:-}" ] || fail "CLI login $label did not print a device verification URL"
 
   printf '%s\0%s\0' "$email" "$password" | \
-    NODE_PATH="$PLAYWRIGHT_NODE_MODULES" node scripts/render-cli-auth-browser.cjs \
+    NODE_PATH="$PLAYWRIGHT_NODE_MODULES" node scripts/ops/render-cli-auth-browser.cjs \
       "$url" >/dev/null
   wait_for_file "$status"
   wait "$pid" || true

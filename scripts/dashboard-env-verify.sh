@@ -58,9 +58,9 @@ wait_http() {
 }
 
 if [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
-[ -n "${BAO_ROOT_TOKEN:-}" ] || fail "BAO_ROOT_TOKEN missing (.env) — run scripts/bao-init.sh first"
+[ -n "${BAO_ROOT_TOKEN:-}" ] || fail "BAO_ROOT_TOKEN missing (.env) — run scripts/ops/bao-init.sh first"
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
@@ -80,14 +80,14 @@ wait_http "http://$BAO/v1/sys/seal-status"
 echo "==> scoping the bex-api ServiceAccount in OpenBao (idempotent)"
 kubectl create namespace "$SYS_NS" >/dev/null 2>&1 || true
 kubectl -n "$SYS_NS" create serviceaccount bex-api >/dev/null 2>&1 || true
-BAO_ADDR="http://$BAO" bash scripts/bao-k8s-auth.sh >/dev/null
+BAO_ADDR="http://$BAO" bash scripts/ops/bao-k8s-auth.sh >/dev/null
 jwt_file="$bindir/sa-token"
 kubectl -n "$SYS_NS" create token bex-api --duration=1h > "$jwt_file"
 
 echo "==> seeding the bootstrap OAuth2 client + minting an API-key token"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 token="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } | yq '.access_token // ""' -)"
 [ -n "$token" ] || fail "no access_token for the bootstrap client"
 

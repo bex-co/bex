@@ -23,7 +23,7 @@
 - `CI=true` sends without a notice. A run with no terminal and no `CI` sends nothing and writes no Bex marker.
 - `bex --version`, `bex glm` and the other self-reports store nothing until the Bex marker exists, then one event each.
 - `scripts/install-bex.sh` prints the notice and writes the marker; the Homebrew formula carries the same text as caveats.
-- `cd lego/cli && go test ./...` and `bash scripts/install-bex.test.sh` pass.
+- `cd lego/cli && go test ./...` and `bash scripts/ops/install-bex.test.sh` pass.
 
 ## Source + Goal linkage
 

@@ -1,7 +1,7 @@
 # Ory Hydra values (chart 0.62.1). No secret material here: the chart's built-in
 # Secret is disabled and everything sensitive (dsn, secretsSystem, secretsCookie,
 # oidcPairwiseSalt) comes from the out-of-band `hydra` Secret created by
-# scripts/auth-secrets.sh. Public OAuth2/OIDC endpoints are exposed at
+# scripts/ops/auth-secrets.sh. Public OAuth2/OIDC endpoints are exposed at
 # oauth.<base-domain> via Traefik + cert-manager; the admin API (client
 # management, token introspection — consumed by bex-api in w4/m2) stays
 # cluster-internal (no ingress).
@@ -20,7 +20,7 @@ image:
 
 secret:
   enabled: false # do NOT let the chart render a Secret into git/Argo state
-  nameOverride: hydra # created out-of-band by scripts/auth-secrets.sh
+  nameOverride: hydra # created out-of-band by scripts/ops/auth-secrets.sh
 
 hydra:
   automigration:

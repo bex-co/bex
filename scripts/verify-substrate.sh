@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verify-substrate.sh — proves the full w1/m19 Hetzner substrate DoD:
 #   1. ACCESS:   the cluster's kubeconfig is fetchable with NO mgmt cluster
-#                (hcloud API -> CP node -> SSH admin.conf; scripts/fetch-app-kubeconfig.sh)
+#                (hcloud API -> CP node -> SSH admin.conf; scripts/ops/fetch-app-kubeconfig.sh)
 #   2. SELF-MGMT: CAPI objects live IN the cluster — machines all Running with
 #                nodeRefs; KCP is 3/3 Available and not RollingOut
 #   3. SHAPE:     3 tainted CP + 3 tainted platform + >=1 tenant nodes, all Ready
@@ -23,7 +23,7 @@
 #      BEX_SSH_KNOWN_HOSTS_FILE, BEX_SSH_KNOWN_HOSTS, BEX_CP_SSH_HOST_KEY_FILE
 #                         the control-plane host-key pin, forwarded to the CP
 #                         fetch and used by the remote firewall scan
-#                         (scripts/lib/ssh-hostkey.sh: the first one set wins and
+#                         (scripts/ops/lib/ssh-hostkey.sh: the first one set wins and
 #                         fails closed, w1/m66 F7 and w3/m472; the stable key
 #                         defaults to ~/.ssh/bex_cp_host_ed25519; none =>
 #                         trust-on-first-use with a notice)
@@ -33,19 +33,19 @@
 #                         (default bex-capi, docs/runbooks/operator-kubeconfig-isolation.md)
 # Exit 0 on full pass; non-zero naming the failed check. Requires kubectl, jq,
 # curl, and SSH access to a control-plane node. HCLOUD_TOKEN reaches curl on
-# stdin, never in its argv (scripts/lib/curl-auth.sh, w3/m472).
+# stdin, never in its argv (scripts/ops/lib/curl-auth.sh, w3/m472).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ -z "${HCLOUD_TOKEN:-}" ] && [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 : "${HCLOUD_TOKEN:?HCLOUD_TOKEN required (env or .env)}"
 export BEX_SSH_KEY_PATH="${BEX_SSH_KEY_PATH:-$HOME/.ssh/bex}"
-# shellcheck source=scripts/lib/ssh-hostkey.sh
-source scripts/lib/ssh-hostkey.sh
-# shellcheck source=scripts/lib/curl-auth.sh
-source scripts/lib/curl-auth.sh
+# shellcheck source=scripts/ops/lib/ssh-hostkey.sh
+source scripts/ops/lib/ssh-hostkey.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+source scripts/ops/lib/curl-auth.sh
 TMP=""
 trap '[ -z "$TMP" ] || rm -f -- "$TMP"; bex_ssh_hostkey_cleanup' EXIT
 bex_ssh_hostkey_args
@@ -57,7 +57,7 @@ pass() { echo "PASS: $*"; }
 KUBECONFIG_FILE="${WL_KUBECONFIG:-}"
 if [ "${SKIP_FETCH:-0}" != "1" ]; then
   TMP=$(mktemp)
-  bash scripts/fetch-app-kubeconfig.sh "$TMP" >/dev/null \
+  bash scripts/ops/fetch-app-kubeconfig.sh "$TMP" >/dev/null \
     || fail "access: fetch-app-kubeconfig.sh could not reach a CP node"
   KUBECONFIG_FILE="$TMP"
   pass "access: kubeconfig fetched via hcloud API + CP SSH (no mgmt cluster)"

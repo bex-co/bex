@@ -20,7 +20,7 @@ The evidence line from `w9/014`, verified live on prod: Argo shows the static-se
 
 ## Closeout (2026-07-30)
 
-**DoD status against live prod** (read-only snapshot via `scripts/fetch-app-kubeconfig.sh`, 2026-07-30):
+**DoD status against live prod** (read-only snapshot via `scripts/ops/fetch-app-kubeconfig.sh`, 2026-07-30):
 
 - ✅ **One** static-server (`bex-system/bex-static-server`), Argo **Synced/Healthy**, tracking the **CI-pinned digest** — no orphan/duplicate, no hand-set image. (The 2026-07-18 `default/bex-static-server` orphan is already gone; the topology moved to a single bex-system server + ExternalName aliases.)
 - ✅ **Config-complete**: `BEX_BASE_DOMAIN` present via `bex-static-config`. The ConfigMap is now **git-owned** (`lego/operator/config/prod/static-config.yaml`), byte-identical to the (previously hand-applied) live one → Argo **adopts** it on the next `/land` with no value change. `config/default` (local) deliberately renders none, so the credential-less CAPD static-server stays degraded-503, never CrashLoops.

@@ -22,7 +22,7 @@
 2. `bex sandboxes suspend <id>` and `--wait` end with the sandbox `suspended` on bex; the running, already-suspended and not-running cases are pinned by contract tests on both sides, and the measured `--wait` timings are in the checklist.
 3. `bex sandboxes ports expose|hide|list`, `sandboxes create --expose-ports`, `sandboxes create --shared-filesystem` and `shared-filesystems list` each print a refusal naming the feature and exit non-zero; none answers a bare 404 and no flag is ignored.
 4. `docs/cli-compatibility-checklist.md` has a row for every command and flag v2.39.0 and v2.40.0 added.
-5. `bash scripts/render-schema-drift.sh` reports no CLI release drift; `cd lego/cli && go test ./...` and `bash scripts/bex-cli-validate.sh` pass.
+5. `bash scripts/render-schema-drift.sh` reports no CLI release drift; `cd lego/cli && go test ./...` and `bash scripts/ops/bex-cli-validate.sh` pass.
 
 ## Outcome (2026-12-03)
 
@@ -30,7 +30,7 @@
 
 **One premise was wrong, and the plan stands on another.** This milestone was filed on the reading that Render's SDK changelog labels every ports method alpha. Read on 2026-12-03, neither the v1.12.0 release notes nor `typescript/CHANGELOG.md` and `python/CHANGELOG.md` at the v1.12.0 tags carry such a label, and neither does the CLI's help or changelog for the ports commands (only shared filesystems are called alpha there). What does hold: render.com/docs/sandboxes § Beta limitations still says "Sandboxes do not yet provide public URLs for accessing applications running inside them", with early access on request; Render's public OpenAPI has no ports operation; and the CLI's generated type calls a sandbox's `exposedPorts` "present when the workspace can use sandbox ingress". That is early access by workspace, which ADR104 § Out of scope keeps outside the parity bar, so ports are refused by name as planned. ADR104, ADR018 and the checklist record this reading and not the alpha label. Whether bex builds sandbox ports before Render's docs or OpenAPI carry them is the user's call, as the note under "Notes / risks" says.
 
-**t001: the pin** is v2.40.0 (module `v1.1.3-0.20261201014134-ef8c8b9e5287`) in `go.mod`, `UPSTREAM_RENDER_CLI.md`, `scripts/bex-cli-build.sh` and `scripts/bex-cli-validate.sh`. Upstream kept Go 1.27.4, so `lego/go.work` did not move. `golang.org/x/net` v0.63.0 came with it. `go mod tidy` added `golang.org/x/crypto/openpgp v0.1.0-deprecated`: `golang.org/x/crypto` v0.59.0, which the last bump brought, moved its `openpgp` package into that module, and a test of `sigstore/rekor` imports it. It is in the module graph and not in the binary.
+**t001: the pin** is v2.40.0 (module `v1.1.3-0.20261201014134-ef8c8b9e5287`) in `go.mod`, `UPSTREAM_RENDER_CLI.md`, `scripts/ops/bex-cli-build.sh` and `scripts/ops/bex-cli-validate.sh`. Upstream kept Go 1.27.4, so `lego/go.work` did not move. `golang.org/x/net` v0.63.0 came with it. `go mod tidy` added `golang.org/x/crypto/openpgp v0.1.0-deprecated`: `golang.org/x/crypto` v0.59.0, which the last bump brought, moved its `openpgp` package into that module, and a test of `sigstore/rekor` imports it. It is in the module graph and not in the binary.
 
 **t002: the seams of "Updating the pin", steps 2 to 9.**
 
@@ -39,7 +39,7 @@
 - 4: the help template keeps both strings the overlay replaces. v2.39.0 wraps flag descriptions to the terminal width, as it already wrapped DETAILS. The task expected a wrap to split a phrase the overlay matches. It cannot: the overlay rewrites `Long`, `Example` and each flag's `Usage` before upstream wraps them. `TestHelpNamesBexAtNarrowWidths` draws the root's page and the nine pages the two releases added at 80 and 40 columns. All 221 help pages were walked once at both widths: 38 lines mention Render at each (`render.yaml`, `RENDER_*` names, `ea objects`' `.render/objects/`, bex's own `s3` and `skills remove` help, Workflows pages) and none is a `render <command>` reference.
 - 5: `pkg/sandbox/sse.go` is unchanged. `repo.go` adds the suspend request and decodes `sandboxDetailResponse` on create and read; the new operation paths are ports, shared filesystems, suspend, hosted repositories and flow-run signals. The log read's `resource` became optional.
 - 6, 7: `pkg/analytics`, `internal/analyticsnotice`, the telemetry input, `pkg/skills` and `cmd/skills*.go` are unchanged.
-- 8: `bash scripts/bex-cli-validate.sh` and `cd lego/cli && go test ./...` pass. `scripts/bex-cli-auth-e2e.sh` could not run on dev-3, whose device page is the dashboard (not started); the device login ran on production in the walk below.
+- 8: `bash scripts/ops/bex-cli-validate.sh` and `cd lego/cli && go test ./...` pass. `scripts/ops/bex-cli-auth-e2e.sh` could not run on dev-3, whose device page is the dashboard (not started); the device login ran on production in the walk below.
 - 9: the `ea` tree is unchanged. Both inventory greps were run: three new hits, all help text the overlay rewrites.
 
 **t003: suspend.** No server change: bex-api has served `suspend-sandbox` since round 9. `lego/cli/testdata/sandbox-suspend-contract.json` records its answer for a sandbox in each status (running, suspending, suspended, creating, resuming, errored, missing). `TestPinnedSandboxSuspendSendsTheContractAndPrintsTheSandbox`, `…WaitReadsUntilSuspended` and `…PrintsBexRefusals` drive the pinned command against it, and `TestPinnedCLISuspendReadsBexAnswers` replays it against bex-api. The not-running code is Render's `sandbox_not_running`. dev-3 has no sandbox runtime (dev-9 holds the cluster's), so the timings are production's, where the suspend route already was: 12.5 s for a new sandbox, 47.6 s with 1 GiB written, and with 4 GiB the command exited 1 at 60.8 s and the suspension completed about 117 s after it began. Filed as `w3-routine/185`; the checklist row is `[~]` for it.
@@ -78,7 +78,7 @@ Letting the service pass a `creating` sandbox on to the runtime changes nothing 
 2. `bex sandboxes suspend <id>` and `--wait` ended `suspended` on production; the running, already-suspended and not-running cases are pinned on both sides; the timings are in the checklist.
 3. The six commands and flags print a refusal naming the feature and exit 1, on dev-3 with the real binaries and in the two-sided contract.
 4. The checklist's v2.38.0 → v2.40.0 section and command rows cover every command and flag the two releases added.
-5. `bash scripts/render-schema-drift.sh` ends "Render CLI pin v2.40.0 is the latest upstream release"; `cd lego/cli && go test ./...` and `bash scripts/bex-cli-validate.sh` pass.
+5. `bash scripts/render-schema-drift.sh` ends "Render CLI pin v2.40.0 is the latest upstream release"; `cd lego/cli && go test ./...` and `bash scripts/ops/bex-cli-validate.sh` pass.
 
 ## Source + Goal linkage
 

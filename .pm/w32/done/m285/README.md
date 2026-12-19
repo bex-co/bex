@@ -80,7 +80,7 @@ Then regrade the checklist rows (`sandboxes snapshots …`, `snapshots.*`) and A
 - **Affected:** w32/m285 t008. No user decision was needed or taken: the § Blocked gate was a release gate that clears by itself.
 - **Gate cleared, the pin contains the work.** The newest `chore(deploy): pin platform images to` commit on `main` is `ff18968a8` (`b767149494fa`, written 2026-11-17 06:16 UTC), and `git merge-base --is-ancestor 8968f97e3 b767149494fa` succeeds.
 - **Production runs that pin.** deploy.yml run 44027592896 (head `b767149494fa`, `workflow_dispatch`) concluded `success`. Its `pin image digests in GitOps (write-back)` step wrote operator/bex-api digest `sha256:e3d3a360…`, and its `roll bex onto the freshly-pushed image` step reported `deployment "bex-api" successfully rolled out` at 06:30:21 UTC (then `bex-controller-manager`, `bex-ssh-gateway` and `bex-drain-guard`). The live walk below is the observable check: production stops answering `404 SANDBOX_SNAPSHOTS_UNSUPPORTED`.
-  - Direct cluster reads were not available on this host: `scripts/fetch-app-kubeconfig.sh` found the two control-plane nodes, but there is no `~/.ssh/bex` here and `~/.ssh/id_ed25519` is refused (`Permission denied (publickey)`). The walk needs only the public API, so this is not a gate.
+  - Direct cluster reads were not available on this host: `scripts/ops/fetch-app-kubeconfig.sh` found the two control-plane nodes, but there is no `~/.ssh/bex` here and `~/.ssh/id_ed25519` is refused (`Permission denied (publickey)`). The walk needs only the public API, so this is not a gate.
 - **Remaining gates:** none. **Next (worker):** t008 walks the definition of done in `bex-canary` as § Blocked lists, then closes the milestone.
 
 ## Production walk — 2026-11-17 (t008, `/loopx w32`)
@@ -115,11 +115,11 @@ Every fixture is gone: the snapshots, the three sandboxes, the second group, the
 ## Blocked — 2026-11-17, after the walk (`/loopx w32`)
 
 - **Gate: production cluster read access from the worker's host.** Two checks need it, and nothing else in the milestone does.
-  - **What the user does:** put the production control-plane SSH key at `~/.ssh/bex` on this host (`BEX_SSH_PRIVATE_KEY_FILE` in `.env.example`). Then `scripts/fetch-app-kubeconfig.sh` works here.
+  - **What the user does:** put the production control-plane SSH key at `~/.ssh/bex` on this host (`BEX_SSH_PRIVATE_KEY_FILE` in `.env.example`). Then `scripts/ops/fetch-app-kubeconfig.sh` works here.
   - **What was tried:** on 2026-11-17 it found both control-plane nodes, but this host has no `~/.ssh/bex`, and `~/.ssh/id_ed25519` is refused with `Permission denied (publickey)`. This checkout's `.env` has no `HCLOUD_TOKEN`; the walk took it from another checkout's `.env`.
   - **Alternative:** the user authorizes a read-only probe on the `production-observe` environment, as w22/m321 had.
   - Then `/unblock w32`.
-- **t008, the registry purge:** list the tags of `snapshots/tea-daif693dqjvc73e7as3g-sandbox/snapshots/<snp-id>` in the in-cluster Zot. Use the operator-minted read user (`BEX_SANDBOX_SNAPSHOT_REGISTRY_SECRET`) or the `_catalog` route of `scripts/measure-sandbox-storage.sh`.
+- **t008, the registry purge:** list the tags of `snapshots/tea-daif693dqjvc73e7as3g-sandbox/snapshots/<snp-id>` in the in-cluster Zot. Use the operator-minted read user (`BEX_SANDBOX_SNAPSHOT_REGISTRY_SECRET`) or the `_catalog` route of `scripts/ops/measure-sandbox-storage.sh`.
   - Snapshots to check: the expired ones `snp-dbtvjoomlqgs73cq4d1g`, `snp-dbtvmn3vsrns73ebrku0` and `snp-dbtvnkbvsrns73ebrli0`, and the deleted ones `snp-dbtvie5eg69s73cfbvi0` and `snp-dbtvjdivk30s73cqtadg`.
   - Expected: no `snapshot` tag remains. Also check that bex-api logged no `reap … (the sweep retries)` errors for them.
   - Then change ADR018's capture row from 🚧 to ✅.
@@ -129,7 +129,7 @@ Every fixture is gone: the snapshots, the three sandboxes, the second group, the
 ## Unblock — 2026-11-17, production cluster read (`/loopx w32`, verified evidence)
 
 - **Affected:** w32/m285 t008 and t009. No user decision was needed or taken: the gate was access, and it now works.
-- **Gate cleared: production cluster read from this host.** `~/.ssh/bex` exists (a link the user made at 22:53 PST on 2026-11-16 to the production control-plane key). `ssh -i ~/.ssh/bex root@167.233.216.116 'kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes'` lists all 15 nodes, and the same route reads pod logs, Secrets' key names, Loki (port-forward to `monitoring/loki`) and the in-cluster Zot. `scripts/fetch-app-kubeconfig.sh` still stops here only because this host has no local `kubectl`; running `kubectl` on the control plane over that SSH is the read path. No kubeconfig or credential is copied off the node or recorded.
+- **Gate cleared: production cluster read from this host.** `~/.ssh/bex` exists (a link the user made at 22:53 PST on 2026-11-16 to the production control-plane key). `ssh -i ~/.ssh/bex root@167.233.216.116 'kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes'` lists all 15 nodes, and the same route reads pod logs, Secrets' key names, Loki (port-forward to `monitoring/loki`) and the in-cluster Zot. `scripts/ops/fetch-app-kubeconfig.sh` still stops here only because this host has no local `kubectl`; running `kubectl` on the control plane over that SSH is the read path. No kubeconfig or credential is copied off the node or recorded.
 - **Remaining gates:** none known. **Next (worker):** t009 reads the three failures' reasons and fixes their cause; t008 checks Zot for the expired and deleted snapshots' tags, then closes the milestone once t009's live check holds.
 
 ## Blocked — 2026-11-17, t009's fix awaits its deploy (`/loopx w32`)

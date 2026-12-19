@@ -6,7 +6,7 @@ This repository is public, so every Actions log is too (w5/m501, ADR019
 environment, or the admin.conf fetch), a kubectl read (get, describe, logs,
 top, events, wait) whose output reaches the log fails unless it
   - is captured ($(...), <(...), backticks) or redirected to a file,
-  - ends its pipeline in scripts/lib/public_log.py, or in grep -q, wc, a
+  - ends its pipeline in scripts/ops/lib/public_log.py, or in grep -q, wc, a
     `while read` loop or a redirect,
   - reads one platform namespace by literal -n, with no -A, no -o wide, and
     neither nodes, Machines, `describe pod` nor logs (they name nodes and
@@ -23,7 +23,7 @@ import pathlib
 import re
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "ops" / "lib"))
 from public_log import COMPONENT_NAMESPACES  # noqa: E402
 
 READ_VERBS = {"get", "describe", "logs", "top", "events", "wait"}
@@ -35,15 +35,17 @@ VALUE_OPTS = {
 }
 NODE_RESOURCES = re.compile(r"^(nodes?|no|machines?(\.cluster\.x-k8s\.io)?|hcloudmachines?\S*)(/|$)")
 POD_RESOURCES = re.compile(r"^(pods?|po)(/|$)")
-SILENT_SINKS = re.compile(r"^(python3 scripts/lib/public_log\.py|grep -[a-zA-Z]*[qc]|wc\b|while\b|read\b|true\b|:\s*$)")
+SILENT_SINKS = re.compile(r"^(python3 scripts/ops/lib/public_log\.py|grep -[a-zA-Z]*[qc]|wc\b|while\b|read\b|true\b|:\s*$)")
 KUBECTL = re.compile(r"(?<![\w./-])kubectl(?![\w.-])")
-SCRIPT = re.compile(r"scripts/([\w.-]+\.sh)\b")
-FETCHERS = ("scripts/fetch-app-kubeconfig.sh", "scripts/verify-substrate.sh")
+SCRIPT = re.compile(r"scripts/((?:ops/)?[\w.-]+\.sh)\b")
+FETCHERS = ("scripts/ops/fetch-app-kubeconfig.sh", "scripts/verify-substrate.sh")
 MARKER = "# public-log:"
 
 
 def public_log_scripts() -> set[str]:
-    return {p.name for p in pathlib.Path("scripts").glob("*.sh") if "--public-log)" in p.read_text(errors="replace")}
+    root = pathlib.Path("scripts")
+    return {p.relative_to(root).as_posix() for p in [*root.glob("*.sh"), *root.glob("ops/*.sh")]
+            if "--public-log)" in p.read_text(errors="replace")}
 
 
 def pipeline(line: str, start: int) -> list[str]:
@@ -214,7 +216,7 @@ def violations(path: pathlib.Path, scripts: set[str]) -> list[str]:
                     continue
                 out.append(
                     f"{path}:{n}: job {name}: `kubectl {cmd['verb']}` prints to this public log; "
-                    "pipe it through scripts/lib/public_log.py, capture it, or read one platform namespace"
+                    "pipe it through scripts/ops/lib/public_log.py, capture it, or read one platform namespace"
                 )
     return out
 

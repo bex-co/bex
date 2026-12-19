@@ -13,7 +13,7 @@ CAPI PKI Secrets (`bex-ca`, `bex-etcd`, `bex-proxy`, `bex-sa`) live in `default`
 **Post-pivot, nothing in-cluster consumes the CAPI-generated `bex-kubeconfig` Secret:**
 
 - The cluster-autoscaler runs `clusterAPIMode=incluster-incluster` (`deploy/gitops/base/autoscaler.yaml`) and needs **no** kubeconfig Secret. The `--set clusterAPIKubeconfigSecret=bex-kubeconfig` reference in `scripts/install-autoscaler.sh` is the **bootstrap-only** (pre-pivot) installer, uninstalled at pivot.
-- Humans/CI fetch the admin credential from a control-plane node's `/etc/kubernetes/admin.conf` over SSH (`scripts/fetch-app-kubeconfig.sh`), **not** from this Secret.
+- Humans/CI fetch the admin credential from a control-plane node's `/etc/kubernetes/admin.conf` over SSH (`scripts/ops/fetch-app-kubeconfig.sh`), **not** from this Secret.
 - The only in-cluster references are CAPI generating `bex-capi/bex-kubeconfig` and one Prometheus alert (`AdminCertExpiringSoon`) reading its creation timestamp as a cert-issue-time proxy.
 
 So the Secret can be relocated out of `default` without breaking any runtime consumer. Only the alert's namespace selector needs to follow it.
@@ -81,7 +81,7 @@ For a future node-local refresh, per [ADR036 §1](../ADR036-ca-rotation-runbook.
 # on each control-plane node
 sudo kubeadm certs renew admin.conf
 # then re-fetch and re-run CI's kubeconfig acquisition
-scripts/fetch-app-kubeconfig.sh <out>
+scripts/ops/fetch-app-kubeconfig.sh <out>
 ```
 
 That command does **not** update the CAPI-managed kubeconfig Secret; its lifecycle and safe regeneration are documented in ADR036. Neither renewal invalidates a previously copied client certificate: with the CA unchanged it remains accepted until its original expiry. Full CA rotation (emergency) is ADR036 §2 and is the only documented way to invalidate it immediately. Update `.env` / CI secrets if the fetched kubeconfig is cached anywhere per ADR019.

@@ -148,7 +148,7 @@ spec:
               mountPath: /srv/sfs
   volumeClaimTemplates:
     # Claim data-sfs-store-0; its LUKS passphrase is the Secret
-    # data-sfs-store-0-luks (scripts/sfs-store-secret.sh). apiVersion and kind
+    # data-sfs-store-0-luks (scripts/ops/sfs-store-secret.sh). apiVersion and kind
     # are written out because the API server stores them on the template, and
     # Argo CD reads their absence as drift (the StatefulSet stayed OutOfSync on
     # its first sync; loki.yaml and zot.yaml ignore the same two fields).

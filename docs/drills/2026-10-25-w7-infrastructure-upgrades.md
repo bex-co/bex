@@ -32,7 +32,7 @@ With v2.1.18, the empty repository survived the bounded check and three `failed 
 
 ## CNPG: NULL WAL metrics and uninterrupted PostgreSQL
 
-The correction is [cloudnative-pg/cloudnative-pg#11207](https://github.com/cloudnative-pg/cloudnative-pg/pull/11207), released in 1.30.1. The reviewed chart changes from 0.29.0 to 0.29.1; archive SHA256 is `b53d3991fe84bcf38767e7702cae78666265427a127a26fff168ab4207d2b1df`. A temporary local OCI registry produced deterministic manifest digest `sha256:4ab30b6a4d8aa029ff551102ec2fd9835c9f16c91f73963618a970b0b10f5a67` using the same timestamp normalization as `scripts/helm-artifact.sh`. Nothing was published to GHCR locally; the release workflow mirrors the locked archive after shipping.
+The correction is [cloudnative-pg/cloudnative-pg#11207](https://github.com/cloudnative-pg/cloudnative-pg/pull/11207), released in 1.30.1. The reviewed chart changes from 0.29.0 to 0.29.1; archive SHA256 is `b53d3991fe84bcf38767e7702cae78666265427a127a26fff168ab4207d2b1df`. A temporary local OCI registry produced deterministic manifest digest `sha256:4ab30b6a4d8aa029ff551102ec2fd9835c9f16c91f73963618a970b0b10f5a67` using the same timestamp normalization as `scripts/ops/helm-artifact.sh`. Nothing was published to GHCR locally; the release workflow mirrors the locked archive after shipping.
 
 The operator image is pinned to:
 

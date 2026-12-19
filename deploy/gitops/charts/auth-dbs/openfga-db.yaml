@@ -1,6 +1,6 @@
 # The OpenFGA authorization database — same shape as kratos-db.yaml (see its
 # header for the separate-clusters rationale). CNPG creates openfga-db-rw +
-# openfga-db-app; scripts/auth-secrets.sh composes the DSN into auth/openfga.
+# openfga-db-app; scripts/ops/auth-secrets.sh composes the DSN into auth/openfga.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:

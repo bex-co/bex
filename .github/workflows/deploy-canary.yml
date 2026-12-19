@@ -15,7 +15,7 @@ name: Deploy canary (weekly)
 # w3/m46 t008 (static-site behaviours) and w3/m81 t004 (delete timing) — by
 # running them weekly instead of "in a future QA run".
 #
-# Blast radius: scripts/deploy-canary.sh refuses to run unless the API key's
+# Blast radius: scripts/ops/deploy-canary.sh refuses to run unless the API key's
 # visible workspaces include BEX_CANARY_WORKSPACE_ID, so a mis-set secret aborts
 # before the first write rather than creating and deleting a service inside a
 # real tenant's workspace. Cleanup is unconditional (trap), so a mid-flight
@@ -95,7 +95,7 @@ jobs:
           BEX_CANARY_API_KEY: ${{ secrets.BEX_CANARY_API_KEY }}
         run: |
           code=0
-          bash scripts/deploy-canary.sh > deploy-canary.txt 2>&1 || code=$?
+          bash scripts/ops/deploy-canary.sh > deploy-canary.txt 2>&1 || code=$?
           case "$code" in
             0) stage="none" ;;
             3) stage="1/5 create (POST /v1/services did not return a service)" ;;
@@ -116,13 +116,13 @@ jobs:
           body+="Probe output (carries the service and deploy ids):"$'\n\n```\n'"$(cat deploy-canary.txt)"$'\n```\n\n'
           body+="Stages 1-3 red means a repo no longer becomes a running URL — the promise the platform exists to keep. Stage 4 red is the w3/m81 delete-timing split (docs/ADR006 § Reads while a deletion finalizes): one read surface reports the service gone while another still serves it. The fixture is torn down unconditionally by the probe's trap, so no cleanup is owed unless stage 4 itself is the failure — in which case confirm the canary workspace is empty before closing."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label deploy-canary-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label deploy-canary-down \
             --color B60205 --description "Deploy-from-git or clean deletion is broken in production (w3/m83)" \
             --title "Deploy canary is red: ${{ steps.probe.outputs.stage }}" --body-file issue-body.md
       - name: Close the tracking issue once the deploy canary recovers
         if: steps.probe.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label deploy-canary-down --comment "A repo became a running HTTPS service and then disappeared from every read surface within the delete window."
+          bash scripts/ops/lib/tracking-issue.sh close --label deploy-canary-down --comment "A repo became a running HTTPS service and then disappeared from every read surface within the delete window."
       - name: Fail the run when the deploy canary is red
         if: steps.probe.outputs.down == 'true'
         run: |

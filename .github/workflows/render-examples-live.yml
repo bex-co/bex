@@ -4,7 +4,7 @@ name: Render examples live (weekly)
 # the render-examples templates whose render.yaml changed in the last 7 days on
 # production in bex-canary, keeping one open GitHub issue per failing template
 # (`render-examples-live: <template> fails`) and closing it on the next passing
-# run. Every template runs with scripts/render-examples-live-values/<repo>.txt
+# run. Every template runs with scripts/ops/render-examples-live-values/<repo>.txt
 # when that file exists (w22/m964). A changed template that asks for a value
 # its file has no line for is not run: it is a skip, and one issue per template
 # (`render-examples-live: <template> needs values`) names the keys, never a value.
@@ -21,7 +21,7 @@ on:
         default: ""
         type: string
       include_changed:
-        description: Include templates whose render.yaml changed in the last 7 days (when templates is empty); one that asks for values runs when scripts/render-examples-live-values/<repo>.txt has a line for each key
+        description: Include templates whose render.yaml changed in the last 7 days (when templates is empty); one that asks for values runs when scripts/ops/render-examples-live-values/<repo>.txt has a line for each key
         required: false
         default: true
         type: boolean
@@ -94,8 +94,8 @@ jobs:
           INCLUDE_CHANGED: ${{ inputs.include_changed }}
           CHECKS_OVERRIDE: ${{ inputs.checks_override }}
         run: |
-          python3 -B scripts/render_examples_live_weekly.py \
-            --list-file scripts/render-examples-live-weekly.txt \
+          python3 -B scripts/ops/render_examples_live_weekly.py \
+            --list-file scripts/ops/render-examples-live-weekly.txt \
             --templates "${DISPATCH_TEMPLATES:-}" \
             --include-changed "${INCLUDE_CHANGED:-true}" \
             --checks-override "${CHECKS_OVERRIDE:-}"
