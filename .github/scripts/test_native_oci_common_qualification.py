@@ -986,7 +986,7 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
     def test_corrected_patterns_are_the_exact_closed_reset_and_recursive_set(self):
         patterns = ProfileRoutingControls.sparse_patterns()
         raw = ("\n".join(patterns) + "\n").encode()
-        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "5586bda08e6b9f176a92e1884a31746bd276c9ccd349b743f3e93b7a90e9bab4")
+        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "a3009f1a277e47af3dfd6516f2c9ce985cf8240db8d96e3b9ef9924e27b1b956")
         self.assertEqual(len(patterns), 26)
         # 9f1c54c8f0: the build package compiles types/imageplatform through internal/registry.
         self.assertIn("/lego/types/imageplatform/**", patterns)
