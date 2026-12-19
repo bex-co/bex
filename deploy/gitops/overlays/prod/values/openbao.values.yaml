@@ -18,10 +18,7 @@ server:
   # unseal them (docs/ADR013-secrets.md).
   podManagementPolicy: Parallel
   ha:
-    # incident rebuild 2026-12-18 hold-point: 1 while the pre-attack raft
-    # snapshot is force-restored and rekeyed on a single node; a later commit
-    # sets it back to 3.
-    replicas: 1
+    replicas: 3
     raft:
       # Full raft config = base/values/openbao.values.yaml's config PLUS
       # retry_join for the 3 pods. Helm REPLACES this string wholesale (it does
