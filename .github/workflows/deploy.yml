@@ -1183,15 +1183,25 @@ jobs:
       # keys ship in argocd-ssh-known-hosts-cm (part of the install), so no extra
       # known_hosts config is needed.
       - name: configure Argo repo credentials
+        env:
+          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
         run: |
-          printf '%s\n' "${{ secrets.ARGOCD_REPO_SSH_KEY }}" > /tmp/argo_deploy_key
-          kubectl -n argocd create secret generic bex-repo \
-            --from-literal=type=git \
-            --from-literal=url=git@github.com:bex-co/bex.git \
-            --from-file=sshPrivateKey=/tmp/argo_deploy_key \
-            --dry-run=client -o yaml | kubectl apply -f -
+          # Create-only (incident 2026-12-15): the deploy key is rotated out of
+          # band, so a key Argo already reads is kept; a stale CI copy must not
+          # replace it and cut Argo off from the repo.
+          if [ -n "$(kubectl -n argocd get secret bex-repo --ignore-not-found -o jsonpath='{.data.sshPrivateKey}')" ]; then
+            echo "argocd/bex-repo already holds a deploy key; kept"
+          else
+            umask 077
+            printf '%s\n' "$ARGOCD_REPO_SSH_KEY" > "$RUNNER_TEMP/argo_deploy_key"
+            kubectl -n argocd create secret generic bex-repo \
+              --from-literal=type=git \
+              --from-literal=url=git@github.com:bex-co/bex.git \
+              --from-file=sshPrivateKey="$RUNNER_TEMP/argo_deploy_key" \
+              --dry-run=client -o yaml | kubectl apply -f -
+            rm -f "$RUNNER_TEMP/argo_deploy_key"
+          fi
           kubectl -n argocd label secret bex-repo argocd.argoproj.io/secret-type=repository --overwrite
-          rm -f /tmp/argo_deploy_key
 
       # --- 4. point Argo at the repo; it reconciles the whole platform ---
       - name: apply prod app-of-apps

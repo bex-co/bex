@@ -17,7 +17,11 @@ cat >"$mock_bin/kubectl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$TEST_KUBECTL_TRACE"
-if [[ "$*" == "create namespace traefik --dry-run=client -o yaml" ]]; then
+if [[ "$*" == "-n traefik get secret cloudflare-dns-token --ignore-not-found -o json" ]]; then
+  if [ -n "${TEST_EXISTING_TOKEN:-}" ]; then
+    printf '{"data":{"api-token":"%s"}}\n' "$(printf '%s' "$TEST_EXISTING_TOKEN" | base64 | tr -d '\n')"
+  fi
+elif [[ "$*" == "create namespace traefik --dry-run=client -o yaml" ]]; then
   printf '%s\n' 'apiVersion: v1' 'kind: Namespace' 'metadata:' '  name: traefik'
 elif [[ "$*" == "apply -f -" ]]; then
   input="$(cat)"
@@ -82,5 +86,28 @@ done
   exit 1
 }
 echo "ok: valid token installed over stdin only"
+
+# A token rotated out of band must not be replaced by a stale CI copy.
+other="cfat_$(printf 'b%.0s' {1..40})-C_7"
+TEST_EXISTING_TOKEN="$other" run_installer "$token" stale && {
+  echo "FAIL: installer replaced a different in-cluster token" >&2
+  exit 1
+}
+grep -q "refusing to replace" "$tmp/stale.err" || {
+  echo "FAIL: stale-token refusal did not say why" >&2
+  exit 1
+}
+if grep -qF 'Secret' "$kind_trace" || grep -qF -- "$other" "$tmp/stale.err" || grep -qF -- "$token" "$tmp/stale.err"; then
+  echo "FAIL: stale-token run wrote the Secret or printed a token" >&2
+  exit 1
+fi
+echo "ok: a different in-cluster token is kept, not replaced"
+
+TEST_EXISTING_TOKEN="$token" run_installer "$token" same
+[ "$(paste -sd, "$kind_trace")" = 'Namespace,Secret' ] || {
+  echo "FAIL: installer did not re-apply an unchanged token" >&2
+  exit 1
+}
+echo "ok: an unchanged in-cluster token is re-applied"
 
 echo "PASS: onbex DNS-01 token installation is fail-closed and stdin-only"

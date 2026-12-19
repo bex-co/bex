@@ -1,0 +1,33 @@
+# incident rebuild 2026-12-18: read-only RESTORE SOURCE for the three auth
+# databases. It points at the Object-Lock copy of the pre-attack archives
+# (everything written before Dec 15 09:30 UTC, keyed <source-bucket>/<key>),
+# never at bex-tfstate, which an intruder could write to after 09:57. The
+# Clusters below recover from it (bootstrap.recovery + externalClusters) and
+# archive their own new WAL to the normal `auth-dbs` store under a NEW
+# serverName. The Secret `incident-restore-s3` holds a read-only key scoped to
+# this prefix; it is created out of band and deleted after the restore, with
+# this file, in the commit that ends the restore.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: auth-dbs-incident-20261218
+  namespace: auth
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  configuration:
+    destinationPath: s3://bex-incident-20261218/bex-tfstate/auth-dbs
+    endpointURL: https://s3.eu-central-2.wasabisys.com
+    s3Credentials:
+      accessKeyId:
+        name: incident-restore-s3
+        key: AWS_ACCESS_KEY_ID
+      secretAccessKey:
+        name: incident-restore-s3
+        key: AWS_SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # No retentionPolicy: this store is read-only and Object-Locked.

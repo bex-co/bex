@@ -183,7 +183,7 @@ build {
       # Trimmed apt set (w1/m36 t003): dropped the unused at/jq/unzip/mtr/
       # apt-transport-https; keep socat (kubeadm preflight) + logrotate (kubelet
       # log rotation) + wget/curl/gpg/ca-certificates (this bake's downloads).
-      "apt-get -y install wget curl socat logrotate bash-completion gpg ca-certificates",
+      "apt-get -y install wget curl socat logrotate bash-completion gpg ca-certificates auditd",
       # (swap-disable is intentionally NOT here — every node's preKubeadmCommands
       # run `sed -i '/swap/d' /etc/fstab` + `swapoff -a` at boot; kubeadm never
       # runs at bake time, so disabling swap on the throwaway bake server is a no-op.)
@@ -214,6 +214,15 @@ build {
       "install -m 0755 /tmp/kubelet /usr/bin/kubelet",
       "rm -f /tmp/kubelet",
       "kubelet --version | grep -qx \"Kubernetes v$KUBERNETES_VERSION\"",
+      # Incident 2026-12-15 hardening:
+      # key-only root SSH with no forwarding, and auditd watching the paths an
+      # intruder with root changes first, plus every command run in an SSH session.
+      "install -d -m 0755 /etc/ssh/sshd_config.d",
+      "printf '%s\\n' '# bex node hardening: 00- so it wins over cloud-init 50- (first match wins)' 'PermitRootLogin prohibit-password' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitEmptyPasswords no' 'AuthorizedKeysFile .ssh/authorized_keys' 'AllowUsers root' 'X11Forwarding no' 'AllowTcpForwarding no' 'AllowAgentForwarding no' 'AllowStreamLocalForwarding no' 'PermitTunnel no' 'MaxAuthTries 3' 'LoginGraceTime 20' 'ClientAliveInterval 300' 'ClientAliveCountMax 2' > /etc/ssh/sshd_config.d/00-bex-hardening.conf",
+      "sshd -t",
+      "printf '%s\\n' 'fs.suid_dumpable = 0' 'fs.protected_fifos = 2' > /etc/sysctl.d/90-bex-hardening.conf",
+      "printf '%s\\n' '-w /root/.ssh -p wa -k ssh_keys' '-w /etc/ssh -p wa -k sshd_cfg' '-w /etc/passwd -p wa -k identity' '-w /etc/shadow -p wa -k identity' '-w /etc/group -p wa -k identity' '-w /etc/sudoers -p wa -k sudoers' '-w /etc/sudoers.d -p wa -k sudoers' '-w /etc/systemd/system -p wa -k systemd_units' '-w /etc/cron.d -p wa -k cron' '-w /var/spool/cron -p wa -k cron' '-w /etc/ld.so.preload -p wa -k preload' '-w /etc/kubernetes/manifests -p wa -k static_pods' '-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k kmod' '-a always,exit -F arch=b64 -S execve -F auid!=4294967295 -k session_exec' > /etc/audit/rules.d/50-bex-hardening.rules",
+      "systemctl enable auditd",
       "apt-get -y autoremove && apt-get -y clean",
       # Re-arm cloud-init so CAPH's per-machine bootstrap runs fresh on every new
       # worker minted from this snapshot (without this the snapshot keeps the
@@ -221,6 +230,9 @@ build {
       "cloud-init clean --logs --seed || true",
       "truncate -s0 /etc/machine-id",
       "rm -f /var/lib/dbus/machine-id && ln -s /etc/machine-id /var/lib/dbus/machine-id || true",
+      # Drop packer's temporary SSH key: it used to ship in every snapshot as an
+      # unexplained extra root key. CAPH's hcloud key is added by cloud-init at boot.
+      "rm -f /root/.ssh/authorized_keys /root/.ssh/authorized_keys2",
     ]
   }
 }

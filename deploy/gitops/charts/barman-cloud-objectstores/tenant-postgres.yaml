@@ -11,6 +11,10 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   configuration:
+    # incident rebuild 2026-12-18 (phase 2): back on the original prefix, the
+    # only one the per-workspace backup policy grants (postgres/<ws>-*). The
+    # restored Databases recover from <serverName>-src copies of the pre-attack
+    # backups and archive into their own, emptied, <serverName>.
     destinationPath: s3://bex-tfstate/postgres
     endpointURL: https://s3.eu-central-2.wasabisys.com
     s3Credentials:

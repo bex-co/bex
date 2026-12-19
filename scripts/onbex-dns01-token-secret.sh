@@ -40,5 +40,5 @@ command -v kubectl >/dev/null || {
 }
 
 kubectl create namespace traefik --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-apply_secret traefik cloudflare-dns-token Opaque api-token "$token"
+apply_secret_unchanged traefik cloudflare-dns-token Opaque api-token "$token"
 echo "installed traefik/cloudflare-dns-token for the onbex-dns01 Issuer"

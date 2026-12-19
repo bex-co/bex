@@ -34,3 +34,32 @@ apply_secret() {
   manifest="$(secret_manifest "$@")" || return
   printf '%s\n' "$manifest" | kubectl apply -f - >/dev/null
 }
+
+# apply_secret_unchanged NAMESPACE NAME TYPE KEY VALUE [KEY VALUE ...] — like
+# apply_secret, but refuses to change a value an existing Secret already holds
+# unless BEX_SECRET_CHANGE=1. A credential rotated out of band (incident
+# 2026-12-15) leaves CI's copy stale; a deploy must fail rather than write the
+# stale value back. Keys the Secret does not hold yet are added. Prints key
+# names only, never values.
+apply_secret_unchanged() {
+  local namespace="$1" name="$2"
+  if [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
+    local existing
+    existing="$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o json)" || return
+    if [ -n "$existing" ]; then
+      local i j key current changed=()
+      for ((i = 4; i < $#; i += 2)); do
+        j=$((i + 1))
+        key="${!i}"
+        current="$(jq -r --arg k "$key" '.data[$k] // empty' <<<"$existing")" || return
+        [ -z "$current" ] || [ "$current" = "$(secret_b64 "${!j}")" ] || changed+=("$key")
+      done
+      if (( ${#changed[@]} > 0 )); then
+        printf 'secret-install: %s/%s already holds a different %s; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)\n' \
+          "$namespace" "$name" "${changed[*]}" >&2
+        return 3
+      fi
+    fi
+  fi
+  apply_secret "$@"
+}

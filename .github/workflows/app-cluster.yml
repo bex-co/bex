@@ -195,22 +195,27 @@ jobs:
           BEX_SSH_PRIVATE_KEY: ${{ secrets.BEX_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "$HETZNER_ROBOT_USER" ] || [ -z "$HETZNER_ROBOT_PASSWORD" ]; then
-            echo "HETZNER_ROBOT_USER/HETZNER_ROBOT_PASSWORD are empty: push them with scripts/gh-secrets.sh (docs/ADR019-infra-credentials.md)" >&2
-            exit 1
-          fi
           kubectl create namespace bex-capi --dry-run=client -o yaml | kubectl apply -f -
           # shellcheck source=scripts/lib/secret-install.sh
           . scripts/lib/secret-install.sh
-          apply_secret bex-capi hetzner Opaque \
-            hcloud "$HCLOUD_TOKEN" \
-            robot-user "$HETZNER_ROBOT_USER" \
-            robot-password "$HETZNER_ROBOT_PASSWORD"
-          pub="$(printf '%s\n' "$BEX_SSH_PRIVATE_KEY" | ssh-keygen -y -f /dev/stdin)"
-          apply_secret bex-capi robot-ssh Opaque \
-            sshkey-name bex \
-            ssh-privatekey "$BEX_SSH_PRIVATE_KEY"$'\n' \
-            ssh-publickey "$pub"$'\n'
+          # Incident 2026-12-15: every credential here is rotated out of band, so
+          # a value the cluster already holds is kept unless BEX_SECRET_CHANGE=1
+          # (apply_secret_unchanged fails instead of writing a stale CI copy).
+          # The bare-metal sandbox host is retired, and the Robot webservice
+          # user with it: without Robot secrets only the hcloud token is kept.
+          if [ -n "$HETZNER_ROBOT_USER" ] && [ -n "$HETZNER_ROBOT_PASSWORD" ]; then
+            apply_secret_unchanged bex-capi hetzner Opaque \
+              hcloud "$HCLOUD_TOKEN" \
+              robot-user "$HETZNER_ROBOT_USER" \
+              robot-password "$HETZNER_ROBOT_PASSWORD"
+            pub="$(printf '%s\n' "$BEX_SSH_PRIVATE_KEY" | ssh-keygen -y -f /dev/stdin)"
+            apply_secret_unchanged bex-capi robot-ssh Opaque \
+              sshkey-name bex \
+              ssh-privatekey "$BEX_SSH_PRIVATE_KEY"$'\n' \
+              ssh-publickey "$pub"$'\n'
+          else
+            apply_secret_unchanged bex-capi hetzner Opaque hcloud "$HCLOUD_TOKEN"
+          fi
 
       # Stable control-plane SSH host key (w6/m153 t008): KCP writes it onto
       # every new CP node, so BEX_SSH_KNOWN_HOSTS survives a full roll. Must
@@ -229,7 +234,7 @@ jobs:
           case "$pub" in ssh-ed25519\ *) ;; *) echo "BEX_CP_SSH_HOST_KEY is not an ed25519 private key" >&2; exit 1 ;; esac
           # shellcheck source=scripts/lib/secret-install.sh
           . scripts/lib/secret-install.sh
-          apply_secret bex-capi bex-control-plane-ssh-host-key Opaque \
+          apply_secret_unchanged bex-capi bex-control-plane-ssh-host-key Opaque \
             ssh_host_ed25519_key "$BEX_CP_SSH_HOST_KEY"$'\n' \
             ssh_host_ed25519_key.pub "$pub"$'\n'
           ssh-keygen -lf - <<<"$pub"

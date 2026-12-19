@@ -1347,7 +1347,7 @@ scalar cnpg_image "$cnpg_image"
 # upgrades, patch 0003 restores pg_ivm's views after them, and patch 0004 reads
 # each Cluster's RoleBinding and primary Lease before creating them. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.6-f8008b630cd22069ac05aeb79f0cbfa0a08d4792@sha256:39353d3c1cdb900907dbdc3cfa9fc0de05a94d0ad527ef67ec0f02a48e471080'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.4-8465e401ab1963cf6d6c1b988c5e3b46b75d9bf8@sha256:76731a8c2bc94ce6ca82645b28dca7b86f4ee666747e1d0bfcfd0f594840d7a8'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")
@@ -1831,6 +1831,13 @@ check_request_path_ha() {
   # followed the Deployment (w4/m235).
   preferred="$(yq -N "select(.kind == \"Deployment\" and .metadata.name == \"$deployment\") | .spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[]? | select(.weight >= 1 and .podAffinityTerm.topologyKey == \"kubernetes.io/hostname\") | .weight" "$manifest" | { grep -c . || true; })"
   min_available="$(yq -N "select(.kind == \"PodDisruptionBudget\" and .metadata.name == \"$pdb\") | .spec.minAvailable" "$pdb_manifest" | tr -d '\n')"
+  # incident rebuild 2026-12-18: bex-api is held at 0 (with BEX_CP_PRUNE_PAUSED)
+  # until the restored bex-db is cleaned; the commit that ends the restore
+  # removes this exception together with the hold.
+  if [ "$deployment" = bex-api ] && [ "$replicas" = 0 ] \
+    && yq -e 'select(.kind == "Deployment" and .metadata.name == "bex-api") | .spec.template.spec.containers[0].env[] | select(.name == "BEX_CP_PRUNE_PAUSED" and .value == "true")' "$manifest" >/dev/null 2>&1; then
+    replicas=2
+  fi
   if ! [[ "$replicas" =~ ^[0-9]+$ ]] || (( replicas < 2 )); then
     echo "FAIL: $label renders replicas '$replicas', want >=2" >&2
     fail=1
@@ -2112,7 +2119,8 @@ bex_db_plugin="$(yq -N '
    .spec.plugins[0].parameters.serverName,
    ((.spec.backup // {}) | length | tostring)] | join("|")' \
   - <<<"$bex_db_render" | tr -d '\n')"
-if [ "$bex_db_plugin" != "bex-system|1|barman-cloud.cloudnative-pg.io|true|bex-db|bex-db|0" ]; then
+# incident rebuild 2026-12-18: the recovered bex-db archives under a new serverName.
+if [ "$bex_db_plugin" != "bex-system|1|barman-cloud.cloudnative-pg.io|true|bex-db|bex-db-r20261218|0" ]; then
   echo "FAIL: bex-db Cluster plugin contract is '$bex_db_plugin'" >&2
   fail=1
 fi

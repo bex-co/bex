@@ -128,7 +128,8 @@ patches:
         path: /spec/template/spec/containers/0/env/-
         value:
           name: BEX_BACKUP_AGE_PUBLIC_KEY
-          value: age1vw2pwheyy0ufvpt72pkhqrfnrx7f5sg0t3xl5key0n8ncv354pcqq8k3n7
+          # incident rebuild 2026-12-18: new recipient; the old private key leaked.
+          value: age1t8vz6wjdvkkpcqyt2umhf3mxrcn9qhcs7e0lpltc0nm7psache5q6ymz5x
       # Persistent service disks provision on the LUKS-encrypted class
       # (deploy/gitops/base/disk-storageclass.yaml), closing ADR082 D3's
       # encryption-at-rest gap. Prod-only for the same reason as the backup
@@ -258,15 +259,34 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 2
+  # incident rebuild 2026-12-18: every projected App is pinned to its last live
+  # commit and the restored data is cleaned, so the operator runs again.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: controller-manager
+    patch: |-
+      - op: add
+        path: /spec/replicas
+        value: 1
   - target:
       group: apps
       version: v1
       kind: Deployment
       name: bex-api
     patch: |-
+      # incident rebuild 2026-12-18 hold-point: the restored bex-db is cleaned,
+      # so bex-api runs with prune still paused; BEX_CP_PRUNE_PAUSED is removed in
+      # the commit that ends the restore (docs/runbooks/control-plane-restore.md).
       - op: replace
         path: /spec/replicas
         value: 2
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_CP_PRUNE_PAUSED
+          value: "true"
       # Every workspace's new Docker/image services get the render-v1 container
       # policy: Render's measured capability set plus bex's render-v1 seccomp
       # profile (ADR089 D2, ADR008 § Render parity first). Widened from the

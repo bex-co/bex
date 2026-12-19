@@ -19,5 +19,8 @@ spec:
     server: https://kubernetes.default.svc
     namespace: bex-system
   syncPolicy:
-    automated: { prune: true, selfHeal: true }
+    # incident rebuild 2026-12-18 hold-point: no automated sync, so the first
+    # (recovery) sync is run by hand once the barman plugin and the restore
+    # source ObjectStore exist; the commit that ends the restore puts back
+    # automated: { prune: true, selfHeal: true }.
     syncOptions: [CreateNamespace=true]

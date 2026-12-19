@@ -61,3 +61,15 @@ description = "bex-placeholder values stand in for keys, they are not credential
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^([A-Za-z_][A-Za-z0-9_]*=)?bex-placeholder(-[a-z0-9]+)*$''']
+
+# A SealedSecret's encryptedData value is ciphertext for the cluster's
+# sealed-secrets controller (scripts/seal-secret.sh, kubeseal): a 2-byte
+# length (0x0200, so "Ag…"), an RSA-OAEP-wrapped session key, then the
+# AES-GCM-sealed value, at least 680 base64 characters. Only the controller's
+# private key opens it, so the value is never a credential by itself; no
+# credential format has that prefix and length.
+[[allowlists]]
+description = "SealedSecret ciphertext is sealed to the controller, not a credential"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^Ag[A-Za-z0-9+/]{680,}={0,2}$''']

@@ -18,22 +18,18 @@ spec:
     helm:
       values: |
         # bex's build of CloudNativePG 1.30.1 (deploy/cnpg-operator, w21/m606,
-        # w3/m724, w8/m110, w22/m1199, w22/m1205): the release plus patches
-        # whose instance manager keeps an extension the cluster preloads (0001,
-        # so an owner's pgaudit survives a restart), runs ALTER EXTENSION ...
-        # UPDATE as superuser after an in-place major upgrade with actionable
-        # per-extension failure logs (0002), restores pg_ivm's views after that
-        # upgrade, read from the old server before pg_upgrade (0003), and reads
-        # a new instance manager binary under a 10-minute deadline of its own,
-        # not the status server's 20 s (0005), and whose Cluster reconcile
-        # reads its RoleBinding and primary Lease before creating them, so it
-        # stops sending creates the API server refuses with 409 (0004).
-        # Published by cnpg-operator-image.yml, qualified by
+        # w3/m724, w8/m110): the release plus patches whose instance manager
+        # keeps an extension the cluster preloads (0001, so an owner's pgaudit
+        # survives a restart), runs ALTER EXTENSION ... UPDATE as superuser
+        # after an in-place major upgrade with actionable per-extension failure
+        # logs (0002), and restores pg_ivm's views after that upgrade, read from
+        # the old server before pg_upgrade (0003). Published by
+        # cnpg-operator-image.yml, qualified by
         # cnpg-operator-qualify.yml; each patch comes out once an upstream
         # release carries the fix (docs/ADR092 § The CloudNativePG build).
         image:
           repository: ghcr.io/bex-co/bex-operator
-          tag: cnpg-1.30.1-bex.6-f8008b630cd22069ac05aeb79f0cbfa0a08d4792@sha256:39353d3c1cdb900907dbdc3cfa9fc0de05a94d0ad527ef67ec0f02a48e471080
+          tag: cnpg-1.30.1-bex.4-8465e401ab1963cf6d6c1b988c5e3b46b75d9bf8@sha256:76731a8c2bc94ce6ca82645b28dca7b86f4ee666747e1d0bfcfd0f594840d7a8
         # Operator upgrades must preserve running single-instance tenant databases.
         config:
           data:
