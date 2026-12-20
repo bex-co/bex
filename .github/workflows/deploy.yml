@@ -1012,8 +1012,10 @@ jobs:
               break
             fi
             printf '%s\n' "$result" >&2
-            # Only Git's rejection of this ref for a stale tip is retryable.
-            if [ "$attempt" -eq 5 ] || ! grep -Eq '^![[:space:]]+HEAD:refs/heads/main[[:space:]]+\[rejected\] \((fetch first|non-fast-forward)\)$' <<<"$result"; then
+            # Only Git's rejection of this ref for a stale tip is retryable:
+            # main moved before the push (fetch first, non-fast-forward) or
+            # while GitHub applied it (cannot lock ref, run 50691286928).
+            if [ "$attempt" -eq 5 ] || ! grep -Eq "^![[:space:]]+HEAD:refs/heads/main[[:space:]]+(\[rejected\] \((fetch first|non-fast-forward)\)|\[remote rejected\] \(cannot lock ref 'refs/heads/main': is at [0-9a-f]+ but expected [0-9a-f]+\))$" <<<"$result"; then
               exit 1
             fi
             # Leave the rejected commit behind. Recompute all pins on the

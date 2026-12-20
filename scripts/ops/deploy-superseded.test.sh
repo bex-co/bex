@@ -237,6 +237,10 @@ git() {
     if [ "$RACE" = always ] || [ "$(wc -l <attempts)" -eq 1 ]; then
       case "$RACE" in
         refused) echo 'push refused' >&2; return 1 ;;
+        # Any other remote rejection is not a stale tip and stays fatal.
+        declined)
+          printf 'To origin\n!\tHEAD:refs/heads/main\t[remote rejected] (protected branch hook declined)\nDone\n'
+          return 1 ;;
         manifest) echo 'replicas: 2' >>../wt/deploy/gitops/base/bex.yaml ;;
         reshape) echo '  - controller=ghcr.io/x@'"$OP_DIGEST" >>../wt/deploy/gitops/base/bex.yaml ;;
         *) echo docs >>../wt/notes.md ;;
@@ -246,6 +250,13 @@ git() {
       command git -C ../wt push -q origin main
       # With the new commit already known, Git reports non-fast-forward.
       if [ "$RACE" = known ]; then command git fetch -q origin main; fi
+      # When main moves while GitHub applies the push, it cannot lock the ref
+      # (run 50691286928).
+      if [ "$RACE" = locked ]; then
+        printf "To origin\n!\tHEAD:refs/heads/main\t[remote rejected] (cannot lock ref 'refs/heads/main': is at %s but expected %s)\nDone\n" \
+          "$(command git -C ../wt rev-parse HEAD)" "$(command git rev-parse origin/main)"
+        return 1
+      fi
     fi
   fi
   command git "$@"
@@ -282,7 +293,7 @@ write_back_case() (
     exit 1
   fi
   case "$mode" in
-    once|known)
+    once|known|locked)
       [ "$(git rev-list --count "$BASE..origin/main")" = 2 ]
       git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "controller=$IMAGE@$digest"
       [ "$(grep -c '^OPERATOR_IMAGE=' env)" = 1 ]
@@ -300,9 +311,11 @@ write_back_case() (
 )
 write_back_case once 0 2
 write_back_case known 0 2
+write_back_case locked 0 2
 write_back_case manifest 1 1
 write_back_case reshape 0 1
 write_back_case refused 1 1
+write_back_case declined 1 1
 write_back_case always 1 5
 
 if [ "$fails" -eq 0 ]; then
