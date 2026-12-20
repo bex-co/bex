@@ -63,7 +63,9 @@ def as_json(status, message):
     return status, {"Content-Type": "application/json"}, json.dumps(message)
 
 
-class QAMCPTest(unittest.TestCase):
+class LoopbackTest(unittest.TestCase):
+    """A loopback stand-in for bex-api, a key file and a session jar."""
+
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
         self.server.requests, self.server.routes = [], {}
@@ -94,6 +96,8 @@ class QAMCPTest(unittest.TestCase):
             self.assertNotIn(secret, result.stdout + result.stderr, "a credential was printed")
         return result
 
+
+class QAMCPTest(LoopbackTest):
     def test_initialize_sends_the_bearer_and_parses_sse_without_printing_the_key(self):
         def initialize(handler, body):
             request = json.loads(body)
@@ -243,6 +247,130 @@ class QAMCPTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("qa-login.sh", result.stderr)
         self.assertEqual(self.server.requests, [])
+
+
+OWNER_PATH = "/v1/notification-settings/owners/tea-qa"
+RENDER_DEFAULT = '{"emailEnabled":true,"notificationsToSend":"failure"}'
+
+
+class OwnerNotificationsTest(LoopbackTest):
+    """save-owner-notifications / restore-owner-notifications (w10/m1182):
+    the QA workspace's setting is None, and a run that changes it puts back
+    the value it read, never Render's default."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = {"emailEnabled": True, "notificationsToSend": "none"}
+        self.saved = self.tmp / "owner.json"
+
+        def answer(handler, body):
+            if handler.command == "PATCH":
+                self.owner.update(json.loads(body))
+            return as_json(200, {"ownerId": "tea-qa", "slackEnabled": False, "previewNotificationsEnabled": False, **self.owner})
+
+        self.server.routes[("GET", OWNER_PATH)] = answer
+        self.server.routes[("PATCH", OWNER_PATH)] = answer
+
+    def patches(self):
+        return [json.loads(r["body"]) for r in self.server.requests if r["method"] == "PATCH"]
+
+    def test_restore_puts_back_the_value_read_not_renders_default(self):
+        result = self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.owner["notificationsToSend"], "failure", "--set should apply after the read")
+        self.assertEqual(json.loads(self.saved.read_text()), {"ownerId": "tea-qa", "emailEnabled": True, "notificationsToSend": "none"})
+
+        result = self.run_helper("restore-owner-notifications", "--file", str(self.saved))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.patches()[-1], {"emailEnabled": True, "notificationsToSend": "none"})
+        self.assertEqual(self.owner["notificationsToSend"], "none")
+        self.assertFalse(self.saved.exists())
+        self.assertIn('restored tea-qa emailEnabled=true notificationsToSend="none"', result.stdout)
+        self.assertEqual(self.server.requests[0]["headers"]["authorization"], "Bearer " + KEY)
+
+    def test_both_fields_are_put_back(self):
+        self.owner = {"emailEnabled": False, "notificationsToSend": "all"}
+        self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        self.run_helper("restore-owner-notifications", "--file", str(self.saved))
+        self.assertEqual(self.owner, {"emailEnabled": False, "notificationsToSend": "all"})
+
+    def test_a_second_save_keeps_the_first_value_read(self):
+        # A run that stopped before restoring left the workspace on its own
+        # change; saving again must not take that change for the value to keep.
+        self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        result = self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept", result.stdout)
+        self.run_helper("restore-owner-notifications", "--file", str(self.saved))
+        self.assertEqual(self.owner["notificationsToSend"], "none")
+
+        self.saved.write_text(json.dumps({"ownerId": "tea-other", "emailEnabled": True, "notificationsToSend": "none"}))
+        result = self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("tea-other", result.stderr)
+
+    def test_a_failed_restore_keeps_the_file(self):
+        self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        self.server.routes[("PATCH", OWNER_PATH)] = lambda h, b: as_json(503, {"message": "unavailable"})
+        result = self.run_helper("restore-owner-notifications", "--file", str(self.saved))
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(self.saved.exists(), "a failed restore must keep the only record of the value to put back")
+
+        # A 200 that does not carry the value asked for is no restore either.
+        self.server.routes[("PATCH", OWNER_PATH)] = lambda h, b: as_json(200, {"emailEnabled": True, "notificationsToSend": "failure"})
+        result = self.run_helper("restore-owner-notifications", "--file", str(self.saved))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("is kept", result.stderr)
+        self.assertTrue(self.saved.exists())
+
+    def test_a_refused_read_saves_nothing_and_changes_nothing(self):
+        self.server.routes[("GET", OWNER_PATH)] = lambda h, b: as_json(403, {"message": "forbidden"})
+        result = self.run_helper("save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved), "--set", RENDER_DEFAULT)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.saved.exists())
+        self.assertEqual(self.patches(), [])
+
+    def test_key_env_sends_the_bearer_from_the_environment(self):
+        argv = [sys.executable, "-I", str(SCRIPT), "--url", self.base + "/mcp", "--key-env", "QA_TEST_KEY",
+                "save-owner-notifications", "--owner-id", "tea-qa", "--file", str(self.saved)]
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=30, env={**os.environ, "QA_TEST_KEY": OTHER_KEY})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.server.requests[0]["headers"]["authorization"], "Bearer " + OTHER_KEY)
+        self.assertNotIn(OTHER_KEY, result.stdout + result.stderr)
+
+        argv[-1] = str(self.tmp / "other.json")
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=30, env={**os.environ, "QA_TEST_KEY": ""})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("QA_TEST_KEY is empty", result.stderr)
+        self.assertEqual(len(self.server.requests), 1)
+
+
+SKILLS = SCRIPT.resolve().parent.parent / ".claude" / "skills"
+
+
+class SkillRulesTest(unittest.TestCase):
+    """The QA skills' rules for the workspace notification setting (w10/m1182).
+
+    A rule that drifts is a run that emails the QA workspace's member for its
+    deliberate failures, or a journey that sees no email and calls it a bug.
+    """
+
+    def test_the_email_journey_opts_its_own_service_in(self):
+        text = (SKILLS / "qa-find-bugs" / "SKILL.md").read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| 14 |"))
+        self.assertIn("**Service Notifications** to **All notifications**", row,
+                      "journey 14's service must leave the workspace default (None) to send an email")
+
+    def test_the_mcp_hunt_saves_and_restores_with_commands_the_helper_has(self):
+        text = (SKILLS / "qa-find-bugs-mcp" / "SKILL.md").read_text()
+        named = {w for line in text.splitlines() if "scripts/qa-mcp.py" in line
+                 for w in line.split() if w.endswith("-owner-notifications")}
+        self.assertEqual(named, {"save-owner-notifications", "restore-owner-notifications"})
+        helper = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30).stdout
+        for command in named:
+            self.assertIn(command, helper)
+        cleanup = next(line for line in text.splitlines() if line.startswith("| Cleanup |"))
+        self.assertIn("restore the workspace notification setting", cleanup)
 
 
 if __name__ == "__main__":

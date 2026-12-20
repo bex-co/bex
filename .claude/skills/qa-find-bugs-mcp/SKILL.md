@@ -42,7 +42,7 @@ Every request goes through the helper, so the bearer never reaches argv, a tool 
 python3 scripts/qa-mcp.py [--url URL] [--key-file FILE | --anonymous] [--timeout S] <command>
 ```
 
-Commands: `initialize`, `tools-list`, `resources-list`, `prompts-list` (each follows `nextCursor` and names duplicates), `call TOOL [json-args]`, `rpc METHOD [json-params]`, `notify METHOD`, `raw --method M [--accept A] [--content-type T] [--body TEXT] [--no-protocol-header]` for transport checks, `rest METHOD PATH [json]` and `graphql QUERY [json-vars]` for same-credential controls on the API origin, `get-url URL` for discovery documents, and `mint-key` / `revoke-key` (§ 1). It prints status, elapsed time, an allowlist of headers and the parsed JSON-RPC messages of a JSON or SSE answer. It redacts the key, any `bex_…`/`ory_…` token and the session cookie. It exits `0` whatever the HTTP status, `2` for usage or credential problems and `3` for a network failure or a timeout (a hang is a result). Work in a private 0700 directory under the session scratchpad; key files there are 0600.
+Commands: `initialize`, `tools-list`, `resources-list`, `prompts-list` (each follows `nextCursor` and names duplicates), `call TOOL [json-args]`, `rpc METHOD [json-params]`, `notify METHOD`, `raw --method M [--accept A] [--content-type T] [--body TEXT] [--no-protocol-header]` for transport checks, `rest METHOD PATH [json]` and `graphql QUERY [json-vars]` for same-credential controls on the API origin, `get-url URL` for discovery documents, `mint-key` / `revoke-key` (§ 1), and `save-owner-notifications` / `restore-owner-notifications` (§ 2). It prints status, elapsed time, an allowlist of headers and the parsed JSON-RPC messages of a JSON or SSE answer. It redacts the key, any `bex_…`/`ory_…` token and the session cookie. It exits `0` whatever the HTTP status, `2` for usage or credential problems and `3` for a network failure or a timeout (a hang is a result). Work in a private 0700 directory under the session scratchpad; key files there are 0600.
 
 ## 1 — Credentials and workspace
 
@@ -59,6 +59,15 @@ If sign-in or minting fails, finish the anonymous transport and discovery journe
 
 The fixture rules of `../qa-find-bugs-cli/SKILL.md` § 2 apply unchanged: `qa-<yyyymmdd>-<nonce>-<fixture>` names, a persisted intent before each create, free plans only, pre-existing resources immutable, delete by recorded id. Render's MCP has no delete tools, so cleanup goes through the helper's `rest DELETE` with the same key (or the CLI); poll until the detail read is `404`.
 
+**The workspace notification setting is the one pre-existing setting a journey may change**, to exercise `update_owner_notification_settings` and its REST and GraphQL twins. `bex-canary`'s is None on purpose, so the failures QA runs cause email no one (w10/m1182). Before the first write, save it; when the journey ends, restore it:
+
+```sh
+python3 scripts/qa-mcp.py --key-file <key file> save-owner-notifications --owner-id <tea-…> --file <private dir>/owner-notifications.json
+python3 scripts/qa-mcp.py --key-file <key file> restore-owner-notifications --file <private dir>/owner-notifications.json
+```
+
+Never write back a value you did not read, Render's default (email on, failure) included: it would email the workspace's member for every deliberate failure after the run. A failed restore keeps the file; retry it in cleanup.
+
 | Journey | What to prove |
 | --- | --- |
 | Transport | Anonymous `POST` answers `401` with `WWW-Authenticate: Bearer resource_metadata="…"`; that document (`get-url`) answers `200` naming an authorization server whose metadata also resolves (RFC 9728/8414). Authenticated `GET` answers `405` (stateless transport; ADR006) without hanging. A wrong `Accept` or content type, a malformed body, a batch and an unknown method fail as JSON-RPC errors before any tool runs; a notification answers `202`. A revoked key answers `401` on the next request. |
@@ -73,7 +82,7 @@ The fixture rules of `../qa-find-bugs-cli/SKILL.md` § 2 apply unchanged: `qa-<y
 | Limits | At human pace, a few extra calls show the rate-limit answer (`429`, `retry-after`) and its recovery; never a flood, never a write-budget probe on production. |
 | Cloud agents | Read-only by default: `get_agent_session_capabilities`, `list_agent_sessions`, `list_workspaces`, `list_repos`, judged against Devin's behavior. Creating a session spends model credit; do it only when the user asks. |
 | Clients | Only when the user asks (billed): a real Claude Code session added with `claude mcp add --transport http … --header "Authorization: Bearer ${…}"` lists the same tools and completes a read journey. Record the client version. |
-| Cleanup | Delete by recorded id in dependency order; poll for absence in detail and list reads, and revoke this run's keys. |
+| Cleanup | Delete by recorded id in dependency order; poll for absence in detail and list reads, restore the workspace notification setting if this run saved it, and revoke this run's keys. |
 
 Mark a surface the plan or capacity does not allow as uncovered, not failed. REST and GraphQL calls diagnose an MCP failure but do not count as MCP coverage.
 
@@ -107,4 +116,4 @@ Dedupe, filing and shipping follow `../qa-find-bugs-cli/SKILL.md` § 5: search `
 
 ## 5 — Cleanup and report
 
-Cleanup follows `../qa-find-bugs-cli/SKILL.md` § 6. Delete every owned fixture by id and confirm `404`, revoke every key this run minted, log out this run's Kratos session and remove its jar, state file and key files. Report the journeys exercised and skipped with reasons, findings by severity with root cause or stated uncertainty, ownership (adapter, service, auth, edge, upstream), filing locations, duplicates and deploy lag, and cleanup status, with any surviving fixture ids or unrevoked key ids listed first.
+Cleanup follows `../qa-find-bugs-cli/SKILL.md` § 6. Delete every owned fixture by id and confirm `404`, restore the workspace notification setting while a saved file is left (§ 2), revoke every key this run minted, log out this run's Kratos session and remove its jar, state file and key files. Report the journeys exercised and skipped with reasons, findings by severity with root cause or stated uncertainty, ownership (adapter, service, auth, edge, upstream), filing locations, duplicates and deploy lag, and cleanup status, with any surviving fixture ids or unrevoked key ids listed first.

@@ -16,6 +16,19 @@ Credentials
       ({"grants": [{"permission": ..., "level": ...}]}); omitted means All.
   revoke-key --jar JAR --key-file FILE
       Revoke that key through the same session and delete FILE.
+  --key-env NAME (instead of --key-file)
+      The bearer is environment variable NAME's value, for a caller that
+      already holds the key there (scripts/terraform-provider-verify.sh).
+
+The workspace notification setting (w10/m1182), with the bearer
+  save-owner-notifications --owner-id ID --file FILE [--set JSON]
+      Write the workspace's emailEnabled and notificationsToSend to FILE
+      before a run changes them, then PATCH JSON when given. A FILE that
+      already holds a saved value is kept: the first value read wins, so a
+      run that stopped before restoring is not overwritten by its own change.
+  restore-owner-notifications --file FILE
+      PATCH FILE's values back, check the answer carries them, then delete
+      FILE. A failed restore keeps FILE.
 
 MCP (POST URL, default https://api.bex.co/mcp; the bearer is FILE's key)
   initialize [--protocol-version V]   tools-list   resources-list
@@ -251,8 +264,14 @@ def parse_messages(content_type, text):
 def bearer_headers(args):
     if args.anonymous:
         return {}
+    if args.key_env:
+        key = os.environ.get(args.key_env, "")
+        if not key:
+            raise UsageError(f"environment variable {args.key_env} is empty")
+        REDACT.add(key)
+        return {"Authorization": "Bearer " + key}
     if not args.key_file:
-        raise UsageError("pass --key-file FILE (from mint-key) or --anonymous")
+        raise UsageError("pass --key-file FILE (from mint-key), --key-env NAME or --anonymous")
     return {"Authorization": "Bearer " + load_key(args.key_file)["key"]}
 
 
@@ -352,29 +371,32 @@ def cmd_raw(args):
     show(args.method, args.url, status, response_headers, text, elapsed)
 
 
+def api_send(args, method, path, body=None):
+    """METHOD the API origin's PATH with the bearer; body is JSON text.
+    Returns the URL and send()'s (status, headers, text, elapsed)."""
+    url = origin_of(args.url) + path
+    headers = {"Accept": "application/json", "User-Agent": "bex-qa-mcp/1", **bearer_headers(args)}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    return url, send(method, url, headers, body, args.timeout)
+
+
 def cmd_rest(args):
     if not args.path.startswith("/"):
         raise UsageError("PATH must start with /, e.g. /v1/services?limit=5")
-    url = origin_of(args.url) + args.path
-    headers = {"Accept": "application/json", "User-Agent": "bex-qa-mcp/1", **bearer_headers(args)}
-    body = None
     if args.body is not None:
         json_arg(args.body, "body")
-        headers["Content-Type"] = "application/json"
-        body = args.body
-    status, response_headers, text, elapsed = send(args.method.upper(), url, headers, body, args.timeout)
-    show(args.method.upper(), url, status, response_headers, text, elapsed)
+    url, answer = api_send(args, args.method.upper(), args.path, args.body)
+    show(args.method.upper(), url, *answer)
 
 
 def cmd_graphql(args):
-    url = origin_of(args.url) + "/graphql"
     payload = {"query": args.query}
     variables = json_arg(args.variables, "variables")
     if variables is not None:
         payload["variables"] = variables
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "bex-qa-mcp/1", **bearer_headers(args)}
-    status, response_headers, text, elapsed = send("POST", url, headers, json.dumps(payload), args.timeout)
-    show("POST", url, status, response_headers, text, elapsed)
+    url, answer = api_send(args, "POST", "/graphql", json.dumps(payload))
+    show("POST", url, *answer)
 
 
 def cmd_get_url(args):
@@ -435,10 +457,76 @@ def cmd_revoke_key(args):
     out(f"ok id={record['id']} {gone}; removed {args.revoke_key_file}")
 
 
+# The QA workspace's notification setting is None (w10/m1182), so the
+# failures its runs cause on purpose email no one. A run that changes it puts
+# back the value it read, never Render's default (email on, failure), which
+# would mail the workspace's member for every deliberate failure after it.
+OWNER_FIELDS = ("emailEnabled", "notificationsToSend")
+
+
+def owner_notifications(args, method, owner_id, body=None):
+    """GET or PATCH Render's owner notification settings; their two fields."""
+    path = "/v1/notification-settings/owners/" + urllib.parse.quote(owner_id, safe="")
+    url, (status, response_headers, text, elapsed) = api_send(args, method, path, None if body is None else json.dumps(body))
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        answer = None
+    if status != 200 or not isinstance(answer, dict) or any(f not in answer for f in OWNER_FIELDS):
+        show(method, url, status, response_headers, text, elapsed)
+        raise UsageError(f"{method} owner notification settings answered {status}")
+    return {f: answer[f] for f in OWNER_FIELDS}
+
+
+def describe(settings):
+    return " ".join(f"{f}={json.dumps(settings[f])}" for f in OWNER_FIELDS)
+
+
+def read_saved(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError) as err:
+        raise UsageError(f"{path} is not a file written by save-owner-notifications: {err}") from None
+    if not isinstance(saved, dict) or not saved.get("ownerId") or any(f not in saved for f in OWNER_FIELDS):
+        raise UsageError(f"{path} is not a file written by save-owner-notifications")
+    return saved
+
+
+def cmd_save_owner_notifications(args):
+    change = json_arg(args.set, "--set")
+    if change is not None and not isinstance(change, dict):
+        raise UsageError("--set must be a JSON object, e.g. '{\"notificationsToSend\":\"failure\"}'")
+    if os.path.lexists(args.file):
+        saved = read_saved(args.file)
+        if saved["ownerId"] != args.owner_id:
+            raise UsageError(f"{args.file} holds {saved['ownerId']}'s setting, not {args.owner_id}'s")
+        out(f"kept {args.file}: {args.owner_id} {describe(saved)}, saved before this run changed it")
+    else:
+        saved = {"ownerId": args.owner_id, **owner_notifications(args, "GET", args.owner_id)}
+        fd = os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(saved, handle)
+        out(f"saved {args.owner_id} {describe(saved)} to {args.file}")
+    if change:
+        out(f"set {args.owner_id} {describe(owner_notifications(args, 'PATCH', args.owner_id, change))}")
+
+
+def cmd_restore_owner_notifications(args):
+    saved = read_saved(args.file)
+    want = {f: saved[f] for f in OWNER_FIELDS}
+    got = owner_notifications(args, "PATCH", saved["ownerId"], want)
+    if got != want:
+        raise UsageError(f"{saved['ownerId']} reads {describe(got)} after restoring {describe(want)}; {args.file} is kept")
+    os.remove(args.file)
+    out(f"restored {saved['ownerId']} {describe(want)}; removed {args.file}")
+
+
 def parser():
     top = argparse.ArgumentParser(prog="qa-mcp.py", description=__doc__.split("\n\n")[0])
     top.add_argument("--url", default=DEFAULT_URL, help="MCP endpoint (default %(default)s)")
     top.add_argument("--key-file", help="key file written by mint-key")
+    top.add_argument("--key-env", metavar="NAME", help="environment variable holding the bearer key")
     top.add_argument("--anonymous", action="store_true", help="send no credential")
     top.add_argument("--protocol-version", default=DEFAULT_PROTOCOL)
     top.add_argument("--timeout", type=float, default=60.0, help="seconds per request (default %(default)s)")
@@ -495,6 +583,16 @@ def parser():
     revoke.add_argument("--jar", required=True)
     revoke.add_argument("--key-file", dest="revoke_key_file", required=True)
     revoke.set_defaults(run=cmd_revoke_key)
+
+    save = sub.add_parser("save-owner-notifications")
+    save.add_argument("--owner-id", required=True)
+    save.add_argument("--file", required=True)
+    save.add_argument("--set")
+    save.set_defaults(run=cmd_save_owner_notifications)
+
+    restore = sub.add_parser("restore-owner-notifications")
+    restore.add_argument("--file", required=True)
+    restore.set_defaults(run=cmd_restore_owner_notifications)
     return top
 
 

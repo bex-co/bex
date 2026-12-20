@@ -12,7 +12,8 @@
 
 # bex's production fixtures
 tea-d98210cbbpdc73dcrkvg # bex (Scale; bex's own services)
-tea-daif693dqjvc73e7as3g # bex-canary (the QA user's workspace)
+tea-daif693dqjvc73e7as3g # bex-canary (the QA user's workspace; its notification setting is None, so
+                         # the failures QA runs cause on purpose email no one, w10/m1182)
 tea-da2isimlm39c739m4ofg # tian-personal (Hobby)
 
 # The owner's own render.com workspaces (docs/render-artifacts)

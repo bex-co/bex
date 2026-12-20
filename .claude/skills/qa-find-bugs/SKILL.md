@@ -75,6 +75,7 @@ Production rules — read them before you click anything destructive:
 - Never delete, suspend, rotate, downgrade, or reconfigure a resource you did not create, and never touch another workspace.
 - Never buy anything: no paid plan upgrades, no paid add-ons, no card changes. Read those screens, don't submit them. The one exception is a disposable paid fixture under the paid-fixture rule in [`../loopx/worker.md`](../loopx/worker.md) § 2: in `bex-canary` only, $1 at list price per walk, deleted within 2 hours and checked `404`, no plan or card change. A paid-gated journey that fits it runs on such a fixture instead of being skipped.
 - Anything irreversible outside your own `qa-` resources: stop and ask first.
+- `bex-canary`'s workspace notification setting is **None** on purpose (w10/m1182): the failures QA runs cause email no one. Leave it as it is. A `qa-` service on "Use workspace default (None)" sends no email, which is not a finding; journey 14 opts its own service in to see one. A journey that must save the workspace setting itself saves and restores it with the shared step in [`../qa-find-bugs-mcp/SKILL.md`](../qa-find-bugs-mcp/SKILL.md) § 2.
 - Only attach custom domains you actually control; if you test the add-domain flow with a throwaway hostname, remove it in the same visit.
 
 Run **whole journeys**, not page loads — do the thing, wait for the async state, then check that the UI's promise is true:
@@ -94,7 +95,7 @@ Run **whole journeys**, not page loads — do the thing, wait for the async stat
 | 11 | Postgres: create, connection info reveal + copy, backups, delete | copied URL connects; backup list is real |
 | 12 | Key Value: create, connection info, delete | same |
 | 13 | Blueprints (`render.yaml`) sync | plan diff matches what apply does |
-| 14 | Deliberately break a build (bad start command) | failure UX, events, notifications/webhooks tell the truth |
+| 14 | Set a running `qa-` service's **Service Notifications** to **All notifications** (Settings tab), then deliberately break its build (bad start command) | failure UX, events, notifications/webhooks tell the truth |
 | 15 | Free-tier sleep → wake on first request | the activator wakes it inside the advertised window |
 | 16 | Delete every `qa-` resource | it disappears from every list, project page, and usage view |
 

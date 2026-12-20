@@ -227,19 +227,33 @@ fi
 test_key="$RENDER_API_KEY"
 key_file=""
 qa_mcp=(python3 -I "$repo_root/scripts/qa-mcp.py" --url "$api_origin/mcp")
-revoke_key() {
+# The workspace notification setting (w10/m1182). The QA workspace's is None,
+# so the failures these tests cause on purpose email no one, but
+# notifications/resource's TestNotificationResource starts by reading Render's
+# default (email on, failure notifications). The harness sets that default for
+# that test alone and then puts back the value it read, with RENDER_API_KEY,
+# since a scoped key may not write the setting. The exit trap restores it too,
+# however the run ends.
+owner_notifications="$work/state/owner-notifications.json"
+restore_owner_notifications() {
+  [ -e "$owner_notifications" ] || return 0
+  "${qa_mcp[@]}" --key-env RENDER_API_KEY restore-owner-notifications --file "$owner_notifications" >&2 ||
+    { echo "error: the workspace notification setting saved in $owner_notifications was not restored; restore it by hand" >&2; return 1; }
+}
+on_exit() {
   local code=$?
+  restore_owner_notifications || code=1
   if [ -n "$key_file" ] && [ -e "$key_file" ]; then
     "${qa_mcp[@]}" revoke-key --jar "$TF_VERIFY_SESSION_JAR" --key-file "$key_file" ||
       { echo "error: the scoped key in $key_file was not revoked; revoke it by hand" >&2; code=1; }
   fi
   exit "$code"
 }
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 if [ -n "${TF_VERIFY_KEY_GRANTS:-}" ]; then
   key_name="tf-verify-$(date -u +%Y%m%d)-$$"
   key_file="$work/state/$key_name.json"
-  trap revoke_key EXIT
-  trap 'exit 130' INT TERM
   echo "==> minting a key with $TF_VERIFY_KEY_GRANTS"
   "${qa_mcp[@]}" mint-key --jar "$TF_VERIFY_SESSION_JAR" --out "$key_file" \
     --owner-id "$RENDER_OWNER_ID" --name "$key_name" --permissions "$TF_VERIFY_KEY_GRANTS"
@@ -278,6 +292,12 @@ for pkg in "${selected[@]}"; do
   # stopped is run once more, after the wait its refusal names.
   while IFS=$'\t' read -r dir test target creates cassettes; do
     if [ -n "${TF_VERIFY_RUN:-}" ] && ! grep -Eq -- "$TF_VERIFY_RUN" <<<"$test"; then continue; fi
+    # logstreams/resource has a TestNotificationResource too, so the
+    # bracket keys on the directory.
+    if [ "$pkg/$dir" = notifications/resource ] && [ "$target" != offline ]; then
+      "${qa_mcp[@]}" --key-env RENDER_API_KEY save-owner-notifications --owner-id "$RENDER_OWNER_ID" \
+        --file "$owner_notifications" --set '{"emailEnabled":true,"notificationsToSend":"failure"}' >&2
+    fi
     attempt=1
     while :; do
       if [ "$target" != offline ]; then
@@ -308,6 +328,7 @@ for pkg in "${selected[@]}"; do
       sleep "$delay"
       attempt=2
     done
+    restore_owner_notifications || status=1
   done < <(python3 -I "$helper" tests "$src" "$pkg")
   python3 -I "$helper" summarize "$src" "$pkg" "$work/logs/$pkg.json" "$work/logs/$pkg.limited" || status=1
 done

@@ -282,6 +282,10 @@ stuck, deletes, forbidden = set(), [], set()
 # lists nothing here, so a snapshot or sweep run with one fails.
 keys = {"minted": [], "revoked": [], "refuse": False}
 SESSION = "ory_kratos_session=sess-test"
+# Render's owner notification settings for tea-test (w10/m1182), and every
+# PATCH body they took.
+OWNER = "/v1/notification-settings/owners/tea-test"
+owner = {"emailEnabled": True, "notificationsToSend": "failure", "patches": []}
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -301,11 +305,16 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, state)
         if u.path == "/control/keys":
             return self.send(200, keys)
+        if u.path == "/control/owner":
+            return self.send(200, owner)
         if self.headers.get("Authorization") != "Bearer test-key":
             return self.send(401, {"message": "unauthorized"})
         # As production's edge does (Cloudflare error 1010).
         if self.headers.get("User-Agent", "").startswith("Python-urllib"):
             return self.send(403)
+        if u.path == OWNER:
+            return self.send(200, {"ownerId": "tea-test", "emailEnabled": owner["emailEnabled"],
+                                   "notificationsToSend": owner["notificationsToSend"], "previewNotificationsEnabled": False})
         coll = u.path.removeprefix("/v1/")
         if coll in forbidden:
             return self.send(403, {"message": "forbidden"})
@@ -336,6 +345,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/control/refuse-mint":
             keys["refuse"] = not q.get("off")
             return self.send(200, {})
+        if u.path == "/control/owner":
+            owner.update(emailEnabled=q["email"] == "true", notificationsToSend=q["level"], patches=[])
+            return self.send(200, {})
         if u.path == "/v1/api-keys":
             if self.headers.get("Cookie") != SESSION:
                 return self.send(401, {"message": "unauthorized"})
@@ -346,6 +358,13 @@ class H(BaseHTTPRequestHandler):
             keys["minted"].append(body)
             return self.send(201, {"id": f"key-{n}", "name": body["name"], "key": f"bex_key{n}_scopedsecret{n}"})
         self.send(404)
+    def do_PATCH(self):
+        if self.path != OWNER or self.headers.get("Authorization") != "Bearer test-key":
+            return self.send(404)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        owner["patches"].append(body)
+        owner.update({k: v for k, v in body.items() if k in ("emailEnabled", "notificationsToSend")})
+        self.do_GET()
     def do_DELETE(self):
         u = urllib.parse.urlparse(self.path)
         if u.path.startswith("/v1/api-keys/"):
@@ -641,7 +660,11 @@ cat >"$tmp/bin/go" <<'SH'
 test="$(sed -n 's/.*-run ^\(Test[A-Za-z]*\)\$.*/\1/p' <<<"$*")"
 echo "$test $RENDER_API_KEY" >>"$FAKE_GO_KEYS"
 [ -z "${FAKE_GO_LEAVE:-}" ] || curl -sf -X POST "$FAKE_API/control/add?collection=services&id=$FAKE_GO_LEAVE&name=left-by-$test" >/dev/null
-pkg=terraform-provider-render/internal/provider/project/resource
+last="${!#}"
+pkg="terraform-provider-render/${last#./}"
+# The workspace notification setting this test ran under (w10/m1182).
+[ -z "${FAKE_GO_OWNER_LOG:-}" ] ||
+  curl -sf "$FAKE_API/control/owner" | jq -r --arg p "${last#./internal/provider/}" '"\($p) \(.emailEnabled) \(.notificationsToSend)"' >>"$FAKE_GO_OWNER_LOG"
 echo "{\"Action\":\"run\",\"Package\":\"$pkg\",\"Test\":\"$test\"}"
 action=pass
 [ -z "${FAKE_GO_FAIL:-}" ] || action=fail
@@ -664,12 +687,18 @@ chmod 600 "$tmp/session.jar"
 export FAKE_API="$api" FAKE_GO_KEYS="$tmp/go-keys.log"
 grants='{"grants":[{"permission":"projects","level":"read_write"}]}'
 
-run_scoped() {
+# run_verify PACKAGE [env VAR=...]: one package run in $work; sets out, code.
+run_verify() {
+  local package="$1"
+  shift
   : >"$FAKE_GO_KEYS"
   set +e
-  out="$(PATH="$tmp/bin:$PATH" TF_VERIFY_WORKDIR="$work" TF_VERIFY_SESSION_JAR="$tmp/session.jar" "$@" bash "$verify" project 2>&1)"
+  out="$(PATH="$tmp/bin:$PATH" TF_VERIFY_WORKDIR="$work" TF_VERIFY_SESSION_JAR="$tmp/session.jar" "$@" bash "$verify" "$package" 2>&1)"
   code=$?
   set -e
+}
+run_scoped() {
+  run_verify project "$@"
   keys="$(curl -sf "$api/control/keys")"
 }
 
@@ -813,5 +842,68 @@ run_limited FAKE_GO_ATTEMPTS="$rec/created.yaml:pass"
 [ "$code" = 0 ] && [ -z "$sleeps" ] || fail "creates more than an hour old do not count (slept: $sleeps)"
 [ "$(tail -1 "$ledger" | cut -f2-)" = "$(printf '1\tproject/resource TestProject')" ] || fail "each run is added to the ledger: $(cat "$ledger")"
 ok "rate limit: a test waits until its creates keep 20 in any rolling hour"
+
+# --- the workspace notification setting (w10/m1182) -----------------------------
+
+# notifications/resource's TestNotificationResource starts by reading Render's
+# default (email on, failure notifications), so the harness sets it for that
+# test alone and then puts back the value it read. logstreams/resource has a
+# test of the same name that leaves the setting alone. The `go` shim logs the
+# setting each test ran under.
+provider="$work/terraform-provider-render/internal/provider"
+for p in notifications logstreams; do
+  mkdir -p "$provider/$p/resource"
+  cat >"$provider/$p/resource/resource_test.go" <<'GO'
+package resource_test
+
+func TestNotificationResource(t *testing.T) {
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: th.SetupRecordingProvider(t, "notifications_resource_cassette")})
+}
+GO
+done
+export FAKE_GO_OWNER_LOG="$tmp/owner.log"
+saved="$work/state/owner-notifications.json"
+set_owner() { curl -sf -X POST "$api/control/owner?email=$1&level=$2" >/dev/null; }
+run_package() {
+  : >"$FAKE_GO_OWNER_LOG"
+  run_verify "$@"
+  owner="$(curl -sf "$api/control/owner")"
+  during="$(cat "$FAKE_GO_OWNER_LOG")"
+}
+
+set_owner true none
+run_package notifications env
+[ "$code" = 0 ] || fail "a passing notifications run should exit 0 (got $code: $out)"
+[ "$during" = "notifications/resource true failure" ] ||
+  fail "TestNotificationResource should run under Render's default, email on and failure: $during"
+jq -e '.emailEnabled == true and .notificationsToSend == "none" and (.patches | length) == 2' <<<"$owner" >/dev/null ||
+  fail "the run should put back None, the value it read, in one PATCH after the test: $owner"
+[ ! -e "$saved" ] || fail "the saved setting should be removed once restored"
+grep -qxF '| notifications/resource | TestNotificationResource | bex | PASS | 1 | - |' <<<"$out" || fail "the test's row should be printed: $out"
+ok "notification setting: Render's default for TestNotificationResource, the value read put back after it"
+
+set_owner false all
+run_package notifications env FAKE_GO_FAIL=1
+[ "$code" = 1 ] && [ "$during" = "notifications/resource true failure" ] ||
+  fail "a failing TestNotificationResource should fail the run under Render's default (got $code, $during: $out)"
+jq -e '.emailEnabled == false and .notificationsToSend == "all"' <<<"$owner" >/dev/null ||
+  fail "both fields read before the test should be put back after a failing test: $owner"
+ok "notification setting: both fields put back after a failing test"
+
+set_owner true none
+curl -sf -X POST "$api/control/forbid?collection=services" >/dev/null
+run_package notifications env
+curl -sf -X POST "$api/control/forbid?collection=services&off=1" >/dev/null
+[ "$code" != 0 ] && [ -z "$during" ] && grep -q "GET /services answered 403" "$work/logs/notifications.sweep" ||
+  fail "the refused snapshot should stop the run before the test (got $code, $during: $out)"
+jq -e '.notificationsToSend == "none" and (.patches | length) == 2' <<<"$owner" >/dev/null && [ ! -e "$saved" ] ||
+  fail "the exit trap should put back the value read when an error stops the run: $owner"
+ok "notification setting: put back by the exit trap when an error stops the run"
+
+set_owner true none
+run_package logstreams env
+[ "$code" = 0 ] && [ "$during" = "logstreams/resource true none" ] && jq -e '.patches == []' <<<"$owner" >/dev/null ||
+  fail "logstreams' TestNotificationResource should leave the setting alone (got $code, $during, $owner: $out)"
+ok "notification setting: logstreams/resource's test of the same name leaves it alone"
 
 echo "terraform-provider-verify: $pass checks passed"
