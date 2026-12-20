@@ -1347,7 +1347,7 @@ scalar cnpg_image "$cnpg_image"
 # upgrades, patch 0003 restores pg_ivm's views after them, and patch 0004 reads
 # each Cluster's RoleBinding and primary Lease before creating them. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.4-8465e401ab1963cf6d6c1b988c5e3b46b75d9bf8@sha256:76731a8c2bc94ce6ca82645b28dca7b86f4ee666747e1d0bfcfd0f594840d7a8'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.6-36945351f56d5991ebb6f0858f9381affeb0428f@sha256:8937872199ba9d4e148350d2c96104f66a29186f2f518b16098e2fc47645a16e'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")
