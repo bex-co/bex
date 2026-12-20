@@ -420,6 +420,9 @@ fi
 # the job excludes pull_request events entirely. This is defense in depth with
 # the repository's "Require approval for all external contributors" setting;
 # neither control substitutes for the other.
+#
+# Jobs that main's push runs repeat also skip `land/*` heads: /land gates those
+# locally and never waits for CI (ADR131).
 pull_request_workflows() {
   grep -lE '^  pull_request(_target)?:' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
 }

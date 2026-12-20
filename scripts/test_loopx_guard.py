@@ -1880,8 +1880,28 @@ class PushcheckTest(RemoteFixture):
 
     def test_hook_mode_ignores_other_branches_and_deletes(self) -> None:
         sha = self.git(self.repo, "rev-parse", "HEAD").strip()
-        lines = f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\nrefs/heads/main {'0' * 40} refs/heads/main {sha}\n"
+        lines = (
+            f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\n"
+            f"refs/heads/main {'0' * 40} refs/heads/main {sha}\n"
+            f"refs/heads/land/x {'0' * 40} refs/heads/land/x {sha}\n"
+        )
         self.assertEqual(self.check("--hook", stdin=lines).returncode, 0)
+
+    def test_hook_mode_gates_a_land_branch_like_main(self) -> None:
+        """/land pushes its PR branch, not main (ADR131): the same recorded pass is required."""
+        sha = self.git(self.repo, "rev-parse", "HEAD").strip()
+        line = f"refs/heads/land/abc {sha} refs/heads/land/abc {'0' * 40}\n"
+        self.assertIn("refusing the push to land/abc", self.refused("--hook", stdin=line))
+        self.record()
+        result = self.check("--hook", stdin=line)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_land_branch_is_judged_against_origin_main_not_its_old_head(self) -> None:
+        """A force-push that only adds board files over the old branch head is still gated on its code."""
+        old = self.git(self.repo, "rev-parse", "HEAD").strip()  # carries lego/code.go
+        self.local_commit(".pm/w2/135.md", "note\n", push=False)
+        new = self.git(self.repo, "rev-parse", "HEAD").strip()
+        self.refused("--hook", stdin=f"refs/heads/land/abc {new} refs/heads/land/abc {old}\n")
 
     def test_board_and_docs_only_pushes_are_exempt(self) -> None:
         self.git(self.repo, "reset", "-q", "--hard", "origin/main")

@@ -13,7 +13,7 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
 - Run your checks in the foreground and wait for them, with a long timeout where they need one. Never end your turn while a command of yours is still running in the background: the orchestrator would be woken by a result that is not one. The one exception is the ship gate, which can take 30 minutes while Bash caps a foreground command at 10: start it with `bash scripts/ship-gates.sh --detach origin/main` (it returns at once), poll `bash scripts/ship-gates.sh --status` every few minutes (exit 0 is a pass for the current `HEAD` tree, 1 failed or stale, 2 running, 3 never run; its `state=` and `exit=` lines are the verdict), and end no turn while it says `running`. Never pipe the gate through `tail`: read its exit status from `--status`. A rebase that changes `HEAD` makes the old pass stale, so `--detach` again.
 - Load `/land` and read [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md) once each. Read `/pm` by that path, never by loading a skill named `pm`, which can resolve to a user-level skill of the same name; every `/pm <subcommand>` below means that file. After that, follow the instructions already in your context instead of loading them again.
 - Never ask the user, and never wait for a confirmation. A question you cannot settle from evidence is a **block**, with exactly what is needed from whom as its gate.
-- Work in this checkout. Do not create a git worktree for the item or for a subagent: `/land` pushes `main` from here.
+- Work in this checkout. Do not create a git worktree for the item or for a subagent: `/land` lands `main` from here, through a PR branch it pushes without switching branches.
 - **You share this working tree with teammate sessions.**
   - Start from `main`. Uncommitted `.pm` board work you did not write is a teammate's filing, not a problem. If your item is itself such a filing, or one is still uncommitted when you land your outcome, commit it first as its own `docs(pm): file <items>` commit, separate from yours, so authorship stays legible. Never edit the content of an item you did not file except to record your verdict on it.
   - Before each board write, re-read the file you are about to edit (it may have changed since you last read it) and apply the smallest edit that lands your verdict.
@@ -56,7 +56,7 @@ Rules for triage:
   | **Duplicate with no unique content**: the surviving item covers it entirely and this note adds no findings of its own | **invalid** | `git rm`, cite the survivor's id |
   | **Duplicate or withdrawal that carries its own findings or history** | **done** | `done/`, append the survivor's id + date; never `git rm` history |
   | **Record-only**: a coverage record, sweep log, or audit trail documenting work already performed, with nothing left to implement | **done** | `done/`, append one line dating the closure |
-  | **Already fixed by someone else**: the premise held when filed but a commit since resolved it | **done** | `done/`, append the fixing commit SHA |
+  | **Already fixed by someone else**: the premise held when filed but a commit since resolved it | **done** | `done/`, append the fixing commit's SHA on `main` |
 
   If a note matches none of the shapes and none of the verdicts, prefer **blocked** with the ambiguity named. Parking is always available and never destroys information.
 
@@ -121,13 +121,14 @@ Then run `npx prettier@3.4.2 --write` on the markdown you touched outside `.pm/`
 
 ## 4. Ship it
 
-Before the first push in a clone, run `bash scripts/install-git-hooks.sh` (idempotent; it sets the clone-local `core.hooksPath` to `scripts/githooks`). Its `pre-push` hook runs `python3 scripts/loopx-guard.py pushcheck --hook` and refuses a push to `main` unless `ship-gates.sh` (detached or foreground) recorded a pass for the exact tree being pushed against `origin/main`. Run `python3 scripts/loopx-guard.py pushcheck` yourself ahead of `git push` to see the verdict early: exit 0 means the push will go. A refusal names what to run (`ship-gates.sh --detach origin/main`, then `--status`); never answer it with `--no-verify`, run the gate. Pushes that change only `.pm/`, `docs/` or markdown are exempt, and so is a tip commit whose body carries the `Gate not re-run after rebase: <why>` line rule in the list above allows.
+Before the first push in a clone, run `bash scripts/install-git-hooks.sh` (idempotent; it sets the clone-local `core.hooksPath` to `scripts/githooks`). Its `pre-push` hook runs `python3 scripts/loopx-guard.py pushcheck --hook` and refuses a push to `main` or to a `/land` PR branch (`land/*`) unless `ship-gates.sh` (detached or foreground) recorded a pass for the exact tree being pushed against `origin/main`. Run `python3 scripts/loopx-guard.py pushcheck` yourself ahead of `git push` to see the verdict early: exit 0 means the push will go. A refusal names what to run (`ship-gates.sh --detach origin/main`, then `--status`); never answer it with `--no-verify`, run the gate. Pushes that change only `.pm/`, `docs/` or markdown are exempt, and so is a tip commit whose body carries the `Gate not re-run after rebase: <why>` line rule in the list above allows.
 
 Invoke **`/land`** ([`.claude/skills/land/SKILL.md`](../land/SKILL.md)). Because you made the changes this session, `/land` runs session-aware: it stages exactly what you touched and writes the commit message from your knowledge.
 
 - **One outcome per ship.** Code and the item's own board move ship together; an outcome with no code (already met, blocked, deleted, promoted) ships alone as `docs(pm): <close|park|drop|promote> <target> — <one line>`. Never fold two items into one commit. A milestone large enough to need it may ship at task boundaries, provided every ship passes its gates and is self-contained.
-- `/land` ends at a successful push. It does not watch CI or the deploy, and neither do you: the orchestrator reads CI for your commits afterwards, and a workflow your push turns red comes back to the loop as a fix.
-- If `/land` surfaces a failure it cannot fix (a rebase conflict that needs the user, a rejected push), that is a block: report `outcome: blocked` with the failure in `notes`, and leave the board change unshipped in a named stash.
+- `/land` ends when its pull request is merged: it gates, has an independent reviewer audit the change, opens the PR and squash-merges it (ADR131). Your local commits never reach `main`; the squash commit it prints does. It does not watch CI or the deploy, and neither do you: the orchestrator reads CI for your commits afterwards, and a workflow your landing turns red comes back to the loop as a fix.
+- **A record that names your own landed commit ships second.** The squash commit exists only after the merge, so a ``pin must carry `<sha>` `` gate on your own code is two landings: first the code, with the item still open, then the board move with the SHA `/land` printed. A local SHA in such a gate never clears.
+- If `/land` surfaces a failure it cannot fix (a rebase conflict that needs the user, a rejected push, a reviewer blocker you could not resolve, a merge GitHub refuses), that is a block: report `outcome: blocked` with the failure in `notes`, and leave the board change unshipped in a named stash.
 
 What stops a ship is the push's **own** defect: `/land`'s real-DB backend suite or dashboard checks failing on your change. Fix that properly before pushing; it is never waived, and never worked around with `--no-verify` or by deleting, skipping, or weakening a check.
 
@@ -139,7 +140,7 @@ A red main is never a reason to stop or to hold commits locally (user decision 2
 2. **Fix it if you can, whatever the cause.** Fixing main is in scope for every workstream.
    - **Code or test failure** (yours or anyone's): make the smallest correct fix, with a regression test where one fits. Ship it alone as `fix(ci): …`, saying in the commit that it fixes red main, with `--fixes-red-main`.
    - **Flake or infra fault** (runner crash, emulation SIGSEGV, network, setup failure): rerun only the failed jobs (`gh run rerun <id> --failed`) in the background, and **do not wait for it**. If the same failure has repeated, land a repo-side root-cause fix: a retry, a pinned toolchain or runner setting, or splitting or caching the failing step. Ship that as `fix(ci): …` with `--fixes-red-main`. Never fix it by weakening a gate, deleting a test, skipping a job or changing a job's `runs-on` away from the GitHub-hosted labels `ubuntu-24.04-arm` and `ubuntu-latest` (`DO_NOT_DO.md` #CI-RUNNERS).
-3. **Resume immediately.** Ship the paused item's commits through `/land` right after the fix is pushed. Do not wait for the fix's own CI run.
+3. **Resume immediately.** Ship the paused item's commits through `/land` right after the fix is merged. Do not wait for the fix's own CI run.
 4. **If it cannot be fixed now, ship anyway.** That covers a fix that needs credentials, runner or host access, or a decision only the user has; a stale red that has nothing left to fix; or a flake still in flight. Ship the paused item's commits without waiting, and record the red run, its cause and what you tried in `notes`.
 
 List a `fix(ci)` commit in `commits` like any other, so the orchestrator watches its CI too.
@@ -177,7 +178,7 @@ Your final message is this block instead of LOOPX-RESULT, and nothing else:
 LOOPX-ROUTINE
 routine: <name>
 result: found|empty|failed
-commits: <short SHA, comma-separated; - if none>
+commits: <the squash commit of each landing, as /land printed it, comma-separated; - if none>
 followups:
 - <one line per follow-up: problem, evidence, paths, testable end state; or - if none>
 notes: <at most two lines: skipped candidates and why, flakes, stash name>
@@ -203,7 +204,7 @@ Your final message is exactly this block and nothing else. Everything worth keep
 LOOPX-RESULT
 item: <wN>/<id>
 outcome: shipped|closed|blocked|dropped|promoted
-commits: <short SHA, comma-separated; - if none>
+commits: <the squash commit of each landing, as /land printed it, comma-separated; - if none>
 gate: <exactly what is needed from whom; - unless blocked>
 promoted_to: <the new milestone, e.g. w4/m415; - unless promoted>
 decisions: <- if none; otherwise nothing after the colon, and one "- " line per decision under it>
