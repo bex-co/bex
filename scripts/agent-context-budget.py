@@ -39,6 +39,12 @@ SKILL_DESCRIPTION_MAX = 250
 LOADED_DESCRIPTIONS_MAX = 6144
 
 INSTRUCTION_NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+SKILL_FILE = re.compile(r"^\.claude/skills/([^/]+)/")
+
+
+def measured(path):
+    """Whether the budget reads this file's size: an instruction file or a skill's file."""
+    return os.path.basename(path) in INSTRUCTION_NAMES or SKILL_FILE.match(path) is not None
 
 
 class Tree:
@@ -50,24 +56,31 @@ class Tree:
 
     def __init__(self, root, rev=None):
         self.root, self.rev = root, rev
-        self._sizes = None
+        self._paths = None
+        self._sizes = {}
         if rev:
+            # Names and types only. A size (ls-tree -l) needs the blob, and a
+            # partial clone (scripts.yml checks out blob:none without .pm/)
+            # fetches each missing blob in a request of its own: over the
+            # whole tree that ran past the job's 35 minutes.
             out = subprocess.run(
-                ["git", "-C", root, "ls-tree", "-r", "-l", "-z", rev],
+                ["git", "-C", root, "ls-tree", "-r", "-z", "--format=%(objecttype) %(path)", rev],
                 check=True, capture_output=True,
             ).stdout.decode()
-            self._sizes = {}
-            for entry in out.split("\0"):
-                if not entry:
-                    continue
-                meta, path = entry.split("\t", 1)
-                _, kind, _, size = meta.split()
-                if kind == "blob":
-                    self._sizes[path] = int(size)
+            entries = (entry.split(" ", 1) for entry in out.split("\0") if entry)
+            self._paths = sorted(path for kind, path in entries if kind == "blob")
+
+    def _blob_sizes(self, paths):
+        out = subprocess.run(
+            ["git", "-C", self.root, "cat-file", "--batch-check=%(objectsize)"],
+            input="".join(f"{self.rev}:{p}\n" for p in paths).encode(),
+            check=True, capture_output=True,
+        ).stdout.decode().splitlines()
+        return dict(zip(paths, (int(size) for size in out), strict=True))
 
     def paths(self):
-        if self._sizes is not None:
-            return sorted(self._sizes)
+        if self._paths is not None:
+            return self._paths
         out = subprocess.run(
             ["git", "-C", self.root, "ls-files", "-z"],
             check=True, capture_output=True,
@@ -76,12 +89,18 @@ class Tree:
         return sorted(p for p in out.split("\0") if p and os.path.isfile(os.path.join(self.root, p)))
 
     def size(self, path):
-        if self._sizes is not None:
-            return self._sizes[path]
-        return os.path.getsize(os.path.join(self.root, path))
+        if self._paths is None:
+            return os.path.getsize(os.path.join(self.root, path))
+        if not self._sizes:
+            # One batch for every file the budget measures, the first time
+            # one is asked for; any other path is read on its own.
+            self._sizes = self._blob_sizes([p for p in self._paths if measured(p)])
+        if path not in self._sizes:
+            self._sizes.update(self._blob_sizes([path]))
+        return self._sizes[path]
 
     def read(self, path):
-        if self._sizes is not None:
+        if self._paths is not None:
             return subprocess.run(
                 ["git", "-C", self.root, "show", f"{self.rev}:{path}"],
                 check=True, capture_output=True,
@@ -117,7 +136,7 @@ def inventory(tree):
     vendored = set(json.loads(tree.read("skills-lock.json"))["skills"]) if "skills-lock.json" in paths else set()
     skill_bytes = {}
     for p in paths:
-        m = re.match(r"^\.claude/skills/([^/]+)/", p)
+        m = SKILL_FILE.match(p)
         if m:
             skill_bytes[m.group(1)] = skill_bytes.get(m.group(1), 0) + tree.size(p)
     skills = []

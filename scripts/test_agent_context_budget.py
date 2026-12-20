@@ -94,6 +94,31 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.problems(rev="HEAD"), [])
         self.assertEqual(len(self.problems()), 1)
 
+    def test_rev_mode_in_a_partial_clone_fetches_only_what_it_measures(self):
+        # scripts.yml checks out blob:none without .pm/. Reading every blob's
+        # size fetched the missing ones a request at a time, past the job's
+        # 35 minutes (2026-12-05 to 2026-12-20).
+        root = self.repo.root
+        self.repo.write("AGENTS.md", "# AGENTS.md\n")
+        self.repo.skill("land", "Push main. Use when the user runs /land.")
+        self.repo.write(".pm/notes.md", "unrelated\n")
+        subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], check=True)
+        subprocess.run(["git", "-C", root, "config", "uploadpack.allowFilter", "true"], check=True)
+        notes = subprocess.run(
+            ["git", "-C", root, "rev-parse", "HEAD:.pm/notes.md"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        with tempfile.TemporaryDirectory() as clone:
+            subprocess.run(
+                ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{root}", clone], check=True
+            )
+            self.assertEqual(budget.check(budget.Tree(clone, "HEAD")), [])
+            # --missing=print lists what the clone still lacks without fetching it.
+            missing = subprocess.run(
+                ["git", "-C", clone, "rev-list", "--objects", "--missing=print", "HEAD"],
+                check=True, capture_output=True, text=True,
+            ).stdout.split()
+            self.assertIn("?" + notes, missing)
+
     def test_total_loaded_descriptions_capped(self):
         each = budget.SKILL_DESCRIPTION_MAX
         for i in range(budget.LOADED_DESCRIPTIONS_MAX // each + 1):
