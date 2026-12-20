@@ -86,8 +86,8 @@ that fails three runs in a row drops to one try a day until a run succeeds.
 while the board poll is backed off; board work still wins whenever both are
 ready. Run state stays in `.git/loopx/`, never on the public board.
 
-`/land` ends at the merge and nobody reads CI for that commit afterwards, so
-the guard does: `outcome` records the commits a worker landed, and `board` and
+`/land` ends at the push and nobody reads CI for that commit afterwards, so
+the guard does: `outcome` records the commits a worker pushed, and `board` and
 `wait` ask `gh` whether one of those commits is where a workflow on main first
 went red. Only push-triggered runs are read: a scheduled run's head is
 whatever main was at the time, which says nothing about who broke it. Red
@@ -120,10 +120,8 @@ Modes:
                                 (state=passed, base=origin/main) for the tree
                                 of HEAD; with --hook, for each ref the git
                                 pre-push hook pipes in on stdin that updates
-                                main or a /land PR branch (land/*, judged
-                                against origin/main; ADR131). A push that
-                                changes only .pm/, docs/ or markdown is
-                                exempt (w2/134)
+                                main. A push that changes only .pm/, docs/ or
+                                markdown is exempt (w2/134)
     loopx-guard.py settle       clear the in-flight mark by hand
     loopx-guard.py routine-due <wN>
                                 the next due routine on origin/main (JSON)
@@ -1682,12 +1680,11 @@ def cmd_hook() -> None:
     print(json.dumps({"decision": "block", "reason": note + reason}))
 
 
-# --- pushcheck (w2/134): no push to main or a /land PR branch without a recorded gate pass ---
+# --- pushcheck (w2/134): no push to main without a recorded gate pass ---------
 
 SHIP_GATES = pathlib.Path(__file__).resolve().parent / "ship-gates.sh"
 GATE_WAIVER = "Gate not re-run after rebase:"  # the documented worker.md escape
 ZERO_SHA = "0" * 40
-LAND_BRANCH = "refs/heads/land/"  # /land's PR branches (ADR131)
 GATE_BASES = ("origin/main", "refs/remotes/origin/main")
 
 
@@ -1758,25 +1755,19 @@ def cmd_pushcheck(args: list[str]) -> None:
     if args not in ([], ["--hook"]):
         usage()
     if args:
-        pushes = []
+        pairs = []
         for line in sys.stdin.read().splitlines():
             fields = line.split()
-            if len(fields) != 4 or fields[1] == ZERO_SHA:
-                continue
-            if fields[2] == "refs/heads/main":
-                pushes.append((fields[1], fields[3], "main"))
-            elif fields[2].startswith(LAND_BRANCH):
-                # A /land PR branch merges into main (ADR131): judge it against
-                # origin/main, whatever the branch held before a force-push.
-                pushes.append((fields[1], ZERO_SHA, fields[2].removeprefix("refs/heads/")))
+            if len(fields) == 4 and fields[2] == "refs/heads/main" and fields[1] != ZERO_SHA:
+                pairs.append((fields[1], fields[3]))
     else:
         head = push_git("rev-parse", "HEAD").stdout.strip()
         remote = push_git("rev-parse", "--verify", "-q", "origin/main").stdout.strip() or ZERO_SHA
-        pushes = [(head, remote, "main")] if head else []
-    for local, remote, target in pushes:
+        pairs = [(head, remote)] if head else []
+    for local, remote in pairs:
         reason = pushcheck_refusal(local, remote)
         if reason:
-            print(f"pushcheck: refusing the push to {target}: {reason}", file=sys.stderr)
+            print(f"pushcheck: refusing the push to main: {reason}", file=sys.stderr)
             sys.exit(1)
     sys.exit(0)
 

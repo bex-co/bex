@@ -1,7 +1,6 @@
 #!/bin/sh
-# pre-push (w2/134): refuse a push to main or to a /land PR branch (land/*,
-# ADR131) whose tree has no recorded passing `ship-gates.sh` run. Installed by
-# `bash scripts/install-git-hooks.sh`.
+# pre-push (w2/134): refuse a push to main whose tree has no recorded passing
+# `ship-gates.sh` run. Installed by `bash scripts/install-git-hooks.sh`.
 # The refusal names what to run; do not bypass it, run the gate. A push that
 # changes only .pm/, docs/ or markdown, and one whose tip commit body carries
 # the `Gate not re-run after rebase: <why>` line, are let through.

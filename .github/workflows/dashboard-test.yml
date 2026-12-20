@@ -99,7 +99,7 @@ concurrency:
 jobs:
   dashboard:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-arm
     # Runs can still be reporting passing files at 30 minutes, before the
     # production build. Keep a bound below the 47-minute silent Vitest stall
