@@ -623,7 +623,9 @@ class CriPartialTimestampTest(unittest.TestCase):
 class PlatformLogsTest(unittest.TestCase):
     """w7/m157: bex-api, the operator manager, the SSH gateway and every
     opensandbox-system pod ship as type=platform under a closed service=
-    vocabulary; other bex-system components stay out."""
+    vocabulary; other bex-system components stay out. w10/m1183: so do the
+    cluster autoscaler and the node fence in bex-capi and CAPH in
+    caph-system, the autoscaler's klog lines with their own severity."""
 
     def test_core_services_collected_with_closed_labels(self):
         def pod(ns, name, container, **labels):
@@ -650,9 +652,27 @@ class PlatformLogsTest(unittest.TestCase):
              "opensandbox controller marker"),
             (pod("opensandbox-system", "opensandbox-server-1", "server", app_kubernetes_io_name="opensandbox-server"),
              "opensandbox server marker"),
+            # The node capacity path (w10/m1183), with the 2026-12-15 refusal.
+            (pod("bex-capi", "cluster-autoscaler-clusterapi-cluster-autoscaler-6c7d8-qwert",
+                 "clusterapi-cluster-autoscaler", app_kubernetes_io_name="clusterapi-cluster-autoscaler",
+                 app_kubernetes_io_instance="cluster-autoscaler"),
+             "W1215 04:40:02.512345       1 clusterstate.go:337] Disabling scale-up for node group "
+             "MachineDeployment/bex-capi/bex-tenant-0 until 2026-12-15 04:45:02; errorClass=Other; errorCode=timeout"),
+            (pod("bex-capi", "cluster-autoscaler-clusterapi-cluster-autoscaler-6c7d8-qwert",
+                 "clusterapi-cluster-autoscaler", app_kubernetes_io_name="clusterapi-cluster-autoscaler"),
+             "I1215 04:24:02.400000       1 executor.go:164] Scale-up: setting group "
+             "MachineDeployment/bex-capi/bex-tenant-0 size to 8"),
+            (pod("bex-capi", "bex-node-fence-5d9c7-abcde", "fence", app_bex_co_component="node-fence"),
+             '2026-12-15T04:24:00Z\tINFO\tm1183-node-fence-marker'),
+            (pod("caph-system", "caph-controller-manager-7f9b8-zxcvb", "manager", control_plane="controller-manager"),
+             '{"level":"ERROR","time":"2026-12-15T04:24:31.000Z","message":"failed to create HCloud server '
+             '\\"bex-tenant-0-m1183\\" in \\"fsn1\\" (type \\"cx33\\"): error during placement '
+             '(resource_unavailable, 0a1b2c3d)"}'),
+            (pod("bex-capi", "capi-unlisted-1", "manager", control_plane="controller-manager"),
+             "m1183-unlisted-bex-capi-pod-must-not-ship"),
         ]
         actual, output = run_pipeline(self, "platform_logs", [line for _, line in pods], "platform",
-                                      relabel=("platform_pods", [meta for meta, _ in pods]), expect=8)
+                                      relabel=("platform_pods", [meta for meta, _ in pods]), expect=12)
         want = {
             pods[0][1]: ("bex-api", "bex-system", "bex-api-1", "api", "unknown"),
             pods[1][1]: ("operator", "bex-system", "bex-controller-manager-1", "manager", "error"),
@@ -662,6 +682,12 @@ class PlatformLogsTest(unittest.TestCase):
             pods[6][1]: ("ssh-gateway", "bex-system", "bex-ssh-gateway-1", "ssh-gateway", "unknown"),
             pods[7][1]: ("opensandbox", "opensandbox-system", "osb-controller-manager-1", "manager", "unknown"),
             pods[8][1]: ("opensandbox", "opensandbox-system", "opensandbox-server-1", "server", "unknown"),
+            pods[9][1]: ("cluster-autoscaler", "bex-capi", "cluster-autoscaler-clusterapi-cluster-autoscaler-6c7d8-qwert",
+                         "clusterapi-cluster-autoscaler", "warning"),
+            pods[10][1]: ("cluster-autoscaler", "bex-capi", "cluster-autoscaler-clusterapi-cluster-autoscaler-6c7d8-qwert",
+                          "clusterapi-cluster-autoscaler", "info"),
+            pods[11][1]: ("node-fence", "bex-capi", "bex-node-fence-5d9c7-abcde", "fence", "info"),
+            pods[12][1]: ("caph", "caph-system", "caph-controller-manager-7f9b8-zxcvb", "manager", "error"),
         }
         self.assertEqual(set(actual), set(want), f"unexpected platform lines:\n{output}")
         for line, (service, ns, pod_name, container, level) in want.items():

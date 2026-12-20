@@ -1572,7 +1572,74 @@ groups:
           severity: critical
         annotations:
           summary: "Tenant pod {{ $labels.namespace }}/{{ $labels.pod }} cannot be scheduled"
-          description: "Tenant pools are full or the autoscaler cannot add a node. Debug: kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}. Runbook: docs/ADR010-observability.md#tenant-capacity"
+          description: "Tenant pools are full or the autoscaler cannot add a node; ClusterAutoscalerScaleUpFailed and HetznerServerCreateRefused name the pool, its server type and the reason. Debug: kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+      # A failed scale-up names its cause (w10/m1183). The page above says a
+      # tenant pod cannot be placed; the next two warnings say why. Each keeps
+      # firing for a day after the failure ends, so the next morning's digest
+      # lists it even though the machine health check deletes a refused
+      # Machine within 16 minutes: 25h, because two digest windows are 25h
+      # apart when the clocks fall back.
+      #
+      # Hetzner refused the server CAPH asked for: a stock-out
+      # (resource_unavailable, ADR053) or a project limit
+      # (resource_limit_exceeded). `error` is Hetzner's code, which the
+      # kube-state-metrics scrape keeps from the condition's message;
+      # `reason` is CAPH's.
+      - alert: HetznerServerCreateRefused
+        expr: |
+          max by (pool, server_type, error, reason) (
+            label_replace(
+              bex_caph_hcloudmachine_server_create_succeeded == 0,
+              "pool", "$1", "control_plane", "(.+)"
+            )
+          )
+        for: 2m
+        keep_firing_for: 25h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hetzner refused a {{ $labels.server_type }} server for {{ $labels.pool }}: {{ or $labels.error $labels.reason }}"
+          description: "CAPH could not create a {{ $labels.server_type }} server for {{ $labels.pool }}: Hetzner answered {{ or $labels.error \"no error code\" }} (CAPH reason {{ $labels.reason }}). resource_unavailable is a stock-out of that type in the pool's location: the pool cannot grow until Hetzner restocks it or the pool moves to another type (docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out). resource_limit_exceeded is a project limit, shared vCPUs or primary IPs, raised in the Hetzner Console. Pods that need this pool stay Pending meanwhile. Read: kubectl -n bex-capi get hcloudmachines -o wide, and CAPH's log in Loki: {namespace=\"caph-system\", service=\"caph\"} |= \"failed to create HCloud server\". Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+      # The autoscaler backed a pool off after a failed scale-up. `reason` is
+      # its error code: timeout (the new nodes did not register within 15
+      # minutes, as when Hetzner refuses their servers), ProvisioningFailed
+      # (CAPI marked a Machine failed), cloudProviderError or apiCallError.
+      # The pool's server type comes from its HCloudMachines when it has any.
+      - record: bex:cluster_autoscaler_pool_backoff
+        expr: |
+          label_replace(
+            max by (node_group, reason) (cluster_autoscaler_node_group_backoff_status == 1),
+            "pool", "$1", "node_group", "[^/]+/[^/]+/(.+)"
+          )
+      - alert: ClusterAutoscalerScaleUpFailed
+        expr: |
+          (
+            bex:cluster_autoscaler_pool_backoff
+            * on (pool) group_left (server_type)
+              topk by (pool) (1, max by (pool, server_type) (bex_caph_hcloudmachine_server_create_succeeded) * 0 + 1)
+          )
+          or on (pool, reason) bex:cluster_autoscaler_pool_backoff
+        for: 2m
+        keep_firing_for: 25h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The cluster autoscaler could not grow {{ $labels.pool }}{{ with $labels.server_type }} ({{ . }}){{ end }}: {{ $labels.reason }}"
+          description: "A scale-up of {{ $labels.pool }} failed with {{ $labels.reason }}, so the autoscaler backed the pool off: it does not try the pool again for 5 to 30 minutes, doubling each time, and pods that need it stay Pending. timeout: the new nodes did not register within 15 minutes, as when Hetzner refuses their servers (HetznerServerCreateRefused then names Hetzner's error). ProvisioningFailed: CAPI marked a Machine failed. cloudProviderError or apiCallError: the autoscaler could not resize the MachineDeployment. Read the autoscaler's log in Loki: {namespace=\"bex-capi\", service=\"cluster-autoscaler\"} |= \"{{ $labels.pool }}\", and kubectl -n bex-capi get machines -l cluster.x-k8s.io/deployment-name={{ $labels.pool }}. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+      # The warning above is blind without the autoscaler's metrics.
+      - alert: ClusterAutoscalerMetricsMissing
+        expr: |
+          sum(absent(up{job="cluster-autoscaler"}))
+          or (max(up{job="cluster-autoscaler"}) == 0)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The cluster autoscaler's metrics are unavailable"
+          description: "Prometheus has not scraped the cluster autoscaler (target cluster-autoscaler-clusterapi-cluster-autoscaler.bex-capi.svc:8085, job cluster-autoscaler) for 15 minutes, so ClusterAutoscalerScaleUpFailed cannot see a failed scale-up. Check kubectl -n bex-capi get deploy,pods -l app.kubernetes.io/instance=cluster-autoscaler and the Prometheus target. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
       # Base-backup age (w3/m174, ADR031 §Base-backup age).
       - alert: PostgresBaseBackupStale

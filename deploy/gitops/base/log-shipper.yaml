@@ -169,6 +169,15 @@
 # beside the ~3 GB every other stream keeps.
 # The SSH gateway and opensandbox-system ship with the other platform pods.
 #
+# NODE CAPACITY PATH (w10/m1183): the cluster autoscaler
+# (service=cluster-autoscaler) and the node fence (service=node-fence) in
+# bex-capi, and CAPH in caph-system (service=caph), ship with the platform
+# pods too. At the autoscaler's chart default verbosity the pod's own log
+# reached back about five minutes, so a failed scale-up had to be rebuilt by
+# hand from events; it now runs at --v=2 (infra/clusterapi/autoscaler-values.yaml)
+# and Loki keeps it for 30 days. Its klog lines carry their severity in their
+# first letter, which platform_logs reads.
+#
 # RENDER SANDBOX PODS (w1/m757, ADR104 § Sandbox logs): the render_sandbox_pods
 # pipeline is what a sandbox group's logs read (Render's list-logs `sandbox`
 # filter and the drawer's Logs tab). bex-api's exec wrapper copies each
@@ -535,13 +544,16 @@ spec:
                 // bex-api + operator manager pods (w7/m157), whose logs were
                 // otherwise lost with every replaced replica, and the SSH
                 // gateway + every opensandbox-system pod, which exec into and
-                // run the agent sandboxes. Closed service= vocabulary is
-                // stamped below; bex-system's other components (activator,
-                // proxies, egress meter) stay out.
+                // run the agent sandboxes. And the node capacity path
+                // (w10/m1183, NODE CAPACITY PATH above): the cluster
+                // autoscaler and the node fence in bex-capi, and every
+                // caph-system pod. Closed service= vocabulary is stamped
+                // below; bex-system's other components (activator, proxies,
+                // egress meter) stay out.
                 rule {
                   source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_bex_co_component", "__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_control_plane"]
                   separator     = ";"
-                  regex         = "dashboard;.*|bex-registry;.*|bex-system;static-server;.*|bex-system;;bex-api;.*|bex-system;;[^;]*;controller-manager|bex-system;;bex-ssh-gateway;.*|opensandbox-system;.*"
+                  regex         = "dashboard;.*|bex-registry;.*|bex-system;static-server;.*|bex-system;;bex-api;.*|bex-system;;[^;]*;controller-manager|bex-system;;bex-ssh-gateway;.*|opensandbox-system;.*|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*"
                   action        = "keep"
                 }
                 rule {
@@ -593,6 +605,26 @@ spec:
                   regex         = "opensandbox-system"
                   target_label  = "service"
                   replacement   = "opensandbox"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  separator     = ";"
+                  regex         = "bex-capi;clusterapi-cluster-autoscaler"
+                  target_label  = "service"
+                  replacement   = "cluster-autoscaler"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_bex_co_component"]
+                  separator     = ";"
+                  regex         = "bex-capi;node-fence"
+                  target_label  = "service"
+                  replacement   = "node-fence"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  regex         = "caph-system"
+                  target_label  = "service"
+                  replacement   = "caph"
                 }
                 rule {
                   source_labels = ["__meta_kubernetes_pod_name"]
@@ -679,9 +711,16 @@ spec:
                   expression = "^\\S+\\t(?P<zap_level>[A-Z]+)\\t"
                 }
 
+                // The cluster autoscaler logs klog text lines, whose first
+                // letter is the severity: "<I|W|E|F>MMDD hh:mm:ss.micros ..."
+                // (w10/m1183).
+                stage.regex {
+                  expression = "^(?P<klog_level>[IWEF])\\d{4} \\d{2}:\\d{2}:\\d{2}\\.\\d+ "
+                }
+
                 stage.template {
                   source   = "level"
-                  template = "{{ "{{" }} $l := ToLower (or .Value .severity .zap_level) {{ "}}" }}{{ "{{" }} if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"critical\") (eq $l \"crit\") (eq $l \"alert\") (eq $l \"emergency\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") {{ "}}" }}warning{{ "{{" }} else if or (eq $l \"info\") (eq $l \"notice\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}unknown{{ "{{" }} end {{ "}}" }}"
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity .zap_level .klog_level) {{ "}}" }}{{ "{{" }} if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"critical\") (eq $l \"crit\") (eq $l \"alert\") (eq $l \"emergency\") (eq $l \"e\") (eq $l \"f\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"w\") {{ "}}" }}warning{{ "{{" }} else if or (eq $l \"info\") (eq $l \"notice\") (eq $l \"i\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}unknown{{ "{{" }} end {{ "}}" }}"
                 }
 
                 stage.static_labels {

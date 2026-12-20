@@ -23,13 +23,17 @@ def yaml_objects(source, selector="."):
 
 
 def render_application(app, chart, temporary):
-    helm = app["spec"]["source"]["helm"]
+    helm = (app["spec"].get("source") or app["spec"]["sources"][0])["helm"]
     values_file = temporary / "values.yaml"
     # Argo chooses one inline representation; valuesObject replaces values.
     values_file.write_text(json.dumps(helm["valuesObject"]) if helm.get("valuesObject") is not None
                            else helm.get("values", ""))
-    command = ["helm", "template", helm["releaseName"], chart, "-n", "monitoring",
-               "-f", str(values_file)]
+    command = ["helm", "template", helm["releaseName"], chart, "-n", app["spec"]["destination"]["namespace"]]
+    # A multi-source Application's $values ref is this repository; inline
+    # values apply after its files, as Argo layers them.
+    for path in helm.get("valueFiles", []):
+        command.extend(["-f", str(ROOT / path.removeprefix("$values/"))])
+    command.extend(["-f", str(values_file)])
     for parameter in helm.get("parameters", []):
         command.extend(["--set-string" if parameter.get("forceString") else "--set",
                         f'{parameter["name"]}={parameter["value"]}'])
@@ -198,6 +202,67 @@ def relabel(rules, labels):
         else:
             raise AssertionError(f"Unexercised metric relabel action: {action}")
     return labels
+
+
+def verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources):
+    """A failed scale-up names its cause (w10/m1183). Prometheus scrapes the
+    Service the locked autoscaler chart renders, the autoscaler exports its
+    per-pool backoff gauge, and kube-state-metrics reads each HCloudMachine's
+    ServerCreateSucceeded condition, of which the scrape keeps only Hetzner's
+    error code."""
+    app = next(app for app in apps if app["metadata"]["name"] == "cluster-autoscaler")
+    namespace = app["spec"]["destination"]["namespace"]
+    objects = yaml_objects(render_application(app, charts["cluster-autoscaler"], temporary))
+    # The chart passes its flags in the container's command.
+    args = next(obj for obj in objects if obj["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert "--emit-per-nodegroup-metrics=true" in args, \
+        "ClusterAutoscalerScaleUpFailed reads cluster_autoscaler_node_group_backoff_status, a per-pool gauge"
+    assert "--v=2" in args, "v=2 keeps scale-up decisions and failures without the main loop's chatter"
+    jobs = {job["job_name"]: job for job in prometheus["scrape_configs"]}
+    targets = {f'{svc["metadata"]["name"]}.{namespace}.svc:{port["port"]}'
+               for svc in objects if svc["kind"] == "Service" for port in svc["spec"]["ports"]}
+    autoscaler = jobs["cluster-autoscaler"]
+    assert autoscaler["static_configs"] == [{"targets": sorted(targets)}] and len(targets) == 1, \
+        f"The cluster-autoscaler scrape must name the chart's Service {targets}"
+    assert relabel(autoscaler["metric_relabel_configs"], {"__name__": "cluster_autoscaler_node_group_backoff_status"})
+    assert relabel(autoscaler["metric_relabel_configs"], {"__name__": "go_goroutines"}) is None
+
+    ksm_rules = [rule for obj in yaml_objects(resources, 'select(.kind == "ClusterRole")')
+                 if obj["metadata"]["name"] == "prometheus-kube-state-metrics" for rule in obj["rules"]]
+    assert any("infrastructure.cluster.x-k8s.io" in rule["apiGroups"] and "hcloudmachines" in rule["resources"]
+               and {"list", "watch"} <= set(rule["verbs"]) for rule in ksm_rules), \
+        "kube-state-metrics must list and watch HCloudMachines"
+    crs = next(cm["data"]["config.yaml"] for cm in yaml_objects(resources, 'select(.kind == "ConfigMap")')
+               if cm["metadata"]["name"] == "prometheus-kube-state-metrics-customresourcestate-config")
+    hcloud = next(res for res in yaml_objects(crs)[0]["spec"]["resources"]
+                  if res["groupVersionKind"]["kind"] == "HCloudMachine")
+    assert hcloud["metricNamePrefix"] == "bex_caph_hcloudmachine"
+    assert hcloud["labelsFromPath"]["pool"] == ["metadata", "labels", "cluster.x-k8s.io/deployment-name"]
+    gauge = hcloud["metrics"][0]["each"]["gauge"]
+    assert gauge["path"] == ["status", "conditions", "[type=ServerCreateSucceeded]"] and gauge["valueFrom"] == ["status"]
+
+    # CAPH v1.1.7's messages (pkg/services/hcloud/server/server.go): Hetzner's
+    # error ends "(<code>, <correlation id>)", or "(<code>)" without one.
+    ksm = jobs["kube-state-metrics"]["metric_relabel_configs"]
+    series = {"__name__": "bex_caph_hcloudmachine_server_create_succeeded", "namespace": "bex-capi",
+              "name": "bex-tenant-0-k135-cx33-q2x7w", "pool": "bex-tenant-0", "server_type": "cx33"}
+    machine = 'failed to create HCloud server "bex-tenant-0-k135-cx33-q2x7w" in "fsn1" (type "cx33")'
+    for message, code in [
+        (f"Server creation failed with an irrecoverable error: {machine}: error during placement "
+         "(resource_unavailable, 6c3f1a2b9d). If the requested resources (server type or location) become "
+         "available again, delete the Machine to trigger a new creation attempt.", "resource_unavailable"),
+        (f"{machine}: shared core limit exceeded (resource_limit_exceeded, 0a1b2c3d)", "resource_limit_exceeded"),
+        (f"{machine}: server type unavailable (invalid_input)", "invalid_input"),
+        ('Placement group "tenant-0" does not exist in cluster', None),
+        ("", None),
+    ]:
+        stored = relabel(ksm, dict(series, reason="ServerCreateFailedReason", condition_message=message))
+        want = dict(series, reason="ServerCreateFailedReason")
+        if code:
+            want["error"] = code
+        assert stored == want, f"{message!r}: stored {stored}, want {want}"
+    other = {"__name__": "kube_pod_info", "namespace": "bex-capi", "pod": "p"}
+    assert relabel(ksm, other) == other, "The kube-state-metrics relabel touches only the HCloudMachine series"
 
 
 def verify_datastore_activity_scrapes(prometheus):
@@ -549,7 +614,7 @@ def main():
         temporary = Path(directory)
         charts = {name: subprocess.check_output(
             ["bash", "scripts/ops/helm-artifact.sh", "pull", name, directory], text=True, cwd=ROOT,
-        ).strip() for name in ("prometheus", "alloy", "loki")}
+        ).strip() for name in ("prometheus", "alloy", "loki", "cluster-autoscaler")}
         for environment in ("prod", "local"):
             rendered = subprocess.check_output(
                 ["kubectl", "kustomize", f"deploy/gitops/overlays/{environment}"],
@@ -617,6 +682,7 @@ def main():
             verify_log_metric_filtering(alloy, loki)
             verify_datastore_activity_scrapes(prometheus)
             verify_sandbox_pod_scrape(prometheus)
+            verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources)
             (temporary / "platform_gitops_expected.yml").write_text(config["platform_gitops_expected.yml"])
             fixture = {
                 "rule_files": ["platform_gitops_expected.yml"],

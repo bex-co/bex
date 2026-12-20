@@ -2339,6 +2339,20 @@ if [ -f "$LOGSHIP" ]; then
       || { echo "FAIL: log-shipper.yaml core-service platform retention lost required rule: $required" >&2; fail=1; }
   done
 
+  # Node capacity evidence (w10/m1183): the cluster autoscaler, the node fence
+  # and CAPH ship as type=platform, so a failed scale-up and Hetzner's refusal
+  # can be read days later. Behavior test: scripts/test_log_shipper.py.
+  echo "==> $LOGSHIP node capacity platform retention (w10/m1183)"
+  for required in \
+    '|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*"' \
+    'replacement   = "cluster-autoscaler"' \
+    'replacement   = "node-fence"' \
+    'replacement   = "caph"' \
+    '(?P<klog_level>[IWEF])'; do
+    grep -qF "$required" <<<"$vals" \
+      || { echo "FAIL: log-shipper.yaml node capacity platform retention lost required rule: $required" >&2; fail=1; }
+  done
+
   # Platform edge-host retention (w5/053, ADR088 §6): the w4/m88 RequestHost
   # allowlist must also keep api/oauth/auth/obs.bex.co, each under its FIXED
   # bounded namespace/service pair (the '}}<value>{{' literals are the Helm-

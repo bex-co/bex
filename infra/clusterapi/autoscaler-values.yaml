@@ -65,3 +65,13 @@ extraArgs:
   # evicted anyway, so this only delays a scale-down, never stops it.
   # scripts/clusterapi-validate.sh holds the floor.
   node-delete-delay-after-taint: 5m
+  # A failed scale-up names its cause (w10/m1183). The chart's default --v=4
+  # logs the whole main loop every 10s, so the pod's own log reached back
+  # about 5 minutes. v=2 still logs every scale-up decision (V0/V1), every
+  # failure and backoff (warnings), and why a pending pod fits no pool (V2);
+  # the log shipper keeps it in Loki for 30 days.
+  v: 2
+  # Per-pool gauges, node_group_backoff_status among them:
+  # ClusterAutoscalerScaleUpFailed reads which pool a failed scale-up backed
+  # off and why. scripts/test_platform_metrics.py holds both flags.
+  emit-per-nodegroup-metrics: true

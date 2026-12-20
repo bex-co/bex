@@ -1,0 +1,168 @@
+# w10/m1183: a failed scale-up names its cause. Replays 2026-12-15: the
+# autoscaler scaled bex-tenant-0 7→8, Hetzner refused the cx33
+# (resource_unavailable), the machine health check deleted the Machine at
+# 15 minutes and the pool sat in backoff; bex-tenant-xl's cx53 hit the
+# project's shared-core limit at the same time. A successful scale-up, a
+# refusal that clears within a minute and a scraped autoscaler stay quiet.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: the 2026-12-15 refusal names pool, type and Hetzner's error, and stays a day
+    interval: 1m
+    input_series:
+      # The refused surge, deleted by the machine health check at 15m.
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-tenant-0-k135-cx33-q2x7w",pool="bex-tenant-0",server_type="cx33",reason="ServerCreateFailedIrrecoverableError",error="resource_unavailable"}
+        values: 0x14 stale
+      # One of the pool's seven running nodes.
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-tenant-0-k135-cx33-a1b2c",pool="bex-tenant-0",server_type="cx33"}
+        values: 1x1700
+      - series: cluster_autoscaler_node_group_backoff_status{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0",reason=""}
+        values: 0x15 _x10 0x1700
+      - series: cluster_autoscaler_node_group_backoff_status{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0",reason="timeout"}
+        values: _x15 1x10 0x1700
+      - series: up{job="cluster-autoscaler",instance="ca:8085"}
+        values: 1x1700
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HetznerServerCreateRefused
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: HetznerServerCreateRefused
+        exp_alerts: &refused
+          - exp_labels:
+              severity: warning
+              pool: bex-tenant-0
+              server_type: cx33
+              error: resource_unavailable
+              reason: ServerCreateFailedIrrecoverableError
+            exp_annotations:
+              summary: "Hetzner refused a cx33 server for bex-tenant-0: resource_unavailable"
+              description: 'CAPH could not create a cx33 server for bex-tenant-0: Hetzner answered resource_unavailable (CAPH reason ServerCreateFailedIrrecoverableError). resource_unavailable is a stock-out of that type in the pool''s location: the pool cannot grow until Hetzner restocks it or the pool moves to another type (docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out). resource_limit_exceeded is a project limit, shared vCPUs or primary IPs, raised in the Hetzner Console. Pods that need this pool stay Pending meanwhile. Read: kubectl -n bex-capi get hcloudmachines -o wide, and CAPH''s log in Loki: {namespace="caph-system", service="caph"} |= "failed to create HCloud server". Runbook: docs/ADR010-observability.md#tenant-capacity'
+      # The Machine is long gone; the next morning's digest still lists it.
+      - eval_time: 24h
+        alertname: HetznerServerCreateRefused
+        exp_alerts: *refused
+      - eval_time: 27h
+        alertname: HetznerServerCreateRefused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts: &backoff
+          - exp_labels:
+              severity: warning
+              node_group: MachineDeployment/bex-capi/bex-tenant-0
+              pool: bex-tenant-0
+              server_type: cx33
+              reason: timeout
+            exp_annotations:
+              summary: "The cluster autoscaler could not grow bex-tenant-0 (cx33): timeout"
+              description: 'A scale-up of bex-tenant-0 failed with timeout, so the autoscaler backed the pool off: it does not try the pool again for 5 to 30 minutes, doubling each time, and pods that need it stay Pending. timeout: the new nodes did not register within 15 minutes, as when Hetzner refuses their servers (HetznerServerCreateRefused then names Hetzner''s error). ProvisioningFailed: CAPI marked a Machine failed. cloudProviderError or apiCallError: the autoscaler could not resize the MachineDeployment. Read the autoscaler''s log in Loki: {namespace="bex-capi", service="cluster-autoscaler"} |= "bex-tenant-0", and kubectl -n bex-capi get machines -l cluster.x-k8s.io/deployment-name=bex-tenant-0. Runbook: docs/ADR010-observability.md#tenant-capacity'
+      - eval_time: 24h
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts: *backoff
+      - eval_time: 27h
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClusterAutoscalerMetricsMissing
+        exp_alerts: []
+
+  - name: a project limit on a pool with no machine left, and a control-plane surge, name their own pool
+    interval: 1m
+    input_series:
+      # bex-tenant-xl scales from zero: its only HCloudMachine is the refused one.
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-tenant-xl-k135-cx53-m4n5p",pool="bex-tenant-xl",server_type="cx53",reason="ServerCreateFailedReason",error="resource_limit_exceeded"}
+        values: 0x10 stale
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-control-plane-x86g6",control_plane="bex-control-plane",server_type="cx33",reason="ServerCreateFailedIrrecoverableError",error="resource_unavailable"}
+        values: 0x10 stale
+      # The xl pool's machine is gone when the autoscaler gives up.
+      - series: cluster_autoscaler_node_group_backoff_status{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-xl",reason="ProvisioningFailed"}
+        values: _x20 1x10
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HetznerServerCreateRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pool: bex-tenant-xl
+              server_type: cx53
+              error: resource_limit_exceeded
+              reason: ServerCreateFailedReason
+            exp_annotations:
+              summary: "Hetzner refused a cx53 server for bex-tenant-xl: resource_limit_exceeded"
+              description: 'CAPH could not create a cx53 server for bex-tenant-xl: Hetzner answered resource_limit_exceeded (CAPH reason ServerCreateFailedReason). resource_unavailable is a stock-out of that type in the pool''s location: the pool cannot grow until Hetzner restocks it or the pool moves to another type (docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out). resource_limit_exceeded is a project limit, shared vCPUs or primary IPs, raised in the Hetzner Console. Pods that need this pool stay Pending meanwhile. Read: kubectl -n bex-capi get hcloudmachines -o wide, and CAPH''s log in Loki: {namespace="caph-system", service="caph"} |= "failed to create HCloud server". Runbook: docs/ADR010-observability.md#tenant-capacity'
+          - exp_labels:
+              severity: warning
+              pool: bex-control-plane
+              server_type: cx33
+              error: resource_unavailable
+              reason: ServerCreateFailedIrrecoverableError
+            exp_annotations:
+              summary: "Hetzner refused a cx33 server for bex-control-plane: resource_unavailable"
+              description: 'CAPH could not create a cx33 server for bex-control-plane: Hetzner answered resource_unavailable (CAPH reason ServerCreateFailedIrrecoverableError). resource_unavailable is a stock-out of that type in the pool''s location: the pool cannot grow until Hetzner restocks it or the pool moves to another type (docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out). resource_limit_exceeded is a project limit, shared vCPUs or primary IPs, raised in the Hetzner Console. Pods that need this pool stay Pending meanwhile. Read: kubectl -n bex-capi get hcloudmachines -o wide, and CAPH''s log in Loki: {namespace="caph-system", service="caph"} |= "failed to create HCloud server". Runbook: docs/ADR010-observability.md#tenant-capacity'
+      - eval_time: 30m
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node_group: MachineDeployment/bex-capi/bex-tenant-xl
+              pool: bex-tenant-xl
+              reason: ProvisioningFailed
+            exp_annotations:
+              summary: "The cluster autoscaler could not grow bex-tenant-xl: ProvisioningFailed"
+              description: 'A scale-up of bex-tenant-xl failed with ProvisioningFailed, so the autoscaler backed the pool off: it does not try the pool again for 5 to 30 minutes, doubling each time, and pods that need it stay Pending. timeout: the new nodes did not register within 15 minutes, as when Hetzner refuses their servers (HetznerServerCreateRefused then names Hetzner''s error). ProvisioningFailed: CAPI marked a Machine failed. cloudProviderError or apiCallError: the autoscaler could not resize the MachineDeployment. Read the autoscaler''s log in Loki: {namespace="bex-capi", service="cluster-autoscaler"} |= "bex-tenant-xl", and kubectl -n bex-capi get machines -l cluster.x-k8s.io/deployment-name=bex-tenant-xl. Runbook: docs/ADR010-observability.md#tenant-capacity'
+
+  - name: a successful scale-up, and a refusal CAPH retries past within a minute, stay quiet
+    interval: 1m
+    input_series:
+      # The new machine's first reconcile failed once, then got its server.
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-tenant-0-k135-cx33-n3w01",pool="bex-tenant-0",server_type="cx33",reason="ServerCreateFailedReason",error="resource_unavailable"}
+        values: 0 stale
+      - series: bex_caph_hcloudmachine_server_create_succeeded{job="kube-state-metrics",instance="ksm:8080",namespace="bex-capi",name="bex-tenant-0-k135-cx33-n3w01",pool="bex-tenant-0",server_type="cx33"}
+        values: _ 1x120
+      - series: cluster_autoscaler_node_group_backoff_status{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0",reason=""}
+        values: 0x120
+      - series: up{job="cluster-autoscaler",instance="ca:8085"}
+        values: 1x120
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HetznerServerCreateRefused
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ClusterAutoscalerScaleUpFailed
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ClusterAutoscalerMetricsMissing
+        exp_alerts: []
+
+  - name: an autoscaler Prometheus cannot scrape leaves the scale-up warning blind and says so
+    interval: 1m
+    input_series:
+      - series: up{job="cluster-autoscaler",instance="ca:8085"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClusterAutoscalerMetricsMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClusterAutoscalerMetricsMissing
+        exp_alerts: &missing
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The cluster autoscaler's metrics are unavailable"
+              description: "Prometheus has not scraped the cluster autoscaler (target cluster-autoscaler-clusterapi-cluster-autoscaler.bex-capi.svc:8085, job cluster-autoscaler) for 15 minutes, so ClusterAutoscalerScaleUpFailed cannot see a failed scale-up. Check kubectl -n bex-capi get deploy,pods -l app.kubernetes.io/instance=cluster-autoscaler and the Prometheus target. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  - name: no autoscaler target at all is missing too
+    interval: 1m
+    input_series:
+      - series: up{job="kube-state-metrics",instance="ksm:8080"}
+        values: 1x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClusterAutoscalerMetricsMissing
+        exp_alerts: *missing

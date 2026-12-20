@@ -111,11 +111,16 @@ spec:
           metricLabelsAllowlist:
             - nodes=[bex.co/pool]
             - pods=[app.bex.co/app]
-          # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031).
+          # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031),
+          # and CAPH's HCloudMachines for the servers Hetzner refused
+          # (w10/m1183). Neither holds a secret.
           rbac:
             extraRules:
               - apiGroups: [postgresql.cnpg.io]
                 resources: [backups, clusters]
+                verbs: [list, watch]
+              - apiGroups: [infrastructure.cluster.x-k8s.io]
+                resources: [hcloudmachines]
                 verbs: [list, watch]
           customResourceState:
             enabled: true
@@ -150,6 +155,33 @@ spec:
                           type: Info
                           info:
                             labelsFromPath: {}
+                  # A failed scale-up names its cause (w10/m1183): CAPH marks
+                  # ServerCreateSucceeded False when Hetzner refuses a server,
+                  # and the message quotes Hetzner's error ("error during
+                  # placement (resource_unavailable, <id>)"). The pool is the
+                  # MachineDeployment label CAPI copies onto every
+                  # HCloudMachine, or the control plane's. The scrape below
+                  # keeps only Hetzner's error code from the message.
+                  # HetznerServerCreateRefused reads it.
+                  - groupVersionKind: { group: infrastructure.cluster.x-k8s.io, version: v1beta1, kind: HCloudMachine }
+                    metricNamePrefix: bex_caph_hcloudmachine
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      name: [metadata, name]
+                      pool: [metadata, labels, "cluster.x-k8s.io/deployment-name"]
+                      control_plane: [metadata, labels, "cluster.x-k8s.io/control-plane-name"]
+                      server_type: [spec, type]
+                    metrics:
+                      - name: server_create_succeeded
+                        help: "1 once CAPH created the HCloudMachine's server, 0 while Hetzner refuses it, with CAPH's reason."
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, conditions, "[type=ServerCreateSucceeded]"]
+                            labelsFromPath:
+                              reason: [reason]
+                              condition_message: [message]
+                            valueFrom: [status]
           nodeSelector:
             bex.co/pool: platform
           tolerations:
@@ -589,6 +621,31 @@ spec:
                 scrape_interval: 60s # every consuming alert is for: 5m+ — 60s is plenty
                 static_configs:
                   - targets: [prometheus-kube-state-metrics.monitoring.svc:8080]
+                # A refused HCloudMachine's condition message (w10/m1183): keep
+                # Hetzner's error code, the last "(code)" or "(code, id)" in
+                # it, as `error`, then drop the message. It carries the
+                # machine's name and Hetzner's per-request correlation id, so
+                # every retry would be a new series.
+                metric_relabel_configs:
+                  - source_labels: [__name__, condition_message]
+                    regex: 'bex_caph_hcloudmachine_server_create_succeeded;.*\(([a-z_]+)(?:, [^)]*)?\).*'
+                    target_label: error
+                    replacement: $1
+                  - regex: condition_message
+                    action: labeldrop
+              # The cluster autoscaler (w10/m1183): which pool a failed
+              # scale-up backed off, and why. --emit-per-nodegroup-metrics
+              # (infra/clusterapi/autoscaler-values.yaml) adds the per-pool
+              # gauges ClusterAutoscalerScaleUpFailed reads. It runs one
+              # replica, so the chart's Service is the target.
+              - job_name: cluster-autoscaler
+                scrape_interval: 30s
+                static_configs:
+                  - targets: [cluster-autoscaler-clusterapi-cluster-autoscaler.bex-capi.svc:8085]
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: cluster_autoscaler_.*
+                    action: keep
               # SSH gateway operational metrics carry bounded result/scope
               # labels only—never subjects, targets, commands, or stream data.
               - job_name: bex-ssh-gateway

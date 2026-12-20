@@ -180,7 +180,7 @@ tests:
         severity: critical
       exp_annotations:
         summary: Tenant pod tea-a/web-abc cannot be scheduled
-        description: 'Tenant pools are full or the autoscaler cannot add a node. Debug: kubectl -n tea-a describe pod web-abc. Runbook: docs/ADR010-observability.md#tenant-capacity'
+        description: 'Tenant pools are full or the autoscaler cannot add a node; ClusterAutoscalerScaleUpFailed and HetznerServerCreateRefused name the pool, its server type and the reason. Debug: kubectl -n tea-a describe pod web-abc. Runbook: docs/ADR010-observability.md#tenant-capacity'
 - name: 'static hosting path: zero available pages, one of two does not'
   interval: 1m
   input_series:

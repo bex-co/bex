@@ -27,6 +27,7 @@ KEEP_ALL_SOURCES=(
   "bex_ssh_=bex-ssh-gateway"   # the gateway's own registry, scraped whole
   "bex_zot_=alloy"             # log-shipper's Zot metrics branch (log-shipper.yaml)
   "bex_cnpg_=kube-state-metrics" # customResourceState metricNamePrefix (prometheus.yaml)
+  "bex_caph_=kube-state-metrics" # customResourceState metricNamePrefix (prometheus.yaml)
 )
 
 RULES_FILE="${OBS_RULES_FILE:-deploy/gitops/base/rules/alerting_rules.yml}"

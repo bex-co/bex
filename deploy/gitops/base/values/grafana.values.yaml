@@ -8223,7 +8223,7 @@ dashboards:
              "id": 8,
              "type": "stat",
              "title": "Scrape health (sources)",
-             "description": "up for this dashboard's exporters. kubelet down blinds every PVC fill/headroom panel (and the PersistentVolumeFillingUp/Zot alerts); cadvisor down blinds the CPU/memory panels; kube-state-metrics down blinds the node panels. Per-target sentinel: a vanished target reads -1 → MISSING/red on its own tile, never silently dropping while siblings stay green.",
+             "description": "up for this dashboard's exporters. kubelet down blinds every PVC fill/headroom panel (and the PersistentVolumeFillingUp/Zot alerts); cadvisor down blinds the CPU/memory panels; kube-state-metrics down blinds the node panels; cluster-autoscaler down blinds ClusterAutoscalerScaleUpFailed (ClusterAutoscalerMetricsMissing). Per-target sentinel: a vanished target reads -1 → MISSING/red on its own tile, never silently dropping while siblings stay green.",
              "gridPos": { "h": 5, "w": 24, "x": 0, "y": 35 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
@@ -8269,6 +8269,13 @@ dashboards:
                  "refId": "C",
                  "expr": "min(up{job=\"kube-state-metrics\"}) or on() vector(-1)",
                  "legendFormat": "kube-state-metrics",
+                 "instant": true,
+                 "range": false
+                },
+                {
+                 "refId": "D",
+                 "expr": "min(up{job=\"cluster-autoscaler\"}) or on() vector(-1)",
+                 "legendFormat": "cluster-autoscaler",
                  "instant": true,
                  "range": false
                 }
@@ -9053,6 +9060,42 @@ dashboards:
               }
              ],
              "id": 25
+            },
+            {
+             "id": 30,
+             "type": "timeseries",
+             "title": "Failed scale-ups: autoscaler backoff and Hetzner refusals",
+             "description": "Why a tenant pod cannot be placed (w10/m1183). A step is a pool the cluster autoscaler backed off after a failed scale-up, by its error code (timeout: the new nodes did not register within 15 minutes), or a server Hetzner refused CAPH, by pool, server type and Hetzner's error (resource_unavailable: a stock-out; resource_limit_exceeded: a project limit). ClusterAutoscalerScaleUpFailed and HetznerServerCreateRefused fire on them and stay in the digest for a day. The autoscaler's and CAPH's logs are in Loki: {namespace=\"bex-capi\", service=\"cluster-autoscaler\"} and {namespace=\"caph-system\", service=\"caph\"}.",
+             "gridPos": {
+              "h": 8,
+              "w": 12,
+              "x": 12,
+              "y": 116
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "short",
+               "min": 0,
+               "decimals": 0
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "max by (node_group, reason) (cluster_autoscaler_node_group_backoff_status == 1)",
+               "legendFormat": "backoff {{node_group}}: {{reason}}"
+              },
+              {
+               "refId": "B",
+               "expr": "count by (pool, control_plane, server_type, error, reason) (bex_caph_hcloudmachine_server_create_succeeded == 0)",
+               "legendFormat": "refused {{pool}}{{control_plane}} {{server_type}}: {{error}} ({{reason}})"
+              }
+             ]
             },
             {
              "id": 26,
