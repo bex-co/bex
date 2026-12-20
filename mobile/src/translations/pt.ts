@@ -325,6 +325,20 @@ export const pt = {
         "Nenhum deploy anterior é elegível como alvo de rollback.",
       billingBlocked:
         "O faturamento precisa de atenção antes que esta ação possa ser executada. Resolva no painel.",
+      notSuspended:
+        "Este recurso já está em execução, então não há nada para retomar.",
+      expired:
+        "O plano gratuito expirou, por isso este recurso permanece suspenso. Mude para um plano pago para retomá-lo.",
+      freeHoursExhausted:
+        "Este workspace usou suas horas de instância gratuitas do mês, por isso este serviço permanece suspenso. Serviços gratuitos são retomados no próximo mês, ou mude para um plano pago para executá-lo agora.",
+      bandwidthExhausted:
+        "Este workspace usou a largura de banda incluída do mês, por isso este serviço permanece suspenso. Os serviços são retomados no próximo mês, ou adicione um método de pagamento para executá-los agora.",
+      highEgress:
+        "Este serviço web gratuito enviou um volume anormalmente alto de tráfego para a internet pública, por isso permanece suspenso. Faça upgrade do plano de computação para executá-lo.",
+      paidPlanRequired:
+        "O acesso ao shell exige um plano de computação pago. Serviços gratuitos não têm SSH nem shell.",
+      noRunningInstance:
+        "O serviço ainda não tem nenhuma instância em execução. Aguarde a publicação do deploy atual.",
       noSuccessfulBuild:
         "Nenhum build bem-sucedido foi detectado ainda. Aguarde a publicação do primeiro deploy.",
       unavailable:

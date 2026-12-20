@@ -324,6 +324,20 @@ export const en = {
         "No earlier deploy is eligible as a rollback target.",
       billingBlocked:
         "Billing needs attention before this action can run. Resolve it on the dashboard.",
+      notSuspended:
+        "This resource is already running, so there is nothing to resume.",
+      expired:
+        "The free plan expired, so this resource stays suspended. Upgrade to a paid plan to resume it.",
+      freeHoursExhausted:
+        "This workspace used its monthly Free instance hours, so this service stays suspended. Free services resume next month, or upgrade to a paid plan to run it now.",
+      bandwidthExhausted:
+        "This workspace used its monthly included bandwidth, so this service stays suspended. Services resume next month, or add a payment method to run them now.",
+      highEgress:
+        "This Free web service sent an unusually high volume of traffic to the public internet, so it stays suspended. Upgrade its compute plan to run it.",
+      paidPlanRequired:
+        "Shell access needs a paid compute plan. Free services have no SSH or shell.",
+      noRunningInstance:
+        "The service has no running instance yet. Wait for the current deploy to go live.",
       noSuccessfulBuild:
         "No successful build detected yet. Wait for the first deploy to go live.",
       unavailable:

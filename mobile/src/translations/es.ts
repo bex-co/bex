@@ -329,6 +329,20 @@ export const es = {
         "Ningún despliegue anterior es apto como destino de reversión.",
       billingBlocked:
         "La facturación requiere atención antes de poder ejecutar esta acción. Resuélvelo en el panel.",
+      notSuspended:
+        "Este recurso ya está en ejecución, así que no hay nada que reanudar.",
+      expired:
+        "El plan gratuito venció, por lo que este recurso sigue suspendido. Cambia a un plan de pago para reanudarlo.",
+      freeHoursExhausted:
+        "Este espacio de trabajo agotó sus horas de instancia gratuitas del mes, por lo que este servicio sigue suspendido. Los servicios gratuitos se reanudan el próximo mes, o cambia a un plan de pago para ejecutarlo ahora.",
+      bandwidthExhausted:
+        "Este espacio de trabajo agotó el ancho de banda incluido del mes, por lo que este servicio sigue suspendido. Los servicios se reanudan el próximo mes, o agrega un método de pago para ejecutarlos ahora.",
+      highEgress:
+        "Este servicio web gratuito envió un volumen inusualmente alto de tráfico a internet, por lo que sigue suspendido. Mejora su plan de cómputo para ejecutarlo.",
+      paidPlanRequired:
+        "El acceso Shell requiere un plan de cómputo de pago. Los servicios gratuitos no tienen SSH ni shell.",
+      noRunningInstance:
+        "El servicio aún no tiene ninguna instancia en ejecución. Espera a que el despliegue actual se publique.",
       noSuccessfulBuild:
         "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
       unavailable:
