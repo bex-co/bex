@@ -59,6 +59,7 @@ const ADMIN_ONLY = "This action is limited to admins.";
 /** The section on a Free service, whose footer links the Compute page. */
 async function renderFree(
   props: Omit<MaintenanceModeSectionProps, "serviceId" | "serviceName">,
+  plan: string = "free",
 ) {
   const rootRoute = createRootRoute();
   const indexRoute = createRoute({
@@ -68,7 +69,7 @@ async function renderFree(
       <MaintenanceModeSection
         serviceId="web"
         serviceName="web"
-        plan="free"
+        plan={plan}
         {...props}
       />
     ),
@@ -137,6 +138,14 @@ describe("MaintenanceModeSection", () => {
         "Every host this service serves will answer with the maintenance page.",
       ),
     ).toBeInTheDocument();
+  });
+
+  // An untiered service's plan arrives as "" and bex-api refuses its
+  // maintenance mode exactly as Free's (tier "" or "free"): same gate.
+  it("draws Render's paid-only gate on an untiered (empty-plan) service", async () => {
+    await renderFree({ maintenanceMode: { enabled: false, uri: "" } }, "");
+    expect(screen.getByRole("note")).toHaveTextContent(PAID_ONLY);
+    expect(screen.getByRole("switch", { hidden: true })).toBeDisabled();
   });
 
   it("draws no paid-only gate on a paid plan", () => {
