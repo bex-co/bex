@@ -1831,13 +1831,6 @@ check_request_path_ha() {
   # followed the Deployment (w4/m235).
   preferred="$(yq -N "select(.kind == \"Deployment\" and .metadata.name == \"$deployment\") | .spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[]? | select(.weight >= 1 and .podAffinityTerm.topologyKey == \"kubernetes.io/hostname\") | .weight" "$manifest" | { grep -c . || true; })"
   min_available="$(yq -N "select(.kind == \"PodDisruptionBudget\" and .metadata.name == \"$pdb\") | .spec.minAvailable" "$pdb_manifest" | tr -d '\n')"
-  # incident rebuild 2026-12-18: bex-api is held at 0 (with BEX_CP_PRUNE_PAUSED)
-  # until the restored bex-db is cleaned; the commit that ends the restore
-  # removes this exception together with the hold.
-  if [ "$deployment" = bex-api ] && [ "$replicas" = 0 ] \
-    && yq -e 'select(.kind == "Deployment" and .metadata.name == "bex-api") | .spec.template.spec.containers[0].env[] | select(.name == "BEX_CP_PRUNE_PAUSED" and .value == "true")' "$manifest" >/dev/null 2>&1; then
-    replicas=2
-  fi
   if ! [[ "$replicas" =~ ^[0-9]+$ ]] || (( replicas < 2 )); then
     echo "FAIL: $label renders replicas '$replicas', want >=2" >&2
     fail=1
