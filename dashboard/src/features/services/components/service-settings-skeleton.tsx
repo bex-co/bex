@@ -627,8 +627,11 @@ function DeployCardSkeleton({
       valuePrefix={commandPromptPrefix(rootDir)}
       optional
       // Render's locked input on Free, whatever it holds: the lock sits
-      // inside the input's box, and there is no Edit.
-      disabled={service.plan === "free"}
+      // inside the input's box, and there is no Edit. Untiered (null/"")
+      // locks too, as bex-api's PaidPlan refuses it like Free's.
+      disabled={
+        service.plan == null || service.plan === "" || service.plan === "free"
+      }
     />
   ) : null;
   const commandRow = showCommand ? (
