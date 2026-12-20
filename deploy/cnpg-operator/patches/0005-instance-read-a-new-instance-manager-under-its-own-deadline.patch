@@ -1,0 +1,432 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 15 Dec 2026 23:00:27 -0800
+Subject: [PATCH] fix(instance-manager): read a new instance manager under a
+ deadline of its own
+
+The status server's ReadTimeout (DefaultReadTimeout, 20 s) covers the
+whole request body. For PUT /update that body is the new instance
+manager binary, about 63 MiB, which the operator sends with no client
+timeout. An instance limited to 100m CPU and busy with its own
+PostgreSQL cannot always receive, hash and write it in 20 s. During one
+operator upgrade, four such instances failed 2 to 10 times each with
+"while reading new instance manager binary: ... i/o timeout", and the
+last one moved 16 minutes after the operator rolled. Every larger
+instance moved on the first try. Each failed try sends the whole binary
+again and spends CPU the instance's PostgreSQL needs.
+
+Once withOperatorAuth has accepted the request, the method is PUT and
+no upgrade is in progress, updateInstanceManager sets the connection's
+read deadline to updateReadTimeout, 10 minutes. Every other endpoint,
+and every /update request refused before that point, keeps the
+server's 20 s. If the deadline cannot be set, the handler fails instead
+of reading under the 20 s.
+
+Ten minutes is a bound, not none, so a stalled operator connection
+still ends, and it is 27 times the longest read we measured. On a
+one-instance test cluster limited to 20m CPU and held at that limit by
+40 pgbench clients, the previous manager failed ten tries in a row with
+the same i/o timeout. Running this manager, the instance read the next
+58 MiB binary in 20.3 s and then in 22.0 s, each on the first try, with
+no PostgreSQL restart.
+
+The status server is now built by newServer, so that the tests serve
+the same mux, timeouts and TLS configuration to the operator's own
+HTTP client. They show that:
+
+- a binary that arrives over more than 20 s is read whole and byte for
+  byte (the previous handler fails it at 20 s with i/o timeout);
+- a binary slower than the new deadline is still ended;
+- a slow body is ended at the server's ReadTimeout on an
+  unauthenticated endpoint, on another authenticated endpoint, and on
+  /update when withOperatorAuth refuses it, when it is not a PUT, and
+  while an upgrade is in progress;
+- nothing is installed when the read deadline cannot be set.
+---
+ pkg/management/postgres/webserver/remote.go   |  60 ++--
+ .../postgres/webserver/remote_update_test.go  | 256 ++++++++++++++++++
+ 2 files changed, 299 insertions(+), 17 deletions(-)
+ create mode 100644 pkg/management/postgres/webserver/remote_update_test.go
+
+diff --git a/pkg/management/postgres/webserver/remote.go b/pkg/management/postgres/webserver/remote.go
+index f1799add5..fcb2d4c0f 100644
+--- a/pkg/management/postgres/webserver/remote.go
++++ b/pkg/management/postgres/webserver/remote.go
+@@ -54,6 +54,17 @@ import (
+ 
+ const errCodeAnotherRequestInProgress = "ANOTHER_REQUEST_IN_PROGRESS"
+ 
++// updateReadTimeout bounds how long PUT /update may take to read the new
++// instance manager binary. The server's DefaultReadTimeout covers a whole
++// request body, and an instance limited to a fraction of a CPU, busy with its
++// own PostgreSQL, can need longer than that to receive tens of MiB over TLS.
++// It is still a bound, so that a stalled operator connection ends.
++var updateReadTimeout = 10 * time.Minute
++
++// installInstanceManager replaces the running instance manager with the
++// binary it reads (upgrade.FromReader, which the tests replace)
++var installInstanceManager = upgrade.FromReader
++
+ // IsRetryableError checks if the error is retryable
+ func IsRetryableError(err *Error) bool {
+ 	if err == nil {
+@@ -158,30 +169,42 @@ func NewRemoteWebServer(
+ 		startupChecker:   probes.NewStartupChecker(instance, sharedCache),
+ 	}
+ 
++	srv := NewWebServer(endpoints.newServer(cancelFunc, exitedConditions))
++
++	srv.routines = append(srv.routines, endpoints.cleanupStaleCollections)
++
++	return srv, nil
++}
++
++// newServer returns the status server that serves these endpoints
++func (ws *remoteWebserverEndpoints) newServer(
++	cancelFunc context.CancelFunc,
++	exitedConditions concurrency.MultipleExecuted,
++) *http.Server {
+ 	serveMux := http.NewServeMux()
+ 
+ 	// Unauthenticated: used by the Kubernetes API server ProxyGet (kubectl cnpg status).
+-	serveMux.HandleFunc(url.PathPgStatus, endpoints.pgStatus)
++	serveMux.HandleFunc(url.PathPgStatus, ws.pgStatus)
+ 	// Unauthenticated: kubelet liveness probe; must be reachable without client cert.
+-	serveMux.HandleFunc(url.PathHealth, endpoints.isServerHealthy)
++	serveMux.HandleFunc(url.PathHealth, ws.isServerHealthy)
+ 	// Unauthenticated: kubelet readiness probe; must be reachable without client cert.
+-	serveMux.HandleFunc(url.PathReady, endpoints.isServerReady)
++	serveMux.HandleFunc(url.PathReady, ws.isServerReady)
+ 	// Unauthenticated: kubelet startup probe; must be reachable without client cert.
+-	serveMux.HandleFunc(url.PathStartup, endpoints.isServerStartedUp)
++	serveMux.HandleFunc(url.PathStartup, ws.isServerStartedUp)
+ 	// Unauthenticated: failsafe is a lightweight no-op called only by the operator.
+ 	// It does not perform any sensitive operation and needs no authentication.
+-	serveMux.HandleFunc(url.PathFailSafe, endpoints.failSafe)
++	serveMux.HandleFunc(url.PathFailSafe, ws.failSafe)
+ 
+ 	// Authenticated: backup drives a PostgreSQL pg_start/stop_backup session.
+-	serveMux.HandleFunc(url.PathPgModeBackup, endpoints.withOperatorAuth(endpoints.backup))
++	serveMux.HandleFunc(url.PathPgModeBackup, ws.withOperatorAuth(ws.backup))
+ 	// Authenticated: spawns a pg_controldata process per call; only the operator should invoke it.
+-	serveMux.HandleFunc(url.PathPGControlData, endpoints.withOperatorAuth(endpoints.pgControlData))
++	serveMux.HandleFunc(url.PathPGControlData, ws.withOperatorAuth(ws.pgControlData))
+ 	// Authenticated: pgarchivepartial triggers WAL archival and must not be callable by arbitrary clients.
+-	serveMux.HandleFunc(url.PathPgArchivePartial, endpoints.withOperatorAuth(endpoints.pgArchivePartial))
++	serveMux.HandleFunc(url.PathPgArchivePartial, ws.withOperatorAuth(ws.pgArchivePartial))
+ 	// Authenticated: update replaces the running instance manager binary.
+ 	serveMux.HandleFunc(
+ 		url.PathUpdate,
+-		endpoints.withOperatorAuth(endpoints.updateInstanceManager(cancelFunc, exitedConditions)))
++		ws.withOperatorAuth(ws.updateInstanceManager(cancelFunc, exitedConditions)))
+ 
+ 	server := &http.Server{
+ 		Addr:              fmt.Sprintf(":%d", url.StatusPort),
+@@ -190,11 +213,11 @@ func NewRemoteWebServer(
+ 		ReadHeaderTimeout: DefaultReadHeaderTimeout,
+ 	}
+ 
+-	if instance.StatusPortTLS {
++	if ws.instance.StatusPortTLS {
+ 		server.TLSConfig = &tls.Config{
+ 			MinVersion: tls.VersionTLS13,
+ 			GetCertificate: func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+-				return instance.GetServerCertificate(), nil
++				return ws.instance.GetServerCertificate(), nil
+ 			},
+ 			// RequestClientCert asks the client to send a certificate but does not require it.
+ 			// Authentication is enforced per-endpoint by withOperatorAuth.
+@@ -202,11 +225,7 @@ func NewRemoteWebServer(
+ 		}
+ 	}
+ 
+-	srv := NewWebServer(server)
+-
+-	srv.routines = append(srv.routines, endpoints.cleanupStaleCollections)
+-
+-	return srv, nil
++	return server
+ }
+ 
+ func (ws *remoteWebserverEndpoints) cleanupStaleCollections(ctx context.Context) {
+@@ -392,7 +411,14 @@ func (ws *remoteWebserverEndpoints) updateInstanceManager(
+ 		// we will perform the upgrade. Ensure we unset the flag in the end
+ 		defer ws.instance.InstanceManagerIsUpgrading.Store(false)
+ 
+-		err := upgrade.FromReader(cancelFunc, exitedCondition, ws.typedClient, ws.instance, r.Body)
++		// The body is the new binary: read it under updateReadTimeout instead
++		err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(updateReadTimeout))
++		if err != nil {
++			http.Error(w, fmt.Sprintf("while setting the read deadline: %v", err), http.StatusInternalServerError)
++			return
++		}
++
++		err = installInstanceManager(cancelFunc, exitedCondition, ws.typedClient, ws.instance, r.Body)
+ 		if err != nil {
+ 			http.Error(w, err.Error(), http.StatusInternalServerError)
+ 			return
+diff --git a/pkg/management/postgres/webserver/remote_update_test.go b/pkg/management/postgres/webserver/remote_update_test.go
+new file mode 100644
+index 000000000..978f25f1a
+--- /dev/null
++++ b/pkg/management/postgres/webserver/remote_update_test.go
+@@ -0,0 +1,256 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package webserver
++
++import (
++	"bytes"
++	"context"
++	"crypto/rand"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"time"
++
++	"k8s.io/apimachinery/pkg/types"
++	"sigs.k8s.io/controller-runtime/pkg/client"
++	"sigs.k8s.io/controller-runtime/pkg/client/fake"
++
++	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/concurrency"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/common"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/url"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++// dripReader returns data in chunks, waiting before each one, as a binary
++// does when it reaches an instance that has little CPU to receive it
++type dripReader struct {
++	data     []byte
++	chunk    int
++	interval time.Duration
++	pending  []byte
++}
++
++// newDripReader spreads data over chunks that arrive in about duration
++func newDripReader(data []byte, chunks int, duration time.Duration) *dripReader {
++	return &dripReader{
++		data:     data,
++		chunk:    (len(data) + chunks - 1) / chunks,
++		interval: duration / time.Duration(chunks),
++	}
++}
++
++func (d *dripReader) Read(p []byte) (int, error) {
++	if len(d.pending) == 0 {
++		if len(d.data) == 0 {
++			return 0, io.EOF
++		}
++		time.Sleep(d.interval)
++		next := min(d.chunk, len(d.data))
++		d.pending, d.data = d.data[:next], d.data[next:]
++	}
++	n := copy(p, d.pending)
++	d.pending = d.pending[n:]
++	return n, nil
++}
++
++var _ = Describe("the status server reading a request body", func() {
++	// shortReadTimeout stands in for DefaultReadTimeout, so that most specs take
++	// a second instead of twenty
++	const shortReadTimeout = 500 * time.Millisecond
++
++	var (
++		instance    *postgres.Instance
++		endpoints   *remoteWebserverEndpoints
++		operator    *http.Client
++		operatorCtx context.Context
++		received    chan []byte
++	)
++
++	BeforeEach(func() {
++		ca, err := certs.CreateRootCA("status-server-ca", "test")
++		Expect(err).ToNot(HaveOccurred())
++		serverPair, err := ca.CreateAndSignPair("127.0.0.1", certs.CertTypeServer, nil)
++		Expect(err).ToNot(HaveOccurred())
++		serverCert, err := serverPair.TLSCertificate()
++		Expect(err).ToNot(HaveOccurred())
++
++		operatorPair, err := certs.GenerateSelfSignedClientCertificate("operator")
++		Expect(err).ToNot(HaveOccurred())
++		operatorCert, err := operatorPair.TLSCertificate()
++		Expect(err).ToNot(HaveOccurred())
++
++		cluster := &apiv1.Cluster{}
++		cluster.Status.OperatorCertificateFingerprint = certs.PublicKeyFingerprint(operatorCert.Leaf)
++		instance = &postgres.Instance{StatusPortTLS: true}
++		instance.SetCluster(cluster)
++		instance.SetServerCertificate(&serverCert)
++		endpoints = &remoteWebserverEndpoints{instance: instance}
++
++		// The operator's own client: its TLS configuration from the cluster's CA
++		// secret and its client certificate, and no request timeout
++		caSecret := ca.GenerateCASecret("default", "cluster-ca")
++		operatorCtx, err = certs.NewTLSConfigForContext(context.Background(), certs.TLSConfigOptions{
++			Client:     fake.NewClientBuilder().WithObjects(caSecret).Build(),
++			CASecret:   types.NamespacedName{Namespace: "default", Name: "cluster-ca"},
++			ClientCert: &operatorCert,
++		})
++		Expect(err).ToNot(HaveOccurred())
++		operator = common.NewHTTPClient(2*time.Second, 0)
++
++		received = make(chan []byte, 1)
++		previousInstall := installInstanceManager
++		DeferCleanup(func() { installInstanceManager = previousInstall })
++		installInstanceManager = func(
++			_ context.CancelFunc, _ concurrency.MultipleExecuted, _ client.Client, _ *postgres.Instance, r io.Reader,
++		) error {
++			binary, err := io.ReadAll(r)
++			received <- binary
++			if err != nil {
++				return fmt.Errorf("while reading new instance manager binary: %w", err)
++			}
++			return nil
++		}
++	})
++
++	// serve starts the status server NewRemoteWebServer builds, over TLS on a
++	// free port, with readTimeout as its ReadTimeout, and returns its address
++	serve := func(readTimeout time.Duration) string {
++		server := endpoints.newServer(func() {}, concurrency.MultipleExecuted{})
++		Expect(server.ReadTimeout).To(Equal(DefaultReadTimeout))
++		Expect(server.TLSConfig).ToNot(BeNil())
++		server.ReadTimeout = readTimeout
++
++		listener, err := net.Listen("tcp", "127.0.0.1:0")
++		Expect(err).ToNot(HaveOccurred())
++		go func() {
++			defer GinkgoRecover()
++			Expect(server.ServeTLS(listener, "", "")).To(MatchError(http.ErrServerClosed))
++		}()
++		DeferCleanup(server.Close)
++		return listener.Addr().String()
++	}
++
++	// send sends body as the operator sends a binary (a stream of unknown
++	// length), and returns the response's status, its body and how long it took
++	send := func(method, address, path string, body io.Reader) (int, string, time.Duration) {
++		req, err := http.NewRequestWithContext(operatorCtx, method, "https://"+address+path, nil)
++		Expect(err).ToNot(HaveOccurred())
++		req.Body = io.NopCloser(body)
++		start := time.Now()
++		resp, err := operator.Do(req)
++		Expect(err).ToNot(HaveOccurred())
++		defer func() { _ = resp.Body.Close() }()
++		text, err := io.ReadAll(resp.Body)
++		Expect(err).ToNot(HaveOccurred())
++		return resp.StatusCode, string(text), time.Since(start)
++	}
++
++	randomBinary := func(size int) []byte {
++		binary := make([]byte, size)
++		_, err := rand.Read(binary)
++		Expect(err).ToNot(HaveOccurred())
++		return binary
++	}
++
++	It("reads a whole binary that takes longer than DefaultReadTimeout to arrive", func() {
++		address := serve(DefaultReadTimeout)
++		binary := randomBinary(1 << 20)
++
++		status, text, elapsed := send(http.MethodPut, address, url.PathUpdate,
++			newDripReader(binary, 22, DefaultReadTimeout+2*time.Second))
++
++		Expect(text).To(Equal("OK"))
++		Expect(status).To(Equal(http.StatusOK))
++		Expect(elapsed).To(BeNumerically(">", DefaultReadTimeout))
++		Expect(bytes.Equal(<-received, binary)).To(BeTrue(), "the handler read other bytes than were sent")
++		Expect(instance.InstanceManagerIsUpgrading.Load()).To(BeFalse())
++	})
++
++	It("still ends a binary that takes longer than updateReadTimeout to arrive", func() {
++		DeferCleanup(func(previous time.Duration) { updateReadTimeout = previous }, updateReadTimeout)
++		updateReadTimeout = 4 * shortReadTimeout
++		address := serve(shortReadTimeout)
++
++		status, text, elapsed := send(http.MethodPut, address, url.PathUpdate,
++			newDripReader(randomBinary(64<<10), 20, 4*updateReadTimeout))
++
++		Expect(status).To(Equal(http.StatusInternalServerError))
++		Expect(text).To(ContainSubstring("while reading new instance manager binary"))
++		Expect(text).To(ContainSubstring("i/o timeout"))
++		Expect(elapsed).To(BeNumerically(">=", updateReadTimeout))
++		Expect(elapsed).To(BeNumerically("<", 2*updateReadTimeout))
++		Expect(instance.InstanceManagerIsUpgrading.Load()).To(BeFalse())
++	})
++
++	DescribeTable("ends a slow body at the server's ReadTimeout",
++		func(method, path string, setup func(), expectedStatus int) {
++			// A deadline as long as the drip would let every request read to its end
++			DeferCleanup(func(previous time.Duration) { updateReadTimeout = previous }, updateReadTimeout)
++			updateReadTimeout = 10 * shortReadTimeout
++			setup()
++			address := serve(shortReadTimeout)
++
++			// Whitespace is never a whole JSON document, so the backup endpoint
++			// keeps reading until the body ends or its deadline passes
++			status, _, elapsed := send(method, address, path,
++				newDripReader(bytes.Repeat([]byte(" "), 64<<10), 20, 8*shortReadTimeout))
++
++			Expect(status).To(Equal(expectedStatus))
++			Expect(elapsed).To(BeNumerically("<", 4*shortReadTimeout),
++				"the server read the body for longer than its ReadTimeout")
++			Expect(received).ToNot(Receive(), "the handler tried to install a binary")
++		},
++		Entry("on an unauthenticated endpoint",
++			http.MethodPut, url.PathFailSafe, func() {}, http.StatusOK),
++		Entry("on another endpoint that needs the operator's certificate",
++			http.MethodPost, url.PathPgModeBackup, func() {}, http.StatusBadRequest),
++		Entry("on a PUT /update that withOperatorAuth refuses",
++			http.MethodPut, url.PathUpdate, func() {
++				instance.SetCluster(&apiv1.Cluster{})
++			}, http.StatusServiceUnavailable),
++		Entry("on a /update request that is not a PUT",
++			http.MethodPost, url.PathUpdate, func() {}, http.StatusMethodNotAllowed),
++		Entry("on a PUT /update while the instance manager is already upgrading",
++			http.MethodPut, url.PathUpdate, func() {
++				instance.InstanceManagerIsUpgrading.Store(true)
++			}, http.StatusTeapot),
++	)
++
++	It("installs nothing when the read deadline cannot be set", func() {
++		// httptest.ResponseRecorder cannot set a read deadline
++		w := httptest.NewRecorder()
++		req := httptest.NewRequest(http.MethodPut, url.PathUpdate, bytes.NewReader(randomBinary(1024)))
++
++		endpoints.updateInstanceManager(func() {}, concurrency.MultipleExecuted{})(w, req)
++
++		Expect(w.Code).To(Equal(http.StatusInternalServerError))
++		Expect(w.Body.String()).To(ContainSubstring("while setting the read deadline"))
++		Expect(w.Body.String()).To(ContainSubstring(http.ErrNotSupported.Error()))
++		Expect(received).ToNot(Receive())
++		Expect(instance.InstanceManagerIsUpgrading.Load()).To(BeFalse())
++	})
++})
+-- 
+2.54.0 (Apple Git-157)
+
