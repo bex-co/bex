@@ -24,6 +24,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -286,6 +289,90 @@ func TestInvalidBuildSourceBuildMeetsNoBillingGate(t *testing.T) {
 		}
 		if len(gate.calls) != 0 {
 			t.Fatalf("invalid linked build consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	// planOnOpenBuild plans a linked service's deploy onto the carrier's
+	// still-running build: as its own comment says it needs what
+	// buildLinked needs except the permission to build, so a suspended or
+	// deleting carrier is refused on its own merits before the gate, and
+	// plans nothing — where opening a new build would refuse it.
+	setupOpen := func(t *testing.T, mutate func(*appv1alpha1.App), enforced string) (*Service, *billingOrderGate, store.Deploy, *fakeStore, *appv1alpha1.App) {
+		t.Helper()
+		carrier := sampleBuildSource("bds-git", "https://github.com/acme/web")
+		carrier.Labels[core.LabelTenant] = "tea-acme"
+		if mutate != nil {
+			mutate(carrier)
+		}
+		target := sampleApp("tea-acme-auto", "srv-auto")
+		target.Labels[core.LabelTenant] = "tea-acme"
+		ds := newFakeStore()
+		ds.mintIDs = true
+		svc, _ := newService(ds, carrier, target)
+		gate := &billingOrderGate{enforced: enforced}
+		svc.Billing = gate
+		open, err := ds.CreateDeploy(ctx, "bds-git", store.TriggerAPI, "", 1, store.CommitInfo{Hash: "c1"}, "")
+		if err != nil {
+			t.Fatalf("open build: %v", err)
+		}
+		return svc, gate, open, ds, target
+	}
+	targets := func(target *appv1alpha1.App) []linkTarget {
+		return []linkTarget{{i: 0, app: target}}
+	}
+
+	t.Run("plan on an open build of a suspended carrier", func(t *testing.T) {
+		svc, gate, open, _, target := setupOpen(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true }, "tea-acme")
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", open, targets(target), make([]LinkedService, 1))
+		if !errors.Is(err, core.ErrConflict) || errors.Is(err, core.ErrBillingEnforced) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("planOnOpenBuild suspended carrier under enforcement = %v, want the suspended conflict, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid plan on an open build consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a suspended carrier plans nothing on its open build", func(t *testing.T) {
+		svc, gate, open, ds, target := setupOpen(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true }, "")
+		out := make([]LinkedService, 1)
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", open, targets(target), out)
+		if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "is suspended") {
+			t.Fatalf("planOnOpenBuild suspended carrier = %v, want the suspended conflict", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid plan on an open build consulted the billing gate: %v", gate.calls)
+		}
+		if out[0].DeployID != "" || len(ds.byApp[appStoreID(target)]) != 0 {
+			t.Fatalf("plan on a suspended carrier planned %+v (%d deploys), want nothing", out[0], len(ds.byApp[appStoreID(target)]))
+		}
+	})
+
+	t.Run("plan on an open build of a deleting carrier", func(t *testing.T) {
+		svc, gate, open, _, target := setupOpen(t, func(a *appv1alpha1.App) {
+			a.SetFinalizers([]string{"bex-test"})
+			a.SetDeletionTimestamp(&metav1.Time{Time: time.Unix(1, 0)})
+		}, "tea-acme")
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", open, targets(target), make([]LinkedService, 1))
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("planOnOpenBuild deleting carrier under enforcement = %v, want the not-found refusal, never the billing refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid plan on an open build consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a valid plan on an open build still meets the gate exactly once", func(t *testing.T) {
+		svc, gate, open, _, target := setupOpen(t, nil, "tea-acme")
+
+		_, err := svc.planOnOpenBuild(ctx, "bds-git", open, targets(target), make([]LinkedService, 1))
+		if !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("valid planOnOpenBuild under enforcement = %v, want BILLING_ENFORCED", err)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-acme" {
+			t.Fatalf("valid planOnOpenBuild consulted the billing gate %v, want [tea-acme]", gate.calls)
 		}
 	})
 
