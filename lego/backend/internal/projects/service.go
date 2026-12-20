@@ -560,9 +560,12 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	if len(environments) == 0 {
 		return ProjectView{}, "", fmt.Errorf("%w: invalid request body at /environments: a project must define at least one environment", core.ErrBadRequest)
 	}
-	if err := s.RequireEnvironmentCapacity(ctx, workspaceID, len(environments)-1); err != nil {
-		return ProjectView{}, "", fmt.Errorf("invalid request body at /environments: %w", err)
-	}
+	// Pure validation first (authorization already ran above): every
+	// environment's name, protectedStatus and allow-list syntax are judged
+	// from the request alone, so an invalid create answers its own 400
+	// naming the field on any plan — never masked by the capacity or
+	// ACL plan gates a valid create meets below, as
+	// environments.CreateWithACL already orders them.
 	for i := range environments {
 		e := &environments[i]
 		label, err := core.TrimmedLabel(e.Name)
@@ -580,6 +583,14 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 			if err := core.ValidateAllowList(e.IPAllowList); err != nil {
 				return ProjectView{}, "", fmt.Errorf("%w: invalid request body at /environments/%d/ipAllowList", core.ErrBadRequest, i)
 			}
+		}
+	}
+	if err := s.RequireEnvironmentCapacity(ctx, workspaceID, len(environments)-1); err != nil {
+		return ProjectView{}, "", fmt.Errorf("invalid request body at /environments: %w", err)
+	}
+	for i := range environments {
+		e := &environments[i]
+		if e.ProtectedStatus != "" || e.NetworkIsolationEnabled || e.IPAllowList != nil {
 			if err := s.RequireNetworkIsolation(ctx, workspaceID, e.NetworkIsolationEnabled, false); err != nil {
 				return ProjectView{}, "", fmt.Errorf("invalid request body at /environments/%d/networkIsolationEnabled: %w", i, err)
 			}
