@@ -24,9 +24,11 @@ run beside them, so one CODEOWNERS line can put every change to them before a
 person.
 
 A job holds a credential when it reads a secret other than the automatic
-GITHUB_TOKEN (`${{ secrets.NAME }}` in the job, or in the workflow's
-top-level env) or may mint an OIDC token (`id-token: write` in the job's
-permissions, or the workflow's when the job sets none). Every script such a
+GITHUB_TOKEN (`${{ secrets.NAME }}`, or its bracket form
+`${{ secrets['NAME'] }}`, in the job, or in the workflow's top-level env)
+or may mint an OIDC token (`id-token: write` — block or flow map, quoted
+or not — in the job's permissions, or the workflow's when the job sets
+none). Every script such a
 job runs must sit under scripts/ops/ or .github/, and so must every script
 those run or import, transitively. A run is what ci_test_inputs.shell_words
 counts as one (bash, sh, source, `.`, python, exec, a path in command
@@ -71,8 +73,8 @@ PINNED = {
 WORKFLOWS = ".github/workflows/"
 CODE = (".sh", ".bash", ".py", ".js", ".cjs", ".mjs")
 
-_SECRET = re.compile(r"\$\{\{\s*secrets\.(\w+)")
-_ID_TOKEN = re.compile(r"^\s*id-token:\s*write\b", re.M)
+_SECRET = re.compile(r"\$\{\{\s*secrets\s*(?:\.\s*(\w+)|\[\s*['\"](\w+)['\"]\s*\])")
+_ID_TOKEN = re.compile(r"(?:^|[\s{,\[])['\"]?id-token['\"]?\s*:\s*['\"]?write\b", re.M)
 _WRITE_ALL = re.compile(r"^\s*permissions:\s*write-all\b", re.M)
 _JOB = re.compile(r"^  ([\w-]+):\s*(?:#.*)?$")
 # `run: <command>` on one line: the command is in command position.
@@ -129,11 +131,15 @@ def _permissions(text: str, indent: int) -> str | None:
 
 def credentials(top: str, job: str) -> list[str]:
     """What the job holds beyond the automatic GITHUB_TOKEN."""
-    held = sorted({name for name in _SECRET.findall(job + "\n" + top) if name != "GITHUB_TOKEN"})
+    held = sorted({name for match in _SECRET.finditer(job + "\n" + top)
+                   if (name := match.group(1) or match.group(2)) and name != "GITHUB_TOKEN"})
     found = [f"secrets.{name}" for name in held]
     permissions = _permissions(job, 4)
     if permissions is None:
         permissions = _permissions(top, 0) or ""
+    # A commented-out grant is no grant; every other spelling (block, flow
+    # map, quoted key or value) is the same YAML permission.
+    permissions = "\n".join(line for line in permissions.splitlines() if not line.lstrip().startswith("#"))
     if _ID_TOKEN.search(permissions) or _WRITE_ALL.search(permissions):
         found.append("id-token: write")
     return found
