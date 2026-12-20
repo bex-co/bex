@@ -44,11 +44,17 @@ export function autoscalingLock(
   pendingPaidDeploy: boolean;
   pendingFreeDeploy: boolean;
 } {
-  const {
-    canScale: eligible,
-    pendingPaidDeploy,
-    pendingFreeDeploy,
-  } = scalingPlanState(plan, runningPlan);
+  // Autoscaling is stricter than manual scaling about an untiered plan:
+  // bex-api's autoscalingSpec refuses tier "" exactly as "free", while its
+  // InstanceCap never caps an untiered App by plan, so scalingPlanState's
+  // canScale (manual scaling) keeps reading "" as paid and this lock does
+  // not. Null/undefined (not yet loaded) keep reading as paid.
+  const savedPaid = plan !== "" && plan !== "free";
+  const runningPaid =
+    (runningPlan ?? plan) !== "" && (runningPlan ?? plan) !== "free";
+  const eligible = savedPaid && runningPaid;
+  const pendingPaidDeploy = savedPaid && !runningPaid;
+  const pendingFreeDeploy = !savedPaid && runningPaid;
   const planGated = eligible && !proFeaturesPlan(workspacePlan);
   return {
     eligible,
