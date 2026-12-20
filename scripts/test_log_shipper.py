@@ -36,7 +36,7 @@ def scrape_metrics(test, container):
 
 def render_chart(tmp, chart, application, release, *extra):
     """Render a locked chart with its GitOps Application's values into tmp."""
-    archive = run("bash", "scripts/helm-artifact.sh", "pull", chart, str(tmp))
+    archive = run("bash", "scripts/ops/helm-artifact.sh", "pull", chart, str(tmp))
     values = tmp / f"{chart}-values.yaml"
     values.write_text(run("yq", "-r", ".spec.source.helm.values", f"deploy/gitops/base/{application}"))
     rendered = tmp / f"{chart}-rendered.yaml"

@@ -77,7 +77,7 @@ main() {
   else
     case "$kind" in
       ssh) cmd=(bash "$here/ssh-kexinit-probe.sh") ;;
-      tls) cmd=(bash "$here/onbex-default-tls-verify.sh") ;;
+      tls) cmd=(bash "$here/ops/onbex-default-tls-verify.sh") ;;
       shell-ws) cmd=(bash "$here/shell-ws-probe.sh") ;;
       *) echo "edge-probe: unknown kind $kind" >&2; return 2 ;;
     esac

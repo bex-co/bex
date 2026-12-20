@@ -11,7 +11,7 @@ The app cluster's kubeadm-issued certificates fall into two categories with diff
 | **Client certs** | `kubernetes-admin`, `kube-scheduler`, `kube-controller-manager` | Low — kubeadm renews without downtime | Annual expiry (1-year default) |
 | **Cluster CA** | `bex-ca`, `bex-etcd`, `bex-proxy` | High — all components must be restarted; all downstream certs reissued | Only on compromise or proactive hardening |
 
-This document covers both paths: routine annual renewal (§1, expected path) and full CA rotation (§2, emergency path). The admin cert is the certificate embedded in the kubeconfig fetched by [`scripts/fetch-app-kubeconfig.sh`](../scripts/fetch-app-kubeconfig.sh) and stored in the in-cluster `bex-capi/bex-kubeconfig` Secret.
+This document covers both paths: routine annual renewal (§1, expected path) and full CA rotation (§2, emergency path). The admin cert is the certificate embedded in the kubeconfig fetched by [`scripts/ops/fetch-app-kubeconfig.sh`](../scripts/ops/fetch-app-kubeconfig.sh) and stored in the in-cluster `bex-capi/bex-kubeconfig` Secret.
 
 ## 1. Annual client-cert renewal (expected path)
 
@@ -19,7 +19,7 @@ kubeadm renews all component client certs in place. No downtime for running work
 
 ### Prerequisites
 
-- Admin kubeconfig (`KUBECONFIG`) pointing at the app cluster. Start with `scripts/fetch-app-kubeconfig.sh <path outside the repo>`: it loads `HCLOUD_TOKEN` from `.env` itself and uses the `bex` key below by default.
+- Admin kubeconfig (`KUBECONFIG`) pointing at the app cluster. Start with `scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`: it loads `HCLOUD_TOKEN` from `.env` itself and uses the `bex` key below by default.
 - SSH access to each control-plane node via the `bex` key, `~/.ssh/bex` (`BEX_SSH_PRIVATE_KEY_FILE` in `.env.example`; `ssh -i ~/.ssh/bex` below). A missing key file under any other name an older note gave is not a reason to stop: check `~/.ssh/bex` and run the fetch first.
 - `BAO_ROOT_TOKEN` in `.env` (the unseal step below is only needed if control-plane nodes are rebooted as part of the maintenance window).
 
@@ -51,7 +51,7 @@ ssh -i ~/.ssh/bex "root@${CP_IP}" \
 
 ```sh
 # 4. Refresh the admin kubeconfig (the renewed admin.conf is on the CP node).
-scripts/fetch-app-kubeconfig.sh infra/local/bex.kubeconfig
+scripts/ops/fetch-app-kubeconfig.sh infra/local/bex.kubeconfig
 ```
 
 ```sh
@@ -190,7 +190,7 @@ echo "CAPI bex-ca Secret updated"
 
 ```sh
 # Phase 5. Re-fetch the admin kubeconfig and re-mint the day-to-day kubeconfig.
-scripts/fetch-app-kubeconfig.sh infra/local/bex.kubeconfig
+scripts/ops/fetch-app-kubeconfig.sh infra/local/bex.kubeconfig
 scripts/operator-kubeconfig.sh ~/.kube/bex-operator.kubeconfig
 ```
 

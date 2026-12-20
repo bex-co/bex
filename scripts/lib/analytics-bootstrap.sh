@@ -11,8 +11,8 @@
 set -euo pipefail
 set +x
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=lib/secret-install.sh
-. "$script_dir/lib/secret-install.sh"
+# shellcheck source=ops/lib/secret-install.sh
+. "$script_dir/ops/lib/secret-install.sh"
 
 profile="${1:-}"
 case "$profile" in cli|product) ;; *) echo "usage: analytics-bootstrap.sh cli|product" >&2; exit 2 ;; esac

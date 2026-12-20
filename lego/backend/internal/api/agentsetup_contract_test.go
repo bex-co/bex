@@ -78,7 +78,7 @@ type agentSetupFacts struct {
 	resource      string            // the RFC 9728 document's resource: the MCP URL
 	tools         map[string]bool   // the MCP server's own tools/list
 	skills        map[string]bool   // the skills pack (lego/cli/internal/skills/pack/skills)
-	clientIDs     map[string]bool   // the agent clients scripts/auth-bootstrap-client.sh provisions
+	clientIDs     map[string]bool   // the agent clients scripts/ops/auth-bootstrap-client.sh provisions
 	pluginClients map[string]string // contract → its plugin's MCP OAuth client ID
 	pluginURLs    map[string]string // plugin .mcp.json → its MCP URL
 	claude        marketplace       // .claude-plugin/marketplace.json
@@ -182,7 +182,7 @@ func loadAgentSetupFacts(t *testing.T, mux http.Handler) agentSetupFacts {
 		t.Fatal("the skills pack has no skills; the skill check would be vacuous")
 	}
 
-	script, err := os.ReadFile("../../../../scripts/auth-bootstrap-client.sh")
+	script, err := os.ReadFile("../../../../scripts/ops/auth-bootstrap-client.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func loadAgentSetupFacts(t *testing.T, mux http.Handler) agentSetupFacts {
 		f.clientIDs[m[1]] = true
 	}
 	if len(f.clientIDs) == 0 {
-		t.Fatal("scripts/auth-bootstrap-client.sh provisions no agent client; the client ID check would be vacuous")
+		t.Fatal("scripts/ops/auth-bootstrap-client.sh provisions no agent client; the client ID check would be vacuous")
 	}
 
 	for contract, c := range pluginMCPConfigs {
@@ -383,7 +383,7 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 		}
 		if id, ok := values["OAuth client ID"]; ok {
 			if !f.clientIDs[id] {
-				report(p, "names OAuth client ID %q, which scripts/auth-bootstrap-client.sh does not provision", id)
+				report(p, "names OAuth client ID %q, which scripts/ops/auth-bootstrap-client.sh does not provision", id)
 			}
 			if plugin, ok := f.pluginClients[tool]; ok && plugin != id {
 				report(p, "names OAuth client ID %q, but its plugin signs in as %q", id, plugin)

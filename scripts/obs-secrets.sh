@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/secret-install.sh
-. "$script_dir/lib/secret-install.sh"
+# shellcheck source=ops/lib/secret-install.sh
+. "$script_dir/ops/lib/secret-install.sh"
 cd "$script_dir/.."
 
 # Install the out-of-band Secrets for the platform observability UI
@@ -19,12 +19,12 @@ cd "$script_dir/.."
 #
 # Reads .env (see .env.example). BEX_OPS_WORKSPACE is REQUIRED (a real tea-*
 # workspace id cannot be minted). BEX_OBS_OAUTH_CLIENT_SECRET is required and
-# must match what scripts/auth-bootstrap-client.sh provisioned into Hydra.
+# must match what scripts/ops/auth-bootstrap-client.sh provisioned into Hydra.
 # BEX_OPS_ROLE_TOKEN and GRAFANA_ADMIN_PASSWORD follow cp-token-secret.sh's
 # precedence: environment value → existing in-cluster value (idempotent
 # re-runs never rotate) → freshly minted random value. ROTATE=1 forces fresh
 # values for both. Secret bytes never reach stdout or any argv
-# (scripts/lib/secret-install.sh), and only deployments whose Secret bytes
+# (scripts/ops/lib/secret-install.sh), and only deployments whose Secret bytes
 # actually changed are rolled. DRY_RUN=1 previews without touching the cluster.
 
 system_ns="${BEX_SYSTEM_NAMESPACE:-bex-system}"
@@ -33,7 +33,7 @@ monitoring_ns="${BEX_MONITORING_NAMESPACE:-monitoring}"
 env_file="${BEX_OBS_ENV_FILE:-.env}"
 
 if [ -f "$env_file" ]; then
-  . scripts/lib/env-file.sh && bex_load_env "$env_file" || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env "$env_file" || exit 1
 fi
 
 if [ -z "${BEX_OPS_WORKSPACE:-}" ]; then
@@ -45,7 +45,7 @@ case "$BEX_OPS_WORKSPACE" in
   *) echo "error: BEX_OPS_WORKSPACE must be a tea-* workspace id, got: $BEX_OPS_WORKSPACE" >&2; exit 1 ;;
 esac
 if [ -z "${BEX_OBS_OAUTH_CLIENT_SECRET:-}" ]; then
-  echo "error: BEX_OBS_OAUTH_CLIENT_SECRET must be set (provision the bex-obs client first: scripts/auth-bootstrap-client.sh)" >&2
+  echo "error: BEX_OBS_OAUTH_CLIENT_SECRET must be set (provision the bex-obs client first: scripts/ops/auth-bootstrap-client.sh)" >&2
   exit 1
 fi
 

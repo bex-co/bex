@@ -9,7 +9,7 @@
 # it back to main [skip ci] — so the RUNNING Deployment is content-addressed, never a
 # mutable tag. Argo then rolls pods automatically when the digest changes. The deploy
 # workflow waits for that rollout instead of restarting the operator on top of it
-# (scripts/operator-pins.sh operator, w5/196).
+# (scripts/ops/operator-pins.sh operator, w5/196).
 # NOTE: if the GHCR package is private, add an imagePullSecret in bex-system (or make
 # the package public) so app-cluster nodes can pull it.
 #
@@ -21,7 +21,7 @@
 # alone rolls no proxy pod and closes no external Key Value or Postgres connection.
 # A held digest runs byte-identical bytes, and any doubt moves the pin. Keep each pin
 # on one line in this exact `name=image@sha256:` shape: deploy.yml and
-# scripts/deploy-superseded.sh match all three generated fields here.
+# scripts/ops/deploy-superseded.sh match all three generated fields here.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

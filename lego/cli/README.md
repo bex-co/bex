@@ -95,6 +95,6 @@ Every hint names the command for your install channel — `bex upgrade` for inst
 - **Homebrew:** `brew update && brew upgrade bex`.
 - **From a checkout:** `git pull`, then rebuild with the same `go build` above (such builds report `vdev` and never check for updates).
 
-Maintainer knobs live elsewhere: the pinned upstream version and its bump procedure in [`UPSTREAM_RENDER_CLI.md`](UPSTREAM_RENDER_CLI.md), and release-version injection (`BEX_CLI_VERSION` → `scripts/bex-cli-build.sh`, tagged `bex-cli/vX.Y.Z`) in the [Bex CLI guide](../../docs/bex-cli.md).
+Maintainer knobs live elsewhere: the pinned upstream version and its bump procedure in [`UPSTREAM_RENDER_CLI.md`](UPSTREAM_RENDER_CLI.md), and release-version injection (`BEX_CLI_VERSION` → `scripts/ops/bex-cli-build.sh`, tagged `bex-cli/vX.Y.Z`) in the [Bex CLI guide](../../docs/bex-cli.md).
 
 For release archives, configuration, CI credentials, and known upstream-branding limitations, use the canonical [Bex CLI guide](../../docs/bex-cli.md).

@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Inventory every job that holds production credentials and what it prints — **DONE** | 45m | — |
-| [t002](done/t002.md) | `scripts/cluster-diagnose.sh`: full detail locally, tenant identifiers hashed with `--public-log`; Cluster diagnose calls it — **DONE** | 1h30m | t001 |
+| [t002](done/t002.md) | `scripts/ops/cluster-diagnose.sh`: full detail locally, tenant identifiers hashed with `--public-log`; Cluster diagnose calls it — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | The other production jobs t001 finds print through the same redaction — **DONE** | 45m | t002 |
 | [t004](done/t004.md) | `github-actions-validate.sh` refuses raw `kubectl` output in a job that holds production credentials — **DONE** | 1h | t002 |
 | [t005](done/t005.md) | Delete the earlier Cluster diagnose run logs and any other run t001 finds carrying tenant data — **DONE** | 15m | t001 |
@@ -21,7 +21,7 @@ Total: **9 tasks, about 5h45m**.
 ## Definition of done
 
 1. A Cluster diagnose run on `main` for a real service id prints, in its public log, no tenant namespace or workspace id, no service id or name, no tenant pod name, no node name or IP and no tenant event text. It still reports pending and failing pods by count and reason, node readiness and allocation, and autoscaler state.
-2. `bash scripts/cluster-diagnose.sh <srv-id>` run locally with the production kubeconfig (`scripts/fetch-app-kubeconfig.sh`) prints the full, unredacted detail.
+2. `bash scripts/ops/cluster-diagnose.sh <srv-id>` run locally with the production kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`) prints the full, unredacted detail.
 3. `bash scripts/github-actions-validate.sh` fails a fixture workflow whose production-credentialed job runs `kubectl get pods -A` straight to the log, and passes the repository's workflows.
 4. The 8 earlier Cluster diagnose runs answer 404 (`gh run view <id>`), and every other run t001 finds carrying tenant data is deleted.
 5. ADR019 states what a production job may print in this public repository, and the redaction and validator are covered by tests.
@@ -32,9 +32,9 @@ Total: **9 tasks, about 5h45m**.
 
 | Job | What it printed | Tenant data | Fix | Earlier runs |
 | --- | --- | --- | --- | --- |
-| `cluster-diagnose.yml` | raw pods `-A -o wide`, `describe pod`, nodes `-o wide`, `describe nodes`, Machines, autoscaler status and logs | yes: workspace and service names, pod names, node names and addresses, tenant events | `scripts/cluster-diagnose.sh --public-log` (t002), service id read from the event payload and masked | 8 runs deleted (404), with 44033022163 |
+| `cluster-diagnose.yml` | raw pods `-A -o wide`, `describe pod`, nodes `-o wide`, `describe nodes`, Machines, autoscaler status and logs | yes: workspace and service names, pod names, node names and addresses, tenant events | `scripts/ops/cluster-diagnose.sh --public-log` (t002), service id read from the event payload and masked | 8 runs deleted (404), with 44033022163 |
 | `ssh-edge-liveness.yml` `request-logs-liveness` | every tenant namespace with request or app logs in 6 h | yes: which workspaces are active | prints the count only; a FAIL list goes through `public_log.py` | 280 runs' logs deleted (one ran after the scan, before the fix) |
-| `app-cluster.yml` | `kubectl wait node --all`, `get nodes -o wide`, and `scripts/wait-capi-rollout.sh`'s fleet diagnostics (Machines and HCloudMachines `-o wide`) | node names, Hetzner server ids and both addresses | wait silenced; node table and fleet step through `public_log.py` (the fleet step found by the first run on `main`, 44485119439) | 36 runs' logs deleted |
+| `app-cluster.yml` | `kubectl wait node --all`, `get nodes -o wide`, and `scripts/ops/wait-capi-rollout.sh`'s fleet diagnostics (Machines and HCloudMachines `-o wide`) | node names, Hetzner server ids and both addresses | wait silenced; node table and fleet step through `public_log.py` (the fleet step found by the first run on `main`, 44485119439) | 36 runs' logs deleted |
 | `platform-rebuild.yml` | the full rebuild JSON (`tee`) | every eligible service's workspace, name and commit | counts, then namespace hash and runtime per item | 2 runs' logs deleted |
 | `hcloud-csi-rollout.yml` inventory | every service with a disk (namespace, App, service id, PVC) | yes | inventory through `public_log.py` | 14 runs' logs deleted |
 | `sandbox-measure.yml` | MEASURE lines with node names and addresses, other workspaces' sandbox namespaces | yes | measure step through `public_log.py` | 18 runs' logs deleted |
@@ -62,11 +62,11 @@ Not changed: the two kubectl wrappers have different contracts (silent text vs. 
 
 **t008 Test coverage:** each definition-of-done item and the test that would catch its regression.
 
-1. `scripts/cluster-diagnose.test.sh` (stub kubectl, synthetic fixtures): the public view carries no tenant id, name, node name or address, image or event text, and still reports counts, reasons, readiness, allocation, Machines and the autoscaler. Eight mutations of the redaction (an event message, `default` as a platform namespace, the live node list, autoscaler pod references, a tenant pod named autoscaler, a fail-open name, the unreachable stop, `0/3` garbling) each turn it red. The live check is the run on `main` (t009).
+1. `scripts/ops/cluster-diagnose.test.sh` (stub kubectl, synthetic fixtures): the public view carries no tenant id, name, node name or address, image or event text, and still reports counts, reasons, readiness, allocation, Machines and the autoscaler. Eight mutations of the redaction (an event message, `default` as a platform namespace, the live node list, autoscaler pod references, a tenant pod named autoscaler, a fail-open name, the unreachable stop, `0/3` garbling) each turn it red. The live check is the run on `main` (t009).
 2. The same test's local-run case, plus a local run against production on 2026-11-19 that printed the full detail.
 3. `scripts/github-actions-validate.test.sh` check 11: 18 fixtures, the `kubectl get pods -A` one among them, and the validator passes the real tree. Run over the pre-milestone workflows, it flags all 21 printers.
 4. No repository test can hold GitHub state. `gh api repos/bex-co/bex/actions/runs/<id>` answers 404 for the 9 Cluster diagnose runs, and `.../logs` answers 404 for the 369 other runs.
-5. ADR019 §Decision 5 states the rule, and the tests above cover it, along with `scripts/fetch-app-kubeconfig.test.sh` (control-plane addresses masked in CI only).
+5. ADR019 §Decision 5 states the rule, and the tests above cover it, along with `scripts/ops/fetch-app-kubeconfig.test.sh` (control-plane addresses masked in CI only).
 
 ## Source + Goal linkage
 

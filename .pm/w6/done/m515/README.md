@@ -51,7 +51,7 @@
   - Production has 3 `bex-platform` nodes (cx33, autoscaler min = max = 3) and runs Cilium.
   - The local cluster runs Calico with kube-proxy, and each DaemonSet targets one node there (desired 1), the single-node case w6/144 names.
   - How an established NodePort flow to a terminating pod behaves must be checked on both. Locally that is t004, and on production it is t006's held client.
-- **The deploy wait fits a surge.** `scripts/operator-pins.sh wait` waits for each DaemonSet's pinned image, then `rollout status` with 300 s. A rollout completes when each node's new pod is available and does not wait for terminating pods.
+- **The deploy wait fits a surge.** `scripts/ops/operator-pins.sh wait` waits for each DaemonSet's pinned image, then `rollout status` with 300 s. A rollout completes when each node's new pod is available and does not wait for terminating pods.
 - **Host ports are already a privilege.** `deploy/gitops/base/operator-workload-admission.yaml` refuses a `hostPort` in every operator-authored workload, because it "publishes a container on its node's address, past every Service and NetworkPolicy". The SNI DaemonSets come from Argo, so that rule never covered them.
 
 ## Design

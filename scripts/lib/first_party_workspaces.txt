@@ -2,7 +2,7 @@
 # docs/ without a `(disposable)` mark: bex's own long-lived fixtures, the
 # owner's own render.com workspaces in the parity captures, and the
 # placeholder ids docs use. Every other tenant's id is hashed with
-# scripts/lib/public_log.py or left out (.pm/AGENTS.md, "The board is public").
+# scripts/ops/lib/public_log.py or left out (.pm/AGENTS.md, "The board is public").
 # scripts/workspace_id_guard.py, run by scripts/ship-gates.sh, warns about any
 # other id a push adds.
 #

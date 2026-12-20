@@ -12,7 +12,7 @@ Why: Product rule is that a user must verify their email AND bind a card before 
 
 - `registration.after.password.hooks` = `show_verification_ui`, then `session` — sign-up mints a live session _before_ the address is verified (ADR075 D8 as revised 2026-08-20). The verification UI is shown, but nothing stops the user from leaving it and continuing with that session.
 - `login.after.password.hooks` = `require_verified_address` — only a _later password login_ is refused. A session that already exists (the sign-up one) is never re-checked.
-- The OIDC (social) mirror lives in `scripts/auth-secrets.sh` `oidc_fragment` (`require_verified_address` at line 127); same shape.
+- The OIDC (social) mirror lives in `scripts/ops/auth-secrets.sh` `oidc_fragment` (`require_verified_address` at line 127); same shape.
 
 **2. bex-api onboards unverified humans anyway.** `lego/backend/internal/api/auth.go:343` calls `EnsureTenant(ctx, subject, email, emailVerified)` for every human caller; `internal/api/tenancy.go:156` mints a personal workspace regardless of `emailVerified`. The only verified-email check is invite redemption (`acceptInvites`, `BEX_REQUIRE_VERIFIED_INVITE_EMAIL`, `tenancy.go:104`). `internal/router/service.go:264` is the only other consumer.
 

@@ -56,10 +56,10 @@ jobs:
         run: |
           body="$(printf '%s\n\n%s\n' "$(cat drift.txt)" "Fix in repository Settings → Environments, or with scripts/gh-secrets.sh after reviewing scripts/production-secrets.txt (w3/m173)." )"
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label github-environment-drift \
+          bash scripts/ops/lib/tracking-issue.sh open --label github-environment-drift \
             --color B60205 --description "A production GitHub environment no longer allows main only" \
             --title "A production GitHub environment is not restricted to main" --body-file issue-body.md
       - name: Close the tracking issue once every environment is main-only
         if: steps.check.outputs.drift == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label github-environment-drift --comment "Every production environment allows deployments from main only again."
+          bash scripts/ops/lib/tracking-issue.sh close --label github-environment-drift --comment "Every production environment allows deployments from main only again."

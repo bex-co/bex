@@ -28,10 +28,10 @@
 
 - **t002 CI wiring** — `scripts/gh-secrets.sh` pushes `BAO_UNSEAL_KEY_1/2/3` + `BAO_ROOT_TOKEN`; `.github/workflows/deploy.yml` waits for the OpenBao StatefulSet to reach `Running`, then runs `bao-init.sh` + `bao-k8s-auth.sh` (idempotent) on every deploy.
 - **t003 prod sizing** — `deploy/gitops/overlays/prod/values/openbao.values.yaml` sets `server.ha.replicas: 3` (quorum), no `storageClass` override; layered via the prod overlay's kustomization Application patch. `scripts/gitops-validate.sh` now renders every overlay's values against the pinned chart (guards prod).
-- **HA unseal** — `bao-init.sh` was single-node-only (port-forwarded the round-robin `openbao` Service); for `replicas: 3` it now inits the ordinal-first pod and unseals **every** pod directly. Endpoint resolution extracted into `scripts/bao-endpoints.sh`, shared with `bao-k8s-auth.sh` (both target the leader). `BAO_ADDR` off-cluster path (all local verify scripts) unchanged.
+- **HA unseal** — `bao-init.sh` was single-node-only (port-forwarded the round-robin `openbao` Service); for `replicas: 3` it now inits the ordinal-first pod and unseals **every** pod directly. Endpoint resolution extracted into `scripts/ops/bao-endpoints.sh`, shared with `bao-k8s-auth.sh` (both target the leader). `BAO_ADDR` off-cluster path (all local verify scripts) unchanged.
 - **t001 templates** — `BAO_*` keys mirrored into `.env.template` (was missing; `.env.example` already had them).
 - **t004 docs** — `docs/ADR013-secrets.md` "Prod deploy path" rewritten as wired; the deferred-CI Consequences bullet updated.
-- **t006 tests** — `scripts/bao-init.test.sh` (25 assertions: `set_env_var` insert/update/preserve/`=`-round-trip/prefix-distinct/no-stdout-leak + env-template/gh-secrets wiring) + `main`-guard refactor making `set_env_var` unit-testable; wired via `.github/workflows/scripts.yml`.
+- **t006 tests** — `scripts/ops/bao-init.test.sh` (25 assertions: `set_env_var` insert/update/preserve/`=`-round-trip/prefix-distinct/no-stdout-leak + env-template/gh-secrets wiring) + `main`-guard refactor making `set_env_var` unit-testable; wired via `.github/workflows/scripts.yml`.
 - **t005 simplify** — `/simplify` (4 agents): applied endpoint-helper extraction (altitude) + status-fetch-once + gated raft-join wait (efficiency); skipped the deploy.yml wait-collapse (`kubectl wait` errors on missing resources) and cold-path items.
 
 ## Review fixes (2026-07-08, post-review)
@@ -48,7 +48,7 @@ An xhigh code review of the diff found the prod path was deterministically broke
 
 The implementation is complete and locally validated; these deploy-time steps turn it into a working prod feature (the DoD above):
 
-1. `BAO_ALLOW_INIT=1 bash scripts/bao-init.sh` once against prod (HA: inits `openbao-0`, unseals all 3 pods, writes keys to `.env`). The `BAO_ALLOW_INIT=1` opt-in is required for a first init — deploy.yml never sets it, so CI can never mint-and-discard the keys.
+1. `BAO_ALLOW_INIT=1 bash scripts/ops/bao-init.sh` once against prod (HA: inits `openbao-0`, unseals all 3 pods, writes keys to `.env`). The `BAO_ALLOW_INIT=1` opt-in is required for a first init — deploy.yml never sets it, so CI can never mint-and-discard the keys.
 2. `bash scripts/gh-secrets.sh` — pushes the four `BAO_*` values bao-init.sh just wrote into `.env` up to GitHub Actions secrets. **Do not** `cp .env.template .env` first: that would overwrite the freshly minted keys (they live nowhere else and are never printed).
 3. Trigger `deploy.yml` (push to main) — it re-unseals idempotently and reapplies the Kubernetes auth binding.
 4. `PUT /v1/services/{id}/env-vars` returns 200; the value survives a bex-api pod restart.

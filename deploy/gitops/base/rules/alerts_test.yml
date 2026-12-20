@@ -1239,7 +1239,7 @@ tests:
               secret: bex-kubeconfig
             exp_annotations:
               summary: "App cluster admin cert (bex-kubeconfig) expires within 30d"
-              description: "The bex-kubeconfig Secret (holds CN=kubernetes-admin, O=system:masters cert, 1-year validity from CAPI mint) is estimated to expire within 30 days. Renew: sudo kubeadm certs renew all (on each CP node), then re-fetch: scripts/fetch-app-kubeconfig.sh. Scoped kubeconfig: scripts/operator-kubeconfig.sh. Break-glass check: sudo kubeadm certs check-expiration. Runbook: docs/ADR036-ca-rotation-runbook.md"
+              description: "The bex-kubeconfig Secret (holds CN=kubernetes-admin, O=system:masters cert, 1-year validity from CAPI mint) is estimated to expire within 30 days. Renew: sudo kubeadm certs renew all (on each CP node), then re-fetch: scripts/ops/fetch-app-kubeconfig.sh. Scoped kubeconfig: scripts/operator-kubeconfig.sh. Break-glass check: sudo kubeadm certs check-expiration. Runbook: docs/ADR036-ca-rotation-runbook.md"
 
   - name: AdminCertExpiringSoon does not fire with >30d remaining
     interval: 1m
@@ -1272,7 +1272,7 @@ tests:
               pod: openbao-1
             exp_annotations:
               summary: "OpenBao member openbao-1 is SEALED"
-              description: "An OpenBao raft member has been sealed for >5m, which 503s the tenant env-vars API. Unseal: scripts/bao-init.sh (unseal path); runbook docs/ADR013-secrets.md. Debug: kubectl -n secrets get pods; kubectl -n secrets exec openbao-1 -- bao status"
+              description: "An OpenBao raft member has been sealed for >5m, which 503s the tenant env-vars API. Unseal: scripts/ops/bao-init.sh (unseal path); runbook docs/ADR013-secrets.md. Debug: kubectl -n secrets get pods; kubectl -n secrets exec openbao-1 -- bao status"
 
   # w7/m82 t005 — the build-plane SLO and the flake-vs-user discriminator.
   # Both are exactly the "non-obvious expression" this pack exists for: the SLO

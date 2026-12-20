@@ -1,6 +1,6 @@
 -- Least-privilege control-plane grants for the ssh-gateway Postgres role
 -- (w7/m56, docs/ADR035-ssh.md §116). This is the SINGLE SOURCE of the gateway's
--- database privilege surface: scripts/ssh-gateway-db-role.sh applies it in
+-- database privilege surface: scripts/ops/ssh-gateway-db-role.sh applies it in
 -- production and dbrole_integration_test.go applies the identical text in CI, so
 -- the shipped boundary and the tested boundary cannot drift.
 --

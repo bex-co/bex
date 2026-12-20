@@ -1317,7 +1317,7 @@ spec:
   # bounds startup stalls without remediating a slow join. A refused server
   # create (resource_unavailable, no providerID) is NOT replaced by CAPH's
   # HCloudRemediation (it sets RemediationSkipped, observed 2026-11-26);
-  # scripts/wait-capi-rollout.sh deletes and retries those Machines instead
+  # scripts/ops/wait-capi-rollout.sh deletes and retries those Machines instead
   # (w6/191, correcting w6/098).
   nodeStartupTimeout: 8m
   remediationTemplate:

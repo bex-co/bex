@@ -19,7 +19,7 @@
 
 ## Definition of done
 
-Every workspace's App/Database/KeyValue workloads run in their own `<ws>` namespace (and each workspace has a `<ws>-sandbox` ready for m32); per-tenant `ResourceQuota` enforces plan tiers at the API server (no `BEX_MAX_*` in the hot path); cross-tenant traffic is denied by namespace-scoped default-deny; `scripts/verify-tenant-isolation.sh` passes per-namespace; `scripts/verify-elastic.sh` proves scale-to-zero + bin-pack are unchanged on the shared tenant node pool; ADR022's label-scoped per-App policies are removed and [ADR043](../../docs/ADR043-tenant-namespace-isolation.md) is implemented.
+Every workspace's App/Database/KeyValue workloads run in their own `<ws>` namespace (and each workspace has a `<ws>-sandbox` ready for m32); per-tenant `ResourceQuota` enforces plan tiers at the API server (no `BEX_MAX_*` in the hot path); cross-tenant traffic is denied by namespace-scoped default-deny; `scripts/ops/verify-tenant-isolation.sh` passes per-namespace; `scripts/verify-elastic.sh` proves scale-to-zero + bin-pack are unchanged on the shared tenant node pool; ADR022's label-scoped per-App policies are removed and [ADR043](../../docs/ADR043-tenant-namespace-isolation.md) is implemented.
 
 ## Source + Goal linkage
 

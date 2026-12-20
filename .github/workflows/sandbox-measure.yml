@@ -87,7 +87,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
       # The SSH key was only ever needed to fetch admin.conf.
       - name: Scrub SSH credentials
@@ -105,7 +105,7 @@ jobs:
         run: |
           set -o pipefail
           BEX_VERIFY_PROBE="scripts/measure-sandbox-${BEX_MEASURE_LEG}.sh" \
-            bash scripts/verify-sandbox-isolation-live.sh 2>&1 | python3 scripts/lib/public_log.py
+            bash scripts/ops/verify-sandbox-isolation-live.sh 2>&1 | python3 scripts/ops/lib/public_log.py
       - name: Scrub app kubeconfig
         if: always()
         run: rm -f -- "$RUNNER_TEMP/app.kubeconfig"

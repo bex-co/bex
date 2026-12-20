@@ -23,7 +23,7 @@
 
 ## Outcome (2026-07-30)
 
-The hardening is **deployed to production** and **adversarially verified** on the real gVisor/Cilium substrate by `scripts/verify-sandbox-isolation-live.sh` (which mints disposable Hydra/OpenFGA principals, two workspaces, and owner/member/admin identities, runs the matrix, and removes every fixture from an EXIT trap). Observed live (40 PASS / 0 FAIL, exit 0; audited clean — no disposable namespace, Pod, Hydra client, or OpenFGA tuple remained):
+The hardening is **deployed to production** and **adversarially verified** on the real gVisor/Cilium substrate by `scripts/ops/verify-sandbox-isolation-live.sh` (which mints disposable Hydra/OpenFGA principals, two workspaces, and owner/member/admin identities, runs the matrix, and removes every fixture from an EXIT trap). Observed live (40 PASS / 0 FAIL, exit 0; audited clean — no disposable namespace, Pod, Hydra client, or OpenFGA tuple remained):
 
 - **Per-sandbox boundary (t002):** every sandbox namespace carries only `default-deny`; two concurrently running sandboxes in the same `<ws>-sandbox` namespace cannot reach each other's Pod IP, Service, execd, egress API, or user ports; sandbox→hosting/lifecycle-API/Kubernetes-API/node/kubelet/cloud-metadata all denied.
 - **gVisor + Cilium egress (t003):** attacker probes ran inside real gVisor Pods (`4.19.0-gvisor`); Cilium, not the incompatible OpenSandbox iptables sidecar, denied unapproved DNS, unique DNS-exfiltration queries, unapproved public FQDNs, approved-destination-by-literal-IP/wrong-SNI, and private Kubernetes-API-with-approved-SNI, while explicitly approved FQDN+SNI destinations worked.

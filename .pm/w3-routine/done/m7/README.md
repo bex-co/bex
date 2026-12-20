@@ -34,7 +34,7 @@ A service's events endpoint returns a truthful, cursor-paged, newest-first feed 
 
 **Two bugs found along the way, one fixed here and one filed:**
 
-- `scripts/auth-bootstrap-client.sh` "failed" after succeeding — under `set -e` a trap whose last command returns non-zero makes the whole script exit non-zero. Fixed (it also broke `secrets-verify.sh`).
+- `scripts/ops/auth-bootstrap-client.sh` "failed" after succeeding — under `set -e` a trap whose last command returns non-zero makes the whole script exit non-zero. Fixed (it also broke `secrets-verify.sh`).
 - **bex-api never exits on SIGTERM** — `ctrl.SetupSignalHandler()` catches it and cancels the context (stopping the projector, the retention sweeps and the internal API) while `log.Fatal(ListenAndServe())` keeps serving. In Kubernetes that is a full 30s grace period of a terminating pod taking traffic with its control plane already shut down. Out of scope here; filed as **`.pm/w1/019.md`**.
 
 **One landmine defused:** migration numbering. Two earlier collision fixes renumbered migrations *downward*, so databases migrated before them record a `schema_migrations` version HIGHER than the file count (the local mock cluster's `bex-db` sat at 11 with ten migrations applied). A file numbered `0011` is silently skipped on such a database — and since an audit `Record` error is swallowed by design, the symptom would not have been an error but a **permanently empty events feed**. The migration is numbered **0012**, which converges both populations; the reasoning is in the file so 11 stays burned.

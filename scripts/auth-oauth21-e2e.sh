@@ -40,7 +40,7 @@
 # Since w4/m743: legs agent/claude and agent/codex sign in exactly as Claude
 # Code 2.1.322 and Codex 0.163.0 do with Render's client ids (`--client-id
 # claude`, `--oauth-client-id codex`): no registration, the clients seeded by
-# scripts/auth-bootstrap-client.sh, a loopback callback on a random port
+# scripts/ops/auth-bootstrap-client.sh, a loopback callback on a random port
 # (`localhost` for Claude Code, which only bex's patched Hydra matches, and
 # 127.0.0.1 plus a URL-derived path for Codex), RFC 8707 `resource` and no
 # `audience`, each client's own scope request, the consent page, then
@@ -568,13 +568,13 @@ curl -sf -X POST -H 'Content-Type: application/json' -d '{
 }' "$KRATOS_ADM/admin/identities" >/dev/null
 echo "  ✓ $TRUSTED_CLIENT trusted, identity created"
 
-echo "-> agent/seed Render's client ids via scripts/auth-bootstrap-client.sh (w4/m743 t002)..."
+echo "-> agent/seed Render's client ids via scripts/ops/auth-bootstrap-client.sh (w4/m743 t002)..."
 # Every secret is set, so the script never reads .env.
 HYDRA_ADMIN_URL=$HYDRA_ADM BEX_OAUTH_RESOURCE="$RESOURCE" \
   BEX_BOOTSTRAP_CLIENT_SECRET=e2e-only-bootstrap-secret \
   BEX_OBS_OAUTH_CLIENT_SECRET=e2e-only-obs-secret \
   BEX_OPENSTATUS_OAUTH_CLIENT_SECRET=e2e-only-openstatus-secret \
-  bash scripts/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1 ||
+  bash scripts/ops/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1 ||
   { echo "error: seeding the platform clients failed: $(tail -3 "$TMP/bootstrap.log")" >&2; exit 1; }
 for client in claude codex cursor pi; do
   curl -sf "$HYDRA_ADM/admin/clients/$client" | python3 -c "

@@ -55,7 +55,7 @@
 
 - **Gate:** ``pin must carry `4fdf3e3338` `` (the adoption). Production already carries w21/m585's `979d68fdc1`, which admits `pgaudit` (pin `f46c44d9dd`, `eb52a59622`).
 - **Next, when it clears (t006):**
-  1. `bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`. `cnpg-system`'s Deployment runs `…:cnpg-1.30.1-bex.1-07557237b8…@sha256:5f8658442ad6…` and is Available.
+  1. `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`. `cnpg-system`'s Deployment runs `…:cnpg-1.30.1-bex.1-07557237b8…@sha256:5f8658442ad6…` and is Available.
   2. No PostgreSQL restart: an in-place update keeps each instance pod and its postgres container (same pod UID, `restartCount`, container `startedAt`), so for every managed cluster `pg_postmaster_start_time()` is earlier than the creation time of the operator's new ReplicaSet, while the cluster's `status.cloudNativePGCommitHash` is `2a35abb46-bex.1` and its pods report the new instance manager. `bex-postgres` and the auth databases are healthy.
   3. In `bex-canary`, a new Free database (disposable) on PG18: as the default user over the external URL, Render's `CREATE EXTENSION pgaudit;`, `\dx`; delete the primary pod and wait for `available`; `pgaudit` is still in `pg_extension`; `DROP EXTENSION pgaudit;` succeeds. A second new database (disposable) answers `CREATE EXTENSION pgaudit;` with success. Delete both (404).
   4. Record it here, in ADR092 § The CloudNativePG build and in ADR018's extensions row, then close with t009.

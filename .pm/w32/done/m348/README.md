@@ -119,7 +119,7 @@ The same sandbox's exit codes, stderr, the env marker (`--env-var`), a directory
 
 ## Isolation matrix — 2026-11-14 (`/qa-find-bugs-cli` loop): t005's acceptance is met
 
-- **The two checks already exist.** t005 step 2 asks for a REST exec of `pwd` that returns `$HOME` and a REST exec of an array expression that bash interprets. `60879160d` added both to `scripts/verify-sandbox-isolation.sh` (lines 691–703 at `ba923e4e9`). The live check above was wrong to list them as unwritten.
+- **The two checks already exist.** t005 step 2 asks for a REST exec of `pwd` that returns `$HOME` and a REST exec of an array expression that bash interprets. `60879160d` added both to `scripts/ops/verify-sandbox-isolation.sh` (lines 691–703 at `ba923e4e9`). The live check above was wrong to list them as unwritten.
 - **The matrix passes with them.** `isolation-matrix.yml` run `43580573152` (2026-11-14 09:26 UTC, `7af7ed382`, against production pin `706a389d5924`, which carries `60879160d`) passed. Its sandbox leg printed:
 
   ```text

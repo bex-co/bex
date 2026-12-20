@@ -6,7 +6,7 @@ This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, and paid KeyVal
 
 Use one **new** recipient for new backups. Do not put two recipients into `AGE_PUBLIC_KEY` or `BEX_BACKUP_AGE_PUBLIC_KEY`: the current jobs pass that value as one `age -r` argument, not a recipient list. Dual-recipient encryption would also keep new backups decryptable by the retired key, without changing the need to retain that key for old objects. Two-generation overlap belongs on the restore side instead.
 
-`scripts/lib/restore.sh` writes `AGE_BACKUP_PRIVATE_KEY` plus optional `AGE_BACKUP_PRIVATE_KEY_PREVIOUS` into one mode-0600 identity file. Native age tries both identities; neither key enters command arguments or cluster objects. The same file is used by the digest-pinned container fallback. A failed decrypt still fails the restore; plaintext inputs retain their existing behavior.
+`scripts/ops/lib/restore.sh` writes `AGE_BACKUP_PRIVATE_KEY` plus optional `AGE_BACKUP_PRIVATE_KEY_PREVIOUS` into one mode-0600 identity file. Native age tries both identities; neither key enters command arguments or cluster objects. The same file is used by the digest-pinned container fallback. A failed decrypt still fails the restore; plaintext inputs retain their existing behavior.
 
 Do not start another rotation while `_PREVIOUS` protects retained objects. This procedure supports two generations; additional generations need separately custodied identity files until their objects expire. For a compromised key, cut over promptly but retain its recovery copy securely: rotation does not retroactively protect old ciphertext from someone who already copied the key.
 
@@ -61,7 +61,7 @@ Let already-running backup jobs finish and record the final old-recipient backup
 
 Trigger or observe a successful new encrypted backup for etcd, OpenBao, and at least one paid KeyValue instance. Retain an explicit pre-cutover object URI for each store; `latest` alone cannot prove overlap.
 
-For both the pre-cutover and post-cutover object of each store, use its existing `scripts/restore-*.sh` invocation with `DRY_RUN=1`, an explicit `--snapshot` URI, and a fresh `restore-*` target namespace. ADR031 contains each store's required verification arguments. The current-plus-previous keyring must decrypt both without changing their gzip/checksum validation. Verify one new object with **only the new identity** as well, so a stale writer cannot pass merely because the combined keyring contains the old identity. The OpenBao restore still needs its original unseal shares after removing the age transport wrapper.
+For both the pre-cutover and post-cutover object of each store, use its existing `scripts/ops/restore-*.sh` invocation with `DRY_RUN=1`, an explicit `--snapshot` URI, and a fresh `restore-*` target namespace. ADR031 contains each store's required verification arguments. The current-plus-previous keyring must decrypt both without changing their gzip/checksum validation. Verify one new object with **only the new identity** as well, so a stale writer cannot pass merely because the combined keyring contains the old identity. The OpenBao restore still needs its original unseal shares after removing the age transport wrapper.
 
 Record the rollout revision, successful object URIs/timestamps, reader identities (names only), and old/new decrypt outcomes. A local helper test is not evidence that production writers or CI custody changed.
 

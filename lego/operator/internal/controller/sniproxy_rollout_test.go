@@ -75,7 +75,7 @@ func (p sniTestPod) pod() corev1.Pod {
 	return pod
 }
 
-// The rule scripts/operator-pins.sh waits for and Argo's health check reads
+// The rule scripts/ops/operator-pins.sh waits for and Argo's health check reads
 // through the annotation (w6/m518): each node needs a Ready pod of the current
 // template that is not terminating, whatever old pods still drain beside it.
 func TestNewPodsReady(t *testing.T) {

@@ -17,7 +17,7 @@ on:
     paths:
       - "deploy/pg-operand/**"
       - ".github/workflows/pg-operand-image.yml"
-      - "scripts/install-syft.py"
+      - "scripts/ops/install-syft.py"
   workflow_dispatch: {}
 
 permissions:
@@ -325,7 +325,7 @@ jobs:
           cosign-release: v3.1.4
       - name: Install reviewed Syft with bounded transport retries
         timeout-minutes: 15
-        run: python3 scripts/install-syft.py 1.55.0
+        run: python3 scripts/ops/install-syft.py 1.55.0
       - name: sign image + attest SBOM
         env:
           REF: ${{ env.OPERAND_IMAGE }}@${{ steps.recipe.outputs.digest }}

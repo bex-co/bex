@@ -53,7 +53,7 @@ func writeBackup(t *testing.T, dir string, data []byte) string {
 // TestEncryptRoundTripsThroughTheAgeFormat is the load-bearing assertion of
 // w7/m85's t003: replacing the downloaded `age` binary with a compiled-in
 // library must not change the object the restore path consumes.
-// scripts/lib/restore.sh decrypts with the stock `age -d -i <identity>`, so the
+// scripts/ops/lib/restore.sh decrypts with the stock `age -d -i <identity>`, so the
 // output has to be a standard age file for one X25519 recipient — decrypted
 // here through the same public format, byte-for-byte.
 func TestEncryptRoundTripsThroughTheAgeFormat(t *testing.T) {

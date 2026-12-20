@@ -57,8 +57,8 @@ else
   command -v gh >/dev/null || unusable "missing required command: gh"
   # One failed list call among ~45 made the whole check unusable (run
   # 42065334477, "could not list workflow runs"); retry each.
-  # shellcheck source=lib/gh-retry.sh
-  . "$(dirname "${BASH_SOURCE[0]}")/lib/gh-retry.sh"
+  # shellcheck source=ops/lib/gh-retry.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/ops/lib/gh-retry.sh"
   # Fetch per workflow, not one global window. A global `--limit 100` is the
   # newest 100 runs across every workflow — about six hours on a busy main —
   # so a deploy.yml streak whose failures were spread among supersession

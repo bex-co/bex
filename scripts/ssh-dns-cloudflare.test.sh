@@ -117,7 +117,7 @@ assert_contains() {
   }
 }
 
-# Both tokens reach curl as a header on stdin (scripts/lib/curl-auth.sh,
+# Both tokens reach curl as a header on stdin (scripts/ops/lib/curl-auth.sh,
 # w3/m472) and never in its argv, where ps shows them to every local process.
 assert_tokens_off_argv() {
   local mode="$1" token

@@ -29,7 +29,7 @@ Every ⚠️ residual line in `w6/done/m11/README.md` (§Residual: the undeploye
 
 ## Live-prod evidence (2026-07-13) — DoD clause by clause
 
-Captured against real prod: `api.bex.co` / `dashboard.bex.co` (curl + a real browser) and `kubectl` on the Hetzner app cluster (`scripts/fetch-app-kubeconfig.sh`). Full transcript: [EVIDENCE-live-prod-verification.md](EVIDENCE-live-prod-verification.md).
+Captured against real prod: `api.bex.co` / `dashboard.bex.co` (curl + a real browser) and `kubectl` on the Hetzner app cluster (`scripts/ops/fetch-app-kubeconfig.sh`). Full transcript: [EVIDENCE-live-prod-verification.md](EVIDENCE-live-prod-verification.md).
 
 **t001 — the fixes were already shipped and running; no `/land` was needed.** `42e139f` (m11) and `8d6c30c` (m12) are both ancestors of `origin/main` **and** of `8bc5ca4`, the commit prod's images are pinned to (`02a7f64`). Prod runs exactly those digests (`bex-operator@sha256:99e1a54ca5ec…`, `bex-dashboard@sha256:552cc07bdf33…`). Both config-level m11 fixes verified in the live cluster: `BEX_KRATOS_ADMIN_URL=http://kratos-admin.auth.svc:80` on the running `bex-api` (was the broken `:4434`), and `kubectl auth can-i list|delete keyvalues.app.bex.co --as=…:bex-api` → **yes**.
 

@@ -25,7 +25,7 @@
 ## Re-baseline summary (round 4, 2026-09-10)
 
 - **OpenAPI:** live still **208** ops; request-validator pin still **207** (missing only `GET /services/{serviceId}/outbound-ips`). No new public paths vs round 3. Outbound-ips product surfaces already ✅ (w2/023 + w8-routine/010). Pin refresh filed `.pm/w6/073.md`.
-- **CLI pin:** `render-oss/cli` **v2.26.0 → v2.27.0** (`a764810a768202704e7206eb7b87a47211fcd98e`, module `v1.1.3-0.20260909214233-a764810a7682`). `bash scripts/bex-cli-validate.sh` + `cd lego/cli && go build/vet/test ./...` green. Seams: `RootCmd` exported, `CustomHelpTemplate` intact, `isRootVersionRequest` unchanged, no top-level/Bex-native collisions. Regenerated client +5 sandbox-snapshot methods only (`[-]` ea).
+- **CLI pin:** `render-oss/cli` **v2.26.0 → v2.27.0** (`a764810a768202704e7206eb7b87a47211fcd98e`, module `v1.1.3-0.20260909214233-a764810a7682`). `bash scripts/ops/bex-cli-validate.sh` + `cd lego/cli && go build/vet/test ./...` green. Seams: `RootCmd` exported, `CustomHelpTemplate` intact, `isRootVersionRequest` unchanged, no top-level/Bex-native collisions. Regenerated client +5 sandbox-snapshot methods only (`[-]` ea).
 - **Changelog:** ea sandbox snapshots + create `--snapshot-id`; `blueprints validate` reports workflows (DO_NOT_DO — bex still refuses); x/crypto bump.
 - **MCP tip:** `1cca753` → `a778e5a` — go.mod/go.sum only; contractual tool set unchanged.
 - **Docs:** ADR018 round-4 block; checklist header + delta + disk pin-conditional re-check; UPSTREAM/validate/build/README/bex-cli/CLAUDE pin strings.

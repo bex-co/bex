@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [List the 49 templates w6/m644 did not run, each with its documented check](done/t001.md) — **DONE** | 45m | — |
-| t002 | [Check a private service from a peer in `scripts/render-examples-live.sh`](done/t002.md) — **DONE** | 45m | t001 |
+| t002 | [Check a private service from a peer in `scripts/ops/render-examples-live.sh`](done/t002.md) — **DONE** | 45m | t001 |
 | t003 | [Run the 49 templates on production in `bex-canary` and triage every failure](done/t003.md) — **DONE** | 3h | t002, w6/185 |
 | t004 | [Record the full no-value coverage in ADR018 and ADR049](done/t004.md) — **DONE** | 30m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
@@ -16,7 +16,7 @@
 
 ## Definition of done
 
-1. Every template on w6/m644's no-value list that m644 did not run (49 by its count; t001 recounts) was deployed unchanged in `bex-canary` by `scripts/render-examples-live.sh`, on a production pin the result page names.
+1. Every template on w6/m644's no-value list that m644 did not run (49 by its count; t001 recounts) was deployed unchanged in `bex-canary` by `scripts/ops/render-examples-live.sh`, on a production pin the result page names.
 2. Each one ends in exactly one of these outcomes:
    - live, with its documented check passing;
    - failed, with the failure filed as a w6 inbox note or matched to an open board item;

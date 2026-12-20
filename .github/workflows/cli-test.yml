@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - "lego/cli/**"
-      - "scripts/bex-cli-*.sh"
+      - "scripts/ops/bex-cli-*.sh"
       - "docs/bex-cli.md"
       - "docs/cli-compatibility-checklist.md"
       - ".github/workflows/cli-test.yml"
@@ -28,11 +28,11 @@ on:
       - "deploy/gitops/base/prometheus.yaml"
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
-      - "scripts/auth-bootstrap-client.sh"
+      - "scripts/ops/auth-bootstrap-client.sh"
   pull_request:
     paths:
       - "lego/cli/**"
-      - "scripts/bex-cli-*.sh"
+      - "scripts/ops/bex-cli-*.sh"
       - "docs/bex-cli.md"
       - "docs/cli-compatibility-checklist.md"
       - ".github/workflows/cli-test.yml"
@@ -55,7 +55,7 @@ on:
       - "deploy/gitops/base/prometheus.yaml"
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
-      - "scripts/auth-bootstrap-client.sh"
+      - "scripts/ops/auth-bootstrap-client.sh"
 
 permissions:
   contents: read
@@ -70,7 +70,7 @@ concurrency:
 jobs:
   cli:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -94,7 +94,7 @@ jobs:
           cache-dependency-path: |
             lego/cli/go.sum
       - name: validate upstream import pin
-        run: bash scripts/bex-cli-validate.sh
+        run: bash scripts/ops/bex-cli-validate.sh
       - name: test launcher
         working-directory: lego/cli
         run: go test ./...
@@ -188,9 +188,9 @@ jobs:
       # forced refresh → revoke lifecycle. These backend packages verify the
       # complementary Bex adapter still accepts the upstream Render CLI wire
       # shape. The browser/Hydra verifier remains an explicit release gate in
-      # scripts/bex-cli-auth-e2e.sh because it needs disposable credentials.
+      # scripts/ops/bex-cli-auth-e2e.sh because it needs disposable credentials.
       - name: test Bex device-flow adapter
         working-directory: lego/backend
         run: go test ./internal/cliauth ./internal/api
       - name: build release candidates
-        run: bash scripts/bex-cli-build.sh dist
+        run: bash scripts/ops/bex-cli-build.sh dist

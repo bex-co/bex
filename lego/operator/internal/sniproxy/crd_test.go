@@ -299,7 +299,7 @@ var proxyBexPackages = []string{
 // TestACRDFieldEditLeavesBothProxiesByteIdentical (w6/150): neither SNI proxy
 // links lego/types/v1alpha1, so a field added to the KeyValue and Database
 // specs leaves both binaries byte-identical, and the deploy keeps both pins
-// (scripts/operator-pins.sh logs "kept"). Since w6/154 neither links
+// (scripts/ops/operator-pins.sh logs "kept"). Since w6/154 neither links
 // lego/types/tiers either.
 func TestACRDFieldEditLeavesBothProxiesByteIdentical(t *testing.T) {
 	t.Parallel()

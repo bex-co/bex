@@ -22,7 +22,7 @@
 #
 # bex-api runs with fail-open authorization unless the agent leg is up. Set
 # DEV_OPENFGA_URL (and DEV_OPENFGA_TOKEN) before `up` to enforce a separately run
-# OpenFGA seeded by scripts/authz-model.sh, e.g. for role walkthroughs.
+# OpenFGA seeded by scripts/ops/authz-model.sh, e.g. for role walkthroughs.
 #
 # Requires: kind, kubectl, helm, go, openssl.
 set -euo pipefail
@@ -814,7 +814,7 @@ start_api() {
   elif [ -n "${DEV_OPENFGA_URL:-}" ]; then
     # Opt-in enforced authorization without the agent-session leg, for
     # multi-member permission walkthroughs (w6/m146): an OpenFGA seeded by
-    # scripts/authz-model.sh, keyed by DEV_OPENFGA_TOKEN. Fail-open authz would
+    # scripts/ops/authz-model.sh, keyed by DEV_OPENFGA_TOKEN. Fail-open authz would
     # make every member admin-equivalent and void such a walkthrough.
     env_args+=(BEX_CP_INSECURE="1" BEX_OPENFGA_URL="$DEV_OPENFGA_URL" BEX_OPENFGA_TOKEN="${DEV_OPENFGA_TOKEN:-}")
   else
@@ -1003,7 +1003,7 @@ cmd_up() {
 
   echo "==> permanent platform OAuth2 clients (machine bootstrap + Render CLI)"
   export BEX_BOOTSTRAP_CLIENT_SECRET="${BEX_BOOTSTRAP_CLIENT_SECRET:-dev-$N-bootstrap-secret}"
-  HYDRA_ADMIN_URL="http://localhost:$HYDRA_ADMIN_PORT" bash scripts/auth-bootstrap-client.sh >/dev/null
+  HYDRA_ADMIN_URL="http://localhost:$HYDRA_ADMIN_PORT" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
 
   echo "==> building bex-api"
   (cd lego/backend && go build -o "../../$ENVDIR/bin/bex-api" ./cmd/api)
@@ -1403,7 +1403,7 @@ cmd_agent_up() {
 
   echo "==> OpenFGA store + authorization model"
   OPENFGA_URL="http://127.0.0.1:$OPENFGA_PORT" OPENFGA_PRESHARED_KEY="$OPENFGA_KEY" \
-    bash scripts/authz-model.sh
+    bash scripts/ops/authz-model.sh
 
   touch "$AGENTDIR/enabled"
   echo "==> restarting bex-api with the agent-session environment"
@@ -1737,7 +1737,7 @@ agent_bao() {
 # agent_seed_openbao — dev-mode OpenBao needs no init/unseal, only the kubernetes
 # auth method plus the tenants/ mount, policy and role bex-api logs in with.
 #
-# This deliberately does NOT use scripts/bao-init.sh: that script writes
+# This deliberately does NOT use scripts/ops/bao-init.sh: that script writes
 # BAO_ROOT_TOKEN and the unseal quorum into the repo's .env, which holds the
 # PRODUCTION OpenBao credentials. Pointing it at a disposable local cluster would
 # overwrite them.
@@ -1831,7 +1831,7 @@ cmd_agent_openrouter() {
     echo "error: no .env at the repo root" >&2
     exit 1
   }
-  . scripts/lib/env-file.sh && bex_env_file_guard ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_env_file_guard ./.env || exit 1
   local key
   key="$(sed -n 's/^OPENROUTER_API_KEY=//p' .env | tail -n 1)"
   key="${key%\"}"

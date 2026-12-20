@@ -36,7 +36,7 @@ import (
 )
 
 // bexVersion is bex's own release identity, injected by
-// scripts/bex-cli-build.sh from the bex-cli/vX.Y.Z tag. It is deliberately
+// scripts/ops/bex-cli-build.sh from the bex-cli/vX.Y.Z tag. It is deliberately
 // separate from cfg.Version, the pinned upstream release that also names the
 // User-Agent — the server-side compatibility ledger depends on that staying
 // truthful.

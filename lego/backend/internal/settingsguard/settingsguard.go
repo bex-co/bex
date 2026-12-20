@@ -76,7 +76,7 @@ const (
 const oidcCallbackPath = "/self-service/methods/oidc/callback/"
 
 // googleProvider is the Kratos oidc provider id of Google
-// (scripts/lib/kratos-oidc-fragment.sh).
+// (scripts/ops/lib/kratos-oidc-fragment.sh).
 const googleProvider = "google"
 
 // Workspaces names the workspaces a Kratos identity belongs to that require
@@ -115,7 +115,7 @@ func Register(mux *http.ServeMux, h *Handler) {
 }
 
 // request is the hook body the Kratos Jsonnet template sends
-// (scripts/lib/kratos-oidc-fragment.sh): the identity as it would be saved,
+// (scripts/ops/lib/kratos-oidc-fragment.sh): the identity as it would be saved,
 // the URL of the request that is changing it, and the provider the client
 // says an unlink removes (the flow's transient_payload.unlink; empty when the
 // client named none).

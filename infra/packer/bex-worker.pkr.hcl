@@ -27,7 +27,7 @@
 packer {
   required_plugins {
     # Pinned EXACTLY. The credentialed snapshot workflow installs this plugin
-    # with scripts/packer-plugin-install.sh, which verifies its repository-
+    # with scripts/ops/packer-plugin-install.sh, which verifies its repository-
     # reviewed checksum before Packer starts (w1/m66 F12). Bump the version and
     # infra/packer/plugin-checksums.txt together.
     hcloud = {

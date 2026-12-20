@@ -40,7 +40,7 @@ import (
 // paths under the "tenants/" mount, tenant-prefixed per docs/ADR013-secrets.md §4.
 
 const (
-	baoRole      = "bex-api" // scripts/bao-k8s-auth.sh role bound to the bex-api SA
+	baoRole      = "bex-api" // scripts/ops/bao-k8s-auth.sh role bound to the bex-api SA
 	baoMount     = "tenants" // KV v2 mount (docs/ADR013-secrets.md §4)
 	baoTenant    = "default" // legacy single-tenant root; the ctx tenant (w7/m70) overrides it
 	baoJWTPath   = "/var/run/secrets/kubernetes.io/serviceaccount/token"

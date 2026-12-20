@@ -548,7 +548,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="bex-gitops-metrics-") as directory:
         temporary = Path(directory)
         charts = {name: subprocess.check_output(
-            ["bash", "scripts/helm-artifact.sh", "pull", name, directory], text=True, cwd=ROOT,
+            ["bash", "scripts/ops/helm-artifact.sh", "pull", name, directory], text=True, cwd=ROOT,
         ).strip() for name in ("prometheus", "alloy", "loki")}
         for environment in ("prod", "local"):
             rendered = subprocess.check_output(

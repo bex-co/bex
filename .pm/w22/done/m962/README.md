@@ -18,7 +18,7 @@
 1. On the production pin named in the results, each of the 32 templates has exactly one outcome: live; failed on bex, matched to or filed as its own item; failed on Render too, with the evidence; or refused the placeholder, quoting the process's own line.
 2. At least one template went from plan to live with nothing but its values file.
 3. The `openclaw-render` and `pgadmin` rows under § Results for the 20 asked-for-values templates show the rerun's outcome beside the 2026-11-29 one.
-4. `scripts/render-examples-live-values/` holds one file per template, with a line for every service-level `sync: false` key the template declared when it ran, and no real credential.
+4. `scripts/ops/render-examples-live-values/` holds one file per template, with a line for every service-level `sync: false` key the template declared when it ran, and no real credential.
 5. `deploy-zulip` and `deploy-openclaw` in [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) take their run's disposition.
 6. A final listing of `bex-canary` shows nothing the runs created, and the run's API key is revoked.
 

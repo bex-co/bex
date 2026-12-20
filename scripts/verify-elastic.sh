@@ -9,7 +9,7 @@
 #
 # Self-managed by default (w1/m19: CAPI objects live IN the workload cluster).
 #   WL_KUBECONFIG   workload kubeconfig (default: fetched via
-#                   scripts/fetch-app-kubeconfig.sh — prod; for the CAPD mock
+#                   scripts/ops/fetch-app-kubeconfig.sh — prod; for the CAPD mock
 #                   pass infra/local/bex.kubeconfig)
 #   MGMT_CTX        ONLY for the never-pivoted CAPD mock: kubecontext holding
 #                   the CAPI objects (e.g. kind-bex-mgmt). Unset = self-managed.
@@ -34,7 +34,7 @@ if [ -z "${WL_KUBECONFIG:-}" ]; then
   KUBECONFIG_TMP=$(mktemp)
   trap 'rm -f "$KUBECONFIG_TMP"' EXIT
   WL_KUBECONFIG="$KUBECONFIG_TMP"
-  bash scripts/fetch-app-kubeconfig.sh "$WL_KUBECONFIG" >/dev/null
+  bash scripts/ops/fetch-app-kubeconfig.sh "$WL_KUBECONFIG" >/dev/null
 fi
 
 wl() { KUBECONFIG="$WL_KUBECONFIG" kubectl "$@"; }

@@ -51,7 +51,7 @@ The pin is Render CLI v2.37.0 (`11ef59f330dedec290f8d71d89b8f7379bbbed09`). bex-
 - **t009, mutation spot-checks.** Each was applied, seen to fail, and reverted.
   - The REST list ignoring `name`: `TestImageListFiltersByExactNameAndStatus` fails.
   - `image_in_use` naming no dependents: `TestImageRoutesEmitTheCLIContractGolden`, `TestDeleteImageInUseNamesAtMostTenAndStaysInItsWorkspace` and `TestDeleteImageAsOnRender` fail.
-  - The build script's version set back to 2.36.0: `scripts/bex-cli-validate.sh` fails with "build script must embed upstream version 2.37.0".
+  - The build script's version set back to 2.36.0: `scripts/ops/bex-cli-validate.sh` fails with "build script must embed upstream version 2.37.0".
 - **Not done here.** The service-command fix for narrowly scoped tokens was graded from the client diff and the two routes it reads, not walked: the commands that reach it act on a service. Releasing a `bex-cli/v*` tag is `/release`.
 - **Found on the way:** Render CLI v2.38.0 was published on 2026-11-20 UTC, during this work. This milestone kept its filed scope; the next bump is `w22/026`.
 

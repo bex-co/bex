@@ -16,13 +16,13 @@
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$(dirname "$0")/.."
-# shellcheck source=lib/secret-install.sh
-. "$script_dir/lib/secret-install.sh"
+# shellcheck source=ops/lib/secret-install.sh
+. "$script_dir/ops/lib/secret-install.sh"
 
 NS=bex-system
 
 if [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 
 # require NAME: assert the key exists and is non-empty. Never prints the value.

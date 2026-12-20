@@ -67,7 +67,7 @@ printf 'intro\nssh -i ~/.ssh/%s "root@${CP_IP}" uptime\n' "$stale" >"$d/docs/run
 assert "a runbook with the old name fails and names file:line" 1 "$d" "docs/runbook.md:2"
 
 d="$(new skill)"
-printf 'BEX_SSH_KEY_PATH=~/.ssh/%s bash scripts/fetch-app-kubeconfig.sh /tmp/k\n' "$stale" >"$d/.claude/skills/s/SKILL.md"
+printf 'BEX_SSH_KEY_PATH=~/.ssh/%s bash scripts/ops/fetch-app-kubeconfig.sh /tmp/k\n' "$stale" >"$d/.claude/skills/s/SKILL.md"
 assert "a skill with the old name fails" 1 "$d" ".claude/skills/s/SKILL.md:1"
 
 d="$(new workflow)"

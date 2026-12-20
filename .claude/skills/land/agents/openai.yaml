@@ -1,4 +1,4 @@
 interface:
   display_name: "Land Main"
-  short_description: "Commit and push the current main branch safely"
-  default_prompt: "Use $land to commit and push the current main branch safely."
+  short_description: "Land main through a reviewed pull request: gate, review, PR, squash merge"
+  default_prompt: "Use $land to land the current main branch through a reviewed pull request."

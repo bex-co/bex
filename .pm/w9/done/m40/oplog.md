@@ -27,7 +27,7 @@ legacy-shaped store (`metadata.name=legacy-kv-m40`, no `spec.name`) was created 
 ## t002 — production (Hetzner `bex` cluster)
 
 Access per the m3/m39/m43 runbook: kubeconfig SSH-fetched via
-`scripts/fetch-app-kubeconfig.sh` (never committed/printed); API at
+`scripts/ops/fetch-app-kubeconfig.sh` (never committed/printed); API at
 `https://api.bex.co`, token exchange at `https://oauth.bex.co`, unmodified
 official Render CLI (render-oss/cli, the repo-pinned build; `render vdev`).
 

@@ -60,21 +60,21 @@ kubectl create namespace bex-system --dry-run=client -o yaml | kubectl apply -f 
 kubectl -n bex-system create serviceaccount bex-api --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 echo "==> ensuring init/unseal/tenants mount (idempotent baseline)"
-bash scripts/bao-init.sh
+bash scripts/ops/bao-init.sh
 
-. scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 root_token="$BAO_ROOT_TOKEN"
 
 start_forward
 
 echo "==> init/unseal is idempotent — re-running changes nothing"
 before="$(curl -sf "http://$BAO/v1/sys/seal-status")"
-BAO_ADDR="http://$BAO" bash scripts/bao-init.sh >/dev/null
+BAO_ADDR="http://$BAO" bash scripts/ops/bao-init.sh >/dev/null
 after="$(curl -sf "http://$BAO/v1/sys/seal-status")"
 [ "$before" = "$after" ] || fail "seal-status changed on a repeat bao-init.sh run"
 
 echo "==> ensuring kubernetes auth + bex-api role"
-BAO_ADDR="http://$BAO" bash scripts/bao-k8s-auth.sh
+BAO_ADDR="http://$BAO" bash scripts/ops/bao-k8s-auth.sh
 
 echo "==> KV v2 write/read under tenants/"
 VALUE="verify-$(date +%s)"
@@ -115,7 +115,7 @@ sealed_read_code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Vault-Token: $r
 [ "$sealed_read_code" = "503" ] || fail "expected 503 reading tenants/ while sealed, got $sealed_read_code"
 
 echo "==> re-running bao-init.sh restores access with the same three keys"
-BAO_ADDR="http://$BAO" bash scripts/bao-init.sh
+BAO_ADDR="http://$BAO" bash scripts/ops/bao-init.sh
 restored="$(curl -sf -H "X-Vault-Token: $root_token" "http://$BAO/v1/tenants/data/verify" | yq '.data.data.secret' -)"
 [ "$restored" = "$VALUE" ] || fail "value lost across restart+unseal: got $restored want $VALUE"
 

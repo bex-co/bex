@@ -27,7 +27,7 @@ import (
 var bexBinary string
 
 // testBexVersion and testUpstreamVersion are injected into the test binary
-// the same way cli-release.yml and scripts/bex-cli-build.sh inject them.
+// the same way cli-release.yml and scripts/ops/bex-cli-build.sh inject them.
 const (
 	testBexVersion      = "1.2.3"
 	testUpstreamVersion = "2.22.0"

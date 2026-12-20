@@ -106,7 +106,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
       # The SSH key was only ever needed to fetch admin.conf.
       - name: Scrub SSH credentials
@@ -130,7 +130,7 @@ jobs:
         id: tenant
         run: |
           code=0
-          bash scripts/verify-tenant-isolation.sh > tenant-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-tenant-isolation.sh > tenant-isolation.txt 2>&1 || code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -148,13 +148,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat tenant-isolation.txt)"$'\n```\n\n'
           body+="A failed DENY probe means one tenant can reach something it must not — treat as a live isolation breach, not a flaky test. First suspect is a policy whose selector no longer matches the pods it names (the CEL-vs-native-selector class found in w3/m35): compare the CiliumNetworkPolicy/NetworkPolicy selectors against the labels the operator actually stamps on tenant pods. A failed ALLOW probe is the opposite failure and breaks working tenants."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label tenant-isolation-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label tenant-isolation-down \
             --color B60205 --description "A tenant-isolation DENY stopped denying (ADR043, w3/m83)" \
             --title "Tenant isolation matrix is red on production" --body-file issue-body.md
       - name: Close the tenant-isolation issue after recovery
         if: always() && steps.tenant.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label tenant-isolation-down --comment "The ADR043 reachability matrix is compliant again on production."
+          bash scripts/ops/lib/tracking-issue.sh close --label tenant-isolation-down --comment "The ADR043 reachability matrix is compliant again on production."
       # The sandbox leg provisions four disposable machine principals through the
       # real Hydra/tenant-store/OpenFGA paths, runs the boundary matrix, and
       # removes every credential, tuple, workspace, and local file. BEX_LIVE_VERIFY=1
@@ -179,7 +179,7 @@ jobs:
           BEX_VERIFY_AGENT_RETENTION: ${{ inputs.verify_agent_retention && '1' || '0' }}
         run: |
           code=0
-          bash scripts/verify-sandbox-isolation-live.sh > sandbox-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-sandbox-isolation-live.sh > sandbox-isolation.txt 2>&1 || code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -197,13 +197,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat sandbox-isolation.txt)"$'\n```\n\n'
           body+="These are adversarial checks across the owner/member/admin/cross-workspace matrix (docs/ADR042-sandbox-cluster-substrate.md, w3/m35). A failure means a principal reached a sandbox or credential outside its authorization. The wrapper removes its own fixtures on every exit path; if the run died mid-provision, confirm no \`m35-a-*\`/\`m35-b-*\` workspace or bootstrap client survives before closing."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label sandbox-isolation-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label sandbox-isolation-down \
             --color B60205 --description "A sandbox boundary check failed on production (ADR042, w3/m83)" \
             --title "Sandbox isolation matrix is red on production" --body-file issue-body.md
       - name: Close the sandbox-isolation issue after recovery
         if: always() && steps.sandbox.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label sandbox-isolation-down --comment "The sandbox boundary matrix passed again on production."
+          bash scripts/ops/lib/tracking-issue.sh close --label sandbox-isolation-down --comment "The sandbox boundary matrix passed again on production."
       # Sandbox group credential-brokering isolation leg (ADR122 / ADR123, w2/m536):
       # proves Group A's brokered credentials never inject into Group B's sandbox,
       # deny-all sandboxes cannot reach the :8086 broker, and allow-list sandboxes
@@ -213,10 +213,10 @@ jobs:
         if: always()
         env:
           BEX_LIVE_VERIFY: "1"
-          BEX_VERIFY_PROBE: scripts/verify-sandbox-credential-broker-isolation.sh
+          BEX_VERIFY_PROBE: scripts/ops/verify-sandbox-credential-broker-isolation.sh
         run: |
           code=0
-          bash scripts/verify-sandbox-isolation-live.sh > broker-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-sandbox-isolation-live.sh > broker-isolation.txt 2>&1 || code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -234,13 +234,13 @@ jobs:
           body+="Probe output:"$'\n\n```\n'"$(cat broker-isolation.txt)"$'\n```\n\n'
           body+="These checks verify cross-group non-injection, deny-all broker refusal, allow-list intersection, and split RBAC (docs/ADR122-sandbox-credential-brokering.md, docs/ADR123-security-review-sandbox-credentials.md). Treat a breach as P0."
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label sandbox-broker-isolation-down \
+          bash scripts/ops/lib/tracking-issue.sh open --label sandbox-broker-isolation-down \
             --color B60205 --description "A sandbox credential-brokering isolation check failed on production (ADR122, w2/m536)" \
             --title "Sandbox credential-brokering isolation leg is red on production" --body-file issue-body.md
       - name: Close the broker-isolation issue after recovery
         if: always() && steps.broker.outputs.down == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label sandbox-broker-isolation-down --comment "The sandbox credential-brokering isolation leg passed again on production."
+          bash scripts/ops/lib/tracking-issue.sh close --label sandbox-broker-isolation-down --comment "The sandbox credential-brokering isolation leg passed again on production."
       # Both probes promise to clean up; this is the audit on that promise. It
       # reports rather than fails, because a leftover fixture is a hygiene
       # problem and must not be confused with an isolation breach.
@@ -252,7 +252,7 @@ jobs:
           ns_left="$(kubectl get ns -o name | grep -E 'probe|m35-[ab]-' || true)"
           apps_left="$(kubectl get apps.app.bex.co -A -o name | grep -E 'verify-iso|egress-probe' || true)"
           printf 'probe namespaces still present:\n%s\nverify-iso Apps still present:\n%s\n' \
-            "${ns_left:-  none}" "${apps_left:-  none}" | python3 scripts/lib/public_log.py
+            "${ns_left:-  none}" "${apps_left:-  none}" | python3 scripts/ops/lib/public_log.py
           # A sandbox-leg workspace's namespaces carry its tea- id, not its
           # m35- name, so the namespace grep above never saw the 2026-11-15
           # leak (w9/119); read the fixture rows themselves. The next run's

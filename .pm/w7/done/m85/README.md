@@ -57,7 +57,7 @@ The operator learns which image that is by reading its own Pod (`internal/selfim
 
 **The trade-off, stated plainly:** the encrypt stage now depends on that resolution succeeding. With a public key configured and no image resolved, the reconcile **fails closed** — it refuses to converge a CronJob rather than dropping the encrypt stage and uploading a nightly plaintext backup to a bucket it was told to encrypt into. Unencrypted backups do not depend on it at all.
 
-Interop was proved, not assumed: a `.rdb.gz.age` from `/backup-encrypt` decrypts byte-identically with the upstream `age` v1.3.1 CLI — the exact binary `scripts/lib/restore.sh` invokes — so no restore-script change was needed.
+Interop was proved, not assumed: a `.rdb.gz.age` from `/backup-encrypt` decrypts byte-identically with the upstream `age` v1.3.1 CLI — the exact binary `scripts/ops/lib/restore.sh` invokes — so no restore-script change was needed.
 
 ## The durable half
 

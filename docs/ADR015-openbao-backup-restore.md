@@ -24,10 +24,10 @@ Schedule: **03:45 UTC daily** (staggered after etcd-backup's 03:15). Retention: 
 
 Two out-of-band steps — the same trust boundary as `bao-init.sh` (nothing in git):
 
-1. **The OpenBao snapshot role** (least privilege, read on the snapshot path only). `scripts/bao-k8s-auth.sh` provisions it idempotently alongside the `bex-api` role:
+1. **The OpenBao snapshot role** (least privilege, read on the snapshot path only). `scripts/ops/bao-k8s-auth.sh` provisions it idempotently alongside the `bex-api` role:
 
    ```sh
-   scripts/bao-k8s-auth.sh      # writes the `snapshot` policy + `bao-snapshot` role
+   scripts/ops/bao-k8s-auth.sh      # writes the `snapshot` policy + `bao-snapshot` role
    ```
 
 2. **The S3 credentials Secret** (reuses the Terraform-state Object Storage creds from `.env`, exactly like etcd-backup):
@@ -79,7 +79,7 @@ For each node in the roll:
    ```sh
    set +x
    set -a; source .env; set +a
-   bash scripts/bao-init.sh
+   bash scripts/ops/bao-init.sh
    ```
 
    If the script is unavailable, the exact per-share interactive command is below. Run it three times and paste one distinct key at each hidden prompt; never put a key on the command line:
@@ -105,7 +105,7 @@ For each node in the roll:
 
 For a rehearsal outside a real node roll, delete exactly one non-leader member pod, follow steps 2–5, and record the member, node change, sealed interval, peer count, and whether quorum stayed available. Do not use `rollout restart`; it can restart more than one member and defeats the one-at-a-time invariant.
 
-> **Rehearsed 2026-07-15 (w1/m38):** Deleted non-leader `openbao-2`; its replacement scheduled on the same platform node, started sealed, and the leader continued serving with all three peers visible. `scripts/bao-init.sh` unsealed only the restarted member, which returned Ready within 42 seconds. The peer count remained three and the PDB returned to one allowed disruption before the rehearsal ended.
+> **Rehearsed 2026-07-15 (w1/m38):** Deleted non-leader `openbao-2`; its replacement scheduled on the same platform node, started sealed, and the leader continued serving with all three peers visible. `scripts/ops/bao-init.sh` unsealed only the restarted member, which returned Ready within 42 seconds. The peer count remained three and the PDB returned to one allowed disruption before the rehearsal ended.
 
 ## Restore
 
@@ -120,9 +120,9 @@ gh workflow run openbao-restore-drill.yml \
 An operator with separately custodied keys can run the same implementation directly:
 
 ```sh
-DRY_RUN=1 scripts/restore-openbao.sh \
+DRY_RUN=1 scripts/ops/restore-openbao.sh \
   --target-namespace restore-bao-incident --verify-path tenants/data/<known-path>
-scripts/restore-openbao.sh \
+scripts/ops/restore-openbao.sh \
   --target-namespace restore-bao-incident --verify-path tenants/data/<known-path> \
   --confirm restore-bao-incident --teardown-on-success
 ```

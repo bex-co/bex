@@ -30,7 +30,7 @@ Before drafting anything, establish the exact facts from the repository and prod
 
    An operator rollout finishes 2–4 minutes after the pin lands. Record the pin timestamp as the public UTC cutoff (and round up a few minutes when running `platform-rebuild --since` so any build during the rollout counts as pending).
 
-3. **Read-only fleet check.** Fetch the production app cluster kubeconfig (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`) and run the read-only plan:
+3. **Read-only fleet check.** Fetch the production app cluster kubeconfig (`bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`) and run the read-only plan:
 
    ```bash
    kubectl -n bex-system exec deploy/bex-api -c api -- \
@@ -42,7 +42,7 @@ Before drafting anything, establish the exact facts from the repository and prod
 4. **Classify affected workspaces.**
    - Exclude services that have never had a live deploy (no running container on the vulnerable image; their next successful build starts from the fixed image).
    - Separate first-party workspaces ([`scripts/lib/first_party_workspaces.txt`](../../scripts/lib/first_party_workspaces.txt)) from customer workspaces.
-   - Keep other tenants' workspace IDs, service names, and emails out of public logs, `.pm/` notes, and `docs/`: hash them with [`scripts/lib/public_log.py`](../../scripts/lib/public_log.py) or report aggregate counts only.
+   - Keep other tenants' workspace IDs, service names, and emails out of public logs, `.pm/` notes, and `docs/`: hash them with [`scripts/ops/lib/public_log.py`](../../scripts/ops/lib/public_log.py) or report aggregate counts only.
 5. **Decide whether bex rebuilds native services first.** For a transparent base-image or system-package fix that requires no customer config change, run `platform-rebuild` in `apply` batches (first-party services first, then customer services with maintainer approval) to clear running native services as quickly as possible. For a fix that requires a customer version bump or Dockerfile change, do not force-rebuild unpatched code; publish the advisory and email the affected workspaces instead.
 
 ## 3. Draft and publish the advisory page on `bex.co/docs`

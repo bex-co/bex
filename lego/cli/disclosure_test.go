@@ -445,7 +445,7 @@ func TestAnalyticsNoticeShowsTheBexNoticeOnce(t *testing.T) {
 }
 
 // TestFormulaCaveatsAreTheBexNotice keeps the Homebrew formula's caveats
-// (scripts/bex-cli-formula.sh) equal to what `bex analytics notice` prints.
+// (scripts/ops/bex-cli-formula.sh) equal to what `bex analytics notice` prints.
 func TestFormulaCaveatsAreTheBexNotice(t *testing.T) {
 	checksums := filepath.Join(t.TempDir(), "checksums.txt")
 	var lines strings.Builder
@@ -455,7 +455,7 @@ func TestFormulaCaveatsAreTheBexNotice(t *testing.T) {
 	if err := os.WriteFile(checksums, []byte(lines.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	render := exec.Command("bash", filepath.Join("..", "..", "scripts", "bex-cli-formula.sh"), checksums)
+	render := exec.Command("bash", filepath.Join("..", "..", "scripts", "ops", "bex-cli-formula.sh"), checksums)
 	render.Env = append(os.Environ(), "VERSION=0.1.0")
 	formula, err := render.Output()
 	if err != nil {

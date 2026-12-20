@@ -28,7 +28,7 @@ import (
 )
 
 // A `bex login` access token lives seven days (the CLI's OAuth client,
-// scripts/auth-bootstrap-client.sh), and upstream refreshes it on every
+// scripts/ops/auth-bootstrap-client.sh), and upstream refreshes it on every
 // command in its last day (client.NewDefaultClient). Each refresh revokes the
 // access token before it at once, so one `bex` command in a second terminal
 // used to sign out a running `bex agent` (w3/m404). login keeps the bearer of

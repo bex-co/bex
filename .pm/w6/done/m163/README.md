@@ -44,4 +44,4 @@ The gate is that `native-base-image.yml` is byte-pinned by w8-routine/m91's D3 c
 - **Already done by m422:** the matrix job has its check-10 timeout and the file left check 10's exemption. `native-base-image.yml` uses the current setup-buildx and build-push refs.
 - **DoD amended:** w8-routine's "125 custody tests" were deleted with the custody chain, so the check is now the native suites.
 - **Remaining gates:** none.
-- **Next steps:** t002 moves `native-base-image.yml` to `python3 scripts/install-syft.py 1.55.0`, then t003 (one `setup-trivy`, `skip-setup-trivy`) and t004 (drop `download-syft` from the inventory). Accept on the next native-common push run showing the retrying installers.
+- **Next steps:** t002 moves `native-base-image.yml` to `python3 scripts/ops/install-syft.py 1.55.0`, then t003 (one `setup-trivy`, `skip-setup-trivy`) and t004 (drop `download-syft` from the inventory). Accept on the next native-common push run showing the retrying installers.

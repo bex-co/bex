@@ -70,7 +70,7 @@ const (
 const docsURL = "https://github.com/bex-co/bex/blob/main/docs/bex-cli.md#cli-usage-telemetry"
 
 // The notice, line by line. The Homebrew formula's caveats
-// (scripts/bex-cli-formula.sh) carry the consenting variant verbatim, and
+// (scripts/ops/bex-cli-formula.sh) carry the consenting variant verbatim, and
 // TestFormulaCaveatsAreTheBexNotice keeps the two equal.
 const (
 	collects   = "The bex CLI collects usage data on commands and performance to help improve it."

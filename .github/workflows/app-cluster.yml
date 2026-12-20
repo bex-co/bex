@@ -21,9 +21,9 @@ on:
     branches: [main]
     paths:
       - "infra/clusterapi/overlays/hetzner-caph/**"
-      - "scripts/fetch-app-kubeconfig.sh"
-      - "scripts/helm-artifact.sh"
-      - "scripts/wait-capi-rollout.sh"
+      - "scripts/ops/fetch-app-kubeconfig.sh"
+      - "scripts/ops/helm-artifact.sh"
+      - "scripts/ops/wait-capi-rollout.sh"
       - "deploy/helm-artifacts.lock"
       - ".github/workflows/app-cluster.yml"
   workflow_dispatch: {}
@@ -97,7 +97,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >> "$GITHUB_ENV"
 
       # The SSH key is needed only for the fetch. Keep app.kubeconfig through
@@ -196,8 +196,8 @@ jobs:
         run: |
           set -euo pipefail
           kubectl create namespace bex-capi --dry-run=client -o yaml | kubectl apply -f -
-          # shellcheck source=scripts/lib/secret-install.sh
-          . scripts/lib/secret-install.sh
+          # shellcheck source=scripts/ops/lib/secret-install.sh
+          . scripts/ops/lib/secret-install.sh
           # Incident 2026-12-15: every credential here is rotated out of band, so
           # a value the cluster already holds is kept unless BEX_SECRET_CHANGE=1
           # (apply_secret_unchanged fails instead of writing a stale CI copy).
@@ -232,8 +232,8 @@ jobs:
           fi
           pub="$(printf '%s\n' "$BEX_CP_SSH_HOST_KEY" | ssh-keygen -y -f /dev/stdin)"
           case "$pub" in ssh-ed25519\ *) ;; *) echo "BEX_CP_SSH_HOST_KEY is not an ed25519 private key" >&2; exit 1 ;; esac
-          # shellcheck source=scripts/lib/secret-install.sh
-          . scripts/lib/secret-install.sh
+          # shellcheck source=scripts/ops/lib/secret-install.sh
+          . scripts/ops/lib/secret-install.sh
           apply_secret_unchanged bex-capi bex-control-plane-ssh-host-key Opaque \
             ssh_host_ed25519_key "$BEX_CP_SSH_HOST_KEY"$'\n' \
             ssh_host_ed25519_key.pub "$pub"$'\n'
@@ -261,7 +261,7 @@ jobs:
       - name: wait for app cluster fleet rollout
         run: |
           set -o pipefail
-          bash scripts/wait-capi-rollout.sh 2>&1 | python3 scripts/lib/public_log.py
+          bash scripts/ops/wait-capi-rollout.sh 2>&1 | python3 scripts/ops/lib/public_log.py
 
       # cluster-autoscaler is Argo-managed post-pivot (deploy/gitops/base/autoscaler.yaml).
 
@@ -278,8 +278,8 @@ jobs:
           HETZNER_ROBOT_PASSWORD: ${{ secrets.HETZNER_ROBOT_PASSWORD }}
         run: |
           set -euo pipefail
-          # shellcheck source=scripts/lib/secret-install.sh
-          . scripts/lib/secret-install.sh
+          # shellcheck source=scripts/ops/lib/secret-install.sh
+          . scripts/ops/lib/secret-install.sh
           apply_secret kube-system hcloud Opaque \
             token "$HCLOUD_TOKEN" \
             network "$CLUSTER_NAME" \
@@ -310,7 +310,7 @@ jobs:
         run: |
           chart_dir=$(mktemp -d)
           trap 'rm -rf -- "$chart_dir"' EXIT
-          chart=$(bash scripts/helm-artifact.sh pull hcloud-cloud-controller-manager "$chart_dir")
+          chart=$(bash scripts/ops/helm-artifact.sh pull hcloud-cloud-controller-manager "$chart_dir")
           helm upgrade --install hccm "$chart" \
             -n kube-system \
             --set networking.enabled=true \
@@ -356,7 +356,7 @@ jobs:
           test -n "$api_host"
           chart_dir=$(mktemp -d)
           trap 'rm -rf -- "$chart_dir"' EXIT
-          chart=$(bash scripts/helm-artifact.sh pull cilium "$chart_dir")
+          chart=$(bash scripts/ops/helm-artifact.sh pull cilium "$chart_dir")
           helm upgrade --install cilium "$chart" -n kube-system \
             --set k8sServiceHost="$api_host" \
             --set k8sServicePort="$api_port" \
@@ -376,7 +376,7 @@ jobs:
       # the controller is not bootstrap-critical (PVs are first needed by the platform
       # charts, by which time the platform pool is Ready) → platform pool.
       - name: install hcloud CSI
-        run: bash scripts/install-hcloud-csi.sh bootstrap
+        run: bash scripts/ops/install-hcloud-csi.sh bootstrap
 
       # This log is public (w5/m501, ADR019 §Decision 5): node names and
       # addresses print as keyed hashes, beside each node's pool and readiness.
@@ -384,7 +384,7 @@ jobs:
         run: |
           set -o pipefail
           kubectl wait --for=condition=Ready node --all --timeout=600s >/dev/null
-          kubectl get nodes -L nodepool | python3 scripts/lib/public_log.py
+          kubectl get nodes -L nodepool | python3 scripts/ops/lib/public_log.py
 
       - name: summary
         run: |

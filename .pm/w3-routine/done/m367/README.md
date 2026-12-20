@@ -60,7 +60,7 @@
 - **Finding:**
   - The latest production pin on `origin/main` is `db48cde2bae9` (`fc4fbf28a`, 12:08Z), and `git merge-base --is-ancestor d8c71580b db48cde2bae9` holds.
   - bex-api (2/2), the controller manager and the other platform Deployments in `bex-system` run that pin's `bex-operator@sha256:ced89914…`.
-  - kubectl reached the CAPH `bex` cluster through its Hetzner `bex-kube-apiserver` load balancer (labelled `caph-cluster-bex: owned`), with TLS verified against the cluster CA. `scripts/fetch-app-kubeconfig.sh` hit stale `known_hosts` entries, so this session used a teammate's kubeconfig for that endpoint.
+  - kubectl reached the CAPH `bex` cluster through its Hetzner `bex-kube-apiserver` load balancer (labelled `caph-cluster-bex: owned`), with TLS verified against the cluster CA. `scripts/ops/fetch-app-kubeconfig.sh` hit stale `known_hosts` entries, so this session used a teammate's kubeconfig for that endpoint.
 - **Next step:** run t008's production checks in `bex-canary` as the QA user. The results follow.
 
 ## Closeout — 2026-11-17 (`/loopx w3-routine`, t008)

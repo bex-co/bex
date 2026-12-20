@@ -18,7 +18,7 @@
 
 ## Definition of done
 
-- `scripts/operator-pins.sh wait` passes once every node that should run each SNI DaemonSet runs a Ready, non-terminating pod of the DaemonSet's current template, while an old pod is still draining. It still fails on a new pod that never becomes Ready, and on a template that never carries the pinned image. `scripts/operator-pins.test.sh` covers each case.
+- `scripts/ops/operator-pins.sh wait` passes once every node that should run each SNI DaemonSet runs a Ready, non-terminating pod of the DaemonSet's current template, while an old pod is still draining. It still fails on a new pod that never becomes Ready, and on a template that never carries the pinned image. `scripts/ops/operator-pins.test.sh` covers each case.
 - While an old SNI pod drains past 15 minutes, the `bex-operator` Application reads Healthy once each node's new pod is Ready, and `PlatformGitOpsUnhealthy` stays quiet. A new pod that never becomes Ready still reads Progressing and still fires that alert. The alert and its 15 m window are unchanged.
 - Both DaemonSets set the chosen bound in their drain variables (`BEX_KV_PROXY_DRAIN_SECONDS`, `BEX_PROXY_DRAIN_SECONDS`), with a `terminationGracePeriodSeconds` above the 5 s `preStop` pause plus the bound. `scripts/gitops-validate.sh` and `TestTheDaemonSetGivesTheDrainItsBound` hold.
 - On the local cluster, a binary-change roll of both DaemonSets keeps a held external client that sends a command every few seconds for longer than 30 s, and up to the bound. `operator-pins.sh wait` passes within seconds of each node's new pod being Ready, and the egress bytes of a stream that closes during the drain reach the scrape.
@@ -38,7 +38,7 @@
 ## Findings at promotion (2026-11-19, code at `e7e25454a`)
 
 - **The note's premise holds.**
-  - `scripts/operator-pins.sh` `wait_for_proxies` (line 123) waits for each pinned image, then runs `kubectl -n bex-system rollout status daemonset/bex-<proxy> --timeout=300s`. `.github/workflows/deploy.yml` runs it as the step at line 1400, with `timeout-minutes: 12`.
+  - `scripts/ops/operator-pins.sh` `wait_for_proxies` (line 123) waits for each pinned image, then runs `kubectl -n bex-system rollout status daemonset/bex-<proxy> --timeout=300s`. `.github/workflows/deploy.yml` runs it as the step at line 1400, with `timeout-minutes: 12`.
   - The DaemonSet controller's status reads each node's oldest pod, and terminating pods count while they still run (`updateDaemonSetStatus`, `getNodesToDaemonPods(…, false)` skips only terminal pods that are being deleted). So `updatedNumberScheduled` stays below `desiredNumberScheduled` until the draining pod is gone. w6/m515 t003 measured this: 91.5 s for a 90 s drain.
   - No other gate waits on these DaemonSets. `scripts/verify-egress-meter.sh` runs `rollout status` on a fresh cluster, where no old pod exists.
 - **A second consumer of the same status, which the note did not name.**
@@ -70,7 +70,7 @@
 
 ## Progress — 2026-11-19 (t001 and t002 shipped; parked on w6/m515)
 
-- **t001.** `scripts/operator-pins.sh wait` now reads each SNI DaemonSet's pods, not `rollout status`. On the local cluster, with each old pod held for 90 s, the wait passed 1 s after the new pods were Ready, while `rollout status` waited 96 s ([t001](done/t001.md#result-2026-11-19)).
+- **t001.** `scripts/ops/operator-pins.sh wait` now reads each SNI DaemonSet's pods, not `rollout status`. On the local cluster, with each old pod held for 90 s, the wait passed 1 s after the new pods were Ready, while `rollout status` waited 96 s ([t001](done/t001.md#result-2026-11-19)).
 - **t002, option 1.**
   - The operator keeps `app.bex.co/new-pods-ready: "<generation>/<nodes>"` on both SNI DaemonSets while every node runs a Ready, non-terminating pod of the current template.
   - `deploy.yml` installs `deploy/argocd/daemonset-health.lua` as Argo's DaemonSet health check: the built-in rule, plus that annotation.

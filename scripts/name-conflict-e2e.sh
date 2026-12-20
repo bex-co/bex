@@ -166,7 +166,7 @@ echo "==> building bex-api + operator (manager)"
 
 echo "==> bootstrapping two OAuth2 clients (one per workspace)"
 export BEX_BOOTSTRAP_CLIENT_SECRET="${BEX_BOOTSTRAP_CLIENT_SECRET:-m19-verify-secret-$STAMP}"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
 # Second client for workspace B (a distinct caller identity => distinct tenant).
 CLIENT_B=bex-bootstrap-b
 SECRET_B="m19-verify-b-secret-$STAMP"

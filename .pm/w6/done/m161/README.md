@@ -6,7 +6,7 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [`scripts/lib/tracking-issue.sh open/close <label> <title> <body-file>`](done/t001.md) — **DONE** | 45m | — |
+| t001 | [`scripts/ops/lib/tracking-issue.sh open/close <label> <title> <body-file>`](done/t001.md) — **DONE** | 45m | — |
 | t002 | [Migrate the scheduled monitors to the helper](done/t002.md) — **DONE** | 60m | t001 |
 | t003 | [Self-test with a stubbed gh, including a create whose response is lost](done/t003.md) — **DONE** | 30m | t001 |
 | t004 | [Simplify](done/t004.md) — **DONE** | 15m | t002, t003 |

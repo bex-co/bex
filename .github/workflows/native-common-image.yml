@@ -14,8 +14,8 @@ on:
       - ".github/scripts/native-oci-mirror.py"
       - ".github/scripts/test_native_oci_*.py"
       - ".github/scripts/native-common-qualify.py"
-      - "scripts/install-syft.py"
-      - "scripts/install-trivy.py"
+      - "scripts/ops/install-syft.py"
+      - "scripts/ops/install-trivy.py"
       - "lego/operator/internal/build/native*.go"
       - "lego/operator/internal/build/testdata/native-utilities/**"
   workflow_dispatch:
@@ -77,7 +77,7 @@ jobs:
             /lego/Dockerfile
             /lego/.dockerignore
             /scripts/lib/toolchain-freshness.py
-            /scripts/install-syft.py
+            /scripts/ops/install-syft.py
       - id: selection
         name: validate the fixed profile and case before publication resources
         env:
@@ -180,7 +180,7 @@ jobs:
             /lego/Dockerfile
             /lego/.dockerignore
             /scripts/lib/toolchain-freshness.py
-            /scripts/install-syft.py
+            /scripts/ops/install-syft.py
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: lego/operator/go.mod
@@ -218,7 +218,7 @@ jobs:
           cleanup: false
       - name: Install reviewed Syft with bounded transport retries
         timeout-minutes: 15
-        run: python3 scripts/install-syft.py 1.55.0
+        run: python3 scripts/ops/install-syft.py 1.55.0
       - name: actual generated offline builds, original replays and exact-default SPDX
         working-directory: lego/operator
         env:
@@ -355,7 +355,7 @@ jobs:
             /lego/Dockerfile
             /lego/.dockerignore
             /scripts/lib/toolchain-freshness.py
-            /scripts/install-syft.py
+            /scripts/ops/install-syft.py
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: lego/operator/go.mod

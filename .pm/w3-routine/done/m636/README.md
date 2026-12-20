@@ -36,7 +36,7 @@
 
 ## Blast radius — 2026-11-26 (t001)
 
-Read on production at origin/main `8c3be4c128`: all 27 App CRs through the admin kubeconfig (`scripts/fetch-app-kubeconfig.sh`), and each native service's newest `==> Using …` build line from Loki (`{type="build"}`, 30-day retention). Counts only. Ten Apps build from a Dockerfile, seven run a prebuilt image and three older `builder: auto` Apps take the Dockerfile path, so none of those resolve a native default. That leaves six Node services and one Go service:
+Read on production at origin/main `8c3be4c128`: all 27 App CRs through the admin kubeconfig (`scripts/ops/fetch-app-kubeconfig.sh`), and each native service's newest `==> Using …` build line from Loki (`{type="build"}`, 30-day retention). Counts only. Ten Apps build from a Dockerfile, seven run a prebuilt image and three older `builder: auto` Apps take the Dockerfile path, so none of those resolve a native default. That leaves six Node services and one Go service:
 
 | runtime | creation band | Render's default | services | newest build |
 | --- | --- | --- | --- | --- |

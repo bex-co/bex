@@ -35,7 +35,7 @@ The delegation was real, but it was never displayed. A user approving "openid" w
 - **Introspection, the fail-closed backstop** (`lego/backend/internal/api/auth.go`). The decoder gains `Scope`; a **human** token whose `aud` contains the configured resource must carry the scope, else the credential introspects inactive → 401, the same shape as any other unacceptable credential. Two exemptions, both principled and both pre-existing:
 
   - **Machine (`client_credentials`) tokens** — API keys. Their authority is the workspace binding, not a user consent; there is no consent screen to have been misleading. Exempt unconditionally, exactly as under the empty-`aud` rule.
-  - **`bex.co/platform-client`-marked clients** — the same Hydra client record, the same TTL-cached lookup, the same marker `scripts/auth-bootstrap-client.sh` stamps that the audience rule already trusts. bex-mobile requests the audience with identity-only scopes today; the marker covers it until its request adds the scope (the bootstrap script now writes `openid offline_access bex.api` for both platform clients, so a re-run closes even that).
+  - **`bex.co/platform-client`-marked clients** — the same Hydra client record, the same TTL-cached lookup, the same marker `scripts/ops/auth-bootstrap-client.sh` stamps that the audience rule already trusts. bex-mobile requests the audience with identity-only scopes today; the marker covers it until its request adds the scope (the bootstrap script now writes `openid offline_access bex.api` for both platform clients, so a re-run closes even that).
 
   The lookup is paid **only** where the exemption is actually needed — a compliant client that carries the scope never costs a Hydra round trip, and the test asserts that.
 

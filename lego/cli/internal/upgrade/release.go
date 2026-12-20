@@ -30,7 +30,7 @@ const (
 	// binaryName is the executable inside each release archive.
 	binaryName = "bex"
 	// checksumsAsset and signatureAsset are the shared verification assets
-	// scripts/bex-cli-build.sh + cli-release.yml attach to every release.
+	// scripts/ops/bex-cli-build.sh + cli-release.yml attach to every release.
 	checksumsAsset = "checksums.txt"
 	signatureAsset = "checksums.txt.sigstore.json"
 )

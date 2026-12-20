@@ -40,7 +40,7 @@ This is planned work, not an implemented fix. The read-only audit did not author
 
 ## Evidence (2026-09-28 UTC, worker7)
 
-**Production-verified** (hetzner-prod, admin kubeconfig via `scripts/fetch-app-kubeconfig.sh`):
+**Production-verified** (hetzner-prod, admin kubeconfig via `scripts/ops/fetch-app-kubeconfig.sh`):
 
 - Revalidated at 06:29Z: `bex-platform-prod` OutOfSync/Degraded, sync to `f60757162` Failed after 5 retries. The **only** failing task was `SealedSecret monitoring/grafana-product-analytics` ("already exists and is not managed by SealedSecret"); it sits in an early wave, so the child `log-shipper`/`prometheus` Application updates never applied. Live Secret: no ownerReference, no managed annotation, last written by `kubectl-client-side-apply` 2026-09-11T21:32:11Z; SealedSecret committed in `1ec6bac1e` three minutes later.
 - t001 authority decision: unsealed the committed payload with `kubeseal --recovery-unseal` (key read via process substitution, nothing written to disk) and compared SHA-256 per key only — `password` and `ca.crt` both **match** the live Secret, and the CA is the same certificate as current `bex-system/bex-db-ca`. Adopting the sealed payload therefore rotates nothing.
@@ -50,7 +50,7 @@ This is planned work, not an implemented fix. The read-only audit did not author
 
 **Implemented + locally verified** (t002/t005):
 
-- `scripts/lib/analytics-bootstrap.sh`: SealedSecret-owned Secret is authoritative — never rewritten, role password follows it, CA drift fails closed before touching the database; an unowned Secret is applied then annotated adoptable; `SEAL_TO=<file>` writes the sealed desired Secret (kubeseal). `scripts/lib/secret-install.sh` gains `secret_manifest` (apply_secret now wraps it). Runbooks `product-analytics.md` / `cli-analytics.md` updated.
+- `scripts/lib/analytics-bootstrap.sh`: SealedSecret-owned Secret is authoritative — never rewritten, role password follows it, CA drift fails closed before touching the database; an unowned Secret is applied then annotated adoptable; `SEAL_TO=<file>` writes the sealed desired Secret (kubeseal). `scripts/ops/lib/secret-install.sh` gains `secret_manifest` (apply_secret now wraps it). Runbooks `product-analytics.md` / `cli-analytics.md` updated.
 - `scripts/analytics-bootstrap.test.sh` (18 checks: fresh, unowned, sealed, CA drift, reseal, no credential in argv/output), wired into `scripts/gitops-validate.sh` and the gitops workflow paths. Mutation: against the pre-change bootstrap, 7 checks fail. `gitops-validate.sh` rc=0; `onbex-default-tls-secret`, `ssh-gateway-db-role`, `disk-snapshot-secret` tests (other `secret-install.sh` callers) pass.
 - t004 simplify: inline self-review of the diff (the `/simplify` skill was not invoked); no further reduction found — the three custody branches are each exercised by the test.
 

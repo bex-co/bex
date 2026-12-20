@@ -24,11 +24,13 @@ the guard never blocks on its own prerequisites.
 
 from __future__ import annotations
 
+import pathlib
 import re
 import subprocess
 import sys
 
-from deploy_latency import PIN_SUBJECT
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "ops"))
+from deploy_latency import PIN_SUBJECT  # noqa: E402
 
 try:
     import yaml

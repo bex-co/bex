@@ -38,7 +38,7 @@ Total: **10 tasks, about 9h15m**.
 
 ## Production count (t001, 2026-11-27)
 
-Read-only, on the production app cluster (`scripts/fetch-app-kubeconfig.sh`), at about 04:05Z on 2026-11-28 (pin `7d1dce861173`, which carries w9/105's `StampRegion`, `018004cd3d`). bex-api runs with `BEX_REGION=fsn1`, so a resource without a region reads back `frankfurt`.
+Read-only, on the production app cluster (`scripts/ops/fetch-app-kubeconfig.sh`), at about 04:05Z on 2026-11-28 (pin `7d1dce861173`, which carries w9/105's `StampRegion`, `018004cd3d`). bex-api runs with `BEX_REGION=fsn1`, so a resource without a region reads back `frankfurt`.
 
 - **Resources by region.** 32 App, 5 Database and 3 KeyValue CRs across 10 workspaces. **None** carries `app.bex.co/region`: every create so far named no region, so all 40 read back `frankfurt`.
 - **Workspaces whose resources read back more than one region: 0.** So no env var, secret file or Blueprint link can name a resource of another region, and no workspace has cross-region private traffic to lose. The milestone continues.

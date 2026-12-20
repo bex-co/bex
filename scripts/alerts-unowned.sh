@@ -20,13 +20,13 @@
 #   <alertname> severity=<s|-> instances=<n> since=<earliest startsAt>
 #     labels=<k=v,... of the earliest instance, minus alertname/severity|-> runbook=<ref|->
 # (one line; shown wrapped here). Every line passes through
-# scripts/lib/public_log.py, so no tenant id, node name or IP reaches it.
+# scripts/ops/lib/public_log.py, so no tenant id, node name or IP reaches it.
 # Stderr carries one summary line.
 #
 # Alertmanager is read through `kubectl port-forward`, never the API server's
 # service proxy: the apiserver dials Pods from the control-plane host network,
 # which `monitoring`'s deny-tenant-ingress refuses, so proxied reads time out
-# (#99; scripts/alerting-heartbeat.sh).
+# (#99; scripts/ops/alerting-heartbeat.sh).
 #
 # Exit: 0 read everything (whether or not anything is unowned) · 2 unreadable
 # input (UNREADABLE: no kubeconfig, port-forward or HTTP failure, a fixture
@@ -35,7 +35,7 @@
 #
 # Env:
 #   KUBECONFIG                        production kubeconfig (live mode); fetch it with
-#                                     `bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`
+#                                     `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`
 #   BEX_ALERTS_UNOWNED_MIN_AGE_HOURS  hours an alert must have fired to count (default 24)
 #   BEX_ALERTS_FIXTURE_DIR            self-test: read alerts.json and silences.json
 #                                     (Alertmanager v2 API shapes) from here instead
@@ -134,7 +134,7 @@ forward() {
 am_url=""
 if [ -z "$FIXTURES" ]; then
   if [ -z "${KUBECONFIG:-}" ] || [ ! -r "$KUBECONFIG" ]; then
-    unreadable "no readable kubeconfig: set KUBECONFIG to production's (bash scripts/fetch-app-kubeconfig.sh <path outside the repo>)"
+    unreadable "no readable kubeconfig: set KUBECONFIG to production's (bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>)"
   fi
   forward "$AM_SVC" "$AM_PORT"
   [ -n "$forward_url" ] || unreadable "Alertmanager port-forward failed: $forward_err"
@@ -215,7 +215,7 @@ jq -r '
   | "\(.name) severity=\(.severity) instances=\($n) since=\(.start | floor | todate) labels=\(.labels) runbook=\(.runbook)"
 ' "$work/owned.json" >"$work/lines"
 if [ -s "$work/lines" ]; then
-  python3 "$here/lib/public_log.py" <"$work/lines" >"$work/public" 2>"$work/redact.err" \
+  python3 "$here/ops/lib/public_log.py" <"$work/lines" >"$work/public" 2>"$work/redact.err" \
     || unreadable "public_log.py could not redact the output: $(head -1 "$work/redact.err")"
   cat "$work/public"
 fi

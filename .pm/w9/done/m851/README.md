@@ -41,7 +41,7 @@
 
 ## Measurements and sizing (t001, 2026-12-07)
 
-Read only, through `scripts/fetch-app-kubeconfig.sh`: node capacity and allocatable, the kubelet's `stats/summary` and `configz` per node, and the node image lists against the pods each node runs.
+Read only, through `scripts/ops/fetch-app-kubeconfig.sh`: node capacity and allocatable, the kubelet's `stats/summary` and `configz` per node, and the node image lists against the pods each node runs.
 
 - **Caching Apps:** 0 of 40 production Apps have a cache profile, and no tier Deployment exists (0 of 27 on 2026-11-19).
 - **Tenant nodes:** seven `tenant-0` `cx33` nodes take tenant pods; the burst and `lg` nodes carry `bex.co/build-only`. Each has 74.8 GiB of disk and 67.3 GiB of allocatable ephemeral storage. Image filesystem and node filesystem share the disk. The kubelet evicts at `imagefs.available` < 15% (11.2 GiB free) and garbage-collects images from 85% use, the same point, so it reclaims unused images before it evicts a pod.

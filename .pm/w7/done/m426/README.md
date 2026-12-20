@@ -92,7 +92,7 @@ On production, as the QA user in `bex-canary`, with an owned key that is revoked
 **2026-11-17 (later), unblocked by verified evidence, the last check passed, closed.**
 
 - **The release gate cleared** (source: verified evidence, `/pm unblock w7/m426`). The newest pin on main, `e36296ae8` `chore(deploy): pin platform images to e0a5ba20aac8`, carries the fix `2ef6af0c8` (`git merge-base --is-ancestor 2ef6af0c8 e0a5ba20aac8` succeeds). Deploy run 44145201758 built `e0a5ba20aac8`, and its `deploy` job succeeded at 18:39 UTC. The pin moved bex-api to `bex-operator@sha256:f7b06e9cccd7…`.
-  - The pods were not read. `scripts/fetch-app-kubeconfig.sh` failed host-key verification on this machine: `~/.ssh/known_hosts` holds an older key for one control-plane address. Strict checking was left as it is.
+  - The pods were not read. `scripts/ops/fetch-app-kubeconfig.sh` failed host-key verification on this machine: `~/.ssh/known_hosts` holds an older key for one control-plane address. Strict checking was left as it is.
   - The walk below is the proof that production serves the fix: the same repeat that never reached 429 at `db48cde2bae9` now does.
 - **t006's remaining check**, 21:25 UTC, as the QA user in `bex-canary`. One key was minted over REST (201), and the key as the bearer answered 200 on `GET /v1/services`.
   - One wrong key (`bex_<its id>_<a random secret>`) was sent 300 times, 10 at a time, to `GET /v1/services`, in 10 s. The first 127 answered 401, then 429. In total 138 answered 401 and 162 answered 429; the 401s after the first 429 are the two replicas' buckets refilling.

@@ -5,7 +5,7 @@ type LogoProps = SVGProps<SVGSVGElement> & { size?: number };
 
 /**
  * The sign-in providers' brand marks, keyed by the Kratos oidc provider id
- * (the node's `attributes.value`, `scripts/lib/kratos-oidc-fragment.sh`).
+ * (the node's `attributes.value`, `scripts/ops/lib/kratos-oidc-fragment.sh`).
  *
  * GitHub's, Google's and GitLab's are the marks Ory Elements 1.2.1 ships
  * (`provider-logos/*.svg`, Apache-2.0), which its own buttons drew before the

@@ -24,7 +24,7 @@ boot='BEX_BOOTSTRAP_CLIENT''_SECRET'
 mint='bex_hydra_token''_request'
 
 repo="$work/repo"
-mkdir -p "$repo/scripts/lib"
+mkdir -p "$repo/scripts/lib" "$repo/scripts/ops/lib"
 git -C "$repo" init -q
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config user.name test
@@ -38,7 +38,7 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
 # t003 keeps out of scope), a longer name sharing the prefix, and a listed
 # name that is a separate argument, not the flag's.
 {
-  printf 'source scripts/lib/curl-auth.sh\n'
+  printf 'source scripts/ops/lib/curl-auth.sh\n'
   printf 'bex_curl_bearer %s -sf "https://api.hetzner.cloud/v1/servers"\n' "$hc"
   printf 'bex_curl_bearer %s -sf "https://api.cloudflare.com/client/v4/zones"\n' "$cf"
   printf 'curl -sf -H "$auth" "https://example.invalid"\n'
@@ -56,7 +56,7 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
 # file's variable of the same name is not one.
 printf 'curl -H "Authorization: Bearer $boot_bearer" http://localhost\n' > "$repo/scripts/other.sh"
 # The helper is the one place allowed to build the header, whatever it names.
-printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/lib/curl-auth.sh"
+printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/ops/lib/curl-auth.sh"
 git -C "$repo" add -A
 git -C "$repo" commit -qm clean
 

@@ -10,9 +10,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fails=0
 
-mkdir -p "$tmp/scripts/lib"
+mkdir -p "$tmp/scripts/ops/lib"
 cp "$here/gh-secrets.sh" "$tmp/scripts/"
-cp "$here/lib/env-file.sh" "$tmp/scripts/lib/"
+cp "$here/ops/lib/env-file.sh" "$tmp/scripts/ops/lib/"
 printf '%s\n' '# fixture' 'TOKEN_A production-deploy,production-observe' 'KEY_B production-release' \
   'BEX_CLOUDFLARE_DNS_TOKEN production-deploy' \
   'BEX_SSH_PUBLIC_KEY production-infra' 'BEX_SSH_PRIVATE_KEY production-deploy,production-cluster' \

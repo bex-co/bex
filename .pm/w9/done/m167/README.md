@@ -66,7 +66,7 @@
 **Verification**
 - `cd lego/cli && go test ./...`: all packages pass.
 - `go test ./internal/agentsessions/ -run TestViewMatchesCLIEditContract` (backend) passes.
-- `sh scripts/install-bex.test.sh` passes.
+- `sh scripts/ops/install-bex.test.sh` passes.
 - `make lint`: four modules, 0 issues, plus deadcode.
 - Manual check on a pty:
   - with a fake `bex-desktop` on PATH, `bex ./docs:3:4 -n` and `bex edit a b:1 --wait` exec'd it with argv unchanged;

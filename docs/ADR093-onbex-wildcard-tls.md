@@ -1,6 +1,6 @@
 # ADR093 — The `*.onbex.co` fallback certificate renews itself: cert-manager DNS-01 through Cloudflare
 
-**Status:** Accepted, 2026-10-30 (user decision). Implemented 2026-10-31 (w4/441): `deploy/gitops/charts/onbex-default-tls/{issuer,certificate}.yaml`, `scripts/onbex-dns01-token-secret.sh`, the `deploy.yml` token steps and the `scripts/gitops-validate.sh` contract. Triggered by w4/441, where every production deploy failed because the hand-issued certificate entered its 30-day window.
+**Status:** Accepted, 2026-10-30 (user decision). Implemented 2026-10-31 (w4/441): `deploy/gitops/charts/onbex-default-tls/{issuer,certificate}.yaml`, `scripts/ops/onbex-dns01-token-secret.sh`, the `deploy.yml` token steps and the `scripts/gitops-validate.sh` contract. Triggered by w4/441, where every production deploy failed because the hand-issued certificate entered its 30-day window.
 
 **Amended 2026-11-14 (w4/650):** the wildcard is now the only certificate for platform hosts. A single label under `BEX_BASE_DOMAIN` gets no per-host certificate; its Ingress TLS entry names no Secret, and an Ingress with only such hosts has no cluster-issuer annotation. Every new service's per-host order spent the shared 50-per-week Let's Encrypt budget for `onbex.co`, which ran out on 2026-11-14 and left customers' orders `rateLimited`. Custom domains and deeper names keep per-host HTTP-01. See [ADR005](ADR005-custom-domain.md) § Projection and certificates.
 
@@ -47,7 +47,7 @@ One `Certificate` in `traefik`:
 - **Permissions:** `Zone → DNS → Edit` and `Zone → Zone → Read`, the two that [cert-manager's Cloudflare guide](https://cert-manager.io/docs/configuration/acme/dns01/cloudflare/) requires.
 - **Zone resources:** only `onbex.co` ("Specified Domains"). The guide shows `All zones`, which in this account would grant 11 zones including `bex.co`. Widening the token beyond `onbex.co` needs a new decision.
 - **Created 2026-10-31** as the account API token `bex-cert-manager-dns01-onbex` (owned by the Cloudflare account, not a person). Verified the same day: the token is active, lists only `onbex.co` (`bex.co` is invisible to it), and created then deleted a probe TXT `_bex-token-probe.onbex.co`. So the single-zone scope is enough for cert-manager's write/delete.
-- **Storage:** `BEX_CLOUDFLARE_DNS_TOKEN` in `.env.example`, `gh-secrets.sh`/`production-secrets.txt` and the `production-deploy` environment. The deploy checks its shape before GitOps write-back and installs it by stdin as `traefik/cloudflare-dns-token` (`scripts/onbex-dns01-token-secret.sh`), following the existing pattern for out-of-band Secrets. Tenant namespaces have no RBAC on `traefik`, and `gitops-validate.sh` fails any reference to the Secret outside this renewal path.
+- **Storage:** `BEX_CLOUDFLARE_DNS_TOKEN` in `.env.example`, `gh-secrets.sh`/`production-secrets.txt` and the `production-deploy` environment. The deploy checks its shape before GitOps write-back and installs it by stdin as `traefik/cloudflare-dns-token` (`scripts/ops/onbex-dns01-token-secret.sh`), following the existing pattern for out-of-band Secrets. Tenant namespaces have no RBAC on `traefik`, and `gitops-validate.sh` fails any reference to the Secret outside this renewal path.
 - **No client-IP filter for now.** Cloudflare can restrict a token to source IPs, but constraint 4 means a node roll would lock cert-manager out. The filter becomes worth enabling once there is a fixed egress (see Follow-ups).
 
 The token does not expire, so unlike the certificate it cannot turn main red on a schedule.
@@ -69,9 +69,9 @@ These go away in the same change that lands the production `Certificate`. Otherw
 - The `validate onbex.co fallback TLS certificate` and `install onbex.co fallback TLS certificate` steps in `deploy.yml`, and `scripts/onbex-default-tls-secret.sh` with its test, its `gitops.yml` path filters and any `lib/` helpers nothing else uses.
 - `BEX_ONBEX_TLS_CERT` / `BEX_ONBEX_TLS_KEY` from the `gh-secrets.sh` `REQUIRED` list and the secrets table, `BEX_ONBEX_TLS_{CERT,KEY}_FILE` from `.env.example`, and the GitHub environment secrets once the cutover is verified.
 
-The `apply and verify onbex.co fallback TLS store` step stays. It applies the Issuer, Certificate and `TLSStore`, waits up to five minutes for the Certificate and only reports (a warning plus the Certificate, Order and Challenge state) if it is not Ready, then runs `scripts/onbex-default-tls-verify.sh notfound.onbex.co` against the live edge. A deploy then fails only if the served certificate is actually untrusted, not because a renewal is due.
+The `apply and verify onbex.co fallback TLS store` step stays. It applies the Issuer, Certificate and `TLSStore`, waits up to five minutes for the Certificate and only reports (a warning plus the Certificate, Order and Challenge state) if it is not Ready, then runs `scripts/ops/onbex-default-tls-verify.sh notfound.onbex.co` against the live edge. A deploy then fails only if the served certificate is actually untrusted, not because a renewal is due.
 
-The public probe's validity floor drops from 30 to 14 days (`scripts/lib/onbex-default-tls.sh`), matching `CertificateExpiringSoon`. cert-manager starts renewing at about 30 days left, so a 30-day floor would fire during every normal renewal.
+The public probe's validity floor drops from 30 to 14 days (`scripts/ops/lib/onbex-default-tls.sh`), matching `CertificateExpiringSoon`. cert-manager starts renewing at about 30 days left, so a 30-day floor would fire during every normal renewal.
 
 ### D5 — If renewal fails, the existing certificate alerts catch it
 

@@ -1,7 +1,7 @@
 # bex platform authorization model (docs/ADR012-auth.md) — the human-readable source.
 # The applied artifact is model.json (OpenFGA's wire format, same directory);
 # when you edit this file, regenerate it:  fga model transform --file model.fga
-# scripts/authz-model.sh applies model.json idempotently; scripts/
+# scripts/ops/authz-model.sh applies model.json idempotently; scripts/
 # gitops-validate.sh gates the pair against drift.
 #
 # The shape mirrors Render.com's permissions management, verified live against

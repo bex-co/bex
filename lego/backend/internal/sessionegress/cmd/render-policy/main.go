@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Command render-policy prints, as JSON, the agent-session egress
-// CiliumNetworkPolicy bex-api would apply, so scripts/verify-sandbox-isolation.sh
+// CiliumNetworkPolicy bex-api would apply, so scripts/ops/verify-sandbox-isolation.sh
 // tests the real policy instead of a hand-written copy that can drift (it did,
 // from 2026-08-16 until d2b00c61e; w6/m162).
 package main

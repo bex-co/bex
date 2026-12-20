@@ -83,7 +83,7 @@ func (f fakeWorkspace) IsMember(_ context.Context, id core.Identity, tenantID st
 //	  go test ./internal/api/ -run TestWorkspaceLifecycleE2E -v
 //
 // The OpenFGA at that URL must have a store named "bex" carrying
-// deploy/gitops/authz/model.json (scripts/authz-model.sh, or the curl in the
+// deploy/gitops/authz/model.json (scripts/ops/authz-model.sh, or the curl in the
 // w6/m1 runbook).
 func TestWorkspaceLifecycleE2E(t *testing.T) {
 	dbURI := os.Getenv("BEX_TEST_DB_URI")

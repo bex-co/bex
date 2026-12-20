@@ -27,7 +27,7 @@
 - An alert fires when no Stripe webhook has succeeded for longer than the configured window.
 - A check fails when the live Stripe endpoint's `enabled_events`/`api_version` disagree with the code's whitelist.
 - `billing_provider_mappings` distinguishes a started checkout from a bound card; no query can mistake `subscription_id` for proof of binding.
-- `scripts/verify-tenant-isolation.sh` cleans up on every exit path, and `verify-iso-a`/`verify-iso-b`/`verify-iso-eg` plus their two empty namespaces are gone from production.
+- `scripts/ops/verify-tenant-isolation.sh` cleans up on every exit path, and `verify-iso-a`/`verify-iso-b`/`verify-iso-eg` plus their two empty namespaces are gone from production.
 - Every workspace in `product_analytics_audiences` carries a non-`unclassified` audience, and a test fails if a known QA workspace is missing one.
 - A failed Kubernetes list for `source='services'` records `complete=false`, so an all-`unknown` snapshot is distinguishable from a real outage.
 

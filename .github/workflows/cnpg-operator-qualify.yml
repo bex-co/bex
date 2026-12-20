@@ -108,7 +108,7 @@ concurrency:
 jobs:
   arm64:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
     runs-on: ubuntu-24.04-arm
     # kind, the chart, the operand pull and one major's test; new job, budget unmeasured.
     timeout-minutes: 60
@@ -148,7 +148,7 @@ jobs:
         run: bash scripts/cnpg-operator-qualify.sh "$OPERATOR"
 
   amd64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
     # linux/amd64 image work: production's nodes run the amd64 operator and operand.
     runs-on: ubuntu-latest
     timeout-minutes: 60

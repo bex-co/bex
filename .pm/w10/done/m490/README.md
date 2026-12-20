@@ -44,7 +44,7 @@ Total: **9 tasks, about 5h55m**.
 
 ## Gate (2026-11-18)
 
-Parked in `blocked/` with every implementable task done. t005 replays definition of done item 4 on production, which needs the production deploy that carries the commit `feat(api): a push follows a renamed GitHub repository by its id (w10/m490)`. The gate clears by itself: once the production pin carries that commit (`bash scripts/fetch-app-kubeconfig.sh`, or the `hetzner-prod` context, then the `bex-api` Deployment's image tag in `bex-system`), a worker runs t005 as the QA user and t009 closes the milestone. No user action is needed.
+Parked in `blocked/` with every implementable task done. t005 replays definition of done item 4 on production, which needs the production deploy that carries the commit `feat(api): a push follows a renamed GitHub repository by its id (w10/m490)`. The gate clears by itself: once the production pin carries that commit (`bash scripts/ops/fetch-app-kubeconfig.sh`, or the `hetzner-prod` context, then the `bex-api` Deployment's image tag in `bex-system`), a worker runs t005 as the QA user and t009 closes the milestone. No user action is needed.
 
 ## Unblocked and closed (2026-11-19)
 

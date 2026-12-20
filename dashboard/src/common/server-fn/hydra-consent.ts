@@ -294,7 +294,7 @@ function platformClient(consent: OAuth2ConsentRequest): boolean {
  * Render's fixed public client ids for coding agents (w4/m743,
  * docs/ADR012-auth.md §7). Render's MCP authorization server offers no
  * registration: Claude Code, claude.ai, Codex, Cursor and Pi sign in with one
- * of these. scripts/auth-bootstrap-client.sh seeds each as a public PKCE
+ * of these. scripts/ops/auth-bootstrap-client.sh seeds each as a public PKCE
  * client whose `audience` lists bex's MCP resource, with the consent page
  * shown. A DCR registrant cannot take one of these ids: Hydra mints a
  * registered client's id itself.

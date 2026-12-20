@@ -65,10 +65,10 @@ for url in "http://$KRATOS/health/ready" "http://$HYDRA_ADMIN/health/ready" "htt
 done
 
 if [ -z "${OPENFGA_PRESHARED_KEY:-}" ] && [ -f .env ]; then
-  . scripts/lib/env-file.sh && bex_load_env ./.env || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
 [ -n "${OPENFGA_PRESHARED_KEY:-}" ] || fail "OPENFGA_PRESHARED_KEY not set (source .env)"
-OPENFGA_URL="http://$OPENFGA" bash scripts/authz-model.sh | tail -1
+OPENFGA_URL="http://$OPENFGA" bash scripts/ops/authz-model.sh | tail -1
 
 # Build the bex-db URI from the CNPG-generated app secret.
 DB_USER="$(kubectl -n default get secret bex-db-app -o jsonpath='{.data.username}' | base64 -d)"

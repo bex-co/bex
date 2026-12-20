@@ -283,7 +283,7 @@ Each sample was taken on a visible page, with its read confirmed held before and
 ## Unblock (2026-12-15, `/pm`): the QA user's sign-in
 
 - **Affected:** t006 (its paid part), then t010.
-- **Source:** verified evidence. The QA user's `QA_EMAIL` and `QA_PASSWORD` are kept in a 0600 file outside the repository, and `/loopx w1` now passes them to `scripts/qa-login.sh` as environment variables, which the script reads first. Run so at 07:30Z, it exited 0 and printed only its `ok` and `logout` lines. `scripts/fetch-app-kubeconfig.sh` took `HCLOUD_TOKEN` the same way.
+- **Source:** verified evidence. The QA user's `QA_EMAIL` and `QA_PASSWORD` are kept in a 0600 file outside the repository, and `/loopx w1` now passes them to `scripts/qa-login.sh` as environment variables, which the script reads first. Run so at 07:30Z, it exited 0 and printed only its `ok` and `logout` lines. `scripts/ops/fetch-app-kubeconfig.sh` took `HCLOUD_TOKEN` the same way.
 - **Pin:** production's newest pin is still `8332ebf9be91` (`24477b2f38`). It carries `0a10ed6847` and `fb1d118078`, and bex-api, the SSH gateway and the dashboard run its images (`bex-operator@sha256:82f2faa1…`, `bex-dashboard@sha256:5db92efd…`).
 - **Remaining gates:** none. The user's decision of 2026-12-14 ([§ Unblock](#unblock-2026-12-14-pm-the-users-paid-walk-decision)) still covers the fixtures.
 - **Next:** the paid part of [§ Production walk](#production-walk-t006) as written, with the preparation notes above, then t010.

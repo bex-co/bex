@@ -29,7 +29,7 @@ The owner explicitly decided on 2026-11-09 to move **all** bex CI — CI/tests, 
 - **Network:** the home internet link carried ~1 MB/s on 2026-11-06, stalling every job.
 - **Isolation:** a fresh VM per job removes the persistent-host residuals this ADR accepted.
 
-Every job now uses one scalar label: `runs-on: ubuntu-24.04-arm` by default (native ARM64; the checksum-pinned `*_linux_arm64` downloads and `scripts/hashicorp-install.sh` stay valid), or `ubuntu-latest` (x64) only for linux/amd64 image work that was emulated (`deploy.yml` `build`, the `native-base-image.yml` publisher, `native-common-image.yml` `qualify` / `qualify-profile`, `native-backport-acceptance.yml`). Multi-arch builds that run foreign-arch `RUN` steps on the ARM runner (`cnb-run-image.yml`, `pg-operand-image.yml`) register QEMU with the SHA-pinned `docker/setup-qemu-action` and a digest-pinned binfmt image, since the host's binfmt handlers are gone.
+Every job now uses one scalar label: `runs-on: ubuntu-24.04-arm` by default (native ARM64; the checksum-pinned `*_linux_arm64` downloads and `scripts/ops/hashicorp-install.sh` stay valid), or `ubuntu-latest` (x64) only for linux/amd64 image work that was emulated (`deploy.yml` `build`, the `native-base-image.yml` publisher, `native-common-image.yml` `qualify` / `qualify-profile`, `native-backport-acceptance.yml`). Multi-arch builds that run foreign-arch `RUN` steps on the ARM runner (`cnb-run-image.yml`, `pg-operand-image.yml`) register QEMU with the SHA-pinned `docker/setup-qemu-action` and a digest-pinned binfmt image, since the host's binfmt handlers are gone.
 
 Findings 1–6 are re-dispositioned:
 

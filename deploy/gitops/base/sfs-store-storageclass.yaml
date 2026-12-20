@@ -6,7 +6,7 @@
 # claim is the sfs-store StatefulSet's data-sfs-store-0
 # (lego/operator/config/sfs-store); its passphrase is the Secret
 # bex-sfs/data-sfs-store-0-luks, key encryption-passphrase, minted once by
-# scripts/sfs-store-secret.sh and never rotated.
+# scripts/ops/sfs-store-secret.sh and never rotated.
 #
 # hcloud-csi v2.22.0 honours both on the encrypted path: NodePublishVolume
 # passes csi.storage.k8s.io/fstype as the filesystem and the class's

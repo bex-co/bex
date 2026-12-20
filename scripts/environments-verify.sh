@@ -96,9 +96,9 @@ bindir="$(mktemp -d)"
 wait_http "http://$HYDRA_ADMIN/health/ready"
 
 echo "==> bootstrap OAuth2 client"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 TOKEN="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
   | jq -r '.access_token // empty')"
 [ -n "$TOKEN" ] || fail "no access_token for the bootstrap client"

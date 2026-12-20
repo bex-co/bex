@@ -39,7 +39,7 @@ esac
 # assert. Operators never set it.
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 if [ -f "$ENV_FILE" ]; then
-  . scripts/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
+  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 fi
 
 KUBE=(kubectl)

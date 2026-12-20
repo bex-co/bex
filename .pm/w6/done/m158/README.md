@@ -38,7 +38,7 @@
   - Move `deploy.yml`'s `build` job to the `bex-build` pool and raise that pool's runner limits (e.g. 12 CPU / 24 GB) in `block-eden-mono/projects/github-runner/docker-compose.yml`; raise every pool's `pids: 512` (e.g. 4096): DinD's dockerd, buildkitd and the build share it, and `bex-ci`'s `make test` / `make lint` and `bex-build`'s log-shipper / hcloud-csi builds run uncapped Go parallelism under the same limit.
   - Persist the Trivy DB and binary across runs (per-pool cache volume), or start the DB download in the background at job start: 2–6 min plus the last flaky download per run. Keep the CVE scans in one job if t003 parallelises the image builds.
   - Merge `lego/Dockerfile`'s 16 sequential `go build` steps into ~3 invocations (operator plain flags with explicit packages, the `-trimpath` pair, backend) so links run in parallel; do not use `./cmd/...` (`registry-migrate` is not shipped).
-  - `scripts/helm-artifact.sh mirror`: make the skip check anonymous so it also proves public pullability, and run the full anonymous pull + sha256 only after a fresh push; then parallelise the 16 charts (~1.6 min → seconds).
+  - `scripts/ops/helm-artifact.sh mirror`: make the skip check anonymous so it also proves public pullability, and run the full anonymous pull + sha256 only after a fresh push; then parallelise the 16 charts (~1.6 min → seconds).
 
 ## Runner resize and CI sweep — 2026-11-05
 
@@ -46,7 +46,7 @@
 - **bex fixes shipped:** `fcd2330f7` (gVisor fixture seds), `3505a0a39` (kubelet back on Go 1.25.11 + `.go-version` assertion), `c4306d521` (Syft installer with retries), `eb25fe5f3` + `00170e192` + `d2b00c61e` (isolation matrix: paid probe targets, sandbox leg finally runs with `setup-go`, stale session-egress fixture), `acde09993` (operand extension order; PG 16–18 crash filed as w8-routine/234), `f87e8184d` (main checks no longer cancelled by the next push; docs/govulncheck/go-lint get concurrency groups; repo-artifact-guard keeps every pending run), `1e55daf76` / `ea495e230` / `03e850853` / `405cbefa6` (retries for upstream 5xx, `gh` calls in every scheduled monitor, Go module downloads).
 - **State after the sweep:** every main workflow's latest completed run is green except `pg-operand-image` (w8-routine/m92 upstream gate for PG 13–15; w8-routine/234 for 16–18) and `render-schema-drift` (fix on main, next scheduled run 11-09).
 - **Remaining speed levers for t001–t004:** pass `GOMAXPROCS` as a build-arg (an `ARG` defaulting to 4 in `lego/Dockerfile` and the controller Dockerfile) set to 12 in `deploy.yml`; `FROM --platform=$BUILDPLATFORM` for the Go builder stages (fix `govulncheck.yml`'s `awk '$2 ~ /^golang:/'` image derivation in the same change); registry layer cache; parallel image builds.
-- **Optional follow-up:** one `scripts/lib/tracking-issue.sh open|close <label>` helper to replace the ~20 copies of the label/list/edit-or-create/close sequence, re-listing before retrying `gh issue create` so a lost response cannot open a duplicate.
+- **Optional follow-up:** one `scripts/ops/lib/tracking-issue.sh open|close <label>` helper to replace the ~20 copies of the label/list/edit-or-create/close sequence, re-listing before retrying `gh issue create` so a lost response cannot open a duplicate.
 
 ## Network-bound CI and runner caches — 2026-11-06
 
@@ -58,7 +58,7 @@
 
 - **Gate (user / host network):** the runner host's link has delivered ~1 MB/s in total since at least 08:20Z (GitHub 65 KB/s, Cloudflare 157 KB/s at 09:10Z, re-measured). Every CI job is network-bound, so a deploy's timings measure the link, not t001–t004. **Release condition:** a `curl` of `https://speed.cloudflare.com/__down?bytes=30000000` from the host sustains ≥ 10 MB/s, or the user confirms the link is fixed. Re-measured 2026-11-07 ~07:00Z: 3.6 MB/s (Cloudflare 30 MB), 2.4 MB/s from proxy.golang.org — better, still below the release condition.
 - **Done:** t001, t002, t004; t003 part 1 (sign/SBOM/attest concurrently). Runner caches (Go modules, per-pool Docker Hub mirror) are live and cut what each job downloads.
-- **Worker next:** once the link is normal, take t005 on the first deploy run whose build ran (`python3 scripts/deploy_latency.py` and per-step job timings), compare with 61.6 / 136.0 / 186.9 min, then decide t003 part 2 (concurrent image builds) from where the time goes, then t006–t008.
+- **Worker next:** once the link is normal, take t005 on the first deploy run whose build ran (`python3 scripts/ops/deploy_latency.py` and per-step job timings), compare with 61.6 / 136.0 / 186.9 min, then decide t003 part 2 (concurrent image builds) from where the time goes, then t006–t008.
 
 ## Closed as superseded — 2026-11-12 (w6/119)
 

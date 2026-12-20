@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# Copyright 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Tests for ops_boundary_guard.py: a credential-holding job runs scripts only from scripts/ops/."""
+
+import importlib.util
+import pathlib
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("ops_boundary_guard", HERE / "ops_boundary_guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules["ops_boundary_guard"] = guard
+spec.loader.exec_module(guard)
+
+SECRET_JOB = """\
+name: drill
+on:
+  workflow_dispatch:
+jobs:
+  drill:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: run
+        env:
+          HCLOUD_TOKEN: ${{{{ secrets.HCLOUD_TOKEN }}}}
+        run: |
+{run}
+"""
+
+
+def secret_job(*lines):
+    return SECRET_JOB.format(run="\n".join(f"          {line}" for line in lines))
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = pathlib.Path(self.tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(textwrap.dedent(text))
+
+    def problems(self):
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        return guard.check(self.repo, guard._tracked(self.repo))
+
+    def assert_flags(self, path):
+        problems = self.problems()
+        self.assertTrue(any(p.startswith(path + " ") for p in problems), problems)
+
+    def assert_clean(self):
+        self.assertEqual(self.problems(), [])
+
+
+class Credentials(Repo):
+    def test_a_secret_job_may_run_only_ops_scripts(self):
+        self.write("scripts/ops/a.sh", "echo a\n")
+        self.write("scripts/b.sh", "echo b\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh"))
+        self.assert_clean()
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh", "bash scripts/b.sh"))
+        problems = self.problems()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("scripts/b.sh runs in w.yml job drill, which holds secrets.HCLOUD_TOKEN", problems[0])
+
+    def test_the_automatic_token_is_no_credential(self):
+        self.write("scripts/b.sh", "echo b\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/b.sh").replace("secrets.HCLOUD_TOKEN", "secrets.GITHUB_TOKEN"))
+        self.assert_clean()
+
+    def test_a_workflow_env_secret_reaches_every_job(self):
+        self.write("scripts/b.sh", "echo b\n")
+        self.write(".github/workflows/w.yml", """\
+            name: w
+            on: push
+            env:
+              TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+            jobs:
+              plain:
+                runs-on: ubuntu-latest
+                steps:
+                  - run: bash scripts/b.sh
+            """)
+        self.assert_flags("scripts/b.sh")
+
+    def test_oidc_from_the_workflow_unless_the_job_sets_its_own_permissions(self):
+        self.write("scripts/b.sh", "echo b\n")
+        workflow = """\
+            name: w
+            on: push
+            permissions:
+              contents: read
+              id-token: write
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+            {own}
+                steps:
+                  - run: bash scripts/b.sh
+            """
+        self.write(".github/workflows/w.yml", workflow.format(own=""))
+        self.assert_flags("scripts/b.sh")
+        self.write(".github/workflows/w.yml", workflow.format(own="    permissions:\n      contents: read"))
+        self.assert_clean()
+
+
+class Runs(Repo):
+    def test_what_an_ops_script_sources_is_checked_too(self):
+        self.write("scripts/lib/x.sh", "x() { :; }\n")
+        self.write("scripts/ops/a.sh", 'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/../lib/x.sh"\n')
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh"))
+        self.assert_flags("scripts/lib/x.sh")
+
+    def test_a_lib_variable_resolves_beside_the_script(self):
+        self.write("scripts/ops/lib/p.py", "print()\n")
+        self.write("scripts/ops/a.sh", 'lib="$(cd "$(dirname "$0")" && pwd)/lib"\npython3 "$lib/p.py"\n')
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh"))
+        self.assert_clean()
+        self.write("scripts/b.sh", 'lib="$(cd "$(dirname "$0")" && pwd)/lib"\npython3 "$lib/q.py"\n')
+        self.write("scripts/lib/q.py", "print()\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh", "bash scripts/b.sh"))
+        self.assert_flags("scripts/lib/q.py")
+
+    def test_a_one_line_run_step(self):
+        self.write("scripts/b.sh", "echo b\n")
+        self.write(".github/workflows/w.yml", secret_job("true").replace("run: |\n          true", "run: scripts/b.sh"))
+        self.assert_flags("scripts/b.sh")
+
+    def test_a_default_and_a_path_in_the_environment_are_runs(self):
+        self.write("scripts/ops/live.sh", 'bash "${PROBE:-scripts/probe.sh}"\n')
+        self.write("scripts/probe.sh", "echo\n")
+        self.write("scripts/leg-cpu.sh", "echo\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/live.sh"))
+        self.assert_flags("scripts/probe.sh")
+        self.write("scripts/ops/live.sh", 'bash "${PROBE:-scripts/ops/probe.sh}"\n')
+        self.write("scripts/ops/probe.sh", "echo\n")
+        self.write(".github/workflows/w.yml", secret_job('PROBE="scripts/leg-${LEG}.sh" \\', "  bash scripts/ops/live.sh"))
+        self.assert_flags("scripts/leg-cpu.sh")
+
+    def test_node_stdin_and_go_builds_are_runs(self):
+        self.write("scripts/x.cjs", "1\n")
+        self.write("scripts/lib/y.mjs", "1\n")
+        self.write("scripts/z.go", "package main\n")
+        self.write("scripts/ops/a.sh", "node scripts/x.cjs\nnode --input-type=module - <scripts/lib/y.mjs\n"
+                                       "GOOS=linux go build -trimpath -o probe scripts/z.go\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh"))
+        problems = self.problems()
+        for path in ("scripts/x.cjs", "scripts/lib/y.mjs", "scripts/z.go"):
+            self.assertTrue(any(p.startswith(path + " ") for p in problems), (path, problems))
+
+    def test_a_python_import_from_one_directory_up(self):
+        self.write("scripts/helper.py", "X = 1\n")
+        self.write("scripts/ops/a.py", "import sys\nfrom helper import X\n")
+        self.write(".github/workflows/w.yml", secret_job("python3 scripts/ops/a.py"))
+        self.assert_flags("scripts/helper.py")
+
+    def test_a_name_in_a_message_or_comment_is_no_run(self):
+        self.write("scripts/b.sh", "echo b\n")
+        self.write("scripts/ops/a.sh", '# see scripts/b.sh\necho "push the keys with scripts/b.sh" >&2\n')
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh", "echo 'then run scripts/b.sh'"))
+        self.assert_clean()
+
+    def test_a_pinned_path_stays_put(self):
+        self.write("scripts/install-bex.sh", "echo\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/install-bex.sh"))
+        self.assert_clean()
+
+
+class RealTree(unittest.TestCase):
+    def test_the_repository_keeps_its_boundary(self):
+        root = HERE.parent
+        self.assertEqual(guard.check(root, guard._tracked(root)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

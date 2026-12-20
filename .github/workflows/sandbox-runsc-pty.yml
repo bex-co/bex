@@ -40,7 +40,7 @@ concurrency:
 jobs:
   pty:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

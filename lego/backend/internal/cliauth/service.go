@@ -40,7 +40,7 @@ const (
 	RenderCLIClientID = "429024F5E608930E2A65EF92591A25CC"
 
 	// MobileClientID is the permanent, secretless first-party native client
-	// provisioned by scripts/auth-bootstrap-client.sh (ADR012 §8b).
+	// provisioned by scripts/ops/auth-bootstrap-client.sh (ADR012 §8b).
 	MobileClientID   = "bex-mobile"
 	deviceGrantType  = "urn:ietf:params:oauth:grant-type:device_code"
 	refreshGrantType = "refresh_token"
@@ -51,7 +51,7 @@ const (
 	// capability, so the dispatch-time scope matrix (RequireOpClass) refuses
 	// every real API call with 403 → the CLI's "you are not allowed to take
 	// this action". The three granular capabilities are what the Render-CLI
-	// platform client is provisioned to allow (scripts/auth-bootstrap-client.sh)
+	// platform client is provisioned to allow (scripts/ops/auth-bootstrap-client.sh)
 	// with skip_consent, so requesting them here is what makes an ordinary
 	// `bex login` able to list services (w8/m27, docs/ADR069-security-review-round14.md).
 	// Exported so the composition root's end-to-end scope-matrix test drives the

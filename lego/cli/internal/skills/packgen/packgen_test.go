@@ -296,12 +296,12 @@ func TestMCPSkillSignsCodexInAsCodex(t *testing.T) {
 }
 
 // Every client id the skill tells an agent host to sign in with is seeded by
-// scripts/auth-bootstrap-client.sh: consent denies unknown ids, so an id the
+// scripts/ops/auth-bootstrap-client.sh: consent denies unknown ids, so an id the
 // seed does not hold cannot sign in. The extraction must keep finding all
 // four seeded agent ids, or it pins nothing; pi is seeded but package-owned
 // (its agentsetup contract names the id), so the skill need not instruct it.
 func TestMCPSkillClientIDsAreSeeded(t *testing.T) {
-	script, err := os.ReadFile("../../../../../scripts/auth-bootstrap-client.sh")
+	script, err := os.ReadFile("../../../../../scripts/ops/auth-bootstrap-client.sh")
 	if err != nil {
 		t.Fatal(err)
 	}

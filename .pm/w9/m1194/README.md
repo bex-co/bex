@@ -43,4 +43,4 @@ Total: **8 tasks, about 6h55m**.
 - **Render parity is omitted:** nothing changes on REST, GraphQL, MCP or the dashboard; tenants see only availability.
 - **Not in this milestone:**
   - The platform-pool roll's 22 503s on bex-api, the dashboard, Kratos and Hydra at 06:52 and 07:14Z, which drain-guard does not cover (compare [w3-routine/m175](../../w3-routine/blocked/m175/README.md)).
-  - A pre-roll capacity check in `scripts/wait-capi-rollout.sh` (tenant-0 is at its maximum of 7 nodes). [w5/m1151](../../w5/m1151/README.md) already adds a substrate headroom check to that script.
+  - A pre-roll capacity check in `scripts/ops/wait-capi-rollout.sh` (tenant-0 is at its maximum of 7 nodes). [w5/m1151](../../w5/m1151/README.md) already adds a substrate headroom check to that script.

@@ -16,7 +16,7 @@ Note the attack's start and end in UTC and, when it hit some services and not ot
 
 ## 2. Reach the control-plane API
 
-From a shell with the production app cluster's kubeconfig (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`), in a history-disabled shell so the token stays out of it:
+From a shell with the production app cluster's kubeconfig (`bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`), in a history-disabled shell so the token stays out of it:
 
 ```bash
 kubectl -n bex-system port-forward svc/bex-api 18091:8091 &

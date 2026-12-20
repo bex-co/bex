@@ -47,8 +47,8 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
 fi
 
 if [ -z "${HETZNER_ROBOT_USER:-}" ] || [ -z "${HETZNER_ROBOT_PASSWORD:-}" ]; then
-  # shellcheck source=scripts/lib/env-file.sh
-  . scripts/lib/env-file.sh
+  # shellcheck source=scripts/ops/lib/env-file.sh
+  . scripts/ops/lib/env-file.sh
   bex_load_env ./.env >/dev/null
 fi
 [ -n "${HETZNER_ROBOT_USER:-}" ] && [ -n "${HETZNER_ROBOT_PASSWORD:-}" ] || {
@@ -58,7 +58,7 @@ fi
 args=()
 for f in "${form[@]}"; do args+=(--data-urlencode "$f"); done
 # The credentials reach curl on stdin as a config line, never on its command
-# line (the here-string form of scripts/lib/curl-auth.sh).
+# line (the here-string form of scripts/ops/lib/curl-auth.sh).
 curl -fsS -K - -X POST "https://robot-ws.your-server.de/firewall/$server" "${args[@]}" \
   <<<"user = \"$HETZNER_ROBOT_USER:$HETZNER_ROBOT_PASSWORD\"" |
   python3 -c 'import json,sys; f=json.load(sys.stdin)["firewall"]; print("robot firewall", f["server_number"], f["status"], len(f["rules"]["input"]), "input rules")'

@@ -7,7 +7,7 @@
 # cluster-internal listener (BEX_OPS_WORKSPACE + BEX_OPS_ROLE_TOKEN with NO
 # control-plane DB — the startOpsRoleServer path in cmd/api):
 #
-#   scripts/auth-bootstrap-client.sh (the real t003 bex-obs upsert)
+#   scripts/ops/auth-bootstrap-client.sh (the real t003 bex-obs upsert)
 #   -> authorize (PKCE S256, identity-only scopes, deliberately NO audience)
 #   -> Kratos login (browser flow + login_challenge, as the dashboard drives it)
 #   -> dashboard /auth/consent: the verified-email gate (w2/m168, ON as in
@@ -282,7 +282,7 @@ docker run -d --name "$OPENFGA" --network "$NET" --network-alias openfga \
   "$OPENFGA_IMAGE" run >/dev/null
 wait_http "$FGA_URL/healthz"
 
-fga() { # METHOD PATH [JSON_BODY] — scripts/authz-model.sh's call shape, minus
+fga() { # METHOD PATH [JSON_BODY] — scripts/ops/authz-model.sh's call shape, minus
   # the preshared key (the throwaway runs open; it dies with the run).
   local args=(-s -X "$1" "$FGA_URL$2")
   [ "${3:-}" != "" ] && args+=(-H 'Content-Type: application/json' -d "$3")
@@ -299,7 +299,7 @@ write_tuple() { # user relation object — a direct tuple write, the ADR024 shap
   esac
 }
 
-# The scripts/authz-model.sh sequence against a fresh store ("ensure by name"
+# The scripts/ops/authz-model.sh sequence against a fresh store ("ensure by name"
 # collapses to create): store `bex` — bex-api resolves the store BY NAME
 # (internal/authz), so the name is load-bearing — then the committed model,
 # then the bootstrap seed tuple.
@@ -311,11 +311,11 @@ model_id="$(fga POST "/stores/$STORE_ID/authorization-models" "$(cat deploy/gito
 write_tuple user:bex-bootstrap admin workspace:default
 echo "  ✓ store bex ($STORE_ID) seeded with deploy/gitops/authz/model.json"
 
-echo "-> 4/13 platform clients via scripts/auth-bootstrap-client.sh (the real t003 path)..."
+echo "-> 4/13 platform clients via scripts/ops/auth-bootstrap-client.sh (the real t003 path)..."
 HYDRA_ADMIN_URL=$HYDRA_ADM \
   BEX_BOOTSTRAP_CLIENT_SECRET="$BOOTSTRAP_SECRET" \
   BEX_OBS_OAUTH_CLIENT_SECRET="$OBS_SECRET" \
-  bash scripts/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1
+  bash scripts/ops/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1
 grep -q "OAuth2 client $OBS_CLIENT" "$TMP/bootstrap.log" \
   || { echo "error: bootstrap did not provision $OBS_CLIENT" >&2; exit 1; }
 # The script asserts its own round-trips; re-assert the stored posture here so

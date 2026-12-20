@@ -43,7 +43,7 @@ The existing platform hosts are role-named, never tool-named — `api.`, `auth.`
 
 Grafana authenticates against the existing platform issuer (`https://oauth.bex.co`) as one more first-party client — no new identity system:
 
-- Registered idempotently by `scripts/auth-bootstrap-client.sh` beside `bex-mobile`: confidential client, `authorization_code` + `refresh_token`, exact redirect `https://obs.bex.co/login/generic_oauth`, `skip_consent: true`.
+- Registered idempotently by `scripts/ops/auth-bootstrap-client.sh` beside `bex-mobile`: confidential client, `authorization_code` + `refresh_token`, exact redirect `https://obs.bex.co/login/generic_oauth`, `skip_consent: true`.
 - Scopes are identity-only (`openid profile email`) with **no access-token audience** — a Grafana token carries zero bex-api authority, so this adds no surface to the product API.
 - Grafana's generic-OAuth config enables PKCE S256 — the consent gate (`hydra-consent.ts` `pkceSatisfied`) refuses any authorization-code flow without it.
 - Login rides the existing Kratos-native bridge; an operator with a live dashboard session reaches Grafana with no consent screen (the trusted headless path).
@@ -199,7 +199,7 @@ Configuration is split by secrecy, not convenience: the key is a repository **se
 
 **Operator steps (completed w5/m96):** create the `bex-canary` workspace and mark it `billing_excluded`; deploy the `examples/hello-go` web service into it on the free plan; mint one workspace API key; record the four ids as repository variables; put the key in `.env` and run `scripts/gh-secrets.sh`; dispatch each workflow once and record the run ids. **No placeholder id is committed** — a fabricated `srv-…` that reads as live is worse than an absent one. A soft-skip is deliberately not a failure: a red run on these workflows must always mean production is broken.
 
-One probe stays narrower than its script allows, on purpose. (The deploy canary's static leg, owed until 2026-10-30, now runs every time against [`bex-co/bex-canary-static`](https://github.com/bex-co/bex-canary-static) and must serve 200 before its delete-timing check — first green run `40983090469`.) The sandbox matrix's model-key check ([`scripts/verify-sandbox-isolation.sh`](../scripts/verify-sandbox-isolation.sh) `BEX_VERIFY_AGENT_DRIVER=1` + `BEX_VERIFY_AGENT_MODEL=1`, both default 0) costs real model tokens per run while adding nothing to the admission-regression class the weekly run exists to catch; it remains a manual invocation. Enabling it later is two flags plus `BEX_LIVE_AGENT_MODEL_API_KEY` on the job — no script change.
+One probe stays narrower than its script allows, on purpose. (The deploy canary's static leg, owed until 2026-10-30, now runs every time against [`bex-co/bex-canary-static`](https://github.com/bex-co/bex-canary-static) and must serve 200 before its delete-timing check — first green run `40983090469`.) The sandbox matrix's model-key check ([`scripts/ops/verify-sandbox-isolation.sh`](../scripts/ops/verify-sandbox-isolation.sh) `BEX_VERIFY_AGENT_DRIVER=1` + `BEX_VERIFY_AGENT_MODEL=1`, both default 0) costs real model tokens per run while adding nothing to the admission-regression class the weekly run exists to catch; it remains a manual invocation. Enabling it later is two flags plus `BEX_LIVE_AGENT_MODEL_API_KEY` on the job — no script change.
 
 #### Origin-side API telemetry (w3-routine/m84 — closes the former §6 gap)
 

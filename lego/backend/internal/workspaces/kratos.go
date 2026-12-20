@@ -213,11 +213,11 @@ func (id kratosIdentity) attrs() IdentityAttrs {
 }
 
 // githubOIDCProvider is the Kratos provider id of "Sign in with GitHub"
-// (ADR012 §10, scripts/auth-secrets.sh); its subject is the GitHub user id.
+// (ADR012 §10, scripts/ops/auth-secrets.sh); its subject is the GitHub user id.
 const githubOIDCProvider = "github"
 
 // googleOIDCProvider is the Kratos provider id of "Sign in with Google"
-// (ADR012 §10, w7/m465, scripts/lib/kratos-oidc-fragment.sh).
+// (ADR012 §10, w7/m465, scripts/ops/lib/kratos-oidc-fragment.sh).
 const googleOIDCProvider = "google"
 
 // GitHubUserIDs resolves which of subjects signed in with GitHub to their

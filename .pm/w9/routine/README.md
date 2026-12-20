@@ -8,4 +8,4 @@ The `alert-triage` row was added on 2026-12-15 by [w9/m1171](../blocked/m1171/RE
 
 | name | command | every | when | paths |
 | --- | --- | --- | --- | --- |
-| alert-triage | Fetch production's kubeconfig with `bash scripts/fetch-app-kubeconfig.sh <path outside the repo>` and run `git fetch origin`, then run `KUBECONFIG=<that path> bash scripts/alerts-unowned.sh`. For each alert it prints, `/pm add w9` one note naming the alert, its labels with any non-bex ids hashed, when it started, and the runbook its annotation names; ship the notes as one board commit. | 24h | always | |
+| alert-triage | Fetch production's kubeconfig with `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` and run `git fetch origin`, then run `KUBECONFIG=<that path> bash scripts/alerts-unowned.sh`. For each alert it prints, `/pm add w9` one note naming the alert, its labels with any non-bex ids hashed, when it started, and the runbook its annotation names; ship the notes as one board commit. | 24h | always | |

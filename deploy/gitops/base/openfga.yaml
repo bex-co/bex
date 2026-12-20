@@ -4,7 +4,7 @@
 # Cluster-internal ONLY: bex-api is the sole intended caller, so there is no
 # ingress and the API requires a preshared key. sync-wave 3: after the CNPG
 # operator (1) and openfga-db (2). Runtime secrets (DSN + preshared key) are
-# NOT in git — scripts/auth-secrets.sh creates the `openfga` Secret out-of-band.
+# NOT in git — scripts/ops/auth-secrets.sh creates the `openfga` Secret out-of-band.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

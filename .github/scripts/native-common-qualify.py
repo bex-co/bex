@@ -143,7 +143,7 @@ SOURCE_FILES = (
     ".github/workflows/native-common-image.yml", ".github/scripts/native-common-qualify.py",
     ".github/scripts/test_native_oci_common_qualification.py", ".github/scripts/native-oci-stage.py",
     ".github/scripts/native-oci-mirror.py", "deploy/native-common/matrix.py", "deploy/native-common/upstream.json",
-    "scripts/lib/toolchain-freshness.py", "scripts/install-syft.py", BUILDKIT_POLICY,
+    "scripts/lib/toolchain-freshness.py", "scripts/ops/install-syft.py", BUILDKIT_POLICY,
 )
 FIXED_SOURCE_PATHS = frozenset(SOURCE_FILES) | {"deploy/" + path for path in FACTORY_PATHS}
 

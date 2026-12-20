@@ -6,7 +6,7 @@
 # CNPG creates:
 #   - service  kratos-db-rw    (read-write endpoint Kratos connects to)
 #   - secret   kratos-db-app   (user/password for database `kratos`; the DSN is
-#                               composed from it by scripts/auth-secrets.sh)
+#                               composed from it by scripts/ops/auth-secrets.sh)
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:

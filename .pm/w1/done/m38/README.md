@@ -42,7 +42,7 @@ The durable source landed in `314bd4ef` (`feat(infra): make platform pool drain-
 
 - Baseline production probes passed before disruption: Kratos `/sessions/whoami` returned its expected unauthenticated 401, Hydra introspected an ephemeral client token as active, OpenFGA allowed an explicit check, and an authorized `GET /v1/services` returned 200. The ephemeral Hydra client and OpenFGA tuple were removed afterward.
 - OpenBao began with three Ready/unsealed members on three distinct platform nodes, three Raft peers (one leader), and PDB `disruptionsAllowed=1`.
-- Rehearsal: deleted non-leader `openbao-2`; the replacement started sealed on the same node while the leader kept serving and all three peers remained visible. `scripts/bao-init.sh` left the two healthy members alone, unsealed the replacement, and restored it to Ready within 42 seconds. The final peer count was three and `disruptionsAllowed` returned to 1.
+- Rehearsal: deleted non-leader `openbao-2`; the replacement started sealed on the same node while the leader kept serving and all three peers remained visible. `scripts/ops/bao-init.sh` left the two healthy members alone, unsealed the replacement, and restored it to Ready within 42 seconds. The final peer count was three and `disruptionsAllowed` returned to 1.
 - The exact one-member-at-a-time sequence, secret-safe unseal forms, quorum stop condition, and rejoin check are now documented in `docs/ADR015-openbao-backup-restore.md`.
 
 ### Temporary CNPG HA rollout + per-database drains (2026-07-15)

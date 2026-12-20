@@ -91,18 +91,18 @@ if grep -REn "node-version:[[:space:]]*['\"]?20(['\"]|$)" "$WORKFLOWS_DIR"; then
 fi
 
 # 3b. One tracking-issue path (w6/m161). Every scheduled monitor opens, updates
-# and closes its issue through scripts/lib/tracking-issue.sh, which retries a
+# and closes its issue through scripts/ops/lib/tracking-issue.sh, which retries a
 # lost create only after re-listing; a hand-rolled `gh issue create` or
 # `gh issue edit` can open a duplicate or skip the label.
 direct_issue_writes="$(grep -HnE 'gh issue (create|edit)([^[:alnum:]_-]|$)' "$WORKFLOWS_DIR"/*.yml 2>/dev/null \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | cut -d: -f1,2 || true)"
 if [ -n "$direct_issue_writes" ]; then
-  echo "FAIL: workflows must open/update tracking issues with scripts/lib/tracking-issue.sh, not gh issue create/edit:" >&2
+  echo "FAIL: workflows must open/update tracking issues with scripts/ops/lib/tracking-issue.sh, not gh issue create/edit:" >&2
   printf '  %s\n' $direct_issue_writes >&2
   exit 1
 fi
 
-# 4. Host-key pin coverage (w1/m68 F3). scripts/lib/ssh-hostkey.sh falls back to
+# 4. Host-key pin coverage (w1/m68 F3). scripts/ops/lib/ssh-hostkey.sh falls back to
 # StrictHostKeyChecking=accept-new when no pin is supplied, so a workflow that
 # fetches /etc/kubernetes/admin.conf over SSH without wiring BEX_SSH_KNOWN_HOSTS
 # trusts a first-seen control-plane key and hands every later step whatever
@@ -111,7 +111,7 @@ fi
 # keys and root token. This derives the list from the tree rather than naming
 # workflows, so a NEW admin.conf fetcher is caught the day it is added.
 admin_conf_fetchers() {
-  grep -lE 'scripts/(fetch-app-kubeconfig|verify-substrate)\.sh' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
+  grep -lE 'scripts/(ops/fetch-app-kubeconfig|verify-substrate)\.sh' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
 }
 unpinned_fetchers=""
 for wf in $(admin_conf_fetchers); do
@@ -149,7 +149,7 @@ if [ -n "$invalid_kubeconfig_lifetimes" ]; then
 fi
 
 # 4b. ADR050 Tier A decrypt custody. A workflow that runs a
-# scripts/restore-*.sh with dotenv loading disabled supplies the script's whole
+# scripts/ops/restore-*.sh with dotenv loading disabled supplies the script's whole
 # environment itself — and since 2026-08-04 every Tier A snapshot is
 # age-encrypted, so omitting AGE_BACKUP_PRIVATE_KEY fails at the decrypt step.
 # Derived from the tree so a future etcd/KeyValue restore workflow is caught
@@ -157,7 +157,7 @@ fi
 restore_workflows() {
   local workflow
   while IFS= read -r workflow; do
-    grep -lE 'scripts/restore-[a-z]+\.sh' "$workflow" 2>/dev/null || true
+    grep -lE 'scripts/ops/restore-[a-z]+\.sh' "$workflow" 2>/dev/null || true
   done < <(collect_workflow_files)
 }
 restore_workflow_files=()
@@ -208,7 +208,7 @@ fi
 # GitHub-hosted VM that is discarded afterwards, so no job inherits another
 # job's files, tools or credentials. `runs-on` is exactly one scalar label:
 # `ubuntu-24.04-arm` by default (native ARM64, so the pinned *_linux_arm64
-# tool downloads and scripts/hashicorp-install.sh stay valid) or
+# tool downloads and scripts/ops/hashicorp-install.sh stay valid) or
 # `ubuntu-latest` (x64) for linux/amd64 image work that would otherwise run
 # under QEMU. Matrix/expression labels, runner groups and every `self-hosted`
 # mention fail: the operator-custodied pools are retired, and a stale label
@@ -420,6 +420,9 @@ fi
 # the job excludes pull_request events entirely. This is defense in depth with
 # the repository's "Require approval for all external contributors" setting;
 # neither control substitutes for the other.
+#
+# Jobs that main's push runs repeat also skip `land/*` heads: /land gates those
+# locally and never waits for CI (ADR131).
 pull_request_workflows() {
   grep -lE '^  pull_request(_target)?:' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
 }
@@ -910,13 +913,13 @@ if ! grep -Fq 'SHELLCHECK_VERSION=0.11.0' .github/workflows/scripts.yml \
   exit 1
 fi
 if grep -Fq 'hashicorp/setup-terraform@' .github/workflows/infra.yml \
-  || [ "$(grep -cF 'bash scripts/hashicorp-install.sh terraform "$TERRAFORM_VERSION" "$TERRAFORM_LINUX_ARM64_SHA256"' .github/workflows/infra.yml)" -ne 2 ] \
+  || [ "$(grep -cF 'bash scripts/ops/hashicorp-install.sh terraform "$TERRAFORM_VERSION" "$TERRAFORM_LINUX_ARM64_SHA256"' .github/workflows/infra.yml)" -ne 2 ] \
   || ! grep -Fq 'TERRAFORM_LINUX_ARM64_SHA256: 0ca5d6977c7c46bfa4bbe030030b911e897cf0cb72bff5525fb76c10f1c3409a' .github/workflows/infra.yml; then
   echo "FAIL: infra must install checksum-pinned Terraform without setup-terraform's host unzip dependency" >&2
   exit 1
 fi
 if grep -Fq 'hashicorp/setup-packer@' .github/workflows/snapshot.yml \
-  || ! grep -Fq 'bash scripts/hashicorp-install.sh packer "$PACKER_VERSION" "$PACKER_LINUX_ARM64_SHA256"' .github/workflows/snapshot.yml \
+  || ! grep -Fq 'bash scripts/ops/hashicorp-install.sh packer "$PACKER_VERSION" "$PACKER_LINUX_ARM64_SHA256"' .github/workflows/snapshot.yml \
   || ! grep -Fq 'PACKER_VERSION: 1.11.2' .github/workflows/snapshot.yml \
   || ! grep -Fq 'PACKER_LINUX_ARM64_SHA256: dd296d743dd4593304307583cff5290bba9b868fc2b0b605b64566f8141ca728' .github/workflows/snapshot.yml; then
   echo "FAIL: snapshot must install checksum-pinned Packer without setup-packer's host unzip dependency" >&2
@@ -929,11 +932,11 @@ fi
 # production pin at least 6 hours old.
 # Pin both so neither can silently drift.
 if ! grep -Eq '^  changes:' .github/workflows/deploy.yml \
-  || ! grep -Fq 'python3 scripts/deploy_latency.py --changed --min-pin-age-hours "$min_age"' .github/workflows/deploy.yml \
+  || ! grep -Fq 'python3 scripts/ops/deploy_latency.py --changed --min-pin-age-hours "$min_age"' .github/workflows/deploy.yml \
   || ! grep -Fq 'push | schedule) min_age=6 ;;' .github/workflows/deploy.yml \
   || ! grep -Fq "if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'" .github/workflows/deploy.yml \
-  || [ "$(grep -cF 'bash scripts/deploy-superseded.sh "$GITHUB_SHA"' .github/workflows/deploy.yml)" -lt 1 ]; then
-  echo "FAIL: deploy.yml lost the w1/m25 scheduled change gate or the w1/m59 write-back guard (scripts/deploy-superseded.sh)" >&2
+  || [ "$(grep -cF 'bash scripts/ops/deploy-superseded.sh "$GITHUB_SHA"' .github/workflows/deploy.yml)" -lt 1 ]; then
+  echo "FAIL: deploy.yml lost the w1/m25 scheduled change gate or the w1/m59 write-back guard (scripts/ops/deploy-superseded.sh)" >&2
   exit 1
 fi
 # actions/checkout points origin/main at the run's own commit; the gate must
@@ -960,7 +963,7 @@ if [ "$(admin_conf_fetchers | wc -l | tr -d ' ')" -lt 3 ]; then
 fi
 
 if [ "${#restore_workflow_files[@]}" -lt 1 ]; then
-  echo "FAIL: expected at least 1 workflow running scripts/restore-*.sh — the age-key check (4b) has gone vacuous" >&2
+  echo "FAIL: expected at least 1 workflow running scripts/ops/restore-*.sh — the age-key check (4b) has gone vacuous" >&2
   exit 1
 fi
 

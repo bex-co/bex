@@ -97,7 +97,7 @@ tests:
         severity: critical
       exp_annotations:
         summary: "bex-s3 cannot read access key secrets from OpenBao"
-        description: "bex-s3 has answered 503 at authentication because OpenBao failed on the key path for five minutes. Keys whose secret a replica holds in memory (15 minutes) still work; every other S3 request fails until OpenBao answers, and bex-s3's role binding (scripts/bao-k8s-auth.sh) is the first thing to check after a rollout. See the bex-s3 log and OpenBao's own alerts. Runbook: docs/runbooks/objectgw-kill-switch.md"
+        description: "bex-s3 has answered 503 at authentication because OpenBao failed on the key path for five minutes. Keys whose secret a replica holds in memory (15 minutes) still work; every other S3 request fails until OpenBao answers, and bex-s3's role binding (scripts/ops/bao-k8s-auth.sh) is the first thing to check after a rollout. See the bex-s3 log and OpenBao's own alerts. Runbook: docs/runbooks/objectgw-kill-switch.md"
 - name: the busiest replica above 80% of its stream slots fires, one below does not
   interval: 1m
   input_series:

@@ -55,7 +55,7 @@ The fix: `core.EffectiveRuntime` reads an image with no repo as runtime `image` 
 
 Pinned by `TestSourceSwitchToImageAcrossCallersTypesAndSources` (75 cases: every caller × type × source). Dashboard: Settings → Source → Existing Image sends only `setImage(id, image, registryCredentialId)`. Its Deploy card shows `startCommand` as the Docker Command, which read `node app.js` before the fix and is now empty. No dashboard change was needed.
 
-**Production count: not read.** `scripts/fetch-app-kubeconfig.sh` refuses to run because this checkout's `.env` is mode 664 (it holds production credentials; the fix is `chmod 600 .env`, ADR079 finding 1), and this host has no `kubectl`. Changing the user's credential file was out of scope. A service switched before the fix keeps running its former native start command as a Docker Command. It now reads that way (`dockerCommand` on REST, the Docker Command field in the dashboard), so its owner can see and clear it. No one-off migration was made.
+**Production count: not read.** `scripts/ops/fetch-app-kubeconfig.sh` refuses to run because this checkout's `.env` is mode 664 (it holds production credentials; the fix is `chmod 600 .env`, ADR079 finding 1), and this host has no `kubectl`. Changing the user's credential file was out of scope. A service switched before the fix keeps running its former native start command as a Docker Command. It now reads that way (`dockerCommand` on REST, the Docker Command field in the dashboard), so its owner can see and clear it. No one-off migration was made.
 
 ### Render parity (t004)
 

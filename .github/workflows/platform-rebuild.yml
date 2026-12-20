@@ -89,7 +89,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >>"$GITHUB_ENV"
 
       - name: scrub SSH credentials
@@ -113,7 +113,7 @@ jobs:
           # -c api -- /api platform-rebuild --since <time>).
           jq -r '"applied=\(.applied) done=\(.done) pending=\(.planned|length) triggered=\(.triggered|length) failed=\(.failed|length)"' "$RUNNER_TEMP/rebuild.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '("triggered", "failed") as $k | (.[$k] // [])[] | "\($k) \(.namespace) \(.type // "-") \(.runtime // "-") \(.builder // "-")"' "$RUNNER_TEMP/rebuild.json" \
-            | python3 scripts/lib/public_log.py
+            | python3 scripts/ops/lib/public_log.py
 
       - name: scrub kubeconfig
         if: always()

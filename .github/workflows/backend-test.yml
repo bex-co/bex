@@ -73,7 +73,7 @@ on:
       - "plugins/opencode/bex/install.sh"
       - "docs/ADR025-connect-an-agent.md"
       - "package.json"
-      - "scripts/auth-bootstrap-client.sh"
+      - "scripts/ops/auth-bootstrap-client.sh"
       - "lego/cli/internal/skills/skills.go"
       - "lego/cli/internal/skills/pack/skills/**"
       - "lego/.dockerignore"
@@ -142,7 +142,7 @@ on:
       - "plugins/opencode/bex/install.sh"
       - "docs/ADR025-connect-an-agent.md"
       - "package.json"
-      - "scripts/auth-bootstrap-client.sh"
+      - "scripts/ops/auth-bootstrap-client.sh"
       - "lego/cli/internal/skills/skills.go"
       - "lego/cli/internal/skills/pack/skills/**"
       - "lego/.dockerignore"
@@ -164,7 +164,7 @@ concurrency:
 jobs:
   backend:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'land/'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:

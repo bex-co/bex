@@ -142,7 +142,7 @@ unzip -q -j "$work/dl/$rclone_file" '*/rclone' -d "$work/bin"
 chmod +x "$work/bin/rclone"
 fetch "$traefik_base/$traefik_file" "$traefik_sha" "$work/dl/$traefik_file"
 tar -xzf "$work/dl/$traefik_file" -C "$work/bin" traefik
-# bex, as a customer's release is built (scripts/bex-cli-build.sh): static, from the tree.
+# bex, as a customer's release is built (scripts/ops/bex-cli-build.sh): static, from the tree.
 cli_go=$(sed -n 's/^go //p' "$root/lego/cli/go.mod")
 (cd "$root/lego/cli" && GOWORK=off GOTOOLCHAIN="go$cli_go" CGO_ENABLED=0 go build -trimpath -o "$work/bin/bex" .) ||
   die "could not build bex from lego/cli"

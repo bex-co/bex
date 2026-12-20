@@ -88,7 +88,7 @@ func TestRenderCLIBinaryAgainstLiveServer(t *testing.T) {
 
 	runCLI := func(workspace string, args ...string) (string, string, error) {
 		cmd := exec.Command(bin, args...)
-		// Only BEX_* inputs, exactly like scripts/bex-cli-auth-e2e.sh: prove the
+		// Only BEX_* inputs, exactly like scripts/ops/bex-cli-auth-e2e.sh: prove the
 		// launcher defaults target bex, and inject the token + host + workspace.
 		cmd.Env = append(os.Environ(),
 			"HOME="+home,

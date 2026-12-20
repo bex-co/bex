@@ -44,7 +44,7 @@ Everything is **opt-in / off by default**, so the shipped code is byte-identical
 - All five backup destinations (etcd, OpenBao, paid KeyValue, `bex-db`, tenant Postgres, auth DBs) write through a per-store credential that cannot `GetObject` — the shared `TF_STATE_ACCESS_KEY`/`SECRET_KEY` no longer appears in any backup Secret.
 - Tier A snapshots (etcd, OpenBao, KeyValue) land in `bex-tfstate` as `age`-encrypted objects; downloading one without the out-of-band private key yields ciphertext, verified live.
 - The three Barman `ObjectStore` CRs report `encryption: AES256` and a fresh base backup shows the SSE header on the stored object.
-- `scripts/restore-etcd.sh`, `restore-openbao.sh`, `restore-keyvalue.sh`, and `restore-postgres.sh` each complete a live `DRY_RUN=1` and a confirmed restore into a fresh `restore-*` namespace using only the new reader credential + (for Tier A) the custodied `age` private key — no restore script touches a writer Secret.
+- `scripts/ops/restore-etcd.sh`, `restore-openbao.sh`, `restore-keyvalue.sh`, and `restore-postgres.sh` each complete a live `DRY_RUN=1` and a confirmed restore into a fresh `restore-*` namespace using only the new reader credential + (for Tier A) the custodied `age` private key — no restore script touches a writer Secret.
 - `AGE_BACKUP_PRIVATE_KEY` is present in `.env.example` (value-less) and in `scripts/gh-secrets.sh`'s credential list; the public key is committed to git.
 - ADR050's Status line points at this milestone; ADR031's re-drill cadence table reflects the new decrypt step.
 

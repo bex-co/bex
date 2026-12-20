@@ -37,7 +37,7 @@ Total: **10 tasks, about 10h15m**.
   - The projector's datastore placement repair ungroups a datastore whose environment is gone or in another project, instead of keeping its project.
   - Each move the repair makes is a system row in the workspace's audit log (caller `placement-repair`).
   - The row Move is nested submenus that move on the first click, lists the current environment disabled and checked, and has no New project or New environment entries (Render's panel: [w1/241](../../241.md)).
-- **Production counts (t004):** not taken before the deploy. This checkout has no `.env`, so `scripts/fetch-app-kubeconfig.sh` has no `HCLOUD_TOKEN`, and the run may take one from nowhere else. The before-count is read after the deploy from the repair's own audit rows (t004 § Progress), with the recount.
+- **Production counts (t004):** not taken before the deploy. This checkout has no `.env`, so `scripts/ops/fetch-app-kubeconfig.sh` has no `HCLOUD_TOKEN`, and the run may take one from nowhere else. The before-count is read after the deploy from the repair's own audit rows (t004 § Progress), with the recount.
 - **Local walk (t006):** no dev-N stack could start (the mock cluster's API server is down, and this run may not reprovision it). The surfaces were driven in tests; the frames move to the production walk.
 
 ## Unblock record and production walk (2026-12-04, pin `ff009a4e12d5`)

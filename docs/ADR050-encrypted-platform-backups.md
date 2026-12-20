@@ -31,7 +31,7 @@ bex controls the upload step for etcd, OpenBao, and KeyValue directly (a `busybo
 
 **How Tier A gets its `age` binary (revised by w1/m66 F16, 2026-08-10).** The first cut installed it at run time (`apk add --no-cache age`) and said so in a comment — "swap for a pinned age image if runtime apk egress is undesirable". The 2026-08-10 security scan made the case concrete: that install resolves code from a mutable package repository **inside the stage holding the plaintext snapshot**, on a Pod that also mounts the S3 upload credentials. The encrypt step now downloads one pinned release artifact and verifies it against a SHA-256 committed in the chart before executing it; a mismatch fails the Job, so a tampered artifact means **no upload**, never an unencrypted one. Every image in both backup CronJobs is likewise `@sha256`-pinned, so a moved tag cannot change what runs beside the snapshot. `scripts/gitops-validate.sh` enforces both invariants. A dedicated prebuilt encryption image (removing the download entirely) and admission-time signature enforcement for platform images remain open — see `.pm/w1/046.md`.
 
-**Revised again by `w7/m85` (2026-08-21) — the managed Key Value path only.** The download is gone there. The KeyValue backup CronJob's encrypt stage now runs `/backup-encrypt`, a first-party entrypoint of the bex image built from `filippo.io/age` v1.3.1 (`lego/operator/cmd/backup-encrypt`), so the stage holding the plaintext RDB installs nothing, downloads nothing, and resolves nothing at run time. The operator reads its own image off its Pod (`internal/selfimage`), which keeps that stage on exactly the digest the operator was rolled out with; with a public key configured and no image resolvable the reconcile fails closed rather than uploading plaintext. The output is a standard age file, so `scripts/restore-keyvalue.sh` is unchanged.
+**Revised again by `w7/m85` (2026-08-21) — the managed Key Value path only.** The download is gone there. The KeyValue backup CronJob's encrypt stage now runs `/backup-encrypt`, a first-party entrypoint of the bex image built from `filippo.io/age` v1.3.1 (`lego/operator/cmd/backup-encrypt`), so the stage holding the plaintext RDB installs nothing, downloads nothing, and resolves nothing at run time. The operator reads its own image off its Pod (`internal/selfimage`), which keeps that stage on exactly the digest the operator was rolled out with; with a public key configured and no image resolvable the reconcile fails closed rather than uploading plaintext. The output is a standard age file, so `scripts/ops/restore-keyvalue.sh` is unchanged.
 
 The two STATIC CronJobs (etcd, OpenBao) keep the checksum-verified download: they are Helm-templated manifests with no operator in the loop to resolve a first-party image for them, and their mitigation — a reviewed SHA-256 committed in git, mismatch ⇒ no upload — is unchanged and still enforced by `scripts/gitops-validate.sh`. Moving them onto the same entrypoint is the remaining piece of this thread.
 
@@ -50,7 +50,7 @@ Same shape as the static-site reader/publisher split ([ADR029-static-sites.md](A
 | identity | permissions | installed as | used by |
 | --- | --- | --- | --- |
 | `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`** | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state root credential | the backup CronJobs/plugin themselves |
-| `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/restore-*.sh` only |
+| `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/ops/restore-*.sh` only |
 
 New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templates (parameterized by prefix, same shape as `static-s3-publish-policy.json`) plus a `scripts/backup-s3-credentials.sh` provisioning script following `static-s3-credentials.sh`'s `provision` / `verify` / `revoke-legacy` shape — `verify` proves the positive/negative access matrix (writer denied `GetObject`, reader denied `PutObject`) with a random probe object, same as the static-site script does today.
 
@@ -58,7 +58,7 @@ New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templ
 
 ## Diagram
 
-![Diagram: the committed age public key encrypts the Tier A etcd-backup, openbao-backup, and kvbak CronJob uploads; Tier A and the Tier B Barman Cloud Plugin (SSE-S3) upload through per-store write-only S3 Secrets into the bex-tfstate bucket; for disaster recovery the human operator runs scripts/restore-*.sh with the out-of-band read-only S3 credentials (GetObject) and, for Tier A only, decrypts with the out-of-band age private key](assets/ADR050-encrypted-platform-backups.svg)
+![Diagram: the committed age public key encrypts the Tier A etcd-backup, openbao-backup, and kvbak CronJob uploads; Tier A and the Tier B Barman Cloud Plugin (SSE-S3) upload through per-store write-only S3 Secrets into the bex-tfstate bucket; for disaster recovery the human operator runs scripts/ops/restore-*.sh with the out-of-band read-only S3 credentials (GetObject) and, for Tier A only, decrypts with the out-of-band age private key](assets/ADR050-encrypted-platform-backups.svg)
 
 The writer credential only ever moves data into the bucket; decrypting and reading anything back requires the operator's out-of-band private key (Tier A) and/or the separate reader credential, neither of which any in-cluster workload holds.
 
@@ -68,7 +68,7 @@ Restores gain exactly two new inputs, both already living in the same `.env`/Git
 
 ### Tier A (etcd, OpenBao, KeyValue)
 
-1. `scripts/restore-*.sh` fetches the target object from `bex-tfstate` using the **`<store>-backup-reader`** credential (§3), sourced from `.env` — never the in-cluster writer Secret, which can no longer `GetObject` at all once §3 ships.
+1. `scripts/ops/restore-*.sh` fetches the target object from `bex-tfstate` using the **`<store>-backup-reader`** credential (§3), sourced from `.env` — never the in-cluster writer Secret, which can no longer `GetObject` at all once §3 ships.
 2. Before the existing gzip/integrity check, decrypt the transport wrapper: `age -d -i <private-key-file> -o snapshot.gz snapshot.gz.age`, using **`AGE_BACKUP_PRIVATE_KEY`** (§1), also from `.env`. This step is still covered by `DRY_RUN=1` — decrypt-and-inspect reads S3 and writes only to the script's local/ephemeral scratch dir, same as today's download-and-checksum step.
 3. Everything after that is unchanged: `restore-etcd.sh` extracts CR manifests via a throwaway etcd; `restore-keyvalue.sh` boots a fresh PVC with AOF disabled, then enables/rewrites it; `restore-openbao.sh` force-restores into a fresh one-node Raft target.
 
@@ -86,7 +86,7 @@ SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject
 ## Consequences
 
 - **Loss of both `.env` and GitHub Actions copies of the age private key permanently loses Tier A backup confidentiality** — the same class of catastrophic-loss risk ADR016 already accepts for the Sealed Secrets controller key and ADR013 accepts for the Shamir unseal shares. Custody it with the same care as those.
-- `scripts/restore-etcd.sh`, `restore-openbao.sh`, and `restore-keyvalue.sh` gain the age-decrypt step above; `restore-postgres.sh` gains the reader-credential swap above — both are required changes, not follow-ups.
+- `scripts/ops/restore-etcd.sh`, `restore-openbao.sh`, and `restore-keyvalue.sh` gain the age-decrypt step above; `restore-postgres.sh` gains the reader-credential swap above — both are required changes, not follow-ups.
 - Tier B (Postgres) confidentiality remains weaker than Tier A until a Follow-up lands — this is accepted for this ADR, not silently deferred.
 - The re-drill cadence in ADR031 (§Re-drill cadence) must be extended: every drill's restore path now needs to prove decrypt-then-restore, not just restore, for Tier A stores.
 - New provisioning script and IAM policies need the same drill treatment `static-s3-credentials.sh verify` already gets: a live positive/negative access-matrix check before `revoke-legacy` retires the shared root credential's use in backups.

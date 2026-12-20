@@ -49,10 +49,10 @@
 ## Park record (2026-12-10)
 
 - **Shipped:** `53537dadfb` (t002's store: the agent, the NFS image and its workflow, `csi-driver-nfs` and `bex-sfs`, the claim admission, policies, alerts and the LUKS key script) and `fca62ef85a` (t004–t007: the mount, purge and sweep, and the contracts). The commit that parks this pins the NFS image `ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca7…` (`sfs-store-image.yml` run 48603621494). `sfs-agent-xfs.yml` run 48603621230 passed the quota syscalls on a real XFS.
-- **Gate:** production's pin must carry `fca62ef85a`. Until then the operator image has no `/sfs-agent`, and adding the store to `config/prod` would crash-loop it for the hours until the next deploy. The same deploy mints `bex-sfs/data-sfs-store-0-luks` (`scripts/sfs-store-secret.sh`).
+- **Gate:** production's pin must carry `fca62ef85a`. Until then the operator image has no `/sfs-agent`, and adding the store to `config/prod` would crash-loop it for the hours until the next deploy. The same deploy mints `bex-sfs/data-sfs-store-0-luks` (`scripts/ops/sfs-store-secret.sh`).
 - **Next, once the pin carries it:**
   1. Add `- ../sfs-store` to `lego/operator/config/prod/kustomization.yaml`, and set `BEX_SFS_AGENT_URL=http://sfs-store.bex-sfs.svc:8080` on bex-api in the same overlay. Ship both. Argo applies manifests from `main` within minutes, so no further pin is needed. Before then the purge and the sweep skip the store, and a mount answers 503.
-  2. On production (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`), check:
+  2. On production (`bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`), check:
      - the Secret exists;
      - `sfs-store-0` is Ready (the `nfsd` module loads, and XFS with `prjquota` mounts on the LUKS volume; the agent exits on a root without enforced project quotas);
      - the `csi-nfs-node` pods run on the sandbox pool;

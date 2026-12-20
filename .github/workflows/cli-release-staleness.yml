@@ -2,7 +2,7 @@ name: CLI release staleness
 
 # w4/032.md piece 1: releasing the CLI depends on this reminder, not on
 # memory. Weekly, compares the latest bex-cli/v* tag against commits touching
-# lego/cli/**, scripts/bex-cli-*, scripts/install-bex*, or this workflow's own
+# lego/cli/**, scripts/ops/bex-cli-*, scripts/install-bex*, or this workflow's own
 # release workflow — opening/updating a tracking issue when a release is
 # owed, and closing it once /release catches the repo back up.
 
@@ -51,10 +51,10 @@ jobs:
           body="$(cat staleness.txt)"
           body+=$'\n\nRun `/release cli` to cut a release and close this out.'
           printf '%s\n' "$body" > issue-body.md
-          bash scripts/lib/tracking-issue.sh open --label cli-release-stale \
+          bash scripts/ops/lib/tracking-issue.sh open --label cli-release-stale \
             --color FBCA04 --description "The CLI has unreleased commits (w4/032.md)" \
             --title "CLI release is stale" --body-file issue-body.md
       - name: Close the tracking issue once caught up
         if: steps.check.outputs.stale == 'false'
         run: |
-          bash scripts/lib/tracking-issue.sh close --label cli-release-stale --comment "The CLI is caught up with the latest \`bex-cli/v*\` tag."
+          bash scripts/ops/lib/tracking-issue.sh close --label cli-release-stale --comment "The CLI is caught up with the latest \`bex-cli/v*\` tag."

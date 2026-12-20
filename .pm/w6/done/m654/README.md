@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Choose 20 templates that ask for values, and the value each key gets](done/t001.md) — **DONE** | 45m | — |
-| t002 | [Supply `sync: false` values in `scripts/render-examples-live.sh`](done/t002.md) — **DONE** | 1h | t001 |
+| t002 | [Supply `sync: false` values in `scripts/ops/render-examples-live.sh`](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Run the 20 templates on production in `bex-canary` and triage every failure](done/t003.md) — **DONE** | 2h30m | t002, w6/185 |
 | t004 | [Record the asked-for-values coverage in ADR018 and ADR049](done/t004.md) — **DONE** | 30m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
@@ -16,7 +16,7 @@
 
 ## Definition of done
 
-1. On a production pin the result page names, 20 templates chosen in t001 were deployed in `bex-canary` by `scripts/render-examples-live.sh`, each with its `sync: false` values passed through the approval's `manualEnvVars`.
+1. On a production pin the result page names, 20 templates chosen in t001 were deployed in `bex-canary` by `scripts/ops/render-examples-live.sh`, each with its `sync: false` values passed through the approval's `manualEnvVars`.
 2. Each one ends in exactly one of these outcomes:
    - live, with its check passing;
    - failed, with the failure filed as a w6 inbox note or matched to an open board item;
@@ -47,10 +47,10 @@
 
 ## Closeout (2026-11-29, `/loopx w6`)
 
-- **Result:** on production pin `a55c5c8850e2` (`1fa5985cc2`), **12 of 20** `render-examples` Blueprints that ask for `sync: false` values went live in `bex-canary` through `requiredManualEnvVars` → `manualEnvVars` (`scripts/render-examples-live.sh --value`/`--values`) and passed every check (`strapi-postgres-cloudinary`, `webhook-receiver`, `datadog-agent`, `scalekit-render`, `flue`, `gpt-researcher`, `movie-context-provider`, `full-stack-fastapi-template`, `create-context-graph`, `together-render-chat-python`, `cronjob-scaler`, `descope-render`).
+- **Result:** on production pin `a55c5c8850e2` (`1fa5985cc2`), **12 of 20** `render-examples` Blueprints that ask for `sync: false` values went live in `bex-canary` through `requiredManualEnvVars` → `manualEnvVars` (`scripts/ops/render-examples-live.sh --value`/`--values`) and passed every check (`strapi-postgres-cloudinary`, `webhook-receiver`, `datadog-agent`, `scalekit-render`, `flue`, `gpt-researcher`, `movie-context-provider`, `full-stack-fastapi-template`, `create-context-graph`, `together-render-chat-python`, `cronjob-scaler`, `descope-render`).
   - **2 failed for bex gaps:** `openclaw-render` matched [w6/186](../../186.md) (`USER node` cannot write `/data`), and `pgadmin` surfaced a new gap in the value path itself, filed as [w6/193](../193.md) (`requiredManualEnvVars` emits the lowercased slug `pgadmin` instead of `render.yaml`'s `pgAdmin`).
   - **5 failed on Render too:** `goatcounter` (`FROM debian` trixie tzdata dropped `America/Godthab`), `webhook-discord-bot` (`render.yaml` omits `DISCORD_CHANNEL_ID`), `blog-thumbnails-workflows` (`minio/minio:latest` removed from Docker Hub), `mastodon` (`tootsuite/mastodon:latest` v4.7.6 missing encryption vars and `node`), `gha-runner` (`GITHUB_REPO: value: false` 404s GitHub registration).
   - **1 needs a real key:** `tailscale` (`backend error: invalid key: unable to validate API key` from Tailscale's control plane).
-- **Script & tests:** `scripts/render-examples-live.sh` supports `--value` and `--values`, stops at `plan` naming missing keys (verified live on `flue` without `--value`), drops unasked values, and masks all given values ≥ 4 chars as `[value]`. `scripts/render-examples-live.test.sh` covers all 45 cases (all 4 value-path mutations spot-checked and caught); `shellcheck` and `scripts/ci_test_inputs.py` are clean.
+- **Script & tests:** `scripts/ops/render-examples-live.sh` supports `--value` and `--values`, stops at `plan` naming missing keys (verified live on `flue` without `--value`), drops unasked values, and masks all given values ≥ 4 chars as `[value]`. `scripts/ops/render-examples-live.test.sh` covers all 45 cases (all 4 value-path mutations spot-checked and caught); `shellcheck` and `scripts/ci_test_inputs.py` are clean.
 - **Deviations:** `w6/185` remained open, so creates were paced 210–300 s apart (two hits on `400` secondary rate limit — `descope-render` and `mastodon` — succeeded on rerun). `scalekit-render` was picked as the OAuth client template instead of `oauth2-proxy-blog` (which fails validation on Render too for a free `pserv`).
 - **Docs & cleanup:** [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md#templates-that-ask-for-values-w6m654), ADR018 (`deployment-sources-iac.md`) and ADR049 § Manual env vars record the results and pin `a55c5c8850e2`. Every Blueprint, resource, peer and project was deleted (`404`), the run API key was revoked (`204`), and the QA session was logged out.

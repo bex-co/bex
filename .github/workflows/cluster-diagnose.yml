@@ -6,13 +6,13 @@ name: Cluster diagnose (manual, read-only)
 # roll). It only gets/describes/reads logs — it never mutates anything.
 #
 # This repository is public, and so is this log (w5/m501, ADR019 §Decision 5):
-# scripts/cluster-diagnose.sh --public-log prints counts, phases, reasons,
+# scripts/ops/cluster-diagnose.sh --public-log prints counts, phases, reasons,
 # readiness and allocation, with tenant namespaces, pod and service names,
 # node names and addresses as keyed hashes and tenant event text left out.
 # The service id is read from the event payload rather than an `env:` block
 # (a step's env is printed in its log header) and masked before any step
-# runs. Full detail is local: bash scripts/fetch-app-kubeconfig.sh <path>,
-# then bash scripts/cluster-diagnose.sh <srv-id>.
+# runs. Full detail is local: bash scripts/ops/fetch-app-kubeconfig.sh <path>,
+# then bash scripts/ops/cluster-diagnose.sh <srv-id>.
 on:
   workflow_dispatch:
     inputs:
@@ -71,7 +71,7 @@ jobs:
             chmod 600 "$RUNNER_TEMP/bex-ssh/bex_known_hosts"
             export BEX_SSH_KNOWN_HOSTS_FILE="$RUNNER_TEMP/bex-ssh/bex_known_hosts"
           fi
-          bash scripts/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
+          bash scripts/ops/fetch-app-kubeconfig.sh "$RUNNER_TEMP/app.kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/app.kubeconfig" >>"$GITHUB_ENV"
 
       - name: scrub SSH credentials
@@ -83,8 +83,8 @@ jobs:
       - name: Diagnose (public log)
         run: |
           set -o pipefail
-          bash scripts/cluster-diagnose.sh "$(jq -r '.inputs.service_id' "$GITHUB_EVENT_PATH")" --public-log 2>&1 \
-            | python3 scripts/lib/public_log.py
+          bash scripts/ops/cluster-diagnose.sh "$(jq -r '.inputs.service_id' "$GITHUB_EVENT_PATH")" --public-log 2>&1 \
+            | python3 scripts/ops/lib/public_log.py
 
       - name: scrub kubeconfig
         if: always()

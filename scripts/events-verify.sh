@@ -133,16 +133,16 @@ echo "==> OpenBao k8s auth for bex-api (idempotent) + bootstrap OAuth2 client"
 kubectl create namespace "$SYS_NS" >/dev/null 2>&1 || true
 kubectl -n "$SYS_NS" create serviceaccount bex-api >/dev/null 2>&1 || true
 if [ -n "${BAO_ROOT_TOKEN:-}" ] || { [ -f .env ] && grep -q '^BAO_ROOT_TOKEN=.' .env; }; then
-  BAO_ADDR="http://$BAO" bash scripts/bao-k8s-auth.sh >/dev/null
+  BAO_ADDR="http://$BAO" bash scripts/ops/bao-k8s-auth.sh >/dev/null
 else
   info "BAO_ROOT_TOKEN unavailable; using the mock cluster's existing bex-api Kubernetes-auth role"
 fi
 jwt_file="$bindir/sa-token"
 kubectl -n "$SYS_NS" create token bex-api --duration=1h > "$jwt_file"
 
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 TOKEN="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
   | jq -r '.access_token // empty')"
 [ -n "$TOKEN" ] || fail "no access_token for the bootstrap client"

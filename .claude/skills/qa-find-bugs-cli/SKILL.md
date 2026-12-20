@@ -59,7 +59,7 @@ Prefer **human device login**, because client-credentials tokens do not exercise
 
 If browser access is unavailable, an already-authorized QA OAuth credential can be passed privately via `BEX_ACCESS_TOKEN`; report device login/refresh/logout as untested. An API-key client secret is **not** a bearer token: follow the exchange contract in `docs/bex-cli.md`. Do not mint new keys or use admin credentials merely to bypass a failed human flow. If no safe auth route exists, complete offline help/contract inspection and report live testing blocked. Missing QA credentials belong in `.env` or `muse.env`, never chat.
 
-`scripts/bex-cli-auth-e2e.sh` is useful implementation precedent, **not a drop-in production QA login helper**: it has local defaults, admin dependencies, identity-creation options, and its own session cleanup. Read it before any reuse; do not run production identity creation or admin flows for this hunt.
+`scripts/ops/bex-cli-auth-e2e.sh` is useful implementation precedent, **not a drop-in production QA login helper**: it has local defaults, admin dependencies, identity-creation options, and its own session cleanup. Read it before any reuse; do not run production identity creation or admin flows for this hunt.
 
 ## 2 — Exercise whole CLI journeys
 
@@ -134,7 +134,7 @@ Blocker prevents a core journey; major misleads, loses data, or materially break
 
 Evidence must survive handoff: include sanitized commands and responses in the board record, not merely a gitignored transcript path. Keep raw captures private, sanitize **before** returning tool output or filing, and exclude credentials, secret env values/files, connection URLs, and device codes. Check every cited artifact exists and supports that particular claim. If secret material is essential to a reproduction, provide placeholders and safe acquisition steps rather than publishing it.
 
-The board is public ([rule](../../../AGENTS.md)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids, service or app names, emails or metering with `scripts/lib/public_log.py`, or leave them out.
+The board is public ([rule](../../../AGENTS.md)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids, service or app names, emails or metering with `scripts/ops/lib/public_log.py`, or leave them out.
 
 ## 5 — Dedupe, file, and optionally ship
 

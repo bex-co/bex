@@ -8,7 +8,7 @@ kind: Kustomization
 # bex-sfs namespace: those objects are live before this tree is, and one
 # Namespace has one owner. The volume's class is
 # deploy/gitops/base/sfs-store-storageclass.yaml and its LUKS passphrase is
-# minted by scripts/sfs-store-secret.sh.
+# minted by scripts/ops/sfs-store-secret.sh.
 #
 # Production only, once config/prod includes it: the nfs image's digest is
 # pinned by the commit after .github/workflows/sfs-store-image.yml publishes.

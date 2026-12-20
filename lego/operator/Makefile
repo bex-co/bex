@@ -115,7 +115,7 @@ cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 # and the operator + platform policies deployed. Idempotent + self-cleaning.
 .PHONY: verify-tenant-isolation
 verify-tenant-isolation:
-	bash $(CURDIR)/../../scripts/verify-tenant-isolation.sh
+	bash $(CURDIR)/../../scripts/ops/verify-tenant-isolation.sh
 
 .PHONY: lint
 lint: golangci-lint deadcode ## Run lint, formatting and reachability checks over all Go modules; fails if any does

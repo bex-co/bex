@@ -111,7 +111,7 @@ Compute-seconds metering (ADR047 D7) keeps running while the sandbox lingers —
 
 ### D7 — Least-privilege deltas, enumerated
 
-1. `GRANT SELECT ON agent_sessions TO bex_ssh_gateway` in `sshgateway/dbrole/dbrole.sql` (re-applied via `scripts/ssh-gateway-db-role.sh`); the scoped-role negative test (`TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest`) updates to match. This is the only new grant — the role still cannot read transcripts' content tables beyond what it has, tenant Secrets, or anything else.
+1. `GRANT SELECT ON agent_sessions TO bex_ssh_gateway` in `sshgateway/dbrole/dbrole.sql` (re-applied via `scripts/ops/ssh-gateway-db-role.sh`); the scoped-role negative test (`TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest`) updates to match. This is the only new grant — the role still cannot read transcripts' content tables beyond what it has, tenant Secrets, or anything else.
 2. No RBAC change: the gateway's namespaced `pods/exec` grant already exists in every `<ws>-sandbox` namespace (bound by the NamespaceReconciler for sandbox-exec, w3-routine/m33). The structural manifest test that forbids cluster-wide gateway grants keeps holding.
 3. No network-policy change: `pods/exec` traverses the Kubernetes API server, not the pod network, and `zed-remote-server proxy` speaks stdio over the exec channel — no listening port, no new Cilium ingress. The gateway's existing 8787 ingress (agentattach) and 8082 (credential broker) are untouched.
 4. bex-api is untouched at the exec boundary: it gains a presenter field (D5), and since D10 it mints a session's Terminal ticket (the Web Shell's, ADR035), starting a closed sandbox through `Resume` as the caller. The gateway remains the sole holder of `pods/exec`.

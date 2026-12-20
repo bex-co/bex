@@ -14,7 +14,7 @@ There is nothing to do when the table is empty or lost: bex-api creates a key on
 ## 1. Reach the cluster
 
 ```bash
-bash scripts/fetch-app-kubeconfig.sh "$HOME/.kube/bex-prod.kubeconfig"   # a path outside the repo
+bash scripts/ops/fetch-app-kubeconfig.sh "$HOME/.kube/bex-prod.kubeconfig"   # a path outside the repo
 export KUBECONFIG="$HOME/.kube/bex-prod.kubeconfig"
 ```
 

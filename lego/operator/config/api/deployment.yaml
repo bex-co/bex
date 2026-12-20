@@ -125,7 +125,7 @@ spec:
               value: http://bex-ssh-gateway.bex-system.svc.cluster.local:8085
             # Auth (docs/ADR012-auth.md): OAuth2 API keys introspected at Hydra's
             # admin API; Kratos sessions for humans. No shared static token —
-            # the bootstrap client is seeded by scripts/auth-bootstrap-client.sh.
+            # the bootstrap client is seeded by scripts/ops/auth-bootstrap-client.sh.
             - name: BEX_HYDRA_ADMIN_URL # required; the binary refuses to start without it
               value: http://hydra-admin.auth.svc:4445
             - name: BEX_KRATOS_URL # optional; unset disables session auth
@@ -199,7 +199,7 @@ spec:
             # Tenant secrets (docs/ADR013-secrets.md): the env-vars API stores values in
             # OpenBao KV v2, reached cluster-internally. bex-api authenticates as
             # its own ServiceAccount via OpenBao's Kubernetes auth (role bex-api,
-            # scripts/bao-k8s-auth.sh). Unset => the env-vars verbs 503; everything
+            # scripts/ops/bao-k8s-auth.sh). Unset => the env-vars verbs 503; everything
             # else is unchanged. The active node only: since OpenBao 2.5 a raft
             # standby answers reads locally and may lag, so a read right after a
             # compare-and-set write saw the previous version (w4/m130).
@@ -244,7 +244,7 @@ spec:
                   optional: true
             # The bearer Kratos's settings web hook presents to the Google-login
             # settings guard on :8091 (w7/m465, docs/ADR012-auth.md §9b).
-            # scripts/auth-secrets.sh mints it once into bex-kratos-settings-guard
+            # scripts/ops/auth-secrets.sh mints it once into bex-kratos-settings-guard
             # and writes the same value into Kratos's oidc.yaml fragment.
             # Absent => the route is not mounted and Kratos fails profile and
             # oidc settings changes closed.
@@ -412,7 +412,7 @@ spec:
             # to start with an empty BEX_CP_TOKEN (w1/m53 requireCPAuth — the token
             # was previously set nowhere, leaving the API open behind the
             # NetworkPolicy alone). Create the Secret out of band BEFORE deploying
-            # this change (scripts/cp-token-secret.sh) or the pod crash-loops with
+            # this change (scripts/ops/cp-token-secret.sh) or the pod crash-loops with
             # a clear fatal log. optional:true keeps the manifest applyable; the
             # in-process guard is the real fail-closed control.
             - name: BEX_CP_TOKEN
@@ -488,7 +488,7 @@ spec:
                   optional: true
             # Invite mailer (docs/ADR012-auth.md §11, w4/m12): the same SMTP relay Kratos's
             # courier uses. ADDR/FROM are non-secret prod values (SendGrid); the
-            # credentials ride the out-of-band bex-smtp Secret (scripts/auth-secrets.sh,
+            # credentials ride the out-of-band bex-smtp Secret (scripts/ops/auth-secrets.sh,
             # .env BEX_SMTP_USERNAME/PASSWORD). optional:true ⇒ absent Secret leaves
             # the mailer nil, so invites are recorded but not emailed (best-effort
             # delivery — an invite is accepted on the recipient's first login).

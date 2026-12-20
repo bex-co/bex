@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Resolve BEX_BOOTSTRAP_CLIENT_SECRET for a verify script that seeds the
 # bex-bootstrap OAuth2 client on the current kubeconfig cluster's Hydra through
-# scripts/auth-bootstrap-client.sh.
+# scripts/ops/auth-bootstrap-client.sh.
 #
 # bex-bootstrap is a permanent platform client and that seed replaces the
 # stored client outright, so the value resolved here becomes the cluster's live
@@ -25,7 +25,7 @@
 bex_verify_bootstrap_secret() {
   local secret="${BEX_BOOTSTRAP_CLIENT_SECRET:-}" server
   if [ -z "$secret" ] && [ -f .env ]; then
-    secret="$(. scripts/lib/env-file.sh && bex_load_env ./.env && printf '%s' "${BEX_BOOTSTRAP_CLIENT_SECRET:-}")" || return 1
+    secret="$(. scripts/ops/lib/env-file.sh && bex_load_env ./.env && printf '%s' "${BEX_BOOTSTRAP_CLIENT_SECRET:-}")" || return 1
   fi
   if [ -z "$secret" ]; then
     server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)"

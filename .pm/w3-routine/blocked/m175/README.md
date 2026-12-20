@@ -28,7 +28,7 @@
 - static-server serves **every** tenant static site ([ADR029](../../../../docs/ADR029-static-sites.md):20); the activator answers wake, first-deploy, suspended, failed-first-release and maintenance responses ([ADR007](../../../../docs/ADR007-restart-suspend-and-resume.md):70-84).
 - Neither binary exposes `/metrics` and neither is scraped; the fleet-wide `TraefikHigh5xxRate` 5% ratio can hide a static-only outage.
 - Readiness is a TCP probe on the serving port (`cmd/staticserver/main.go:71`, `cmd/activator/main.go:146`; no reserved paths per w4/m162). `appwatch.Start` waits for cache sync (`internal/appwatch/appwatch.go:69`), but static-server starts its resolver in a goroutine (`cmd/staticserver/main.go:168`) before `ListenAndServe` (`:183`) — whether a cold replica can answer before its index is built is unverified.
-- `scripts/deploy-canary.sh:222-232` skips the static leg every run because `BEX_CANARY_STATIC_REPO` (`deploy-canary.yml:51`) is unset — the owed ADR088 §6 step.
+- `scripts/ops/deploy-canary.sh:222-232` skips the static leg every run because `BEX_CANARY_STATIC_REPO` (`deploy-canary.yml:51`) is unset — the owed ADR088 §6 step.
 
 ## Source + Goal linkage
 

@@ -10,13 +10,13 @@ The drill ran during the evening of July 31 in the operator timezone; Kubernetes
 
 ## Safety and test gates
 
-All four scripts source `scripts/lib/restore.sh`. A Kubernetes recovery requires a new `restore-*` namespace and an exact `--confirm` match. The namespace is labeled `bex.co/restore-target=true`; teardown refuses an unlabeled namespace and waits until the labeled namespace is absent. `restore-etcd.sh` extraction never writes Kubernetes; its separate `--apply-dir` mode safety-validates every reviewed JSON file and requires a `restore-*` kube context. `restore-openbao.sh` rejects `--live`/same-instance, and `restore-keyvalue.sh` has no `--in-place` path.
+All four scripts source `scripts/ops/lib/restore.sh`. A Kubernetes recovery requires a new `restore-*` namespace and an exact `--confirm` match. The namespace is labeled `bex.co/restore-target=true`; teardown refuses an unlabeled namespace and waits until the labeled namespace is absent. `restore-etcd.sh` extraction never writes Kubernetes; its separate `--apply-dir` mode safety-validates every reviewed JSON file and requires a `restore-*` kube context. `restore-openbao.sh` rejects `--live`/same-instance, and `restore-keyvalue.sh` has no `--in-place` path.
 
 Before live mutation, production `DRY_RUN=1` passed for all four scripts. The Postgres preview rendered `recoveryTarget.targetTime: 2026-08-01T09:18:40Z`, proving the optional PITR path without creating a resource. CI run `30694420655` passed ShellCheck and nine hermetic assertions: environment-only credential mapping, latest RFC3339 snapshot selection, all four dry-run paths with zero fake Kubernetes/S3 mutations, corrupt gzip rejection, bad resource-id rejection, and non-throwaway namespace rejection.
 
 ## etcd
 
-The production `kube-system/etcd-backup` CronJob completed a fresh Job from `09:17:19Z` to `09:17:32Z`; its selected object was `etcd-snapshots/etcd-20260801-091727.db.gz`. `DRY_RUN=1 scripts/restore-etcd.sh` then:
+The production `kube-system/etcd-backup` CronJob completed a fresh Job from `09:17:19Z` to `09:17:32Z`; its selected object was `etcd-snapshots/etcd-20260801-091727.db.gz`. `DRY_RUN=1 scripts/ops/restore-etcd.sh` then:
 
 1. downloaded and passed gzip plus `etcdutl snapshot status` integrity checks;
 2. restored the snapshot into a local Docker data directory and started a one-member throwaway etcd;
@@ -37,7 +37,7 @@ The first workflow attempt failed safely before target creation because the envi
 
 ## CloudNativePG archives
 
-`scripts/restore-postgres.sh` exercised all three ObjectStore contracts. Each run copied its source ObjectStore plus referenced Secret streams into a new namespace, generated a one-instance recovery Cluster with no backup/WAL-writer plugin, waited for CNPG Ready, suppressed query text/results, and deleted the whole namespace.
+`scripts/ops/restore-postgres.sh` exercised all three ObjectStore contracts. Each run copied its source ObjectStore plus referenced Secret streams into a new namespace, generated a one-instance recovery Cluster with no backup/WAL-writer plugin, waited for CNPG Ready, suppressed query text/results, and deleted the whole namespace.
 
 | Archive class | Fresh backup | Scripted recovery | Verification and cleanup |
 | --- | --- | --- | --- |

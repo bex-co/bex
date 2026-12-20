@@ -6,7 +6,7 @@ import {
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { oryErrorInfo } from "@/common/lib/ory/errors";
 
-/** The Kratos oidc provider id of Google (scripts/lib/kratos-oidc-fragment.sh). */
+/** The Kratos oidc provider id of Google (scripts/ops/lib/kratos-oidc-fragment.sh). */
 const GOOGLE_PROVIDER = "google";
 
 /**

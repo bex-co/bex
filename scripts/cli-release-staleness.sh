@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reports whether the CLI has unreleased commits: any commit touching
-# lego/cli/**, scripts/bex-cli-*, scripts/install-bex*, or
+# lego/cli/**, scripts/ops/bex-cli-*, scripts/install-bex*, or
 # .github/workflows/cli-release.yml
 # newer than the latest bex-cli/v* tag (w4/032.md piece 1 — releasing depends
 # on this reminder, not on memory). Exit 0 with no output when up to date;
@@ -22,8 +22,11 @@ fi
 
 paths=(
   "lego/cli/**"
-  "scripts/bex-cli-*"
+  "scripts/ops/bex-cli-*"
+  "scripts/ops/install-bex*"
   "scripts/install-bex*"
+  # Their paths before they moved under scripts/ops/ (2026-12-18).
+  "scripts/bex-cli-*"
   ".github/workflows/cli-release.yml"
 )
 

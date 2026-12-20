@@ -38,7 +38,7 @@
 ## Decision and implementation — 2026-10-26
 
 - **t001:** the user deferred the design choice ("continue"). The 21:02 UTC correction showed the outage was transient (mid-roll), so the shipped fix is a bounded retry in `fetch-app-kubeconfig.sh`, not options (a)–(c). It rediscovers the control planes and retries only on host-key failures (default 6 × 60 s), then names a stale pin. Option (a), stable host keys, would roll the production control plane and stays a separate owner-approved change, recorded in ADR019 § Mid-roll retry.
-- **t002/t003/t006:** `scripts/fetch-app-kubeconfig.test.sh` runs in `scripts.yml` with stubbed curl/ssh/kubectl. It covers a roll that settles after two attempts, a stale pin that fails after the bounded attempts with the named error, and a refused connection that gets no retry and no stale-pin claim. `github-actions-validate` passes.
+- **t002/t003/t006:** `scripts/ops/fetch-app-kubeconfig.test.sh` runs in `scripts.yml` with stubbed curl/ssh/kubectl. It covers a roll that settles after two attempts, a stale pin that fails after the bounded attempts with the named error, and a refused connection that gets no retry and no stale-pin claim. `github-actions-validate` passes.
 - **t005:** a small, self-reviewed diff. The shellcheck CI list names only the test, because naming the fetcher there trips the admin.conf-fetcher pin guard.
 - **Remaining (t004):** observe a deploy or drill across the next real control-plane roll.
 

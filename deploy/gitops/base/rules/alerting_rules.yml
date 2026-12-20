@@ -774,7 +774,7 @@ groups:
           severity: warning
         annotations:
           summary: "App cluster admin cert (bex-kubeconfig) expires within 30d"
-          description: "The bex-kubeconfig Secret (holds CN=kubernetes-admin, O=system:masters cert, 1-year validity from CAPI mint) is estimated to expire within 30 days. Renew: sudo kubeadm certs renew all (on each CP node), then re-fetch: scripts/fetch-app-kubeconfig.sh. Scoped kubeconfig: scripts/operator-kubeconfig.sh. Break-glass check: sudo kubeadm certs check-expiration. Runbook: docs/ADR036-ca-rotation-runbook.md"
+          description: "The bex-kubeconfig Secret (holds CN=kubernetes-admin, O=system:masters cert, 1-year validity from CAPI mint) is estimated to expire within 30 days. Renew: sudo kubeadm certs renew all (on each CP node), then re-fetch: scripts/ops/fetch-app-kubeconfig.sh. Scoped kubeconfig: scripts/operator-kubeconfig.sh. Break-glass check: sudo kubeadm certs check-expiration. Runbook: docs/ADR036-ca-rotation-runbook.md"
 
   - name: bex
     rules:
@@ -1610,7 +1610,7 @@ groups:
           severity: critical
         annotations:
           summary: "OpenBao member {{ $labels.pod }} is SEALED"
-          description: "An OpenBao raft member has been sealed for >5m, which 503s the tenant env-vars API. Unseal: scripts/bao-init.sh (unseal path); runbook docs/ADR013-secrets.md. Debug: kubectl -n secrets get pods; kubectl -n secrets exec {{ $labels.pod }} -- bao status"
+          description: "An OpenBao raft member has been sealed for >5m, which 503s the tenant env-vars API. Unseal: scripts/ops/bao-init.sh (unseal path); runbook docs/ADR013-secrets.md. Debug: kubectl -n secrets get pods; kubectl -n secrets exec {{ $labels.pod }} -- bao status"
 
       - alert: BexApiDown
         expr: kube_deployment_status_replicas_available{namespace="bex-system", deployment="bex-api"} == 0
@@ -2407,7 +2407,7 @@ groups:
           severity: critical
         annotations:
           summary: "bex-s3 cannot read access key secrets from OpenBao"
-          description: "bex-s3 has answered 503 at authentication because OpenBao failed on the key path for five minutes. Keys whose secret a replica holds in memory (15 minutes) still work; every other S3 request fails until OpenBao answers, and bex-s3's role binding (scripts/bao-k8s-auth.sh) is the first thing to check after a rollout. See the bex-s3 log and OpenBao's own alerts. Runbook: docs/runbooks/objectgw-kill-switch.md"
+          description: "bex-s3 has answered 503 at authentication because OpenBao failed on the key path for five minutes. Keys whose secret a replica holds in memory (15 minutes) still work; every other S3 request fails until OpenBao answers, and bex-s3's role binding (scripts/ops/bao-k8s-auth.sh) is the first thing to check after a rollout. See the bex-s3 log and OpenBao's own alerts. Runbook: docs/runbooks/objectgw-kill-switch.md"
 
       # S3StreamSlotsSaturated: the busiest replica has used 80% of its 64 stream slots
       # for ten minutes. A workspace has 16 of them, so a handful of workspaces at their

@@ -24,7 +24,7 @@
 # Env:
 #   GITHUB_REPOSITORY                  owner/repo (default: gh's {owner}/{repo}
 #                                      from the git remote, no network call)
-#   GH_RETRY_ATTEMPTS, GH_RETRY_DELAY  see scripts/lib/gh-retry.sh
+#   GH_RETRY_ATTEMPTS, GH_RETRY_DELAY  see scripts/ops/lib/gh-retry.sh
 #   BEX_REPO_SECURITY_FIXTURE_DIR      read fixtures instead of the API (self-test):
 #                                      repo.json, rules-main.json,
 #                                      ruleset-<id>.json, and
@@ -39,8 +39,8 @@ unusable() { echo "UNUSABLE: $*" >&2; exit 2; }
 command -v jq >/dev/null || unusable "missing required command: jq"
 if [ -z "$FIXTURES" ]; then
   command -v gh >/dev/null || unusable "missing required command: gh"
-  # shellcheck source=lib/gh-retry.sh
-  . "$here/lib/gh-retry.sh"
+  # shellcheck source=ops/lib/gh-retry.sh
+  . "$here/ops/lib/gh-retry.sh"
 fi
 
 # fetch <fixture file> <api path> <jq type> — the JSON body, or unusable.

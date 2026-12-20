@@ -34,7 +34,7 @@
 # minted via the seeded bex-bootstrap client, same pattern as secrets-verify.sh).
 # The operator itself does NOT run on the host — this script never starts one —
 # so the target cluster must already have something reconciling App CRs: prod's
-# in-cluster manager (the common case, via `HCLOUD_TOKEN=… scripts/fetch-app-kubeconfig.sh <path>`
+# in-cluster manager (the common case, via `HCLOUD_TOKEN=… scripts/ops/fetch-app-kubeconfig.sh <path>`
 # — no mgmt cluster post-pivot), or on the CAPD mock cluster a separately-run `make run`.
 #
 # Usage: scripts/logs-verify.sh      # respects $KUBECONFIG; exits 0 on pass
@@ -151,9 +151,9 @@ PIDS+=($!)
 sleep 2
 
 info "seeding the bex-bootstrap OAuth2 client + minting a bearer token"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-# shellcheck source=scripts/lib/curl-auth.sh
-. scripts/lib/curl-auth.sh
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 BOOT_TOKEN="$(bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" -f \
   | yq -p json '.access_token // ""' -)"
 [ -n "$BOOT_TOKEN" ] && [ "$BOOT_TOKEN" != "null" ] || fail "no access_token for the bootstrap client"

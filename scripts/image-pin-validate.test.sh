@@ -57,7 +57,7 @@ expect_red() {
 # One tree carrying all five syntaxes, every reference pinned. Each red case
 # below copies it and de-pins exactly one line, so a failure is attributable.
 green="$tmp/green"
-mkdir -p "$green/.github/workflows" "$green/svc" "$green/scripts"
+mkdir -p "$green/.github/workflows" "$green/svc" "$green/scripts/ops"
 
 cat >"$green/Dockerfile" <<EOF
 FROM node:22-alpine@$DIGEST AS builder
@@ -109,7 +109,7 @@ jobs:
             openfga/openfga:latest@$DIGEST run
 EOF
 
-cat >"$green/scripts/restore-fixture.sh" <<EOF
+cat >"$green/scripts/ops/restore-fixture.sh" <<EOF
 #!/usr/bin/env bash
 SNAPSHOT="latest"
 IMAGE="registry.example/recovery:1.0@$DIGEST"
@@ -162,15 +162,15 @@ expect_red "CI docker run floating tag" "$tmp/red-dockerrun" "openfga/openfga:la
 
 # A restore script's IMAGE= default runs over a decrypted backup; a tag-only
 # default (the shape restore-etcd.sh and restore-keyvalue.sh once had) fails.
-depin restore scripts/restore-fixture.sh "registry.example/recovery:1.0@$DIGEST" "registry.example/recovery:1.0"
+depin restore scripts/ops/restore-fixture.sh "registry.example/recovery:1.0@$DIGEST" "registry.example/recovery:1.0"
 expect_red "restore script IMAGE default floating tag" "$tmp/red-restore" "registry.example/recovery:1.0"
 
-depin restorehelper scripts/restore-fixture.sh "registry.example/helper:2.0@$DIGEST" "registry.example/helper:2.0"
+depin restorehelper scripts/ops/restore-fixture.sh "registry.example/helper:2.0@$DIGEST" "registry.example/helper:2.0"
 expect_red "restore script *_IMAGE default floating tag" "$tmp/red-restorehelper" "registry.example/helper:2.0"
 
 # A default the scan cannot read as a plain reference is reported, not skipped.
 # shellcheck disable=SC2016 # the shell expansion must remain literal
-depin restoreexpansion scripts/restore-fixture.sh "\"registry.example/recovery:1.0@$DIGEST\"" '"${RESTORE_IMAGE:-registry.example/recovery:1.0}"'
+depin restoreexpansion scripts/ops/restore-fixture.sh "\"registry.example/recovery:1.0@$DIGEST\"" '"${RESTORE_IMAGE:-registry.example/recovery:1.0}"'
 expect_red "restore script expansion default is not skipped" "$tmp/red-restoreexpansion" 'RESTORE_IMAGE'
 
 # --- red: the fail-closed properties ----------------------------------------
@@ -195,14 +195,14 @@ expect_red "exemptions do not leak into other trees" "$tree" "controller:latest"
 # Exercise canonical path matching in a disposable Git tree, then prove neither
 # another placeholder nor the same placeholder in another file inherits it.
 canonical="$tmp/canonical-common"
-mkdir -p "$canonical/scripts" "$canonical/deploy/native-common"
+mkdir -p "$canonical/scripts/ops" "$canonical/deploy/native-common"
 cp "$guard" "$canonical/scripts/image-pin-validate.sh"
 # shellcheck disable=SC2016 # the Docker build argument must remain literal
 printf 'ARG COMMON_IMAGE\nFROM ${COMMON_IMAGE}\n' >"$canonical/deploy/native-common/check-local.Dockerfile"
 # The canonical scan requires at least one restore script (check 5's floor).
-cp "$green/scripts/restore-fixture.sh" "$canonical/scripts/restore-fixture.sh"
+cp "$green/scripts/ops/restore-fixture.sh" "$canonical/scripts/ops/restore-fixture.sh"
 git -C "$canonical" init -q
-git -C "$canonical" add scripts/image-pin-validate.sh scripts/restore-fixture.sh deploy/native-common/check-local.Dockerfile
+git -C "$canonical" add scripts/image-pin-validate.sh scripts/ops/restore-fixture.sh deploy/native-common/check-local.Dockerfile
 out="$(env -u IMAGE_PIN_TREE bash "$canonical/scripts/image-pin-validate.sh" --list 2>&1)" || {
   echo "FAIL [canonical common placeholder]: $out" >&2
   failures=$((failures + 1))
@@ -226,7 +226,7 @@ for variant in wrong-placeholder wrong-path; do
 done
 
 # The canonical tree without any restore script means scan 5 matched nothing.
-git -C "$canonical" rm -q --cached scripts/restore-fixture.sh
+git -C "$canonical" rm -q --cached scripts/ops/restore-fixture.sh
 git -C "$canonical" rm -q --cached deploy/native-common/other.Dockerfile
 rc=0
 out="$(env -u IMAGE_PIN_TREE bash "$canonical/scripts/image-pin-validate.sh" 2>&1)" || rc=$?

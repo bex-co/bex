@@ -29,7 +29,7 @@ fail=0
 echo "-> 1/5 kratos Secret oidc.yaml key..."
 frag="$(kubectl -n "$NS" get secret kratos -o go-template='{{index .data "oidc.yaml"}}' 2>/dev/null | base64 -d 2>/dev/null || true)"
 if [ -z "$frag" ]; then
-  echo "  ✗ no oidc.yaml key in the kratos Secret — run scripts/auth-secrets.sh (deploy.yml does this)"
+  echo "  ✗ no oidc.yaml key in the kratos Secret — run scripts/ops/auth-secrets.sh (deploy.yml does this)"
   fail=1
 elif printf '%s' "$frag" | grep -q 'enabled: true'; then
   prov="$(printf '%s' "$frag" | grep -oE '^ *- id: [a-z]+' | awk '{print $3}' | tr '\n' ' ')"
@@ -42,7 +42,7 @@ fi
 if printf '%s' "$frag" | grep -q '/internal/kratos/settings-guard?method=profile'; then
   echo "  ✓ oidc.yaml wires the Google-login settings guard"
 elif [ -n "$frag" ]; then
-  echo "  ✗ oidc.yaml has no settings guard — re-run scripts/auth-secrets.sh"
+  echo "  ✗ oidc.yaml has no settings guard — re-run scripts/ops/auth-secrets.sh"
   fail=1
 fi
 # Its after-save profile hook (w7/105) moves the Stripe Customers that copy an
@@ -50,7 +50,7 @@ fi
 if printf '%s' "$frag" | grep -q '/internal/kratos/settings-changed'; then
   echo "  ✓ oidc.yaml wires the after-save profile hook"
 elif [ -n "$frag" ]; then
-  echo "  ✗ oidc.yaml has no after-save profile hook — re-run scripts/auth-secrets.sh"
+  echo "  ✗ oidc.yaml has no after-save profile hook — re-run scripts/ops/auth-secrets.sh"
   fail=1
 fi
 
@@ -101,7 +101,7 @@ if [[ " ${prov:-} " == *" bitbucket "* ]]; then
 elif [ "${dex_ready#*/}" = "0" ] || [ -z "$dex_ready" ]; then
   echo "  • no Bitbucket sign-in, and no Dex runs — expected while BEX_BITBUCKET_OIDC_* is unset"
 else
-  echo "  ✗ Dex runs ($dex_ready) but the fragment offers no bitbucket — re-run scripts/auth-secrets.sh"
+  echo "  ✗ Dex runs ($dex_ready) but the fragment offers no bitbucket — re-run scripts/ops/auth-secrets.sh"
   fail=1
 fi
 

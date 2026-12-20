@@ -3,8 +3,8 @@
 # w7/m465, w7/m468): drives "Sign in with Google", "Sign in with GitLab" and
 # "Sign in with Bitbucket" through the SAME machinery prod uses — the Kratos
 # `oidc` method, configured by a SECOND `--config` file merged over the main
-# config, written by the very function scripts/auth-secrets.sh calls
-# (scripts/lib/kratos-oidc-fragment.sh: all four providers, the claims→traits
+# config, written by the very function scripts/ops/auth-secrets.sh calls
+# (scripts/ops/lib/kratos-oidc-fragment.sh: all four providers, the claims→traits
 # mappers inlined via `base64://`, and the workspace Google-login settings
 # guard), on the Kratos version production runs.
 #
@@ -52,8 +52,8 @@
 #        (macOS: E2E_HOST_GATEWAY="$(ipconfig getifaddr en0)").
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# shellcheck source=lib/kratos-oidc-fragment.sh
-. scripts/lib/kratos-oidc-fragment.sh
+# shellcheck source=ops/lib/kratos-oidc-fragment.sh
+. scripts/ops/lib/kratos-oidc-fragment.sh
 
 KRATOS_IMAGE=oryd/kratos:v26.2.0 # production's version (chart 0.62.1)
 KRATOS=bexoidc-e2e-kratos
@@ -162,7 +162,7 @@ secrets:
   cipher: [e2e-only-cipher-secret-32-chars!]
 YAML
 
-# The SECOND config file, written by the same function as scripts/auth-secrets.sh
+# The SECOND config file, written by the same function as scripts/ops/auth-secrets.sh
 # with Dex standing in for Google, GitLab and Bitbucket's Dex, and the guard
 # pointed at the host stub. The GitHub pair is set too, so the login flow must
 # carry all four provider buttons. The Bitbucket pair is Dex's (unused here:
