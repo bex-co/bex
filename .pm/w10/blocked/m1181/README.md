@@ -1,6 +1,6 @@
 # w10 · m1181 — The warning digest arrives once a day, as ADR010 promises, and its rules stop re-sending it
 
-**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** todo (t001–t005, t007, t008 done; t006 waits for production)
+**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** blocked (t001–t005, t007, t008 done in `3c36c4b79c`; t006 waits for two production days and production access)
 
 ## Tasks (in order)
 
@@ -28,7 +28,7 @@ Total: **9 tasks, ~6h10m**.
 
 - **Source:** `/pm-brainstorm how to fix those problems` (2026-12-14), item 3; the verifier confirmed the mechanism in Alertmanager v0.27.0 and corrected the config (12h repeat, window equal to `group_interval`), the rule fixes and the ADR text.
 - **Verified on production:** about 18/20/10/6 digests on Dec 11–14 PT by replay; total email sends 56/52/36/36. Most digest triggers were the tenant-disk warnings (w9/159, fixed) and `BillingPermanentReject` (excluded by the owner; w2/137).
-- **Goal linkage:** [ADR010 § Three tiers](../../../docs/ADR010-observability.md): "A warning is a ticket … visible every day, never six times a day."
+- **Goal linkage:** [ADR010 § Three tiers](../../../../docs/ADR010-observability.md): "A warning is a ticket … visible every day, never six times a day."
 - **Expected outcome:** one warning email a day instead of up to twenty; the real warnings in it are read.
 - **Why now:** the noise buried a real warning this week (the Zot volume, now w9/m1170).
 - **Coordination:** w9/m1171 t002 (Zot alerts), w22/m1089 (CPU throttling check until 2026-12-20).
