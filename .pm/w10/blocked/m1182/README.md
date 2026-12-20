@@ -1,16 +1,16 @@
 # w10 · m1182 — The QA workspace emails no one for the failures its runs cause on purpose
 
-**Worker:** worker10 **Goal:** the bex-canary QA workspace's notification default is None, as Render lets a workspace set, so deliberate QA failures send no email to its one human member; the Terraform and MCP QA runs leave that setting as they found it, and a journey that needs an email opts its own service in. **Status:** todo
+**Worker:** worker10 **Goal:** the bex-canary QA workspace's notification default is None, as Render lets a workspace set, so deliberate QA failures send no email to its one human member; the Terraform and MCP QA runs leave that setting as they found it, and a journey that needs an email opts its own service in. **Status:** blocked (t001, t002, t004, t005 done; t003 waits for production access)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-canary's workspace notifications are None, and the Terraform suite brackets its notification test | 45m | — |
-| [t002](t002.md) | MCP QA runs restore the previous notification setting, and a journey that needs email opts its own service in | 30m | t001 |
+| [t001](done/t001.md) | bex-canary's workspace notifications are None, and the Terraform suite brackets its notification test — **DONE** | 45m | — |
+| [t002](done/t002.md) | MCP QA runs restore the previous notification setting, and a journey that needs email opts its own service in — **DONE** | 30m | t001 |
 | [t003](t003.md) | Production: one cli-qa, one MCP QA and one Terraform run send no email to the member | 30m | t002 |
-| [t004](t004.md) | Simplify | 20m | t003 |
-| [t005](t005.md) | Test coverage | 40m | t003 |
+| [t004](done/t004.md) | Simplify — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 40m | t003 |
 | [t006](t006.md) | Closeout | 10m | t004, t005 |
 
 Total: **6 tasks, ~2h55m**.
@@ -24,7 +24,7 @@ Total: **6 tasks, ~2h55m**.
 
 - **Source:** `/pm-brainstorm how to fix those problems` (2026-12-14), item 2; the verifier disproved two of its claims (the Terraform test does not rewrite the setting; the timeout-close bug never fired) and found the workspace default the simpler, race-free fix. The timeout-close bug is filed separately as w10/082.
 - **Verified on production:** 240 `alert_email_events` rows in the last 30 days, all to the workspace's one human member (weekly 8/90/85/26/31), from 135 mailed streams; the owner's emails "Deploy failed: qa-…", "Deploy failed: tf-provider-options-web" (`scripts/terraform-provider-verify/provider-options/main.tf:7,36,55`, a deliberate failure) and "Service unavailable: w7-wake-…" came from this workspace.
-- **Goal linkage:** [ADR010 § Three tiers](../../../docs/ADR010-observability.md) (an inbox that real alerts must survive); Render's workspace-level notification default can be None ([notifications](https://render.com/docs/notifications)).
+- **Goal linkage:** [ADR010 § Three tiers](../../../../docs/ADR010-observability.md) (an inbox that real alerts must survive); Render's workspace-level notification default can be None ([notifications](https://render.com/docs/notifications)).
 - **Expected outcome:** the owner's inbox stops receiving the QA runs' deliberate failures (the largest share of the alert emails).
 - **Why now:** the QA routines run daily and keep adding to the inbox.
 - **Render parity task:** omitted. It uses Render's existing setting; no REST, GraphQL, MCP or dashboard behavior changes.
