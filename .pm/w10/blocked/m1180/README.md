@@ -1,6 +1,6 @@
 # w10 · m1180 — A label meant to reach running pods in place, such as a region stamp or an environment move, never rolls a service
 
-**Worker:** worker10 **Goal:** the operator's two stored-template holds work together, so a label bex applies in place never releases the deferred template values and never restarts a running service; tests cover the combined case for every workload kind and every bex-api backfill that writes to Apps. **Status:** todo (t001, t002, t003, t005, t006 done)
+**Worker:** worker10 **Goal:** the operator's two stored-template holds work together, so a label bex applies in place never releases the deferred template values and never restarts a running service; tests cover the combined case for every workload kind and every bex-api backfill that writes to Apps. **Status:** blocked (t001, t002, t003, t005, t006 done, shipped in `9f1dc8d0b2`; t004 waits for production to carry it, then t007 closes)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@ Total: **7 tasks, ~4h25m**.
 
 - **Source:** `/pm-brainstorm how to fix those problems` (2026-12-14), item 4; the verifier corrected the mechanism (a bex-api backfill, not the operator image) and widened the scope to environment moves.
 - **Verified on production:** on 2026-12-12 bex-api's region backfill (`6cb8def5b3`, w10/m1020) stamped 33 Apps at 03:46:40–41Z and 27 of 43 tenant Deployments rolled at 03:46:41–03:47:19Z; the three Apps already in `virginia` did not. Nine `server_failed` facts (27 emails); downtime 6 s to 15m02s (metrics-prometheus). On 2026-12-05 19:46 an environment-id label rolled two services, one down 66 s.
-- **Goal linkage:** [ADR082](../../../docs/ADR082-persistent-disks.md) accepts Render's restart of a disk service on its own deploy, not on bex's; ADR018 § Maintenance runs records that bex announces none of its platform work, so an unintended restart reaches the customer unannounced.
+- **Goal linkage:** [ADR082](../../../../docs/ADR082-persistent-disks.md) accepts Render's restart of a disk service on its own deploy, not on bex's; ADR018 § Maintenance runs records that bex announces none of its platform work, so an unintended restart reaches the customer unannounced.
 - **Expected outcome:** bex's metadata changes stop restarting customer services; fewer "Service unavailable" emails that bex caused.
 - **Why now:** the same bug class fired twice in eight days; the next environment move or label backfill repeats it.
 - **Render parity task:** omitted. No REST, GraphQL, MCP or dashboard surface changes.
