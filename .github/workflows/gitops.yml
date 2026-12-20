@@ -177,6 +177,18 @@ jobs:
           install -m755 -D "$RUNNER_TEMP/prometheus-3.13.5.linux-arm64/promtool" \
             "$RUNNER_TEMP/bin/promtool"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: install amtool # Alertmanager config check (w10/m1181); the version production runs, the prometheus chart's alertmanager appVersion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/ci-fetch-verified.sh \
+            https://github.com/prometheus/alertmanager/releases/download/v0.27.0/alertmanager-0.27.0.linux-arm64.tar.gz \
+            a754304b682cec61f4bd5cfc029b451a30134554b3a2f21a9c487e12814ff8f3 \
+            "$RUNNER_TEMP/alertmanager.tar.gz"
+          tar -xzf "$RUNNER_TEMP/alertmanager.tar.gz" -C "$RUNNER_TEMP" alertmanager-0.27.0.linux-arm64/amtool
+          install -m755 -D "$RUNNER_TEMP/alertmanager-0.27.0.linux-arm64/amtool" \
+            "$RUNNER_TEMP/bin/amtool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: validate
         env:
           GITOPS_TEST_FILESYSTEM_COLLECTOR: "1"

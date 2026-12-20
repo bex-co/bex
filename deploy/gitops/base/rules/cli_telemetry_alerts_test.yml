@@ -101,135 +101,113 @@ tests:
         exp_alerts: []
 
   # --- CLITelemetryIngestSilent ----------------------------------------------
+  # A day's window (w10/m1181): the series run past 24 hours, and every test
+  # stores events in its first hour so the start of the data is not a day
+  # without them.
 
-  # A CLI request a minute on each replica throughout; the last event is stored
-  # at minute 60. Two hours later nothing has been stored in the window.
-  - name: CLI requests continue and nothing is stored for two hours warns
+  # The bex CLI makes a request a minute; the last event is stored in the
+  # first hour. A day later nothing has been stored for 24 hours, and it warns
+  # once that has held for 30 minutes. Events return at minute 1620: it keeps
+  # firing for six hours, then clears.
+  - name: a day of bex CLI requests and no event stored warns, then clears six hours after events return
     interval: 1m
     input_series:
       - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0+1x300"
-      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-b",client="bex"}'
-        values: "0+1x300"
+        values: "0+1x2000"
       - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="render-cli"}'
-        values: "0x300"
+        values: "0x2000"
       - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+1x60 60x240"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-b",client="bex",completion_kind="success",output_format="json"}'
-        values: "0x300"
+        values: "0+1x60 60x1560 61+1x379"
+      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="render-cli",completion_kind="success",output_format="json"}'
+        values: "0x2000"
     alert_rule_test:
-      - eval_time: 170m
+      - eval_time: 1500m
         alertname: CLITelemetryIngestSilent
         exp_alerts: []
-      - eval_time: 200m
+      - eval_time: 1560m
         alertname: CLITelemetryIngestSilent
         exp_alerts:
           - exp_labels: { severity: warning }
             exp_annotations:
-              summary: "240 CLI requests in 2h and no CLI telemetry event stored"
-              description: "The CLI keeps calling bex-api (bex_api_cli_requests_total) and no telemetry event has been stored for 2 hours. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). Opted-out or never-disclosed clients still make requests, so a population that never sends can trip this on its own: the Telemetry coverage panel splits it by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
+              summary: "1.44k bex CLI requests in 24h and no CLI telemetry event stored"
+              description: "The bex CLI made at least 200 requests to bex-api in 24 hours (bex_api_cli_requests_total{client=\"bex\"}) and no telemetry event from any client was stored in that day. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). A day on which only clients that never send (opted out, or headless and never shown the notice) used the CLI trips it too: the Telemetry coverage panel splits requests and events by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
+      - eval_time: 1900m
+        alertname: CLITelemetryIngestSilent
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "1.44k bex CLI requests in 24h and no CLI telemetry event stored"
+              description: "The bex CLI made at least 200 requests to bex-api in 24 hours (bex_api_cli_requests_total{client=\"bex\"}) and no telemetry event from any client was stored in that day. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). A day on which only clients that never send (opted out, or headless and never shown the notice) used the CLI trips it too: the Telemetry coverage panel splits requests and events by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
+      - eval_time: 1990m
+        alertname: CLITelemetryIngestSilent
+        exp_alerts: []
 
-  # A quiet stretch: a handful of CLI requests and no events. Quiet usage is not
-  # an outage.
-  - name: a few CLI requests and no events stay quiet
+  # The shape that fired twelve times on 2026-12-12: an unmodified Render CLI
+  # makes five requests a minute and never sends, the bex launcher 144 in the
+  # day, and nothing is stored after the first hour. The launcher's requests
+  # are under the line, and the Render CLI's do not count.
+  - name: Render CLI requests and a quiet bex launcher stay quiet
+    interval: 1m
+    input_series:
+      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="render-cli"}'
+        values: "0+5x1800"
+      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
+        values: "0+0.1x1800"
+      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
+        values: "0+1x60 60x1740"
+    alert_rule_test:
+      - eval_time: 1560m
+        alertname: CLITelemetryIngestSilent
+        exp_alerts: []
+      - eval_time: 1790m
+        alertname: CLITelemetryIngestSilent
+        exp_alerts: []
+
+  # Busy bex launcher, and one event stored at minute 900, from a Render CLI:
+  # one event from any client in the day is collection working.
+  - name: one event from any client in the day stays quiet
     interval: 1m
     input_series:
       - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0+0.1x300"
-      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-b",client="render-cli"}'
-        values: "0+0.1x300"
+        values: "0+3x1800"
       - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0x300"
+        values: "0+1x60 60x1740"
+      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="render-cli",completion_kind="success",output_format="interactive"}'
+        values: "0x900 1x900"
     alert_rule_test:
-      - eval_time: 200m
+      - eval_time: 1560m
         alertname: CLITelemetryIngestSilent
         exp_alerts: []
-      - eval_time: 290m
+      - eval_time: 1790m
         alertname: CLITelemetryIngestSilent
         exp_alerts: []
 
-  # Busy CLI traffic and an event every twenty minutes: collection is working.
-  - name: events stored while the CLI is busy stay quiet
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0+3x300"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+0.05x300"
-    alert_rule_test:
-      - eval_time: 200m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-      - eval_time: 290m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-
-  # A rollout at minute 120 replaces bex-api-a with bex-api-b. One event reaches
-  # the new pod before its first scrape, so its series first appears at 1 and
-  # never moves: increase() reads nothing on any series, yet an event was
-  # stored. Once that series is older than the window, the silence is real.
+  # A rollout at minute 200 replaces bex-api-a with bex-api-b. One event
+  # reaches the new pod before its first scrape, so its series first appears
+  # at 1 and never moves: no rate sees it, yet an event was stored. Once that
+  # series is older than the day, the silence is real.
   - name: an event stored before a new replica's first scrape counts as stored
     interval: 1m
     input_series:
       - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0+1x120 stale"
+        values: "0+1x200 stale"
       - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+1x60 60x60 stale"
+        values: "0+1x60 60x140 stale"
       - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-b",client="bex"}'
-        values: "_x121 0+1x240"
+        values: "_x201 0+1x1600"
       - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-b",client="bex",completion_kind="success",output_format="json"}'
-        values: "_x125 1x236"
+        values: "_x205 1x1596"
     alert_rule_test:
-      - eval_time: 200m
+      - eval_time: 1560m
         alertname: CLITelemetryIngestSilent
         exp_alerts: []
-      - eval_time: 290m
+      - eval_time: 1700m
         alertname: CLITelemetryIngestSilent
         exp_alerts:
           - exp_labels: { severity: warning }
             exp_annotations:
-              summary: "120 CLI requests in 2h and no CLI telemetry event stored"
-              description: "The CLI keeps calling bex-api (bex_api_cli_requests_total) and no telemetry event has been stored for 2 hours. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). Opted-out or never-disclosed clients still make requests, so a population that never sends can trip this on its own: the Telemetry coverage panel splits it by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
-
-  # Events until minute 120, then a burst of 200 CLI requests that ends at 140.
-  # From minute 240 the window holds no event and still most of the burst, but
-  # the requests stopped long ago.
-  - name: CLI requests that already stopped are not continuing
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0x120 10+10x19 200x220"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+0.1x120 12x240"
-    alert_rule_test:
-      - eval_time: 150m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-      - eval_time: 252m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-      - eval_time: 330m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-
-  # A quiet stretch, then one command polls a deploy for an hour (a request a
-  # minute from minute 150) and reports its event only when it ends. Sixty
-  # requests and nothing stored in two hours, but all of them in the last hour:
-  # one long command, not CLI use continuing.
-  - name: one command polling for an hour in a quiet stretch stays quiet
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_requests_total{job="bex-api",pod="bex-api-a",client="bex"}'
-        values: "0x150 1+1x59 60x30"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+1x30 30x179 31x30"
-    alert_rule_test:
-      - eval_time: 195m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
-      - eval_time: 209m
-        alertname: CLITelemetryIngestSilent
-        exp_alerts: []
+              summary: "1.44k bex CLI requests in 24h and no CLI telemetry event stored"
+              description: "The bex CLI made at least 200 requests to bex-api in 24 hours (bex_api_cli_requests_total{client=\"bex\"}) and no telemetry event from any client was stored in that day. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). A day on which only clients that never send (opted out, or headless and never shown the notice) used the CLI trips it too: the Telemetry coverage panel splits requests and events by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
 
   # --- CLIExecutionErrorShareHigh --------------------------------------------
   # The baseline reads whatever of the last seven days exists; a day of history

@@ -191,6 +191,11 @@ spec:
           resources:
             requests: { cpu: 25m, memory: 32Mi }
             limits: { cpu: 100m, memory: 64Mi }
+          # alertmanager_notifications_total and its failed/latency siblings
+          # carry a `receiver_name` label, so the digest's sends are counted
+          # apart from the pages (w10/m1181).
+          extraArgs:
+            enable-feature: receiver-name-in-metrics
           extraSecretMounts:
             - name: smtp-password
               secretName: alertmanager-smtp
@@ -209,11 +214,12 @@ spec:
             #   critical → PAGE.   Its own email per alert group, re-sent every 4h
             #              while firing, resolved mail sent.
             #   warning  → TICKET. ONE digest email listing every open warning,
-            #              re-sent at most daily. A new warning joins the digest
-            #              within group_interval; nothing is sent on resolve (the
-            #              next digest simply omits it). A warning that fires for
-            #              days is visible every day without being six emails a
-            #              day — four such alerts were 24 emails/day before this.
+            #              sent only in the 08:00–08:30 Pacific window, so at
+            #              most once a day; nothing is sent on resolve (the next
+            #              digest simply omits it). A warning that fires for days
+            #              is in every morning's digest; one that fires and clears
+            #              between two mornings is never emailed (it stays in
+            #              Alertmanager and Grafana).
             #   info     → DASHBOARD. Black-holed at the `null` receiver; visible
             #              in Alertmanager/Grafana only (customer-actionable, e.g.
             #              a tenant's own custom-domain DNS not pointing at bex).
@@ -231,13 +237,31 @@ spec:
                 - matchers:
                     - severity="info"
                   receiver: "null"
+                # Only a flush inside digest-window may send (w10/m1181); before
+                # it, any warning missing from the last email forced a send at
+                # the next flush, up to 20 digests a day. group_interval equals
+                # the window, so exactly one flush lands in it each day. The
+                # repeat is under the 23h between two windows on the
+                # spring-forward day, so an unchanged digest is re-sent every
+                # morning (24h skipped every other day: the last send is logged
+                # seconds after its flush). scripts/test_alert_digest.py
+                # replays a year of it.
                 - matchers:
                     - severity="warning"
                   receiver: platform-digest
                   group_by: [severity]
                   group_wait: 5m
                   group_interval: 30m
-                  repeat_interval: 24h
+                  repeat_interval: 12h
+                  active_time_intervals: [digest-window]
+            # The image ships /usr/share/zoneinfo, which the location needs.
+            time_intervals:
+              - name: digest-window
+                time_intervals:
+                  - times:
+                      - start_time: "08:00"
+                        end_time: "08:30"
+                    location: America/Los_Angeles
             receivers:
               - name: platform
                 email_configs:

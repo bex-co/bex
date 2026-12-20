@@ -484,12 +484,20 @@ groups:
       # generations and filled the 10 Gi PVC with no prior warning.
       # Retention policy (t003) caps at 5 generations per repo; this alert
       # catches the volume still filling despite the cap (e.g. many active repos).
+      #
+      # The Zot alerts key on the volume claim, never on the node: the kubelet
+      # scrape labels each series with the node that mounts it, so zot-0
+      # moving to another node (every platform-node replacement) made each
+      # firing one a new alert and a new digest (w10/m1181). keep_firing_for
+      # rides out the minutes the volume reports from neither node while it
+      # re-attaches, so a move neither resolves nor re-pages them.
       - alert: ZotRegistryFillingUp
         expr: |
-          kubelet_volume_stats_used_bytes{namespace="bex-registry"}
-          / kubelet_volume_stats_capacity_bytes{namespace="bex-registry"}
+          max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace="bex-registry"})
+          / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace="bex-registry"})
           > 0.70
         for: 10m
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
@@ -502,16 +510,17 @@ groups:
       - alert: ZotRegistryAlmostFull
         expr: |
           (
-            kubelet_volume_stats_used_bytes{namespace="bex-registry"}
-            / kubelet_volume_stats_capacity_bytes{namespace="bex-registry"}
+            max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace="bex-registry"})
+            / max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace="bex-registry"})
             > 0.85
           )
           or
           (
-            kubelet_volume_stats_available_bytes{namespace="bex-registry"}
+            min by (namespace, persistentvolumeclaim) (kubelet_volume_stats_available_bytes{namespace="bex-registry"})
             < 10 * 1024 * 1024 * 1024
           )
         for: 5m
+        keep_firing_for: 15m
         labels:
           severity: critical
         annotations:
@@ -547,11 +556,14 @@ groups:
           )
 
       # The observed growth, where the forecast is the planned one: at the
-      # last three days' rate the volume is full within 14 days.
+      # last three days' rate the volume is full within 14 days. Keyed on the
+      # volume claim like the two fill alerts above.
       - alert: ZotRegistryFullSoon
         expr: |
-          predict_linear(kubelet_volume_stats_used_bytes{namespace="bex-registry"}[3d], 14 * 86400)
-          > kubelet_volume_stats_capacity_bytes{namespace="bex-registry"}
+          max by (namespace, persistentvolumeclaim) (
+            predict_linear(kubelet_volume_stats_used_bytes{namespace="bex-registry"}[3d], 14 * 86400)
+          )
+          > max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace="bex-registry"})
         for: 1h
         labels:
           severity: warning
@@ -1754,43 +1766,41 @@ groups:
           summary: "bex-api answers {{ $value | humanizePercentage }} of CLI telemetry deliveries with 5xx"
           description: "More than 5% of POST /v1/cli-telemetry-events deliveries have been answered 5xx for >15m. Each CLI answered 503 stops sending for 30 minutes, so every minute of this loses half an hour of that CLI's usage data. Split by status on the CLI usage board (Telemetry ingest rate, Backoff-causing answers): 503 is the control-plane store being off (BEX_CP_DB_URI unset, core.ErrCLITelemetryUnavailable), 500 is the insert failing: kubectl -n bex-system logs deploy/bex-api | grep cli-telemetry, then the bex-db primary. Runbook: docs/runbooks/cli-analytics.md#collection-health"
 
-      # w3/m438 (ADR113 D6, D8). The CLI is in use and nothing is being stored:
-      # a missing or renamed route (its 404s land under route="unmatched", never
-      # under the telemetry route, so CLITelemetryIngestFailing cannot see
-      # them, and each one silences that CLI for an hour), a fleet-wide
-      # backoff, or a release that stops sending. "In use" is at least 30 CLI
-      # requests over the two hours, some in each hour of them and some in the
-      # last 30 minutes. A burst that already stopped is not "continuing", and
-      # neither is one long command: `deploys create --wait` or `agent wait`
-      # polls for up to an hour and reports its one event only when it ends, so
-      # in a quiet night it alone would otherwise look like hours of requests
-      # with nothing stored (first seen on production 2026-11-17, a deploy
-      # being polled with no event yet). "Stored none" does not
-      # rest on increase() alone: an event stored on a replica before its first
-      # scrape is a series that first appears above 0, which increase() reads
-      # as nothing, so a series that appeared within the window and is above 0
-      # also counts as a stored event.
+      # w3/m438 (ADR113 D6, D8); a day's window since w10/m1181. The bex CLI
+      # is in use and nothing has been stored for a day: a missing or renamed
+      # route (its 404s land under route="unmatched", never under the
+      # telemetry route, so CLITelemetryIngestFailing cannot see them, and each
+      # one silences that CLI for an hour), a fleet-wide backoff, or a release
+      # that stops sending. Its two-hour window fired twelve times on
+      # 2026-12-12: clients that never send (opted out, or headless and never
+      # shown the notice, ADR113 D5) made hundreds of requests in two hours
+      # with no event from anyone. Over a day the clients that do send report
+      # something, so a day without a single stored event while the launcher
+      # made at least 200 requests (more than three hour-long deploy polls) is
+      # the collector. Only the launcher's requests count (client="bex"): an
+      # unmodified Render CLI pointed at bex is a population whose disclosure
+      # and version bex does not control. Any stored event counts. The
+      # recorded 5m rate sees every event a series counted; an event a new
+      # replica stored before its first scrape makes a series that first
+      # appears above 0, which no rate sees, so a series above 0 that did not
+      # exist a day ago counts too. keep_firing_for holds it while the day's
+      # count hovers at the line.
       - alert: CLITelemetryIngestSilent
         expr: |
-          sum(increase(bex_api_cli_requests_total[2h])) >= 30
-          and on()
-          sum(increase(bex_api_cli_requests_total[1h] offset 1h)) > 0
-          and on()
-          sum(increase(bex_api_cli_requests_total[30m])) > 0
+          sum(increase(bex_api_cli_requests_total{client="bex"}[24h])) >= 200
           unless on()
           (
-            sum(increase(bex_api_cli_telemetry_events_total[2h])) > 0
+            sum(max_over_time(bex:cli_telemetry_events:rate5m[24h])) > 0
             or on()
-            count(
-              (max_over_time(bex_api_cli_telemetry_events_total[2h]) unless bex_api_cli_telemetry_events_total offset 2h) > 0
-            )
+            count(bex_api_cli_telemetry_events_total > 0 unless bex_api_cli_telemetry_events_total offset 24h)
           )
-        for: 10m
+        for: 30m
+        keep_firing_for: 6h
         labels:
           severity: warning
         annotations:
-          summary: "{{ $value | humanize }} CLI requests in 2h and no CLI telemetry event stored"
-          description: "The CLI keeps calling bex-api (bex_api_cli_requests_total) and no telemetry event has been stored for 2 hours. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). Opted-out or never-disclosed clients still make requests, so a population that never sends can trip this on its own: the Telemetry coverage panel splits it by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
+          summary: "{{ $value | humanize }} bex CLI requests in 24h and no CLI telemetry event stored"
+          description: "The bex CLI made at least 200 requests to bex-api in 24 hours (bex_api_cli_requests_total{client=\"bex\"}) and no telemetry event from any client was stored in that day. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). A day on which only clients that never send (opted out, or headless and never shown the notice) used the CLI trips it too: the Telemetry coverage panel splits requests and events by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
 
       # w3/m438 (ADR113 D8). What CLIExecutionErrorShareHigh compares, recorded
       # so the alert and the CLI usage board read the same numbers and neither
@@ -2812,15 +2822,21 @@ groups:
           summary: 'Log writer dropped entries on {{ $labels.node }}'
           description: 'Alloy reported final writer drops with reason {{ $labels.reason }} during the last 15 minutes. These entries were not delivered; intentional pipeline filtering is excluded.'
           runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+      # The activity reads a 15m window, so `for` must be longer than 15m or
+      # one burst still fires: 56 too_far_behind samples ~1.5h after loki-0
+      # restarted fired it on 2026-12-14 (w10/m1181). With 20m, rejections
+      # must recur: another at least five minutes after the first, inside its
+      # window, and so on.
       - alert: LogDeliveryLokiRejected
         expr: bex:log_delivery_loki_rejection_activity > 0
+        for: 20m
         labels:
           severity: warning
           namespace: monitoring
           service: loki
         annotations:
           summary: 'Loki rejected log entries with reason {{ $labels.reason }}'
-          description: 'Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.'
+          description: 'Loki has reported rejected ingestion attempts in every 15-minute window for 20 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.'
           runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - alert: LogDeliveryRetriesPersistent
         expr: bex:log_delivery_retry_activity > 0

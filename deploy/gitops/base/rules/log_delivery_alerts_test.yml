@@ -226,18 +226,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 20m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 20m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -264,18 +253,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 34m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 34m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -297,6 +275,11 @@ tests:
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts: []
     promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 34m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="rate_limited",format="loki",retention_hours="168"}
+            value: 1
       - expr: bex:log_delivery_writer_drop_activity
         eval_time: 20m
         exp_samples:
@@ -366,18 +349,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 21m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 21m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -398,7 +370,12 @@ tests:
       - eval_time: 36m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts: []
-    promql_expr_test: []
+    promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 21m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="rate_limited",format="loki",retention_hours="168"}
+            value: 1
   - name: counter reset alone is quiet and subsequent post-reset loss is detected
     interval: 1m
     input_series:
@@ -462,18 +439,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 22m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 22m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -494,7 +460,12 @@ tests:
       - eval_time: 37m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts: []
-    promql_expr_test: []
+    promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 22m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="rate_limited",format="loki",retention_hours="168"}
+            value: 1
   - name: observed failures remain visible while current scrapes fail
     interval: 1m
     input_series:
@@ -542,18 +513,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 22m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 22m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -598,6 +558,11 @@ tests:
               description: An independently inventoried Kubernetes node has no successful Alloy scrape for ten minutes. Inspect the collector and scrape path; log delivery on this node is unknown.
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
     promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 22m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="rate_limited",format="loki",retention_hours="168"}
+            value: 1
       - expr: bex:log_delivery_retry_activity
         eval_time: 22m
         exp_samples:
@@ -1617,18 +1582,7 @@ tests:
               runbook_url: docs/ADR010-observability.md#durable-log-ingestion
       - eval_time: 20m
         alertname: LogDeliveryLokiRejected
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              namespace: monitoring
-              service: loki
-              reason: rate_limited
-              format: loki
-              retention_hours: "168"
-            exp_annotations:
-              summary: Loki rejected log entries with reason rate_limited
-              description: Loki reported rejected ingestion attempts during the last 15 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
-              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+        exp_alerts: []
       - eval_time: 20m
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts:
@@ -1650,6 +1604,11 @@ tests:
         alertname: LogDeliveryLokiWALDiskFull
         exp_alerts: []
     promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 20m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="rate_limited",format="loki",retention_hours="168"}
+            value: 1
       - expr: bex:log_delivery_loki_up
         eval_time: 21m
         exp_samples:
@@ -1734,4 +1693,66 @@ tests:
               runbook_url: docs/ADR010-observability.md#per-instance-line-cap
       - eval_time: 30m
         alertname: LogDeliveryEntriesDropped
+        exp_alerts: []
+  # w10/m1181: the 2026-12-14 shape. loki-0 restarted at 0; about 1.5h later
+  # one scrape shows 56 too_far_behind samples on a counter Loki creates at its
+  # first rejection, and nothing after. The rejection is seen for the 15m its
+  # window holds it and never alerts: the alert waits 20m.
+  - name: one burst of late samples after a Loki restart stays quiet
+    interval: 1m
+    input_series:
+      - series: up{job="loki",instance="loki:3100"}
+        values: 1x150
+      - series: process_start_time_seconds{job="loki",instance="loki:3100"}
+        values: 100x150
+      - series: loki_discarded_samples_total{job="loki",instance="loki:3100",reason="too_far_behind",format="loki",retention_hours="168"}
+        values: _x90 56x60
+    alert_rule_test:
+      - eval_time: 95m
+        alertname: LogDeliveryLokiRejected
+        exp_alerts: []
+      - eval_time: 104m
+        alertname: LogDeliveryLokiRejected
+        exp_alerts: []
+      - eval_time: 115m
+        alertname: LogDeliveryLokiRejected
+        exp_alerts: []
+    promql_expr_test:
+      - expr: bex:log_delivery_loki_rejection_activity
+        eval_time: 104m
+        exp_samples:
+          - labels: bex:log_delivery_loki_rejection_activity{reason="too_far_behind",format="loki",retention_hours="168"}
+            value: 1
+  # Loki rejects samples every minute from minute 10 to minute 60: it warns
+  # once that has held for 20 minutes, and clears once the last rejection
+  # leaves the 15m window.
+  - name: sustained Loki rejections warn after 20 minutes and clear when they stop
+    interval: 1m
+    input_series:
+      - series: up{job="loki",instance="loki:3100"}
+        values: 1x100
+      - series: process_start_time_seconds{job="loki",instance="loki:3100"}
+        values: 100x100
+      - series: loki_discarded_samples_total{job="loki",instance="loki:3100",reason="rate_limited",format="loki",retention_hours="168"}
+        values: 0x10 1+1x50 51x40
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: LogDeliveryLokiRejected
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: LogDeliveryLokiRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: monitoring
+              service: loki
+              reason: rate_limited
+              format: loki
+              retention_hours: "168"
+            exp_annotations:
+              summary: Loki rejected log entries with reason rate_limited
+              description: Loki has reported rejected ingestion attempts in every 15-minute window for 20 minutes. Retries may recover these attempts; do not add this count to final Alloy drops as independent loss.
+              runbook_url: docs/ADR010-observability.md#durable-log-ingestion
+      - eval_time: 80m
+        alertname: LogDeliveryLokiRejected
         exp_alerts: []

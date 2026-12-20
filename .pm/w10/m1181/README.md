@@ -1,19 +1,19 @@
 # w10 · m1181 — The warning digest arrives once a day, as ADR010 promises, and its rules stop re-sending it
 
-**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** todo
+**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** todo (t001–t005, t007, t008 done; t006 waits for production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The digest route sends in one 30-minute window a day, with a 12h repeat, checked by `amtool` | 1h30m | — |
-| [t002](t002.md) | The Zot fill alerts key on the volume, not the node | 45m | — |
-| [t003](t003.md) | `CLITelemetryIngestSilent` fires only on a day without telemetry from clients that send it | 1h | — |
-| [t004](t004.md) | `LogDeliveryLokiRejected` waits 20 minutes before firing | 30m | — |
-| [t005](t005.md) | ADR010 states the scheduled digest and the warning it can miss | 45m | t001 |
+| [t001](done/t001.md) | The digest route sends in one 30-minute window a day, with a 12h repeat, checked by `amtool` — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | The Zot fill alerts key on the volume, not the node — **DONE** | 45m | — |
+| [t003](done/t003.md) | `CLITelemetryIngestSilent` fires only on a day without telemetry from clients that send it — **DONE** | 1h | — |
+| [t004](done/t004.md) | `LogDeliveryLokiRejected` waits 20 minutes before firing — **DONE** | 30m | — |
+| [t005](done/t005.md) | ADR010 states the scheduled digest and the warning it can miss — **DONE** | 45m | t001 |
 | [t006](t006.md) | Production: two consecutive days show one digest each at 08:00 Pacific, or none | 30m | t001, t002, t003, t004, t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 40m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 40m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, ~6h10m**.

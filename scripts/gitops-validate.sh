@@ -1923,6 +1923,34 @@ else
   echo "WARN: promtool not installed — skipping alerting-rule check/test (docs/ADR010-observability.md)" >&2
 fi
 
+# The Alertmanager config (w10/m1181): nothing loaded it before production
+# did. amtool is the version production runs (the prometheus chart's
+# alertmanager appVersion, v0.27.0; CI installs it beside promtool). Each tier
+# must reach its receiver, and the warning digest's schedule is replayed over a
+# year of Pacific time (one email a day at 08:00, both clock changes).
+echo "==> the warning digest sends at most once a Pacific day, at 08:00"
+python3 -B -m unittest scripts/test_alert_digest.py || fail=1
+if command -v amtool >/dev/null 2>&1; then
+  echo "==> amtool check-config + routes test (Alertmanager config from prometheus.yaml)"
+  yq '.spec.source.helm.values | from_yaml | .alertmanager.config' \
+    deploy/gitops/base/prometheus.yaml >"$tmp/alertmanager.yml"
+  amtool check-config "$tmp/alertmanager.yml" >/dev/null \
+    || { echo "FAIL: amtool check-config rejects the Alertmanager config in deploy/gitops/base/prometheus.yaml" >&2; fail=1; }
+  # receiver, then the labels of an alert that must reach it.
+  while read -r -a route; do
+    amtool config routes test --config.file="$tmp/alertmanager.yml" \
+      --verify.receivers="${route[0]}" "${route[@]:1}" >/dev/null \
+      || { echo "FAIL: an alert labelled ${route[*]:1} does not reach receiver ${route[0]}" >&2; fail=1; }
+  done <<'ROUTES'
+platform-digest alertname=ZotRegistryFillingUp severity=warning namespace=bex-registry
+platform alertname=ZotRegistryAlmostFull severity=critical namespace=bex-registry
+null alertname=TenantCustomDomainCertNotReady severity=info
+null alertname=Watchdog severity=none
+ROUTES
+else
+  echo "WARN: amtool not installed — skipping the Alertmanager config check (docs/ADR010-observability.md)" >&2
+fi
+
 # ADR088 §6 "every alert gets a panel" (w5, .pm/w5/054.md): every alert rule's
 # backing series must appear in at least one committed Grafana dashboard expr,
 # so the alert→panel audit is generated each run instead of hand-maintained
