@@ -417,6 +417,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
   });
 
   it("names CPU and memory controls independently and preserves range thumb names", async () => {
+    serverState.service = svc({ plan: "starter" });
     autoscalingState.enabled = true;
     autoscalingState.targetCPUPercent = 60;
     autoscalingState.targetMemoryPercent = 70;

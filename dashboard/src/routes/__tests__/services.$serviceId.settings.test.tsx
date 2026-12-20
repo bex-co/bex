@@ -1079,7 +1079,10 @@ describe("ServiceSettingsPage", () => {
   );
 
   it("renders the Edge Caching section for a web service", async () => {
-    serverState.service = svc({ cacheProfile: "origin-controlled" });
+    serverState.service = svc({
+      plan: "starter",
+      cacheProfile: "origin-controlled",
+    });
     renderSettings();
 
     expect(await sectionHrefs()).toContain("#edge-caching");
