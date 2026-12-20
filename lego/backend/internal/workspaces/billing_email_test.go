@@ -133,13 +133,15 @@ func TestAProWorkspaceSetsItsOwnBillingEmail(t *testing.T) {
 	}
 }
 
-// A Hobby workspace's billing email is its owner's account email: its write
-// is refused whatever the address, and nothing changes in Stripe or bex.
+// A Hobby workspace's billing email is its owner's account email: a valid
+// write is refused with PLAN_FEATURE_REQUIRED, and nothing changes in Stripe
+// or bex. An invalid address answers its own 400 first
+// (billing_email_plan_gate_order_test.go).
 func TestAHobbyWorkspaceCannotSetABillingEmail(t *testing.T) {
 	svc, st, stripe, ws := billingEmailFixture(t, "hobby")
 	// An address stored at creation does not override the owner's on Hobby.
 	st.emails[ws] = "stale@example.com"
-	for _, email := range []string{"finance@example.com", "owner@example.com", "not an address"} {
+	for _, email := range []string{"finance@example.com", "owner@example.com"} {
 		_, err := svc.SetBillingEmail(ctxAs("owner"), ws, email)
 		var coded *core.CodedError
 		if !errors.As(err, &coded) || coded.Code != core.PlanFeatureRequiredCode ||

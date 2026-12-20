@@ -133,8 +133,10 @@ func fallsBackToOwner(plan, stored string) bool {
 // SetBillingEmail sets a Pro or higher workspace's billing email: the Stripe
 // Customer's email first, then bex's own record, so a Stripe failure changes
 // nothing. Admin and Billing (can_manage_billing), as Render's Billing role
-// "Has full access to the workspace's billing settings". A Hobby workspace is
-// refused with PLAN_FEATURE_REQUIRED whatever the address. Invoices sent
+// "Has full access to the workspace's billing settings". The address is
+// validated before the plan gate, as on every plan-gated write (#514): an
+// invalid address answers its own 400 on Hobby too, and a valid one is
+// refused there with PLAN_FEATURE_REQUIRED. Invoices sent
 // elsewhere go unseen by the people who pay them, so the verb takes the
 // export class (ADR012 §7, w33/m975): a delegated third-party client cannot
 // redirect them; an attributed key with workspace.settings.manage can.
@@ -152,6 +154,10 @@ func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManageBilling, core.WorkspaceObject(id)); err != nil {
 		return BillingEmailView{}, err
 	}
+	normalized, err := normalizeBillingEmail(email)
+	if err != nil {
+		return BillingEmailView{}, err
+	}
 	st, err := s.billingEmailStore()
 	if err != nil {
 		return BillingEmailView{}, err
@@ -162,10 +168,6 @@ func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string
 	}
 	if !core.PlanAllows(plan, core.FeatureBillingEmail) {
 		return BillingEmailView{}, core.NewPlanFeatureError("", plan, core.FeatureBillingEmail)
-	}
-	normalized, err := normalizeBillingEmail(email)
-	if err != nil {
-		return BillingEmailView{}, err
 	}
 	if s.CustomerEmail != nil {
 		if err := s.CustomerEmail.SetCustomerEmail(ctx, id, normalized); err != nil {
