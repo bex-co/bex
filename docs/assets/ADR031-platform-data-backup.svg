@@ -73,7 +73,7 @@
   <text x="528" y="673" font-size="14" font-weight="600" fill="#111827">human operator</text>
 
   <path class="flow" d="M480,668 L260,668 L260,598"/>
-  <text class="lbl-m" x="370" y="659" text-anchor="middle">scripts/restore-*.sh</text>
+  <text class="lbl-m" x="370" y="659" text-anchor="middle">scripts/ops/restore-*.sh</text>
 
   <path class="flow" d="M660,668 L840,668 L840,574"/>
   <text class="lbl" x="750" y="659" text-anchor="middle">fetch snapshot/backup</text>

@@ -174,7 +174,7 @@ if [ -n "${BEX_CI_DRIFT_RUNS_JSON:-}" ]; then
 else
   command -v gh >/dev/null || unusable "missing required command: gh"
   # One failed list call made the whole check unusable; retry each.
-  # shellcheck source=lib/gh-retry.sh
+  # shellcheck source=ops/lib/gh-retry.sh
   . "$(dirname "${BASH_SOURCE[0]}")/ops/lib/gh-retry.sh"
 fi
 

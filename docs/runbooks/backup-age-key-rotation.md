@@ -61,7 +61,7 @@ Let already-running backup jobs finish and record the final old-recipient backup
 
 Trigger or observe a successful new encrypted backup for etcd, OpenBao, and at least one paid KeyValue instance. Retain an explicit pre-cutover object URI for each store; `latest` alone cannot prove overlap.
 
-For both the pre-cutover and post-cutover object of each store, use its existing `scripts/restore-*.sh` invocation with `DRY_RUN=1`, an explicit `--snapshot` URI, and a fresh `restore-*` target namespace. ADR031 contains each store's required verification arguments. The current-plus-previous keyring must decrypt both without changing their gzip/checksum validation. Verify one new object with **only the new identity** as well, so a stale writer cannot pass merely because the combined keyring contains the old identity. The OpenBao restore still needs its original unseal shares after removing the age transport wrapper.
+For both the pre-cutover and post-cutover object of each store, use its existing `scripts/ops/restore-*.sh` invocation with `DRY_RUN=1`, an explicit `--snapshot` URI, and a fresh `restore-*` target namespace. ADR031 contains each store's required verification arguments. The current-plus-previous keyring must decrypt both without changing their gzip/checksum validation. Verify one new object with **only the new identity** as well, so a stale writer cannot pass merely because the combined keyring contains the old identity. The OpenBao restore still needs its original unseal shares after removing the age transport wrapper.
 
 Record the rollout revision, successful object URIs/timestamps, reader identities (names only), and old/new decrypt outcomes. A local helper test is not evidence that production writers or CI custody changed.
 

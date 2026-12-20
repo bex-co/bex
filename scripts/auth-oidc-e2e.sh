@@ -52,7 +52,7 @@
 #        (macOS: E2E_HOST_GATEWAY="$(ipconfig getifaddr en0)").
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# shellcheck source=lib/kratos-oidc-fragment.sh
+# shellcheck source=ops/lib/kratos-oidc-fragment.sh
 . scripts/ops/lib/kratos-oidc-fragment.sh
 
 KRATOS_IMAGE=oryd/kratos:v26.2.0 # production's version (chart 0.62.1)

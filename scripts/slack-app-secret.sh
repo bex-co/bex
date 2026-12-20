@@ -16,7 +16,7 @@
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$(dirname "$0")/.."
-# shellcheck source=lib/secret-install.sh
+# shellcheck source=ops/lib/secret-install.sh
 . "$script_dir/ops/lib/secret-install.sh"
 
 NS=bex-system

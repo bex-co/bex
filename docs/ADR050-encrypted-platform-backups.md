@@ -50,7 +50,7 @@ Same shape as the static-site reader/publisher split ([ADR029-static-sites.md](A
 | identity | permissions | installed as | used by |
 | --- | --- | --- | --- |
 | `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`** | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state root credential | the backup CronJobs/plugin themselves |
-| `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/restore-*.sh` only |
+| `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/ops/restore-*.sh` only |
 
 New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templates (parameterized by prefix, same shape as `static-s3-publish-policy.json`) plus a `scripts/backup-s3-credentials.sh` provisioning script following `static-s3-credentials.sh`'s `provision` / `verify` / `revoke-legacy` shape — `verify` proves the positive/negative access matrix (writer denied `GetObject`, reader denied `PutObject`) with a random probe object, same as the static-site script does today.
 
@@ -58,7 +58,7 @@ New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templ
 
 ## Diagram
 
-![Diagram: the committed age public key encrypts the Tier A etcd-backup, openbao-backup, and kvbak CronJob uploads; Tier A and the Tier B Barman Cloud Plugin (SSE-S3) upload through per-store write-only S3 Secrets into the bex-tfstate bucket; for disaster recovery the human operator runs scripts/restore-*.sh with the out-of-band read-only S3 credentials (GetObject) and, for Tier A only, decrypts with the out-of-band age private key](assets/ADR050-encrypted-platform-backups.svg)
+![Diagram: the committed age public key encrypts the Tier A etcd-backup, openbao-backup, and kvbak CronJob uploads; Tier A and the Tier B Barman Cloud Plugin (SSE-S3) upload through per-store write-only S3 Secrets into the bex-tfstate bucket; for disaster recovery the human operator runs scripts/ops/restore-*.sh with the out-of-band read-only S3 credentials (GetObject) and, for Tier A only, decrypts with the out-of-band age private key](assets/ADR050-encrypted-platform-backups.svg)
 
 The writer credential only ever moves data into the bucket; decrypting and reading anything back requires the operator's out-of-band private key (Tier A) and/or the separate reader credential, neither of which any in-cluster workload holds.
 
@@ -68,7 +68,7 @@ Restores gain exactly two new inputs, both already living in the same `.env`/Git
 
 ### Tier A (etcd, OpenBao, KeyValue)
 
-1. `scripts/restore-*.sh` fetches the target object from `bex-tfstate` using the **`<store>-backup-reader`** credential (§3), sourced from `.env` — never the in-cluster writer Secret, which can no longer `GetObject` at all once §3 ships.
+1. `scripts/ops/restore-*.sh` fetches the target object from `bex-tfstate` using the **`<store>-backup-reader`** credential (§3), sourced from `.env` — never the in-cluster writer Secret, which can no longer `GetObject` at all once §3 ships.
 2. Before the existing gzip/integrity check, decrypt the transport wrapper: `age -d -i <private-key-file> -o snapshot.gz snapshot.gz.age`, using **`AGE_BACKUP_PRIVATE_KEY`** (§1), also from `.env`. This step is still covered by `DRY_RUN=1` — decrypt-and-inspect reads S3 and writes only to the script's local/ephemeral scratch dir, same as today's download-and-checksum step.
 3. Everything after that is unchanged: `restore-etcd.sh` extracts CR manifests via a throwaway etcd; `restore-keyvalue.sh` boots a fresh PVC with AOF disabled, then enables/rewrites it; `restore-openbao.sh` force-restores into a fresh one-node Raft target.
 

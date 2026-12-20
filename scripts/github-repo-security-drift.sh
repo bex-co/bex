@@ -39,7 +39,7 @@ unusable() { echo "UNUSABLE: $*" >&2; exit 2; }
 command -v jq >/dev/null || unusable "missing required command: jq"
 if [ -z "$FIXTURES" ]; then
   command -v gh >/dev/null || unusable "missing required command: gh"
-  # shellcheck source=lib/gh-retry.sh
+  # shellcheck source=ops/lib/gh-retry.sh
   . "$here/ops/lib/gh-retry.sh"
 fi
 

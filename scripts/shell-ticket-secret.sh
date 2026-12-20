@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/secret-install.sh
+# shellcheck source=ops/lib/secret-install.sh
 . "$script_dir/ops/lib/secret-install.sh"
 
 # Install the shared Browser Web Shell ticket secret (docs/ADR035-ssh.md § Browser

@@ -25,7 +25,7 @@ The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object
 - **Tier A — client-side `age` encryption** for the three pipelines bex controls directly (etcd, OpenBao, paid KeyValue). Each backup Job gains an `encrypt` step between `compress` and `upload`, age-encrypting to a committed **public** key so the S3 object (`*.gz.age`) is unreadable without the out-of-band private key. Enable per pipeline:
   - etcd / OpenBao (static CronJobs): create the optional `bex-backup-age` ConfigMap (key `AGE_PUBLIC_KEY`) in `kube-system` and `secrets` respectively.
   - paid KeyValue (operator-templated Job): set the operator env `BEX_BACKUP_AGE_PUBLIC_KEY`.
-  - The private half is `AGE_BACKUP_PRIVATE_KEY` in `.env`/GitHub Actions (custodied like the OpenBao unseal keys); `scripts/restore-*.sh` source it to decrypt. OpenBao's Raft snapshot is already encrypted at rest, so its `age` layer is transport-only — a full OpenBao restore chains three secrets in order: reader S3 credential → `AGE_BACKUP_PRIVATE_KEY` → original `BAO_UNSEAL_KEY_1/2/3`.
+  - The private half is `AGE_BACKUP_PRIVATE_KEY` in `.env`/GitHub Actions (custodied like the OpenBao unseal keys); `scripts/ops/restore-*.sh` source it to decrypt. OpenBao's Raft snapshot is already encrypted at rest, so its `age` layer is transport-only — a full OpenBao restore chains three secrets in order: reader S3 credential → `AGE_BACKUP_PRIVATE_KEY` → original `BAO_UNSEAL_KEY_1/2/3`.
 - **Tier B — provider SSE** (`encryption: AES256`) on the three Barman `ObjectStore` CRs, since bex does not control that upload pipeline. This is explicitly weaker (SSE decrypts transparently on an authenticated `GetObject`); the write-only credential below is what protects Tier B confidentiality against a leaked credential.
 - **Write-only, per-store credentials** replace the shared `TF_STATE_*` root key in every backup Secret. `scripts/backup-s3-credentials.sh` (`provision`/`verify`/`revoke-legacy`, mirroring `static-s3-credentials.sh`) mints a `<store>-backup-writer` IAM identity (Put/Delete/List, **no** Get) per prefix for the Jobs, and a `<store>-backup-reader` (Get/List) recorded in `.env` and used **only** by the restore scripts. `restore-postgres.sh` builds the recovery Cluster's credential Secret from the reader identity rather than cloning the (now write-only) source Secret. Policies live in `infra/wasabi/backup-{writer,reader}-policy.json`.
 
@@ -47,7 +47,7 @@ New platform database archives use `serverName: <cluster>-pg<major>` (for exampl
 
 The migration was deliberately staged: the plugin and ObjectStores landed first, then tenant Clusters and `bex-db` switched atomically to `barman-cloud.cloudnative-pg.io`. Fresh backup/PITR/restore drills passed for both paths on 2026-07-28, after which the native implementation and compatibility checks were removed. The three auth Clusters joined the same plugin path on 2026-07-31; all three completed fresh backups and a representative Kratos restore passed. Current manifests, validation, alerts, and runbook examples use only the plugin contract; the 2026-07-14 drill record below retains the former field names solely as historical evidence of what that drill exercised.
 
-![Architecture: in the Hetzner app cluster, the etcd-backup CronJob (03:15 UTC), openbao-backup CronJob (03:45 UTC), paid KeyValue CronJobs (03:20–03:39 UTC), ScheduledBackup bex-db-nightly (04:00 UTC plus continuous WAL) and the auth DB ScheduledBackups (04:15, 04:30 and 04:45 UTC plus continuous WAL) write to the bex-tfstate bucket under etcd-snapshots/, openbao-snapshots/, keyvalue/<id>/, bex-db/ and auth-dbs/; a human operator fetches a snapshot or backup and restores with scripts/restore-*.sh](assets/ADR031-platform-data-backup.svg)
+![Architecture: in the Hetzner app cluster, the etcd-backup CronJob (03:15 UTC), openbao-backup CronJob (03:45 UTC), paid KeyValue CronJobs (03:20–03:39 UTC), ScheduledBackup bex-db-nightly (04:00 UTC plus continuous WAL) and the auth DB ScheduledBackups (04:15, 04:30 and 04:45 UTC plus continuous WAL) write to the bex-tfstate bucket under etcd-snapshots/, openbao-snapshots/, keyvalue/<id>/, bex-db/ and auth-dbs/; a human operator fetches a snapshot or backup and restores with scripts/ops/restore-*.sh](assets/ADR031-platform-data-backup.svg)
 
 ## One-time setup per cluster
 
@@ -145,7 +145,7 @@ kubectl -n default get cronjob -l app.bex.co/component=keyvalue-backup
 
 ## Restore runbooks
 
-The four `scripts/restore-*.sh` programs are the executable recovery truth; the prose here explains why each step exists. They share one contract:
+The four `scripts/ops/restore-*.sh` programs are the executable recovery truth; the prose here explains why each step exists. They share one contract:
 
 - `DRY_RUN=1` may read the backup inventory, download and integrity-check a snapshot, inspect a local throwaway, and render the intended Kubernetes objects, but it never mutates Kubernetes or object storage.
 - Kubernetes recovery targets must be new namespaces named `restore-*`. A real run requires `--confirm <that-exact-namespace>`; teardown verifies the namespace carries `bex.co/restore-target=true` before deleting it and waits for its absence.
@@ -267,7 +267,7 @@ Enabled [ADR050](ADR050-encrypted-platform-backups.md) Tier A age encryption for
 
 ### Scripted all-store restore — 2026-07-31 (w7/m69, production)
 
-Fresh backups and `scripts/restore-*.sh` passed for etcd, OpenBao, `bex-db`, a PostgreSQL 16 tenant Database, Kratos, and a paid Valkey 8 KeyValue. Marker-based freshness passed for `bex-db`, tenant Postgres, OpenBao, and KeyValue; auth verification used only an aggregate count. Every recovery target was new, every target/source drill resource was removed, the tenant Postgres and KeyValue object prefixes were empty after source finalization, and the platform ended healthy. See [2026-07-31-scripted-restore-e2e.md](drills/2026-07-31-scripted-restore-e2e.md).
+Fresh backups and `scripts/ops/restore-*.sh` passed for etcd, OpenBao, `bex-db`, a PostgreSQL 16 tenant Database, Kratos, and a paid Valkey 8 KeyValue. Marker-based freshness passed for `bex-db`, tenant Postgres, OpenBao, and KeyValue; auth verification used only an aggregate count. Every recovery target was new, every target/source drill resource was removed, the tenant Postgres and KeyValue object prefixes were empty after source finalization, and the platform ended healthy. See [2026-07-31-scripted-restore-e2e.md](drills/2026-07-31-scripted-restore-e2e.md).
 
 ### Paid KeyValue backup, AOF-aware restore, and delete purge — 2026-07-31 (w7/m68, production)
 
@@ -399,7 +399,7 @@ Only after establishing stale or failed archiving should diagnosis follow the ba
 
 ## Recovery objectives (RPO/RTO)
 
-What bex actually promises per store — internal engineering objectives, not customer SLAs. Recovery is deliberately human-initiated (no automatic failover or cutover), so total time-to-recovery = detection + operator engagement + script execution + deliberate cutover. The **RTO objective** below covers only the scripted part: from an operator with `.env` credential custody starting a `scripts/restore-*.sh` run to a verified recovery target. The **observed** column is the evidence from the drill records above.
+What bex actually promises per store — internal engineering objectives, not customer SLAs. Recovery is deliberately human-initiated (no automatic failover or cutover), so total time-to-recovery = detection + operator engagement + script execution + deliberate cutover. The **RTO objective** below covers only the scripted part: from an operator with `.env` credential custody starting a `scripts/ops/restore-*.sh` run to a verified recovery target. The **observed** column is the evidence from the drill records above.
 
 | store | RPO objective (max data loss) | basis | RTO objective (script → verified target) | observed |
 | --- | --- | --- | --- | --- |

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for the production measurement legs (scripts/measure-sandbox-*.sh),
+# Shared helpers for the production measurement legs (scripts/ops/measure-sandbox-*.sh),
 # which sandbox-measure.yml runs through scripts/ops/verify-sandbox-isolation-live.sh
 # (BEX_VERIFY_PROBE): disposable, billing-excluded workspace A with one owner
 # token, the app-cluster admin kubeconfig, and nothing else. Source this file;

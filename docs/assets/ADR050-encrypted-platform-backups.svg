@@ -108,7 +108,7 @@
   <text class="lbl-in" x="606" y="170" text-anchor="middle">age -d, Tier A only</text>
 
   <path class="flow" d="M425,200 L425,264 L704,264"/>
-  <text class="lbl-in" x="545" y="256" text-anchor="middle">scripts/restore-*.sh</text>
+  <text class="lbl-in" x="545" y="256" text-anchor="middle">scripts/ops/restore-*.sh</text>
 
   <path class="flow" d="M830,294 L830,443"/>
   <text class="lbl" x="842" y="378">GetObject</text>
