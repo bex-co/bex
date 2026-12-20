@@ -5,6 +5,10 @@
 # warning, never a stop (user decision 2026-10-21). The base ref is HEAD, so
 # the backend-suite gate has no changes to test and does not run.
 set -euo pipefail
+# The throwaway repos below commit and rebase. A hosted runner has no git
+# identity, and rebase_change's rebase (46f3c17265) failed there for want of
+# one, so every git call here gets a fixed one, whatever the caller's config.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -B "$root/scripts/test_backend_gate.py"
