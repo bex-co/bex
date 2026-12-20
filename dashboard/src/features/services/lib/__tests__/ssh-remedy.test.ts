@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { en } from "@/i18n";
 import {
   awaitsFirstRelease,
+  isCronShellEligible,
   shellAccess,
   sshRemedy,
 } from "@/features/services/lib/ssh-remedy";
@@ -86,9 +87,14 @@ describe("shellAccess", () => {
     ["web_service", "free", "not_suspended", false],
     ["web_service", "starter", "suspended", false],
     ["web_service", null, "not_suspended", false],
+    // An untiered App reaches the dashboard as "" (bex-api's omitted-plan
+    // spelling of an empty tier). bex-api's sshPaidPlan knows no tier for
+    // it and the shell verb refuses it like Free's, so it is not eligible.
+    ["web_service", "", "not_suspended", false],
     ["cron_job", "starter", "not_suspended", true],
     ["cron_job", "starter", "suspended", false],
     ["cron_job", "free", "not_suspended", false],
+    ["cron_job", "", "not_suspended", false],
   ])(
     "predicts %s on %s (%s) as eligible: %s, without a read address",
     (type, plan, suspended, eligible) => {
@@ -251,6 +257,15 @@ describe("shellAccess", () => {
         revision: "",
       }),
     ).toEqual({ eligible: true, cron: true, unreleased: true });
+  });
+
+  // w6/m1001's cron Shell reads the loaded service, whose untiered plan
+  // arrives as "": the same not-paid spelling the fallback above reads.
+  it("does not open a cron Shell on an untiered (\"\") plan", () => {
+    expect(isCronShellEligible({ type: "cron_job", plan: "" })).toBe(false);
+    expect(isCronShellEligible({ type: "cron_job", plan: "starter" })).toBe(
+      true,
+    );
   });
 
   it("is undecided until the type is known", () => {
