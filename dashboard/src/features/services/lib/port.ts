@@ -49,7 +49,9 @@ export function internalAddressPorts(
   s: Pick<ServiceView, "internalAddress" | "port" | "openPorts" | "plan">,
 ): InternalAddressPort[] {
   if (!s.internalAddress || !s.openPorts?.length) return [];
-  if (s.plan == null || s.plan === "free") return [];
+  // "" is bex-api's wire spelling of an untiered App's omitted plan, the
+  // same runs-as-Free state null names here.
+  if (s.plan == null || s.plan === "" || s.plan === "free") return [];
   const host = s.internalAddress.replace(/:\d+$/, "");
   return [...s.openPorts]
     .sort((a, b) => a.port - b.port)

@@ -112,6 +112,9 @@ describe("internalAddressPorts", () => {
   it.each([
     ["on Free", { ...web, plan: "free" }],
     ["with no plan, which runs as Free", { ...web, plan: null }],
+    // bex-api spells an untiered App's omitted plan "" on the wire (its view
+    // omits Plan for an empty tier); "" is that same runs-as-Free state.
+    ["with the wire's omitted plan, which runs as Free", { ...web, plan: "" }],
     ["with no internal address", { ...web, internalAddress: null }],
     ["with no open port", { ...web, openPorts: [] }],
     ["whose ports were not read", { ...web, openPorts: null }],
