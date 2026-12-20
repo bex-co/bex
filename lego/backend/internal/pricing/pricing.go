@@ -391,9 +391,10 @@ const (
 )
 
 // StripeMeterDecimal renders r as a meter-event value: rounded half-up to
-// min(12, 15 - integer digits) decimal places, without trailing zeros. A value
-// whose integer part alone exceeds 15 digits is rendered whole (no decimals)
-// for Stripe to judge; it is never dropped.
+// min(12, 15 - integer digits) decimal places, without the zeros the rounding
+// leaves after the point. A value whose integer part alone exceeds 15 digits is
+// rendered whole (no decimals); the billing export holds it as
+// meter_value_too_large rather than send it (w9/m1191).
 func StripeMeterDecimal(r *big.Rat) string {
 	return meterDecimal(r, MaxMeterDecimals)
 }
@@ -406,7 +407,12 @@ func meterDecimal(r *big.Rat, maxPlaces int) string {
 		places -= len(whole.String())
 	}
 	places = max(0, min(maxPlaces, places))
-	out := strings.TrimRight(strings.TrimRight(r.FloatString(places), "0"), ".")
+	// Only the zeros a rounding leaves after the point go: with no decimals
+	// left, a whole number keeps its own (100000000000000 is not 1, w9/m1191).
+	out := r.FloatString(places)
+	if strings.Contains(out, ".") {
+		out = strings.TrimRight(strings.TrimRight(out, "0"), ".")
+	}
 	if out == "" || out == "-0" {
 		return "0"
 	}

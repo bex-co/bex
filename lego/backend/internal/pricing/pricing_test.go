@@ -1339,3 +1339,23 @@ func TestScaledMeterValuesStayWithinStripeLimits(t *testing.T) {
 		t.Errorf("CronComputeUnits(starter, 3600) = %q,%v want 3604.11428571498", got, ok)
 	}
 }
+
+// A rounding drops only the zeros it leaves after the decimal point, never a
+// whole number's own: once a value's 15 digits are all integer, no decimals are
+// left and 100000000000000 must stay 100000000000000, not 1 (w9/m1191).
+func TestStripeMeterDecimalKeepsAWholeNumbersZeros(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"100000000000000", "100000000000000"},
+		{"100000000000000.4", "100000000000000"},
+		{"999999999999999.5", "1000000000000000"},
+		{"123450000000000000", "123450000000000000"},
+		{"3600", "3600"},
+		{"3600.000000000000001", "3600"},
+		{"-0.0000000000001", "0"},
+	} {
+		r, _ := new(big.Rat).SetString(tc.in)
+		if got := StripeMeterDecimal(r); got != tc.want {
+			t.Errorf("StripeMeterDecimal(%s) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -299,6 +299,11 @@ func TestStripeMeterEventMapping(t *testing.T) {
 		{"egress re-based to GiB", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "2147483648"}}, "egress_gib", "2", false},
 		{"egress rounded to Stripe precision", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "1528842059"}}, "egress_gib", "1.423845122568", false},
 		{"single byte retained", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "1"}}, "egress_gib", "0.000000000931", false},
+		// w9/m1191: 3 TiB and 1000 bytes is 3072 GiB, four digits, which
+		// leave 11 decimals of Stripe's 15 digits
+		// (scripts/test_stripe_billing_reconcile.py pins the same value).
+		{"egress fitted to 15 digits", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "3298534883328"}}, "egress_gib", "3072", false},
+		{"egress over a thousand GiB fitted to 15 digits", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "3298534884328"}}, "egress_gib", "3072.00000093132", false},
 		{"storage re-based to GB-hours", Event{EventType: "storage_gb_seconds", Properties: map[string]string{"value": "7200"}}, "storage_gb_hours", "2", false},
 		// w4/427: a Free datastore's included storage has no meter; paid storage keeps it.
 		{"free postgres storage skipped", Event{EventType: "storage_gb_seconds", Properties: map[string]string{"tier": "free", "resource_kind": "postgres", "value": "7200"}}, "", "", true},
@@ -321,7 +326,8 @@ func TestStripeMeterEventMapping(t *testing.T) {
 		// use were charged by the weighted meter and are never sent. From the
 		// switch on both ride that meter as the weighted units that cost the
 		// same ($0.014 for 600 CPU-seconds, $0.0266 for 2 GiB-hours), never
-		// under their own names, where no Stripe meter exists.
+		// under their own names, where no Stripe meter exists. Each value is
+		// rounded in its 15th digit, the most Stripe accepts (w9/m1191).
 		{"sandbox memory before the switch skipped", Event{EventType: "sandbox_memory_gb_seconds", Timestamp: sandboxSwitch.Add(-time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "", "", true},
 		{"sandbox cpu before the switch skipped", Event{EventType: "sandbox_cpu_seconds", Timestamp: sandboxSwitch.Add(-time.Hour), Properties: map[string]string{"resource_kind": "sandbox", "value": "600"}}, "", "", true},
 		{"sandbox memory with no window skipped", Event{EventType: "sandbox_memory_gb_seconds", Properties: map[string]string{"resource_kind": "sandbox", "value": "7200"}}, "", "", true},
@@ -384,7 +390,9 @@ func TestCronInstanceSecondsExportsOnTierComputeMeter(t *testing.T) {
 		if skip || name != "instance_seconds.service."+tier {
 			t.Fatalf("tier %s: got (%q, %q, skip=%v), want instance_seconds.service.%s", tier, name, val, skip, tier)
 		}
-		want := mustCronUnits(t, tier, "3600")
+		// The scaled units, fitted to Stripe's 15 digits (w9/m1191): an
+		// hour of cron already needs 16.
+		want, _ := fitMeterValue(mustCronUnits(t, tier, "3600"))
 		if val != want {
 			t.Errorf("tier %s: exported units = %q, want %q", tier, val, want)
 		}

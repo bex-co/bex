@@ -2604,7 +2604,29 @@ groups:
           severity: warning
         annotations:
           summary: "Stripe permanently rejected billing meter events"
-          description: "One or more usage rows are held in the durable reject queue. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+          description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+      # w9/m1191: BillingPermanentReject above is a warning while any row is
+      # held, so it reaches only the daily digest. From 2026-11-21 it fired
+      # for three weeks while the queue grew by 70–100 rows a day (every
+      # sandbox CPU and memory hour, refused for Stripe's 15-digit limit), and
+      # nobody read it. A queue higher than 6 hours ago means bex is still
+      # sending events Stripe refuses, so every new hour joins them and each is
+      # lost 34 days after it: that pages. A flat queue (rows awaiting a
+      # decision) keeps only the warning, and a shrinking one (a replay under
+      # way) adds nothing. Every bex-api pod reports the same count, so max()
+      # reads it, and a fresh Prometheus with no series 6 hours back stays
+      # quiet until it has one. The value is the queue's size now.
+      - alert: BillingPermanentRejectGrowing
+        expr: |
+          max(bex_billing_export_rejected_rows) > max(bex_billing_export_rejected_rows offset 6h)
+          and on() max(bex_billing_enabled) == 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stripe is rejecting more billing meter events than 6 hours ago"
+          description: "The durable reject queue holds {{ $value }} rows, more than 6 hours ago, so bex is still sending meter events Stripe refuses and every new hour of that usage joins them. Read the error shared by the newest rows (scripts/stripe-billing-reconcile.sh issues), fix what produces it, then retry the class oldest first (scripts/stripe-billing-reconcile.sh repair-all) before each row is 34 days old. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
       - alert: BillingExportAmbiguity
         expr: |

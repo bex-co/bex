@@ -139,7 +139,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: "Stripe permanently rejected billing meter events"
-              description: "One or more usage rows are held in the durable reject queue. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
       - eval_time: 20m
         alertname: BillingExportAmbiguity
         exp_alerts:
@@ -210,6 +210,81 @@ tests:
             exp_annotations:
               summary: "Stripe billing export is stalled past the 48h seal"
               description: "A sealed usage row is more than 50h old and still not exported (normally at most 49h). A cycle invoice that finalizes before it is exported leaves the row on no invoice. Check the emitter and Stripe health, and bex_billing_finalization_margin_seconds for how long the next cycle draft waits. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  # w9/m1191: a reject queue higher than 6 hours ago pages; a flat non-zero
+  # queue keeps only the digest warning; a shrinking one (a replay) adds
+  # nothing. Two pods report the same count, as bex-api's replicas do.
+  - name: a growing billing reject queue pages, a flat or shrinking one does not
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-b"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "5x400 30x80"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-b"}'
+        values: "5x400 30x80"
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 405m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe is rejecting more billing meter events than 6 hours ago"
+              description: "The durable reject queue holds 30 rows, more than 6 hours ago, so bex is still sending meter events Stripe refuses and every new hour of that usage joins them. Read the error shared by the newest rows (scripts/stripe-billing-reconcile.sh issues), fix what produces it, then retry the class oldest first (scripts/stripe-billing-reconcile.sh repair-all) before each row is 34 days old. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a flat billing reject queue stays a digest warning
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "30x480"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: BillingPermanentReject
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bex-api, pod: bex-api-a }
+            exp_annotations:
+              summary: "Stripe permanently rejected billing meter events"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a billing reject queue shrinking under a replay adds no page
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "1300x400 1300-20x60 100x20"
+    alert_rule_test:
+      - eval_time: 430m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 470m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+
+  - name: disabled billing never pages on a growing reject queue
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "0x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "5x400 30x80"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
 
   - name: billing operation failures are bounded and actionable
     interval: 1m

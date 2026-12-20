@@ -604,7 +604,7 @@ func TestPGStoreBillingExportRejectAmbiguityAndAuditedRepair(t *testing.T) {
 	if err != nil || stats.AmbiguousRows != 1 {
 		t.Fatalf("stats=%+v err=%v", stats, err)
 	}
-	issues, err := s.ListBillingExportIssues(ctx, true, 100)
+	issues, err := s.ListBillingExportIssues(ctx, true, "", 100)
 	if err != nil || len(issues) != 1 || issues[0].IssueKind != "stamp_ambiguity" {
 		t.Fatalf("issues=%+v err=%v", issues, err)
 	}
@@ -660,7 +660,7 @@ func TestPGStoreBillingExportRejectAmbiguityAndAuditedRepair(t *testing.T) {
 	if states["srv-reject"] != "emitted" {
 		t.Fatalf("state after stale reject=%q, want emitted", states["srv-reject"])
 	}
-	openIssues, err := s.ListBillingExportIssues(ctx, true, 100)
+	openIssues, err := s.ListBillingExportIssues(ctx, true, "", 100)
 	if err != nil || len(openIssues) != 0 {
 		t.Fatalf("open issues after stale reject=%+v err=%v", openIssues, err)
 	}

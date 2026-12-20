@@ -112,6 +112,28 @@ class ReconcileTest(TestCase):
         result = RECONCILE.compare(local, {"sandbox_compute_seconds": str(exact + RECONCILE.Decimal("5"))}, [])
         self.assertIn("quantity_mismatch", {p["type"] for p in result["problems"]})
 
+    def test_meter_values_round_as_the_exporter_fits_them(self):
+        # w9/m1191: the exporter fits every value to 15 digits
+        # (fitMeterValue over pricing.StripeMeterDecimal), so a summary of
+        # fitted values compares with fitted values. The expected strings are
+        # the Go exporter's own (TestFitMeterValue).
+        for value, want in [
+            ("223374.301675977651", "223374.301675978"),
+            ("1234.567890123456", "1234.56789012346"),
+            ("0.000000000931", "0.000000000931"),
+            ("999999.9999999999", "1000000"),
+            ("99999999999999.95", "100000000000000"),
+        ]:
+            with self.subTest(value=value):
+                got = RECONCILE.meter_value(RECONCILE.Decimal(value))
+                self.assertEqual(RECONCILE.Decimal(want), got)
+                self.assertEqual(want, format(got.normalize(), "f"))
+        # 3 TiB in an hour: 3072 GiB is 4 digits, so 11 decimals are left.
+        self.assertEqual(
+            RECONCILE.Decimal("3072.00000093132"),
+            RECONCILE.normalized_value(row("egress_bytes", 3 * 1024**4 + 1000, "egress_gib")),
+        )
+
     def test_capacity_rows_rebase_like_used_bytes(self):
         # w4/m713: a Postgres's provisioned capacity exports on storage_gb_hours
         # rebased as GB-seconds/3600, exactly like the used bytes it replaces.
@@ -179,7 +201,8 @@ class ReconcileTest(TestCase):
         # scaled by the exact rational cronRate / computeRate
         # (pricing.Sheet.CronComputeUnits), not as raw seconds. The expected
         # strings below are the Go exporter's own output for one hour per tier
-        # (CronComputeUnits(tier, "3600")), so this pins the script to the
+        # (CronComputeUnits(tier, "3600"), fitted to Stripe's 15 digits by
+        # stripeMeterEvent, w9/m1191), so this pins the script to the
         # exporter, not to itself. If the sheet's cron rates change, refresh
         # these against the exporter and keep them in agreement.
         ratios = RECONCILE.cron_compute_ratios()

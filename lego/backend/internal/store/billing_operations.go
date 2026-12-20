@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -124,16 +125,30 @@ func (s *PGStore) BillingExportReport(ctx context.Context, workspaceID string, s
 	return report, rows.Err()
 }
 
-func (s *PGStore) ListBillingExportIssues(ctx context.Context, openOnly bool, limit int) ([]BillingExportIssue, error) {
+// ListBillingExportIssues lists up to limit issues (100 when out of 1..500) in
+// the order they were first seen, starting after the issue whose transaction
+// id is after (the last one of the previous page; "" starts at the first), so
+// a caller can page through a queue of any size (w9/m1191). An after that
+// names no issue is ErrInvalid rather than an empty page, which would read as
+// the end of the queue.
+func (s *PGStore) ListBillingExportIssues(ctx context.Context, openOnly bool, after string, limit int) ([]BillingExportIssue, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `SELECT ` + billingExportIssueColumns + ` FROM billing_export_issues`
-	if openOnly {
-		query += ` WHERE resolved_at IS NULL`
+	// The empty cursor sorts before every issue.
+	var afterSeen time.Time
+	if after != "" {
+		err := s.Pool.QueryRow(ctx, `SELECT first_seen_at FROM billing_export_issues WHERE transaction_id=$1`, after).Scan(&afterSeen)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: after names no billing export issue", ErrInvalid)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	query += ` ORDER BY first_seen_at, transaction_id LIMIT $1`
-	rows, err := s.Pool.Query(ctx, query, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+billingExportIssueColumns+` FROM billing_export_issues
+		WHERE ($1 = false OR resolved_at IS NULL) AND (first_seen_at, transaction_id) > ($2, $3)
+		ORDER BY first_seen_at, transaction_id LIMIT $4`, openOnly, afterSeen, after, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -455,6 +455,14 @@ func (c *StripeClient) IngestBatch(ctx context.Context, events []Event) IngestRe
 			result.Accepted = append(result.Accepted, e.TransactionID)
 			continue
 		}
+		if _, ok := fitMeterValue(value); !ok {
+			log.Printf("billing: meter value too large for Stripe transaction=%s event=%s", e.TransactionID, eventName)
+			result.Failed = append(result.Failed, IngestFailure{
+				TransactionID: e.TransactionID, Code: meterValueTooLarge,
+				Message: "the value's integer part has more than the 15 digits Stripe accepts in a meter event", Permanent: true,
+			})
+			continue
+		}
 		custID, ok := c.lookupCustomer(e.CustomerID)
 		if !ok {
 			result.Failed = append(result.Failed, IngestFailure{
@@ -553,13 +561,52 @@ func safeStripeError(err error) (code, message string) {
 	return code, message
 }
 
+// meterValueTooLarge is the reject code of a meter value whose integer part
+// alone has more than the 15 digits Stripe accepts in a meter event
+// (pricing.MaxMeterDigits): it is held in the reject queue, never sent.
+const meterValueTooLarge = "meter_value_too_large"
+
+// fitMeterValue fits any branch's value to Stripe's meter-event limits with
+// pricing.StripeMeterDecimal, the rule the scaled branches already render with
+// (w2/m1177): 223374.301675977651 is sent as 223374.301675978. ok is false when
+// the integer part alone needs more than 15 digits, or a rounding carries it to
+// a sixteenth (999999999999999.5), which no rounding of the decimals fixes and a
+// truncated number would bill wrongly (w9/m1191). A value that is not a decimal
+// is returned unchanged, for Stripe to judge.
+func fitMeterValue(value string) (string, bool) {
+	r, ok := new(big.Rat).SetString(value)
+	if !ok {
+		return value, true
+	}
+	fitted := pricing.StripeMeterDecimal(r)
+	if len(strings.TrimLeft(strings.NewReplacer(".", "", "-", "").Replace(fitted), "0")) > pricing.MaxMeterDigits {
+		return value, false
+	}
+	return fitted, true
+}
+
 // stripeMeterEvent maps a generic bex usage Event onto the Stripe meter it
+// belongs to (meterEventFor), with its value fitted to the digits Stripe
+// accepts (fitMeterValue). A value no rounding fits is returned as it is, and
+// IngestBatch holds it as a permanent reject.
+func stripeMeterEvent(e Event) (eventName, value string, skip bool) {
+	eventName, value, skip = meterEventFor(e)
+	if skip {
+		return eventName, value, skip
+	}
+	if fitted, ok := fitMeterValue(value); ok {
+		value = fitted
+	}
+	return eventName, value, skip
+}
+
+// meterEventFor maps a generic bex usage Event onto the Stripe meter it
 // belongs to (m50): instance_seconds rates per (resource_kind, tier), so it
 // carries a composed event name; bandwidth and storage are re-based to GiB /
 // GB-hours to fit Stripe's price precision. Free-tier instance_seconds has no
 // meter (nothing is owed), so it is skipped. Kept in lockstep with
 // scripts/stripe-billing-setup.py.
-func stripeMeterEvent(e Event) (eventName, value string, skip bool) {
+func meterEventFor(e Event) (eventName, value string, skip bool) {
 	// An hour a plan's allowance covered owes nothing (docs/ADR030 §13, §14),
 	// and neither does a row only ever shown: an agent session's sandbox's CPU
 	// and memory before sandboxUsage.agentBilledFrom, which its weighted

@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,7 +80,7 @@ type BillingAdmin interface {
 
 type BillingOperations interface {
 	BillingExportReport(context.Context, string, time.Time, time.Time) (BillingExportReport, error)
-	ListBillingExportIssues(context.Context, bool, int) ([]BillingExportIssue, error)
+	ListBillingExportIssues(context.Context, bool, string, int) ([]BillingExportIssue, error)
 	ResolveBillingExportIssue(context.Context, string, string, string, string, time.Time) (BillingExportIssue, error)
 }
 
@@ -336,8 +337,20 @@ func (a *API) listBillingExportIssues(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, fmt.Errorf("billing operations unavailable"))
 		return
 	}
-	openOnly := r.URL.Query().Get("status") != "all"
-	issues, err := a.BillingOperations.ListBillingExportIssues(r.Context(), openOnly, 100)
+	query := r.URL.Query()
+	openOnly := query.Get("status") != "all"
+	// limit (1..500, default 100) and after (the last transactionId of the
+	// previous page) page through a queue of any size (w9/m1191).
+	limit := 100
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 500 {
+			writeErr(w, fmt.Errorf("%w: limit must be 1..500", ErrInvalid))
+			return
+		}
+		limit = n
+	}
+	issues, err := a.BillingOperations.ListBillingExportIssues(r.Context(), openOnly, query.Get("after"), limit)
 	if err != nil {
 		writeErr(w, err)
 		return
