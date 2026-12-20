@@ -1,6 +1,6 @@
 # w10 · m1179 — A nightly disk backup fits on its service's node, however full that node is
 
-**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** blocked (t001, t002, t004, t005 done 2026-12-15 in `eb4f4d4f7c`; t003, the production check, waits for production's pin to carry `eb4f4d4f7c` and for the first 02:00–02:59Z backup window after that, then t006 closes)
+**Worker:** worker10 **Goal:** every `dskbak-*` Job schedules on the node that holds its service's disk even when that node's memory is fully requested, so no night's backup is lost to a full node; a backup that still cannot start is reported within the night, not two hours after the window. **Status:** blocked (t001, t002, t004, t005 done 2026-12-15 in `eb4f4d4f7c`; t003, the production check, waits for production read credentials issued after the 2026-12-18 rebuild, then t006 closes; see the 2026-12-20 record below)
 
 ## Tasks (in order)
 
@@ -28,3 +28,13 @@ Total: **6 tasks, ~2h55m**.
 - **Expected outcome:** no disk-backed service misses a nightly backup because its node is full.
 - **Why now:** backups fail tonight; it is a one-line request change with a production check.
 - **Render parity task:** omitted. No REST, GraphQL, MCP or dashboard surface changes; the backup schedule and its listing are unchanged.
+
+## Unblock record and parked again (2026-12-20)
+
+- **Affected:** w10/m1179 t003, then t006.
+- **Source:** verified evidence, `/loopx w10` dispatch. The parked gate cleared: `git merge-base --is-ancestor eb4f4d4f7c 391bac72e236` holds (production's newest pin, `03a110d488`), and 2026-12-16T04:00Z has passed. The first pin to carry `eb4f4d4f7c` was `e65ee82b85b8` (2026-12-15T10:00Z).
+- **New finding: the rebuilt cluster ran the old operator for two nights.** The 2026-12-18 incident rebuild (`24bac13c94`) pinned the operator back to `bex-operator@sha256:82f2faa1…`, the image pinned for `8332ebf9be91` (`24477b2f38`), which does not carry `eb4f4d4f7c`. Pin `dbce7dcd7a03` (`c0dad54d74`, 2026-12-20T00:37Z) replaced it with `sha256:f46d6fdb…`, which carries it. The nodes the README names predate the rebuild and may no longer exist.
+- **New gate: no production read from this checkout.** `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56, because the Hetzner API rejects `.env`'s `HCLOUD_TOKEN` (unchanged since 2026-10-23) with 401 `the token you have provided is invalid`. The rebuild rotated credentials. The saved `hetzner-prod` and `~/.kube/bex-prod.kubeconfig` contexts time out against the old API load balancer. Prometheus and Grafana are reachable only inside the cluster, and `cluster-diagnose.yml` reads one service's pods, not the backup Jobs.
+- **Decision:** none. The milestone's scope and definition of done are unchanged.
+- **Remaining gate (the user's, `/unblock w10`):** the production read credentials issued after the rebuild, so that `scripts/ops/fetch-app-kubeconfig.sh` works. That means `HCLOUD_TOKEN` in this checkout's `.env` (mode 0600). If the rebuild replaced the `bex` SSH key or the control-plane host key, it also means that key and its pin (`~/.ssh/bex_cp_host_ed25519.pub` or a verified `BEX_SSH_KNOWN_HOSTS_FILE`).
+- **Next:** t003 reads the controller-manager pod's image digest and start time. It checks the first 02:00–02:59Z window that operator ran: 2026-12-20 if `f46d6fdb…` (or a later pin's image) was up before 02:00Z that day, otherwise the next night's. Then t006 closes.
