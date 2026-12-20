@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  edgeCachePlanState,
   type LastPurgeEvent,
   lastPurgeOf,
   opensEnableDialog,
@@ -139,6 +140,42 @@ describe("lastPurgeOf (Render's Last purged, w1/m1127)", () => {
         avatarURL: "https://avatars.example/alice.png",
       },
     });
+  });
+});
+
+// bex-api refuses a cache profile on a free tier, and its freeTier reads
+// "" as free (edge_cache.go); an untiered App's plan arrives as "" (or
+// null), never "free", so the gate must read those spellings as not paid.
+describe("edgeCachePlanState paid gate", () => {
+  it("gates an untiered plan (\"\" or null) as free", () => {
+    for (const plan of ["", null]) {
+      const state = edgeCachePlanState({ plan, runningPlan: plan });
+      expect(state.savedPaid).toBe(false);
+      expect(state.gated).toBe(true);
+    }
+  });
+
+  it("gates an explicitly free plan", () => {
+    expect(edgeCachePlanState({ plan: "free" }).savedPaid).toBe(false);
+  });
+
+  it("reads a saved untiered plan over a paid running cache as pending stop", () => {
+    const state = edgeCachePlanState({
+      plan: "",
+      runningPlan: "starter",
+      cacheProfile: "origin-controlled",
+    });
+    expect(state.savedPaid).toBe(false);
+    expect(state.runningPaid).toBe(true);
+    expect(state.canPurge).toBe(true);
+    expect(state.pendingStop).toBe(true);
+    expect(state.gated).toBe(false);
+  });
+
+  it("is paid on a paid saved plan", () => {
+    const state = edgeCachePlanState({ plan: "starter" });
+    expect(state.savedPaid).toBe(true);
+    expect(state.gated).toBe(false);
   });
 });
 

@@ -13,7 +13,8 @@ export interface ScalingPlanState {
  * Derives scaling and autoscaling eligibility from a service's saved `plan`
  * (`spec.tier`) and `runningPlan` (`App.RunningTier`, w6/m609 / w6/m795),
  * mirroring `edgeCachePlanState`: both the running and saved plans must be
- * paid before manual scaling past 1 instance or autoscaling can be enabled.
+ * paid before manual scaling past 1 instance. AutoscalingLock below applies
+ * the stricter saved/running paid rule bex-api enforces for autoscaling.
  */
 export function scalingPlanState(
   plan: string | null | undefined,
@@ -44,11 +45,20 @@ export function autoscalingLock(
   pendingPaidDeploy: boolean;
   pendingFreeDeploy: boolean;
 } {
-  const {
-    canScale: eligible,
-    pendingPaidDeploy,
-    pendingFreeDeploy,
-  } = scalingPlanState(plan, runningPlan);
+  // Autoscaling's paid gate is stricter than manual scaling's: bex-api
+  // refuses it unless both saved and running tiers are paid, reading ""
+  // and null as free beside "free" (autoscalingSpec; checkAutoscaling's
+  // deploy-first refusal), while Scale has no cap for "". An untiered
+  // service therefore locks here though scalingPlanState still scales it;
+  // undefined (not supplied, the loading frames' spelling) keeps the
+  // eligible path.
+  const notPaid = (tier: string | null | undefined) =>
+    tier === "free" || tier === "" || tier === null;
+  const savedPaid = !notPaid(plan);
+  const runningPaid = !notPaid(runningPlan ?? plan);
+  const eligible = savedPaid && runningPaid;
+  const pendingPaidDeploy = savedPaid && !runningPaid;
+  const pendingFreeDeploy = !savedPaid && runningPaid;
   const planGated = eligible && !proFeaturesPlan(workspacePlan);
   return {
     eligible,
