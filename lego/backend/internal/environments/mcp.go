@@ -19,6 +19,7 @@ package environments
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -211,19 +212,38 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	}
 	proposed := e
 	if hasUpdate {
+		// Mirror Update's order exactly (service.go): every authorization
+		// check runs before input validation, so an unauthorized caller
+		// never gets a 400 for a name or ACL the server would refuse only
+		// after the admin requirement is judged. The protected-rename
+		// check compares the trimmed name, as Update does, so re-sending
+		// the current name stays can_create (w9/106) and an invalid new
+		// name on a protected environment is refused as admin-required,
+		// not as a bad name.
 		checkedManage := false
+		if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+			checkedManage = true
+			if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
+				return EnvironmentPatch{}, err
+			}
+		}
+		status, isolated, allowList := mergeACL(e, patch)
+		if patch.hasACL() && (aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList)) {
+			if !checkedManage {
+				if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+					return EnvironmentPatch{}, err
+				}
+			}
+			if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
+				return EnvironmentPatch{}, err
+			}
+		}
 		if patch.Name != nil {
 			trimmed, err := validateEnvironmentName(*patch.Name)
 			if err != nil {
 				return EnvironmentPatch{}, err
 			}
 			if trimmed != e.Name {
-				if e.ProtectedStatus == ProtectedStatusProtected {
-					checkedManage = true
-					if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
-						return EnvironmentPatch{}, err
-					}
-				}
 				existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
 				if err != nil {
 					return EnvironmentPatch{}, store.MapError(err)
@@ -235,15 +255,7 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 				}
 			}
 		}
-		status, isolated, allowList := mergeACL(e, patch)
 		if patch.hasACL() {
-			if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
-				if !checkedManage {
-					if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-						return EnvironmentPatch{}, err
-					}
-				}
-			}
 			if err := validateACL(status, allowList); err != nil {
 				return EnvironmentPatch{}, err
 			}
