@@ -931,10 +931,14 @@ func parameterOverrideViews(res QueryResult) []ParameterOverrideView {
 // applying them. Distinct from ParameterOverrides, the observed pg_settings config,
 // which is mostly the operator's (w6/m133).
 func (s *Service) ParameterSpec(ctx context.Context, dbID string) ([]ParameterSpecView, error) {
-	db, err := s.fetchLiveDatabase(ctx, core.RelCanView, dbID)
+	// The declared set lives in the primary's spec and applies to every
+	// instance, replicas included: a replica id answers the primary's
+	// declarations (authorization first), as the other spec-backed reads do.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, dbID)
 	if err != nil {
 		return nil, err
 	}
+	db := target.db
 	if len(db.Spec.Parameters) == 0 {
 		return []ParameterSpecView{}, nil
 	}
@@ -984,10 +988,12 @@ func parameterSpecViews(params map[string]string, observed []ParameterOverrideVi
 // Database CR (spec.parameters), not from pg_settings. Use ParameterOverrides for
 // the live database view.
 func (s *Service) GetParameterSpec(ctx context.Context, dbID string) (map[string]string, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, dbID)
+	// As ParameterSpec: a replica id reads the primary's declared set.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, dbID)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	if d.Spec.Parameters == nil {
 		return map[string]string{}, nil
 	}

@@ -911,10 +911,14 @@ func inheritBoundary(src, dst *appv1alpha1.Database, environment core.Environmen
 // is available yet, or each has expired) records none, and a refused one is the
 // denial its authorization already recorded.
 func (s *Service) ListExports(ctx context.Context, name string) ([]ExportView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanViewSensitive, name)
+	// The exports are the primary's spec/status state, shared by its
+	// replicas: a replica id lists them (authorization first), while the
+	// create verb refuses the replica id with the primary-only 400.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanViewSensitive, name)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	withURLs := !exportURLsWithheld(ctx)
 	if withURLs {
 		// codex round-9 #7: every available row below is presigned into a fresh

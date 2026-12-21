@@ -968,3 +968,117 @@ func TestReplicaSharedStateReadsResolveToPrimary(t *testing.T) {
 		}
 	}
 }
+
+// The remaining spec-backed reads resolve a replica id to its primary, as
+// TestReplicaSharedStateReadsResolveToPrimary establishes for the allowlist,
+// users and credentials: the declared parameters (spec.parameters) every
+// surface exposes, and the logical exports (spec/status.exports) whose
+// create sibling already refuses a replica id with the named primary-only
+// 400. Their answers carry no per-node field. The per-node dial reads
+// (insights, query, logs, extensions, recovery) keep answering 404 for a
+// replica id, deliberately: resolving one to the primary would present the
+// primary's processes, settings or recovery window as the replica's.
+func TestReplicaExportAndParameterReadsResolveToPrimary(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	seedReplicaSecrets(t, svc, primaryID)
+	ctx := ctxAs("user-a")
+
+	var db appv1alpha1.Database
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: primaryID}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Parameters = map[string]string{"timezone": "Europe/Paris"}
+	db.Spec.Exports = []appv1alpha1.DatabaseExportRequest{
+		{ID: "exp-replica-1", RequestedAt: "2026-12-12T09:00:00Z"},
+	}
+	db.Status.Exports = []appv1alpha1.DatabaseExportStatus{
+		{ID: "exp-replica-1", Phase: appv1alpha1.DatabaseExportAvailable,
+			CreatedAt: "2026-12-12T09:00:00Z", ExpiresAt: "2027-01-01T00:00:00Z",
+			Filename: "exp-replica-1.dir.tar.gz"},
+	}
+	if err := svc.Client.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
+	svc.ExportSigner = &fakeExportSigner{url: "https://objects.example.com/signed"}
+	// The parameter read's observation dial sees no pg_settings rows.
+	svc.queryExecutor = func(_ context.Context, _, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+		return QueryResult{}, nil
+	}
+
+	// Declared parameters: replica answer equals the primary's.
+	wantParams, err := svc.ParameterSpec(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("ParameterSpec(primary): %v", err)
+	}
+	gotParams, err := svc.ParameterSpec(ctx, eastID)
+	if err != nil {
+		t.Fatalf("ParameterSpec(replica): %v", err)
+	}
+	if len(wantParams) != 1 || wantParams[0].Name != "timezone" || wantParams[0].Value != "Europe/Paris" {
+		t.Fatalf("ParameterSpec(primary) = %+v, want the declared timezone", wantParams)
+	}
+	if len(gotParams) != len(wantParams) {
+		t.Fatalf("ParameterSpec(replica) = %+v, want %+v", gotParams, wantParams)
+	}
+	for i := range wantParams {
+		if gotParams[i].Name != wantParams[i].Name || gotParams[i].Value != wantParams[i].Value ||
+			gotParams[i].ObservationStatus != wantParams[i].ObservationStatus {
+			t.Errorf("ParameterSpec(replica)[%d] = %+v, want %+v", i, gotParams[i], wantParams[i])
+		}
+	}
+
+	// The same declared set as a map (GetParameterSpec).
+	wantSpec, err := svc.GetParameterSpec(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("GetParameterSpec(primary): %v", err)
+	}
+	gotSpec, err := svc.GetParameterSpec(ctx, eastID)
+	if err != nil {
+		t.Fatalf("GetParameterSpec(replica): %v", err)
+	}
+	if len(gotSpec) != len(wantSpec) || gotSpec["timezone"] != "Europe/Paris" {
+		t.Fatalf("GetParameterSpec(replica) = %v, want %v", gotSpec, wantSpec)
+	}
+
+	// Exports: replica answer equals the primary's, minted URL included.
+	wantExports, err := svc.ListExports(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("ListExports(primary): %v", err)
+	}
+	gotExports, err := svc.ListExports(ctx, eastID)
+	if err != nil {
+		t.Fatalf("ListExports(replica): %v", err)
+	}
+	if len(wantExports) != 1 || wantExports[0].ID != "exp-replica-1" {
+		t.Fatalf("ListExports(primary) = %+v, want the seeded export", wantExports)
+	}
+	if len(gotExports) != len(wantExports) {
+		t.Fatalf("ListExports(replica) = %+v, want %+v", gotExports, wantExports)
+	}
+	for i := range wantExports {
+		got, want := gotExports[i], wantExports[i]
+		if got.ID != want.ID || got.Status != want.Status || got.URL != want.URL || got.Filename != want.Filename {
+			t.Errorf("ListExports(replica)[%d] = %+v, want %+v", i, got, want)
+		}
+	}
+
+	// Nonexistent replica stays 404 on every read; unauthorized stays 403
+	// before the replica lookup.
+	ghost := core.ReadReplicaID(primaryID, "missing")
+	calls := map[string]func(string) error{
+		"ParameterSpec":    func(id string) error { _, err := svc.ParameterSpec(ctx, id); return err },
+		"GetParameterSpec": func(id string) error { _, err := svc.GetParameterSpec(ctx, id); return err },
+		"ListExports":      func(id string) error { _, err := svc.ListExports(ctx, id); return err },
+	}
+	for name, call := range calls {
+		if err := call(ghost); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("%s(missing replica) = %v, want ErrNotFound", name, err)
+		}
+	}
+	svc.Authz = &denyAllAuthz{}
+	for name, call := range calls {
+		if err := call(ghost); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("unauthorized %s(missing replica) = %v, want ErrForbidden before existence", name, err)
+		}
+	}
+}
