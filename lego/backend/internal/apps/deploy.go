@@ -2353,11 +2353,7 @@ func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap 
 		if !errors.Is(err, core.ErrBillingEnforced) {
 			return err
 		}
-		sheds, shedErr := s.stackShedsOnly(ctx, st, actions, snap)
-		if shedErr != nil {
-			return shedErr
-		}
-		if !sheds {
+		if !stackShedsOnly(actions) {
 			return err
 		}
 	}
@@ -2365,58 +2361,47 @@ func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap 
 }
 
 // stackShedsOnly reports whether a stack's current-state plan adds nothing
-// billed, the one apply dunning enforcement lets through (w5/229): every
-// resource it declares is unchanged or associated, every one it no longer
-// declares is detached, and every Postgres it changes passes the rule a PATCH
-// meets (postgres.DunningHolds), so a workspace under enforcement can turn
-// high availability, disk autoscaling or the pooler off, drop read replicas
-// and move onto free by Blueprint as it can through the API (w5/m1058). A
-// create, or a change to any other kind, keeps the whole stack refused, as
-// does a caller with no plan.
-func (s *Service) stackShedsOnly(ctx context.Context, st parsedStack, actions []BlueprintPlanAction, snap *workspaceSnapshot) (bool, error) {
+// billed, the one apply dunning enforcement lets through (w5/229, w5/230):
+// every resource it declares is unchanged or associated, every one it no
+// longer declares is detached, and every Postgres, Key Value or service it
+// changes passes the rule that kind's API meets under enforcement, as the
+// planner judged it (BlueprintPlanAction.sheds): postgres.DunningHolds,
+// keyvalue.DunningHolds with no plan change, serviceDunningHolds. A create,
+// or a change to an environment, an environment group or a build source,
+// keeps the whole stack refused, as does a caller with no plan.
+func stackShedsOnly(actions []BlueprintPlanAction) bool {
 	if actions == nil {
-		return false, nil
+		return false
 	}
 	for _, action := range actions {
-		switch {
-		case action.Operation == BlueprintPlanNoop, action.Operation == BlueprintPlanAssociate, action.Operation == BlueprintPlanDetach:
-		case action.Operation == BlueprintPlanUpdate && action.Kind == BlueprintResourcePostgres:
-			holds, err := s.blueprintDatabaseDunningHolds(ctx, st, action, snap)
-			if err != nil || holds {
-				return false, err
+		switch action.Operation {
+		case BlueprintPlanNoop, BlueprintPlanAssociate, BlueprintPlanDetach:
+		case BlueprintPlanUpdate:
+			if !action.sheds {
+				return false
 			}
 		default:
-			return false, nil
+			return false
 		}
 	}
-	return true, nil
+	return true
 }
 
-// blueprintDatabaseDunningHolds reports whether the update action plans for
-// a Postgres makes a change dunning enforcement holds: the database the plan
-// resolved (its ResourceID), moved by the file's entry as the apply moves it
-// (ApplyBlueprintDatabaseSpec). One the entry cannot be applied to holds.
-func (s *Service) blueprintDatabaseDunningHolds(ctx context.Context, st parsedStack, action BlueprintPlanAction, snap *workspaceSnapshot) (bool, error) {
-	declared, ok := parsedBlueprintDatabase(st, action.Name)
-	if !ok {
-		return true, nil
-	}
-	databases, err := snap.databases(ctx)
-	if err != nil {
-		return false, err
-	}
-	tenantID, scoped := s.Tenant(ctx)
-	live, _ := uniqueMatching(databases.Items, func(candidate *appv1alpha1.Database) bool {
-		return candidate.Name == action.ResourceID && (!scoped || candidate.Labels[core.LabelTenant] == tenantID)
-	})
-	if live == nil {
-		return true, nil
-	}
-	next := live.DeepCopy()
-	if _, err := ApplyBlueprintDatabaseSpec(next, declared.spec, declared.fields, s.Now()); err != nil {
-		return true, nil
-	}
-	return postgres.DunningHolds(live, next.Spec), nil
+// serviceDunningHolds reports whether a sync moving service a from served to
+// next makes a change its API refuses under dunning enforcement (w5/230). A
+// sync rolls the release a change makes at once, and every deploy meets the
+// gate, so a change that rolls holds, a plan change in either direction
+// included (the tier is release identity, and checkPlan holds both). So do
+// more instances (Scale), a custom domain the service does not serve (the
+// domain add) and any disk change (AddDisk, UpdateDisk). The plan refuses
+// autoscaling turned on or changed before this (checkBlueprintServicePlanGates).
+// Fewer instances, a removed domain and a setting the API saves under
+// enforcement stay open.
+func (s *Service) serviceDunningHolds(a *appv1alpha1.App, served, next appv1alpha1.AppSpec, rolls bool) bool {
+	domains := s.customDomainHosts(a, &served)
+	return rolls || max(next.Replicas, 1) > max(served.Replicas, 1) ||
+		slices.ContainsFunc(s.customDomainHosts(a, &next), func(host string) bool { return !slices.Contains(domains, host) }) ||
+		!reflect.DeepEqual(served.Disk, next.Disk)
 }
 
 // requireStackDomainPayment is the add verb's custom-domain payment gate

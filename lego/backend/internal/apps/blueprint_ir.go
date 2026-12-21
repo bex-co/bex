@@ -164,6 +164,12 @@ type BlueprintPlanAction struct {
 	// the apply brings it under this one too, so the sync's page reads Render's
 	// Associate sentence beside the update's (w36/m950).
 	Associate bool `json:"associate,omitempty"`
+	// sheds is set by the current-state planner on a Postgres, Key Value or
+	// service update that only sheds or keeps what is billed, judged by the
+	// rule the kind's API meets under dunning enforcement: the one update
+	// stackShedsOnly lets through (w5/229, w5/230). It is never serialized,
+	// so a plan read back from storage sheds nothing.
+	sheds bool
 }
 
 // BlueprintPlan is the shared planning result. It is intentionally distinct

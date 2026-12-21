@@ -879,6 +879,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, err
 		}
 		if action.Operation == BlueprintPlanUpdate {
+			action.sheds = r.service != nil && !r.service.serviceDunningHolds(current, served, probe, rolls)
 			return action, nil
 		}
 	case BlueprintResourcePostgres:
@@ -917,6 +918,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			if err := postgres.RefuseRecoveryFailed(live); err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: resource.Name, err: err}}
 			}
+			action.sheds = !postgres.DunningHolds(live, probe.Spec)
 			return action, nil
 		}
 	case BlueprintResourceKeyValue:
@@ -968,6 +970,9 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, err
 		}
 		if action.Operation == BlueprintPlanUpdate {
+			// A plan change meets the plan gate, which holds every move
+			// under enforcement; the settings meet the PATCH's rule.
+			action.sheds = probe.Plan == live.Spec.Plan && !keyvalue.DunningHolds(live.Spec, probe)
 			return action, nil
 		}
 	case BlueprintResourceEnvVarGroup:

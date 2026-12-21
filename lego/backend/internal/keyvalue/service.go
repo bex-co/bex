@@ -1528,13 +1528,14 @@ func (patch KeyValuePatch) apply(kv *appv1alpha1.KeyValue) {
 	}
 }
 
-// dunningHolds reports whether moving a store from spec to next changes a
+// DunningHolds reports whether moving a store from spec to next changes a
 // setting dunning enforcement holds (w36/m982): the eviction policy, the
 // persistence mode unless it turns persistence off, or the rules in effect on
 // a store left reachable from outside. Withdrawing external access, turning
 // persistence off and a rename shed what the store runs, so they stay open,
-// like postgres' pooler turned off.
-func dunningHolds(spec, next appv1alpha1.KeyValueSpec) bool {
+// like postgres' pooler turned off. A PATCH meets it, and so does each store
+// a Blueprint sync changes (w5/230).
+func DunningHolds(spec, next appv1alpha1.KeyValueSpec) bool {
 	return next.MaxmemoryPolicy != spec.MaxmemoryPolicy ||
 		(next.PersistenceMode != spec.PersistenceMode && next.PersistenceMode != appv1alpha1.KeyValuePersistenceOff) ||
 		(next.Public && core.AllowListChanged(spec.Public, spec.IPAllowList, next.Public, next.IPAllowList))
@@ -1656,7 +1657,7 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 		if err := s.RequirePlanBilling(ctx, kv.Labels[core.LabelTenant], tiers.Valkey.CanonicalID(*patch.Plan)); err != nil {
 			return KeyValueView{}, err
 		}
-	case dunningHolds(kv.Spec, candidate.Spec):
+	case DunningHolds(kv.Spec, candidate.Spec):
 		if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
 			return KeyValueView{}, err
 		}
