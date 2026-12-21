@@ -7461,7 +7461,7 @@ dashboards:
              "id": 3,
              "type": "timeseries",
              "title": "Billing operation errors (15m)",
-             "description": "result=error by operation — the shared series behind BillingLocalStampFailure, BillingProviderDuplicate, BillingWebhookDrift, BillingInvoiceReadDegraded, and BillingProvisioningFailure (all fire on small counts; red line at 1).",
+             "description": "result=error by operation — the shared series behind BillingLocalStampFailure, BillingProviderDuplicate, BillingWebhookDrift, BillingInvoiceReadDegraded, and BillingProvisioningFailure (all fire on small counts; red line at 1). The skew line backs the BillingWebhookVersionSkew reminder: signed events from an older date in the SDK's API release, dispatched normally.",
              "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -7484,6 +7484,11 @@ dashboards:
                  "refId": "A",
                  "expr": "sum by (operation) (increase(bex_billing_operations_total{result=\"error\"}[15m]))",
                  "legendFormat": "{{operation}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum(increase(bex_billing_operations_total{operation=\"webhook_version\",result=\"skew\"}[15m]))",
+                 "legendFormat": "webhook_version skew (not an error)"
                 }
               ]
             },
