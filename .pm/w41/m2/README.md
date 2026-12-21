@@ -37,4 +37,4 @@ Total: **8 tasks, ~6h10m**.
 - **Why now:** bex pins Render's Python SDK at 1.16.0 (`d5213aa2b8`), whose `trigger_build_source_build(commit_id=…)` answers 400 on bex, and the drift job names the field. The auto-deploy rule reverses a choice w2/m862 recorded, so leaving it means a silent difference.
 - **Decision state:** none open; Render documents both rules. The dashboard copy follows Render's bundle (t003).
 - **Render parity task included** (t005): REST, GraphQL, MCP and the dashboard change.
-- **Depends on** [w41/m1/t001](../m1/t001.md) (the pin that carries `commitId`).
+- **Depends on** [w41/m1/t001](../done/m1/done/t001.md) (the pin that carries `commitId`).

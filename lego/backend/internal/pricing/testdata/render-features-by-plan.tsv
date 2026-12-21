@@ -4,7 +4,10 @@
 # category, feature, the lowest plan that includes it. Captured in full in
 # docs/render-artifacts/pricing.md; the guard is plan_table_test.go (w7/m429).
 # scripts/render-pricing-drift.sh re-reads the page every week and fails on any
-# changed, added or removed row (w4/m690).
+# changed, added or removed row (w4/m690). Re-read 2026-12-21 (w41/m1): the
+# Workflows line "Increased per-minute task provisioning for Render Workflows"
+# reads "A higher workspace rate limit for triggering runs in Render
+# Workflows", still Pro and still a non-goal.
 Service ops	Autoscaling	pro
 Service ops	Preview environments	pro
 Service ops	Performance build pipeline	pro
@@ -31,4 +34,4 @@ Increased limits and retention	Increased number of included custom domains	pro
 Increased limits and retention	Increased monthly included amounts of pipeline minutes and bandwidth usage	pro
 Increased limits and retention	Increased retention of past builds for rollbacks	pro
 Increased limits and retention	Increased retention of historical service metrics and logs	pro
-Increased limits and retention	Increased per-minute task provisioning for Render Workflows	pro
+Increased limits and retention	A higher workspace rate limit for triggering runs in Render Workflows	pro

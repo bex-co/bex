@@ -385,6 +385,15 @@ check "an omitted operation's schema drift is not bex's" 0 "Render REST operatio
   run_with "$pinned" "$sandbox/openapi-omitted-schema.json"
 check "a shared component's drift fails on the operations reaching it" 1 "GET /services" \
   run_with "$pinned" "$sandbox/openapi-component.json"
+# Render also shares a schema by pointing into another operation's response,
+# whose status is a numeric key (w41/m1: round 15's sandbox plans and build
+# source serviceLinks moved on reads that reach POST's 201 this way).
+grep -qF '"#/paths/~1build-sources/post/responses/201/content/application~1json/schema"' "$pinned_openapi" ||
+  { echo "FAIL: nothing reaches POST /build-sources' 201 schema any more; pick another shared response" >&2; exit 1; }
+jq '.paths["/build-sources"].post.responses["201"].content["application/json"].schema.description = "bex drift probe"' \
+  "$sandbox/openapi.json" >"$sandbox/openapi-response-ref.json"
+check "a change reached through another operation's response fails on the operations reaching it" 1 "GET /build-sources/{buildSourceId}" \
+  run_with "$pinned" "$sandbox/openapi-response-ref.json"
 
 with_clients() { # with_clients: matching upstream, with one of run_with's inputs swapped
   run_with "$pinned" "$sandbox/openapi.json"

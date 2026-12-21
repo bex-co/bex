@@ -212,10 +212,6 @@ func keptBuilds(plan string) int64 {
 	return int64(n)
 }
 
-func concurrentSandboxes(plan string) int64 {
-	return int64(core.ConcurrentSandboxes(plan))
-}
-
 func includedDomains(plan string) int64 {
 	n, unlimited := core.IncludedCustomDomains(plan)
 	if unlimited {
@@ -248,6 +244,11 @@ func pitrRetentionDays(plan string) int64 {
 // w7/m429 t005.
 const followUpHIPAALinks = "w7/071 (HIPAA-enabled workspaces and AWS private links have no recorded disposition)"
 
+// Render raised its per-group sandbox concurrency (render.com/pricing and
+// render.com/docs/sandboxes-limits, read 2026-12-21: 5,000 on Pro, 10,000 on
+// Scale); core.ConcurrentSandboxes still holds both to 1,000 (w41/m1/t005).
+const followUpSandboxConcurrency = "w41/002 (core.ConcurrentSandboxes: 1,000 per group on Pro and Scale, Render 5,000 and 10,000)"
+
 // The ADR018 row and board item a gap names for Render's compliance documents,
 // which Render's dashboard serves on its Compliance and Documents page (w4/746).
 const gapComplianceDocuments = "ADR018 Compliance and Documents page, w4/746 (the user decides which documents bex offers)"
@@ -260,31 +261,31 @@ const gapHelpAndSupport = "ADR018 Help menu and support contact, w2/132 (Email i
 // planDispositions is bex's answer to every captured row.
 var planDispositions = map[string]planDisposition{
 	// render.com/pricing — Render Services & Storage
-	"pricing: Maximum services":              numbered("limit", "store.LimitsFor MaxServices", leadingNumber, func(p string) int64 { return unlimitedAtZero(store.LimitsFor(p).MaxServices) }),
-	"pricing: Static Sites":                  same("ADR029"),
-	"pricing: Standard services":             same("ADR018 Services"),
-	"pricing: Web services":                  same("ADR018 Services"),
-	"pricing: Private services":              same("ADR018 Services"),
-	"pricing: Background workers":            same("ADR018 Services"),
-	"pricing: Persistent disks":              same("ADR082, pricing.yaml disk"),
-	"pricing: Postgres databases":            same("ADR009"),
-	"pricing: Expandable storage":            same("ADR030 §2, pricing.yaml storage"),
-	"pricing: Point-in-time recovery window": numbered("retention", "core.pitrRetention (w7/m453)", leadingNumber, pitrRetentionDays),
-	"pricing: Read-only replicas":            same("ADR009"),
-	"pricing: High availability":             same("ADR009"),
-	"pricing: Key-value (Redis-compatible)":  same("ADR021"),
-	"pricing: Cron jobs":                     same("ADR018 Cron jobs"),
-	"pricing: Workflows":                     nonGoal("DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks"),
-	"pricing: Parallel compute":              nonGoal("DO_NOT_DO: Workflows & tasks"),
-	"pricing: New compute per minute":        nonGoal("DO_NOT_DO: Workflows & tasks"),
-	"pricing: Run state retention":           nonGoal("DO_NOT_DO: Workflows & tasks"),
-	"pricing: Sandboxes":                     same("ADR104"),
-	"pricing: Default concurrent sandboxes":  numbered("limit", "core.ConcurrentSandboxes", leadingNumber, concurrentSandboxes),
-	"pricing: Maximum session length":        same("ADR104"),
-	"pricing: Snapshot storage":              same("ADR030 §15"),
-	"pricing: Service scaling":               same("ADR018 Scaling"),
-	"pricing: Vertical scaling":              same("ADR018 Instance types"),
-	"pricing: Horizontal autoscaling":        gate(core.FeatureAutoscaling),
+	"pricing: Maximum services":                       numbered("limit", "store.LimitsFor MaxServices", leadingNumber, func(p string) int64 { return unlimitedAtZero(store.LimitsFor(p).MaxServices) }),
+	"pricing: Static Sites":                           same("ADR029"),
+	"pricing: Standard services":                      same("ADR018 Services"),
+	"pricing: Web services":                           same("ADR018 Services"),
+	"pricing: Private services":                       same("ADR018 Services"),
+	"pricing: Background workers":                     same("ADR018 Services"),
+	"pricing: Persistent disks":                       same("ADR082, pricing.yaml disk"),
+	"pricing: Postgres databases":                     same("ADR009"),
+	"pricing: Expandable storage":                     same("ADR030 §2, pricing.yaml storage"),
+	"pricing: Point-in-time recovery window":          numbered("retention", "core.pitrRetention (w7/m453)", leadingNumber, pitrRetentionDays),
+	"pricing: Read-only replicas":                     same("ADR009"),
+	"pricing: High availability":                      same("ADR009"),
+	"pricing: Key-value (Redis-compatible)":           same("ADR021"),
+	"pricing: Cron jobs":                              same("ADR018 Cron jobs"),
+	"pricing: Workflows":                              nonGoal("DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks"),
+	"pricing: Parallel compute":                       nonGoal("DO_NOT_DO: Workflows & tasks"),
+	"pricing: New compute per minute":                 nonGoal("DO_NOT_DO: Workflows & tasks"),
+	"pricing: Run state retention":                    nonGoal("DO_NOT_DO: Workflows & tasks"),
+	"pricing: Sandboxes":                              same("ADR104"),
+	"pricing: Default concurrent sandboxes per group": followUp(followUpSandboxConcurrency),
+	"pricing: Maximum session length":                 same("ADR104"),
+	"pricing: Snapshot storage":                       same("ADR030 §15"),
+	"pricing: Service scaling":                        same("ADR018 Scaling"),
+	"pricing: Vertical scaling":                       same("ADR018 Instance types"),
+	"pricing: Horizontal autoscaling":                 gate(core.FeatureAutoscaling),
 	// Networking
 	"pricing: Automatic private networking": same("ADR043"),
 	"pricing: Bandwidth": numbered("meter", "ADR030 §14, pricing.yaml bandwidth.includedGB",
@@ -427,7 +428,7 @@ var planDispositions = map[string]planDisposition{
 		increased("", logRetentionDays).check(t, row)
 		increased("", metricsRetentionDays).check(t, row)
 	}},
-	"features: Increased per-minute task provisioning for Render Workflows": nonGoal("DO_NOT_DO: Workflows & tasks"),
+	"features: A higher workspace rate limit for triggering runs in Render Workflows": nonGoal("DO_NOT_DO: Workflows & tasks"),
 }
 
 // checkCustomDomains compares each plan's included count with

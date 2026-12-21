@@ -182,9 +182,12 @@ omitted_operations() {
 }
 operation_bodies() { # operationId<TAB>METHOD path<TAB>operation JSON<TAB>reached components, for served operations
   jq -r --arg omitted "$omitted" '
-    def segments: split("/") | map(gsub("~1"; "/") | gsub("~0"; "~") | if test("^[0-9]+$") then tonumber else . end);
+    def segments: split("/") | map(gsub("~1"; "/") | gsub("~0"; "~"));
     def refs: [.. | objects | .["$ref"]? | strings | select(startswith("#/"))] | unique;
-    def target($doc; $ref): try ($doc | getpath($ref[2:] | segments)) catch null;
+    # A numeric segment indexes an array but names an object key such as a
+    # response status ("#/paths/~1sandboxes/post/responses/201/…"), so it
+    # becomes a number only where it meets an array (w41/m1).
+    def target($doc; $ref): try (reduce ($ref[2:] | segments)[] as $s ($doc; if type == "array" then .[$s | tonumber] else .[$s] end)) catch null;
     def reached($doc): {seen: [], todo: refs}
       | until(.todo == []; (.seen + .todo | unique) as $seen
         | {seen: $seen, todo: (([.todo[] as $ref | target($doc; $ref) | refs[]] | unique) - $seen)})

@@ -2,10 +2,14 @@
 # 2026-12-09 (every row, every column as displayed). Columns: compute, CPU
 # price, RAM, memory price, plan ID; Render heads them Compute, Price, RAM,
 # Memory price, Plan ID (until 2026-12 it headed the memory price
-# "Connections", with the same rows).
+# "Connections", with the same rows). Re-read 2026-12-21 (w41/m1): Render adds
+# 16c-32g, 32c-64g and 32c-128g at the same CPU price, a gap owned by w41/001.
 # The guard is price_table_test.go (w4/m690); scripts/render-pricing-drift.sh
 # re-reads the page every week and fails on any changed, added or removed row.
 1 CPU	$0.12 / active CPU hour	2 GB RAM	$0.038/hour for provisioned memory	1c-2g
 2 CPU	$0.12 / active CPU hour	4 GB RAM	$0.076/hour for provisioned memory	2c-4g
 4 CPU	$0.12 / active CPU hour	8 GB RAM	$0.152/hour for provisioned memory	4c-8g
 8 CPU	$0.12 / active CPU hour	16 GB RAM	$0.304/hour for provisioned memory	8c-16g
+16 CPU	$0.12 / active CPU hour	32 GB RAM	$0.608/hour for provisioned memory	16c-32g
+32 CPU	$0.12 / active CPU hour	64 GB RAM	$1.216/hour for provisioned memory	32c-64g
+32 CPU	$0.12 / active CPU hour	128 GB RAM	$2.432/hour for provisioned memory	32c-128g

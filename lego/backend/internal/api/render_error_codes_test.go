@@ -89,6 +89,59 @@ func TestRenderOperationsAnswerOnlyRendersErrorCodes(t *testing.T) {
 	}
 }
 
+// TestEveryPinnedRenderErrorCodeSurvivesTheFilter holds withRenderErrorCodes to
+// the whole pinned vocabulary (w41/m1): each value of the errorCode enum, read
+// from the embedded document's JSON rather than the contract's own set, answers
+// unchanged on a Render operation, and a code outside it is dropped there. A
+// re-pin that adds a value, as round 15 added five, reaches a client the day
+// bex emits it.
+func TestEveryPinnedRenderErrorCodeSurvivesTheFilter(t *testing.T) {
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				ErrorCode struct {
+					Enum []string `json:"enum"`
+				} `json:"errorCode"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(renderOpenAPISource, &doc); err != nil {
+		t.Fatal(err)
+	}
+	pinned := doc.Components.Schemas.ErrorCode.Enum
+	if len(pinned) == 0 {
+		t.Fatal("the pinned OpenAPI has no errorCode enum")
+	}
+
+	var code string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/services/{serviceId}/suspend", func(w http.ResponseWriter, _ *http.Request) {
+		core.WriteErr(w, core.NewConflictError(code, "probe", nil))
+	})
+	h := withRenderErrorCodes(mux, contract, mux)
+	const bexOnly = "BEX_ONLY_PROBE"
+	for _, c := range append(pinned, bexOnly) {
+		code = c
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/srv-probe/suspend", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: answer %d %s: %v", c, rec.Code, rec.Body, err)
+		}
+		want := c
+		if c == bexOnly {
+			want = ""
+		}
+		if got, _ := body["code"].(string); rec.Code != http.StatusConflict || got != want {
+			t.Errorf("a %s refusal on suspend-service = %d %s, want 409 with code %q", c, rec.Code, rec.Body, want)
+		}
+	}
+}
+
 type blueprintPlanFixtureStore struct {
 	*blueprintFixtureStore
 }
@@ -553,6 +606,10 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"default_sandbox_group_not_allowed_in_environment": {file: "core/errors.go", symbol: "core.DefaultSandboxGroupNotAllowedInEnvironmentCode"},
 }
 
+// notApplicableLogicalReplication is why the three logical replication codes
+// round 15 pinned answer nowhere.
+const notApplicableLogicalReplication = "Render publishes no logical replication operation (it is enabled through support); bex's verb is internal, /internal/postgres-logical-replication, answering its own LOGICAL_REPLICATION_* codes on no Render operation"
+
 // notApplicableRenderErrorCodes accounts for pinned Render errorCode values
 // that have no enforced bex counterpart today, with the exact rationale.
 var notApplicableRenderErrorCodes = map[string]string{
@@ -569,6 +626,13 @@ var notApplicableRenderErrorCodes = map[string]string{
 	"cursor_origin_receipt_invalid": "Render Cursor Origin partner-installation receipt flow; bex does not offer Cursor Origin integration",
 	"multiple_regions":              "deliberate divergence: every bex resource runs in one data center, so a logs or metrics read whose resources name several regions is answered whole, never refused (docs/ADR128-regions-and-data-centers.md, w10/m1020)",
 	"build_source_region_mismatch":  "deliberate divergence: builds and services run in one data center, so a service links a git build source whatever region each names (docs/ADR128-regions-and-data-centers.md, w10/m1020)",
+	// Round 15 (2026-12-21, w41/m1): the pin adds these to the enum, and no
+	// operation in it documents any of them.
+	"logical_replication_unavailable":           notApplicableLogicalReplication,
+	"replication_slot_limit_reached":            notApplicableLogicalReplication,
+	"logical_replication_operation_in_progress": notApplicableLogicalReplication,
+	"maintenance_in_progress":                   "bex schedules no maintenance runs, so nothing is refused while one runs (.pm/DO_NOT_DO.md, maintenance runs kept out 2026-12-12)",
+	"shared_filesystem_in_use":                  "refuses deleting a shared filesystem still mounted; Render's pin and its clients carry no shared-filesystem delete, and bex serves only GET and POST /v1/shared-filesystems (w6/m888)",
 }
 
 // TestEveryPinnedRenderErrorCodeIsClassified guards all values of Render's

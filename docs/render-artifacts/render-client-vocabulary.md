@@ -10,7 +10,7 @@ The script reads the types of the same two generated Go clients as the operation
 
 A key is `<kind> <Go type> <value>`: `enum` for an enum value, `field` for a property by its JSON name, `parameter` for a query or header parameter of the operation whose `Params` type is named. The Go type is the clients' own name for the schema; a struct the spec has nowhere is new as a whole, and only the field that holds it gets a row.
 
-Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 know the same 17 values outside the pinned OpenAPI (round 10, 267 operations). Render's live OpenAPI of 2026-12-09 publishes the five `AuditLogEvent` and `ExecutionOperation` values, so w2/m910's re-pin removes those rows.
+Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 know the same 17 values outside the pinned OpenAPI (round 10, 267 operations). Render's live OpenAPI of 2026-12-09 publishes the five `AuditLogEvent` and `ExecutionOperation` values, so w2/m910's re-pin removes those rows. Re-read 2026-12-21 at render-oss/cli v2.44.0 and render-oss/sdk python/v1.16.0 (round 15, w41/m1): the pin now has `exposedPorts` and `commitId`, so the `exposedPorts` rows go, and `connectHost` and the three `/metrics/filters/path` window parameters get rows.
 
 ## Dispositions
 
@@ -28,9 +28,11 @@ Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 kn
 | `field ReadReplica parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients (bex retired the field, w2/066, D2=A) |
 | `field ReadReplicaInput parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients (bex retired the field, w2/066, D2=A) |
 | `field Sandbox sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888) |
-| `field SandboxDetailResponse exposedPorts` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): the create's answer and the detail read carry the sandbox's exposed ports (`withExposedPorts`) |
+| `field SandboxDetailResponse connectHost` | served | [ADR104 § D9](../ADR104-sandbox-render-parity.md#d9--the-sdk-is-part-of-the-contract) (w2/m1159): a sandbox's create and detail answer the API origin's host (`RESTSandbox.ConnectHost`, `lego/backend/internal/sandbox/models.go`) |
 | `field SandboxDetailResponse sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888) |
-| `field SandboxPOST exposedPorts` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): a create exposes them (`createPorts`) |
 | `field SandboxPOST sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888); refused by name (`refuseNotOfferedCreateFields`) |
 | `field WebServiceDetails internalRouting` | omitted | ADR018 § Render operation omissions: Render internal routing on a web service (granted per workspace); a read carries none, Render's answer for standard routing |
 | `field WebServiceDetailsPOST internalRouting` | omitted | ADR018 § Render operation omissions: Render internal routing on a web service (granted per workspace); refused by name (`internalRoutingRefusal`) |
+| `parameter ListPathFilterValuesParams endTime` | served | accepted on `GET /v1/metrics/filters/path` (`renderRestoredQueryCompatibility`, `lego/backend/internal/api/render_openapi.go`; round 14, w2/m1156) |
+| `parameter ListPathFilterValuesParams resolutionSeconds` | served | accepted on `GET /v1/metrics/filters/path` (`renderRestoredQueryCompatibility`, `lego/backend/internal/api/render_openapi.go`; round 14, w2/m1156) |
+| `parameter ListPathFilterValuesParams startTime` | served | accepted on `GET /v1/metrics/filters/path` (`renderRestoredQueryCompatibility`, `lego/backend/internal/api/render_openapi.go`; round 14, w2/m1156) |

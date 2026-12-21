@@ -38,6 +38,6 @@ Total: **8 tasks, ~6h10m**.
 - **403 on the create routes:** Render documents the 403 on `update-environment`. `POST /environments` and `POST /projects` run the same check, so bex answers 403 there too. This is bex's reading under [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), to revisit if a live read of Render differs.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR030](../../../docs/ADR030-pricing.md) (pricing and plan features); [ADR018 § Deployment sources & IaC](../../../docs/ADR018/deployment-sources-iac.md), Projects & environments row.
 - **Expected outcome:** a client written against Render's API reference reads the same status and the same plan rule from bex, and the settings page reads as Render's.
-- **Why now:** Render's server contract settled the question w1/180 had parked since 2026-12-04, and its 403 is in the pin [w41/m1/t001](../m1/t001.md) moves to.
+- **Why now:** Render's server contract settled the question w1/180 had parked since 2026-12-04, and its 403 is in the pin [w41/m1/t001](../done/m1/done/t001.md) moves to.
 - **Render parity task included** (t005): REST, GraphQL, MCP, Blueprints and the dashboard change.
 - **Out of scope:** other plan-gated refusals (inbound IP rules, webhooks, …) keep their 400; Render documents a 403 only for these two.

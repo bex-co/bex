@@ -46,13 +46,16 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "6643cf7a75c468969f0682b31184e1dd66102ae4abccbd4e5a389ad6f324010f"
+	renderOpenAPISHA256 = "a5782bb1d3b0136e375725e7eeb96f3051e9b1e4cf615c261f38fa478a00ca3c"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-12-14 (round-14 drift, w2/m1156: 275 -> 279 operations, the
-// four sandbox ports operations, six errorCode values, corrected success
+// fetched on 2026-12-21 (round-15 drift, w41/m1: still 279 operations;
+// trigger-build-source-build's commitId, owned by w41/m2, the environment
+// plan check, three sandbox plans, five errorCode values and Workflows'
+// scheduleWithCursor; round-14 drift on 2026-12-14, w2/m1156: 275 -> 279
+// operations, the four sandbox ports operations, six errorCode values, corrected success
 // statuses and bodies, queuedServices, bandwidth-sources' series array;
 // round-13 drift on 2026-12-12, w7/103: postgres and postgresDetail
 // gain an optional minorVersion, still 275 operations. 2026-12-11 round-12 drift, w2/106: still 275 operations, a

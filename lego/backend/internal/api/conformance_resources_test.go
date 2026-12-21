@@ -1004,6 +1004,25 @@ func TestRenderConformanceBuildSources(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds", "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds/"+build.ID, "", http.StatusOK)
 
+	// Render's commitId (pinned 2026-12-21) is w41/m2's to serve. Until then a
+	// body naming it is refused 400 and builds nothing: never accepted with the
+	// branch head built in its place.
+	buildCount := func() int {
+		var builds []json.RawMessage
+		if err := json.Unmarshal(conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds", "", http.StatusOK).Body.Bytes(), &builds); err != nil {
+			t.Fatal(err)
+		}
+		return len(builds)
+	}
+	before := buildCount()
+	w = conformDo(t, h, http.MethodPost, "/v1/build-sources/"+bs.ID+"/builds", `{"clearCache":"do_not_clear","commitId":"abc1234","deploy":{"serviceScope":"none"}}`, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), `commitId`) {
+		t.Fatalf("trigger-build-source-build with commitId = %s, want a refusal naming commitId", w.Body.String())
+	}
+	if after := buildCount(); after != before {
+		t.Fatalf("a refused commitId build left %d builds, want %d", after, before)
+	}
+
 	// Build source env-vars: replace-all (200), list (200), upsert-one (200), get-one (200), delete-one (204).
 	conformDo(t, h, http.MethodPut, "/v1/build-sources/"+bs.ID+"/env-vars", `[{"key":"NODE_ENV","value":"production"}]`, http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/env-vars", "", http.StatusOK)

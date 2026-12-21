@@ -1,7 +1,8 @@
 # Render's Workflows prices: render.com/pricing.md § Compute > Workflows, read
 # 2026-12-10 (every row, every column as displayed). Columns: compute, price,
 # RAM, memory price (headed "Column 4" in the markdown copy, which names an
-# unnamed column that way), plan ID. Until 2026-12-10 the table had four
+# unnamed column that way, until Render headed it "Memory price" by
+# 2026-12-21 with the same rows; w41/m1), plan ID. Until 2026-12-10 the table had four
 # columns, with the flex memory price inside the price cell ("$0.20 / active
 # CPU hour; $0.05 / active GB hour"); no price, RAM size or plan ID moved.
 # The guard is price_table_test.go (w4/m690); scripts/render-pricing-drift.sh

@@ -285,6 +285,7 @@ const (
 	gapMidSize      = "w6/blocked/m332 (cx53 capacity: 2c-8g, 2c-16g, 8c-16g, 12c-24g)"
 	gapLarge        = "w6/blocked/114 (dedicated-vCPU limit: 4c-32g, 8c-64g, 12c-48g, 12c-96g)"
 	gapPostgresSize = "w6/192 (Postgres plans above 4 GB)"
+	gapSandboxLarge = "w41/001 (no sandbox node of 16 vCPU or more: 16c-32g, 32c-64g, 32c-128g)"
 	workflows       = "DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks"
 )
 
@@ -378,10 +379,13 @@ var priceDispositions = map[string]planDisposition{
 	"workflows: 8c-32g": nonGoal(workflows),
 
 	// § Compute > Sandboxes
-	"sandboxes: 1c-2g":  sandboxRates(),
-	"sandboxes: 2c-4g":  sandboxRates(),
-	"sandboxes: 4c-8g":  sandboxRates(),
-	"sandboxes: 8c-16g": sandboxRates(),
+	"sandboxes: 1c-2g":    sandboxRates(),
+	"sandboxes: 2c-4g":    sandboxRates(),
+	"sandboxes: 4c-8g":    sandboxRates(),
+	"sandboxes: 8c-16g":   sandboxRates(),
+	"sandboxes: 16c-32g":  gap(gapSandboxLarge),
+	"sandboxes: 32c-64g":  gap(gapSandboxLarge),
+	"sandboxes: 32c-128g": gap(gapSandboxLarge),
 
 	// § Frequently Asked Questions
 	"faq: How does billing work?": rule("ADR030 §2: a plan fee (pricing.yaml workspace), metered usage and compute"),

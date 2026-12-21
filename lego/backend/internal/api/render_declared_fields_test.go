@@ -70,7 +70,9 @@ func checkBodyInventory(t *testing.T, label string, want []string, got map[strin
 // declaredFieldAllowlist records Render-declared request fields bex answers
 // with something other than "handled" or a named refusal, with the reason.
 // A generic `unknown field` not listed here fails the guard (w5/m146).
-var declaredFieldAllowlist = map[string]string{}
+var declaredFieldAllowlist = map[string]string{
+	"trigger-build-source-build.commitId": "Render's 2026-12-21 pin adds it; until w41/m2 builds the chosen commit, the strict decoder refuses it 400 rather than building the branch head (TestRenderConformanceBuildSources)",
+}
 
 // servedJSONBodyOperations returns the sorted list of served Render operation
 // IDs that declare an application/json request body in doc (excluding

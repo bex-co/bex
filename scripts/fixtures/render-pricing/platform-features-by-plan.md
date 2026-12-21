@@ -80,7 +80,7 @@ Push service metrics to your OpenTelemetry-compatible observability provider.
 | --- | --- |
 | *[Compliance documentation](<https://render.com/docs/certifications-compliance.md>)* | View Render's SOC 2 Type 2 report, ISO 27001 certificate, and internal security policy. Viewing these documents also requires signing an NDA. |
 | *[Audit logs](<https://render.com/docs/audit-logs.md>)* | View and export a history of material actions performed by workspace members. |
-| *[OIDC](<https://render.com/docs/oidc.md>)* | Authenticate Render services with AWS, Google Cloud, Anthropic, and OpenAI using OpenID Connect (OIDC). |
+| *[OIDC](<https://render.com/docs/oidc.md>)* | Authenticate Render services with AWS, Google Cloud, Anthropic, OpenAI, and MongoDB Atlas using OpenID Connect (OIDC). |
 
 *Scale* workspaces and higher also gain access to:
 
@@ -105,4 +105,4 @@ Push service metrics to your OpenTelemetry-compatible observability provider.
 - Increased monthly included amounts of [pipeline minutes](<https://render.com/docs/build-pipeline.md#pipeline-minutes>) and [bandwidth usage](<https://render.com/docs/outbound-bandwidth.md>)
 - Increased retention of past builds for [rollbacks](<https://render.com/docs/rollbacks.md>)
 - Increased retention of historical [service metrics](<https://render.com/docs/service-metrics.md>) and [logs](<https://render.com/docs/logging.md>)
-- Increased per-minute task provisioning for [Render Workflows](<https://render.com/docs/workflows-limits.md#compute-limits>)
+- A higher [workspace rate limit for triggering runs](<https://render.com/docs/workflows-limits.md#api-rate-limits>) in Render Workflows

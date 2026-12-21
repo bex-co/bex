@@ -42,8 +42,8 @@ func TestRenderOpenAPIPinGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(renderOpenAPISource); got != 521405 {
-		t.Fatalf("snapshot size = %d, want 521405", got)
+	if got := len(renderOpenAPISource); got != 525233 {
+		t.Fatalf("snapshot size = %d, want 525233", got)
 	}
 	if got := contract.document.OpenAPI; got != "3.0.2" {
 		t.Fatalf("OpenAPI = %q, want 3.0.2", got)
@@ -51,8 +51,8 @@ func TestRenderOpenAPIPinGuards(t *testing.T) {
 	if got := contract.document.Paths.Len(); got != 178 {
 		t.Fatalf("paths = %d, want 178", got)
 	}
-	if got := len(contract.document.Components.Schemas); got != 171 {
-		t.Fatalf("schemas = %d, want 171", got)
+	if got := len(contract.document.Components.Schemas); got != 172 {
+		t.Fatalf("schemas = %d, want 172", got)
 	}
 	operations, requestBodies := 0, 0
 	for _, item := range contract.document.Paths.Map() {

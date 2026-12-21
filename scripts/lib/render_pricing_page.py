@@ -47,7 +47,7 @@ PRICE_TABLES = (
     ("render-postgres-prices.tsv", ("## Compute", "### Postgres"), ("Compute", "Price", "RAM", "Connections", "Plan ID")),
     ("render-keyvalue-prices.tsv", ("## Compute", "### Key Value"), ("Compute", "Price", "RAM", "Storage", "Connections", "Plan ID")),
     ("render-cron-prices.tsv", ("## Compute", "### Cron Jobs"), ("Compute", "Price", "RAM", "Plan ID")),
-    ("render-workflow-prices.tsv", ("## Compute", "### Workflows"), ("Compute", "Price", "RAM", "Column 4", "Plan ID")),
+    ("render-workflow-prices.tsv", ("## Compute", "### Workflows"), ("Compute", "Price", "RAM", "Memory price", "Plan ID")),
     ("render-sandbox-prices.tsv", ("## Compute", "### Sandboxes"), ("Compute", "Price", "RAM", "Memory price", "Plan ID")),
 )
 
