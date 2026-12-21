@@ -387,13 +387,23 @@ func EnvironmentAllowListOrSeed(entries []IPAllowListEntry) []IPAllowListEntry {
 // rules) restrict nothing, so a member who may create an environment may also
 // state them, as Render's Terraform provider does on every create and update
 // (w9/106). An empty list is deny-all and restricts most of all.
+//
+// Only 0.0.0.0/0 opens the list: it admits every IPv4 source (the only family
+// service hosts publish), and datastore enforcement widens it to ::/0, so it
+// opens both families for datastore members too. ::/0 beside a narrow IPv4
+// range — or alone — still keeps IPv4 sources out, so it bears an ACL.
 func EnvironmentACLBearing(protectedStatus string, networkIsolationEnabled bool, allowList []IPAllowListEntry) bool {
-	return protectedStatus == ProtectedStatusProtected || networkIsolationEnabled || !slices.ContainsFunc(allowList, admitsEverySource)
+	return protectedStatus == ProtectedStatusProtected || networkIsolationEnabled || !slices.ContainsFunc(allowList, admitsAllIPv4)
 }
 
 // admitsEverySource reports whether e is one of the allow-all rules.
 func admitsEverySource(e IPAllowListEntry) bool {
 	return e.CIDRBlock == "0.0.0.0/0" || e.CIDRBlock == "::/0"
+}
+
+// admitsAllIPv4 reports whether e is the IPv4 allow-all rule.
+func admitsAllIPv4(e IPAllowListEntry) bool {
+	return e.CIDRBlock == "0.0.0.0/0"
 }
 
 // EnvironmentLayerCIDRs projects an environment's rule entries onto the flat

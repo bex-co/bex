@@ -851,6 +851,9 @@ func TestACLBearingIgnoresTheAllowAllDefaultAndCountsDenyAll(t *testing.T) {
 		{"explicit deny-all", store.Environment{IPAllowList: []core.IPAllowListEntry{}}, true},
 		{"narrowing list", store.Environment{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}}}, true},
 		{"narrowing plus allow all", store.Environment{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}, {CIDRBlock: "0.0.0.0/0"}}}, false},
+		{"v6 allow all alone", store.Environment{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "::/0"}}}, true},
+		{"v6 allow all beside narrowing v4", store.Environment{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "::/0"}, {CIDRBlock: "10.0.0.0/8"}}}, true},
+		{"narrowing v4 beside v6 allow all", store.Environment{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}, {CIDRBlock: "::/0"}}}, true},
 		{"protected", store.Environment{ProtectedStatus: ProtectedStatusProtected, IPAllowList: core.DefaultEnvironmentAllowList()}, true},
 		{"isolated", store.Environment{NetworkIsolationEnabled: true, IPAllowList: core.DefaultEnvironmentAllowList()}, true},
 	} {

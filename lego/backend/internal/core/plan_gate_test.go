@@ -586,3 +586,32 @@ func TestAuditVisibleFromAfterPlanChange(t *testing.T) {
 		}
 	}
 }
+
+// A list restricts unless 0.0.0.0/0 admits every IPv4 source: services are
+// reached over IPv4 only, and datastore enforcement widens 0.0.0.0/0 to ::/0,
+// so that one entry opens both families everywhere an environment or
+// workspace list is projected. ::/0 alone (or beside a narrow IPv4 range)
+// admits no IPv4 source beyond the narrow entries, so it restricts — the
+// service-side pin (w8/284) already reads it that way.
+func TestRestrictsInboundV6AllowAllAloneRestricts(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		entries   []IPAllowListEntry
+		restricts bool
+	}{
+		{"empty deny-all", nil, true},
+		{"seeded pair", DefaultEnvironmentAllowList(), false},
+		{"v4 allow-all alone", []IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}}, false},
+		{"v6 allow-all alone", []IPAllowListEntry{{CIDRBlock: "::/0"}}, true},
+		{"v6 allow-all beside narrow v4", []IPAllowListEntry{{CIDRBlock: "::/0"}, {CIDRBlock: "203.0.113.4/32"}}, true},
+		{"narrow v4 beside v6 allow-all", []IPAllowListEntry{{CIDRBlock: "203.0.113.4/32"}, {CIDRBlock: "::/0"}}, true},
+		{"narrow v4", []IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}}, true},
+	} {
+		if got := RestrictsInbound(tc.entries); got != tc.restricts {
+			t.Errorf("%s: RestrictsInbound(%v) = %v, want %v", tc.name, tc.entries, got, tc.restricts)
+		}
+		if got := RestrictsServiceInbound(tc.entries); got != tc.restricts {
+			t.Errorf("%s: RestrictsServiceInbound(%v) = %v, want %v", tc.name, tc.entries, got, tc.restricts)
+		}
+	}
+}
