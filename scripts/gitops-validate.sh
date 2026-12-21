@@ -12,6 +12,11 @@
 # (steps skipped with a WARN when absent; CI installs both).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Checks below compare sort, comm and join output with text spelled out here,
+# so they collate as C, as CI's C.UTF-8 does, in every caller's locale and in
+# every script this one runs. Under zh_CN.UTF-8 or en_US.UTF-8, `aliases:`
+# sorts before `aliases-default:` (w5/231).
+export LC_ALL=C
 
 fail=0
 
@@ -2698,7 +2703,7 @@ if [ -f "$EGRESS" ]; then
     || { echo "FAIL: sandbox-egress-allow-all shape is '$allow_all_shape'" >&2; fail=1; }
   allow_all_excepts="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-egress-allow-all") |
-      .spec.egress[1].toCIDRSet[].except[]' "$EGRESS" | LC_ALL=C sort | paste -sd, -)"
+      .spec.egress[1].toCIDRSet[].except[]' "$EGRESS" | sort | paste -sd, -)"
   [ "$allow_all_excepts" = "0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.0.0.0/24,192.168.0.0/16,198.18.0.0/15,224.0.0.0/4,240.0.0.0/4,::1/128,fc00::/7,fe80::/10,ff00::/8" ] \
     || { echo "FAIL: sandbox-egress-allow-all except list drifted: '$allow_all_excepts'" >&2; fail=1; }
   if yq -e \
@@ -2914,7 +2919,7 @@ if [ -f "$EGRESS" ]; then
     || { echo "FAIL: sandbox-credential-broker-gateway-ingress drifted: '$broker_gateway_ingress'" >&2; fail=1; }
   broker_gateway_deny_keys="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-gateway-ingress") |
-      .spec.ingressDeny[].fromEndpoints[]?.matchExpressions[]?.key' "$EGRESS" | LC_ALL=C sort | paste -sd, -)"
+      .spec.ingressDeny[].fromEndpoints[]?.matchExpressions[]?.key' "$EGRESS" | sort | paste -sd, -)"
   [ "$broker_gateway_deny_keys" = "app.bex.co/regime,bex.co/agent-session,bex.co/egress,bex.co/sandbox-group" ] \
     || { echo "FAIL: sandbox-credential-broker-gateway-ingress deny keys drifted: '$broker_gateway_deny_keys'" >&2; fail=1; }
   broker_gateway_deny_ports="$(yq -N \

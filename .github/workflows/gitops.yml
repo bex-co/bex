@@ -195,6 +195,8 @@ jobs:
         env:
           GITOPS_TEST_FILESYSTEM_COLLECTOR: "1"
         run: bash scripts/gitops-validate.sh
+      - name: gitops-validate.sh sorts as C in any locale # w5/231
+        run: bash scripts/gitops-validate-locale.test.sh
       - name: Argo CD DaemonSet health check in the pinned Argo CD image # w6/m518
         run: bash scripts/argocd-daemonset-health.test.sh
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
