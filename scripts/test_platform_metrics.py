@@ -231,6 +231,22 @@ def verify_kube_state_metrics_lists(resources):
         f"The allowlist filters custom resource metrics too, and drops {sorted(custom - set(allowed[0]))}"
 
 
+def verify_info_metrics_have_samples(resources):
+    """kube-state-metrics sends no sample for an Info whose own labelsFromPath
+    yields nothing (registry_factory.go, compiledInfo.values), so a rule
+    joining it never fires (w27/003). One label must come from a field that
+    every object has."""
+    always = [["metadata", field] for field in ("uid", "name", "namespace", "creationTimestamp")]
+    for family in custom_resource_families(resources):
+        for metric in family["metrics"]:
+            if metric["each"]["type"] != "Info":
+                continue
+            labels = metric["each"]["info"].get("labelsFromPath") or {}
+            assert any(path in always for path in labels.values()), \
+                f'{family["metricNamePrefix"]}_{metric["name"]} needs a label of its own that every object has, such as ' \
+                f"uid: [metadata, uid], or it has no sample; it sets {labels}"
+
+
 def verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources):
     """A failed scale-up names its cause (w10/m1183). Prometheus scrapes the
     Service the locked autoscaler chart renders, the autoscaler exports its
@@ -704,6 +720,7 @@ def main():
             verify_datastore_activity_scrapes(prometheus)
             verify_sandbox_pod_scrape(prometheus)
             verify_kube_state_metrics_lists(resources)
+            verify_info_metrics_have_samples(resources)
             verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources)
             (temporary / "platform_gitops_expected.yml").write_text(config["platform_gitops_expected.yml"])
             fixture = {

@@ -1660,12 +1660,16 @@ groups:
         annotations:
           summary: "{{ $labels.namespace }}/{{ $labels.cnpg_io_cluster }} has no completed base backup in >26h"
           description: "Newest completed CNPG Backup is over 26h old, or none is visible. Runbook: docs/ADR031-platform-data-backup.md#base-backup-age"
+      # CNPG fails every backup of a suspended (hibernated) cluster, so one is
+      # quiet while suspended and for 26h after, until its next nightly backup.
       - alert: TenantPostgresBaseBackupStale
         expr: |
           (
             (time() - max by (namespace, cnpg_io_cluster) (bex_cnpg_backup_stopped_at_seconds{phase="completed"})) > (26 * 3600)
           )
           unless on(namespace, cnpg_io_cluster) bex:platform_database_backup_expected
+          unless on(namespace, cnpg_io_cluster)
+            last_over_time(bex_cnpg_cluster_info{hibernation="on"}[26h])
           and on(namespace, cnpg_io_cluster) bex_cnpg_cluster_info
         for: 30m
         labels:

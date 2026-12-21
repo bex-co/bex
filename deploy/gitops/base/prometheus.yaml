@@ -189,12 +189,18 @@ spec:
                       namespace: [metadata, namespace]
                       cnpg_io_cluster: [metadata, name]
                     metrics:
+                      # The exporter sends no sample for an Info without a
+                      # label of its own, whatever the resource's labels are:
+                      # hence uid (w27/003). hibernation is "on" while the
+                      # database is suspended, when CNPG refuses backups.
                       - name: info
                         help: "Existing CNPG Clusters."
                         each:
                           type: Info
                           info:
-                            labelsFromPath: {}
+                            labelsFromPath:
+                              uid: [metadata, uid]
+                              hibernation: [metadata, annotations, cnpg.io/hibernation]
                   # A failed scale-up names its cause (w10/m1183): CAPH marks
                   # ServerCreateSucceeded False when Hetzner refuses a server,
                   # and the message quotes Hetzner's error ("error during

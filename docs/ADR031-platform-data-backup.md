@@ -361,10 +361,12 @@ Fresh plugin backups and explicit point-in-time restores passed for both a dispo
 
 ### Base-backup age
 
-WAL archiving and base backups fail independently: the Barman Cloud plugin can keep archiving WAL while every nightly base backup fails, which keeps PITR possible but makes each restore replay ever more WAL. `PlatformDatabaseBackupStale` only reads archiver time, so base backups have their own signal. kube-state-metrics exports every CNPG `Backup` object as `bex_cnpg_backup_stopped_at_seconds{namespace, cnpg_io_cluster, phase}` and every `Cluster` as `bex_cnpg_cluster_info` (custom-resource-state in `deploy/gitops/base/prometheus.yaml`).
+WAL archiving and base backups fail independently: the Barman Cloud plugin can keep archiving WAL while every nightly base backup fails, which keeps PITR possible but makes each restore replay ever more WAL. `PlatformDatabaseBackupStale` only reads archiver time, so base backups have their own signal. kube-state-metrics exports every CNPG `Backup` object as `bex_cnpg_backup_stopped_at_seconds{namespace, cnpg_io_cluster, phase}` and every `Cluster` as `bex_cnpg_cluster_info{namespace, cnpg_io_cluster, uid}`, with `hibernation="on"` while it is suspended (custom-resource-state in `deploy/gitops/base/prometheus.yaml`).
 
 - **Platform clusters** (`bex:platform_database_backup_expected`): critical when the newest `phase="completed"` Backup is older than 26h **or none is visible at all** — so a broken export or an RBAC regression pages instead of reading healthy.
 - **Tenant clusters**: warning when a cluster that still exists has completed backups before and none in 26h. Clusters without backups (Free) have no Backup objects and never alert; Backup objects outliving a deleted Cluster (CNPG's default `backupOwnerReference: none`) are excluded by the `bex_cnpg_cluster_info` join.
+  - **A suspended database is quiet** while suspended and for 26h after it resumes: CloudNativePG fails every backup of a hibernated cluster ("cannot backup a hibernated cluster"), and its next nightly backup comes within a day of the resume.
+  - **This alert could not fire before 2026-12-20 (w27/003).** kube-state-metrics sends no sample for an `Info` metric without a label of its own, so `bex_cnpg_cluster_info` was empty from the day it was added. `uid` is that label, and `scripts/test_platform_metrics.py` fails an `Info` that has none.
 
 First checks: `kubectl -n <ns> get backups.postgresql.cnpg.io -l cnpg.io/cluster=<cluster> --sort-by=.status.stoppedAt` (the newest Backup's `status.error`), `kubectl -n <ns> get scheduledbackups`, then the plugin sidecar logs on the primary. A manual on-demand backup (`docs/ADR031-platform-data-backup.md` §bex-db) proves the path once the cause is fixed.
 

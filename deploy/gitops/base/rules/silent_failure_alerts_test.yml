@@ -128,17 +128,17 @@ tests:
   input_series:
   - series: bex_cnpg_backup_stopped_at_seconds{name="backup-7",namespace="tea-a",cnpg_io_cluster="dpg-a",phase="completed"}
     values: -95400x90
-  - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a"}
+  - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a",uid="dpg-a-uid"}
     values: 1x90
   - series: bex_cnpg_backup_stopped_at_seconds{name="backup-8",namespace="tea-b",cnpg_io_cluster="dpg-b",phase="completed"}
     values: -95400x90
   - series: bex_cnpg_backup_stopped_at_seconds{name="backup-9",namespace="tea-c",cnpg_io_cluster="dpg-c",phase="completed"}
     values: -1800x90
-  - series: bex_cnpg_cluster_info{namespace="tea-c",cnpg_io_cluster="dpg-c"}
+  - series: bex_cnpg_cluster_info{namespace="tea-c",cnpg_io_cluster="dpg-c",uid="dpg-c-uid"}
     values: 1x90
   - series: bex_cnpg_backup_stopped_at_seconds{name="backup-10",namespace="bex-system",cnpg_io_cluster="bex-db",phase="completed"}
     values: -95400x90
-  - series: bex_cnpg_cluster_info{namespace="bex-system",cnpg_io_cluster="bex-db"}
+  - series: bex_cnpg_cluster_info{namespace="bex-system",cnpg_io_cluster="bex-db",uid="bex-db-uid"}
     values: 1x90
   alert_rule_test:
   - eval_time: 45m
@@ -150,6 +150,36 @@ tests:
         severity: warning
       exp_annotations:
         summary: Tenant database tea-a/dpg-a has no completed base backup in >26h
+        description: 'No completed base backup in over 26h for a backed-up tenant database. Runbook: docs/ADR031-platform-data-backup.md#base-backup-age'
+- name: 'tenant base backups: a suspended database is quiet, and a resumed one until its next nightly backup is overdue'
+  interval: 5m
+  input_series:
+  - series: bex_cnpg_backup_stopped_at_seconds{name="backup-11",namespace="tea-d",cnpg_io_cluster="dpg-d",phase="completed"}
+    values: -200000x400
+  - series: bex_cnpg_backup_stopped_at_seconds{name="backup-12",namespace="tea-d",cnpg_io_cluster="dpg-d",phase="failed"}
+    values: '0x400'
+  - series: bex_cnpg_cluster_info{namespace="tea-d",cnpg_io_cluster="dpg-d",uid="dpg-d-uid",hibernation="on"}
+    values: 1x400
+  # Resumed after 1h; its last suspended sample leaves the 26h window at 27h.
+  - series: bex_cnpg_backup_stopped_at_seconds{name="backup-13",namespace="tea-e",cnpg_io_cluster="dpg-e",phase="completed"}
+    values: -200000x400
+  - series: bex_cnpg_cluster_info{namespace="tea-e",cnpg_io_cluster="dpg-e",uid="dpg-e-uid",hibernation="on"}
+    values: 1x12 stale
+  - series: bex_cnpg_cluster_info{namespace="tea-e",cnpg_io_cluster="dpg-e",uid="dpg-e-uid"}
+    values: _x13 1x387
+  alert_rule_test:
+  - eval_time: 26h
+    alertname: TenantPostgresBaseBackupStale
+    exp_alerts: []
+  - eval_time: 28h
+    alertname: TenantPostgresBaseBackupStale
+    exp_alerts:
+    - exp_labels:
+        namespace: tea-e
+        cnpg_io_cluster: dpg-e
+        severity: warning
+      exp_annotations:
+        summary: Tenant database tea-e/dpg-e has no completed base backup in >26h
         description: 'No completed base backup in over 26h for a backed-up tenant database. Runbook: docs/ADR031-platform-data-backup.md#base-backup-age'
 - name: unschedulable tenant serving pods page; Job pods and short blips do not
   interval: 1m
