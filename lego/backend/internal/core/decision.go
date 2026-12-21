@@ -218,6 +218,11 @@ const (
 	// upgraded (postgres free-expiry, ADR009). A billing-blocked resume names
 	// dunning instead — the verb checks billing before expiry.
 	PrecondExpired = "expired"
+	// The Postgres recovery's restore failed: the database is terminal until
+	// deleted, and every lifecycle and config verb refuses it with 409
+	// POSTGRES_RECOVERY_FAILED before its state, billing and expiry checks
+	// (ADR009). Inspection and delete stay open.
+	PrecondRecoveryFailed = "recovery_failed"
 	// The verb needs a paid plan: shell sessions attach to running instances,
 	// which Render serves on paid compute only (apps shell, w4/726).
 	PrecondPaidPlanRequired = "paid_plan_required"
