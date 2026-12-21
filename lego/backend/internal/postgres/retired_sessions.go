@@ -45,8 +45,9 @@ import (
 // The delete waits for that, bounded by retiredSessionsTimeout, on the primary
 // and then on each read replica, which replays the retirement from the
 // primary's WAL (no URL reaches an HA standby). The wait never fails the
-// delete: the retirement has committed, and a database that cannot be queried
-// (suspended, creating) has no session to end.
+// delete: the retirement has committed, a database that holds no session
+// (suspended, never provisioned) has none to end, and an instance it cannot
+// reach is logged.
 var (
 	retiredSessionsTimeout      = 15 * time.Second
 	retiredSessionsPollInterval = time.Second
@@ -85,12 +86,16 @@ LEFT JOIN (
 // replicas once each has applied the retirement, logging what it could not
 // end. It runs after the retirement commits and outlives the request.
 func (s *Service) endRetiredSessions(ctx context.Context, d *appv1alpha1.Database, role string) {
-	if !appv1alpha1.ValidPostgresIdentifier(role) || appv1alpha1.ReservedPostgresRole(role) || requireQueryable(d) != nil {
+	if !appv1alpha1.ValidPostgresIdentifier(role) || appv1alpha1.ReservedPostgresRole(role) {
+		return
+	}
+	log := slog.With("database", d.Name, "role", role)
+	if reason := sessionlessReason(d); reason != "" {
+		log.InfoContext(ctx, "retired postgres login: not ending its sessions", "reason", reason)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retiredSessionsTimeout)
 	defer cancel()
-	log := slog.With("database", d.Name, "role", role)
 	uri, err := s.databaseURI(ctx, d)
 	if err != nil {
 		log.WarnContext(ctx, "retired postgres login: no connection Secret to end its sessions with", "err", err)
@@ -113,6 +118,21 @@ func (s *Service) endRetiredSessions(ctx context.Context, d *appv1alpha1.Databas
 			log.InfoContext(ctx, "retired postgres login: ended its sessions", "instance", instance.name, "sessions", ended)
 		}
 	}
+}
+
+// sessionlessReason names why d holds no session to end, or is "" when it
+// may hold some. It is not requireQueryable: d is the delete's own write, a
+// generation ahead of its Ready condition until the operator observes it, and
+// requireQueryable reads that as a restart (w8-routine/476). An instance the
+// poll cannot reach is logged there.
+func sessionlessReason(d *appv1alpha1.Database) string {
+	switch {
+	case d.Spec.Suspended:
+		return "suspended"
+	case !d.Status.Provisioned:
+		return "never provisioned"
+	}
+	return ""
 }
 
 // endSessionsAt polls one instance until sqlEndRetiredSessions reports the

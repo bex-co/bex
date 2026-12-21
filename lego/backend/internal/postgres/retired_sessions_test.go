@@ -27,8 +27,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -108,12 +111,14 @@ func newRetiredSessionsFixture(t *testing.T, rotated bool) *retiredSessionsFixtu
 
 	name := "dpg-rs-" + n
 	f.db = &appv1alpha1.Database{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{core.LabelTenant: "tea-rs"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Generation: 1, Labels: map[string]string{core.LabelTenant: "tea-rs"}},
 		Spec: appv1alpha1.DatabaseSpec{
 			Name: name, Plan: "1c-2g", DatabaseName: f.dbname, DatabaseUser: f.owner,
 			Users: []appv1alpha1.DatabaseUser{{Name: f.reader, SecretName: name + "-user-reader"}},
 		},
-		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, Provisioned: true},
+		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, Provisioned: true, Conditions: []metav1.Condition{{
+			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: appv1alpha1.ReasonProvisioned, ObservedGeneration: 1,
+		}}},
 	}
 	if rotated {
 		f.db.Spec.Users = append(f.db.Spec.Users, appv1alpha1.DatabaseUser{Name: f.rotated, SecretName: name + "-user-rotated", OwnerPrivileges: true})
@@ -127,9 +132,39 @@ func newRetiredSessionsFixture(t *testing.T, rotated bool) *retiredSessionsFixtu
 	for _, u := range f.db.Spec.Users {
 		objs = append(objs, newPostgresUserSecret("default", u.SecretName, u.Name, f.passwords[u.Name]))
 	}
-	f.svc, _ = newService(objs...)
+	f.svc = newGenerationService(objs...)
 	f.svc.Authz = allowAllRelations{}
 	return f
+}
+
+// newGenerationService is newService on a client that, as the API server does
+// and the fake client does not, moves a Database to its next
+// metadata.generation on each write that changes its spec. The write's answer
+// is then a generation ahead of its Ready condition until the operator
+// observes it, which is what a delete holds when it ends the sessions
+// (w8-routine/476).
+func newGenerationService(objs ...client.Object) *Service {
+	cl := fake.NewClientBuilder().WithScheme(postgresResourceScheme()).WithObjects(objs...).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			d, ok := obj.(*appv1alpha1.Database)
+			if !ok {
+				return c.Patch(ctx, obj, patch, opts...)
+			}
+			var before appv1alpha1.Database
+			if err := c.Get(ctx, client.ObjectKeyFromObject(d), &before); err != nil {
+				return err
+			}
+			if err := c.Patch(ctx, d, patch, opts...); err != nil {
+				return err
+			}
+			if apiequality.Semantic.DeepEqual(before.Spec, d.Spec) {
+				return nil
+			}
+			d.Generation = before.Generation + 1
+			return c.Update(ctx, d)
+		},
+	}).Build()
+	return &Service{Base: &core.Base{Client: cl, Namespace: "default"}}
 }
 
 func (f *retiredSessionsFixture) uri(role string) string {
@@ -319,14 +354,20 @@ func TestADeleteAnswersWhenTheRetirementIsLate(t *testing.T) {
 
 // endRetiredSessions asks the primary until it reports the retirement, then
 // each read replica with an internal host, and dials nothing for a database
-// that cannot be queried or a role bex never projects.
+// that holds no session or a role bex never projects. The database it is
+// handed is the delete's own write, a generation ahead of its Ready
+// condition, which reads as restarting: that still holds sessions to end
+// (w8-routine/476).
 func TestEndRetiredSessionsAsksThePrimaryThenEachReplica(t *testing.T) {
 	shortenRetiredSessionsWait(t, 5*time.Second)
 	db := &appv1alpha1.Database{
-		ObjectMeta: metav1.ObjectMeta{Name: "dpg-rs", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-rs", Namespace: "default", Generation: 2},
 		Spec:       appv1alpha1.DatabaseSpec{Plan: "1c-2g"},
 		Status: appv1alpha1.DatabaseStatus{
 			Phase: appv1alpha1.DBPhaseReady, Provisioned: true, SecretName: "dpg-rs-app",
+			Conditions: []metav1.Condition{{
+				Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: appv1alpha1.ReasonProvisioned, ObservedGeneration: 1,
+			}},
 			ReadReplicaStatuses: []appv1alpha1.DatabaseReadReplicaStatus{
 				{Name: "a", InternalHost: "dpg-rs-ro-a.default.svc"},
 				{Name: "b"}, // not provisioned: no host yet
@@ -371,6 +412,9 @@ func TestEndRetiredSessionsAsksThePrimaryThenEachReplica(t *testing.T) {
 		"a suspended database": {mutate: func(d *appv1alpha1.Database) { d.Spec.Suspended = true }, role: "reader"},
 		"a database being created": {mutate: func(d *appv1alpha1.Database) {
 			d.Status.Phase, d.Status.Provisioned = appv1alpha1.DBPhaseProvisioning, false
+		}, role: "reader"},
+		"a database that failed to provision": {mutate: func(d *appv1alpha1.Database) {
+			d.Status.Phase, d.Status.Provisioned = appv1alpha1.DBPhaseFailed, false
 		}, role: "reader"},
 		"a reserved role":       {role: "streaming_replica"},
 		"an invalid identifier": {role: "Reader'; --"},
