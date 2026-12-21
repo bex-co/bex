@@ -1,9 +1,25 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { SvgLineChart, EmptyChart, ChartLegend } from "../svg-line-chart";
 import type { ChartInstanceActions } from "../chart-instance-menu";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
+import { measureChart } from "@/test/chart-drag";
+
+// Counts the time axis's renders: it draws with the chart's other still
+// layers, so a render of it is a render of them.
+const axisRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../chart-time-axis", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../chart-time-axis")>();
+  return {
+    ...actual,
+    ChartTimeAxis: (props: ComponentProps<typeof actual.ChartTimeAxis>) => {
+      axisRenders.count++;
+      return <actual.ChartTimeAxis {...props} />;
+    },
+  };
+});
 
 const POINTS = [
   { timestamp: "2026-07-06T09:00:00Z", value: 1 },
@@ -467,5 +483,68 @@ describe("SvgLineChart viewDomain", () => {
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
     fireEvent.doubleClick(chart);
     expect(onDoubleClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+// w36/m1150: hovering a line chart redraws its crosshair, not its series.
+describe("SvgLineChart hover", () => {
+  const T0 = Date.parse("2026-07-06T09:00:00Z");
+  const series = ["a", "b", "c"].map((label, j) => ({
+    label,
+    color: `var(--chart-${j + 1})`,
+    points: Array.from({ length: 30 }, (_, i) => ({
+      timestamp: new Date(T0 + i * 30_000).toISOString(),
+      value: (i * (j + 1)) % 7,
+    })),
+  }));
+  const crosshairX = (container: HTMLElement) =>
+    container
+      .querySelector('svg line[y1][stroke="var(--border)"]:last-of-type')
+      ?.getAttribute("x1");
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("re-renders none of its still layers and reads the chart's box once per hover", () => {
+    const { container } = render(<SvgLineChart unit="cpu" series={series} />);
+    const svg = measureChart(screen.getByRole("img"));
+    const box = vi.mocked(svg.getBoundingClientRect);
+    const paths = container.querySelectorAll("svg path");
+    const axis = axisRenders.count;
+
+    const seen = new Set<string | null | undefined>();
+    for (const x of [50, 150, 250, 350, 450, 550]) {
+      fireEvent.pointerMove(svg, { clientX: x, clientY: 90 });
+      seen.add(
+        container.querySelector("svg circle[r]")?.getAttribute("cx") ?? null,
+      );
+    }
+    expect(seen.size).toBe(6);
+    expect(crosshairX(container)).toBeDefined();
+    expect(axisRenders.count).toBe(axis);
+    expect(box).toHaveBeenCalledTimes(1);
+    // The same series path elements, untouched.
+    expect(container.querySelectorAll("svg path")).toEqual(paths);
+
+    // Leaving forgets the box: the page may scroll before the next hover.
+    fireEvent.pointerLeave(svg);
+    fireEvent.pointerMove(svg, { clientX: 300, clientY: 90 });
+    expect(box).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event("scroll"));
+    fireEvent.pointerMove(svg, { clientX: 310, clientY: 90 });
+    expect(box).toHaveBeenCalledTimes(3);
+    expect(axisRenders.count).toBe(axis);
+  });
+
+  it("does not keep an unmeasured box, so a chart measured mid-hover tracks the pointer", () => {
+    const { container } = render(<SvgLineChart unit="cpu" series={series} />);
+    const svg = screen.getByRole("img");
+    const dotX = () =>
+      Number(container.querySelector("svg circle[r]")?.getAttribute("cx"));
+    // With no box yet the pointer reads as the first sample's.
+    fireEvent.pointerMove(svg, { clientX: 590, clientY: 90 });
+    expect(dotX()).toBeLessThan(100);
+    measureChart(svg);
+    fireEvent.pointerMove(svg, { clientX: 590, clientY: 90 });
+    expect(dotX()).toBeGreaterThan(500);
   });
 });

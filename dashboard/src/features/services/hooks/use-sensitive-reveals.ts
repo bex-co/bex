@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 
 export type RevealKind = "env" | "file";
 
 export interface SensitiveReveals {
-  /** The revealed plaintext, or undefined while the value is still masked. */
+  /**
+   * The revealed plaintext, or undefined while the value is still masked.
+   * The same function until a value is revealed or masked, so a memo can
+   * depend on it.
+   */
   value: (kind: RevealKind, name: string) => string | undefined;
   /** True while this one value's reveal request is in flight. */
   busy: (kind: RevealKind, name: string) => boolean;
@@ -14,11 +18,15 @@ export interface SensitiveReveals {
   clear: (kind?: RevealKind) => void;
 }
 
+type RevealedValues = Readonly<Record<string, string>>;
+
 type RevealStore = {
   generation: number;
-  values: Record<string, string>;
+  values: RevealedValues;
   pending: string | null;
 };
+
+const NO_VALUES: RevealedValues = {};
 
 /**
  * Reveal state for the masked env-var and secret-file rows. Both kinds are one
@@ -41,10 +49,16 @@ export function useSensitiveReveals(
   const active =
     canViewSensitive && store.generation === generation
       ? store
-      : { generation, values: {}, pending: null };
+      : { generation, values: NO_VALUES, pending: null };
+
+  const values = active.values;
+  const value = useCallback(
+    (kind: RevealKind, name: string) => values[`${kind}:${name}`],
+    [values],
+  );
 
   return {
-    value: (kind, name) => active.values[`${kind}:${name}`],
+    value,
     busy: (kind, name) => active.pending === `${kind}:${name}`,
     clear: (kind) =>
       setStore((current) => {

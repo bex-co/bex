@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 
 vi.mock("@/common/components/code-block", () => ({
   CodeBlock: ({
@@ -151,16 +151,51 @@ describe("MarkdownRenderer", () => {
   });
 });
 
-const parse = vi.hoisted(() => vi.fn());
-vi.mock("react-markdown", async (importOriginal) => {
-  const { default: Markdown } =
-    await importOriginal<typeof import("react-markdown")>();
+// remark-parse's attacher runs once per processor it configures, and its
+// parser once per document parsed.
+const { configure, parse } = vi.hoisted(() => ({
+  configure: vi.fn(),
+  parse: vi.fn(),
+}));
+vi.mock("remark-parse", async (importOriginal) => {
+  const { default: remarkParse } =
+    await importOriginal<typeof import("remark-parse")>();
   return {
-    default: (props: React.ComponentProps<typeof Markdown>) => {
-      parse(props.children);
-      return <Markdown {...props} />;
+    default: function (this: { parser: (doc: string) => unknown }) {
+      configure();
+      remarkParse.call(this as never);
+      const parser = this.parser;
+      this.parser = (doc) => {
+        parse(doc);
+        return parser(doc);
+      };
     },
   };
+});
+
+describe("the Markdown processor", () => {
+  it("is configured once, not on every render", () => {
+    const built = configure.mock.calls.length;
+    expect(built).toBeLessThanOrEqual(1);
+    const { rerender } = render(<MarkdownRenderer content="one" />);
+    rerender(<MarkdownRenderer content="two **bold**" />);
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
+    rerender(<MarkdownRenderer content="| a |\n| - |\n| 1 |" />);
+    render(<MarkdownRenderer streaming content={"a\n\nb\n\nc"} />);
+    expect(configure).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts no hast node on the rendered elements", () => {
+    const { container } = render(
+      <MarkdownRenderer content={"# Title\n\n[link](https://example.com)"} />,
+    );
+    expect(container.querySelector("[node]")).toBeNull();
+  });
+
+  it("leaves a tel: link as text, as it always rendered", () => {
+    render(<MarkdownRenderer content="[call](tel:+15550100)" />);
+    expect(screen.getByText("call").closest("a")).toBeNull();
+  });
 });
 
 describe("streaming Markdown", () => {
@@ -204,5 +239,74 @@ describe("streaming Markdown", () => {
     ).toBeNull();
     rerender(<MarkdownRenderer content={content} />);
     expect(markup()).toBe(streaming);
+  });
+});
+
+describe("a long streaming chunk", () => {
+  // One paragraph with no blank line: the whole text is the trailing chunk.
+  const long = (n: number) => "word ".repeat(n).trim();
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("re-parses at most every 200 ms and settles on the exact final text", () => {
+    vi.useFakeTimers();
+    // 3,499 characters, then 4,999: the chunk crosses 4,000 and still
+    // shows at once.
+    const { container, rerender } = render(
+      <MarkdownRenderer streaming content={long(700)} />,
+    );
+    rerender(<MarkdownRenderer streaming content={long(1_000)} />);
+    expect(container.textContent).toBe(long(1_000));
+    parse.mockClear();
+    for (let n = 1_001; n <= 1_010; n++) {
+      rerender(<MarkdownRenderer streaming content={long(n)} />);
+      act(() => vi.advanceTimersByTime(50));
+    }
+    // 10 flushes 50 ms apart: the first at once, then one per 200 ms.
+    expect(parse.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(parse.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(container.textContent).not.toBe(long(1_010));
+
+    parse.mockClear();
+    rerender(<MarkdownRenderer streaming content={long(1_011)} />);
+    act(() => vi.advanceTimersByTime(250));
+    expect(container.textContent).toBe(long(1_011));
+
+    // Settling shows the final text in the same render, with no timer.
+    parse.mockClear();
+    rerender(<MarkdownRenderer streaming content={long(1_012)} />);
+    rerender(<MarkdownRenderer content={long(1_012)} />);
+    expect(container.textContent).toBe(long(1_012));
+    expect(parse).toHaveBeenLastCalledWith(long(1_012));
+  });
+
+  it("re-parses a short streaming chunk on every change", () => {
+    const { container, rerender } = render(
+      <MarkdownRenderer streaming content={long(10)} />,
+    );
+    parse.mockClear();
+    for (let n = 11; n <= 15; n++) {
+      rerender(<MarkdownRenderer streaming content={long(n)} />);
+      expect(container.textContent).toBe(long(n));
+    }
+    expect(parse).toHaveBeenCalledTimes(5);
+  });
+
+  it("re-parses only the long trailing chunk on a delay, not settled ones", () => {
+    vi.useFakeTimers();
+    const head = "Settled paragraph.\n\n";
+    const { container, rerender } = render(
+      <MarkdownRenderer streaming content={head + long(1_000)} />,
+    );
+    rerender(<MarkdownRenderer streaming content={head + long(1_001)} />);
+    act(() => vi.advanceTimersByTime(0));
+    parse.mockClear();
+    rerender(<MarkdownRenderer streaming content={head + long(1_002)} />);
+    expect(parse).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(200));
+    expect(parse.mock.calls).toEqual([[long(1_002)]]);
+    expect(container.textContent).toBe("Settled paragraph." + long(1_002));
   });
 });

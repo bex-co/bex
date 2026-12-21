@@ -1,4 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
@@ -75,6 +83,7 @@ import {
 } from "@/features/services/components/env-rows-skeleton";
 import { REPRESENTATIVE_ENV_ROWS } from "@/features/services/lib/env-lists";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import {
   hasGraphQLErrorCode,
@@ -174,10 +183,7 @@ import { ExternalUrlWarning } from "./external-url-warning";
 import { DatastoreUrlPicker } from "./datastore-url-picker";
 import type { DatastoreUrlScope } from "@/features/services/lib/datastore-url";
 import { OidcRecommendation } from "./oidc-recommendation";
-import {
-  detectOidcProviders,
-  type OidcRow,
-} from "@/features/services/lib/oidc-recommendation";
+import { recommendedOidcProviders } from "@/features/services/lib/oidc-recommendation";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import {
   defaultSaveChoice,
@@ -793,12 +799,13 @@ export function EnvironmentEditor({
       (oidcRecommendation === "readOnly" &&
         capabilities.denied("can_create"))) &&
     oidc.providers.length > 0;
-  const oidcFound = (rows: readonly OidcRow[], isFile: boolean) =>
-    detectOidcProviders(rows, { isFile }).filter((provider) =>
-      oidc.providers.includes(provider),
-    );
-  const shownValue = (kind: RevealKind, name: string) =>
-    sensitiveDenied ? null : (reveals.value(kind, name) ?? null);
+  // The values the read view shows: none for a member who may not read them.
+  const readRevealed = reveals.value;
+  const shownValue = useCallback(
+    (kind: RevealKind, name: string) =>
+      sensitiveDenied ? null : (readRevealed(kind, name) ?? null),
+    [sensitiveDenied, readRevealed],
+  );
   // Each draft as its card shows it: a member who may no longer read values
   // loses the ones loaded to show them, as the read view's reveals are lost.
   const shownEnvDraft = useMemo(
@@ -813,32 +820,48 @@ export function EnvironmentEditor({
         : filesDraft,
     [filesDraft, sensitiveDenied],
   );
-  const envOidc = recommendOidc
-    ? oidcFound(
-        shownEnvDraft
-          ? shownEnvDraft.rows
-          : sortedEnvKeys.map(({ key }) => ({
-              key,
-              value: shownValue("env", key),
-            })),
-        false,
-      )
-    : [];
-  const filesOidc = recommendOidc
-    ? oidcFound(
-        shownFilesDraft
-          ? shownFilesDraft.rows.map(({ name, content, deleted }) => ({
-              key: name,
-              value: content,
-              deleted,
-            }))
-          : sortedSecretFileNames.map(({ name }) => ({
-              key: name,
-              value: shownValue("file", name),
-            })),
-        true,
-      )
-    : [];
+  const envOidc = useMemo(
+    () =>
+      recommendOidc
+        ? recommendedOidcProviders(
+            shownEnvDraft
+              ? shownEnvDraft.rows
+              : sortedEnvKeys.map(({ key }) => ({
+                  key,
+                  value: shownValue("env", key),
+                })),
+            { isFile: false },
+            oidc.providers,
+          )
+        : [],
+    [recommendOidc, shownEnvDraft, sortedEnvKeys, shownValue, oidc.providers],
+  );
+  const filesOidc = useMemo(
+    () =>
+      recommendOidc
+        ? recommendedOidcProviders(
+            shownFilesDraft
+              ? shownFilesDraft.rows.map(({ name, content, deleted }) => ({
+                  key: name,
+                  value: content,
+                  deleted,
+                }))
+              : sortedSecretFileNames.map(({ name }) => ({
+                  key: name,
+                  value: shownValue("file", name),
+                })),
+            { isFile: true },
+            oidc.providers,
+          )
+        : [],
+    [
+      recommendOidc,
+      shownFilesDraft,
+      sortedSecretFileNames,
+      shownValue,
+      oidc.providers,
+    ],
+  );
   // Menu items mirror their trigger's disabled state; see AddVariableMenu.
   // Nothing to export is not an export: an empty list disables it too.
   const exportDisabled =
@@ -1504,6 +1527,25 @@ export function EnvironmentEditor({
     }
   }
 
+  // Each row's handlers keep one identity across renders and take the row
+  // (or its id) back, so the memoized rows a keystroke leaves alone do not
+  // re-render: only the row typed into does (w36/m1150).
+  const changeEnvRow = useStableHandler(updateEnvRow);
+  const loadEnvValue = useStableHandler(loadValue);
+  const pasteEnvRow = useStableHandler(pasteVariables);
+  const changeFileRow = useStableHandler(updateFileRow);
+  const pasteFileRow = useStableHandler(pasteFiles);
+  const loadFileContent = useStableHandler((row: SecretFileDraftRow) => {
+    void loadContent(row, (err) => revealFailed("file", err));
+  });
+  const openFileContent = useStableHandler((rowID: string) => {
+    if (!createDenied) setContentRowID(rowID);
+  });
+  const toggleReveal = useStableHandler((kind: RevealKind, name: string) => {
+    if (!sensitiveDenied) reveals.toggle(kind, name);
+  });
+  const readReveal = useStableHandler(readFresh);
+
   return (
     <div className="space-y-6">
       {showRestoredBanner ? (
@@ -1671,24 +1713,23 @@ export function EnvironmentEditor({
                 revealDisabled={sensitiveDenied}
                 revealReason={sensitiveReason}
                 loadingValue={loadingRows.includes(loadKey("env", row.id))}
-                onLoadValue={() => loadValue(row)}
-                onChange={(update) => updateEnvRow(row.id, update)}
-                onPasteEntries={(entries) => pasteVariables(row.id, entries)}
+                onLoadValue={loadEnvValue}
+                onRowChange={changeEnvRow}
+                onPasteEntries={pasteEnvRow}
               />
             ))
           : sortedEnvKeys.map(({ id, key }) => (
               <SensitiveViewItem
                 key={id}
+                kind="env"
                 name={key}
                 blueprintNote={blueprintManagedKeys.has(key)}
                 value={sensitiveDenied ? undefined : reveals.value("env", key)}
                 loading={reveals.busy("env", key)}
                 revealDisabled={sensitiveDenied}
                 revealReason={sensitiveReason}
-                onToggle={() => {
-                  if (!sensitiveDenied) reveals.toggle("env", key);
-                }}
-                onRead={() => readFresh("env", key)}
+                onToggle={toggleReveal}
+                onRead={readReveal}
               />
             ))}
       </EnvironmentSection>
@@ -1814,19 +1855,16 @@ export function EnvironmentEditor({
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
                 loadingContent={loadingRows.includes(loadKey("files", row.id))}
-                onLoadContent={() =>
-                  void loadContent(row, (err) => revealFailed("file", err))
-                }
-                onChange={(update) => updateFileRow(row.id, update)}
-                onPasteEntries={(entries) => pasteFiles(row.id, entries)}
-                onContent={() => {
-                  if (!createDenied) setContentRowID(row.id);
-                }}
+                onLoadContent={loadFileContent}
+                onRowChange={changeFileRow}
+                onPasteEntries={pasteFileRow}
+                onContent={openFileContent}
               />
             ))
           : sortedSecretFileNames.map(({ id, name }) => (
               <SensitiveViewItem
                 key={id}
+                kind="file"
                 name={name}
                 value={
                   sensitiveDenied ? undefined : reveals.value("file", name)
@@ -1834,10 +1872,8 @@ export function EnvironmentEditor({
                 loading={reveals.busy("file", name)}
                 revealDisabled={sensitiveDenied}
                 revealReason={sensitiveReason}
-                onToggle={() => {
-                  if (!sensitiveDenied) reveals.toggle("file", name);
-                }}
-                onRead={() => readFresh("file", name)}
+                onToggle={toggleReveal}
+                onRead={readReveal}
               />
             ))}
       </EnvironmentSection>
@@ -2317,7 +2353,8 @@ function ManifestManagedNote() {
   );
 }
 
-function SensitiveViewItem({
+const SensitiveViewItem = memo(function SensitiveViewItem({
+  kind,
   name,
   value,
   loading,
@@ -2327,6 +2364,7 @@ function SensitiveViewItem({
   onToggle,
   onRead,
 }: {
+  kind: RevealKind;
   name: string;
   value: string | undefined;
   loading: boolean;
@@ -2334,9 +2372,9 @@ function SensitiveViewItem({
   revealReason?: string;
   /** Say the next Blueprint sync writes the file's value back (w4/m741). */
   blueprintNote?: boolean;
-  onToggle: () => void;
+  onToggle: (kind: RevealKind, name: string) => void;
   /** Reads the value afresh to copy it; null when it could not. */
-  onRead: () => Promise<string | null>;
+  onRead: (kind: RevealKind, name: string) => Promise<string | null>;
 }) {
   const { t } = useTranslations();
   const copy = useCopyValue(name);
@@ -2396,7 +2434,7 @@ function SensitiveViewItem({
                 name,
               },
             )}
-            onClick={onToggle}
+            onClick={() => onToggle(kind, name)}
           >
             {loading ? (
               <Loader2 className="animate-spin" />
@@ -2430,7 +2468,7 @@ function SensitiveViewItem({
             variant="ghost"
             disabled={loading || revealDisabled}
             aria-label={t("services.envCopyOne", { name })}
-            onClick={() => void onRead().then(copy)}
+            onClick={() => void onRead(kind, name).then(copy)}
           >
             <Copy />
           </Button>
@@ -2438,7 +2476,7 @@ function SensitiveViewItem({
       </div>
     </div>
   );
-}
+});
 
 /** A row staged for deletion on save, with the Undo affordance that reverts it. */
 function StagedDeleteRow({
@@ -2481,7 +2519,7 @@ function StagedDeleteRow({
   );
 }
 
-function EnvDraftItem({
+const EnvDraftItem = memo(function EnvDraftItem({
   row,
   error,
   disabled,
@@ -2491,7 +2529,7 @@ function EnvDraftItem({
   revealReason,
   loadingValue,
   onLoadValue,
-  onChange,
+  onRowChange,
   onPasteEntries,
 }: {
   row: EnvDraftRow;
@@ -2505,15 +2543,18 @@ function EnvDraftItem({
   /** This row's saved value is being loaded. */
   loadingValue: boolean;
   /**
-   * This row's value, a saved one loaded into the draft once (w1/207); null
+   * The row's value, a saved one loaded into the draft once (w1/207); null
    * when it may not or could not be read.
    */
-  onLoadValue: () => Promise<string | null>;
-  onChange: (update: Partial<EnvDraftRow>) => void;
-  /** A .env pasted into the Key field, which replaces this row. */
-  onPasteEntries: (entries: DotenvEntry[]) => void;
+  onLoadValue: (row: EnvDraftRow) => Promise<string | null>;
+  onRowChange: (rowID: string, update: Partial<EnvDraftRow>) => void;
+  /** A .env pasted into the row's Key field, which replaces the row. */
+  onPasteEntries: (rowID: string, entries: DotenvEntry[]) => void;
 }) {
   const { t } = useTranslations();
+  const onChange = (update: Partial<EnvDraftRow>) =>
+    onRowChange(row.id, update);
+  const loadValue = () => onLoadValue(row);
   const valueErrorId = useId();
   // A pristine new row's empty key is invalid but hasn't been gotten *wrong*
   // yet: the rule renders as neutral helper text until the user types or
@@ -2534,14 +2575,14 @@ function EnvDraftItem({
   const offersReveal = masked || unreadable;
   const show = () => {
     setShown(true);
-    void onLoadValue();
+    void loadValue();
   };
   const copy = useCopyValue(row.key.trim());
   // A value the row holds is written in the click itself; a saved one is
   // loaded first and stays masked (w1/255).
   const copyValue = () => {
     if (row.value != null) copy(row.value);
-    else void onLoadValue().then(copy);
+    else void loadValue().then(copy);
   };
   const generateFace = (
     <>
@@ -2590,9 +2631,9 @@ function EnvDraftItem({
           onChange={(event) => onChange({ key: event.target.value })}
           onPaste={(event) => {
             const entries = takeDotenvPaste(event);
-            if (entries.length > 0) onPasteEntries(entries);
+            if (entries.length > 0) onPasteEntries(row.id, entries);
           }}
-          onFocus={onLoadValue}
+          onFocus={() => void loadValue()}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // Key keeps the generic column name — its own value *is* the
@@ -2813,16 +2854,16 @@ function EnvDraftItem({
       ) : null}
     </div>
   );
-}
+});
 
-function FileDraftItem({
+const FileDraftItem = memo(function FileDraftItem({
   row,
   error,
   disabled,
   permissionDescriptionID,
   loadingContent,
   onLoadContent,
-  onChange,
+  onRowChange,
   onPasteEntries,
   onContent,
 }: {
@@ -2832,14 +2873,17 @@ function FileDraftItem({
   permissionDescriptionID?: string;
   /** This row's saved contents are being loaded. */
   loadingContent: boolean;
-  /** Load this row's saved contents into the draft, once (w1/255). */
-  onLoadContent: () => void;
-  onChange: (update: Partial<SecretFileDraftRow>) => void;
-  /** A .env pasted into the File name field, which replaces this row. */
-  onPasteEntries: (entries: DotenvEntry[]) => void;
-  onContent: () => void;
+  /** Load the row's saved contents into the draft, once (w1/255). */
+  onLoadContent: (row: SecretFileDraftRow) => void;
+  onRowChange: (rowID: string, update: Partial<SecretFileDraftRow>) => void;
+  /** A .env pasted into the row's File name field, which replaces the row. */
+  onPasteEntries: (rowID: string, entries: DotenvEntry[]) => void;
+  /** Open the row's contents. */
+  onContent: (rowID: string) => void;
 }) {
   const { t } = useTranslations();
+  const onChange = (update: Partial<SecretFileDraftRow>) =>
+    onRowChange(row.id, update);
   // A pristine new row's empty name is invalid but hasn't been gotten *wrong*
   // yet — the rule renders as neutral helper text until the user types or
   // leaves the field, and only then in error styling (w6/057).
@@ -2869,9 +2913,9 @@ function FileDraftItem({
           onChange={(event) => onChange({ name: event.target.value })}
           onPaste={(event) => {
             const entries = takeDotenvPaste(event);
-            if (entries.length > 0) onPasteEntries(entries);
+            if (entries.length > 0) onPasteEntries(row.id, entries);
           }}
-          onFocus={onLoadContent}
+          onFocus={() => onLoadContent(row)}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // File name keeps the generic column name, same decision as Key.
@@ -2915,7 +2959,7 @@ function FileDraftItem({
               : t("services.secretFileViewContentOne", { name })
             : undefined
         }
-        onClick={onContent}
+        onClick={() => onContent(row.id)}
       >
         {loadingContent ? (
           <Loader2 className="animate-spin" />
@@ -2945,7 +2989,7 @@ function FileDraftItem({
       </Button>
     </div>
   );
-}
+});
 
 /**
  * Render's add control: "Add variable" adds a blank row in one click, and the

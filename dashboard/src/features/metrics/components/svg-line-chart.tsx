@@ -1,4 +1,4 @@
-import { useCallback, useContext, useId, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useId, useMemo, useState } from "react";
 import { Clock, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { cn } from "@/common/lib/utils/utils";
@@ -21,6 +21,7 @@ import {
   frameTooltipRows,
   type SeriesInput,
   type ChartFrame,
+  type TimeTick,
   useEventLane,
 } from "@/features/metrics/components/chart-layout";
 import {
@@ -41,6 +42,7 @@ import { useDragZoom } from "@/features/metrics/hooks/use-chart-zoom";
 import {
   clusterMarkers,
   type ChartEventMarker,
+  type MarkerCluster,
 } from "@/features/metrics/lib/chart-events";
 
 /** One line of a (possibly multi-series) chart — e.g. one App instance. */
@@ -184,14 +186,14 @@ export function SvgLineChart({
     return <EmptyChart message={emptyMessage} />;
   }
 
-  const { frames, xForT, yFor, yTicks, paths, referenceY, left, clipped } = geo;
+  const { frames, xForT, yFor } = geo;
 
   function nearestPointForPointer(
     clientX: number,
     clientY: number,
     svg: SVGSVGElement,
   ): { frameIndex: number; rowIndex: number } {
-    const rect = svg.getBoundingClientRect();
+    const rect = drag.rectOf(svg);
     const hasRect = rect.width > 0 && rect.height > 0;
     const relX = hasRect ? ((clientX - rect.left) / rect.width) * WIDTH : 0;
     const relY = hasRect ? ((clientY - rect.top) / rect.height) * HEIGHT : 0;
@@ -304,6 +306,7 @@ export function SvgLineChart({
           setActiveSeries(frames[frameIndex]?.rows[rowIndex]?.label ?? null);
         }}
         onPointerLeave={() => {
+          drag.handlers.onPointerLeave();
           if (visibleMenu) return;
           setActiveFrame(null);
           setActiveSeries(null);
@@ -395,99 +398,14 @@ export function SvgLineChart({
           }
         }}
       >
-        {/* Gridlines: hairline, recessive, one step off the surface. Keyed by
-            position, not value — a flat series (all zero) repeats the same
-            value across every tick. */}
-        {yTicks.map((t, i) => (
-          <g key={i}>
-            <line
-              x1={left}
-              x2={WIDTH - PAD.right}
-              y1={t.y}
-              y2={t.y}
-              stroke="var(--border)"
-              strokeWidth={1}
-            />
-            <text
-              x={tickLabelX(left)}
-              y={t.y}
-              textAnchor="end"
-              dominantBaseline="middle"
-              className={AXIS_LABEL_CLASS}
-            >
-              {t.label}
-            </text>
-          </g>
-        ))}
-
-        <ChartTimeAxis ticks={xTicks} height={HEIGHT} />
-
-        {/* Reference (e.g. limit): dashed, recessive, above gridlines. */}
-        {referenceY != null && (
-          <line
-            x1={left}
-            x2={WIDTH - PAD.right}
-            y1={referenceY}
-            y2={referenceY}
-            stroke="var(--muted-foreground)"
-            strokeWidth={1}
-            strokeDasharray="4 3"
-          />
-        )}
-
-        {/* Event markers' vertical lines, under the data like the reference. */}
-        {eventClusters.length > 0 && (
-          <ChartEventLines clusters={eventClusters} height={HEIGHT} />
-        )}
-
-        {clipped && (
-          <defs>
-            <clipPath id={plotClipId}>
-              <rect
-                x={left}
-                y={0}
-                width={Math.max(0, WIDTH - left - PAD.right)}
-                height={HEIGHT}
-              />
-            </clipPath>
-          </defs>
-        )}
-
-        {/* Area wash (~10% opacity, single series only) then the 2px lines;
-            a lone sample, which no line strokes, as a dot. */}
-        <g clipPath={clipped ? `url(#${plotClipId})` : undefined}>
-          {paths.map((p, i) =>
-            p.dot ? (
-              <circle
-                key={i}
-                cx={p.dot.x}
-                cy={p.dot.y}
-                r={LONE_POINT_RADIUS}
-                fill={p.color}
-              />
-            ) : (
-              <g key={i}>
-                {p.areaPath && (
-                  <path
-                    d={p.areaPath}
-                    fill={p.color}
-                    opacity={0.1}
-                    stroke="none"
-                  />
-                )}
-                <path
-                  d={p.linePath}
-                  fill="none"
-                  stroke={p.color}
-                  strokeWidth={2}
-                  strokeDasharray={p.dashed ? "4 3" : undefined}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              </g>
-            ),
-          )}
-        </g>
+        <LineChartLayers
+          geo={geo}
+          width={WIDTH}
+          height={HEIGHT}
+          xTicks={xTicks}
+          eventClusters={eventClusters}
+          clipId={plotClipId}
+        />
 
         {/* Crosshair + active markers, one per series with a sample here. */}
         {active && (
@@ -547,6 +465,127 @@ export function SvgLineChart({
     </div>
   );
 }
+
+/**
+ * A line chart's layers that hold still while the pointer moves: gridlines,
+ * the time axis, the reference and event lines, and the series. Memoized on
+ * the chart's geometry, so hovering redraws only the crosshair, its dots and
+ * the tooltip.
+ */
+const LineChartLayers = memo(function LineChartLayers({
+  geo,
+  width: WIDTH,
+  height: HEIGHT,
+  xTicks,
+  eventClusters,
+  clipId: plotClipId,
+}: {
+  geo: LineGeometry;
+  width: number;
+  height: number;
+  xTicks: TimeTick[];
+  eventClusters: MarkerCluster[];
+  clipId: string;
+}) {
+  const { yTicks, paths, referenceY, left, clipped } = geo;
+  return (
+    <>
+      {/* Gridlines: hairline, recessive, one step off the surface. Keyed by
+          position, not value — a flat series (all zero) repeats the same
+          value across every tick. */}
+      {yTicks.map((t, i) => (
+        <g key={i}>
+          <line
+            x1={left}
+            x2={WIDTH - PAD.right}
+            y1={t.y}
+            y2={t.y}
+            stroke="var(--border)"
+            strokeWidth={1}
+          />
+          <text
+            x={tickLabelX(left)}
+            y={t.y}
+            textAnchor="end"
+            dominantBaseline="middle"
+            className={AXIS_LABEL_CLASS}
+          >
+            {t.label}
+          </text>
+        </g>
+      ))}
+
+      <ChartTimeAxis ticks={xTicks} height={HEIGHT} />
+
+      {/* Reference (e.g. limit): dashed, recessive, above gridlines. */}
+      {referenceY != null && (
+        <line
+          x1={left}
+          x2={WIDTH - PAD.right}
+          y1={referenceY}
+          y2={referenceY}
+          stroke="var(--muted-foreground)"
+          strokeWidth={1}
+          strokeDasharray="4 3"
+        />
+      )}
+
+      {/* Event markers' vertical lines, under the data like the reference. */}
+      {eventClusters.length > 0 && (
+        <ChartEventLines clusters={eventClusters} height={HEIGHT} />
+      )}
+
+      {clipped && (
+        <defs>
+          <clipPath id={plotClipId}>
+            <rect
+              x={left}
+              y={0}
+              width={Math.max(0, WIDTH - left - PAD.right)}
+              height={HEIGHT}
+            />
+          </clipPath>
+        </defs>
+      )}
+
+      {/* Area wash (~10% opacity, single series only) then the 2px lines;
+          a lone sample, which no line strokes, as a dot. */}
+      <g clipPath={clipped ? `url(#${plotClipId})` : undefined}>
+        {paths.map((p, i) =>
+          p.dot ? (
+            <circle
+              key={i}
+              cx={p.dot.x}
+              cy={p.dot.y}
+              r={LONE_POINT_RADIUS}
+              fill={p.color}
+            />
+          ) : (
+            <g key={i}>
+              {p.areaPath && (
+                <path
+                  d={p.areaPath}
+                  fill={p.color}
+                  opacity={0.1}
+                  stroke="none"
+                />
+              )}
+              <path
+                d={p.linePath}
+                fill="none"
+                stroke={p.color}
+                strokeWidth={2}
+                strokeDasharray={p.dashed ? "4 3" : undefined}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            </g>
+          ),
+        )}
+      </g>
+    </>
+  );
+});
 
 export interface TooltipRow {
   color: string;

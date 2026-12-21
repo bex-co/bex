@@ -134,3 +134,15 @@ export function detectOidcProviders(
   if (temporaryAws) found.delete("aws");
   return [...found];
 }
+
+/** The enabled providers among those the card's rows hold. */
+export function recommendedOidcProviders(
+  rows: readonly OidcRow[],
+  options: { isFile: boolean },
+  enabled: readonly OidcProvider[],
+): OidcProvider[] {
+  if (enabled.length === 0) return [];
+  return detectOidcProviders(rows, options).filter((provider) =>
+    enabled.includes(provider),
+  );
+}

@@ -1,15 +1,18 @@
-import { memo } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from "remark-breaks";
+import { memo, useEffect, useMemo, useState } from "react";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, {
   type Options as SanitizeOptions,
 } from "rehype-sanitize";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { unified } from "unified";
 import { CodeBlock } from "@/common/components/code-block";
 import { classifyHref } from "@/common/lib/external-url";
 import { ExternalLink } from "lucide-react";
-import type { Components, Options } from "react-markdown";
 
 interface MarkdownRendererProps {
   content: string;
@@ -107,7 +110,9 @@ const markdownSanitizeSchema: SanitizeOptions = {
   clobberPrefix: "user-content-",
   protocols: {
     cite: ["http", "https"],
-    href: ["http", "https", "mailto", "tel"],
+    // No tel: react-markdown's URL filter, which rendered transcripts until
+    // w36/m1150, emptied every tel: link, so none ever became a link.
+    href: ["http", "https", "mailto"],
     longDesc: ["http", "https"],
     src: ["http", "https"],
   },
@@ -243,11 +248,28 @@ const components: Components = {
   },
 };
 
-const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
-const REHYPE_PLUGINS: Options["rehypePlugins"] = [
-  rehypeRaw,
-  [rehypeSanitize, markdownSanitizeSchema],
-];
+// One processor for every parse (w36/m1150): react-markdown configured a
+// fresh one, plugins and all, on each render. Frozen, so nothing can add a
+// plugin to it later.
+const processor = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkBreaks)
+  .use(remarkRehype, { allowDangerousHtml: true })
+  .use(rehypeRaw)
+  .use(rehypeSanitize, markdownSanitizeSchema)
+  .freeze();
+
+function renderMarkdown(content: string) {
+  return toJsxRuntime(processor.runSync(processor.parse(content), content), {
+    Fragment,
+    jsx,
+    jsxs,
+    components,
+    ignoreInvalidStyle: true,
+    passKeys: true,
+  });
+}
 
 // Blank lines separate top-level paragraphs and tables, but can belong to
 // a fence, list, blockquote or raw HTML. Definitions and footnotes can also
@@ -286,20 +308,48 @@ function streamingBlocks(content: string): string[] {
   return parts;
 }
 
+// A streaming chunk this long re-parses at most every STREAM_REPARSE_MS.
+// Parsing grows with the text (about 10 ms for 4 KB of list-heavy Markdown,
+// 60 ms for 20 KB), so re-parsing it on every 50 ms stream flush would leave
+// the page no time for input or scrolling.
+const STREAM_THROTTLE_CHARS = 4_000;
+const STREAM_REPARSE_MS = 200;
+
+/**
+ * The text a chunk shows. While `throttle` holds it takes the newest content
+ * at most once every STREAM_REPARSE_MS, the first change at once; otherwise
+ * it is the content itself, so a settled chunk shows its final text in the
+ * same render.
+ */
+function useThrottledContent(content: string, throttle: boolean): string {
+  const [shown, setShown] = useState({ content, at: 0, throttle });
+  let current = shown;
+  if (shown.throttle !== throttle) {
+    current = { content, at: 0, throttle };
+    setShown(current);
+  }
+  const lagging = throttle && current.content !== content;
+  const at = current.at;
+  useEffect(() => {
+    if (!lagging) return;
+    const timer = setTimeout(
+      () => setShown({ content, at: Date.now(), throttle: true }),
+      Math.max(0, at + STREAM_REPARSE_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [lagging, content, at]);
+  return throttle ? current.content : content;
+}
+
 const MarkdownChunk = memo(function MarkdownChunk({
   content,
+  throttle = false,
 }: {
   content: string;
+  throttle?: boolean;
 }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={REHYPE_PLUGINS}
-      components={components}
-    >
-      {content}
-    </ReactMarkdown>
-  );
+  const shown = useThrottledContent(content, throttle);
+  return useMemo(() => renderMarkdown(shown), [shown]);
 });
 
 export const MarkdownRenderer = memo(function MarkdownRenderer({
@@ -307,17 +357,21 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   className,
   streaming = false,
 }: MarkdownRendererProps) {
+  const parts = streaming ? streamingBlocks(content) : [content];
+  const last = parts.length - 1;
   return (
     <div
       className={`prose prose-sm dark:prose-invert max-w-full overflow-x-auto break-words ${className ?? ""}`}
     >
-      {streaming ? (
-        streamingBlocks(content).map((part, index) => (
-          <MarkdownChunk key={index} content={part} />
-        ))
-      ) : (
-        <MarkdownChunk content={content} />
-      )}
+      {parts.map((part, index) => (
+        <MarkdownChunk
+          key={index}
+          content={part}
+          throttle={
+            streaming && index === last && part.length > STREAM_THROTTLE_CHARS
+          }
+        />
+      ))}
     </div>
   );
 });

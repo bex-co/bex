@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import {
+  createHoveredTimeStore,
   useSelectedEventMarker,
   type ChartEventSelection,
 } from "@/features/metrics/hooks/use-chart-event-selection";
@@ -198,11 +199,11 @@ export function useMetricsEventTimeline({
     [selectTimestamp, timestampOf],
   );
 
-  const [hoveredTime, setHoveredTime] = useState<number>();
+  const [hovered] = useState(createHoveredTimeStore);
   const selection = useMemo<ChartEventSelection>(
     () => ({
       selectedTime: selectedMarker?.time,
-      hoveredTime: open && !selectedMarker ? hoveredTime : undefined,
+      hovered: open && !selectedMarker ? hovered : undefined,
       onToggle: (marker) => {
         if (marker.id === selectedMarker?.id) {
           selectTimestamp(undefined);
@@ -213,7 +214,7 @@ export function useMetricsEventTimeline({
       },
     }),
     [
-      hoveredTime,
+      hovered,
       open,
       openForSelection,
       selectMarker,
@@ -227,7 +228,7 @@ export function useMetricsEventTimeline({
     selectedMarker,
     selectMarker,
     selectTimestamp,
-    setHoveredTime,
+    setHoveredTime: hovered.set,
     selection,
   };
 }

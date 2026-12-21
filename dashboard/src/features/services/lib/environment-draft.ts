@@ -453,7 +453,29 @@ function validateRows<
   return errors;
 }
 
-const utf8 = new TextEncoder();
+/**
+ * The bytes `text` takes as UTF-8, exactly as `TextEncoder` counts them (a
+ * lone surrogate encodes as U+FFFD's three bytes), without encoding it: the
+ * quota and entry checks run over every row on each keystroke.
+ */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      // A surrogate pair: one code point beyond the BMP.
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 // flagOverLimit marks the rows that push a map past the quota, without
 // replacing a more specific error. Only rows this draft adds or rewrites are
@@ -489,7 +511,7 @@ function quotaBreach(
   const knownBytes = entries.reduce((total, { name, value, unreadBytes }) => {
     if (value == null) return total;
     const counted = quota.countsNames ? name.trim() + value : value;
-    return total + utf8.encode(counted).length + (unreadBytes ?? 0);
+    return total + utf8ByteLength(counted) + (unreadBytes ?? 0);
   }, 0);
   return {
     tooMany: entries.length > MAX_ENVIRONMENT_ENTRIES,
@@ -595,7 +617,7 @@ export function envValueRuleError(
   const key = rawKey.trim();
   if (value.includes("\0")) return "nul";
   if (
-    utf8.encode(key).length + 1 + utf8.encode(value).length + 1 >
+    utf8ByteLength(key) + 1 + utf8ByteLength(value) + 1 >
     MAX_ENV_ENTRY_BYTES
   ) {
     return "tooLarge";

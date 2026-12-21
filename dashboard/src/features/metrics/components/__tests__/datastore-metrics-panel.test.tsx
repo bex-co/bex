@@ -2468,6 +2468,36 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       await userEvent.unhover(timeline()!);
       expect(badge()).toBeNull();
     });
+
+    // w36/m1150: only the badge strips read the hovered event.
+    it("re-renders neither the panel nor its charts while a row is hovered", async () => {
+      renderPanel();
+      const strips = screen.getAllByRole("list", { name: "Database events" });
+      const hoveredBadges = () =>
+        strips.filter((strip) =>
+          within(strip)
+            .getByRole("button", { name: "HA failover completed" })
+            .querySelector("[data-hovered]"),
+        );
+      // The panel reads its events, and every chart its series, each render.
+      const reads = () => [
+        mockUseDatabaseEvents.mock.calls.length,
+        mockUseDatastoreMetrics.mock.calls.length,
+      ];
+      const before = reads();
+
+      await userEvent.hover(
+        within(timeline()!).getByRole("button", { name: /HA failover/ }),
+      );
+      expect(hoveredBadges()).toHaveLength(strips.length);
+      await userEvent.hover(
+        within(timeline()!).getByRole("button", { name: /restarted/i }),
+      );
+      expect(hoveredBadges()).toHaveLength(0);
+      await userEvent.unhover(timeline()!);
+
+      expect(reads()).toEqual(before);
+    });
   });
 
   describe("selection", () => {

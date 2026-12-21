@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_ENVIRONMENT_ENTRIES,
   MAX_ENVIRONMENT_MAP_BYTES,
@@ -26,6 +26,7 @@ import {
   envValueError,
   isPlatformSecretFileName,
   secretFileNameRuleError,
+  utf8ByteLength,
   type EnvVarsDraft,
   type SecretFilesDraft,
 } from "../environment-draft";
@@ -935,5 +936,43 @@ describe("environment value rules (w21/047)", () => {
     expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(false);
     draft.rows[0].value = "8080";
     expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(true);
+  });
+});
+
+describe("utf8ByteLength", () => {
+  const encoder = new TextEncoder();
+  it.each([
+    ["empty", ""],
+    ["ASCII", "DATABASE_URL=postgres://u:p@h:5432/db"],
+    ["two-byte BMP", "café é ß"],
+    ["three-byte BMP", "中文 €"],
+    ["an astral emoji (a surrogate pair)", "🔑🚀"],
+    ["a lone high surrogate", "a\uD83Db"],
+    ["a lone high surrogate at the end", "key\uD83D"],
+    ["a lone low surrogate", "a\uDE80b"],
+    ["a reversed pair", "\uDE80\uD83D"],
+    ["U+FFFF and U+0800 bounds", "\u07FF\u0800\uFFFF\u007F\u0080"],
+    ["mixed", "x=é中🔑\uD800\n\t\0"],
+  ])("counts %s as TextEncoder encodes it", (_name, text) => {
+    expect(utf8ByteLength(text)).toBe(encoder.encode(text).length);
+  });
+
+  it("encodes nothing to count", () => {
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      validateEnvVarsDraft(
+        Array.from({ length: 50 }, (_, i) => ({
+          id: `new:${i}`,
+          originalKey: null,
+          key: `KEY_${i}`,
+          value: "é".repeat(i),
+          valueChanged: true,
+          deleted: false,
+        })),
+      );
+      expect(encode).not.toHaveBeenCalled();
+    } finally {
+      encode.mockRestore();
+    }
   });
 });

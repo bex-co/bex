@@ -73,7 +73,9 @@ export function AutoTextarea({
       value={value}
       onChange={(event) => {
         onChange?.(event);
-        fit();
+        // A controlled field fits once, as its new value renders (the effect
+        // above): fitting here too measured every keystroke's layout twice.
+        if (value === undefined) fit();
       }}
       data-slot="auto-textarea"
       // One line is Input's 36 px: the phone's 24 px line with 5 px of padding

@@ -978,6 +978,55 @@ describe("NetworkMetricsCard", () => {
     });
   });
 
+  // w36/m1150: the hovered series lives with the Total Requests chart, so a
+  // hover re-renders its bars and legend and nothing else in the card.
+  it("re-renders neither the card's filters nor its other charts on a bar hover", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockImplementation((_resource, metric, opts) =>
+      metric === "http_requests" && opts && "groupBy" in opts && opts.groupBy
+        ? {
+            ...emptyResult(),
+            series: ["201", "503"].map((code) => ({
+              unit: "count",
+              labels: { STATUS_CODE: code, RESOURCE: "srv-web" },
+              points: [{ timestamp: "2026-07-06T09:00:00Z", value: 2 }],
+            })),
+          }
+        : emptyResult(),
+    );
+    renderCard();
+    await user.click(screen.getByLabelText("Group by"));
+    await user.click(screen.getByRole("option", { name: "Status code" }));
+    const bar = screen.getByRole("button", {
+      name: /^503 Service Unavailable:/,
+    });
+    const created = screen.getByRole("button", { name: "201" });
+    // Every render of the card or of Outbound Bandwidth reads these hooks.
+    const reads = () => [
+      mockUseMetrics.mock.calls.length,
+      mockUseMonthToDateBandwidth.mock.calls.length,
+    ];
+    const before = reads();
+
+    fireEvent.pointerEnter(bar);
+    expect(created).toHaveClass("opacity-60");
+    fireEvent.pointerLeave(bar);
+    expect(created).not.toHaveClass("opacity-60");
+    fireEvent.focus(bar);
+    expect(created).toHaveClass("opacity-60");
+
+    expect(reads()).toEqual(before);
+
+    // A new grouping forgets the hovered series.
+    await user.click(screen.getByLabelText("Group by"));
+    await user.click(screen.getByRole("option", { name: "Method" }));
+    await user.click(screen.getByLabelText("Group by"));
+    await user.click(screen.getByRole("option", { name: "Status code" }));
+    expect(screen.getByRole("button", { name: "201" })).not.toHaveClass(
+      "opacity-60",
+    );
+  });
+
   // w2/096: Render's Total Requests colors a status code by its class.
   it("draws a 2xx bar green and a 5xx bar red, and an ungrouped bar in its place's hue", async () => {
     const user = userEvent.setup();

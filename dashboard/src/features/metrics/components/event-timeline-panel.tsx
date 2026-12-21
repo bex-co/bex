@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
+import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   formatDateLong,
@@ -34,6 +36,16 @@ import {
  * `events-loaded-tracking-*.js`, shared by services and datastores).
  */
 export const MAX_EVENT_TIMELINE_EVENTS = 2000;
+
+/**
+ * How many rows the list mounts at first, and adds each time the reader
+ * nears its end (w36/m1150): 2,000 rows of buttons is a slow mount and a
+ * slow re-render on every poll, and a reader seldom scrolls past the first.
+ */
+export const EVENT_TIMELINE_ROWS = 100;
+
+/** How near the list's end, in pixels, a scroll mounts the next rows. */
+const MORE_ROWS_WITHIN = 600;
 
 /** One detail entry under a selected event; omit `label` for unlabelled body rows. */
 export interface EventTimelineDetailRow {
@@ -101,16 +113,39 @@ export function EventTimelinePanel({
     () => [...markers].sort((a, b) => b.time - a.time),
     [markers],
   );
+  const [rowLimit, setRowLimit] = useState(EVENT_TIMELINE_ROWS);
+  const shown = Math.min(rowLimit, ordered.length);
   const days = useMemo(() => {
     const byDay = new Map<string, ChartEventMarker[]>();
-    for (const marker of ordered) {
+    for (const marker of ordered.slice(0, shown)) {
       const day = new Date(marker.time).toDateString();
       const markersOfDay = byDay.get(day);
       if (markersOfDay) markersOfDay.push(marker);
       else byDay.set(day, [marker]);
     }
     return [...byDay.values()];
-  }, [ordered]);
+  }, [ordered, shown]);
+  const showMore = useCallback(
+    () =>
+      setRowLimit((limit) =>
+        limit < ordered.length ? limit + EVENT_TIMELINE_ROWS : limit,
+      ),
+    [ordered.length],
+  );
+  // The rows are memoized, so a poll or the next hundred rows re-render only
+  // the rows whose event changed; their handlers keep one identity.
+  const selectRow = useStableHandler((marker: ChartEventMarker) =>
+    onSelect(marker),
+  );
+  const hoverRow = useStableHandler((marker: ChartEventMarker) =>
+    onHover?.(marker),
+  );
+  const focusRow = useStableHandler((marker: ChartEventMarker) => {
+    onHover?.(marker);
+    // A keyboard reader tabbing toward the end gets the next rows before
+    // reaching it.
+    if (ordered.indexOf(marker) >= shown - EVENT_TIMELINE_ROWS / 2) showMore();
+  });
   const selectedIndex =
     selectedTime === undefined
       ? -1
@@ -120,19 +155,32 @@ export function EventTimelinePanel({
   // The event Back returned from: focused and marked in the list for a
   // second, as Render's.
   const [returnedTo, setReturnedTo] = useState<string>();
-  const rows = useRef(new Map<string, HTMLButtonElement>());
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!returnedTo || selected) return;
-    const row = rows.current.get(returnedTo);
+    const row = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>("[data-event-id]") ??
+        [],
+    ).find((button) => button.dataset.eventId === returnedTo);
     row?.focus();
     row?.scrollIntoView?.({ block: "center" });
     const timer = setTimeout(() => setReturnedTo(undefined), 1000);
     return () => clearTimeout(timer);
   }, [returnedTo, selected]);
   const back = useCallback(() => {
-    if (selected) setReturnedTo(selected.id);
+    if (selected) {
+      setReturnedTo(selected.id);
+      // The list mounts as far as the event Back returns to.
+      setRowLimit((limit) =>
+        Math.max(
+          limit,
+          Math.ceil((selectedIndex + 1) / EVENT_TIMELINE_ROWS) *
+            EVENT_TIMELINE_ROWS,
+        ),
+      );
+    }
     onSelect(undefined);
-  }, [selected, onSelect]);
+  }, [selected, selectedIndex, onSelect]);
 
   // Escape closes the overlay while it lists the events, as Render's.
   useEffect(() => {
@@ -188,7 +236,19 @@ export function EventTimelinePanel({
             </h3>
             {close}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div
+            ref={list}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (
+                shown < ordered.length &&
+                el.scrollHeight - el.scrollTop - el.clientHeight <
+                  MORE_ROWS_WITHIN
+              )
+                showMore();
+            }}
+          >
             {ordered.length > 0 ? (
               <>
                 {days.map((day) => (
@@ -201,44 +261,19 @@ export function EventTimelinePanel({
                     </h4>
                     <ol>
                       {day.map((marker) => (
-                        <li
+                        <EventRow
                           key={marker.id}
-                          className="border-b last:border-b-0"
-                        >
-                          <button
-                            type="button"
-                            ref={(node) => {
-                              if (node) rows.current.set(marker.id, node);
-                              else rows.current.delete(marker.id);
-                            }}
-                            onClick={() => onSelect(marker)}
-                            onMouseOver={() => onHover?.(marker)}
-                            onFocus={() => onHover?.(marker)}
-                            className={cn(
-                              "relative flex w-full gap-2 px-4 py-2 text-left text-sm font-medium hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                              (marker.kind === "success" ||
-                                marker.kind === "failure") &&
-                                "pr-8",
-                              returnedTo === marker.id && "bg-muted/40",
-                            )}
-                          >
-                            <time
-                              dateTime={new Date(marker.time).toISOString()}
-                              className="min-w-16 shrink-0 text-muted-foreground"
-                            >
-                              {formatTimeToMinute(marker.time, i18n.language)}
-                            </time>
-                            <span>{chartEventLabel(marker, t)}</span>
-                            <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center">
-                              <ChartEventStatusIcon marker={marker} />
-                            </span>
-                          </button>
-                        </li>
+                          marker={marker}
+                          returned={returnedTo === marker.id}
+                          onSelect={selectRow}
+                          onHover={hoverRow}
+                          onFocus={focusRow}
+                        />
                       ))}
                     </ol>
                   </div>
                 ))}
-                {loadedFrom !== undefined && (
+                {loadedFrom !== undefined && shown === ordered.length && (
                   <p className="px-4 py-4 text-center text-xs text-muted-foreground">
                     {t("metrics.eventTimelineBeforeNotLoaded", {
                       time: formatMediumDateTime(loadedFrom, i18n.language),
@@ -301,6 +336,51 @@ export function EventTimelinePanel({
     </section>
   );
 }
+
+/** One event's row in the list: its time, its title and its status icon. */
+const EventRow = memo(function EventRow({
+  marker,
+  returned,
+  onSelect,
+  onHover,
+  onFocus,
+}: {
+  marker: ChartEventMarker;
+  /** The event Back returned from, marked for a second. */
+  returned: boolean;
+  onSelect: (marker: ChartEventMarker) => void;
+  onHover: (marker: ChartEventMarker) => void;
+  onFocus: (marker: ChartEventMarker) => void;
+}) {
+  const { t, i18n } = useTranslations();
+  return (
+    <li className="border-b last:border-b-0">
+      <button
+        type="button"
+        data-event-id={marker.id}
+        onClick={() => onSelect(marker)}
+        onMouseOver={() => onHover(marker)}
+        onFocus={() => onFocus(marker)}
+        className={cn(
+          "relative flex w-full gap-2 px-4 py-2 text-left text-sm font-medium hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          (marker.kind === "success" || marker.kind === "failure") && "pr-8",
+          returned && "bg-muted/40",
+        )}
+      >
+        <time
+          dateTime={new Date(marker.time).toISOString()}
+          className="min-w-16 shrink-0 text-muted-foreground"
+        >
+          {formatTimeToMinute(marker.time, i18n.language)}
+        </time>
+        <span>{chartEventLabel(marker, t)}</span>
+        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center">
+          <ChartEventStatusIcon marker={marker} />
+        </span>
+      </button>
+    </li>
+  );
+});
 
 /**
  * The timeline showing one event, as Render's (`Ce`): Back (focused as it

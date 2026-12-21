@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoTextarea } from "@/common/components/ui/auto-textarea";
 
@@ -67,5 +68,43 @@ describe("AutoTextarea's fitted height (w1/190)", () => {
   it("leaves the height alone where nothing is laid out", () => {
     scrollHeight = 0;
     expect(field("value").style.height).toBe("");
+  });
+});
+
+describe("AutoTextarea's fit per keystroke", () => {
+  // Each fit forces a layout: it collapses the box, reads scrollHeight and
+  // the computed style. A controlled field typed into once fits once.
+  function Controlled() {
+    const [value, setValue] = useState("");
+    return (
+      <AutoTextarea
+        aria-label="Value"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        style={PHONE}
+      />
+    );
+  }
+
+  it("fits a controlled field once per keystroke, after its value renders", () => {
+    scrollHeight = 34;
+    render(<Controlled />);
+    const textarea = screen.getByRole("textbox", { name: "Value" });
+    const styles = vi.spyOn(window, "getComputedStyle");
+    scrollHeight = 24 * 2 + 10;
+    fireEvent.change(textarea, { target: { value: "one\ntwo" } });
+    expect(styles).toHaveBeenCalledTimes(1);
+    expect(textarea.style.height).toBe("60px");
+  });
+
+  it("still fits an uncontrolled field as it is typed into", () => {
+    scrollHeight = 34;
+    render(<AutoTextarea aria-label="Value" style={PHONE} />);
+    const textarea = screen.getByRole("textbox", { name: "Value" });
+    const styles = vi.spyOn(window, "getComputedStyle");
+    scrollHeight = 24 * 3 + 10;
+    fireEvent.change(textarea, { target: { value: "one\ntwo\nthree" } });
+    expect(styles).toHaveBeenCalledTimes(1);
+    expect(textarea.style.height).toBe("84px");
   });
 });

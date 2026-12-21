@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { TimeTick } from "@/features/metrics/components/chart-layout";
 
 /** The class every axis label shares: the axis font (TICK_FONT_PX). */
@@ -5,7 +6,7 @@ export const AXIS_LABEL_CLASS =
   "fill-muted-foreground text-[11px] tabular-nums";
 
 /** A chart's x-axis labels, centred under their ticks on the bottom edge. */
-export function ChartTimeAxis({
+export const ChartTimeAxis = memo(function ChartTimeAxis({
   ticks,
   height,
 }: {
@@ -28,4 +29,4 @@ export function ChartTimeAxis({
       ))}
     </>
   );
-}
+});

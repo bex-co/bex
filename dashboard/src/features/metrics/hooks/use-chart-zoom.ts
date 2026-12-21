@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -77,8 +78,34 @@ export function useDragZoom({
   const dragged = useRef(false);
   const [selection, setSelection] = useState<DragSelection | null>(null);
 
+  // The SVG's box, read once per gesture instead of on every pointer move,
+  // whose read after each re-render forces a layout. Read again after the
+  // pointer leaves or is released, the page scrolls or resizes, or the
+  // chart is re-measured; an unmeasured box (no layout yet) is not kept.
+  const box = useRef<DOMRect | null>(null);
+  const forgetRect = useCallback(() => {
+    box.current = null;
+  }, []);
+  const rectOf = useCallback((svg: Element) => {
+    if (box.current) return box.current;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) box.current = rect;
+    return rect;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("resize", forgetRect);
+    window.addEventListener("scroll", forgetRect, true);
+    return () => {
+      window.removeEventListener("resize", forgetRect);
+      window.removeEventListener("scroll", forgetRect, true);
+    };
+  }, [forgetRect]);
+  useEffect(() => {
+    box.current = null;
+  }, [width]);
+
   const xAt = (e: PointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = rectOf(e.currentTarget);
     return rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * width : 0;
   };
   const clamp = (x: number) => Math.min(maxX, Math.max(minX, x));
@@ -89,6 +116,7 @@ export function useDragZoom({
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
     dragged.current = false;
+    forgetRect();
     if (!enabled || e.button !== 0 || e.pointerType === "touch") return;
     const x = xAt(e);
     if (x < minX || x > maxX) return;
@@ -112,6 +140,7 @@ export function useDragZoom({
     if (!start || start.pointerId !== e.pointerId) return;
     const x1 = clamp(xAt(e));
     end();
+    forgetRect();
     if (x1 === start.x || !zoom || !timeForX) return;
     dragged.current = true;
     zoom(timeForX(start.x), timeForX(x1));
@@ -127,11 +156,14 @@ export function useDragZoom({
   return {
     enabled,
     selection,
+    /** The SVG's box for a pointer event, read once per gesture. */
+    rectOf,
     /** The SVG's handlers; inert unless the page zooms (no drag starts). */
     handlers: {
       onPointerDown,
       onPointerMove,
       onPointerUp,
+      onPointerLeave: forgetRect,
       onPointerCancel: end,
       onLostPointerCapture: end,
       onClickCapture,

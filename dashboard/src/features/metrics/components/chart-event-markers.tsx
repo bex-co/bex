@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   Check,
   CircleCheck,
@@ -12,7 +12,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeOfDay } from "@/common/lib/format";
 import { CHART_PAD as PAD } from "@/features/metrics/components/chart-layout";
-import { useChartEventSelection } from "@/features/metrics/hooks/use-chart-event-selection";
+import {
+  useChartEventSelection,
+  useHoveredEventTime,
+} from "@/features/metrics/hooks/use-chart-event-selection";
 import { useChartZoom } from "@/features/metrics/hooks/use-chart-zoom";
 import { clusterZoomWindow } from "@/features/metrics/lib/range";
 import {
@@ -37,7 +40,7 @@ export function EventLaneSlot() {
 }
 
 /** Vertical dashed line per event cluster — rendered inside the chart SVG. */
-export function ChartEventLines({
+export const ChartEventLines = memo(function ChartEventLines({
   clusters,
   height,
 }: {
@@ -62,7 +65,7 @@ export function ChartEventLines({
       ))}
     </g>
   );
-}
+});
 
 const KIND_BADGE_CLASS: Record<ChartEventKind, string> = {
   start:
@@ -97,7 +100,7 @@ const SELECTION_CLASS = {
  * timeline row is hovered over are highlighted. A strip with no selection
  * (none of bex's pages since w37/m1007) shows a single badge's tooltip.
  */
-export function ChartEventStrip({
+export const ChartEventStrip = memo(function ChartEventStrip({
   clusters,
   serviceId,
   width,
@@ -113,7 +116,7 @@ export function ChartEventStrip({
   const zoom = useChartZoom();
   const selection = useChartEventSelection();
   const selectedTime = selection?.selectedTime;
-  const hoveredTime = selection?.hoveredTime;
+  const hoveredTime = useHoveredEventTime(selection);
 
   if (clusters.length === 0) return <EventLaneSlot />;
 
@@ -231,7 +234,7 @@ export function ChartEventStrip({
       })}
     </div>
   );
-}
+});
 
 const ICONS: Record<ChartEventIcon, typeof CircleDot> = {
   check: Check,

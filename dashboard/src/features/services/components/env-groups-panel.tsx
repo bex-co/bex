@@ -114,9 +114,11 @@ import { SecretFileContentDialog } from "@/features/services/components/secret-f
 import { OidcRecommendation } from "@/features/services/components/oidc-recommendation";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import {
-  detectOidcProviders,
+  recommendedOidcProviders,
   type OidcProvider,
 } from "@/features/services/lib/oidc-recommendation";
+
+const NO_PROVIDERS: readonly OidcProvider[] = [];
 
 /**
  * The service Environment tab's Environment Groups section (Render dashboard
@@ -586,7 +588,7 @@ function EnvGroupItem({
   shadowedKeys,
   shadowedFiles,
   outOfScopeNotice,
-  oidcProviders = [],
+  oidcProviders = NO_PROVIDERS,
   dockerBuild = false,
   linkTarget,
   onLink,
@@ -740,7 +742,7 @@ export function LinkedEnvGroupContents({
   serviceFiles = EMPTY_STRING_SET,
   shadowedKeys,
   shadowedFiles,
-  oidcProviders = [],
+  oidcProviders = NO_PROVIDERS,
   dockerBuild = false,
 }: {
   group: EnvGroupView;
@@ -844,22 +846,28 @@ export function LinkedEnvGroupContents({
   // Render's Managed OIDC recommendation under each table (w1/212): judges
   // keys/file names plus any value the member revealed, never loading values
   // on its own.
-  const shownEnvValue = (key: string) =>
-    sensitiveDenied ? null : (reveals.value("env", key) ?? null);
-  const envOidc =
-    oidcProviders.length > 0
-      ? detectOidcProviders(
-          envVarKeys.map((key) => ({ key, value: shownEnvValue(key) })),
-          { isFile: false },
-        ).filter((provider) => oidcProviders.includes(provider))
-      : [];
-  const filesOidc =
-    oidcProviders.length > 0
-      ? detectOidcProviders(
-          secretFileNames.map((name) => ({ key: name, value: null })),
-          { isFile: true },
-        ).filter((provider) => oidcProviders.includes(provider))
-      : [];
+  const readRevealed = reveals.value;
+  const envOidc = useMemo(
+    () =>
+      recommendedOidcProviders(
+        envVarKeys.map((key) => ({
+          key,
+          value: sensitiveDenied ? null : (readRevealed("env", key) ?? null),
+        })),
+        { isFile: false },
+        oidcProviders,
+      ),
+    [envVarKeys, oidcProviders, sensitiveDenied, readRevealed],
+  );
+  const filesOidc = useMemo(
+    () =>
+      recommendedOidcProviders(
+        secretFileNames.map((name) => ({ key: name, value: null })),
+        { isFile: true },
+        oidcProviders,
+      ),
+    [secretFileNames, oidcProviders],
+  );
 
   // Copies an already-revealed value or loads it on demand while leaving the
   // row masked, surfacing the server's refusal on failure. Drops the answer if

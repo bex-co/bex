@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
+import { useStableHandler } from "@/common/hooks/use-stable-handler";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatAxisTime, formatTimeOfDay } from "@/common/lib/format";
 import {
@@ -19,6 +20,7 @@ import {
   tickLabelX,
   groupPointsByTime,
   frameTooltipRows,
+  type ChartFrame,
   type SeriesInput,
 } from "@/features/metrics/components/chart-layout";
 import {
@@ -78,14 +80,23 @@ export function SvgBarChart({
     frame: number;
     row?: number;
   } | null>(null);
-  const activate = (frame: number, row?: number, value?: string) => {
-    setActivePoint({ frame, row });
-    onActiveSeriesChange?.(value);
-  };
-  const deactivate = () => {
+  // Stable, so a hover re-renders only the bars it enters and leaves.
+  const activate = useCallback(
+    (frame: number, row?: number, value?: string) => {
+      setActivePoint({ frame, row });
+      onActiveSeriesChange?.(value);
+    },
+    [onActiveSeriesChange],
+  );
+  const deactivate = useCallback(() => {
     setActivePoint(null);
     onActiveSeriesChange?.();
-  };
+  }, [onActiveSeriesChange]);
+  // A caller's filter is often a fresh closure each render; the bars get one
+  // that keeps its identity, so a re-render above them redraws no bar.
+  const filterSeries = useStableHandler((value: string) =>
+    onFilterSeries?.(value),
+  );
   // The SVG draws in its own measured pixels (see useChartBox).
   const { ref: svgRef, box } = useChartBox<SVGSVGElement>();
   const { width: WIDTH, height: HEIGHT } = box;
@@ -154,18 +165,36 @@ export function SvgBarChart({
     );
   }, [xForT, box.measured, frames, WIDTH, i18n.language]);
 
+  // Every bar's path, label and time, laid out once per data or size
+  // change: a hover then formats nothing and draws no path again.
+  const filterable = onFilterSeries !== undefined;
+  const bars = useMemo(
+    () =>
+      layoutBars(frames, {
+        maxVal,
+        left,
+        width: WIDTH,
+        height: HEIGHT,
+        filterable,
+        label: (value, time) =>
+          t("metrics.barValueAt", {
+            value: formatMetricShort(unit, value),
+            time,
+          }),
+        formatTime: (ms) => formatTimeOfDay(ms, i18n.language),
+      }),
+    [frames, maxVal, left, WIDTH, HEIGHT, filterable, unit, t, i18n.language],
+  );
+
   if (frames.length === 0) {
     return <EmptyChart />;
   }
 
-  const innerWidth = WIDTH - left - PAD.right;
   const innerHeight = HEIGHT - PAD.top - PAD.bottom;
   const baseline = PAD.top + innerHeight;
 
-  const slot = innerWidth / frames.length;
-  const barWidth = Math.max(1, Math.min(MAX_BAR_WIDTH, slot - BAR_GAP));
-
   const active = activePoint ? frames[activePoint.frame] : undefined;
+  const activeTime = activePoint ? bars[activePoint.frame]?.time : undefined;
   const activeRow = activePoint?.row;
   const activeSegment =
     activeRow === undefined ? undefined : active?.rows[activeRow];
@@ -222,78 +251,17 @@ export function SvgBarChart({
           <ChartEventLines clusters={eventClusters} height={HEIGHT} />
         )}
 
-        {frames.map((frame, i) => {
-          const x = left + i * slot + (slot - barWidth) / 2;
-          const isActive = activePoint?.frame === i;
-          const frameSelectable =
-            onFilterSeries &&
-            frame.rows.some(
-              (row) => row.value > 0 && row.filterValue !== undefined,
-            );
-          const stackH =
-            maxVal === 0 ? 0 : (frame.total / maxVal) * innerHeight;
-          let yCursor = baseline;
-          return (
-            <g
-              key={frame.time + i}
-              tabIndex={frameSelectable ? undefined : 0}
-              role={frameSelectable ? undefined : "graphics-symbol"}
-              aria-label={t("metrics.barValueAt", {
-                value: formatMetricShort(unit, frame.total),
-                time: formatTimeOfDay(frame.time, i18n.language),
-              })}
-              onPointerEnter={frameSelectable ? undefined : () => activate(i)}
-              onFocus={frameSelectable ? undefined : () => activate(i)}
-              onPointerLeave={frameSelectable ? undefined : deactivate}
-              onBlur={frameSelectable ? undefined : deactivate}
-            >
-              {frame.rows.map((row, j) => {
-                const h = maxVal === 0 ? 0 : (row.value / maxVal) * innerHeight;
-                yCursor -= h;
-                const isTop = yCursor - (baseline - stackH) < 0.5;
-                const value = row.filterValue;
-                const filter =
-                  onFilterSeries && value !== undefined && h > 0
-                    ? () => onFilterSeries(value)
-                    : undefined;
-                return (
-                  <path
-                    key={j}
-                    d={roundedTopBarPath(
-                      x,
-                      yCursor,
-                      barWidth,
-                      h,
-                      isTop ? 4 : 0,
-                    )}
-                    fill={row.color}
-                    opacity={isActive ? 1 : 0.85}
-                    {...(filter && {
-                      role: "button",
-                      tabIndex: 0,
-                      className: "cursor-pointer",
-                      "aria-label": `${row.label}: ${t("metrics.barValueAt", {
-                        value: formatMetricShort(unit, row.value),
-                        time: formatTimeOfDay(frame.time, i18n.language),
-                      })}`,
-                      onPointerEnter: () => activate(i, j, value),
-                      onPointerLeave: deactivate,
-                      onFocus: () => activate(i, j, value),
-                      onBlur: deactivate,
-                      onClick: filter,
-                      onKeyDown: (event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          filter();
-                        }
-                      },
-                    })}
-                  />
-                );
-              })}
-            </g>
-          );
-        })}
+        {bars.map((bar, i) => (
+          <BarFrame
+            key={bar.key}
+            bar={bar}
+            index={i}
+            active={activePoint?.frame === i}
+            onActivate={activate}
+            onDeactivate={deactivate}
+            onFilterSeries={filterable ? filterSeries : undefined}
+          />
+        ))}
 
         <ChartZoomSelection
           selection={drag.selection}
@@ -304,7 +272,7 @@ export function SvgBarChart({
 
       {active && (
         <ChartTooltip
-          label={formatTimeOfDay(active.time, i18n.language)}
+          label={activeTime ?? ""}
           rows={frameTooltipRows(active, unit)}
           activeName={activeSegment?.label}
           hint={activeSegment ? t("metrics.chartClickToFilter") : undefined}
@@ -313,6 +281,150 @@ export function SvgBarChart({
     </div>
   );
 }
+
+interface BarSegment {
+  d: string;
+  color: string;
+  /** Set only on a segment a click filters to. */
+  filterValue?: string;
+  ariaLabel?: string;
+}
+
+interface BarLayout {
+  key: number;
+  /** The frame's time of day, for its label and the tooltip. */
+  time: string;
+  ariaLabel: string;
+  /** Whether its segments are the hit targets (they filter), not the frame. */
+  selectable: boolean;
+  segments: BarSegment[];
+}
+
+function layoutBars(
+  frames: ChartFrame[],
+  {
+    maxVal,
+    left,
+    width,
+    height,
+    filterable,
+    label,
+    formatTime,
+  }: {
+    maxVal: number;
+    left: number;
+    width: number;
+    height: number;
+    filterable: boolean;
+    label: (value: number, time: string) => string;
+    formatTime: (ms: number) => string;
+  },
+): BarLayout[] {
+  if (frames.length === 0) return [];
+  const innerWidth = width - left - PAD.right;
+  const innerHeight = height - PAD.top - PAD.bottom;
+  const baseline = PAD.top + innerHeight;
+  const slot = innerWidth / frames.length;
+  const barWidth = Math.max(1, Math.min(MAX_BAR_WIDTH, slot - BAR_GAP));
+  return frames.map((frame, i) => {
+    const x = left + i * slot + (slot - barWidth) / 2;
+    const stackH = maxVal === 0 ? 0 : (frame.total / maxVal) * innerHeight;
+    const time = formatTime(frame.time);
+    let yCursor = baseline;
+    return {
+      key: frame.time + i,
+      time,
+      ariaLabel: label(frame.total, time),
+      selectable:
+        filterable &&
+        frame.rows.some(
+          (row) => row.value > 0 && row.filterValue !== undefined,
+        ),
+      segments: frame.rows.map((row) => {
+        const h = maxVal === 0 ? 0 : (row.value / maxVal) * innerHeight;
+        yCursor -= h;
+        const isTop = yCursor - (baseline - stackH) < 0.5;
+        const filters = filterable && row.filterValue !== undefined && h > 0;
+        return {
+          d: roundedTopBarPath(x, yCursor, barWidth, h, isTop ? 4 : 0),
+          color: row.color,
+          ...(filters && {
+            filterValue: row.filterValue,
+            ariaLabel: `${row.label}: ${label(row.value, time)}`,
+          }),
+        };
+      }),
+    };
+  });
+}
+
+/**
+ * One time bucket's bar. Memoized on its layout and whether it is the
+ * hovered one, so moving across a dense chart re-renders the two bars the
+ * pointer leaves and enters, not the thousands of segments between them.
+ */
+const BarFrame = memo(function BarFrame({
+  bar,
+  index,
+  active,
+  onActivate,
+  onDeactivate,
+  onFilterSeries,
+}: {
+  bar: BarLayout;
+  index: number;
+  active: boolean;
+  onActivate: (frame: number, row?: number, value?: string) => void;
+  onDeactivate: () => void;
+  onFilterSeries?: (value: string) => void;
+}) {
+  const frameTarget = !bar.selectable;
+  const activateFrame = frameTarget ? () => onActivate(index) : undefined;
+  return (
+    <g
+      tabIndex={frameTarget ? 0 : undefined}
+      role={frameTarget ? "graphics-symbol" : undefined}
+      aria-label={bar.ariaLabel}
+      onPointerEnter={activateFrame}
+      onFocus={activateFrame}
+      onPointerLeave={frameTarget ? onDeactivate : undefined}
+      onBlur={frameTarget ? onDeactivate : undefined}
+    >
+      {bar.segments.map((segment, j) => {
+        const value = segment.filterValue;
+        const filter =
+          onFilterSeries && value !== undefined
+            ? () => onFilterSeries(value)
+            : undefined;
+        return (
+          <path
+            key={j}
+            d={segment.d}
+            fill={segment.color}
+            opacity={active ? 1 : 0.85}
+            {...(filter && {
+              role: "button",
+              tabIndex: 0,
+              className: "cursor-pointer",
+              "aria-label": segment.ariaLabel,
+              onPointerEnter: () => onActivate(index, j, value),
+              onPointerLeave: onDeactivate,
+              onFocus: () => onActivate(index, j, value),
+              onBlur: onDeactivate,
+              onClick: filter,
+              onKeyDown: (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  filter();
+                }
+              },
+            })}
+          />
+        );
+      })}
+    </g>
+  );
+});
 
 /** A bar path with rounded top corners and a square baseline (data-end vs. baseline). */
 function roundedTopBarPath(

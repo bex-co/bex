@@ -205,7 +205,6 @@ export function NetworkMetricsCard({
   const pathSuggestions = useMetricsPathSuggestions(resource, pathSearch, {
     skip: !servesRequests || !pathMenuOpened,
   });
-  const [activeRequestSeries, setActiveRequestSeries] = useState<string>();
   const filterRequestSeries = (value: string) => {
     if (groupBy === "status" && !statusCodes.includes(value)) {
       setStatusCodes([...statusCodes, value]);
@@ -416,7 +415,6 @@ export function NetworkMetricsCard({
                   <Select
                     value={groupBy ?? GROUP_BY_ALL}
                     onValueChange={(v) => {
-                      setActiveRequestSeries(undefined);
                       setGroupBy(
                         v === GROUP_BY_ALL
                           ? undefined
@@ -460,19 +458,13 @@ export function NetworkMetricsCard({
                 </div>
               }
             >
-              <SvgBarChart
+              <TotalRequestsChart
+                // A new grouping starts with no hovered series.
+                key={groupBy ?? GROUP_BY_ALL}
                 unit={requests.series[0]?.unit ?? "count"}
                 series={requestSeries}
                 markers={markers}
                 markersServiceId={resource}
-                onFilterSeries={requestSeriesFilter}
-                onActiveSeriesChange={setActiveRequestSeries}
-              />
-              <ChartLegend
-                entries={requestSeries}
-                activeFilterValue={
-                  requestSeriesFilter ? activeRequestSeries : undefined
-                }
                 onFilterSeries={requestSeriesFilter}
               />
             </MetricSection>
@@ -529,6 +521,45 @@ export function NetworkMetricsCard({
         />
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * The Total Requests bars and their legend, which dims every series but the
+ * hovered bar's. The hovered series is held here, not in the card, so a
+ * hover re-renders the bars and the legend and leaves the card's filters
+ * and its other charts alone.
+ */
+function TotalRequestsChart({
+  unit,
+  series,
+  markers,
+  markersServiceId,
+  onFilterSeries,
+}: {
+  unit: string;
+  series: BarSeriesInput[];
+  markers?: ChartEventMarker[];
+  markersServiceId: string;
+  onFilterSeries?: (value: string) => void;
+}) {
+  const [active, setActive] = useState<string>();
+  return (
+    <>
+      <SvgBarChart
+        unit={unit}
+        series={series}
+        markers={markers}
+        markersServiceId={markersServiceId}
+        onFilterSeries={onFilterSeries}
+        onActiveSeriesChange={setActive}
+      />
+      <ChartLegend
+        entries={series}
+        activeFilterValue={onFilterSeries ? active : undefined}
+        onFilterSeries={onFilterSeries}
+      />
+    </>
   );
 }
 
