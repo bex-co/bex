@@ -5,26 +5,9 @@ const esInvites: Record<string, TranslationEntry> = {
     message: "Invitación al espacio de trabajo",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message:
-      "Crea una cuenta o inicia sesión para revisar tu invitación al espacio de trabajo.",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "Registrarse",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "Iniciar sesión",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "Unirse al espacio de trabajo",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "Ahora no",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "Continuar a bex",
@@ -33,11 +16,6 @@ const esInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "Invitación no disponible",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "Este enlace de invitación no es válido o fue revocado. Pide al administrador del espacio de trabajo una nueva invitación.",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -67,15 +45,6 @@ const esInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "Reintentar",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "Invitación a la organización",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message:
-      "Crea una cuenta o inicia sesión para revisar tu invitación a la organización.",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "Unirse a la organización",
@@ -165,6 +134,22 @@ const esInvites: Record<string, TranslationEntry> = {
     message:
       "Si todavía esperas una invitación, pide una nueva a tu administrador.",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "Regístrate para unirte a <b>{name}</b>.",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "Inicia sesión para unirte a <b>{name}</b>.",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message:
+      "Te recomendamos usar la dirección de correo electrónico en la que recibiste la invitación.",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

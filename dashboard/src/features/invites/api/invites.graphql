@@ -25,3 +25,19 @@ query ViewerInvites {
     expiresAt
   }
 }
+
+# What a signed-out sign-up or sign-in page reads of the invite pending in its
+# tab (w10/m1207), as Render's reads teamInvite(code) and orgInvite(code)
+# without a session: "Sign up to join <name>." bex-api answers these two
+# fields to a request with no credential, so the dashboard sends none.
+query SignedOutWorkspaceInvite($token: String!) {
+  workspaceInvitePreview(token: $token) {
+    workspaceName
+  }
+}
+
+query SignedOutOrganizationInvite($token: String!) {
+  organizationInvitePreview(token: $token) {
+    organizationName
+  }
+}

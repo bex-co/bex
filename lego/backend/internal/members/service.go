@@ -992,37 +992,80 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 	if s.Store == nil {
 		return InvitePreview{}, ErrMembersUnavailable
 	}
-	raw, err := hex.DecodeString(token)
-	if err != nil || len(raw) != 16 || token != strings.ToLower(token) {
-		return InvitePreview{}, mapAcceptInviteErr(store.ErrNotFound)
-	}
 	identity, ok := core.IdentityFrom(ctx)
 	if !ok {
 		return InvitePreview{}, core.ErrForbidden
 	}
-	inv, err := s.Store.GetInviteByToken(ctx, token)
+	inv, open, err := s.openInvite(ctx, token)
 	if err != nil {
-		return InvitePreview{}, mapAcceptInviteErr(err)
-	}
-	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
 		return InvitePreview{}, err
 	}
 	member, memberErr := s.Store.GetTenantMember(ctx, inv.TenantID, identity.Subject)
 	if memberErr != nil && !errors.Is(memberErr, store.ErrNotFound) {
 		return InvitePreview{}, memberErr
 	}
-	alreadyMember := memberErr == nil
-	tenant, err := s.Store.GetTenant(ctx, inv.TenantID)
-	if err != nil {
-		return InvitePreview{}, mapAcceptInviteErr(err)
-	}
-	view := InvitePreview{InviteID: inv.ID, WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(), Role: wireRole(inv.Role), AlreadyMember: alreadyMember}
-	if alreadyMember {
+	view := InvitePreview{InviteID: open.InviteID, WorkspaceID: open.WorkspaceID, WorkspaceName: open.WorkspaceName,
+		Role: wireRole(inv.Role), InviterEmail: open.InviterEmail, InviterName: open.InviterName, AlreadyMember: memberErr == nil}
+	if view.AlreadyMember {
 		view.Role = wireRole(member.Role)
 	}
-	inviter := s.inviters(ctx, []string{inv.InvitedBy})[inv.InvitedBy]
-	view.InviterEmail, view.InviterName = inviter.Email, inviter.Name
 	return view, nil
+}
+
+// SignedOutInvitePreview is what a workspace invite's link answers a caller
+// with no session (w10/m1207): the sign-up page reads "Sign up to join
+// <workspace>" from it, as Render's reads teamInvite(code), which answers a
+// signed-out caller the team's id and name and the inviter's name and email.
+// It holds nothing that depends on who asks (the role a member already has,
+// AlreadyMember), and no role: Render's answer has none.
+type SignedOutInvitePreview struct {
+	InviteID      string `json:"inviteId"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	InviterEmail  string `json:"inviterEmail,omitempty"`
+	InviterName   string `json:"inviterName,omitempty"`
+}
+
+// PreviewInviteSignedOut is PreviewInvite for a caller with no session: the
+// token is the only credential, so it answers what Render answers whoever
+// holds the link, and refuses a dead one by the codes PreviewInvite does.
+func (s *Service) PreviewInviteSignedOut(ctx context.Context, token string) (SignedOutInvitePreview, error) {
+	if s.Store == nil {
+		return SignedOutInvitePreview{}, ErrMembersUnavailable
+	}
+	_, view, err := s.openInvite(ctx, token)
+	return view, err
+}
+
+// openInvite reads the live workspace invite a token names: INVITE_INVALID
+// for a malformed or unknown token (refused before any read), then
+// INVITE_ALREADY_ACCEPTED or INVITE_EXPIRED, else the invite's workspace and
+// inviter, which every caller may read.
+func (s *Service) openInvite(ctx context.Context, token string) (store.Invite, SignedOutInvitePreview, error) {
+	if !wellFormedInviteToken(token) {
+		return store.Invite{}, SignedOutInvitePreview{}, mapAcceptInviteErr(store.ErrNotFound)
+	}
+	inv, err := s.Store.GetInviteByToken(ctx, token)
+	if err != nil {
+		return store.Invite{}, SignedOutInvitePreview{}, mapAcceptInviteErr(err)
+	}
+	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
+		return store.Invite{}, SignedOutInvitePreview{}, err
+	}
+	tenant, err := s.Store.GetTenant(ctx, inv.TenantID)
+	if err != nil {
+		return store.Invite{}, SignedOutInvitePreview{}, mapAcceptInviteErr(err)
+	}
+	inviter := s.inviters(ctx, []string{inv.InvitedBy})[inv.InvitedBy]
+	return inv, SignedOutInvitePreview{InviteID: inv.ID, WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(),
+		InviterEmail: inviter.Email, InviterName: inviter.Name}, nil
+}
+
+// wellFormedInviteToken is the shape newInviteToken mints: 16 random bytes in
+// lowercase hex. Anything else names no invite, so it is refused unread.
+func wellFormedInviteToken(token string) bool {
+	raw, err := hex.DecodeString(token)
+	return err == nil && len(raw) == 16 && token == strings.ToLower(token)
 }
 
 // inviteStillOpen refuses a used or lapsed invite by name, the used one first:

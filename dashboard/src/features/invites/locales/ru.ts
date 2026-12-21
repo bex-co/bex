@@ -5,26 +5,9 @@ const ruInvites: Record<string, TranslationEntry> = {
     message: "Приглашение в рабочее пространство",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message:
-      "Создайте аккаунт или войдите, чтобы просмотреть приглашение в рабочее пространство.",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "Зарегистрироваться",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "Войти",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "Присоединиться к рабочему пространству",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "Не сейчас",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "Перейти в bex",
@@ -33,11 +16,6 @@ const ruInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "Приглашение недоступно",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "Эта ссылка-приглашение недействительна или была отозвана. Попросите администратора рабочего пространства прислать новое приглашение.",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -67,15 +45,6 @@ const ruInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "Повторить",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "Приглашение в организацию",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message:
-      "Создайте аккаунт или войдите, чтобы посмотреть приглашение в организацию.",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "Присоединиться к организации",
@@ -165,6 +134,22 @@ const ruInvites: Record<string, TranslationEntry> = {
     message:
       "Если вы ещё ждёте приглашение, попросите администратора отправить новое.",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "Зарегистрируйтесь, чтобы присоединиться к <b>{name}</b>.",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "Войдите, чтобы присоединиться к <b>{name}</b>.",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message:
+      "Рекомендуем использовать адрес электронной почты, на который пришло приглашение.",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

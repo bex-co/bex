@@ -5,26 +5,9 @@ const jaInvites: Record<string, TranslationEntry> = {
     message: "ワークスペースへの招待",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message:
-      "ワークスペースへの招待を確認するには、アカウントを作成するかログインしてください。",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "登録",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "ログイン",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "ワークスペースに参加",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "今はしない",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "bex に進む",
@@ -33,11 +16,6 @@ const jaInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "招待は利用できません",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "この招待リンクは無効か、取り消されています。ワークスペースの管理者に新しい招待を依頼してください。",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -67,15 +45,6 @@ const jaInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "もう一度試す",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "組織への招待",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message:
-      "組織への招待を確認するには、アカウントを作成するかサインインしてください。",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "組織に参加",
@@ -164,6 +133,21 @@ const jaInvites: Record<string, TranslationEntry> = {
   "invites.noLongerValidBody": {
     message: "招待を待っている場合は、管理者に新しい招待を依頼してください。",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "<b>{name}</b> に参加するには登録してください。",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "<b>{name}</b> に参加するにはログインしてください。",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message: "招待を受け取ったメールアドレスを使用することをおすすめします。",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

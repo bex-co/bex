@@ -5,25 +5,9 @@ const zhInvites: Record<string, TranslationEntry> = {
     message: "工作区邀请",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message: "创建账户或登录以查看工作区邀请。",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "注册",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "登录",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "加入工作区",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "暂不处理",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "继续前往 bex",
@@ -32,10 +16,6 @@ const zhInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "邀请不可用",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message: "此邀请链接无效或已被撤销。请向工作区管理员索取新邀请。",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message: "此邀请已被使用。请使用已加入的账户登录，或索取新邀请。",
@@ -59,14 +39,6 @@ const zhInvites: Record<string, TranslationEntry> = {
     description: "Invitation review: storageUnavailable",
   },
   "invites.retry": { message: "重试", description: "Invitation review: retry" },
-  "invites.orgTitle": {
-    message: "组织邀请",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message: "创建账户或登录以查看组织邀请。",
-    description: "Invitation review: orgAuthenticate",
-  },
   "invites.orgJoin": {
     message: "加入组织",
     description: "Invitation review: orgJoin",
@@ -148,6 +120,21 @@ const zhInvites: Record<string, TranslationEntry> = {
   "invites.noLongerValidBody": {
     message: "如果你仍在等待邀请，请联系管理员重新发送。",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "注册以加入 <b>{name}</b>。",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "登录以加入 <b>{name}</b>。",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message: "建议使用收到邀请的电子邮件地址。",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

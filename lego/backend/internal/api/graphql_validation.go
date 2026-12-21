@@ -41,6 +41,12 @@ import (
 // graphqlValidationRules, and the errors are located afterwards (see
 // parseGraphQL).
 func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *ast.Document, parseErr error) *graphql.Result {
+	return s.runGraphQLOn(ctx, s.schema, body, doc, parseErr)
+}
+
+// runGraphQLOn is runGraphQL against schema: the signed-out invite previews
+// run their own (signed_out_invites.go).
+func (s *Server) runGraphQLOn(ctx context.Context, schema graphql.Schema, body graphqlRequestBody, doc *ast.Document, parseErr error) *graphql.Result {
 	rules := s.gqlValidationRules
 	if rules == nil {
 		rules = graphqlValidationRules
@@ -48,15 +54,15 @@ func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *a
 	var result *graphql.Result
 	if parseErr != nil {
 		result = &graphql.Result{Errors: gqlerrors.FormatErrors(parseErr)}
-	} else if v := graphql.ValidateDocument(&s.schema, doc, rules); !v.IsValid {
+	} else if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
 		result = &graphql.Result{Errors: v.Errors}
-	} else if errs := booleanVariableErrors(s.schema, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
+	} else if errs := booleanVariableErrors(schema, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
 		result = &graphql.Result{Errors: errs}
 	} else if errs := nullPartialUpdateErrors(doc, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
 		result = &graphql.Result{Errors: errs}
 	} else {
 		result = graphql.Execute(graphql.ExecuteParams{
-			Schema:        s.schema,
+			Schema:        schema,
 			AST:           doc,
 			OperationName: body.OperationName,
 			Args:          body.Variables,

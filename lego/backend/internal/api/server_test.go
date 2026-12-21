@@ -1272,6 +1272,14 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "DeferNewCommit" {
 		return false
 	}
+	// The signed-out invite previews (w10/m1207) serve only a request that
+	// presents no credential, outside the gate: the emailed token is their
+	// credential, as Render's teamInvite(code) answers a signed-out sign-up
+	// page. They answer no caller-specific field. Their contracts live in
+	// members/signed_out_preview_test.go and api/signed_out_invites_test.go.
+	if recv == reflect.TypeFor[*members.Service]() && (m.Name == "PreviewInviteSignedOut" || m.Name == "PreviewOrganizationInviteSignedOut") {
+		return false
+	}
 	// The deploy a Resume opens (w3/m643, w5/m773): apps.Service.Resume
 	// authorizes its caller and runs the resume's guards, then hands it the
 	// App it fetched, never a transport request. Its contracts live in

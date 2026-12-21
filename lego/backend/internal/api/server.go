@@ -2192,7 +2192,14 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// Render's codes (w8/411). The request budget sits in front of the gate on
 	// all three surfaces, so the gate's own dependency calls end inside the
 	// write timeout too (w3/176).
-	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))
+	gatedREST := withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest))))))))
+	mux.Handle(restMountPattern, gatedREST)
+	// A signed-out invitee's sign-up page previews the emailed invite with
+	// no credential, as Render's reads teamInvite(code) (w10/m1207,
+	// signed_out_invites.go). The token in the body is the credential; the
+	// shared limiter keys the request on its client address.
+	mux.Handle("POST /v1/invites/preview", withSignedOut(gatedREST,
+		s.withRequestBudget(rl(bodyLimit(s.Members.SignedOutInvitePreviewHandler())))))
 	// GraphQL is body-bearing JSON and supports POST only. A method-qualified
 	// pattern makes ServeMux return 405 before auth/body decoding for GET (whose
 	// generic body limiter intentionally skips bodies). Both carry the
@@ -2200,7 +2207,13 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// (patchServiceEnvironment, patch_service_environment), and the operation is
 	// unknown until the body is read, so both take the environment cap.
 	environmentBody := withBodyLimit(environmentBodyLimit(s.MaxBodyBytes))
-	mux.Handle("POST /graphql", s.withRequestBudget(auth(rl(environmentBody(s.graphqlHandler())))))
+	gatedGraphQL := auth(rl(environmentBody(s.graphqlHandler())))
+	signedOutSchema, err := s.newSignedOutSchema()
+	if err != nil {
+		return serverMuxes{}, err
+	}
+	mux.Handle("POST /graphql", s.withRequestBudget(withSignedOut(gatedGraphQL,
+		rl(s.signedOutGraphQLHandler(signedOutSchema, gatedGraphQL)))))
 	mux.Handle("/mcp", s.withRequestBudget(auth(rl(environmentBody(s.mcpHTTPHandler())))))
 	// The cloud-agents toolset (ADR094 D1): the same server, auth gate, rate
 	// limiter, workspace binding and scope gate, serving only the nine

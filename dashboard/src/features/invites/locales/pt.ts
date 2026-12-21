@@ -5,26 +5,9 @@ const ptInvites: Record<string, TranslationEntry> = {
     message: "Convite para o workspace",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message:
-      "Crie uma conta ou entre para analisar seu convite para o workspace.",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "Cadastrar-se",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "Entrar",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "Participar do workspace",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "Agora não",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "Continuar para o bex",
@@ -33,11 +16,6 @@ const ptInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "Convite indisponível",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "Este link de convite é inválido ou foi revogado. Peça um novo convite ao administrador do workspace.",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -67,14 +45,6 @@ const ptInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "Tentar novamente",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "Convite para a organização",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message: "Crie uma conta ou entre para ver seu convite para a organização.",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "Participar da organização",
@@ -164,6 +134,22 @@ const ptInvites: Record<string, TranslationEntry> = {
     message:
       "Se ainda está esperando um convite, peça um novo ao seu administrador.",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "Cadastre-se para entrar em <b>{name}</b>.",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "Entre para participar de <b>{name}</b>.",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message:
+      "Recomendamos usar o endereço de e-mail em que você recebeu o convite.",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

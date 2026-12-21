@@ -9,6 +9,8 @@ import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
+import { JoinSentence } from "@/features/invites/join-sentence";
+import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
 
 export default function RegisterPage() {
   const search = useSearch({ from: "/auth/sign-up" });
@@ -21,11 +23,21 @@ export default function RegisterPage() {
   const { t } = useTranslations();
   const authFeatures = useAuthFeatures();
   const oryConfig = useOryConfig();
+  // A signed-out invitee's emailed link lands here (w10/m1207); the page
+  // names what they were invited to, as Render's sign-up page does.
+  const invitedTo = useSignedOutInviteName();
 
   return (
     <AuthPageShell
       title={t("auth.registerTitle")}
-      subtitle={t("auth.registerSubtitle")}
+      subtitle={
+        invitedTo ? (
+          <JoinSentence action="signUp" name={invitedTo} />
+        ) : (
+          t("auth.registerSubtitle")
+        )
+      }
+      note={invitedTo ? t("invites.useInvitedEmail") : undefined}
       features={authFeatures}
     >
       {flow ? (

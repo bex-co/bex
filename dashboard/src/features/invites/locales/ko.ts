@@ -5,25 +5,9 @@ const koInvites: Record<string, TranslationEntry> = {
     message: "워크스페이스 초대",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message: "워크스페이스 초대를 확인하려면 계정을 만들거나 로그인하세요.",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "가입",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "로그인",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "워크스페이스 참여",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "나중에",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "bex로 계속",
@@ -32,11 +16,6 @@ const koInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "초대를 사용할 수 없습니다",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "이 초대 링크가 올바르지 않거나 취소되었습니다. 워크스페이스 관리자에게 새 초대를 요청하세요.",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -66,14 +45,6 @@ const koInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "다시 시도",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "조직 초대",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message: "조직 초대를 확인하려면 계정을 만들거나 로그인하세요.",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "조직 참여",
@@ -160,6 +131,21 @@ const koInvites: Record<string, TranslationEntry> = {
   "invites.noLongerValidBody": {
     message: "아직 초대를 기다리고 있다면 관리자에게 새 초대를 요청하세요.",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "<b>{name}</b>에 참여하려면 가입하세요.",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "<b>{name}</b>에 참여하려면 로그인하세요.",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message: "초대를 받은 이메일 주소를 사용하는 것을 권장합니다.",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

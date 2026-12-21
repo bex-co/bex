@@ -14,7 +14,10 @@ export type AuthFeature = {
 
 export type AuthPageShellProps = {
   title: string;
-  subtitle: string;
+  subtitle: React.ReactNode;
+  /** A second line under the subtitle: the sign-up page's "We recommend
+   * using the email address you received your invitation with." */
+  note?: React.ReactNode;
   features?: AuthFeature[];
   children: React.ReactNode;
 };
@@ -28,6 +31,7 @@ export type AuthPageShellProps = {
 export function AuthPageShell({
   title,
   subtitle,
+  note,
   features,
   children,
 }: AuthPageShellProps) {
@@ -62,6 +66,7 @@ export function AuthPageShell({
           <div className="space-y-2">
             <h1 className="text-3xl font-bold text-foreground">{title}</h1>
             <p className="text-muted-foreground">{subtitle}</p>
+            {note && <p className="text-sm text-muted-foreground">{note}</p>}
           </div>
           {children}
         </div>

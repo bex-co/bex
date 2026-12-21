@@ -417,6 +417,8 @@ export { SetWorkspaceOverlappingDeployPolicyDocument, type SetWorkspaceOverlappi
 export { SetWorkspacePrivacyDocument, type SetWorkspacePrivacyMutationVariables, type SetWorkspacePrivacyMutation } from "./documents/SetWorkspacePrivacyDocument";
 export { SetWorkspaceRequireGoogleLoginDocument, type SetWorkspaceRequireGoogleLoginMutationVariables, type SetWorkspaceRequireGoogleLoginMutation } from "./documents/SetWorkspaceRequireGoogleLoginDocument";
 export { SetWorkspaceRequireTwoFactorDocument, type SetWorkspaceRequireTwoFactorMutationVariables, type SetWorkspaceRequireTwoFactorMutation } from "./documents/SetWorkspaceRequireTwoFactorDocument";
+export { SignedOutOrganizationInviteDocument, type SignedOutOrganizationInviteQueryVariables, type SignedOutOrganizationInviteQuery } from "./documents/SignedOutOrganizationInviteDocument";
+export { SignedOutWorkspaceInviteDocument, type SignedOutWorkspaceInviteQueryVariables, type SignedOutWorkspaceInviteQuery } from "./documents/SignedOutWorkspaceInviteDocument";
 export { SlackAuthDocument, type SlackAuthMutationVariables, type SlackAuthMutation } from "./documents/SlackAuthDocument";
 export { SshKeysDocument, type SshKeysQueryVariables, type SshKeysQuery } from "./documents/SshKeysDocument";
 export { SteerAgentSessionDocument, type SteerAgentSessionMutationVariables, type SteerAgentSessionMutation } from "./documents/SteerAgentSessionDocument";

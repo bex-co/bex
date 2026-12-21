@@ -18,6 +18,8 @@ import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
+import { JoinSentence } from "@/features/invites/join-sentence";
+import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -37,6 +39,9 @@ export default function LoginPage() {
   const { t } = useTranslations();
   const authFeatures = useAuthFeatures();
   const oryConfig = useOryConfig();
+  // With an invite pending in the tab, the page names it, as Render's
+  // sign-in page does (w10/m1207).
+  const invitedTo = useSignedOutInviteName();
 
   // ADR075 D8 (w6/m42): an unverified identity's login attempt is refused by
   // Kratos's require_verified_address hook, and Ory Elements full-page-redirects
@@ -50,7 +55,13 @@ export default function LoginPage() {
   return (
     <AuthPageShell
       title={t("auth.loginTitle")}
-      subtitle={t("auth.loginSubtitle")}
+      subtitle={
+        invitedTo ? (
+          <JoinSentence action="signIn" name={invitedTo} />
+        ) : (
+          t("auth.loginSubtitle")
+        )
+      }
       features={authFeatures}
     >
       {flow ? (

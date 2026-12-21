@@ -455,19 +455,13 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 	if !ok {
 		return OrganizationInvitePreview{}, core.ErrForbidden
 	}
-	inv, err := orgs.GetOrganizationInviteByToken(ctx, token)
+	inv, open, err := s.openOrganizationInvite(ctx, orgs, token)
 	if err != nil {
-		return OrganizationInvitePreview{}, mapAcceptInviteErr(err)
-	}
-	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
 		return OrganizationInvitePreview{}, err
 	}
-	o, err := orgs.GetOrganization(ctx, inv.OrganizationID)
-	if err != nil {
-		return OrganizationInvitePreview{}, mapAcceptInviteErr(err)
-	}
-	view := OrganizationInvitePreview{InviteID: inv.ID, OrganizationID: o.ID, OrganizationName: o.Name, Role: wireRole(inv.Role)}
-	member, err := orgs.GetOrganizationMember(ctx, o.ID, id.Subject)
+	view := OrganizationInvitePreview{InviteID: open.InviteID, OrganizationID: open.OrganizationID,
+		OrganizationName: open.OrganizationName, Role: wireRole(inv.Role)}
+	member, err := orgs.GetOrganizationMember(ctx, open.OrganizationID, id.Subject)
 	switch {
 	case err == nil:
 		view.AlreadyMember, view.Role = true, wireRole(member.Role)
@@ -477,6 +471,47 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 	inviter := s.inviters(ctx, []string{inv.InvitedBy})[inv.InvitedBy]
 	view.InviterEmail, view.InviterName = inviter.Email, inviter.Name
 	return view, nil
+}
+
+// SignedOutOrganizationInvitePreview is what an org invite's link answers a
+// caller with no session (w10/m1207): the sign-up page reads "Sign up to join
+// <organization>" from it, as Render's reads orgInvite(code), which answers
+// the org's id and name and nothing else.
+type SignedOutOrganizationInvitePreview struct {
+	InviteID         string `json:"inviteId"`
+	OrganizationID   string `json:"organizationId"`
+	OrganizationName string `json:"organizationName"`
+}
+
+// PreviewOrganizationInviteSignedOut is PreviewOrganizationInvite for a caller
+// with no session, refusing a dead link by the same codes.
+func (s *Service) PreviewOrganizationInviteSignedOut(ctx context.Context, token string) (SignedOutOrganizationInvitePreview, error) {
+	orgs, ok := s.organizations()
+	if !ok {
+		return SignedOutOrganizationInvitePreview{}, ErrMembersUnavailable
+	}
+	_, view, err := s.openOrganizationInvite(ctx, orgs, token)
+	return view, err
+}
+
+// openOrganizationInvite is openInvite for an org invite: the live invite a
+// well-formed token names, and its org.
+func (s *Service) openOrganizationInvite(ctx context.Context, orgs OrganizationStore, token string) (store.OrganizationInvite, SignedOutOrganizationInvitePreview, error) {
+	if !wellFormedInviteToken(token) {
+		return store.OrganizationInvite{}, SignedOutOrganizationInvitePreview{}, mapAcceptInviteErr(store.ErrNotFound)
+	}
+	inv, err := orgs.GetOrganizationInviteByToken(ctx, token)
+	if err != nil {
+		return store.OrganizationInvite{}, SignedOutOrganizationInvitePreview{}, mapAcceptInviteErr(err)
+	}
+	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
+		return store.OrganizationInvite{}, SignedOutOrganizationInvitePreview{}, err
+	}
+	o, err := orgs.GetOrganization(ctx, inv.OrganizationID)
+	if err != nil {
+		return store.OrganizationInvite{}, SignedOutOrganizationInvitePreview{}, mapAcceptInviteErr(err)
+	}
+	return inv, SignedOutOrganizationInvitePreview{InviteID: inv.ID, OrganizationID: o.ID, OrganizationName: o.Name}, nil
 }
 
 // ListReceivedOrganizationInvites lists the pending org invites addressed to

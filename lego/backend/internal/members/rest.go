@@ -17,6 +17,7 @@ limitations under the License.
 package members
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -28,22 +29,7 @@ import (
 
 // RegisterREST mounts the member + invite endpoints under a workspace.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/invites/preview", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Token string `json:"token"`
-		}
-		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteBadRequestBody(w, err)
-			return
-		}
-		preview, err := s.PreviewInvite(r.Context(), req.Token)
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		core.WriteJSON(w, http.StatusOK, preview)
-	})
+	mux.Handle("POST /v1/invites/preview", invitePreviewHandler(s.PreviewInvite))
 
 	mux.HandleFunc("GET /v1/workspaces/{workspaceId}/members", func(w http.ResponseWriter, r *http.Request) {
 		ms, err := s.List(r.Context(), r.PathValue("workspaceId"))
@@ -201,5 +187,34 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, acc)
+	})
+}
+
+// SignedOutInvitePreviewHandler answers POST /v1/invites/preview for a
+// request that presents no credential (w10/m1207): the api server mounts it
+// outside the auth gate, behind the client-address limiter, and sends a
+// request with a credential to RegisterREST's route instead.
+func (s *Service) SignedOutInvitePreviewHandler() http.Handler {
+	return invitePreviewHandler(s.PreviewInviteSignedOut)
+}
+
+// invitePreviewHandler reads the token from the body only, so it never sits
+// in a URL or an access log, and answers uncached: the preview is a bearer's.
+func invitePreviewHandler[T any](preview func(context.Context, string) (T, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := core.DecodeJSON(r, &req); err != nil {
+			core.WriteBadRequestBody(w, err)
+			return
+		}
+		view, err := preview(r.Context(), req.Token)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		core.WriteJSON(w, http.StatusOK, view)
 	})
 }

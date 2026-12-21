@@ -134,6 +134,7 @@ var alwaysPublicInventory = map[string]string{
 	avatars.UploadPattern:                                        "avatar upload slot token (256 random bits, single-use, ≤10 min, SHA-256 stored, bound to owner + exact size; minted by the gated avatarPresignedUpload); shared limiter keyed on the client address (w1/m648)",
 	avatars.DownloadPattern:                                      "avatar image by its 128-bit download key, as Render's presigned avatarDownload URL; shown wherever its owner is, so no credential; shared limiter keyed on the client address (w1/m648)",
 	oidcIssuerHost + "/":                                         "Managed OIDC issuer host (ADR116): every workspace's discovery document and JWKS, public by design (providers fetch them with no credential); no workspace lookup; shared limiter keyed on the client address",
+	"POST /v1/invites/preview":                                   "signed-out invite preview (w10/m1207, Render's teamInvite(code) on its sign-up page): a request with no credential reads a workspace invite's name and inviter by its 128-bit emailed token, in the body only; shared limiter keyed on the client address, post-admission body cap; a request with a credential goes through the gate to the signed-in preview",
 }
 
 // oidcIssuerHost is the issuer host the census mounts (BEX_OIDC_ISSUER_URL's
@@ -144,7 +145,11 @@ const oidcIssuerHost = "oidc.example"
 // RateLimiter. They are present on rootMux but are NOT always-public, so the
 // census skips them (they are not an unmetered outside-gate hazard).
 var gatedWildcards = map[string]bool{
-	"/v1/":               true,
+	"/v1/": true,
+	// A credential-less POST /graphql whose one query selects only the two
+	// invite previews is answered from a schema holding nothing else, behind
+	// the client-address limiter (w10/m1207, signed_out_invites.go); every
+	// other credential-less document reaches the gate's 401.
 	"POST /graphql":      true,
 	"/mcp":               true,
 	cloudAgentsMountPath: true, // narrow toolset of the same MCP server; same auth gate + rate limiter (ADR094)

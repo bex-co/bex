@@ -5,26 +5,9 @@ const enInvites: Record<string, TranslationEntry> = {
     message: "Workspace invitation",
     description: "Invitation review: title",
   },
-  "invites.authenticate": {
-    message:
-      "Create an account or sign in to review your workspace invitation.",
-    description: "Invitation review: authenticate",
-  },
-  "invites.signUp": {
-    message: "Sign up",
-    description: "Invitation review: signUp",
-  },
-  "invites.signIn": {
-    message: "Sign in",
-    description: "Invitation review: signIn",
-  },
   "invites.join": {
     message: "Join workspace",
     description: "Invitation review: join",
-  },
-  "invites.notNow": {
-    message: "Not now",
-    description: "Invitation review: notNow",
   },
   "invites.continue": {
     message: "Continue to bex",
@@ -33,11 +16,6 @@ const enInvites: Record<string, TranslationEntry> = {
   "invites.unavailableTitle": {
     message: "Invitation unavailable",
     description: "Invitation review: unavailableTitle",
-  },
-  "invites.invalid": {
-    message:
-      "This invitation link is invalid or was revoked. Ask the workspace admin for a new invitation.",
-    description: "Invitation review: invalid",
   },
   "invites.used": {
     message:
@@ -67,15 +45,6 @@ const enInvites: Record<string, TranslationEntry> = {
   "invites.retry": {
     message: "Try again",
     description: "Invitation review: retry",
-  },
-  "invites.orgTitle": {
-    message: "Organization invitation",
-    description: "Invitation review: orgTitle",
-  },
-  "invites.orgAuthenticate": {
-    message:
-      "Create an account or sign in to review your organization invitation.",
-    description: "Invitation review: orgAuthenticate",
   },
   "invites.orgJoin": {
     message: "Join organization",
@@ -164,6 +133,22 @@ const enInvites: Record<string, TranslationEntry> = {
     message:
       "If you’re still expecting an invitation, contact your administrator for a new one.",
     description: "Render's expired invite dialog: sentence",
+  },
+  "invites.signUpToJoin": {
+    message: "Sign up to join <b>{name}</b>.",
+    description:
+      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.signInToJoin": {
+    message: "Sign in to join <b>{name}</b>.",
+    description:
+      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
+  },
+  "invites.useInvitedEmail": {
+    message:
+      "We recommend using the email address you received your invitation with.",
+    description:
+      "Render's sign-up page under the invite sentence: which email to sign up with",
   },
 };
 

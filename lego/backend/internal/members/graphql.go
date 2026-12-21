@@ -218,6 +218,53 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return fields
 }
 
+// The signed-out previews' types (w10/m1207) carry the names, and the
+// nullability, of the signed-in ones, so a document that selects only their
+// fields reads the same signed in or out.
+var (
+	signedOutInvitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "WorkspaceInvitePreview",
+		Fields: graphql.Fields{
+			"inviteId":      gqlutil.StrField(func(v SignedOutInvitePreview) any { return v.InviteID }),
+			"workspaceId":   gqlutil.StrField(func(v SignedOutInvitePreview) any { return v.WorkspaceID }),
+			"workspaceName": gqlutil.StrField(func(v SignedOutInvitePreview) any { return v.WorkspaceName }),
+			"inviterEmail":  gqlutil.StrField(func(v SignedOutInvitePreview) any { return v.InviterEmail }),
+			"inviterName":   gqlutil.OptionalStrField(func(v SignedOutInvitePreview) any { return v.InviterName }),
+		},
+	})
+	signedOutOrganizationInvitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "OrganizationInvitePreview",
+		Fields: graphql.Fields{
+			"inviteId":         gqlutil.ReqStrField(func(v SignedOutOrganizationInvitePreview) any { return v.InviteID }),
+			"organizationId":   gqlutil.ReqStrField(func(v SignedOutOrganizationInvitePreview) any { return v.OrganizationID }),
+			"organizationName": gqlutil.ReqStrField(func(v SignedOutOrganizationInvitePreview) any { return v.OrganizationName }),
+		},
+	})
+)
+
+// SignedOutGraphQLQuery is the whole query root a request with no credential
+// may read (w10/m1207): the two invite previews, as Render's teamInvite(code)
+// and orgInvite(code) answer a signed-out sign-up page. The api server serves
+// it as a schema of its own, so no other field exists there to reach.
+func (s *Service) SignedOutGraphQLQuery() graphql.Fields {
+	return graphql.Fields{
+		"workspaceInvitePreview": &graphql.Field{
+			Type: signedOutInvitePreviewGQLType,
+			Args: graphql.FieldConfigArgument{"token": gqlutil.ReqArg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.PreviewInviteSignedOut(p.Context, p.Args["token"].(string))
+			},
+		},
+		"organizationInvitePreview": &graphql.Field{
+			Type: signedOutOrganizationInvitePreviewGQLType,
+			Args: graphql.FieldConfigArgument{"token": gqlutil.ReqArg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.PreviewOrganizationInviteSignedOut(p.Context, p.Args["token"].(string))
+			},
+		},
+	}
+}
+
 func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"workspaceInvitePreview": &graphql.Field{
