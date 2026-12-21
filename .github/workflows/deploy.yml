@@ -1026,6 +1026,15 @@ jobs:
           # Rollout waits must use only the pins that made it to main.
           cat "$pin_env" >>"$GITHUB_ENV"
 
+      # ADR132 stage 1: `production` follows this pin write-back when main's tip
+      # differs from production only in image digests; any other manifest
+      # change waits for gitops.yml's render to validate it. Argo CD still
+      # follows main, so a failure here never holds the rollout.
+      - name: promote the pinned manifests to production
+        if: ${{ env.SUPERSEDED != 'true' }}
+        continue-on-error: true
+        run: python3 -B scripts/ops/gitops_promote.py
+
       # --- 2. fetch the app cluster kubeconfig via a CP node (self-managed, w1/m19.1) ---
       # codex-security 2026-08 F6: every credential stages under $RUNNER_TEMP
       # (auto-deleted at job end) — never ~/.ssh, $PWD, or a fixed /tmp path.
