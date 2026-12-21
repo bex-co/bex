@@ -89,7 +89,7 @@ Do the actual engineering, task by task, in `depends_on` order:
   - `dashboard/` → `yarn lint` and `yarn test`
   - `scripts/` → the script's own `*.test.sh` or `test_*.py`
   - skills → `bash scripts/skill-layout-validate.sh`
-  - markdown → `npx prettier@3.4.2 --write` on the files you touched
+  - markdown → `bash scripts/prettier-md.sh` on the files you touched
 - A bug note is not fixed until its own repro fails to reproduce and a regression test covers it. Prove the test is real: revert the fix and watch it fail.
 - When a definition of done needs a signed-in check on production (`dashboard.bex.co` / `api.bex.co`), sign in as the QA user with `bash scripts/qa-login.sh`. It reads `QA_EMAIL`/`QA_PASSWORD` from `.env` or `muse.env` itself, so never read those files or type the password; follow the login and logout steps in `.claude/skills/qa-find-bugs/SKILL.md`. Only exit 2 (credentials missing in both files) is a blocked gate.
 - **A production walk may spend up to $1 in `bex-canary`** (user decision 2026-12-14, "同意，上限 $1", w4/850). When a check needs a paid fixture (a Starter service, a paid Postgres or Key Value, a cron job, a disk), create it yourself instead of parking the item, as long as every limit holds:
@@ -127,7 +127,7 @@ Every item ends in exactly one of these on-disk states, applied as soon as the v
 - `git rm` the file or directory and remove its line from the workstream `README.md`.
 - Never delete an item that contains completed task records: move it to `done/` instead so the history survives. If the reason generalizes into a rule, propose a `DO_NOT_DO.md` entry in `notes`; do not write one yourself.
 
-Then run `npx prettier@3.4.2 --write` on the markdown you touched outside `.pm/`.
+Then run `bash scripts/prettier-md.sh` on the markdown you touched outside `.pm/`.
 
 ## 4. Ship it
 

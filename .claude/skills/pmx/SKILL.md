@@ -32,7 +32,7 @@ Parse from `$ARGUMENTS`:
 2. **Re-check each selected item at write time.** Another session may have filed or shipped it since the proposal, or it may now conflict with `DO_NOT_DO.md`. Skip such an item and report why; never file it twice.
 3. **Run the matching `/pm` subcommand per item, in priority order:** `new milestone` (the proposal's implementation tasks with their titles, estimates and `depends_on`; task files filled from the proposal's evidence — concrete paths, steps, acceptance criteria; then the standing closing tasks, with Render parity included or omitted as the proposal flagged), `add` for inbox notes, `promote` for an existing note, `unblock` for a recorded gate-cleared finding.
 4. **Record decision state honestly.** Selecting an item is approval to schedule it, not sign-off on a divergence. Write the proposal's recommendation for an open decision as the proposal's recommendation and the rule it rests on (e.g. ADR008 Render parity first), never as a user decision. Where the repository rules make that recommendation the default (parity work is never parked on an optional decision), the tasks implement it and name the still-open sign-off in the milestone's `## Source + Goal linkage`.
-5. Run `npx prettier@3.4.2 --write "**/*.md"`, then verify task ids match paths, README lines and `(N tasks)` counts, links and `depends_on`.
+5. Run `bash scripts/prettier-md.sh`, then verify task ids match paths, README lines and `(N tasks)` counts, links and `depends_on`.
 
 ## 3. Ship the filing
 

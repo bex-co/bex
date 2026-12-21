@@ -300,65 +300,12 @@ if [ -z "${BEX_SHIP_GATES_DETACHED:-}" ] && mkdir -p "$(dirname "$status_file")"
   trap 'status_finish $?' EXIT
 fi
 
-# Dev hosts that install Node/Go under ~/.local/toolchains (and corepack shims
-# like yarn under ~/.local/toolchains/bin) may omit those paths from
-# non-interactive shells (w36/001). Append the newest matching bin dir(s) only
-# when npx, yarn, or go is missing, so caller-provided tools on PATH still win.
-if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/toolchains" ] \
-  && { ! command -v npx >/dev/null 2>&1 || ! command -v yarn >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; }; then
-  while IFS= read -r toolchain_bin; do
-    [ -n "$toolchain_bin" ] || continue
-    case ":${PATH:-}:" in
-      *":$toolchain_bin:"*) ;;
-      *) PATH="${PATH:+${PATH}:}$toolchain_bin" ;;
-    esac
-  done < <(
-    python3 -B - "$HOME/.local/toolchains" "$HOME/go/bin" <<'PY'
-import os, re, sys
-
-root, user_gobin = sys.argv[1], sys.argv[2]
-
-def has_tool(bindir, tools=("npx", "yarn")):
-    return any(
-        os.path.isfile(os.path.join(bindir, tool)) and os.access(os.path.join(bindir, tool), os.X_OK)
-        for tool in tools
-    )
-
-def version_key(name):
-    return [(1, int(tok)) if tok.isdigit() else (0, tok) for tok in re.split(r"(\d+)", name)]
-
-node_dirs = []
-try:
-    entries = os.listdir(root)
-except OSError:
-    entries = []
-for name in entries:
-    if name.startswith("node-"):
-        bindir = os.path.join(root, name, "bin")
-        if os.path.isdir(bindir) and has_tool(bindir):
-            node_dirs.append((version_key(name), bindir))
-node_dirs.sort(key=lambda item: item[0], reverse=True)
-if node_dirs:
-    print(node_dirs[0][1])
-else:
-    fallback = os.path.join(root, "node", "bin")
-    if os.path.isdir(fallback) and has_tool(fallback):
-        print(fallback)
-
-shared_bin = os.path.join(root, "bin")
-if os.path.isdir(shared_bin) and has_tool(shared_bin, ("npx", "yarn", "go")):
-    print(shared_bin)
-
-go_bin = os.path.join(root, "go", "bin")
-if os.path.isdir(go_bin) and has_tool(go_bin, ("go",)):
-    print(go_bin)
-
-if os.path.isdir(user_gobin):
-    print(user_gobin)
-PY
-  )
-  export PATH
-fi
+# A non-interactive shell on a dev host may lack the ~/.local/toolchains Node
+# and Go (w36/001): append them when npx, yarn or go is missing, after PATH, so
+# a caller's own tools still win.
+# shellcheck source=lib/toolchains-path.sh
+. "$root/scripts/lib/toolchains-path.sh"
+toolchains_path npx yarn go
 
 # Repository security settings (w3/m365): a warning, never a stop. Push
 # protection is readable only with an admin token, which shippers hold and the
@@ -475,7 +422,7 @@ if [ "${#md_changed[@]}" -gt 0 ]; then
     # cannot fetch prettier at all: only exit 1 with files named is a diff.
     unformatted=$(sed -n 's/^\[warn\] /  /p' <<<"$md_out" | grep -v 'Code style issues' || true)
     if [ "$md_rc" = 1 ] && [ -n "$unformatted" ]; then
-      echo "ship-gates: prettier would change these files; run npx prettier@3.4.2 --write on them and amend:" >&2
+      echo "ship-gates: prettier would change these files; run bash scripts/prettier-md.sh on them and amend:" >&2
       printf '%s\n' "$unformatted" >&2
       exit 1
     elif [ "$md_rc" != 0 ]; then

@@ -27,7 +27,7 @@ The full local mock (kind infra cluster + Cluster API + Docker-container "machin
 
 - **Commits:** Conventional Commits (`feat(operator): …`, `fix(ci): …`).
 - **License:** Apache-2.0, inbound = outbound, no CLA. New Go files carry the header from `operator/hack/boilerplate.go.txt`.
-- **Markdown:** CI checks formatting — fix with `npx prettier@3.4.2 --write "**/*.md"`.
+- **Markdown:** CI checks formatting — fix with `bash scripts/prettier-md.sh`.
 - **Docs:** product/design docs live in `docs/`; `.pm/` is internal maintainer notes, not documentation.
 
 This repo is agent-friendly — see [AGENTS.md](AGENTS.md). PRs authored with coding agents are welcome as long as tests pass and you've reviewed the diff yourself.

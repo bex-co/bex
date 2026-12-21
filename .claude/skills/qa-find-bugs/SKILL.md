@@ -185,7 +185,7 @@ File through `/pm`, the repository's [`.claude/skills/pm/SKILL.md`](../pm/SKILL.
 - **State the target behavior in the DoD, not the symptom's absence.** "All surfaces agree" and "the page no longer breaks" are both satisfiable by the wrong fix; name the shape the surfaces must agree _on_.
 - **Give the blast radius its own task** whenever the cause lives in shared code: enumerate the callers, decide global-vs-allowlisted, and require regression tests on the callers that already behave correctly.
 - Let `/pm` own numbering and the standing closing tasks (Render parity → Simplify → Test coverage → Closeout). Never hand-roll them.
-- Confirm afterwards that `.pm/<wN>/README.md`, the milestone `README.md`, and each task's frontmatter agree, and that `npx prettier@3.4.2 --write "**/*.md"` has run.
+- Confirm afterwards that `.pm/<wN>/README.md`, the milestone `README.md`, and each task's frontmatter agree, and that `bash scripts/prettier-md.sh` has run.
 
 ## Phase 7 — `/land` the scheduled milestone
 

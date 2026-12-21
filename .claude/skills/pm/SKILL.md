@@ -3,7 +3,7 @@ name: pm
 metadata:
   internal: true
 description: "Read or change the .pm board: status, workstreams, inbox notes, milestones, tasks, routines. Use for board status or a board mutation (create, promote, add, complete, schedule)."
-allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv:*), Bash(git rm:*), Bash(git fetch:*), Bash(git ls-tree:*), Bash(npx prettier*:*), Bash(python3 scripts/pm-board-validate.py:*), Bash(bash scripts/docs-links-validate.sh:*), Bash(python3 scripts/loopx-guard.py routine-due:*), Bash(python3 scripts/pm-roll-closed.py:*)
+allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv:*), Bash(git rm:*), Bash(git fetch:*), Bash(git ls-tree:*), Bash(bash scripts/prettier-md.sh:*), Bash(python3 scripts/pm-board-validate.py:*), Bash(bash scripts/docs-links-validate.sh:*), Bash(python3 scripts/loopx-guard.py routine-due:*), Bash(python3 scripts/pm-roll-closed.py:*)
 ---
 
 # Task: Arrange the `.pm` board
@@ -47,7 +47,7 @@ allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv
 
   Each `depends_on` the last implementation task(s) (Simplify and Test coverage depend on Render parity when it's present; Closeout depends on Test coverage) and all count toward the `(N tasks)` total. `add-task` inserts new work **before** these (before Closeout) and updates their `depends_on`.
 
-- After editing any `.md`, run `npx prettier@3.4.2 --write "**/*.md"` (repo rule).
+- After editing any `.md`, run `bash scripts/prettier-md.sh` (repo rule).
 
 ## Subcommands
 

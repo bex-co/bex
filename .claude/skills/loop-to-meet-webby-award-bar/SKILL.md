@@ -94,7 +94,7 @@ The last two end in a **bar not met** report. Never lower the threshold, drop a 
 ## Phase 6 — Final gates and report
 
 1. From `dashboard/`: full `yarn lint` and `yarn test`. These block a push; report failures with their output.
-2. `npx prettier@3.4.2 --write` on any touched markdown.
+2. `bash scripts/prettier-md.sh` on any touched markdown.
 3. Stop the dev server. Revoke this run's session and remove its jar: `bash scripts/qa-login.sh --logout <jar>` then `rm -f <jar>`.
 4. Report:
    - verdict per page: bar met, or bar not met and why the loop stopped;

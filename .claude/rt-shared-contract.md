@@ -54,7 +54,7 @@ Verify every change with targeted checks before shipping, and leave module-wide 
 - **Go:** `gofmt -l` on touched files; from each touched Go module root (nearest `go.mod`), run `go build`, `go vet`, and `go test -count=1` on touched packages and their importers (`grep -rl '"<import path>"' --include='*.go'`). Run the pinned linter per touched module: `GOWORK=off "$(git rev-parse --show-toplevel)/lego/operator/bin/golangci-lint" run ./<pkg>/...` (`make golangci-lint` in `lego/operator` installs it).
 - **JS/TS apps & packages:** from each touched package root (nearest `package.json`), run its targeted test runner (e.g., `yarn vitest related --run <changed files>`), `yarn eslint <changed files>`, and `yarn typecheck` when TypeScript changed.
 - **Python / Shell / other languages:** run the touched unit tests (`python3 -m unittest ...`, `bash <script>.test.sh`, `shellcheck`, or the ecosystem's targeted test/lint command).
-- **Markdown:** run `npx prettier@3.4.2 --write` on any markdown touched.
+- **Markdown:** run `bash scripts/prettier-md.sh` on any markdown touched.
 - **Leave module-wide suites to the gate** (`make lint`, `make test`, `go test ./...`, full `yarn test` or `yarn lint`): `/land`'s `scripts/ship-gates.sh` runs the affected suites against real Postgres, OpenFGA and OpenBao, and CI runs them on a PR.
 
 ## Report Format

@@ -57,6 +57,6 @@ The family verdicts and dispositions are in:
 3. In an authenticated live Render account, choose representative Git web, static-site, cron, and Postgres resources. It is acceptable to record a page as unreachable when the account has no safe fixture; do not create billable resources merely for the audit.
 4. Walk the route inventory above in order. At each route, record semantic page structure and take a desktop screenshot using a **bare filename** so it lands in `.playwright-mcp/`.
 5. Walk the equivalent bex route in the same order. For each divergence, inspect the screenshot pair and classify it as a real gap, an already-owned gap, a deliberate superset, an information-architecture-only difference, a configured degraded state, or an explicit non-goal.
-6. File only unowned real gaps. Update ADR018 when the evidence changes a UI claim, then run `npx prettier@3.4.2 --write "**/*.md"`.
+6. File only unowned real gaps. Update ADR018 when the evidence changes a UI claim, then run `bash scripts/prettier-md.sh`.
 
 No product test coverage applies to this docs-only audit. Reproducibility is the test: the fixture list, route inventory, capture method, evidence names, and classification rules above make the comparison repeatable.

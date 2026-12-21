@@ -331,6 +331,10 @@ jobs:
       # gh, no network.
       - name: ship gates self-test
         run: bash scripts/ship-gates.test.sh
+      # w5/227: the markdown formatter skills name finds the ~/.local/toolchains
+      # npx and pins docs.yml's prettier; proven with stub npx binaries.
+      - name: Markdown formatter self-test
+        run: bash scripts/prettier-md.test.sh
       # w36/m1123: safe dry-run-default local cache GC (dead bex-test-* stacks,
       # stale custom worktrees, aged GOCACHE, opt-in Docker prune); proven with
       # stubbed docker/go/ps, no host mutations.

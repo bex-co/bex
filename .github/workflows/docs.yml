@@ -6,7 +6,7 @@ name: docs (prettier)
 # and tsx file in the checkout, the board and the prettier-ignored trees
 # included, for a dangling ADR reference, so the path filter lists those
 # extensions whole. Fix formatting locally with:
-#   npx prettier@3.4.2 --write "**/*.md"
+#   bash scripts/prettier-md.sh
 on:
   pull_request:
     paths:
