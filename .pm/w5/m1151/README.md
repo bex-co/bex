@@ -1,6 +1,6 @@
 # w5 · m1151 — Reclaim Hetzner Primary IP quota by disabling unneeded worker IPv6 Primary IPs and adding a substrate headroom check
 
-**Worker:** worker5 **Goal:** Lift the production Hetzner project off its 38/40 Primary IP ceiling (which blocks CAPI surges and Cluster Autoscaler scale-ups with `403 Primary IP limit exceeded`) by disabling unneeded IPv6 Primary IPs on new worker `HCloudMachineTemplate`s, guarding them in `clusterapi-validate.sh`, adding a Primary IP headroom check to substrate verification, and proving the reduction live on a canary pool. **Status:** blocked (t001, t002, t004 and t005 done in `308c2b1ae3`; t003's canary roll needs production access, then t006 closes)
+**Worker:** worker5 **Goal:** Lift the production Hetzner project off its 38/40 Primary IP ceiling (which blocks CAPI surges and Cluster Autoscaler scale-ups with `403 Primary IP limit exceeded`) by disabling unneeded IPv6 Primary IPs on new worker `HCloudMachineTemplate`s, guarding them in `clusterapi-validate.sh`, adding a Primary IP headroom check to substrate verification, and proving the reduction live on a canary pool. **Status:** todo (t001, t002, t004 and t005 done in `308c2b1ae3`; t003's live roll is next now that production access works)
 
 ## Tasks (in order)
 
@@ -33,3 +33,10 @@
 - **Done in `308c2b1ae3`:** t001 (audit, the `-ipv4` sibling of every live worker pool's template, the `clusterapi-validate.sh` guard), t002 (`scripts/ops/primary-ip-headroom.sh`, check 11 of `scripts/verify-substrate.sh`), t004 and t005.
 - **Gate:** production access with the credentials issued after the 2026-12-18 rebuild, as for w5/m988. This checkout's `.env` `HCLOUD_TOKEN` gets 401 from the Hetzner API, so `bash scripts/ops/fetch-app-kubeconfig.sh` fails, and t003 reads and rolls the live project. Nothing here worked around the 401.
 - **Next:** t003's steps, in order. The rebuild recreated all 19 servers dual-stack, so the first headroom read replaces the 2026-12-14 figure of 38 of 40. Then t006 closes.
+
+## Unblock 2026-12-21
+
+- **Affected:** `w5/m1151` (t003).
+- **Source:** verified evidence, recorded through `/pm` when the user asked for a board triage before `/loopx w5`.
+- **Finding:** Production access works again on 2026-12-21. The user installed the post-rebuild SSH client key and a host-key pin. `.env` names them (`BEX_SSH_PRIVATE_KEY_FILE`, `BEX_SSH_KNOWN_HOSTS_FILE`) beside a working `HCLOUD_TOKEN`. `bash scripts/ops/fetch-app-kubeconfig.sh` succeeds, with the control-plane host key pinned and failing closed, and the cluster reports 20 Nodes, all `Ready` on `v1.35.12`.
+- **Next:** t003. A read-only Hetzner API count on 2026-12-21 found 44 Primary IPs in use (22 IPv4, 22 IPv6, none unassigned) on 20 servers. That is above the 40 `scripts/ops/primary-ip-headroom.sh` assumes, so the project's real limit was raised and is unknown. Establish it first, from the Hetzner Console's project limits or a refused create's error, never by probing until a create fails in production. Then set `BEX_HCLOUD_PRIMARY_IP_LIMIT` where the check runs and roll `bex-tenant-burst` onto `bex-tenant-burst-k135-cx33-build-ipv4` as t003 says. Then t006.
