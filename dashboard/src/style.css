@@ -1,6 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* The build output is never a class source. Tailwind skips what .gitignore
+   lists, but the image build's context has no .gitignore (.dockerignore), so
+   the SSR pass would also scan the client's freshly written .output/ chunks,
+   hash a different sheet than the client emitted, and every document would
+   link a stylesheet that 404s (w3-routine/255). */
+@source not "../.output";
+
 /* `dark:` follows the nearest theme class (w3/m531): a subtree that keeps a
    theme of its own (a log explorer under Log Explorer Theme, and the menus it
    opens) can be light inside a dark page as well as dark inside a light one.

@@ -1,6 +1,7 @@
 // The serving contract of the production build (w4/m348), checked against the
 // built server itself rather than a header map: run `yarn build`, then
-// `yarn test:built-server`. CI runs it after its production build step.
+// `yarn test:built-server`. CI runs it after its production build step, and
+// the image build after its own (Dockerfile), since that context differs.
 //
 // A miss under an asset directory must answer 404 `no-store` and never the
 // HTML shell, or Cloudflare and the browser keep HTML under a script URL for a
@@ -415,6 +416,31 @@ test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL oper
   }
 });
 
+// Every stylesheet a document links is one the build emitted. A server bundle
+// that hashed style.css differently from the client build links a sheet that
+// 404s: the page paints unstyled, and the client appends its own sheet after
+// Ory's, inverting the @layer order (w3-routine/255).
+async function assertLinkedStylesheetsServe(path, html) {
+  const hrefs = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)].map(
+    ([tag]) => tag.match(/\bhref="([^"]+)"/)?.[1],
+  );
+  assert.ok(hrefs.length > 0, `${path} HTML links no stylesheet`);
+  for (const href of hrefs) {
+    assert.ok(href, `${path} HTML links a stylesheet without an href`);
+    const res = await head(href, ["x-content-type-options"]);
+    assert.equal(
+      res.status,
+      200,
+      `${path} HTML links ${href}, which answers ${res.status}`,
+    );
+    assert.match(
+      res.headers.get("content-type") ?? "",
+      /^text\/css/,
+      `${path} HTML links ${href}, which is not served as text/css`,
+    );
+  }
+}
+
 test("SSR HTML links external stylesheets with appCss before oryElementsCss and zero inline theme CSS", async () => {
   const cssFiles = assetsWith(".css");
   const appCssFile = cssFiles.find((file) =>
@@ -435,6 +461,7 @@ test("SSR HTML links external stylesheets with appCss before oryElementsCss and 
   const nonOryRes = await fetch(`${origin}/auth/error`);
   assert.equal(nonOryRes.status, 200);
   const nonOryHtml = await nonOryRes.text();
+  await assertLinkedStylesheetsServe("/auth/error", nonOryHtml);
   assert.ok(nonOryHtml.includes(appHref), `/auth/error HTML lacks ${appHref}`);
   assert.ok(
     !nonOryHtml.includes(oryHref),
@@ -451,6 +478,7 @@ test("SSR HTML links external stylesheets with appCss before oryElementsCss and 
   const oryRes = await fetch(`${origin}/auth/login`);
   assert.equal(oryRes.status, 200);
   const oryHtml = await oryRes.text();
+  await assertLinkedStylesheetsServe("/auth/login", oryHtml);
   const appIndex = oryHtml.indexOf(appHref);
   const oryIndex = oryHtml.indexOf(oryHref);
   assert.ok(appIndex >= 0, `/auth/login HTML lacks ${appHref}`);

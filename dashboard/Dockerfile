@@ -49,6 +49,12 @@ ENV BEX_MOBILE_ANDROID_SHA256_CERT_FINGERPRINTS=$BEX_MOBILE_ANDROID_SHA256_CERT_
 # Build the application (produces .output/)
 RUN yarn build
 
+# The serving contract, checked on the tree that ships: this context differs
+# from a checkout (.dockerignore drops .gitignore, the docs and the tests), so
+# CI's run on its own build cannot vouch for this one. An image whose HTML
+# links a stylesheet the build did not emit fails here (w3-routine/255).
+RUN yarn test:built-server
+
 # Runtime stage
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
 
