@@ -6256,6 +6256,9 @@ func (s *Service) withStackWorkspaceIPLayer(ctx context.Context) (context.Contex
 func (s *Service) planStackDatabase(ctx context.Context, db parsedDatabase, assignment core.EnvironmentAssignment) (*appv1alpha1.Database, error) {
 	spec := db.spec
 	spec.Version = cmp.Or(spec.Version, appv1alpha1.DefaultPostgresVersion)
+	// An omitted databaseName or user is named after the database, as
+	// CreatePostgres names it (w8-routine/475).
+	postgres.NameNewDatabase(&spec)
 	if err := postgres.CheckNewDatabase(spec); err != nil {
 		return nil, fmt.Errorf("%w: database %q %s", core.ErrBadRequest, db.name, blueprintDatabaseAdmissionConflict(err, db.fields))
 	}

@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -677,6 +678,43 @@ databases:
 	unchanged := getDB(t, cl, db.Name)
 	if unchanged.Spec.DatabaseName != "orders_data" || unchanged.Spec.DatabaseUser != "orders_owner" {
 		t.Fatalf("rejected reapply mutated identifiers = %q/%q", unchanged.Spec.DatabaseName, unchanged.Spec.DatabaseUser)
+	}
+}
+
+// w8-routine/475: a Blueprint database that omits databaseName and user is
+// named after its name, as Render's Blueprint spec defaults both to a
+// "generated value based on name"; one that names only its database owns
+// `<it>_user`. A re-apply that still omits them changes nothing.
+func TestDeployStackNamesAnUnnamedDatabaseAfterItsName(t *testing.T) {
+	const manifest = `
+databases:
+  - name: qa-20261221-pg
+  - name: orders
+    databaseName: orders_data
+`
+	svc, cl := newService(nil)
+	ctx := context.Background()
+	first, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
+	if err != nil {
+		t.Fatalf("first DeployStack: %v", err)
+	}
+	byName := map[string]string{}
+	for _, d := range first.Databases {
+		byName[d.Name] = d.ID
+	}
+	unnamed := getDB(t, cl, byName["qa-20261221-pg"])
+	if !regexp.MustCompile(`^qa_20261221_pg_[a-z0-9]{4}$`).MatchString(unnamed.Spec.DatabaseName) || unnamed.Spec.DatabaseUser != unnamed.Spec.DatabaseName+"_user" {
+		t.Fatalf("unnamed database = %q/%q; want qa_20261221_pg_<4> and <it>_user", unnamed.Spec.DatabaseName, unnamed.Spec.DatabaseUser)
+	}
+	if named := getDB(t, cl, byName["orders"]); named.Spec.DatabaseName != "orders_data" || named.Spec.DatabaseUser != "orders_data_user" {
+		t.Fatalf("database-only identifiers = %q/%q; want orders_data/orders_data_user", named.Spec.DatabaseName, named.Spec.DatabaseUser)
+	}
+	resourceVersion := unnamed.ResourceVersion
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatalf("idempotent DeployStack: %v", err)
+	}
+	if got := getDB(t, cl, unnamed.Name); got.ResourceVersion != resourceVersion || got.Spec.DatabaseName != unnamed.Spec.DatabaseName {
+		t.Fatalf("re-apply touched the generated name: %q (rv %s -> %s)", got.Spec.DatabaseName, resourceVersion, got.ResourceVersion)
 	}
 }
 

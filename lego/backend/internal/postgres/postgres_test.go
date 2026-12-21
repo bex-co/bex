@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -174,7 +175,9 @@ func TestRESTPostgresCRUD(t *testing.T) {
 	}
 	var pg PostgresView
 	_ = json.Unmarshal(w.Body.Bytes(), &pg)
-	if !strings.HasPrefix(pg.ID, "dpg-") || pg.Name != "pg-test" || pg.DatabaseName != appv1alpha1.DefaultPostgresDatabaseName(pg.ID) || pg.DatabaseUser != appv1alpha1.DefaultPostgresDatabaseName(pg.ID)+"_user" || pg.Plan != "free" || !pg.Public || pg.ProjectID != "prj-platform" || pg.EnvironmentID != "env-staging" {
+	// The database is named after the instance, as on Render (w8-routine/475);
+	// its owner pg_test_…_user would be a reserved pg_ role, so it is prefixed.
+	if !strings.HasPrefix(pg.ID, "dpg-") || pg.Name != "pg-test" || !regexp.MustCompile(`^pg_test_[a-z0-9]{4}$`).MatchString(pg.DatabaseName) || pg.DatabaseUser != "db_"+pg.DatabaseName+"_user" || pg.Plan != "free" || !pg.Public || pg.ProjectID != "prj-platform" || pg.EnvironmentID != "env-staging" {
 		t.Fatalf("normalized names/spec wrong: %+v", pg)
 	}
 	var got appv1alpha1.Database
@@ -497,22 +500,66 @@ func TestCreatePostgresPhysicalIdentifierAdapterParity(t *testing.T) {
 	}
 }
 
-func TestCreatePostgresPhysicalIdentifierDefaultsAreIndependent(t *testing.T) {
-	svc, _ := newService()
+// w8-routine/475: an omitted databaseName and user are named after the
+// instance, as Render generates them "based on name", and persisted in the
+// spec; a supplied databaseName alone is kept and owns `<it>_user`; a supplied
+// user alone is kept beside a generated database.
+func TestCreatePostgresPhysicalIdentifierDefaults(t *testing.T) {
+	svc, cl := newService()
+	persisted := func(id string) appv1alpha1.DatabaseSpec {
+		t.Helper()
+		var d appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: id}, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Spec
+	}
+	generated := regexp.MustCompile(`^qa_20261221_pg_[a-z0-9]{4}$`)
+
+	neither, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "qa-20261221-pg", Plan: "basic-256mb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !generated.MatchString(neither.DatabaseName) || neither.DatabaseUser != neither.DatabaseName+"_user" {
+		t.Fatalf("omitted name and user = %q/%q; want qa_20261221_pg_<4> and <it>_user", neither.DatabaseName, neither.DatabaseUser)
+	}
+	if spec := persisted(neither.ID); spec.DatabaseName != neither.DatabaseName || spec.DatabaseUser != neither.DatabaseUser {
+		t.Fatalf("persisted %q/%q, answered %q/%q", spec.DatabaseName, spec.DatabaseUser, neither.DatabaseName, neither.DatabaseUser)
+	}
+
 	onlyDB, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-db", Plan: "basic-256mb", DatabaseName: "orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if onlyDB.DatabaseName != "orders" || onlyDB.DatabaseUser != appv1alpha1.DefaultPostgresDatabaseName(onlyDB.ID)+"_user" {
-		t.Fatalf("database-only defaults = %q/%q", onlyDB.DatabaseName, onlyDB.DatabaseUser)
+	if onlyDB.DatabaseName != "orders" || onlyDB.DatabaseUser != "orders_user" {
+		t.Fatalf("database-only defaults = %q/%q; want orders/orders_user", onlyDB.DatabaseName, onlyDB.DatabaseUser)
+	}
+	if spec := persisted(onlyDB.ID); spec.DatabaseName != "orders" || spec.DatabaseUser != "orders_user" {
+		t.Fatalf("database-only persisted %q/%q", spec.DatabaseName, spec.DatabaseUser)
 	}
 
 	onlyUser, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-user", Plan: "basic-256mb", DatabaseUser: "reporter"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if onlyUser.DatabaseName != appv1alpha1.DefaultPostgresDatabaseName(onlyUser.ID) || onlyUser.DatabaseUser != "reporter" {
+	if !regexp.MustCompile(`^only_user_[a-z0-9]{4}$`).MatchString(onlyUser.DatabaseName) || onlyUser.DatabaseUser != "reporter" {
 		t.Fatalf("user-only defaults = %q/%q", onlyUser.DatabaseName, onlyUser.DatabaseUser)
+	}
+
+	// A Database created before w8-routine/475 has neither field and keeps
+	// reading the id-based pair it was created with.
+	if err := cl.Create(context.Background(), &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-legacy", Namespace: "default"},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "legacy", Plan: "basic-256mb"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := svc.GetPostgres(context.Background(), "dpg-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.DatabaseName != "dpg_legacy" || legacy.DatabaseUser != "dpg_legacy_user" {
+		t.Fatalf("legacy database reads %q/%q; want dpg_legacy/dpg_legacy_user", legacy.DatabaseName, legacy.DatabaseUser)
 	}
 
 	bad := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"bad-ident","databaseName":"Bad-Name"}`)

@@ -605,7 +605,7 @@ func unknownConnectionPoolError() error {
 }
 
 func (req CreatePostgresRequest) validatePhysicalIdentifiers() error {
-	// Both are optional: omitted, the resource id's default applies.
+	// Both are optional: omitted, NameNewDatabase generates them.
 	if req.DatabaseName != "" {
 		if err := ValidateDatabaseIdentifier("databaseName", req.DatabaseName); err != nil {
 			return err
@@ -615,6 +615,89 @@ func (req CreatePostgresRequest) validatePhysicalIdentifiers() error {
 		return ValidateRoleIdentifier("databaseUser", req.DatabaseUser)
 	}
 	return nil
+}
+
+// NameNewDatabase writes the physical database and owner a create omitted into
+// spec, as Render names them after the instance (w8-routine/475): Render's
+// Blueprint spec defaults databaseName and user to a "generated value based on
+// name", and its Terraform provider expects the name it answers to carry a
+// suffix. The database is GeneratedDatabaseName(spec.Name) and the owner
+// DefaultDatabaseUser of the database, so a create that names only its
+// database gets `<it>_user`. A supplied value is kept as written. Every create
+// path calls it once, before the first write: REST, GraphQL, MCP and the
+// dashboard through CreatePostgres, and a Blueprint through its stack create.
+// A Database created before it keeps its empty fields, so it still reads the
+// id-based default (dpg_<id>, dpg_<id>_user) DatabaseSpec.EffectiveDatabaseName
+// and EffectiveDatabaseUser fall back to: both are immutable.
+func NameNewDatabase(spec *appv1alpha1.DatabaseSpec) {
+	if spec.DatabaseName == "" {
+		spec.DatabaseName = GeneratedDatabaseName(spec.Name)
+	}
+	if spec.DatabaseUser == "" {
+		spec.DatabaseUser = DefaultDatabaseUser(spec.DatabaseName)
+	}
+}
+
+const (
+	// ownerSuffix turns a database name into its owner, as Render's
+	// `<database>_user`.
+	ownerSuffix = "_user"
+	// postgresIdentifierMaxBytes is PostgreSQL's NAMEDATALEN-1.
+	postgresIdentifierMaxBytes = 63
+	// identifierPrefix starts a name that could not start as it is: an empty
+	// one, one that would begin with a digit, and an owner whose name
+	// PostgreSQL or CloudNativePG reserves (pg_…, cnpg_…).
+	identifierPrefix = "db_"
+)
+
+// GeneratedDatabaseName is the database a create that omits databaseName
+// gets: the instance's name lowercased, each run of characters outside
+// [a-z0-9] one `_`, then `_` and four random [a-z0-9], the `<word>_<four
+// characters>` of Render's public connection strings. The name is cut so its
+// DefaultDatabaseUser still fits 63 bytes. It is a valid PostgreSQL database
+// identifier whatever the name.
+func GeneratedDatabaseName(name string) string {
+	return joinIdentifier(identifierStem(name), "_"+store.NewNameSuffix(), postgresIdentifierMaxBytes-len(ownerSuffix), false)
+}
+
+// DefaultDatabaseUser is the owner a create that omits databaseUser gets:
+// its database's name and `_user`, cut to 63 bytes, and prefixed when that
+// role is one PostgreSQL or CloudNativePG reserves, which a pg_… database
+// would give.
+func DefaultDatabaseUser(databaseName string) string {
+	reserved := appv1alpha1.ReservedPostgresRole(databaseName + ownerSuffix)
+	return joinIdentifier(databaseName, ownerSuffix, postgresIdentifierMaxBytes, reserved)
+}
+
+// identifierStem folds a free-form name into [a-z0-9_]: lowercased, each run
+// of other characters one `_`, none at either end.
+func identifierStem(name string) string {
+	var b strings.Builder
+	gap := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if gap && b.Len() > 0 {
+				b.WriteByte('_')
+			}
+			b.WriteRune(r)
+			gap = false
+			continue
+		}
+		gap = true
+	}
+	return b.String()
+}
+
+// joinIdentifier is stem then suffix in at most limit bytes, the stem cut to
+// fit with no `_` left at its end, and identifierPrefix in front when prefix
+// is set, the stem is empty or it starts with a digit. stem and suffix hold
+// only [a-z0-9_].
+func joinIdentifier(stem, suffix string, limit int, prefix bool) string {
+	if prefix || stem == "" || (stem[0] >= '0' && stem[0] <= '9') {
+		stem = identifierPrefix + stem
+	}
+	stem = strings.TrimRight(stem[:min(len(stem), limit-len(suffix))], "_")
+	return stem + suffix
 }
 
 // annotationRestartFreeGeneration names the generation a restart-free write
@@ -1210,6 +1293,9 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 			ReadReplicas:     readReplicaSpecs(nil, req.ReadReplicas),
 		},
 	}
+	// A dry run answers a generated name too, which the real create draws
+	// again, as it draws the id again.
+	NameNewDatabase(&d.Spec)
 	if err := CheckNewDatabase(d.Spec); err != nil {
 		return PostgresView{}, err
 	}
