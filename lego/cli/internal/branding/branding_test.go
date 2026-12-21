@@ -19,8 +19,11 @@ package branding
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/render-oss/cli/cmd"
 	"github.com/spf13/cobra"
@@ -227,5 +230,40 @@ func TestBrandTreeFlagHelpIsIdempotent(t *testing.T) {
 		if file.Usage != "Read render.yaml or bex.yml" || file.DefValue != "render.yaml" {
 			t.Fatalf("walk %d changed file metadata: %+v", i, file)
 		}
+	}
+}
+
+// loggedOut answers, without a request, only where upstream's LoginView would
+// certainly ask for a login; every other stored token is LoginView's to check.
+func TestLoggedOutNeedsNoRequest(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, tc := range []struct {
+		name   string
+		envKey string
+		config string
+		want   bool
+	}{
+		{name: "no config", want: true},
+		{name: "no stored token", config: "version: 1\nworkspace: tea-x\n", want: true},
+		{name: "environment key", envKey: "rnd_key", want: false},
+		{name: "valid token", config: "api:\n  key: tok\n  expires_at: 1800003600\n", want: false},
+		{name: "token without expiry", config: "api:\n  key: tok\n", want: false},
+		{name: "expired with refresh token", config: "api:\n  key: tok\n  expires_at: 1799996400\n  refreshtoken: ref\n", want: false},
+		{name: "expired without refresh token", config: "api:\n  key: tok\n  expires_at: 1799996400\n", want: true},
+		{name: "unreadable config", config: "api: [", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cli.yaml")
+			if tc.config != "" {
+				if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("RENDER_CLI_CONFIG_PATH", path)
+			t.Setenv("RENDER_API_KEY", tc.envKey)
+			if got := loggedOut(now); got != tc.want {
+				t.Errorf("loggedOut() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

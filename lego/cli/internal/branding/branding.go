@@ -22,12 +22,17 @@ package branding
 import (
 	"io"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/render-oss/cli/cmd"
+	"github.com/render-oss/cli/pkg/cfg"
 	"github.com/render-oss/cli/pkg/command"
+	"github.com/render-oss/cli/pkg/config"
 	"github.com/render-oss/cli/pkg/dashboard"
 	"github.com/render-oss/cli/pkg/style"
+	"github.com/render-oss/cli/pkg/tui"
+	"github.com/render-oss/cli/pkg/tui/views"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -95,6 +100,7 @@ func Apply(root *cobra.Command, bexVersion string) {
 	brandTree(root)
 	overrideDocs(root)
 	brandLoginOutput(root)
+	loginBeforeTUI(root)
 	brandRuntimeOutput(root)
 
 	prevHelp := root.HelpFunc()
@@ -231,13 +237,76 @@ func brandLoginOutput(root *cobra.Command) {
 		}
 		run := c.RunE
 		c.RunE = func(c *cobra.Command, args []string) error {
-			out := c.OutOrStdout()
-			c.SetOut(loginOutput{out})
-			defer c.SetOut(out)
-			return run(c, args)
+			return runLogin(c, func() error { return run(c, args) })
 		}
 		return
 	}
+}
+
+// runLogin runs login with c's stdout branded by loginOutput.
+func runLogin(c *cobra.Command, login func() error) error {
+	out := c.OutOrStdout()
+	c.SetOut(loginOutput{out})
+	defer c.SetOut(out)
+	return login()
+}
+
+// loginBeforeTUI runs the device login an interactive command needs before
+// upstream's root post-run starts its full-screen TUI, the way `bex login`
+// runs it. Upstream draws that login (views.LoginView) inside the TUI, whose
+// renderer cuts every line at the terminal width and counts the URL's leading
+// tab as no columns: on a terminal narrower than the prompt, `bex services`
+// showed "Opening your bro" and a verification URL without the end of its
+// user_code, and the copy named the Render Dashboard. Printed as plain text
+// the terminal wraps the URL instead, and loginOutput brands the prompt.
+// LoginView then finds the CLI authenticated and lets the command's TUI run.
+func loginBeforeTUI(root *cobra.Command) {
+	post := root.PersistentPostRunE
+	if post == nil {
+		return
+	}
+	root.PersistentPostRunE = func(c *cobra.Command, args []string) error {
+		if startsTUILogin(c) && loggedOut(time.Now()) {
+			if err := runLogin(c, func() error { return views.NonInteractiveLogin(c) }); err != nil {
+				return err
+			}
+		}
+		return post(c, args)
+	}
+}
+
+// startsTUILogin mirrors upstream's root post-run (cmd/root.go): it wraps a
+// non-empty interactive stack in a LoginView unless the command is `login` or
+// runs with --local.
+func startsTUILogin(c *cobra.Command) bool {
+	ctx := c.Context()
+	if !command.GetFormatFromContext(ctx).Interactive() || tui.GetStackFromContext(ctx).IsEmpty() {
+		return false
+	}
+	if local, err := c.Flags().GetBool("local"); err == nil && local {
+		return false
+	}
+	return c.Name() != "login"
+}
+
+// loggedOut reports, without a request, the cases in which LoginView asks the
+// user to log in: no API key in the environment, and no stored token, or one
+// that expired with no refresh token left (upstream's client setup, which
+// runs before this, refreshes a token that is about to expire and drops the
+// refresh token when that fails). Any other stored token is left to
+// LoginView's own check against the API.
+func loggedOut(now time.Time) bool {
+	if cfg.GetAPIKey() != "" {
+		return false
+	}
+	stored, err := config.OAuthConfig()
+	if err != nil {
+		return false
+	}
+	if stored.Key == "" {
+		return true
+	}
+	return stored.ExpiresAt > 0 && stored.ExpiresAt <= now.Unix() && stored.RefreshToken == ""
 }
 
 type loginOutput struct{ io.Writer }
