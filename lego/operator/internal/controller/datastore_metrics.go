@@ -48,6 +48,7 @@ const (
 	// The per-datastore series' identifying labels.
 	metricLabelKind      = "kind"
 	metricLabelNamespace = "namespace"
+	metricLabelReason    = "reason"
 
 	datastoreKindDatabase = "database"
 	datastoreKindKeyValue = "keyvalue"
@@ -80,7 +81,15 @@ var (
 	datastorePublicCertificatePendingDesc = prometheus.NewDesc(
 		"bex_datastore_public_certificate_pending_seconds",
 		"Seconds a public Database or Key Value has waited for its publicly trusted certificate (PublicCertificateReady=False), by reason. A new public datastore normally gets one within two minutes.",
-		[]string{metricLabelKind, metricLabelNamespace, "name", "reason"}, nil,
+		[]string{metricLabelKind, metricLabelNamespace, "name", metricLabelReason}, nil,
+	)
+	// A paid datastore waits for its workspace's backup key, and nothing else
+	// sees the wait: a new Database is held before its Cluster exists, and a
+	// Key Value serves with its backup CronJob not yet there.
+	datastoreBackupCredentialPendingDesc = prometheus.NewDesc(
+		"bex_datastore_backup_credential_pending_seconds",
+		"Seconds a Database or Key Value has not held its workspace's own backup key (WorkspaceBackupCredential=False), by reason. WorkspaceKeyPending: its backups wait for the key, normally for seconds.",
+		[]string{metricLabelKind, metricLabelNamespace, "name", metricLabelReason}, nil,
 	)
 	datastoreObserveErrorsDesc = prometheus.NewDesc(
 		"bex_datastore_observe_errors_total",
@@ -114,6 +123,7 @@ func (c *datastoreCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- datastoreAgeDesc
 	ch <- datastoreArchivingDesc
 	ch <- datastorePublicCertificatePendingDesc
+	ch <- datastoreBackupCredentialPendingDesc
 	ch <- datastoreObserveErrorsDesc
 }
 
@@ -164,6 +174,7 @@ func (c *datastoreCollector) Collect(ch chan<- prometheus.Metric) {
 				string(db.Status.Phase), db.Status.Phase == appv1alpha1.DBPhaseReady,
 				db.CreationTimestamp.Time)
 			emitPublicCertificatePending(ch, datastoreKindDatabase, db.Namespace, db.Name, db.Status.Conditions)
+			emitBackupCredentialPending(ch, datastoreKindDatabase, db.Namespace, db.Name, db.Status.Conditions)
 			if !db.Status.BackupsEnabled {
 				continue
 			}
@@ -192,6 +203,7 @@ func (c *datastoreCollector) Collect(ch chan<- prometheus.Metric) {
 				string(kv.Status.Phase), kv.Status.Phase == appv1alpha1.KVPhaseReady,
 				kv.CreationTimestamp.Time)
 			emitPublicCertificatePending(ch, datastoreKindKeyValue, kv.Namespace, kv.Name, kv.Status.Conditions)
+			emitBackupCredentialPending(ch, datastoreKindKeyValue, kv.Namespace, kv.Name, kv.Status.Conditions)
 		}
 	}
 
@@ -237,5 +249,16 @@ func emitPublicCertificatePending(ch chan<- prometheus.Metric, kind, namespace, 
 		return
 	}
 	ch <- prometheus.MustNewConstMetric(datastorePublicCertificatePendingDesc, prometheus.GaugeValue,
+		time.Since(cond.LastTransitionTime.Time).Seconds(), kind, namespace, name, cond.Reason)
+}
+
+// emitBackupCredentialPending exports how long a datastore has not held its
+// workspace's own backup key, from WorkspaceBackupCredential's last False.
+func emitBackupCredentialPending(ch chan<- prometheus.Metric, kind, namespace, name string, conditions []metav1.Condition) {
+	cond := meta.FindStatusCondition(conditions, conditionWorkspaceBackupCredential)
+	if cond == nil || cond.Status != metav1.ConditionFalse {
+		return
+	}
+	ch <- prometheus.MustNewConstMetric(datastoreBackupCredentialPendingDesc, prometheus.GaugeValue,
 		time.Since(cond.LastTransitionTime.Time).Seconds(), kind, namespace, name, cond.Reason)
 }

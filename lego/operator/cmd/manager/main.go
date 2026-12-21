@@ -727,6 +727,44 @@ func backupHelperImage(c client.Client) string {
 	return image
 }
 
+// setupTenantBackupMinter registers the workspace backup key minter wherever
+// both tenant backup contracts are configured. It returns the minter when
+// BEX_TENANT_BACKUP_KEYS=workspace makes datastores wait for its keys instead
+// of starting on the shared ones, and nil otherwise. Production sets it
+// (scripts/gitops-validate.sh): elsewhere no minter may ever run, and paid
+// datastores there would wait forever.
+func setupTenantBackupMinter(
+	mgr ctrl.Manager, uncachedClient client.Client, postgres, keyvalue controller.BackupStore,
+) *controller.TenantBackupCredentials {
+	mode := env.Or("BEX_TENANT_BACKUP_KEYS", "")
+	if mode != "" && mode != "workspace" {
+		setupLog.Error(errors.New(`BEX_TENANT_BACKUP_KEYS must be unset or "workspace"`), "invalid tenant backup key mode")
+		os.Exit(1)
+	}
+	if postgres.S3Secret == "" || keyvalue.S3Secret == "" ||
+		postgres.DestinationPath == "" || keyvalue.DestinationPath == "" ||
+		postgres.EndpointURL == "" || keyvalue.EndpointURL == "" {
+		if mode == "workspace" {
+			setupLog.Error(errors.New("workspace backup keys need the BEX_DB_BACKUP_* and BEX_KV_BACKUP_* contracts"),
+				"BEX_TENANT_BACKUP_KEYS=workspace without a minter would hold every paid datastore's backups")
+			os.Exit(1)
+		}
+		return nil
+	}
+	minter := &controller.TenantBackupCredentials{
+		Client: uncachedClient, PostgresSecret: postgres.S3Secret, KeyValueSecret: keyvalue.S3Secret,
+	}
+	if err := mgr.Add(minter); err != nil {
+		setupLog.Error(err, "Failed to register the tenant backup credential manager")
+		os.Exit(1)
+	}
+	if mode != "workspace" {
+		return nil
+	}
+	controller.RegisterTenantBackupMinterMetrics(minter)
+	return minter
+}
+
 func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string) {
 	// Key Value volumes claim this class (w4/m714), and Postgres ones when
 	// BEX_POSTGRES_STORAGE_CLASS is unset. Production names the whole-volume
@@ -781,10 +819,6 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		databaseReconciler.WALArchiveStallReader = controller.NewPrometheusWALArchiveStallReader(promURL, nil)
 		databaseReconciler.WALArchiveLastArchivedReader = controller.NewPrometheusWALArchiveLastArchivedReader(promURL, nil)
 	}
-	if err := databaseReconciler.SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Failed to create controller", "controller", "database")
-		os.Exit(1)
-	}
 
 	kvBackupDestination := env.Or("BEX_KV_BACKUP_DESTINATION", "")
 	kvBackupEndpoint := env.Or("BEX_KV_BACKUP_ENDPOINT", "")
@@ -801,15 +835,12 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 			"endpointConfigured", kvBackupEndpoint != "",
 			"secretNameConfigured", kvBackupSecret != "")
 	}
-	if databaseReconciler.Backup.S3Secret != "" && kvBackupSecret != "" &&
-		databaseReconciler.Backup.DestinationPath != "" && kvBackupDestination != "" &&
-		databaseReconciler.Backup.EndpointURL != "" && kvBackupEndpoint != "" {
-		if err := mgr.Add(&controller.TenantBackupCredentials{
-			Client: uncachedClient, PostgresSecret: databaseReconciler.Backup.S3Secret, KeyValueSecret: kvBackupSecret,
-		}); err != nil {
-			setupLog.Error(err, "Failed to register the tenant backup credential manager")
-			os.Exit(1)
-		}
+	workspaceBackupKeys := setupTenantBackupMinter(mgr, uncachedClient, databaseReconciler.Backup,
+		controller.BackupStore{DestinationPath: kvBackupDestination, EndpointURL: kvBackupEndpoint, S3Secret: kvBackupSecret})
+	databaseReconciler.WorkspaceBackupKeys = workspaceBackupKeys
+	if err := databaseReconciler.SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "database")
+		os.Exit(1)
 	}
 	internalProxyImage := backupHelperImage(uncachedClient)
 	if internalProxyImage == "" {
@@ -824,6 +855,7 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		SecretClient:          uncachedClient, // see DatabaseReconciler above
 		StorageClass:          datastoreStorageClass,
 		BackupSourceNamespace: appsNamespace,
+		WorkspaceBackupKeys:   workspaceBackupKeys,
 		InternalProxyImage:    internalProxyImage,
 		BackupHelperImage:     internalProxyImage,
 		KvDomain:              env.Or("BEX_KV_DOMAIN", ""),

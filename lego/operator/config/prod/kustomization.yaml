@@ -119,6 +119,15 @@ patches:
         value:
           name: BEX_KV_BACKUP_S3_SECRET
           value: bex-kv-backup-s3
+      # A tenant namespace never holds the shared backup keys above: a paid
+      # datastore's backups wait for its workspace's own key, minted by the
+      # operator from bex-system/bex-tenant-backup-minter (ADR050 §3), which
+      # exists only here. TenantBackupMinterNotReady pages when it cannot mint.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_TENANT_BACKUP_KEYS
+          value: workspace
       # ADR050 Tier A: age recipient PUBLIC key (non-secret) — makes the paid
       # KeyValue backup Job age-encrypt each RDB before upload. The private half
       # is out-of-band (.env/CI, AGE_BACKUP_PRIVATE_KEY); empty/removed ⇒ plain

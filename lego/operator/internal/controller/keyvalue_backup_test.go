@@ -750,7 +750,7 @@ func TestKeyValueBackupEncryptionFailsClosedWithoutHelperImage(t *testing.T) {
 	cronKey := types.NamespacedName{Name: keyValueBackupName(kv.Name), Namespace: kv.Namespace}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv.DeepCopy()).Build()
 	r := &KeyValueReconciler{Client: cl, Scheme: scheme, Backup: encrypted}
-	err := r.reconcileKeyValueBackup(ctx, kv, starterValkeyTier(), "red-failclosed-kv-platform")
+	_, err := r.reconcileKeyValueBackup(ctx, kv, starterValkeyTier(), "red-failclosed-kv-platform")
 	if err == nil {
 		t.Fatal("encryption configured with no helper image must fail the reconcile, not converge a CronJob")
 	}
@@ -763,7 +763,7 @@ func TestKeyValueBackupEncryptionFailsClosedWithoutHelperImage(t *testing.T) {
 
 	// Same operator, same missing helper image, encryption OFF: unchanged.
 	plain := &KeyValueReconciler{Client: cl, Scheme: scheme, Backup: testKeyValueBackupStore}
-	if err := plain.reconcileKeyValueBackup(ctx, kv, starterValkeyTier(), "red-failclosed-kv-platform"); err != nil {
+	if _, err := plain.reconcileKeyValueBackup(ctx, kv, starterValkeyTier(), "red-failclosed-kv-platform"); err != nil {
 		t.Fatalf("unencrypted backups must not depend on the helper image: %v", err)
 	}
 	cron := &batchv1.CronJob{}

@@ -18,20 +18,28 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -208,7 +216,7 @@ func TestTenantBackupStoreProjectsCredentialAndObjectStore(t *testing.T) {
 	}
 	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-bk", Namespace: tenant}}
 	ctx := context.Background()
-	if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+	if _, err := r.reconcileTenantBackupStore(ctx, db); err != nil {
 		t.Fatalf("reconcileTenantBackupStore: %v", err)
 	}
 
@@ -244,7 +252,7 @@ func TestTenantBackupStoreProjectsCredentialAndObjectStore(t *testing.T) {
 	recorder := &writeRecorder{Client: cl}
 	secretRecorder := &writeRecorder{Client: secretCl}
 	r.Client, r.SecretClient = recorder, secretRecorder
-	if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+	if _, err := r.reconcileTenantBackupStore(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if len(recorder.writes) != 0 || len(secretRecorder.writes) != 0 {
@@ -257,7 +265,7 @@ func TestTenantBackupStoreProjectsCredentialAndObjectStore(t *testing.T) {
 	if err := cl.Update(ctx, sourceStore); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+	if _, err := r.reconcileTenantBackupStore(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if err := cl.Get(ctx, client.ObjectKeyFromObject(projectedStore), projectedStore); err != nil {
@@ -278,7 +286,7 @@ func TestTenantBackupStoreProjectsCredentialAndObjectStore(t *testing.T) {
 	if err := secretCl.Update(ctx, &projectedSecret); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+	if _, err := r.reconcileTenantBackupStore(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if err := secretCl.Get(ctx, client.ObjectKeyFromObject(&projectedSecret), &projectedSecret); err != nil {
@@ -304,14 +312,14 @@ func TestTenantBackupStoreIsNoOpInTheSourceNamespace(t *testing.T) {
 	ctx := context.Background()
 
 	// Source namespace unset (single-namespace deployment).
-	if err := r.reconcileTenantBackupStore(ctx, &appv1alpha1.Database{
+	if _, err := r.reconcileTenantBackupStore(ctx, &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: "default"},
 	}); err != nil {
 		t.Fatalf("unset BackupSourceNamespace must be a no-op, got: %v", err)
 	}
 	// Source namespace equal to the Database's own.
 	r.BackupSourceNamespace = "default"
-	if err := r.reconcileTenantBackupStore(ctx, &appv1alpha1.Database{
+	if _, err := r.reconcileTenantBackupStore(ctx, &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-b", Namespace: "default"},
 	}); err != nil {
 		t.Fatalf("same-namespace Database must be a no-op, got: %v", err)
@@ -345,7 +353,7 @@ func TestKeyValueTenantBackupCredentialProjected(t *testing.T) {
 	}
 	ctx := context.Background()
 	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-bk", Namespace: tenant}}
-	if err := r.reconcileTenantBackupCredential(ctx, kv); err != nil {
+	if _, err := r.reconcileTenantBackupCredential(ctx, kv); err != nil {
 		t.Fatalf("reconcileTenantBackupCredential: %v", err)
 	}
 	var projected corev1.Secret
@@ -359,16 +367,16 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 	scheme := datastoreSecretScheme(t)
 	scheme.AddKnownTypeWithName(barmanCloudObjectStoreGVK, &unstructured.Unstructured{})
 	const tenant = "tea-backup-cleanup"
-	meta := func(name string) metav1.ObjectMeta {
+	objectMeta := func(name string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name, Namespace: tenant, UID: types.UID(name),
 			Labels: map[string]string{labelWorkspace: tenant}}
 	}
-	db := &appv1alpha1.Database{ObjectMeta: meta("dpg-first")}
-	sibling := &appv1alpha1.Database{ObjectMeta: meta("dpg-sibling")}
-	kv := &appv1alpha1.KeyValue{ObjectMeta: meta("red-backup")}
+	db := &appv1alpha1.Database{ObjectMeta: objectMeta("dpg-first")}
+	sibling := &appv1alpha1.Database{ObjectMeta: objectMeta("dpg-sibling")}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: objectMeta("red-backup")}
 	const dbSecretName, kvSecretName = "bex-db-backup-s3", "bex-kv-backup-s3"
-	dbSecret := &corev1.Secret{ObjectMeta: meta(dbSecretName)}
-	kvSecret := &corev1.Secret{ObjectMeta: meta(kvSecretName)}
+	dbSecret := &corev1.Secret{ObjectMeta: objectMeta(dbSecretName)}
+	kvSecret := &corev1.Secret{ObjectMeta: objectMeta(kvSecretName)}
 	for _, secret := range []*corev1.Secret{dbSecret, kvSecret} {
 		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 	}
@@ -407,6 +415,271 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 		t.Fatal(err)
 	}
 	assertPresent(kvSecret, false)
+}
+
+// --- Workspace backup keys: a tenant namespace never receives the shared key ---
+
+// mintWorkspaceKey writes a workspace key into the projected Secret the way
+// TenantBackupCredentials does.
+func mintWorkspaceKey(t *testing.T, cl client.Client, namespace, name string) {
+	t.Helper()
+	var secret corev1.Secret
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: name}, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&TenantBackupCredentials{Client: cl}).projectKey(context.Background(),
+		[]corev1.Secret{secret}, "workspace-key", "workspace-secret", "", false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// kicked drains the minter's kick queue.
+func kicked(minter *TenantBackupCredentials) []string {
+	var workspaces []string
+	for queue := minter.kickQueue(); len(queue) > 0; {
+		workspaces = append(workspaces, <-queue)
+	}
+	return workspaces
+}
+
+// TestProjectionNeverCopiesSharedBytes: with workspace keys required, a new
+// projection holds no key and asks the minter for one; a shared copy from
+// before is neither spread nor stripped; a workspace key is kept.
+func TestProjectionNeverCopiesSharedBytes(t *testing.T) {
+	const src, tenant, name = "default", "tea-00000000000000000002", "backup-s3"
+	shared := map[string][]byte{backupAccessKey: []byte("shared-key"), backupSecretKey: []byte("shared-secret")}
+	scheme := datastoreSecretScheme(t)
+	scheme.AddKnownTypeWithName(barmanCloudObjectStoreGVK, &unstructured.Unstructured{})
+	sourceStore := &unstructured.Unstructured{}
+	sourceStore.SetGroupVersionKind(barmanCloudObjectStoreGVK)
+	sourceStore.SetNamespace(src)
+	sourceStore.SetName(tenantBackupObjectStoreName)
+	if err := unstructured.SetNestedField(sourceStore.Object, "30d", "spec", "retentionPolicy"); err != nil {
+		t.Fatal(err)
+	}
+	store := BackupStore{DestinationPath: "s3://x", EndpointURL: "https://e", S3Secret: name}
+
+	for _, kind := range []string{datastoreKindDatabase, datastoreKindKeyValue} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sourceStore.DeepCopy(),
+				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name}, Data: shared}).Build()
+			minter := &TenantBackupCredentials{}
+			var conditions *[]metav1.Condition
+			project := func() backupKey {
+				t.Helper()
+				var key backupKey
+				var err error
+				if kind == datastoreKindDatabase {
+					db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: tenant}}
+					key, err = (&DatabaseReconciler{Client: cl, SecretClient: cl, BackupSourceNamespace: src,
+						Backup: store, WorkspaceBackupKeys: minter}).reconcileTenantBackupStore(ctx, db)
+					conditions = &db.Status.Conditions
+				} else {
+					kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-a", Namespace: tenant}}
+					key, err = (&KeyValueReconciler{Client: cl, SecretClient: cl, BackupSourceNamespace: src,
+						Backup: store, WorkspaceBackupKeys: minter}).reconcileTenantBackupCredential(ctx, kv)
+					conditions = &kv.Status.Conditions
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				return key
+			}
+			projected := func() corev1.Secret {
+				t.Helper()
+				var secret corev1.Secret
+				if err := cl.Get(ctx, client.ObjectKey{Namespace: tenant, Name: name}, &secret); err != nil {
+					t.Fatal(err)
+				}
+				return secret
+			}
+
+			if key := project(); key != backupKeyPending {
+				t.Fatalf("a new projection holds %v, want backupKeyPending", key)
+			}
+			secret := projected()
+			if len(secret.Data) != 0 {
+				t.Fatalf("a new projection carries data %v; the shared key must never enter %s", slices.Collect(maps.Keys(secret.Data)), tenant)
+			}
+			if secret.Labels[execution.LabelProtectedFromTenantMount] != execution.ProtectedFromTenantMount {
+				t.Fatal("the projected Secret lost its protected-from-tenant-mount label")
+			}
+			if c := meta.FindStatusCondition(*conditions, conditionWorkspaceBackupCredential); c == nil ||
+				c.Status != metav1.ConditionFalse || c.Reason != reasonWorkspaceKeyPending {
+				t.Fatalf("condition %+v, want False/%s", c, reasonWorkspaceKeyPending)
+			}
+			if got := kicked(minter); !slices.Equal(got, []string{tenant}) {
+				t.Fatalf("kicked %v, want [%s]", got, tenant)
+			}
+			// The shared key is not needed, so its absence changes nothing.
+			if err := cl.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name}}); err != nil {
+				t.Fatal(err)
+			}
+			if key := project(); key != backupKeyPending {
+				t.Fatalf("still unminted: %v, want backupKeyPending", key)
+			}
+			if got := kicked(minter); !slices.Equal(got, []string{tenant}) {
+				t.Fatalf("each waiting pass kicks again: kicked %v, want [%s]", got, tenant)
+			}
+
+			mintWorkspaceKey(t, cl, tenant, name)
+			if key := project(); key != backupKeyWorkspace {
+				t.Fatalf("after minting: %v, want backupKeyWorkspace", key)
+			}
+			if string(projected().Data[backupAccessKey]) != "workspace-key" {
+				t.Fatal("a datastore reconcile replaced the workspace key")
+			}
+			if got := kicked(minter); len(got) != 0 {
+				t.Fatalf("a datastore holding its key kicked the minter for %v", got)
+			}
+
+			// A copy of the shared key from before workspace keys were required
+			// keeps a running datastore archiving until the minter replaces it.
+			legacy := projected()
+			legacy.Annotations = nil
+			legacy.Data = shared
+			if err := cl.Update(ctx, &legacy); err != nil {
+				t.Fatal(err)
+			}
+			if key := project(); key != backupKeyShared {
+				t.Fatalf("a shared copy from before reads %v, want backupKeyShared", key)
+			}
+			if string(projected().Data[backupAccessKey]) != "shared-key" {
+				t.Fatal("the projection stripped a running datastore's key")
+			}
+		})
+	}
+}
+
+// TestDatabaseWaitsForItsWorkspaceBackupKey: a new paid Database creates no
+// Cluster until its workspace's key exists, and records why, then starts with
+// the backup store once it does.
+func TestDatabaseWaitsForItsWorkspaceBackupKey(t *testing.T) {
+	withBexOperands(t, map[string]string{})
+	ctx := context.Background()
+	const src, tenant, name = "default", "tea-00000000000000000003", "bex-db-backup-s3"
+	scheme := datastoreSecretScheme(t)
+	for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgDatabaseGVK, cnpgBackupGVK, cnpgScheduledBackupGVK, cnpgPoolerGVK, barmanCloudObjectStoreGVK} {
+		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	}
+	sourceStore := &unstructured.Unstructured{}
+	sourceStore.SetGroupVersionKind(barmanCloudObjectStoreGVK)
+	sourceStore.SetNamespace(src)
+	sourceStore.SetName(tenantBackupObjectStoreName)
+	if err := unstructured.SetNestedField(sourceStore.Object, "30d", "spec", "retentionPolicy"); err != nil {
+		t.Fatal(err)
+	}
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-wait", Namespace: tenant, UID: "uid-dpg-wait",
+			Labels: map[string]string{labelWorkspace: tenant}, Finalizers: []string{dbFinalizer}},
+		Spec: appv1alpha1.DatabaseSpec{Name: "wait", Plan: "basic-256mb"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sourceStore,
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name},
+			Data: map[string][]byte{backupAccessKey: []byte("shared-key"), backupSecretKey: []byte("shared-secret")}}).
+		WithStatusSubresource(&appv1alpha1.Database{}).Build()
+	minter := &TenantBackupCredentials{}
+	r := &DatabaseReconciler{Client: cl, Scheme: scheme, SecretClient: cl, BackupSourceNamespace: src,
+		Backup:              BackupStore{DestinationPath: "s3://x/postgres", EndpointURL: "https://e", S3Secret: name},
+		WorkspaceBackupKeys: minter}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+
+	result, err := r.Reconcile(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RequeueAfter != backupKeyRequeue {
+		t.Fatalf("a Database waiting for its key requeues after %v, want %v", result.RequeueAfter, backupKeyRequeue)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, cluster); !apierrors.IsNotFound(err) {
+		t.Fatalf("a Cluster was created before the workspace key existed: %v", err)
+	}
+	var got appv1alpha1.Database
+	if err := cl.Get(ctx, req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, conditionWorkspaceBackupCredential); c == nil || c.Reason != reasonWorkspaceKeyPending {
+		t.Fatalf("the wait is not recorded: %+v", c)
+	}
+	if got.Status.Phase == appv1alpha1.DBPhaseFailed {
+		t.Fatal("waiting for a key failed the Database")
+	}
+	if !slices.Contains(kicked(minter), tenant) {
+		t.Fatal("the waiting Database did not kick the minter")
+	}
+
+	mintWorkspaceKey(t, cl, tenant, name)
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
+		t.Fatalf("no Cluster once the key exists: %v", err)
+	}
+	plugins, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "plugins")
+	if !strings.Contains(fmt.Sprint(plugins), tenantBackupObjectStoreName) {
+		t.Fatalf("the Cluster does not archive to %s: plugins %v", tenantBackupObjectStoreName, plugins)
+	}
+}
+
+// TestPendingKeyValueServesWhileItsBackupWaits: only a Key Value's backup
+// waits for its workspace's key; the store itself is provisioned at once.
+func TestPendingKeyValueServesWhileItsBackupWaits(t *testing.T) {
+	ctx := context.Background()
+	const src, tenant, name = "default", "tea-00000000000000000004", "bex-kv-backup-s3"
+	scheme := keyValueBackupTestScheme(t)
+	kv := &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: "red-wait", Namespace: tenant, UID: "kv-wait-uid",
+			Labels: map[string]string{labelWorkspace: tenant}},
+		Spec: appv1alpha1.KeyValueSpec{Name: "wait", Plan: "starter"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv,
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name},
+			Data: map[string][]byte{backupAccessKey: []byte("shared-key"), backupSecretKey: []byte("shared-secret")}}).
+		WithStatusSubresource(&appv1alpha1.KeyValue{}, &appsv1.StatefulSet{}).Build()
+	minter := &TenantBackupCredentials{}
+	backup := testKeyValueBackupStore
+	backup.S3Secret = name
+	r := &KeyValueReconciler{Client: cl, Scheme: scheme, SecretClient: cl, BackupSourceNamespace: src,
+		Backup: backup, WorkspaceBackupKeys: minter}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(kv)}
+	cronKey := client.ObjectKey{Namespace: tenant, Name: keyValueBackupName(kv.Name)}
+
+	var result reconcile.Result
+	for range 2 { // the first pass stamps the finalizer
+		var err error
+		if result, err = r.Reconcile(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &appsv1.StatefulSet{}); err != nil {
+		t.Fatalf("a Key Value waiting for its backup key was not provisioned: %v", err)
+	}
+	if err := cl.Get(ctx, cronKey, &batchv1.CronJob{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a backup CronJob exists before the workspace key: %v", err)
+	}
+	if result.RequeueAfter == 0 || result.RequeueAfter > backupKeyRequeue {
+		t.Fatalf("a Key Value waiting for its backup key requeues after %v, want within %v", result.RequeueAfter, backupKeyRequeue)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, kv); err != nil {
+		t.Fatal(err)
+	}
+	if c := meta.FindStatusCondition(kv.Status.Conditions, conditionWorkspaceBackupCredential); c == nil || c.Reason != reasonWorkspaceKeyPending {
+		t.Fatalf("the wait is not recorded: %+v", c)
+	}
+	if !slices.Contains(kicked(minter), tenant) {
+		t.Fatal("the waiting Key Value did not kick the minter")
+	}
+
+	mintWorkspaceKey(t, cl, tenant, name)
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, cronKey, &batchv1.CronJob{}); err != nil {
+		t.Fatalf("no backup CronJob once the key exists: %v", err)
+	}
 }
 
 // --- ADR043 D8: the pre-deploy Job resolves linked datastore Secrets in place ---

@@ -680,7 +680,7 @@ func TestKeyValueCutsOnlyATerminatingProxyOfTheOldMode(t *testing.T) {
 		})
 	}
 	// A stale pod is polled within a second, sooner than any other wait.
-	if got := keyValueRuntimeRequeue(reconcile.Result{RequeueAfter: childHealthRequeue}, true, true).RequeueAfter; got != kvProxyCutRequeue {
+	if got := keyValueRuntimeRequeue(reconcile.Result{RequeueAfter: childHealthRequeue}, true, true, true).RequeueAfter; got != kvProxyCutRequeue {
 		t.Errorf("requeue %v while a stale proxy terminates, want %v", got, kvProxyCutRequeue)
 	}
 	// Its events reach the store's reconcile.

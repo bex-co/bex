@@ -919,7 +919,9 @@ spec:
                     # registry_forecast and registry_capacity =>
                     # ZotRegistryForecastOverCapacity (w9/m1171, ADR130 D4):
                     # the registry's size forecast, labelled by kind only.
-                    regex: bex_(build|datastore|registry_activation|registry_forecast|registry_capacity|autoscaling_metrics|app_placement).*|workqueue_(depth|queue_duration_seconds_.*|work_duration_seconds_.*)|controller_runtime_(reconcile_time_seconds_.*|active_workers|max_concurrent_reconciles)
+                    # tenant_backup => TenantBackupMinterNotReady:
+                    # paid datastores wait for keys only that minter makes.
+                    regex: bex_(build|datastore|registry_activation|registry_forecast|registry_capacity|autoscaling_metrics|app_placement|tenant_backup).*|workqueue_(depth|queue_duration_seconds_.*|work_duration_seconds_.*)|controller_runtime_(reconcile_time_seconds_.*|active_workers|max_concurrent_reconciles)
                     action: keep
               # The node fence (w10/m779): which pools it watches, and every
               # power-off, fence, lift and refusal. Only the leader reports;

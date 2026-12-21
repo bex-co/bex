@@ -1071,6 +1071,10 @@ type DatabaseReconciler struct {
 	// which is correct for a single-namespace deployment: the Database is
 	// already beside the originals.
 	BackupSourceNamespace string
+	// WorkspaceBackupKeys, when set, requires each workspace's own backup key
+	// (BEX_TENANT_BACKUP_KEYS=workspace): the shared key is never projected,
+	// and a datastore's backups wait for this minter instead.
+	WorkspaceBackupKeys *TenantBackupCredentials
 	// StorageClass is BEX_DATASTORE_STORAGE_CLASS (empty is
 	// datastoreStorageClass's default): production's whole-volume LUKS class,
 	// whose passphrases DatastoreVolumeKeyReconciler mints (w4/m714). A
@@ -1248,6 +1252,15 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err != nil {
 		return r.dbFail(ctx, &db, reason, err)
 	}
+	if backups.keyPending {
+		// No Cluster archives through a credential with no key in it: a new
+		// paid Database, or one turning paid, waits the few seconds the
+		// minter takes. The condition records the wait.
+		if err := updateStatusIfChanged(ctx, r.Client, &db); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: backupKeyRequeue}, nil
+	}
 
 	cluster := &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -1408,6 +1421,9 @@ type databaseBackupIntent struct {
 	enabled           bool
 	currentServerName string
 	targetServerName  string
+	// keyPending holds the Database until its workspace's backup key exists
+	// (projectBackupCredentialScope).
+	keyPending bool
 }
 
 // prepareBackups resolves the Database's backup intent and projects the Barman
@@ -1435,9 +1451,11 @@ func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1
 	// Cluster that comes up with a dangling barmanObjectName and silently
 	// archives nothing.
 	if intent.enabled {
-		if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+		key, err := r.reconcileTenantBackupStore(ctx, db)
+		if err != nil {
 			return intent, appv1alpha1.ReasonBackupStoreUnavailable, err
 		}
+		intent.keyPending = key == backupKeyPending
 	}
 	return intent, "", nil
 }
@@ -2008,30 +2026,33 @@ func (r *DatabaseReconciler) reconcilePoolerConnectionSecret(ctx context.Context
 //
 // A no-op when the Database is already in the source namespace (the pre-D8
 // topology and single-namespace deployments), so those stay byte-identical.
-func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db *appv1alpha1.Database) error {
+//
+// It reports the key the credential holds. backupKeyPending means the
+// Database's backups must wait for the workspace's own key.
+func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db *appv1alpha1.Database) (backupKey, error) {
 	src := r.BackupSourceNamespace
 	if src == "" || src == db.Namespace {
-		return nil
+		return backupKeyShared, nil
 	}
 
 	// Tenant App pods cannot mount this credential. CNPG instances do have
 	// Kubernetes API access to it through the Barman plugin's ServiceAccount
 	// grant, so the source credential must be scoped to the backup store.
-	scoped, err := projectBackupCredentialScope(ctx, r.secretClient(), src, db.Namespace, r.Backup.S3Secret)
+	key, err := projectBackupCredentialScope(ctx, r.secretClient(), src, db.Namespace, r.Backup.S3Secret, r.WorkspaceBackupKeys)
 	if err != nil {
-		return err
+		return key, err
 	}
-	meta.SetStatusCondition(&db.Status.Conditions, backupCredentialCondition(scoped, db.Generation))
+	meta.SetStatusCondition(&db.Status.Conditions, backupCredentialCondition(key, db.Generation))
 
 	// The ObjectStore, spec copied verbatim from the GitOps original.
 	source := &unstructured.Unstructured{}
 	source.SetGroupVersionKind(barmanCloudObjectStoreGVK)
 	if err := r.Get(ctx, client.ObjectKey{Namespace: src, Name: tenantBackupObjectStoreName}, source); err != nil {
-		return fmt.Errorf("reading ObjectStore %s/%s: %w", src, tenantBackupObjectStoreName, err)
+		return key, fmt.Errorf("reading ObjectStore %s/%s: %w", src, tenantBackupObjectStoreName, err)
 	}
 	spec, found, err := unstructured.NestedMap(source.Object, "spec")
 	if err != nil || !found {
-		return fmt.Errorf("ObjectStore %s/%s has no usable spec", src, tenantBackupObjectStoreName)
+		return key, fmt.Errorf("ObjectStore %s/%s has no usable spec", src, tenantBackupObjectStoreName)
 	}
 	target := &unstructured.Unstructured{}
 	target.SetGroupVersionKind(barmanCloudObjectStoreGVK)
@@ -2044,9 +2065,9 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 		// break every sibling's archiving.
 		return projectUnstructuredSpec(target, spec)
 	}); err != nil {
-		return fmt.Errorf("projecting ObjectStore into %s: %w", db.Namespace, err)
+		return key, fmt.Errorf("projecting ObjectStore into %s: %w", db.Namespace, err)
 	}
-	return nil
+	return key, nil
 }
 
 // projectBackupCredential copies the platform's S3 backup credential from the
@@ -2054,36 +2075,55 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 // Database and KeyValue reconcilers, which need the identical copy for different
 // consumers (the Barman ObjectStore vs. the RDB CronJob).
 func projectBackupCredential(ctx context.Context, cl client.Client, srcNS, dstNS, name string) error {
-	_, err := projectBackupCredentialScope(ctx, cl, srcNS, dstNS, name)
+	_, err := projectBackupCredentialScope(ctx, cl, srcNS, dstNS, name, nil)
 	return err
 }
 
-func projectBackupCredentialScope(ctx context.Context, cl client.Client, srcNS, dstNS, name string) (bool, error) {
+// projectBackupCredentialScope places the datastore backup Secret in dstNS and
+// reports the key it holds. TenantBackupCredentials writes the workspace's own
+// key into it.
+//
+// With a minter (workspace keys required), the shared key never enters dstNS:
+// a new Secret holds no key, and the minter is kicked to mint the workspace's
+// at once. A shared copy from before workspace keys were required stays until
+// the minter replaces it, so a running datastore keeps archiving meanwhile.
+// Without one, the shared key serves until the minter's next pass replaces it.
+func projectBackupCredentialScope(
+	ctx context.Context, cl client.Client, srcNS, dstNS, name string, minter *TenantBackupCredentials,
+) (backupKey, error) {
 	var credential corev1.Secret
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: srcNS, Name: name}, &credential); err != nil {
-		return false, fmt.Errorf("reading backup credential %s/%s: %w", srcNS, name, err)
+	if minter == nil {
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: srcNS, Name: name}, &credential); err != nil {
+			return backupKeyShared, fmt.Errorf("reading backup credential %s/%s: %w", srcNS, name, err)
+		}
 	}
 	projected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dstNS}}
-	scoped := false
+	key := backupKeyShared
 	if _, err := controllerutil.CreateOrUpdate(ctx, cl, projected, func() error {
-		// codex F1: mark the shared backup credential so the App reconcile refuses
-		// to wire it into any co-located tenant pod (EnvFrom/volume/env by name).
+		// codex F1: mark the backup credential so the App reconcile refuses to
+		// wire it into any co-located tenant pod (EnvFrom/volume/env by name).
 		if projected.Labels == nil {
 			projected.Labels = map[string]string{}
 		}
 		projected.Labels[execution.LabelProtectedFromTenantMount] = execution.ProtectedFromTenantMount
-		// The credential manager promotes this projection asynchronously.
-		scoped = projected.Annotations[tenantBackupOwner] == dstNS &&
-			len(projected.Data[backupAccessKey]) != 0 && len(projected.Data[backupSecretKey]) != 0
-		if !scoped {
+		held := len(projected.Data[backupAccessKey]) != 0 && len(projected.Data[backupSecretKey]) != 0
+		switch {
+		case held && projected.Annotations[tenantBackupOwner] == dstNS:
+			key = backupKeyWorkspace
+		case minter != nil && !held:
+			key = backupKeyPending
+		case minter == nil:
 			projected.Type = credential.Type
 			projected.Data = credential.Data
 		}
 		return nil
 	}); err != nil {
-		return false, fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
+		return backupKeyShared, fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
 	}
-	return scoped, nil
+	if key == backupKeyPending {
+		minter.Kick(dstNS)
+	}
+	return key, nil
 }
 
 func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, namespace, name string) error {

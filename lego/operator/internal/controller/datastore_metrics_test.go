@@ -175,3 +175,42 @@ func TestDatastoreMetricsSurfaceADatabaseThatIsNotArchiving(t *testing.T) {
 		t.Errorf("emitted an archiving series for a backup-less Database:\n%s", got)
 	}
 }
+
+// TestDatastoreMetricsSurfaceAPendingBackupKey: the series behind
+// DatastoreBackupKeyPending measures since WorkspaceBackupCredential turned
+// False, by reason, and nothing is exported for a datastore holding its
+// workspace's key.
+func TestDatastoreMetricsSurfaceAPendingBackupKey(t *testing.T) {
+	condition := func(key backupKey, since time.Duration) []metav1.Condition {
+		c := backupCredentialCondition(key, 1)
+		c.LastTransitionTime = metav1.NewTime(time.Now().Add(-since))
+		return []metav1.Condition{c}
+	}
+	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(
+		&appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-waiting", Namespace: "tea-ws"},
+			Status:     appv1alpha1.DatabaseStatus{Conditions: condition(backupKeyPending, 20*time.Minute)},
+		},
+		&appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-scoped", Namespace: "tea-ws"},
+			Status:     appv1alpha1.DatabaseStatus{Conditions: condition(backupKeyWorkspace, time.Hour)},
+		},
+		&appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: "red-shared", Namespace: "tea-ws"},
+			Status:     appv1alpha1.KeyValueStatus{Conditions: condition(backupKeyShared, 2*time.Minute)},
+		},
+	).Build()
+
+	got := renderMetric(t, NewDatastoreCollector(cl), "bex_datastore_backup_credential_pending_seconds")
+	for _, want := range []string{
+		`bex_datastore_backup_credential_pending_seconds{kind="database",name="dpg-waiting",namespace="tea-ws",reason="WorkspaceKeyPending"} 120`,
+		`bex_datastore_backup_credential_pending_seconds{kind="keyvalue",name="red-shared",namespace="tea-ws",reason="SharedBackupStore"} 12`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing series:\n  want %s…\n  got:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "dpg-scoped") {
+		t.Errorf("a datastore holding its workspace key exported a pending series:\n%s", got)
+	}
+}

@@ -21,18 +21,21 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -52,73 +55,158 @@ const (
 
 var backupWorkspaceName = regexp.MustCompile("^tea-[0-9a-v]{20}$")
 
-func backupCredentialCondition(scoped bool, generation int64) metav1.Condition {
+// backupKey is the credential a datastore's projected backup Secret holds.
+type backupKey int
+
+const (
+	// backupKeyShared is the platform's shared credential for the datastore
+	// type: copied in where workspace keys are not required, or left from
+	// before they were until the minter replaces it.
+	backupKeyShared backupKey = iota
+	// backupKeyWorkspace is the workspace's own key from TenantBackupCredentials.
+	backupKeyWorkspace
+	// backupKeyPending is no key yet: the datastore's backups wait for the
+	// workspace's own.
+	backupKeyPending
+)
+
+const (
+	conditionWorkspaceBackupCredential = "WorkspaceBackupCredential"
+	reasonWorkspaceKeyPending          = "WorkspaceKeyPending"
+)
+
+// backupKeyRequeue paces a datastore waiting for its workspace key. Each pass
+// kicks the minter again, so a dropped kick costs one interval.
+const backupKeyRequeue = 5 * time.Second
+
+func backupCredentialCondition(key backupKey, generation int64) metav1.Condition {
 	condition := metav1.Condition{
-		Type: "WorkspaceBackupCredential", ObservedGeneration: generation,
+		Type: conditionWorkspaceBackupCredential, ObservedGeneration: generation,
 		Status: metav1.ConditionFalse, Reason: "SharedBackupStore",
 		Message: "Backups use the shared credential for this datastore type",
 	}
-	if scoped {
+	switch key {
+	case backupKeyWorkspace:
 		condition.Status = metav1.ConditionTrue
 		condition.Reason = "WorkspaceScoped"
 		condition.Message = "Backups use this workspace's credential"
+	case backupKeyPending:
+		condition.Reason = reasonWorkspaceKeyPending
+		condition.Message = "Backups wait for this workspace's credential"
 	}
 	return condition
 }
 
-// TenantBackupCredentials upgrades projected backup Secrets asynchronously.
-// Without the named minter Secret, the existing shared credentials serve new
-// stores. IAM requests are kept out of datastore provisioning.
+// TenantBackupCredentials mints each workspace's backup key into the
+// datastore Secrets projected in its namespace. It passes over every
+// workspace once a minute, and over one workspace at once when a datastore
+// waiting for its key kicks it. Without the named minter Secret it does
+// nothing. IAM requests are kept out of datastore provisioning.
 type TenantBackupCredentials struct {
 	Client         client.Client
 	PostgresSecret string
 	KeyValueSecret string
+
+	kicksOnce sync.Once
+	kicks     chan string
+	// iamHTTP replaces the IAM transport in tests; nil is the SDK's own.
+	iamHTTP iam.HTTPClient
 }
 
 func (r *TenantBackupCredentials) NeedLeaderElection() bool { return true }
 
+func (r *TenantBackupCredentials) kickQueue() chan string {
+	r.kicksOnce.Do(func() { r.kicks = make(chan string, 64) })
+	return r.kicks
+}
+
+// Kick asks for the workspace's key now instead of at the next minute's pass.
+// It never blocks: a kick that finds the queue full is dropped, and the
+// waiting datastore's next pass kicks again.
+func (r *TenantBackupCredentials) Kick(workspace string) {
+	select {
+	case r.kickQueue() <- workspace:
+	default:
+	}
+}
+
 func (r *TenantBackupCredentials) Start(ctx context.Context) error {
 	log := logf.Log.WithName("tenant-backup-credentials")
+	kicks := r.kickQueue()
 	nextSweep := time.Time{}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var kicked map[string]bool
 	for {
 		now := time.Now()
-		sweep := !now.Before(nextSweep)
-		if err := r.reconcile(ctx, now, sweep); err != nil {
+		sweep := kicked == nil && !now.Before(nextSweep)
+		if err := r.reconcile(ctx, now, sweep, kicked); err != nil {
 			log.Error(err, "reconciling tenant backup credentials")
 		} else if sweep {
 			nextSweep = now.Add(time.Hour)
 		}
+		kicked = nil
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		case workspace := <-kicks:
+			kicked = map[string]bool{workspace: true}
+			for len(kicks) > 0 {
+				kicked[<-kicks] = true
+			}
 		}
 	}
 }
 
-func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, sweep bool) error {
+// errNoBackupMinter is a minter Secret that does not exist.
+var errNoBackupMinter = errors.New("backup minter Secret not found")
+
+// minterIdentity reads the minter Secret: errNoBackupMinter when it does not
+// exist, another error when it cannot be read or cannot mint.
+func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Client, string, error) {
 	var minter corev1.Secret
 	err := r.Client.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: tenantBackupMinterName}, &minter)
 	if apierrors.IsNotFound(err) {
+		return nil, "", errNoBackupMinter
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	endpoint, arn := string(minter.Data["IAM_ENDPOINT"]), string(minter.Data["POLICY_ARN"])
+	access, key := string(minter.Data[backupAccessKey]), string(minter.Data[backupSecretKey])
+	if endpoint != "https://iam.wasabisys.com" || arn == "" || access == "" || key == "" {
+		return nil, "", errors.New("backup minter Secret is incomplete or uses an unexpected IAM endpoint")
+	}
+	return iam.New(iam.Options{
+		Region: "us-east-1", BaseEndpoint: &endpoint, HTTPClient: r.iamHTTP,
+		Credentials: credentials.NewStaticCredentialsProvider(access, key, ""),
+	}), arn, nil
+}
+
+// reconcile passes over every workspace, or only the kicked ones when kicked
+// is not nil. A kicked pass lists no datastores: a kick comes from a
+// datastore's projection, and reconcileWorkspace mints only into the
+// projected Secrets it finds. Start never sweeps on one: its census is partial.
+func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, sweep bool, kicked map[string]bool) error {
+	identity, arn, err := r.minterIdentity(ctx)
+	if errors.Is(err, errNoBackupMinter) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	endpoint, arn := string(minter.Data["IAM_ENDPOINT"]), string(minter.Data["POLICY_ARN"])
-	access, key := string(minter.Data[backupAccessKey]), string(minter.Data[backupSecretKey])
-	if endpoint != "https://iam.wasabisys.com" || arn == "" || access == "" || key == "" {
-		return errors.New("backup minter Secret is incomplete or uses an unexpected IAM endpoint")
-	}
-	identity := iam.New(iam.Options{
-		Region: "us-east-1", BaseEndpoint: &endpoint,
-		Credentials: credentials.NewStaticCredentialsProvider(access, key, ""),
-	})
-	desired, err := r.desiredNamespaces(ctx)
-	if err != nil {
-		return err
+	desired := make(map[string][]string, len(kicked))
+	if kicked == nil {
+		if desired, err = r.desiredNamespaces(ctx); err != nil {
+			return err
+		}
+	} else {
+		for workspace := range kicked {
+			if backupWorkspaceName.MatchString(workspace) {
+				desired[workspace] = []string{r.PostgresSecret, r.KeyValueSecret}
+			}
+		}
 	}
 
 	var failures []error
@@ -464,4 +552,36 @@ func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity
 	}
 	_, err = identity.DeleteUser(ctx, &iam.DeleteUserInput{UserName: user})
 	return err
+}
+
+var tenantBackupMinterReadyDesc = prometheus.NewDesc(
+	"bex_tenant_backup_minter_ready",
+	"1 when bex-system/bex-tenant-backup-minter can mint workspace backup keys (it exists, names Wasabi IAM, a policy and a key), 0 otherwise. Exported only where datastores wait for workspace keys.",
+	nil, nil,
+)
+
+// tenantBackupMinterCollector reads the minter Secret at scrape time, so every
+// replica reports it, leader or not.
+type tenantBackupMinterCollector struct{ minter *TenantBackupCredentials }
+
+func (c tenantBackupMinterCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- tenantBackupMinterReadyDesc
+}
+
+// Collect reports 0 for any failure to read the Secret too: a minter the
+// operator cannot read mints nothing either.
+func (c tenantBackupMinterCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), datastoreObserveFor)
+	defer cancel()
+	value := float64(0)
+	if _, _, err := c.minter.minterIdentity(ctx); err == nil {
+		value = 1
+	}
+	ch <- prometheus.MustNewConstMetric(tenantBackupMinterReadyDesc, prometheus.GaugeValue, value)
+}
+
+// RegisterTenantBackupMinterMetrics wires bex_tenant_backup_minter_ready into
+// the controller metrics registry.
+func RegisterTenantBackupMinterMetrics(minter *TenantBackupCredentials) {
+	ctrlmetrics.Registry.MustRegister(tenantBackupMinterCollector{minter: minter})
 }

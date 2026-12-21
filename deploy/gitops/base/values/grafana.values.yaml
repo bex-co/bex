@@ -6739,6 +6739,55 @@ dashboards:
               ]
             },
             {
+             "id": 92,
+             "type": "timeseries",
+             "title": "Datastore backup key pending",
+             "description": "How long each paid Postgres or Key Value has not held its workspace's own backup key, by reason. WorkspaceKeyPending: its backups wait for the key (a new Database does not start; a Key Value serves without backups), normally for seconds. SharedBackupStore: it still archives with a shared key left from before workspace keys were required, until the minter replaces it. DatastoreBackupKeyPending fires when WorkspaceKeyPending passes 5 minutes (red line).",
+             "gridPos": { "h": 9, "w": 16, "x": 0, "y": 149 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 300 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max by (namespace, name, kind, reason) (bex_datastore_backup_credential_pending_seconds)",
+                 "legendFormat": "{{namespace}}/{{name}} {{reason}}"
+                }
+              ]
+            },
+            {
+             "id": 93,
+             "type": "timeseries",
+             "title": "Workspace backup key minter ready (must be 1)",
+             "description": "1 while bex-system/bex-tenant-backup-minter can mint workspace backup keys. At 0 a workspace's first paid datastore waits for its key; TenantBackupMinterNotReady fires after 10 minutes. No data outside production, where datastores do not wait for workspace keys.",
+             "gridPos": { "h": 9, "w": 8, "x": 16, "y": 149 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min(bex_tenant_backup_minter_ready)",
+                 "legendFormat": "minter ready"
+                }
+              ]
+            },
+            {
              "id": 4,
              "type": "timeseries",
              "title": "Platform DB WAL archiver age",

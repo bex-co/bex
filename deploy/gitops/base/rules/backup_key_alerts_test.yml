@@ -1,0 +1,78 @@
+# A paid datastore waiting minutes for its workspace backup key pages, a
+# minter that cannot mint pages, and a datastore served by its own key, a
+# shared key left from before, or a short wait stays quiet.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a Database waiting over five minutes for its key fires
+    interval: 1m
+    input_series:
+      # Seconds since WorkspaceBackupCredential turned False, sampled each minute.
+      - series: bex_datastore_backup_credential_pending_seconds{job="bex-operator",kind="database",namespace="tea-ws1",name="dpg-new",reason="WorkspaceKeyPending"}
+        values: 0+60x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DatastoreBackupKeyPending
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: DatastoreBackupKeyPending
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: bex-operator
+              kind: database
+              namespace: tea-ws1
+              name: dpg-new
+              reason: WorkspaceKeyPending
+            exp_annotations:
+              summary: "database tea-ws1/dpg-new has waited over 5 minutes for its workspace backup key"
+              description: "The datastore's WorkspaceBackupCredential condition has been WorkspaceKeyPending for over 5 minutes. A Database waits before its Cluster is created or turns paid; a Key Value serves but takes no backups. The operator mints the key from bex-system/bex-tenant-backup-minter: if TenantBackupMinterNotReady fires too, fix that first. Otherwise read the operator's tenant-backup-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep tenant-backup-credentials) for the failing IAM call. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
+  - name: a key minted within seconds never fires
+    interval: 1m
+    input_series:
+      - series: bex_datastore_backup_credential_pending_seconds{job="bex-operator",kind="keyvalue",namespace="tea-ws1",name="red-new",reason="WorkspaceKeyPending"}
+        values: 0 _x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatastoreBackupKeyPending
+        exp_alerts: []
+  - name: a shared key left from before workspace keys were required does not page
+    interval: 1m
+    input_series:
+      - series: bex_datastore_backup_credential_pending_seconds{job="bex-operator",kind="database",namespace="tea-ws2",name="dpg-old",reason="SharedBackupStore"}
+        values: 86400+60x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatastoreBackupKeyPending
+        exp_alerts: []
+  - name: a missing minter fires after ten minutes
+    interval: 1m
+    input_series:
+      - series: bex_tenant_backup_minter_ready{job="bex-operator"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: TenantBackupMinterNotReady
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TenantBackupMinterNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: bex-operator
+            exp_annotations:
+              summary: "The workspace backup key minter cannot mint"
+              description: "bex-system/bex-tenant-backup-minter is missing, incomplete or unreadable, so the operator mints no workspace backup keys: a workspace's first paid Database waits to start, and its first paid Key Value serves without backups. Check it exists without printing it (kubectl -n bex-system get secret bex-tenant-backup-minter), then reinstall it with bash scripts/backup-s3-credentials.sh provision tenant-minter. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
+  - name: a ready minter, or one back within minutes, stays quiet
+    interval: 1m
+    input_series:
+      - series: bex_tenant_backup_minter_ready{job="bex-operator"}
+        values: 1x10 0x5 1x10
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: TenantBackupMinterNotReady
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: TenantBackupMinterNotReady
+        exp_alerts: []

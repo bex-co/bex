@@ -151,25 +151,29 @@ func keyValueBackupLabels(kv *appv1alpha1.KeyValue, component string) map[string
 // own namespace — the Secret half of ADR043 D8.4, without the ObjectStore (the
 // KeyValue backup path talks to S3 directly from a CronJob rather than through
 // the Barman plugin). A no-op when the KeyValue already sits in the source
-// namespace, so the pre-D8 topology stays byte-identical.
-func (r *KeyValueReconciler) reconcileTenantBackupCredential(ctx context.Context, kv *appv1alpha1.KeyValue) error {
+// namespace, so the pre-D8 topology stays byte-identical. It reports the key
+// the credential holds.
+func (r *KeyValueReconciler) reconcileTenantBackupCredential(ctx context.Context, kv *appv1alpha1.KeyValue) (backupKey, error) {
 	src := r.BackupSourceNamespace
 	if src == "" || src == kv.Namespace {
-		return nil
+		return backupKeyShared, nil
 	}
-	scoped, err := projectBackupCredentialScope(ctx, r.secretClient(), src, kv.Namespace, r.Backup.S3Secret)
+	key, err := projectBackupCredentialScope(ctx, r.secretClient(), src, kv.Namespace, r.Backup.S3Secret, r.WorkspaceBackupKeys)
 	if err == nil {
-		meta.SetStatusCondition(&kv.Status.Conditions, backupCredentialCondition(scoped, kv.Generation))
+		meta.SetStatusCondition(&kv.Status.Conditions, backupCredentialCondition(key, kv.Generation))
 	}
-	return err
+	return key, err
 }
 
+// reconcileKeyValueBackup converges the backup CronJob. keyPending reports a
+// store whose backups wait for its workspace's key: it serves meanwhile, and
+// its CronJob is left as it is until the key exists.
 func (r *KeyValueReconciler) reconcileKeyValueBackup(
 	ctx context.Context,
 	kv *appv1alpha1.KeyValue,
 	plan tiers.ValkeyTier,
 	platformSecretName string,
-) error {
+) (keyPending bool, err error) {
 	name := keyValueBackupName(kv.Name)
 	if !keyValueBackupsEnabled(plan, r.Backup) {
 		cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kv.Namespace}}
@@ -177,9 +181,9 @@ func (r *KeyValueReconciler) reconcileKeyValueBackup(
 		// with backups off this CronJob is absent on every pass, and a blind
 		// Delete is a live API round trip that deletes nothing (w7/m84).
 		if _, err := deleteAndWait(ctx, r.Client, cron); err != nil {
-			return fmt.Errorf("delete disabled KeyValue backup CronJob: %w", err)
+			return false, fmt.Errorf("delete disabled KeyValue backup CronJob: %w", err)
 		}
-		return nil
+		return false, nil
 	}
 
 	// Fail closed rather than silently shipping plaintext: with a public key
@@ -188,7 +192,7 @@ func (r *KeyValueReconciler) reconcileKeyValueBackup(
 	// the stage were skipped — a nightly unencrypted upload. Surfacing the
 	// misconfiguration as a reconcile error keeps the previous CronJob in place.
 	if r.Backup.AgePublicKey != "" && r.BackupHelperImage == "" {
-		return fmt.Errorf("KeyValue backup encryption is configured but the backup helper image is unknown: " +
+		return false, fmt.Errorf("KeyValue backup encryption is configured but the backup helper image is unknown: " +
 			"set BEX_BACKUP_HELPER_IMAGE, or give the manager Pod a POD_NAME so it can resolve its own image")
 	}
 
@@ -196,17 +200,18 @@ func (r *KeyValueReconciler) reconcileKeyValueBackup(
 	// KeyValue in a tenant namespace (ADR043 D8.4) needs it projected there
 	// first. Without this the CronJob is created happily and every run fails at
 	// mount time — a nightly backup that silently never produces a snapshot.
-	if err := r.reconcileTenantBackupCredential(ctx, kv); err != nil {
-		return err
+	key, err := r.reconcileTenantBackupCredential(ctx, kv)
+	if err != nil || key == backupKeyPending {
+		return key == backupKeyPending, err
 	}
 
 	cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kv.Namespace}}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cron, func() error {
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cron, func() error {
 		cron.Labels = keyValueBackupLabels(kv, keyValueBackupComponent)
 		cron.Spec = r.keyValueBackupCronJobSpec(kv, plan, platformSecretName)
 		return controllerutil.SetControllerReference(kv, cron, r.Scheme)
 	})
-	return err
+	return false, err
 }
 
 // keyValueBackupHost is the Service the snapshot dials: the store's backend

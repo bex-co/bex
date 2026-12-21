@@ -22,12 +22,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 const (
@@ -49,9 +52,27 @@ type backupTestIAM struct {
 	created int
 	policy  bool
 	keys    map[string]time.Time
+	// The minter's own goroutine calls Do in TestMinterKickMintsImmediately.
+	mu      sync.Mutex
+	actions []string
+}
+
+// called reports how many requests for action IAM has served.
+func (s *backupTestIAM) called(action string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, served := range s.actions {
+		if served == action {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *backupTestIAM) Do(request *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	data, err := io.ReadAll(request.Body)
 	if err != nil {
 		return nil, err
@@ -61,6 +82,7 @@ func (s *backupTestIAM) Do(request *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	action := query.Get("Action")
+	s.actions = append(s.actions, action)
 	result, status := "", http.StatusOK
 	switch action {
 	case "ListAccessKeys":
@@ -213,5 +235,107 @@ func TestTenantBackupIAMMintRotateAndRetire(t *testing.T) {
 	}
 	if store.user || len(store.keys) != 0 {
 		t.Fatal("orphan workspace IAM identity still exists after its backup projections are gone")
+	}
+}
+
+// within polls done every few milliseconds until it holds or timeout passes.
+func within(t *testing.T, timeout time.Duration, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not within %s: %s", timeout, what)
+		}
+	}
+}
+
+// TestMinterKickMintsImmediately: a datastore waiting for its workspace's key
+// gets it from the kick its projection sends, seconds after asking, not from
+// the minter's next pass a minute later.
+func TestMinterKickMintsImmediately(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const src, name = "default", "postgres-backups"
+	cl := fake.NewClientBuilder().WithScheme(datastoreSecretScheme(t)).WithObjects(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: backupTestWorkspace}},
+		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-kick", Namespace: backupTestWorkspace}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "bex-system", Name: tenantBackupMinterName}, Data: map[string][]byte{
+			"IAM_ENDPOINT": []byte("https://iam.wasabisys.com"), "POLICY_ARN": []byte(backupTestPolicy),
+			backupAccessKey: []byte("minter"), backupSecretKey: []byte("fixture"),
+		}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name}, Data: map[string][]byte{
+			backupAccessKey: []byte("shared"), backupSecretKey: []byte("shared-secret"),
+		}},
+	).Build()
+	store := &backupTestIAM{t: t, now: time.Now(), keys: make(map[string]time.Time)}
+	minter := &TenantBackupCredentials{Client: cl, PostgresSecret: name, KeyValueSecret: "keyvalue-backups", iamHTTP: store}
+	stopped := make(chan error, 1)
+	go func() { stopped <- minter.Start(ctx) }()
+	// The startup pass ends with its orphan sweep. Nothing is projected yet,
+	// so it mints nothing, and the next pass is a minute away.
+	within(t, 5*time.Second, "the startup pass", func() bool { return store.called("ListUsers") == 1 })
+	if store.called("CreateAccessKey") != 0 {
+		t.Fatal("the startup pass minted a key with nothing projected")
+	}
+
+	key, err := projectBackupCredentialScope(ctx, cl, src, backupTestWorkspace, name, minter)
+	if err != nil || key != backupKeyPending {
+		t.Fatalf("a new projection = %v, %v; want it pending", key, err)
+	}
+	var projected corev1.Secret
+	within(t, 5*time.Second, "the kicked pass mints the workspace key", func() bool {
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: backupTestWorkspace, Name: name}, &projected); err != nil {
+			t.Fatal(err)
+		}
+		return string(projected.Data[backupAccessKey]) == "test-key-1"
+	})
+	if projected.Annotations[tenantBackupOwner] != backupTestWorkspace {
+		t.Fatalf("minted key is not marked as %s's", backupTestWorkspace)
+	}
+	if key, err := projectBackupCredentialScope(ctx, cl, src, backupTestWorkspace, name, minter); err != nil || key != backupKeyWorkspace {
+		t.Fatalf("after the kick the projection = %v, %v; want the workspace key", key, err)
+	}
+	if store.called("ListUsers") != 1 {
+		t.Fatal("the key came from a full pass, not the kick")
+	}
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTenantBackupMinterReadiness: the gauge behind TenantBackupMinterNotReady
+// reads 1 only for a minter Secret that can mint.
+func TestTenantBackupMinterReadiness(t *testing.T) {
+	complete := map[string][]byte{
+		"IAM_ENDPOINT": []byte("https://iam.wasabisys.com"), "POLICY_ARN": []byte(backupTestPolicy),
+		backupAccessKey: []byte("minter"), backupSecretKey: []byte("fixture"),
+	}
+	for _, tc := range []struct {
+		name string
+		data map[string][]byte
+		want float64
+	}{
+		{"missing", nil, 0},
+		{"complete", complete, 1},
+		{"no secret key", map[string][]byte{
+			"IAM_ENDPOINT": complete["IAM_ENDPOINT"], "POLICY_ARN": complete["POLICY_ARN"], backupAccessKey: complete[backupAccessKey],
+		}, 0},
+		{"another IAM endpoint", map[string][]byte{
+			"IAM_ENDPOINT": []byte("https://iam.example.test"), "POLICY_ARN": complete["POLICY_ARN"],
+			backupAccessKey: complete[backupAccessKey], backupSecretKey: complete[backupSecretKey],
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			builder := fake.NewClientBuilder().WithScheme(datastoreSecretScheme(t))
+			if tc.data != nil {
+				builder = builder.WithObjects(&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "bex-system", Name: tenantBackupMinterName}, Data: tc.data,
+				})
+			}
+			collector := tenantBackupMinterCollector{minter: &TenantBackupCredentials{Client: builder.Build()}}
+			if got := testutil.ToFloat64(collector); got != tc.want {
+				t.Fatalf("bex_tenant_backup_minter_ready = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

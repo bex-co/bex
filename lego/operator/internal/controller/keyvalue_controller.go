@@ -423,6 +423,10 @@ type KeyValueReconciler struct {
 	// namespaces are projected from (ADR043 D8.4) — the shared apps namespace.
 	// Empty disables projection, correct for a single-namespace deployment.
 	BackupSourceNamespace string
+	// WorkspaceBackupKeys, when set, requires each workspace's own backup key
+	// (BEX_TENANT_BACKUP_KEYS=workspace): the shared key is never projected,
+	// and a datastore's backups wait for this minter instead.
+	WorkspaceBackupKeys *TenantBackupCredentials
 	// BackupHelperImage is the image the backup CronJob's encrypt stage runs
 	// (its /backup-encrypt entrypoint). It is the OPERATOR'S OWN image — see
 	// selfimage.Resolve — so the stage that handles the plaintext RDB runs
@@ -1210,7 +1214,8 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonBackupNetworkPolicyFailed, err)
 	}
 
-	if err := r.reconcileKeyValueBackup(ctx, &kv, plan, intent.platformSecretName); err != nil {
+	backupKeyPending, err := r.reconcileKeyValueBackup(ctx, &kv, plan, intent.platformSecretName)
+	if err != nil {
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonBackupCronJobFailed, err)
 	}
 
@@ -1228,11 +1233,11 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonPVCResizeFailed, err)
 	}
 	if result, done, err := r.applyKeyValueStorageState(ctx, &kv, storageState); done || err != nil {
-		return keyValueRuntimeRequeue(result, runtimePending, proxyCutPending), err
+		return keyValueRuntimeRequeue(result, runtimePending, proxyCutPending, backupKeyPending), err
 	}
 
 	result, err = r.updateKeyValueReadiness(ctx, &kv, sts, intent.replicas, intent.credentialRevision)
-	return keyValueRuntimeRequeue(result, runtimePending, proxyCutPending), err
+	return keyValueRuntimeRequeue(result, runtimePending, proxyCutPending, backupKeyPending), err
 }
 
 // reconcileKeyValueBirth runs before the credentials, so a new store's
@@ -1281,7 +1286,7 @@ func (r *KeyValueReconciler) reconcileKeyValueRuntime(ctx context.Context, kv *a
 // limit switch is pending: no watch fires when cert-manager writes the Secret,
 // the kubelet projects it, or a refused CONFIG SET can be retried. A stale
 // proxy pod whose clients are being cut is polled sooner still.
-func keyValueRuntimeRequeue(result ctrl.Result, pending, proxyCutPending bool) ctrl.Result {
+func keyValueRuntimeRequeue(result ctrl.Result, pending, proxyCutPending, backupKeyPending bool) ctrl.Result {
 	within := func(after time.Duration) {
 		if result.RequeueAfter == 0 || result.RequeueAfter > after {
 			result.RequeueAfter = after
@@ -1292,6 +1297,9 @@ func keyValueRuntimeRequeue(result ctrl.Result, pending, proxyCutPending bool) c
 	}
 	if proxyCutPending {
 		within(kvProxyCutRequeue)
+	}
+	if backupKeyPending {
+		within(backupKeyRequeue)
 	}
 	return result
 }

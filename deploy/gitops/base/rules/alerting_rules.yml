@@ -679,6 +679,28 @@ groups:
         annotations:
           summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has waited over 10 minutes for its publicly trusted certificate ({{ $labels.reason }})"
           description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Debug: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}-public-tls (Database) or {{ $labels.name }}-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."
+      # A tenant namespace never receives the shared backup keys: a paid
+      # datastore's backups wait for its workspace's own key, which the
+      # operator mints within seconds of being asked. Minutes of waiting
+      # mean the minter or Wasabi IAM is failing, and nothing else sees it:
+      # a new Database is held before its Cluster exists, and a Key Value
+      # serves without its backup CronJob.
+      - alert: DatastoreBackupKeyPending
+        expr: bex_datastore_backup_credential_pending_seconds{reason="WorkspaceKeyPending"} > 300
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has waited over 5 minutes for its workspace backup key"
+          description: "The datastore's WorkspaceBackupCredential condition has been WorkspaceKeyPending for over 5 minutes. A Database waits before its Cluster is created or turns paid; a Key Value serves but takes no backups. The operator mints the key from bex-system/bex-tenant-backup-minter: if TenantBackupMinterNotReady fires too, fix that first. Otherwise read the operator's tenant-backup-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep tenant-backup-credentials) for the failing IAM call. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
+      - alert: TenantBackupMinterNotReady
+        expr: bex_tenant_backup_minter_ready == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The workspace backup key minter cannot mint"
+          description: "bex-system/bex-tenant-backup-minter is missing, incomplete or unreadable, so the operator mints no workspace backup keys: a workspace's first paid Database waits to start, and its first paid Key Value serves without backups. Check it exists without printing it (kubectl -n bex-system get secret bex-tenant-backup-minter), then reinstall it with bash scripts/backup-s3-credentials.sh provision tenant-minter. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
 
       # cert-manager Certificate readiness, split by RESPONSIBILITY.
       # This rule pages the operator (warning) for PLATFORM certs —
