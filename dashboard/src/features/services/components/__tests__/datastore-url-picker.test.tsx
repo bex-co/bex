@@ -236,6 +236,73 @@ describe("Add variable › Datastore URL", () => {
     ]);
   });
 
+  // On production the picker closed again as it opened (t004, 2026-12-20):
+  // opened over the still-open menu, it covered the item under the pointer,
+  // whose pointer leave handed the focus back to the menu, and the picker
+  // closed on losing it. jsdom does no hit testing, so the test holds the
+  // order that prevents it: the menu is gone before the picker appears.
+  it.each([
+    [
+      "a click",
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await openMenu(user);
+        await user.click(
+          await screen.findByRole("menuitem", { name: "Datastore URL" }),
+        );
+      },
+    ],
+    [
+      "the keyboard",
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        screen
+          .getByRole("button", { name: "More ways to add a variable" })
+          .focus();
+        await user.keyboard("{Enter}");
+        await waitFor(() =>
+          expect(
+            screen.getByRole("menuitem", { name: "Datastore URL" }),
+          ).toHaveFocus(),
+        );
+        await user.keyboard("{Enter}");
+      },
+    ],
+  ])(
+    "opens the picker once the menu is gone when chosen with %s, and gives it the focus",
+    async (_how, choose) => {
+      const user = userEvent.setup();
+      renderEditor();
+      await screen.findByRole("button", {
+        name: "More ways to add a variable",
+      });
+      const order: string[] = [];
+      const has = (node: Node, selector: string) =>
+        node instanceof Element &&
+        (node.matches(selector) || node.querySelector(selector) !== null);
+      const note = (records: MutationRecord[]) => {
+        for (const record of records) {
+          for (const node of record.removedNodes) {
+            if (has(node, '[role="menu"]')) order.push("menu gone");
+          }
+          for (const node of record.addedNodes) {
+            if (has(node, '[role="dialog"]')) order.push("picker");
+          }
+        }
+      };
+      const observer = new MutationObserver(note);
+      observer.observe(document.body, { childList: true, subtree: true });
+      await choose(user);
+      const picker = await screen.findByRole("dialog", {
+        name: "Select a datastore",
+      });
+      note(observer.takeRecords());
+      observer.disconnect();
+      expect(order).toEqual(["menu gone", "picker"]);
+      await waitFor(() =>
+        expect(picker).toContainElement(document.activeElement as HTMLElement),
+      );
+    },
+  );
+
   it("is not offered without a service scope: a static site, an environment group, a build source", async () => {
     const user = userEvent.setup();
     renderEditor(null);

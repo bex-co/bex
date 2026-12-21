@@ -2958,7 +2958,10 @@ function FileDraftItem({
  *
  * Datastore URL, on a service's editor alone (w4/m1190), turns the menu into
  * Render's datastore picker in the same place: the split button anchors it,
- * and its Back returns to the menu.
+ * and its Back returns to the menu. The picker opens once the menu is gone:
+ * opened over the open menu, it covered the item under the pointer, whose
+ * pointer leave handed the focus back to the menu, and the picker closed on
+ * losing it (t004, 2026-12-20).
  */
 function AddVariableMenu({
   disabled,
@@ -2980,6 +2983,7 @@ function AddVariableMenu({
   const { t } = useTranslations();
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerAfterMenu = useRef(false);
   return (
     <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
       <PopoverAnchor asChild>
@@ -3011,16 +3015,21 @@ function AddVariableMenu({
             </PermissionTooltip>
             <DropdownMenuContent
               align="end"
-              // The picker takes the focus the closing menu would hand back
-              // to its trigger.
+              // The picker opens where the closed menu would hand the focus
+              // back to its trigger, and takes that focus.
               onCloseAutoFocus={(event) => {
-                if (pickerOpen) event.preventDefault();
+                if (!pickerAfterMenu.current) return;
+                pickerAfterMenu.current = false;
+                event.preventDefault();
+                setPickerOpen(true);
               }}
             >
               {datastoreUrlScope ? (
                 <DropdownMenuItem
                   disabled={disabled}
-                  onSelect={() => setPickerOpen(true)}
+                  onSelect={() => {
+                    pickerAfterMenu.current = true;
+                  }}
                 >
                   <Database /> {t("services.envAddDatastoreUrl")}
                   <ChevronRight className="ml-auto" />
