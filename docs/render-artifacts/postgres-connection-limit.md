@@ -31,3 +31,9 @@ The limit every Render surface states is not the server's `max_connections`. On 
 bex's server runs the same figure from w6/m1152 (`tiers.PostgresTier.ServerMaxConnections`), while the chart's "Limit", GraphQL `databaseInstanceTypes.maxConnections` and the metrics stream's `render.postgres.connection.limit` keep stating 100, as Render's do ([ADR009 § Server connection limit](../ADR009-postgresql-management.md#server-connection-limit-w6134-2026-11-17)).
 
 **Unread:** Render's server figure for its 200- and 400-connection plans, and its `superuser_reserved_connections` itself. bex applies the same plus 3 to every plan, inferred from this one database; w6/296 reads the setting to confirm it.
+
+## The memory limit is the plan's RAM (w6/m1156, 2026-12-21)
+
+Render's REST `GET /v1/metrics/memory-limit` reads 268,435,460 bytes, 256 MiB, for the reference `basic_256mb` (PostgreSQL 17, 1 GB, the database of [postgres-wal-settings.md](postgres-wal-settings.md)), and `/v1/metrics/memory` read 155–163 MB with at most 1 active connection. Both were read only, on 2026-12-21, with the Render CLI's login. Render's dashboard draws the database's Memory chart against "Plan limit" (`postgresql-metrics.png`, "Plan limit 4 GB"). What Render's container allows beyond the plan's 256 MiB is not observable; Render runs no CloudNativePG instance manager inside it, and the plan sells "Max 100 connections" (render.com/docs/compute-plans).
+
+bex runs a `free` or `basic-256mb` instance in a 512 Mi container, so it holds the plan's 100 connections beside bex's own overhead, and keeps PostgreSQL's settings on the plan's 256 MB. Every surface still states the plan's memory: REST `/v1/metrics/memory-limit`, GraphQL `MEMORY_LIMIT` and MCP `get_metrics` `memory_limit` read 268,435,456 bytes, and the Memory chart reads "Limit 256 MiB" ([ADR009 § Instance container memory](../ADR009-postgresql-management.md#instance-container-memory-w6m1156-2026-12-21)).

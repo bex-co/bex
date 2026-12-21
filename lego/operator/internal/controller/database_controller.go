@@ -681,10 +681,11 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 			// existing Clusters take one is clusterStorageClass's rule.
 			"storageClass": datastoreStorageClass(p.storageClass),
 		},
-		"resources": map[string]any{
-			"requests": map[string]any{"cpu": p.plan.CPU, "memory": p.plan.Memory},
-			"limits":   map[string]any{"cpu": p.plan.CPU, "memory": p.plan.Memory},
-		},
+		// Above the plan's RAM on the 256 MB plans, so they hold the plan's
+		// connections beside bex's own overhead (w6/m1156); PostgreSQL's
+		// settings stay on the RAM (pgExtensionParameters), and a running
+		// Cluster keeps its RAM until its Pods roll anyway (holdContainerMemory).
+		"resources": postgresResources(p.plan.CPU, p.plan.ServerMemory()),
 		// Every instance Pod CNPG generates runs under the datastore class, so
 		// the workspace compute quota does not charge it (w2/m247). An existing
 		// Cluster may withhold it until its Pods roll anyway (clusterPodsRoll).
@@ -1503,12 +1504,15 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 			return err
 		}
 		preloadHeld = held
+		projected, memoryHeld := holdContainerMemory(cluster, spec, params.plan)
 		if !clusterPodsRoll(cluster, spec, db.Spec.Suspended, db.Spec.RestartedAt) {
 			if !carriesDatastorePriority(cluster) {
 				delete(spec, "priorityClassName")
 			}
 			holdReadinessTiming(cluster, spec)
 			holdServerConnections(cluster, spec, 0)
+		} else if memoryHeld {
+			spec["resources"] = projected
 		}
 		// Mark CNPG-managed pods as tenant databases so the node log shipper can
 		// exclude platform/auth CNPG clusters. Propagate workspace identity through

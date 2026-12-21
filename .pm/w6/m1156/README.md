@@ -1,19 +1,19 @@
 # w6 · m1156 — A 256 MB Postgres holds the plan's 100 connections: its container has room for bex's own overhead above the plan's RAM
 
-**Worker:** worker6 **Goal:** a new `free` or `basic-256mb` Postgres holds 100 concurrent tenant sessions over TLS with no restart, as Render's `basic_256mb` sells "Max 100 connections", instead of being `OOMKilled` at about 95. PostgreSQL keeps the plan's 256 MB for its own settings (`shared_buffers` 64 MB, `duckdb.max_memory`), every surface still states 256 MB, and the container gets the room bex's own instance manager, extension preloads and per-connection kernel memory need above it, as a Free Key Value's container already does (`tiers.ValkeyTier.ContainerMemory`). **Status:** todo
+**Worker:** worker6 **Goal:** a new `free` or `basic-256mb` Postgres holds 100 concurrent tenant sessions over TLS with no restart, as Render's `basic_256mb` sells "Max 100 connections", instead of being `OOMKilled` at about 95. PostgreSQL keeps the plan's 256 MB for its own settings (`shared_buffers` 64 MB, `duckdb.max_memory`), every surface still states 256 MB, and the container gets the room bex's own instance manager, extension preloads and per-connection kernel memory need above it, as a Free Key Value's container already does (`tiers.ValkeyTier.ContainerMemory`). **Status:** todo (t001–t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `tiers` carries a Postgres plan's container memory beside its RAM | 30m | — |
-| [t002](t002.md) | A new Cluster runs in the container memory; a running one keeps its resources until a restart it takes anyway | 1h15m | t001 |
-| [t003](t003.md) | A Postgres's `memory_limit` still reads the plan's RAM on REST, GraphQL, MCP and the dashboard | 45m | t001 |
-| [t004](t004.md) | Walk it on dev-6: a new `basic-256mb` holds 100 tenant sessions for 60 s, and an existing one keeps its Pod | 45m | t002 |
-| [t005](t005.md) | ADR009 records the cause and the fix | 20m | t004 |
-| [t006](t006.md) | Render parity | 30m | t003, t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t001](done/t001.md) | `tiers` carries a Postgres plan's container memory beside its RAM — **DONE** | 30m | — |
+| [t002](done/t002.md) | A new Cluster runs in the container memory; a running one keeps its resources until a restart it takes anyway — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | A Postgres's `memory_limit` still reads the plan's RAM on REST, GraphQL, MCP and the dashboard — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | Walk it on dev-6: a new `basic-256mb` holds 100 tenant sessions for 60 s, and an existing one keeps its Pod — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | ADR009 records the cause and the fix — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t003, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 ## Definition of done

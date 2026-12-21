@@ -377,9 +377,14 @@ func logicalMemoryLimitSeries(resource string, memoryBytes int64, now time.Time)
 // container memory (Free's 64Mi) back to its logical plan RAM (25Mi), so a
 // paid store upgraded from an in-memory Free plan within the query window
 // reports accurate pre-upgrade limits and percentages.
+// postgresContainerToPlanMemory does the same for a Postgres: a 256 MB plan's
+// container runs 512Mi so it holds the plan's 100 connections beside bex's
+// own overhead (w6/m1156), and its memory_limit reads the plan's 256 MiB, as
+// Render's API reads 268,435,460 bytes for a basic_256mb.
 var (
 	keyValuePlanMemoryBytes       map[string]int64
 	keyValueContainerToPlanMemory map[float64]float64
+	postgresContainerToPlanMemory map[float64]float64
 )
 
 func init() {
@@ -389,12 +394,23 @@ func init() {
 		t := tiers.Valkey.Resolve(id)
 		pq := k8sresource.MustParse(t.Memory)
 		keyValuePlanMemoryBytes[t.ID] = pq.Value()
-		if t.ContainerMemory == "" || t.ContainerMemory == t.Memory {
-			continue
-		}
-		cq := k8sresource.MustParse(t.ContainerMemory)
-		keyValueContainerToPlanMemory[float64(cq.Value())] = float64(pq.Value())
+		addContainerToPlanMemory(keyValueContainerToPlanMemory, t.ServerMemory(), t.Memory)
 	}
+	postgresContainerToPlanMemory = make(map[float64]float64)
+	for _, id := range tiers.Postgres.IDs() {
+		t := tiers.Postgres.Resolve(id)
+		addContainerToPlanMemory(postgresContainerToPlanMemory, t.ServerMemory(), t.Memory)
+	}
+}
+
+// addContainerToPlanMemory records a plan whose container is larger than its
+// RAM, in bytes, the unit kube-state-metrics reports a limit in.
+func addContainerToPlanMemory(m map[float64]float64, container, plan string) {
+	if container == plan {
+		return
+	}
+	cq, pq := k8sresource.MustParse(container), k8sresource.MustParse(plan)
+	m[float64(cq.Value())] = float64(pq.Value())
 }
 
 func (s *Service) readDatastoreResource(ctx context.Context, req DatastoreResourceRequest) ([]MetricSeries, error) {
@@ -405,21 +421,29 @@ func (s *Service) readDatastoreResource(ctx context.Context, req DatastoreResour
 	if err != nil {
 		return nil, err
 	}
-	if req.Kind == DatastoreKeyValue && req.Metric == MetricMemoryLimit {
-		normalizeKeyValueMemoryLimits(series)
+	if req.Metric == MetricMemoryLimit {
+		switch req.Kind {
+		case DatastoreKeyValue:
+			normalizeMemoryLimits(series, keyValueContainerToPlanMemory)
+		case DatastoreDatabase:
+			normalizeMemoryLimits(series, postgresContainerToPlanMemory)
+		}
 	}
 	return series, nil
 }
 
-func normalizeKeyValueMemoryLimits(series []MetricSeries) {
-	if len(keyValueContainerToPlanMemory) == 0 {
+// normalizeMemoryLimits rewrites each container-limit sample containerToPlan
+// knows to its plan's RAM. Usage series are never rewritten: they stay the
+// container's own reading.
+func normalizeMemoryLimits(series []MetricSeries, containerToPlan map[float64]float64) {
+	if len(containerToPlan) == 0 {
 		return
 	}
 	for i := range series {
 		pts := series[i].Points
 		var copied bool
 		for j, p := range pts {
-			planBytes, ok := keyValueContainerToPlanMemory[p.Value]
+			planBytes, ok := containerToPlan[p.Value]
 			if !ok {
 				continue
 			}

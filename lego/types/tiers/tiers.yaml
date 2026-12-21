@@ -115,16 +115,25 @@ postgres:
   # Render's normal product/API ceiling. The operator and backend consume this
   # value directly; the dashboard reads per-plan API capability metadata.
   diskAutoscalingCapGB: 16384
+  # containerMemory (w6/m1156): the 256 MB plans' instance container runs in
+  # 512Mi so the plan's 100 connections fit beside bex's own overhead. Each
+  # tenant session costs about 1.9 MiB that cannot be reclaimed, and with warm
+  # shared_buffers 100 sessions need about 302 MiB before any page cache; on
+  # dev-6 a 512Mi container held 100 of 110 sessions for 60 s at a 406 MiB
+  # peak, and a 384Mi one did not (ADR009 § Instance container memory).
+  # PostgreSQL's settings and every surface still read the plan's memory.
   tiers:
     - id: free
       cpu: 100m
       memory: 256Mi
+      containerMemory: 512Mi
       storageGB: 1
       instances: 1
       backup: false # Render's Free Postgres is ephemeral — no backups, expires
     - id: basic-256mb
       cpu: 100m
       memory: 256Mi
+      containerMemory: 512Mi
       storageGB: 1
       instances: 1
       backup: true # daily base backup + WAL archiving => PITR

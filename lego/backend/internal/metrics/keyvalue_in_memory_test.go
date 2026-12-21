@@ -397,7 +397,7 @@ func TestInMemoryKeyValueDiskMetricsAnswerEmptyWithoutPrometheus(t *testing.T) {
 	}
 }
 
-// Guard test (w34-routine/378): normalizeKeyValueMemoryLimits relies on each
+// Guard test (w34-routine/378): normalizeMemoryLimits relies on each
 // tier's ContainerMemory not colliding with any tier's Memory or
 // WithVolume.Memory, so sample-level translation never mis-maps another tier.
 func TestValkeyContainerMemoryDoesNotCollideWithTierMemory(t *testing.T) {

@@ -449,6 +449,9 @@ func pgExtensionParameters(p clusterParams) map[string]any {
 	if p.version != "13" {
 		parameters["output_plugin_libraries"] = "pgoutput,test_decoding,wal2json"
 	}
+	// Sized from the plan's RAM, as Render's 64 MB shared_buffers on a
+	// basic_256mb is, not from the larger container a 256 MB plan runs in
+	// (w6/m1156).
 	memory := resource.MustParse(p.plan.Memory)
 	memoryMB := memory.Value() / (1024 * 1024)
 	// Leave headroom for the mandatory preloads in the 256Mi Free instance.

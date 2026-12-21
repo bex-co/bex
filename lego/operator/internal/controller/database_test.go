@@ -200,8 +200,8 @@ func TestDatabasePlanChangeProducesNewResources(t *testing.T) {
 	if bigReq["memory"] != "1Gi" {
 		t.Errorf("basic-1gb memory request = %v, want 1Gi", bigReq["memory"])
 	}
-	if freeReq["memory"] != "256Mi" {
-		t.Errorf("free memory request = %v, want 256Mi", freeReq["memory"])
+	if freeReq["memory"] != "512Mi" {
+		t.Errorf("free memory request = %v, want its 512Mi container (w6/m1156)", freeReq["memory"])
 	}
 }
 
@@ -218,8 +218,8 @@ func TestCnpgClusterSpec(t *testing.T) {
 	}
 	req := spec["resources"].(map[string]any)["requests"].(map[string]any)
 	lim := spec["resources"].(map[string]any)["limits"].(map[string]any)
-	if req["cpu"] != "100m" || req["memory"] != "256Mi" || lim["memory"] != "256Mi" {
-		t.Errorf("resources requests=%v limits=%v (want Guaranteed 100m/256Mi)", req, lim)
+	if req["cpu"] != "100m" || req["memory"] != "512Mi" || lim["cpu"] != "100m" || lim["memory"] != "512Mi" {
+		t.Errorf("resources requests=%v limits=%v (want Guaranteed 100m/512Mi, the free plan's container)", req, lim)
 	}
 	initdb := spec["bootstrap"].(map[string]any)["initdb"].(map[string]any)
 	if initdb["database"] != "my_db" || initdb["owner"] != "my_db_user" {

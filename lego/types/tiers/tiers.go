@@ -92,8 +92,16 @@ type ComputeTier struct {
 type PostgresTier struct {
 	ID string `json:"id"`
 	// CPU and Memory are k8s resource.Quantity strings (per instance).
+	// Memory is the plan's RAM as Render sells it: PostgreSQL's own settings
+	// (shared_buffers, duckdb.max_memory) and every surface that states the
+	// plan's memory read it.
 	CPU    string `json:"cpu"`
 	Memory string `json:"memory"`
+	// ContainerMemory is the instance container's memory when the plan's RAM
+	// cannot also hold bex's own overhead (CNPG's instance manager, the
+	// extension preloads, per-connection kernel memory) beside the plan's
+	// connection limit (w6/m1156). Empty is Memory.
+	ContainerMemory string `json:"containerMemory,omitempty"`
 	// StorageGB is the plan's included volume size. Paid plans may grow past
 	// it; free storage is fixed at this size.
 	StorageGB int32 `json:"storageGB"`
@@ -345,6 +353,15 @@ func (c PostgresCatalog) MaxStorageGB(planID string) int32 {
 		return tier.StorageGB
 	}
 	return c.diskAutoscalingCapGB
+}
+
+// ServerMemory is the instance container's memory: ContainerMemory when the
+// plan sets one, the plan's RAM for every other.
+func (t PostgresTier) ServerMemory() string {
+	if t.ContainerMemory != "" {
+		return t.ContainerMemory
+	}
+	return t.Memory
 }
 
 func (t PostgresTier) paid() bool { return t.ID != "" && t.ID != "free" }
@@ -616,6 +633,9 @@ func parsePostgres(entries []PostgresTier, defaultID string) (PostgresCatalog, e
 		if err := validateDatastore(t.ID, t.StorageGB, t.Instances); err != nil {
 			return PostgresCatalog{}, err
 		}
+		if t.ContainerMemory != "" && !containerAbove(t.ContainerMemory, t.Memory) {
+			return PostgresCatalog{}, fmt.Errorf("tier %q: containerMemory must be a quantity above its memory %s, got %q", t.ID, t.Memory, t.ContainerMemory)
+		}
 		limit, err := datastoreLimit(connlimit.Postgres, t.ID)
 		if err != nil {
 			return PostgresCatalog{}, err
@@ -698,9 +718,7 @@ func validateValkeyStorage(t ValkeyTier) error {
 	if t.Instances <= 0 {
 		return fmt.Errorf("tier %q: instances must be > 0", t.ID)
 	}
-	memory := resource.MustParse(t.Memory) // validateEntry parsed it
-	container, err := resource.ParseQuantity(t.ContainerMemory)
-	if err != nil || container.Cmp(memory) <= 0 {
+	if !containerAbove(t.ContainerMemory, t.Memory) {
 		return fmt.Errorf("tier %q: an in-memory tier needs a containerMemory above its memory %s, got %q", t.ID, t.Memory, t.ContainerMemory)
 	}
 	if t.WithVolume == nil || t.WithVolume.StorageGB <= 0 {
@@ -710,6 +728,13 @@ func validateValkeyStorage(t ValkeyTier) error {
 		return fmt.Errorf("tier %q: bad withVolume memory quantity %q: %w", t.ID, t.WithVolume.Memory, err)
 	}
 	return nil
+}
+
+// containerAbove reports whether container is a quantity above memory, which
+// validateEntry has parsed.
+func containerAbove(container, memory string) bool {
+	q, err := resource.ParseQuantity(container)
+	return err == nil && q.Cmp(resource.MustParse(memory)) > 0
 }
 
 // validateEntry checks the fields every family shares: a unique non-empty id

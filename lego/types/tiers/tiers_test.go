@@ -856,6 +856,64 @@ postgres:
 	}
 }
 
+// TestPostgresContainerMemory pins the 256 MB plans' 512Mi instance container
+// (w6/m1156): on dev-6 it held the plan's 100 tenant sessions with warm
+// shared_buffers at a 406 MiB peak, where 256Mi was OOM-killed at about 95.
+// Every other plan runs in its RAM, and an alias runs its tier's container.
+func TestPostgresContainerMemory(t *testing.T) {
+	for _, id := range Postgres.IDs() {
+		tier, _ := Postgres.ByID(id)
+		want := tier.Memory
+		if id == "free" || id == "basic-256mb" {
+			want = "512Mi"
+			if tier.Memory != "256Mi" {
+				t.Errorf("%s: memory %s, want the plan's 256Mi kept for PostgreSQL's settings", id, tier.Memory)
+			}
+		}
+		if got := tier.ServerMemory(); got != want {
+			t.Errorf("%s: container memory %s, want %s", id, got, want)
+		}
+	}
+	for alias, id := range postgresInputAliases {
+		got, want := Postgres.Resolve(Postgres.CanonicalID(alias)), Postgres.Resolve(id)
+		if got.ServerMemory() != want.ServerMemory() {
+			t.Errorf("alias %q runs a %s container, want %s's %s", alias, got.ServerMemory(), id, want.ServerMemory())
+		}
+	}
+	if got := Postgres.Resolve("").ServerMemory(); got != "512Mi" {
+		t.Errorf("an empty plan runs a %s container, want the free default's 512Mi", got)
+	}
+}
+
+// TestParsePostgresContainerMemory: a Postgres tier's container memory, when
+// set, is a quantity above the plan's RAM.
+func TestParsePostgresContainerMemory(t *testing.T) {
+	catalog := func(tier string) []byte {
+		return []byte(`
+compute:
+  default: starter
+  tiers:
+    - {id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}
+postgres:
+  default: free
+  tiers:
+    - ` + tier + "\n" + validValkey)
+	}
+	_, pg, _, err := parse(catalog(`{id: free, cpu: 100m, memory: 256Mi, containerMemory: 512Mi, storageGB: 1, instances: 1}`))
+	if err != nil {
+		t.Fatalf("a container above the plan's memory rejected: %v", err)
+	}
+	if got := pg.Resolve("free").ServerMemory(); got != "512Mi" {
+		t.Errorf("container memory %s, want 512Mi", got)
+	}
+	for name, container := range map[string]string{"equal": "256Mi", "below": "128Mi", "unparseable": "lots"} {
+		tier := `{id: free, cpu: 100m, memory: 256Mi, containerMemory: ` + container + `, storageGB: 1, instances: 1}`
+		if _, _, _, err := parse(catalog(tier)); err == nil {
+			t.Errorf("%s container memory %q accepted", name, container)
+		}
+	}
+}
+
 // TestPostgresSupportsHighAvailability pins Render's "at least 1 CPU" HA rule
 // (w8/m43, w2/m171): every shipped sub-1-CPU rung refuses, and every ≥1-CPU
 // rung accepts.
