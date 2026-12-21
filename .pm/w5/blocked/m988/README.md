@@ -1,6 +1,6 @@
 # w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
-**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** blocked (t001–t006 and t010 done; t007 6 of 7 cloud worker pools + Cluster Autoscaler v1.35.3 done, only `bex-tenant-lg` on v1.34.9 pending fsn1 `cx43` stock; t008 partly done)
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** blocked (t001–t007 and t010 done: every pool runs v1.35.12; t008 partly done, its live checks need production access)
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | t004 | [Let the Cluster API validator stage a one-minor hop](done/t004.md) — **DONE**                                           | 45m   | —          |
 | t005 | [Bake `bex-worker-k8s-1-35`](done/t005.md) — **DONE**                                                                    | 45m   | t003, t004 |
 | t006 | [Control plane to v1.35.12](done/t006.md) — **DONE**                                                                     | 1h30m | t002, t005 |
-| t007 | [Worker pools and Cluster Autoscaler to 1.35](t007.md)                                                                 | 2h    | t006       |
+| t007 | [Worker pools and Cluster Autoscaler to 1.35](done/t007.md) — **DONE**                                                 | 2h    | t006       |
 | t008 | [Verify the hop and retire the stop-gap policy](t008.md)                                                               | 1h    | t007       |
 | t009 | [Simplify](t009.md)                                                                                      | 20m   | t008       |
 | t010 | [Test coverage](done/t010.md) — **DONE**                                                                                 | 30m   | t008       |
@@ -86,3 +86,17 @@
 - **Why:** `kube-apiserver` already runs a CVE-2026-124275-fixed release, so the risk left is small. But one pool on `v1.34.9` blocks t008's stop-gap retirement and the next Kubernetes hop. `cx43` has been out of stock since 2026-12-14, and waiting has no end date.
 - **Follow-up to file when the roll lands:** an inbox note to move `bex-tenant-lg` back to `cx43` once a probe creates one, at about €62.50/mo saved.
 - **Acceptance:** `bex-tenant-lg`'s node runs `v1.35.12`, Cluster Autoscaler `v1.35.3` scales `bex-tenant-burst` back to `2`, and t008's checks pass.
+
+## Gate check (2026-12-20) — the 2026-12-18 rebuild already put `bex-tenant-lg` on v1.35.12
+
+- **Affected:** `w5/m988`, `w5/m988/t007`, `w5/m988/t008`.
+- **Source:** verified evidence, after the `2026-12-17` date gate passed.
+- **Finding:** `bex-tenant-lg` no longer runs v1.34.9. The 2026-12-18 incident rebuild created every pool afresh from the 1.35 declaration on the `bex-worker-k8s-1-35-r20261218` snapshot, with `bex-tenant-lg` on `bex-tenant-lg-k135-cx43`, so `fsn1` created a `cx43` that day. 24bac13c94 brought that declaration to main. [app-cluster run 50711399305](https://github.com/bex-co/bex/actions/runs/50711399305) re-applied the overlay at 2026-12-21T02:03Z with every `HCloudMachineTemplate` unchanged. `scripts/ops/wait-capi-rollout.sh` then found the fleet converged at once: control plane 3/3, `bex-platform` 3/3, `bex-sandbox` 1/1, `bex-tenant-0` 7/7, `bex-tenant-burst` 2/2, `bex-tenant-lg` 1/1, `bex-tenant-xl` 2/2 and `bex-tenant-xxl` 0/0, all Running+Ready at v1.35.12. The run's node listing shows all 19 Nodes on kubelet v1.35.12. Cluster Autoscaler is pinned to `v1.35.3` (`deploy/gitops/base/autoscaler.yaml`). `bex-tenant-xl` (autoscaler min 0 / max 4, with replicas left to the autoscaler) holds 2 Nodes on the rebuilt cluster, which only a scale-up from zero produces.
+- **So § Decision 2026-12-20 does not apply.** Its trigger, a `bex-tenant-lg` still on v1.34.9 behind a `cx43` stock-out, is gone. No `cx43` probe ran, no `…-k135-cpx42` template was added, `bex-tenant-burst` was not scaled down, and there is no "move `bex-tenant-lg` back to `cx43`" inbox note to file. The probe could not have run anyway: the Hetzner API answers `.env`'s `HCLOUD_TOKEN` with HTTP 401 since the rebuild.
+- **t007 is done.** t008's live checks remain, and they need the cluster, which this checkout cannot reach.
+
+## Blocked (2026-12-20)
+
+- **Done:** t001–t007 and t010. Every Machine and Node runs v1.35.12, and Cluster Autoscaler runs the 1.35 line. `infra/clusterapi/README.md` and the 1.35 section of `docs/drills/2026-07-27-platform-deprecation-preflight.md` now say so.
+- **Gate (your action, `/unblock w5`, the same as w10/m1179's):** production access with the credentials issued after the 2026-12-18 rebuild. `bash scripts/ops/fetch-app-kubeconfig.sh` exits 22 because the Hetzner API answers `.env`'s `HCLOUD_TOKEN` (last written 2026-11-16) with 401 `the token you have provided is invalid`. Put the new token in this checkout's `.env` (mode 0600). If the rebuild also replaced the `bex` SSH key or the control-plane host key, install that key and pin it (`~/.ssh/bex_cp_host_ed25519.pub` or a verified `BEX_SSH_KNOWN_HOSTS_FILE`). No CI workflow runs these checks for a worker: `cluster-diagnose.yml` only reads one service's pods.
+- **Next, once the kubeconfig fetch works:** t008 as written: `scripts/verify-substrate.sh`, the App lifecycle smoke (`scripts/samples-lifecycle.sh hello-go`, QA user in `bex-canary`), the managed Postgres lifecycle/SQL smoke, and one etcd and one OpenBao backup Job, each with one successful completion. Also read Cluster Autoscaler's image tag and a scale-up in `kube-system/cluster-autoscaler-status`. If the Postgres smoke's database reads `BackupStoreUnavailable`, that is [w6/305](../../../w6/blocked/305.md), and the smoke waits for it. Then mark both docs complete, and run t009 (`/simplify`, plus pruning the unreferenced `…-k132`/`-k133`/`-k134` templates per ADR053) and t011.

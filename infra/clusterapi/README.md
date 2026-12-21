@@ -17,9 +17,9 @@ This is `bex-infra`; the bex control plane only observes the resulting `Node`s.
 
 ## Production version, bootstrap, and recovery
 
-Production is mid-hop from Kubernetes **v1.34.9** to **v1.35.12** (w5/m988). The control plane, Cluster Autoscaler (`v1.35.3`), and six of the seven cloud worker pools (`bex-tenant-burst`, `bex-tenant-0`, `bex-tenant-xl`, `bex-tenant-xxl`, `bex-platform`, `bex-sandbox`) run v1.35.12 on the `bex-worker-k8s-1-35` snapshot; only `bex-tenant-lg` (`cx43`) still runs v1.34.9 on `bex-worker-k8s-1-34`, a supported kubelet skew, until fsn1 can create `cx43` servers again. `scripts/clusterapi-validate.sh` allows exactly this staged state. A fresh bootstrap or disaster-recovery cluster applies the current declaration directly; it does not replay historical Kubernetes minors.
+Production runs Kubernetes **v1.35.12** (w5/m988). The control plane and every worker pool run it on the `bex-worker-k8s-1-35-r20261218` snapshot, and Cluster Autoscaler runs `v1.35.3`. The 1.34.9 → 1.35.12 hop had moved the control plane and six of the seven cloud worker pools by 2026-12-14. `bex-tenant-lg` reached v1.35.12 when the 2026-12-18 incident rebuild created every pool afresh from this declaration. `scripts/clusterapi-validate.sh` still allows a staged one-minor hop for the next upgrade. A fresh bootstrap or disaster-recovery cluster applies the current declaration directly; it does not replay historical Kubernetes minors.
 
-An existing cluster is different: Kubernetes and kubeadm upgrades must advance exactly one minor at a time. The completed production path was `1.31 → 1.32.13 → 1.33.13 → 1.34.9`, and every pool except `bex-tenant-lg` is on 1.35.12. For a future upgrade:
+An existing cluster is different: Kubernetes and kubeadm upgrades must advance exactly one minor at a time. The completed production path was `1.31 → 1.32.13 → 1.33.13 → 1.34.9 → 1.35.12`. For a future upgrade:
 
 1. Take and verify fresh application-cluster etcd and OpenBao snapshots. Keep the preceding manifest commit and active worker snapshot selector as the rollback point.
 2. Bake the target-minor worker image, then stage control plane, burst canary, tenant baseline, and platform pools in separate reviewed commits. Never combine minors or roll every pool in one mutation.
