@@ -26,7 +26,8 @@ The verb checks Render's prerequisites and refuses, writing nothing, when one fa
 | `LOGICAL_REPLICATION_SCHEMA_UNKNOWN` | A `--schema` does not exist. |
 | `LOGICAL_REPLICATION_DATABASE_UNAVAILABLE` | The database is suspended, being deleted, or not available right now. |
 | `LOGICAL_REPLICATION_PUBLICATION_NAME_IN_USE` | The user already has a publication named `bex_all_tables`. Ask them to rename it. |
-| `LOGICAL_REPLICATION_SUBSCRIBER_FORM` | The subscriber form does not fit the database's PostgreSQL major: `--subscriber-role` on 13–15, `--subscription` on 16 and later. Use the other one. |
+| `LOGICAL_REPLICATION_SUBSCRIBER_NEEDS_POSTGRES_16` | The database runs PostgreSQL 13–15, and a subscriber needs 16 or later. Ask the user to upgrade it in place first, then enable it with `--subscriber-role`. |
+| `LOGICAL_REPLICATION_SUBSCRIBER_FORM` | `--subscription` names a subscription for bex to create, which no major takes. Use `--subscriber-role`. |
 | `LOGICAL_REPLICATION_SUBSCRIPTIONS_EXIST` | The subscriber role still owns the subscriptions the message names. Ask the user to `DROP SUBSCRIPTION` them first. |
 
 ## Enable a publisher
@@ -54,9 +55,9 @@ Tell the user:
 
 ## Enable a subscriber
 
-A subscriber copies another database, on Render, on bex or anywhere else, and follows it until cutover. Ask the workspace for the database's `dpg-` id and which PostgreSQL major it runs (`version` on the database), then use the form for that major. The prerequisites and their refusals are the publisher's.
+A subscriber copies another database, on Render, on bex or anywhere else, and follows it until cutover. **A subscriber needs PostgreSQL 16 or later.** Ask the workspace for the database's `dpg-` id and which PostgreSQL major it runs (`version` on the database). Answer a request for a 13–15 database with "upgrade it in place to 16 or later first": the user changes its PostgreSQL version in the dashboard or with `PATCH /v1/postgres/{id}` (`version`), and asks again once it runs the new major. The verb refuses a 13–15 database with `LOGICAL_REPLICATION_SUBSCRIBER_NEEDS_POSTGRES_16`, writing nothing. The other prerequisites and their refusals are the publisher's.
 
-**PostgreSQL 16 and later: a subscriber role.** The role creates its own subscriptions, as on Render.
+**A subscriber role.** The role creates its own subscriptions, as on Render.
 
 ```bash
 kubectl -n bex-system exec deploy/bex-api -- /api postgres-logical-replication enable \
@@ -71,20 +72,12 @@ Tell the user:
 2. Run, as that role, `CREATE SUBSCRIPTION <name> CONNECTION 'postgresql://<user>:<password>@<publisher host>:5432/<db>?sslmode=require' PUBLICATION <publication>;`. The connection string must carry a password. The publisher's role needs its `REPLICATION` attribute: a bex publisher gets it from the publisher form above, a Render one from Render's support.
 3. Follow `SELECT * FROM pg_stat_subscription;` until `received_lsn` keeps up with the publisher's `pg_current_wal_lsn()`. At cutover, stop writes on the publisher, wait for the lag to reach 0, copy each sequence with `setval` (sequences are not replicated), then point the application at the subscriber and `DROP SUBSCRIPTION`.
 
-**PostgreSQL 13–15: a subscription bex creates.** Only a superuser can create or own a subscription on these majors, so bex creates it for the user. Ask for the subscription's name, the publisher's URL with its password, and the publication. Pass the URL on stdin, so the password is on no command line:
-
-```bash
-printf '%s' 'postgresql://<user>:<password>@<host>:5432/<db>?sslmode=require' |
-  kubectl -n bex-system exec -i deploy/bex-api -- /api postgres-logical-replication enable \
-    --database dpg-… --subscription <name> --publisher-url - --publication <publication>
-```
-
-The user creates the tables first: CloudNativePG's `CREATE SUBSCRIPTION` fails while a published table is missing, and the answer's `message` then carries the operator's `LogicalReplication` condition with PostgreSQL's error. Exit 0 means `liveSubscriptions` lists it. `sslmode` may be `disable`, `allow`, `prefer` or `require` (the default); `verify-ca` and `verify-full` are refused because the instance has no root certificate for an arbitrary publisher. A database takes at most four. Running the same command with a new password replaces the stored one. The user cannot alter or drop this subscription themselves (`must be owner of subscription`): remove it with `disable --subscription <name>`.
+**Subscriptions bex created on 13–15.** Until 2026-12-20, bex created a subscription itself on PostgreSQL 13–15 (`enable --subscription <name> --publisher-url - --publication <publication>`), as CloudNativePG's superuser. The verb now refuses that on every major, including a new password for one that exists. `subscriptions.postgresql.cnpg.io` lists the ones it created (see Check). The user cannot alter or drop one themselves (`must be owner of subscription`): remove it with `disable --subscription <name>`, which drops it and its slot on the publisher. To keep following that publisher, the user upgrades the database in place to 16 or later and subscribes with a subscriber role, as above.
 
 **A subscriber with a standby** (high availability). The answer's `warnings` says so on every major: the standby replicates asynchronously, as Render's does, so an automatic failover can lose the changes the subscriptions applied in its last seconds, and their publishers do not send those again. Nothing is applied twice, and a failover requested on a healthy primary (`POST /v1/postgres/{id}/failover`, a switchover) loses nothing. Tell the user that after an automatic failover (a `postgres_cluster_leader_changed` event they did not request), a subscription whose tables must match the publisher exactly is re-created over emptied tables, which copies them again:
 
 - **16 and later:** as the subscriber role, `DROP SUBSCRIPTION <name>` (which also drops its slot on the publisher), `TRUNCATE` its tables, then `CREATE SUBSCRIPTION` again as above.
-- **13–15:** run `disable --subscription <name>`, which drops it and its slot, have the user `TRUNCATE` its tables, then run the enable again with the same subscription and the publisher URL the user gives you again.
+- **A subscription bex created on 13–15:** run `disable --subscription <name>`, which drops it and its slot. bex cannot create it again, so the user upgrades the database in place to 16 or later, `TRUNCATE`s its tables and subscribes with a subscriber role.
 
 **Network.** Every database's instance can already reach another workspace's external URL, a host outside bex, and a same-workspace database's internal host on port 5432; nothing is opened per subscriber. A publisher with inbound IP rules must admit bex's tenant node addresses, from which subscribers connect (there is no fixed egress IP).
 

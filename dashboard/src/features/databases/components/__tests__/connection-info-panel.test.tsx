@@ -43,7 +43,8 @@ describe("ConnectionInfoPanel", () => {
 
   // Render's logical-replication rules (w34/m541, m542): off by default,
   // enabled on request for publishers and subscribers, subscribers on the
-  // external URL. Shown before and after a reveal, and by the route-pending
+  // external URL; a subscriber needs PostgreSQL 16 or later (ADR018 § Managed
+  // Postgres). Shown before and after a reveal, and by the route-pending
   // preview, so the card never changes height.
   it("says logical replication is enabled on request, before and after a reveal", () => {
     const { rerender } = render(
@@ -59,6 +60,7 @@ describe("ConnectionInfoPanel", () => {
       /external url, never the pooled one/i,
       /subscribe to another database inside or outside bex/i,
       /create subscription once the tables exist/i,
+      /a subscriber needs postgresql 16 or later/i,
     ]) {
       expect(note.textContent).toMatch(rule);
     }

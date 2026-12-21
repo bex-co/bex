@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -164,15 +165,15 @@ func execErr(t *testing.T, uri, sql string) error {
 }
 
 // The subscriber verb end to end on a real PostgreSQL (m542 DoD 1-3 at the
-// SQL level), whichever form the server's major takes:
+// SQL level), by the server's major:
 //   - 16 and later: the database's role cannot create a subscription until
 //     it is enabled; enabled, it subscribes and receives the copy and every
 //     change; disable is refused by name while it owns the subscription and
 //     goes through once it is dropped; the refusal is PostgreSQL's again.
-//     The 13-15 form is refused, writing nothing.
-//   - 13-15: the role form is refused; a subscription bex creates is
-//     written with its password in a Secret, created by the operator, and
-//     removed with its Secret.
+//     A subscription for bex to create is refused, writing nothing.
+//   - 13-15: both forms are refused, writing nothing, since a subscriber
+//     needs 16 or later; a subscription bex created before that rule is
+//     still removed with its Secret.
 func TestLogicalReplicationSubscriberIntegration(t *testing.T) {
 	f := newLRFixture(t)
 	shortenLogicalReplicationWait(t, 20*time.Second)
@@ -206,9 +207,10 @@ func TestLogicalReplicationSubscriberIntegration(t *testing.T) {
 		return
 	}
 
-	// The 13-15 form is refused on 16 and later, writing nothing.
+	// A subscription for bex to create is refused on 16 and later, writing
+	// nothing.
 	if _, err := f.svc.SetLogicalReplication(ctx, subscriptionForm); codeOf(err) != LogicalReplicationSubscriberFormCode {
-		t.Fatalf("the 13-15 form on %d = %v, want %s", major, err, LogicalReplicationSubscriberFormCode)
+		t.Fatalf("a subscription for bex to create on %d = %v, want %s", major, err, LogicalReplicationSubscriberFormCode)
 	}
 	if f.spec() != nil || len(f.sink.events) != 0 {
 		t.Fatalf("a refusal wrote: spec %+v, %d audit rows", f.spec(), len(f.sink.events))
@@ -282,40 +284,54 @@ func TestLogicalReplicationSubscriberIntegration(t *testing.T) {
 
 func subscriberIntegration1315(t *testing.T, f *lrFixture, roleForm, subscriptionForm LogicalReplicationRequest) {
 	ctx := context.Background()
-	if _, err := f.svc.SetLogicalReplication(ctx, roleForm); codeOf(err) != LogicalReplicationSubscriberFormCode {
-		t.Fatalf("a subscriber role on 13-15 = %v, want %s", err, LogicalReplicationSubscriberFormCode)
+	refused := func(when string, want *appv1alpha1.DatabaseLogicalReplication) {
+		t.Helper()
+		for _, req := range []LogicalReplicationRequest{roleForm, subscriptionForm} {
+			if _, err := f.svc.SetLogicalReplication(ctx, req); codeOf(err) != LogicalReplicationSubscriberMajorCode {
+				t.Fatalf("%s, %+v = %v, want %s", when, req, err, LogicalReplicationSubscriberMajorCode)
+			}
+		}
+		if lr := f.spec(); !reflect.DeepEqual(lr, want) || len(f.sink.events) != 0 {
+			t.Fatalf("%s, a refusal wrote: spec %+v, %d audit rows", when, lr, len(f.sink.events))
+		}
+		var secrets corev1.SecretList
+		if err := f.svc.Client.List(ctx, &secrets); err != nil {
+			t.Fatal(err)
+		}
+		for _, sec := range secrets.Items {
+			if strings.HasPrefix(sec.Name, appv1alpha1.LogicalSubscriptionObjectName(f.db.Name, "from_src")) && (want == nil || sec.Name != want.Subscriptions[0].PasswordSecret) {
+				t.Fatalf("%s, a refusal stored the password Secret %s", when, sec.Name)
+			}
+		}
 	}
-	if f.spec() != nil || len(f.sink.events) != 0 {
-		t.Fatalf("a refusal wrote: spec %+v, %d audit rows", f.spec(), len(f.sink.events))
-	}
-	res, err := f.svc.SetLogicalReplication(ctx, subscriptionForm)
-	if err != nil {
+	refused("before any subscription", nil)
+
+	// One bex created before the rule, as the spec and Secret it wrote then.
+	sub := appv1alpha1.DatabaseLogicalSubscription{Name: "from_src", Publication: "src_orders", Host: "127.0.0.1", DBName: "lr_sub_" + f.n, User: "lr_pub_" + f.n, SSLMode: "disable"}
+	if err := f.svc.storeSubscriptionPassword(ctx, f.db, &sub, "pub-pw"); err != nil {
 		t.Fatal(err)
 	}
-	lr := f.spec()
-	if !res.Converged || strings.Join(res.LiveSubscriptions, ",") != "from_src" || lr == nil || len(lr.Subscriptions) != 1 {
-		t.Fatalf("enable = %+v, spec %+v", res, lr)
+	var d appv1alpha1.Database
+	if err := f.svc.Client.Get(ctx, client.ObjectKeyFromObject(f.db), &d); err != nil {
+		t.Fatal(err)
 	}
-	sub := lr.Subscriptions[0]
-	if sub.Host != "127.0.0.1" || sub.User != "lr_pub_"+f.n || sub.SSLMode != "disable" || sub.Publication != "src_orders" || strings.Contains(fmt.Sprint(lr), "pub-pw") {
-		t.Fatalf("spec entry = %+v", sub)
+	d.Spec.LogicalReplication = &appv1alpha1.DatabaseLogicalReplication{Subscriptions: []appv1alpha1.DatabaseLogicalSubscription{sub}}
+	if err := f.svc.Client.Update(ctx, &d); err != nil {
+		t.Fatal(err)
 	}
-	var sec corev1.Secret
-	if err := f.svc.Client.Get(ctx, client.ObjectKey{Namespace: f.db.Namespace, Name: sub.PasswordSecret}, &sec); err != nil || string(sec.Data["password"]) != "pub-pw" {
-		t.Fatalf("password Secret = %v, %v", sec.Data, err)
-	}
-	// The same request again writes and records nothing new.
-	if res, err := f.svc.SetLogicalReplication(ctx, subscriptionForm); err != nil || !res.Converged || f.spec().Subscriptions[0].PasswordSecret != sub.PasswordSecret || len(f.sink.events) != 1 {
-		t.Fatalf("enable again = %+v, %v, %d audit rows", res, err, len(f.sink.events))
-	}
+	waitForSQL(t, 30*time.Second, f.superuser, `SELECT coalesce(string_agg(subname, ','), '') FROM pg_subscription WHERE subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())`, "from_src")
+	// Sending it again (a new password, say) is refused like a new one.
+	refused("with one bex created", d.Spec.LogicalReplication)
+
 	// Removing it drops it, and its Secret goes.
-	res, err = f.svc.SetLogicalReplication(ctx, LogicalReplicationRequest{Database: f.db.Name, Subscription: &LogicalSubscriptionRequest{Name: "from_src"}})
+	res, err := f.svc.SetLogicalReplication(ctx, LogicalReplicationRequest{Database: f.db.Name, Subscription: &LogicalSubscriptionRequest{Name: "from_src"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Converged || res.Enabled || len(res.LiveSubscriptions) != 0 || f.spec() != nil {
 		t.Fatalf("remove = %+v, spec %+v", res, f.spec())
 	}
+	var sec corev1.Secret
 	if err := f.svc.Client.Get(ctx, client.ObjectKey{Namespace: f.db.Namespace, Name: sub.PasswordSecret}, &sec); err == nil {
 		t.Error("the removed subscription's password Secret survived")
 	}

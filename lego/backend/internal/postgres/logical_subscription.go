@@ -40,15 +40,19 @@ import (
 // Logical replication as a subscriber (w34/m542; docs/ADR009 § Logical
 // replication › Subscribers). Render enables subscribers on request like
 // publishers, and the user then creates "a subscription on each subscriber"
-// (render.com/docs/postgresql-logical-replication, read 2026-11-20). From
-// PostgreSQL 16 that takes pg_create_subscription and CREATE on the
-// database, which the subscriber role gets; on 13-15 only a superuser may,
-// so bex creates each requested subscription as CloudNativePG's superuser,
-// as Render's support team can.
+// (render.com/docs/postgresql-logical-replication, read 2026-11-20). That
+// takes pg_create_subscription and CREATE on the database, which the
+// subscriber role gets, so a subscriber needs PostgreSQL 16 or later: on
+// 13-15 only a superuser may own a subscription, and bex creates none as one
+// (checkSubscriberMajor; ADR018 § Managed Postgres). The subscriptions bex
+// created as CloudNativePG's superuser on 13-15 before that rule stay in the
+// spec until a disable removes them; no request adds or changes one.
 
-// LogicalSubscriptionRequest is one subscription bex creates on PostgreSQL
-// 13-15: its name, the publisher's connection URL (with the password the
-// subscription authenticates with) and the publication it follows.
+// LogicalSubscriptionRequest names one subscription of the spec: its name,
+// and on an enable the publisher's connection URL (with the password the
+// subscription authenticates with) and the publication it follows. Every
+// major refuses the enable (checkSubscriberMajor); a disable removes one bex
+// created on 13-15.
 type LogicalSubscriptionRequest struct {
 	Name         string `json:"name"`
 	PublisherURL string `json:"publisherUrl,omitempty"`
@@ -122,20 +126,34 @@ func checkLogicalReplicationSQL(ctx context.Context, uri string, change *logical
 	if err != nil {
 		return err
 	}
-	params := map[string]any{"postgresMajor": major}
-	switch {
-	case change.subscriberRole && major < appv1alpha1.PgCreateSubscriptionMajor:
-		return core.NewBadRequestError(LogicalReplicationSubscriberFormCode, fmt.Sprintf(
-			"PostgreSQL %d lets only a superuser create a subscription, so no role of the database can; name the subscription instead (its name, the publisher's URL and the publication) and bex creates it", major), params)
-	case change.subscription >= 0 && major >= appv1alpha1.PgCreateSubscriptionMajor:
-		return core.NewBadRequestError(LogicalReplicationSubscriberFormCode, fmt.Sprintf(
-			"on PostgreSQL %d the database's own role creates its subscriptions; enable a subscriber role instead", major), params)
+	if err := checkSubscriberMajor(change, major); err != nil {
+		return err
 	}
 	if previous := change.previous; previous != nil && previous.SubscriberRole != "" && previous.SubscriberRole != change.next.SubscriberRole {
 		return refuseOwnedSubscriptionsOn(ctx, conn, previous.SubscriberRole)
 	}
 	if change.recovered && !change.previous.Subscribes() {
 		return refuseRecoveredSubscriptions(ctx, conn)
+	}
+	return nil
+}
+
+// checkSubscriberMajor refuses a subscriber enable the database's PostgreSQL
+// major cannot take. A subscriber needs 16 or later, where the subscriber
+// role owns its subscriptions; below 16 only a superuser could, and bex
+// creates none as one, so 13-15 take neither form. From 16 the role creates
+// its own, so bex creates none there either.
+func checkSubscriberMajor(change *logicalReplicationChange, major int) error {
+	switch {
+	case major < appv1alpha1.PgCreateSubscriptionMajor:
+		return core.NewBadRequestError(LogicalReplicationSubscriberMajorCode, fmt.Sprintf(
+			"a subscriber needs PostgreSQL %d or later, and the database runs PostgreSQL %d: upgrade it in place first, then ask again",
+			appv1alpha1.PgCreateSubscriptionMajor, major),
+			map[string]any{"postgresMajor": major, "minimumPostgresMajor": appv1alpha1.PgCreateSubscriptionMajor})
+	case change.subscription >= 0:
+		return core.NewBadRequestError(LogicalReplicationSubscriberFormCode, fmt.Sprintf(
+			"on PostgreSQL %d the database's own role creates its subscriptions; enable a subscriber role instead", major),
+			map[string]any{"postgresMajor": major})
 	}
 	return nil
 }

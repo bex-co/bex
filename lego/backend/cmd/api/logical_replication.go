@@ -36,8 +36,12 @@ import (
 //
 //	kubectl -n bex-system exec deploy/bex-api -- /api postgres-logical-replication enable --database dpg-… --role <credential> --schema public [--schema …] [--all-tables]
 //	kubectl -n bex-system exec deploy/bex-api -- /api postgres-logical-replication enable --database dpg-… --subscriber-role <credential>
-//	kubectl -n bex-system exec -i deploy/bex-api -- /api postgres-logical-replication enable --database dpg-… --subscription <name> --publisher-url - --publication <name>
 //	kubectl -n bex-system exec deploy/bex-api -- /api postgres-logical-replication disable --database dpg-… [--publisher] [--subscriber] [--subscription <name>]
+//
+// A subscriber needs PostgreSQL 16 or later. The enable form that names a
+// subscription for bex to create (--subscription, --publisher-url -,
+// --publication) still parses, so the verb answers it with its reason; every
+// major refuses it. disable --subscription removes one bex created on 13-15.
 //
 // It is a thin client of the running server's :8091 verb, like
 // platform-rebuild, so the control-plane token never leaves the pod. It
@@ -45,9 +49,9 @@ import (
 // itself reports the change (docs/runbooks/postgres-logical-replication.md).
 const logicalReplicationCommand = "postgres-logical-replication"
 
-const logicalReplicationUsage = "usage: " + logicalReplicationCommand + " enable --database <dpg-id> [--role <credential> --schema <name> [--schema <name>…] [--all-tables]] [--subscriber-role <credential>] [--subscription <name> --publisher-url - --publication <name>]\n" +
+const logicalReplicationUsage = "usage: " + logicalReplicationCommand + " enable --database <dpg-id> [--role <credential> --schema <name> [--schema <name>…] [--all-tables]] [--subscriber-role <credential>]\n" +
 	"       " + logicalReplicationCommand + " disable --database <dpg-id> [--publisher] [--subscriber] [--subscription <name>]\n" +
-	"--publisher-url - reads the publisher's postgresql:// URL from stdin: it carries a password, which a command line would leave in the API server's exec audit log."
+	"A subscriber needs PostgreSQL 16 or later: --subscriber-role names the credential that creates its subscriptions. disable --subscription removes a subscription bex created on PostgreSQL 13-15."
 
 // schemaFlags collects repeated --schema values.
 type schemaFlags []string
@@ -67,7 +71,7 @@ func parseLogicalReplicationArgs(args []string, stdin io.Reader) (postgres.Logic
 	fs := flag.NewFlagSet(logicalReplicationCommand, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	database := fs.String("database", "", "the database's dpg- id")
-	subscription := fs.String("subscription", "", "a subscription bex creates (PostgreSQL 13-15)")
+	subscription := fs.String("subscription", "", "a subscription bex created on PostgreSQL 13-15, to remove")
 	var role, subscriberRole, publisherURL, publication *string
 	var schemas schemaFlags
 	var allTables, publisher, subscriber *bool
@@ -75,7 +79,7 @@ func parseLogicalReplicationArgs(args []string, stdin io.Reader) (postgres.Logic
 		role = fs.String("role", "", "the credential subscribers connect as")
 		fs.Var(&schemas, "schema", "a schema subscribers read (repeatable)")
 		allTables = fs.Bool("all-tables", false, "create the FOR ALL TABLES publication")
-		subscriberRole = fs.String("subscriber-role", "", "the credential that creates subscriptions (PostgreSQL 16 and later)")
+		subscriberRole = fs.String("subscriber-role", "", "the credential that creates subscriptions (PostgreSQL 16 or later)")
 		publisherURL = fs.String("publisher-url", "", "- reads the publisher's postgresql:// URL from stdin")
 		publication = fs.String("publication", "", "the publication the subscription follows")
 	} else {

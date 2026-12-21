@@ -19,6 +19,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -28,6 +29,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -115,6 +117,47 @@ func TestLogicalReplicationSubscriberRefusesBeforeWriting(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A subscriber needs PostgreSQL 16 or later in either form, and no major
+// takes a subscription for bex to create (ADR018 § Managed Postgres,
+// 2026-12-20). checkLogicalReplicationSQL applies this before anything is
+// written; logical_subscription_pg_test.go checks that on a real server.
+func TestSubscriberNeedsPostgres16(t *testing.T) {
+	role := &logicalReplicationChange{subscriberRole: true, subscription: -1}
+	subscription := &logicalReplicationChange{subscription: 0}
+	for _, tc := range []struct {
+		major  int
+		change *logicalReplicationChange
+		code   string
+	}{
+		{13, role, LogicalReplicationSubscriberMajorCode},
+		{13, subscription, LogicalReplicationSubscriberMajorCode},
+		{14, role, LogicalReplicationSubscriberMajorCode},
+		{14, subscription, LogicalReplicationSubscriberMajorCode},
+		{15, role, LogicalReplicationSubscriberMajorCode},
+		{15, subscription, LogicalReplicationSubscriberMajorCode},
+		{16, role, ""},
+		{16, subscription, LogicalReplicationSubscriberFormCode},
+		{17, role, ""},
+		{17, subscription, LogicalReplicationSubscriberFormCode},
+		{18, role, ""},
+		{18, subscription, LogicalReplicationSubscriberFormCode},
+	} {
+		err := checkSubscriberMajor(tc.change, tc.major)
+		if codeOf(err) != tc.code {
+			t.Errorf("PostgreSQL %d, subscriber role %v, subscription %v = %v, want %q", tc.major, tc.change.subscriberRole, tc.change.subscription >= 0, err, tc.code)
+			continue
+		}
+		if tc.code != LogicalReplicationSubscriberMajorCode {
+			continue
+		}
+		coded := err.(*core.CodedError)
+		if coded.Params["postgresMajor"] != tc.major || coded.Params["minimumPostgresMajor"] != 16 ||
+			!strings.Contains(err.Error(), "needs PostgreSQL 16 or later") || !strings.Contains(err.Error(), fmt.Sprintf("runs PostgreSQL %d", tc.major)) {
+			t.Errorf("PostgreSQL %d refusal = %q, params %v", tc.major, err, coded.Params)
+		}
 	}
 }
 

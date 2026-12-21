@@ -76,10 +76,12 @@ const (
 	LogicalReplicationSchemaUnknownCode    = "LOGICAL_REPLICATION_SCHEMA_UNKNOWN"
 	LogicalReplicationUnavailableCode      = "LOGICAL_REPLICATION_DATABASE_UNAVAILABLE"
 	LogicalReplicationPublicationInUseCode = "LOGICAL_REPLICATION_PUBLICATION_NAME_IN_USE"
-	// LogicalReplicationSubscriberFormCode: the subscriber form does not fit
-	// the database's PostgreSQL major (a subscriber role on 13-15, a
-	// subscription bex creates on 16 and later).
+	// LogicalReplicationSubscriberFormCode: a subscription for bex to create
+	// on PostgreSQL 16 or later, where the subscriber role creates its own.
 	LogicalReplicationSubscriberFormCode = "LOGICAL_REPLICATION_SUBSCRIBER_FORM"
+	// LogicalReplicationSubscriberMajorCode: a subscriber on a database
+	// below PostgreSQL 16, in either form.
+	LogicalReplicationSubscriberMajorCode = "LOGICAL_REPLICATION_SUBSCRIBER_NEEDS_POSTGRES_16"
 	// LogicalReplicationSubscriptionsExistCode: the subscriber role would
 	// lose pg_create_subscription while it still owns subscriptions.
 	LogicalReplicationSubscriptionsExistCode = "LOGICAL_REPLICATION_SUBSCRIPTIONS_EXIST"
@@ -110,12 +112,12 @@ type LogicalReplicationRequest struct {
 	PublisherRole string   `json:"publisherRole,omitempty"`
 	Schemas       []string `json:"schemas,omitempty"`
 	AllTables     bool     `json:"allTables,omitempty"`
-	// SubscriberRole is the subscriber half on PostgreSQL 16 and later: the
+	// SubscriberRole is the subscriber half, on PostgreSQL 16 and later: the
 	// credential that creates subscriptions itself. Read only when enabling.
 	SubscriberRole string `json:"subscriberRole,omitempty"`
-	// Subscription is the subscriber half on PostgreSQL 13-15: one
-	// subscription bex creates. Enabling adds it, or replaces the one of the
-	// same name; disabling with only its Name removes that one.
+	// Subscription names one subscription bex created on PostgreSQL 13-15.
+	// Disabling with only its Name removes that one; every major refuses
+	// enabling one.
 	Subscription *LogicalSubscriptionRequest `json:"subscription,omitempty"`
 	// Publisher and Subscriber limit a disable to that half. Neither, and no
 	// Subscription, disables both.
