@@ -25,6 +25,7 @@ User selection 2026-12-14: `/pmx those fixes to w5`, filing all six verified ite
 - [x] **227** — [Add `scripts/prettier-md.sh` with `~/.local/toolchains` lookup and update skills and `ship-gates.sh`](done/227.md) (~30m) ← recap fix-by-the-way item 6
 - [x] **228** — [Wait for all three lines in `TestDatadogLinesCarryTheirPodsDeployThroughTheForwarder`](done/228.md) (~20m) ← w5/m1056's landing, 2026-12-20 — **DONE 2026-12-21**: the test waits until all three lines have arrived, across however many requests the forwarder sends, then checks each line's `ddtags` exactly. Under `stress-ng --cpu 0` the old test failed 4 of 200 `-race` runs and the new one passed 200 of 200.
 - [ ] **229** — [A Blueprint sync that only sheds Postgres add-ons passes under billing enforcement](229.md) (~2h) ← w5/m1058's landing, 2026-12-21
+- [ ] **230** — [A Blueprint sync under billing enforcement applies what the API lets each resource kind shed](230.md) (~2h) ← w5/229's landing, 2026-12-21
 
 ## Approved queue — 2026-12-12 (brainstorm round 20)
 
