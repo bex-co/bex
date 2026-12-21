@@ -88,9 +88,9 @@ const (
 )
 
 // The sentences the edge answers with itself. Render documents the 503 and
-// not its body; the 404 and 502 are bex's.
+// not its body; the 502 is bex's. A host that serves nothing gets Render's
+// own 404 (notFound).
 const (
-	notExposedBody  = "This sandbox port is not exposed.\n"
 	notRunningBody  = "This sandbox is not running.\n"
 	unavailableBody = "This sandbox port cannot be reached right now. Try again shortly.\n"
 	noListenerBody  = "Nothing in the sandbox answered on this port. Bind the process to 0.0.0.0 on the exposed port.\n"
@@ -131,19 +131,22 @@ type endedError struct{ a answer }
 
 func (endedError) Error() string { return "sandbox-ports: the edge ended the request" }
 
-// What the edge does with an answer that does not forward.
-func (a answer) refusal() (code int, body string, result requestResult, refused bool) {
+// refuseAnswer writes what the edge answers for an answer that does not
+// forward, and reports whether it wrote one.
+func (p *Proxy) refuseAnswer(w http.ResponseWriter, a answer) bool {
 	switch {
 	case a.notExposed:
-		return http.StatusNotFound, notExposedBody, resultNotExposed, true
+		p.notFound(w)
 	case a.target.Held:
-		return http.StatusServiceUnavailable, heldBody, resultHeld, true
+		p.refuse(w, http.StatusServiceUnavailable, heldBody, resultHeld)
 	case a.target.NoListener:
-		return http.StatusBadGateway, noListenerBody, resultNoListener, true
+		p.refuse(w, http.StatusBadGateway, noListenerBody, resultNoListener)
 	case !a.target.Serves():
-		return http.StatusServiceUnavailable, notRunningBody, resultNotRunning, true
+		p.refuse(w, http.StatusServiceUnavailable, notRunningBody, resultNotRunning)
+	default:
+		return false
 	}
-	return 0, "", "", false
+	return true
 }
 
 // Proxy is the edge's public handler.
@@ -232,7 +235,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer p.inFlight.Add(-1)
 	sandboxID, port, ok := sandboxhost.ParseHost(r.Host)
 	if !ok {
-		p.refuse(w, http.StatusNotFound, notExposedBody, resultNotExposed)
+		p.notFound(w)
 		return
 	}
 	key := portKey{sandboxID, port}
@@ -244,8 +247,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.refuse(w, http.StatusServiceUnavailable, unavailableBody, resultUnavailable)
 		return
 	}
-	if code, body, result, refused := a.refusal(); refused {
-		p.refuse(w, code, body, result)
+	if p.refuseAnswer(w, a) {
 		return
 	}
 
@@ -258,6 +260,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = meteredBody{ReadCloser: r.Body, m: meter}
 	}
 	p.reverseProxy(a.target.PodIP, port).ServeHTTP(&meteredWriter{ResponseWriter: w, m: meter}, r.WithContext(ctx))
+}
+
+// notFound is Render's answer for a host its edge serves nothing at, byte for
+// byte as an unknown onrender.run sandbox host answered on 2026-12-10 (w9/151):
+// 404, text/plain; charset=utf-8, nosniff, X-Render-Routing: no-server,
+// "Not Found\n", and no Cache-Control. A port that is not exposed answers the
+// same as a sandbox that does not exist, so a URL tells a visitor nothing.
+func (p *Proxy) notFound(w http.ResponseWriter) {
+	p.Metrics.answered(resultNotExposed)
+	w.Header().Set("X-Render-Routing", "no-server")
+	http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 }
 
 func (p *Proxy) refuse(w http.ResponseWriter, code int, body string, result requestResult) {
@@ -296,12 +309,10 @@ func (p *Proxy) reverseProxy(podIP string, port int) *httputil.ReverseProxy {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			var ended endedError
 			if errors.As(context.Cause(r.Context()), &ended) {
-				code, body, result, refused := ended.a.refusal()
-				if !refused {
+				if !p.refuseAnswer(w, ended.a) {
 					// Still served, from the Pod the sandbox moved to.
-					code, body, result = http.StatusServiceUnavailable, unavailableBody, resultUnavailable
+					p.refuse(w, http.StatusServiceUnavailable, unavailableBody, resultUnavailable)
 				}
-				p.refuse(w, code, body, result)
 				return
 			}
 			if r.Context().Err() != nil {

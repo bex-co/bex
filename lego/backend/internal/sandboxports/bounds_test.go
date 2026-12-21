@@ -261,7 +261,7 @@ func TestProxyEndedRequestGetsTheNewAnswer(t *testing.T) {
 		body   string
 	}{
 		{"hold", &sandboxhost.Target{Workspace: "tea-a", Namespace: testNamespace, Held: true}, http.StatusServiceUnavailable, heldBody},
-		{"hide", nil, http.StatusNotFound, notExposedBody},
+		{"hide", nil, http.StatusNotFound, "Not Found\n"},
 		{"suspend", suspended(), http.StatusServiceUnavailable, notRunningBody},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

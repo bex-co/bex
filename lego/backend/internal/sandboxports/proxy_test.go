@@ -174,22 +174,50 @@ func TestProxyForwardsAnExposedPort(t *testing.T) {
 	}
 }
 
-// Every host that serves nothing is a 404, and a host that is not a sandbox
-// port never reaches the resolver.
+// Every host that serves nothing answers Render's own 404, as an unknown
+// onrender.run sandbox host did on 2026-12-10 (w9/151), whatever the method,
+// and a host that is not a sandbox port never reaches the resolver.
 func TestProxyNotFound(t *testing.T) {
 	port, _ := sandboxServer(t)
 	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
 	srv := edge(t, &Proxy{Resolver: r})
-	for _, h := range []string{
-		host(port + 1),
-		"sbx-d4mvfo6vpot3h9ff1ccc--" + strconv.Itoa(port) + ".onbex.co",
-		"dashboard.onbex.co",
-		"sbx-d4mvfo6vpot3h9ff1bbb--080.onbex.co",
-	} {
-		if code, _ := get(t, srv, h); code != http.StatusNotFound {
-			t.Errorf("%s = %d, want 404", h, code)
+	hosts := map[string]string{
+		"a port that is not exposed": host(port + 1),
+		"an unknown sandbox":         "sbx-d4mvfo6vpot3h9ff1ccc--" + strconv.Itoa(port) + ".onbex.co",
+		"a host that is not a port":  "dashboard.onbex.co",
+		"a port with a leading zero": "sbx-d4mvfo6vpot3h9ff1bbb--080.onbex.co",
+	}
+	for name, h := range hosts {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodHead} {
+			req, _ := http.NewRequest(method, srv.URL+"/app.js", nil)
+			req.Host = h
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			wantBody := "Not Found\n"
+			if method == http.MethodHead {
+				wantBody = ""
+			}
+			if resp.StatusCode != http.StatusNotFound || string(body) != wantBody {
+				t.Errorf("%s %s (%s) = %d %q, want 404 %q", method, h, name, resp.StatusCode, body, wantBody)
+			}
+			for header, want := range map[string]string{
+				"Content-Type":           "text/plain; charset=utf-8",
+				"Content-Length":         "10",
+				"X-Content-Type-Options": "nosniff",
+				"X-Render-Routing":       "no-server",
+				"Cache-Control":          "",
+			} {
+				if got := resp.Header.Get(header); got != want {
+					t.Errorf("%s %s (%s) %s = %q, want %q", method, h, name, header, got, want)
+				}
+			}
 		}
 	}
+	// Two hosts reach the resolver, once each: the cache answers the rest.
 	if n := r.calls.Load(); n != 2 {
 		t.Fatalf("resolver asked %d times, want 2 (a non-sandbox host never asks)", n)
 	}
