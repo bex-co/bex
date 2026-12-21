@@ -94,6 +94,7 @@ func (c *BuildCensusCollector) collect(ctx context.Context) {
 		logf.FromContext(ctx).Error(err, "metering finished builds' phases after the image; retrying next pass")
 	}
 	recordBuildSignals(after)
+	logBuildPrepare(ctx, after.Prepare)
 	census, err := build.CountBuilds(ctx, c.Client, c.Namespace, time.Now())
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "build census failed; leaving the previous gauge values in place")

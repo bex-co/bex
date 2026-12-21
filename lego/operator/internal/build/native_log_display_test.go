@@ -112,7 +112,10 @@ func runBuildkitFrom(t *testing.T, o Options, transcript string, code int, outpu
 	// phase cannot leave).
 	script := strings.NewReplacer("/tmp/bex-", dir+"/bex-", "/dev/termination-log", messagePath, buildkitAliveFile, dir+"/bex-buildkit-alive", outputMount+"/", output+"/",
 		"bex_run buildctl-daemonless.sh", "bex_run bex_fake_buildctl").Replace(scriptOf(t, c))
-	script = "bex_fake_buildctl() { cat \"$BEX_TRANSCRIPT\"; return $BEX_CODE; }\n" + script
+	// The wrapper the stand-in replaces leaves the daemon's snapshotter
+	// (snapshotterReport), here BEX_SNAPSHOTTER.
+	script = "bex_fake_buildctl() { [ -z \"${BEX_SNAPSHOTTER:-}\" ] || echo \"snapshotter $BEX_SNAPSHOTTER\" > " + dir + "/bex-snapshotter; " +
+		"cat \"$BEX_TRANSCRIPT\"; return $BEX_CODE; }\n" + script
 	cmd := exec.Command("sh", append([]string{"-eu", "-c", script, c.Name}, c.Args...)...)
 	cmd.Env = append(os.Environ(), "BEX_TRANSCRIPT="+transcript, "BEX_CODE="+strconv.Itoa(code))
 	values := expandedBuildValues(c.Env)

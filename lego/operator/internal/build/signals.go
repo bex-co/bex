@@ -118,6 +118,10 @@ type Signals struct {
 	// phase from before the report, and left to PendingAfterImage while a
 	// buildkit phase beside the push has a phase after the image running.
 	Export []ExportPart
+	// Prepare is what native builds' buildkit phases reported of the stretch
+	// before their build command (w8-routine/m984), one report per build,
+	// read when Export is.
+	Prepare []PrepareReport
 }
 
 // ExportPart is one part of a native build's export and the seconds it took.
@@ -152,6 +156,50 @@ const (
 
 // exportParts is the closed set in the order the phase reports it.
 var exportParts = []string{ExportImage, ExportLayers, ExportCache, ExportXDG, ExportXDGPack, ExportXDGCompress, ExportXDGCopy, ExportXDGExport, ExportTotal}
+
+// The parts of the stretch before a native build's command its buildkit
+// phase reports (nativeLogDisplay, w8-routine/m984), a CLOSED set because
+// each is a Prometheus label. Downloads run side by side, so their seconds
+// can add up to more than the stretch.
+const (
+	// PrepareTotal is from the phase's start to the command's step.
+	PrepareTotal = "total"
+	// PrepareSilent is from the version lines to the command's step: the
+	// silence the build log shows, as far as the phase can see it (the
+	// resolve phase prints the lines before it starts on a first build).
+	PrepareSilent = "silent"
+	// PreparePull is the layers' downloads in the image's solve, from a
+	// registry or the restored layer cache.
+	PreparePull = "pull"
+	// PrepareUnpack is the layers' unpacking in the image's solve.
+	PrepareUnpack = "unpack"
+	// PrepareSteps is what the image's steps before the command took besides
+	// the downloads and unpacking each carried: the toolchain's RUN, COPY and
+	// ADD steps.
+	PrepareSteps = "steps"
+)
+
+// PrepareParts is the closed set in the order the phase reports it.
+var PrepareParts = []string{PrepareTotal, PrepareSilent, PreparePull, PrepareUnpack, PrepareSteps}
+
+// The snapshotters a native build's report may name (BuildKit v0.30.0's
+// worker label); any other reads as SnapshotterOther, and a report without
+// one as SnapshotterUnknown. A closed set because each is a Prometheus label.
+const (
+	SnapshotterOther   = "other"
+	SnapshotterUnknown = "unknown"
+)
+
+var knownSnapshotters = []string{"overlayfs", "native", "fuse-overlayfs", "stargz"}
+
+// PrepareReport is what one native build's buildkit phase reported of the
+// stretch before its build command (w8-routine/m984): the parts, in
+// PrepareParts order, and the snapshotter BuildKit chose for them.
+type PrepareReport struct {
+	Job         string
+	Snapshotter string
+	Parts       []ExportPart
+}
 
 // CachePhaseSignal is one cache phase's own account of what it did. The phases
 // always exit 0 (the cache affects speed, never results), so an outcome read
@@ -279,7 +327,7 @@ func PendingAfterImage(ctx context.Context, cl client.Client, namespace string) 
 			}
 		}
 		if buildkitBeside(last) {
-			sig.Export = append(sig.Export, exportSignals(last)...)
+			sig.readReports(last, job.Name)
 		}
 	}
 	return sig, errors.Join(errs...)
@@ -331,9 +379,18 @@ func signalsFrom(job *batchv1.Job, pods []corev1.Pod) Signals {
 	// after the image are done too, so a Job marked pending meters it then,
 	// and only then (PendingAfterImage).
 	if !sig.AfterImagePending || !buildkitBeside(last) {
-		sig.Export = exportSignals(last)
+		sig.readReports(last, job.Name)
 	}
 	return sig
+}
+
+// readReports adds what pod's buildkit phase reported once it succeeded: its
+// export's parts and job's stretch before the command.
+func (sig *Signals) readReports(pod *corev1.Pod, job string) {
+	sig.Export = append(sig.Export, exportSignals(pod)...)
+	if report := prepareSignals(pod, job); report != nil {
+		sig.Prepare = append(sig.Prepare, *report)
+	}
 }
 
 // pushSignal is the push phase's own seconds on pod and whether it failed
@@ -360,32 +417,73 @@ func pushSignal(pod *corev1.Pod) (seconds float64, failed bool) {
 // at most once and in exportParts order. A line outside the closed set, or
 // with seconds that are not a finite non-negative number, is dropped.
 func exportSignals(pod *corev1.Pod) []ExportPart {
+	message, ok := buildkitReport(pod)
+	if !ok {
+		return nil
+	}
+	return reportedParts(message, "export", exportParts)
+}
+
+// prepareSignals reads the stretch before the command off pod's buildkit
+// phase once it has succeeded: "prepare <part> <seconds>" lines and a
+// "snapshotter <name>" line (nativeLogDisplay), read as exportSignals reads
+// the export's. A phase that reported no part gives nil.
+func prepareSignals(pod *corev1.Pod, job string) *PrepareReport {
+	message, ok := buildkitReport(pod)
+	if !ok {
+		return nil
+	}
+	parts := reportedParts(message, "prepare", PrepareParts)
+	if len(parts) == 0 {
+		return nil
+	}
+	report := &PrepareReport{Job: job, Snapshotter: SnapshotterUnknown, Parts: parts}
+	for line := range strings.SplitSeq(message, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "snapshotter" {
+			report.Snapshotter = SnapshotterOther
+			if slices.Contains(knownSnapshotters, f[1]) {
+				report.Snapshotter = f[1]
+			}
+			break
+		}
+	}
+	return report
+}
+
+// buildkitReport is the termination message of pod's buildkit phase once it
+// has succeeded, where nativeExportReport leaves the phase's report.
+func buildkitReport(pod *corev1.Pod) (string, bool) {
 	for _, cs := range containerStatuses(pod) {
-		term := cs.State.Terminated
-		if cs.Name != buildkitPhase || term == nil || term.ExitCode != 0 {
+		if term := cs.State.Terminated; cs.Name == buildkitPhase && term != nil && term.ExitCode == 0 {
+			return term.Message, true
+		}
+	}
+	return "", false
+}
+
+// reportedParts reads message's "<kind> <part> <seconds>" lines: each part of
+// the closed set parts at most once, in that order. A line outside the set,
+// or with seconds that are not a finite non-negative number, is dropped.
+func reportedParts(message, kind string, parts []string) []ExportPart {
+	seen := map[string]float64{}
+	for line := range strings.SplitSeq(message, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[0] != kind || !slices.Contains(parts, f[1]) {
 			continue
 		}
-		seen := map[string]float64{}
-		for line := range strings.SplitSeq(term.Message, "\n") {
-			f := strings.Fields(line)
-			if len(f) != 3 || f[0] != "export" || !slices.Contains(exportParts, f[1]) {
-				continue
-			}
-			secs, err := strconv.ParseFloat(f[2], 64)
-			if _, dup := seen[f[1]]; dup || err != nil || secs < 0 || math.IsNaN(secs) || math.IsInf(secs, 0) {
-				continue
-			}
-			seen[f[1]] = secs
+		secs, err := strconv.ParseFloat(f[2], 64)
+		if _, dup := seen[f[1]]; dup || err != nil || secs < 0 || math.IsNaN(secs) || math.IsInf(secs, 0) {
+			continue
 		}
-		var out []ExportPart
-		for _, part := range exportParts {
-			if secs, ok := seen[part]; ok {
-				out = append(out, ExportPart{Part: part, Seconds: secs})
-			}
-		}
-		return out
+		seen[f[1]] = secs
 	}
-	return nil
+	var out []ExportPart
+	for _, part := range parts {
+		if secs, ok := seen[part]; ok {
+			out = append(out, ExportPart{Part: part, Seconds: secs})
+		}
+	}
+	return out
 }
 
 // attemptsInOrder is a Job's pods in its retry order, oldest first. Sorted by

@@ -271,15 +271,51 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // (exportLine) for the layer cache's export and the $XDG_CACHE_HOME archive's
 // solve. It leaves them in exportSecondsFile, which nativeExportReport turns
 // into the termination message of a phase that succeeds.
+//
+// It keeps the same way, for the operator alone, what the stretch before the
+// build command's step cost (w8-routine/m984): the phase's seconds to that
+// step, those since the version lines (printed here after the cache's line,
+// or by the resolve phase before this phase began), and, from the image's
+// solve, the layers' downloads, their unpacking and the steps' own seconds
+// besides. It leaves them in prepareSecondsFile. The parts are
+// PrepareParts; the log shows none of them.
 var nativeLogDisplay = `bex_message=/dev/termination-log
 bex_display() {
-  awk -v stamp=` + uploadStartedFile + ` -v comp_file=` + uploadCompressionFile + ` -v rc_file="$bex_rc_file" -v parts_file=` + exportSecondsFile + ` '
+  awk -v stamp=` + uploadStartedFile + ` -v comp_file=` + uploadCompressionFile + ` -v rc_file="$bex_rc_file" -v parts_file=` + exportSecondsFile + ` -v prep_file=` + prepareSecondsFile + ` '
     function seconds(s) {
       sub(/s$/, "", s)
       if (s == "") {
         return "0"
       }
       return (s ~ /^[0-9]+(\.[0-9]+)?$/) ? s : ""
+    }
+    function now(  c, v) {
+      c = "` + strings.ReplaceAll(monotonicNowCommand, `"`, `\"`) + `"
+      v = ""
+      c | getline v
+      close(c)
+      return (v ~ /^[0-9]+(\.[0-9]+)?$/) ? v : ""
+    }
+    # The stretch before the command, once its step starts (w8-routine/m984).
+    function prepared(  t, k, own) {
+      t = now()
+      if (t == "" || t0 == "") {
+        return
+      }
+      for (k in vstep) {
+        own = vdone[k] - vpull[k] - vunpack[k]
+        if (own > 0) {
+          steps += own
+        }
+      }
+      prep["` + PrepareTotal + `"] = t - t0
+      prep["` + PrepareSilent + `"] = t - (said != "" ? said : t0)
+      prep["` + PreparePull + `"] = pull + 0
+      prep["` + PrepareUnpack + `"] = unpack + 0
+      prep["` + PrepareSteps + `"] = steps + 0
+    }
+    BEGIN {
+      t0 = now()
     }
     function announce() {
       if (ENVIRON["BEX_BUILD_COMMAND"] != "" && !announced) {
@@ -315,7 +351,34 @@ bex_display() {
           }
         }
       }
-      if (step == "" && index($0, "] ` + nativeEnvRunMount + `") > 0) {
+      command = step == "" && index($0, "] ` + nativeEnvRunMount + `") > 0
+      if (step == "" && !command) {
+        if ($2 == "extracting" && NF == 5 && $5 == "done") {
+          t = seconds($4)
+          if (t != "") {
+            vunpack[n] += t
+            unpack += t
+          }
+        } else if ($2 ~ /^sha256:/ && NF == 7 && $4 == "/" && $7 == "done") {
+          t = seconds($6)
+          if (t != "") {
+            vpull[n] += t
+            pull += t
+          }
+        } else if ($2 == "DONE" && n in vstep) {
+          t = seconds($3)
+          if (t != "") {
+            vdone[n] = t
+          }
+        } else if ($2 ~ /^\[/ && $2 != "[internal]" && !(n in vseen)) {
+          vseen[n] = 1
+          if ($0 !~ /^#[0-9]+ \[[^]]*\] FROM /) {
+            vstep[n] = 1
+          }
+        }
+      }
+      if (command) {
+        prepared()
         step = n
         installing = ENVIRON["` + nativeStaticInstallEnv + `"] != ""
         if (!installing) {
@@ -386,11 +449,12 @@ bex_display() {
       next
     }
     /^` + nativeNarrationLine + `$/ {
-      while ((getline said < "` + NativeNarrationFile + `") > 0) {
-        print said
+      while ((getline line < "` + NativeNarrationFile + `") > 0) {
+        print line
       }
       close("` + NativeNarrationFile + `")
       fflush()
+      said = now()
       next
     }
     /^(error|ERROR): / {
@@ -412,6 +476,12 @@ bex_display() {
       for (i = 1; i <= k; i++) {
         if (order[i] in secs) {
           printf "export %s %s\n", order[i], secs[order[i]] > parts_file
+        }
+      }
+      k = split("` + strings.Join(PrepareParts, " ") + `", order, " ")
+      for (i = 1; i <= k; i++) {
+        if (order[i] in prep) {
+          printf "prepare %s %.2f\n", order[i], prep[order[i]] > prep_file
         }
       }
     }
@@ -444,7 +514,9 @@ func nativeBuildkitEnv(o Options) []corev1.EnvVar {
 // termination message of its buildkit phase once the phase has succeeded
 // (signals.go exportSignals reads it): each part nativeLogDisplay kept, then
 // the whole time from `==> Uploading build...` to the phase's end, the solves
-// after the image's included. A failed phase never reaches it, and its
+// after the image's included. What came before the command follows them,
+// with the snapshotter the wrapper read off the daemon (prepareSignals,
+// w8-routine/m984). A failed phase never reaches it, and its
 // message stays the transcript's tail. It never fails the build.
 const nativeExportReport = `
 bex_at=$(cat ` + uploadStartedFile + ` 2>/dev/null) || bex_at=
@@ -457,6 +529,7 @@ bex_now=$(` + monotonicNowCommand + `)
       printf "export ` + ExportTotal + ` %d\n", int(d)
     }
   }'
+  cat ` + prepareSecondsFile + ` ` + snapshotterFile + ` 2>/dev/null || :
 } > "$bex_message" 2>/dev/null || :
 `
 
@@ -471,6 +544,10 @@ const (
 // exportSecondsFile is where nativeLogDisplay leaves the export's parts for
 // nativeExportReport.
 const exportSecondsFile = "/tmp/bex-export"
+
+// prepareSecondsFile is where nativeLogDisplay leaves what came before the
+// command for nativeExportReport (w8-routine/m984).
+const prepareSecondsFile = "/tmp/bex-prepare"
 
 // skopeoQuiet defines bex_skopeo, skopeo as every build phase runs it. A
 // build pod's output is the tenant's build log, and skopeo's own stderr

@@ -531,10 +531,14 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 // reports 4), FAKE_BUILD_RC fails the image's own solve, FAKE_TRANSCRIPT is
 // the file whose BuildKit transcript that solve prints, FAKE_EXPORT_FAIL
 // leaves a partial export behind a failure, and FAKE_EXPORT_SLEEP holds the
-// export for that many seconds.
+// export for that many seconds. FAKE_SNAPSHOTTER is the snapshotter its
+// worker names.
 const fakeBuildctl = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_BUILDCTL_LOG"
 case " $* " in
+*" debug workers -v "*)
+  printf 'ID:\t\tw1\nLabels:\n\torg.mobyproject.buildkit.worker.executor:\t\toci\n\torg.mobyproject.buildkit.worker.snapshotter:\t\t%s\n' "$FAKE_SNAPSHOTTER"
+  ;;
 *" target=bex-xdg-seed "*)
   [ -z "$FAKE_SEED_SLEEP" ] || sleep "$FAKE_SEED_SLEEP"
   echo "#5 [bex-xdg-seed 2/2] RUN --mount=type=bind,target=/run/bex-xdg-in"
@@ -613,7 +617,7 @@ func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 	r.t.Helper()
 	script := strings.NewReplacer("/native/Dockerfile", filepath.Join(r.dir, "native", "Dockerfile"),
 		xdgInMount, r.xin, xdgOutMount, r.xout, cacheOutMount, r.cacheOut, outputMount+"/", r.output+"/",
-		pushStateMount+"/", r.pushState+"/").Replace(buildctlWrapper(r.opts))
+		pushStateMount+"/", r.pushState+"/", snapshotterFile, r.snapshotterFile()).Replace(buildctlWrapper(r.opts))
 	_ = os.Remove(r.log)
 	// Bound to the test, so a wrapper that never ends does not outlive it.
 	cmd := exec.CommandContext(r.t.Context(), "sh", append([]string{"-c", script, "bex-buildctl", "--addr=unix:///run/buildkit/buildkitd.sock"}, args...)...)
@@ -623,9 +627,27 @@ func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 	return string(out), err
 }
 
+// calls is every buildctl call the wrapper made but its question for the
+// snapshotter (snapshotterReport), which snapshotterQueries returns.
+// snapshotterFile is where the rig's wrapper leaves the snapshotter.
+func (r *wrapperRig) snapshotterFile() string { return filepath.Join(r.dir, "snapshotter") }
+
 func (r *wrapperRig) calls() []string {
+	return slices.DeleteFunc(r.allCalls(), isSnapshotterQuery)
+}
+
+// snapshotterQueries is the wrapper's questions for the daemon's snapshotter.
+func (r *wrapperRig) snapshotterQueries() []string {
+	return slices.DeleteFunc(r.allCalls(), func(c string) bool { return !isSnapshotterQuery(c) })
+}
+
+func (r *wrapperRig) allCalls() []string {
 	b, _ := os.ReadFile(r.log)
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func isSnapshotterQuery(call string) bool {
+	return strings.HasSuffix(call, " debug workers -v")
 }
 
 func callTarget(call string) string {

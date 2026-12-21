@@ -224,6 +224,7 @@ const cacheExportSeconds = `awk '
 // <command> ...`. Anything but a build is buildctl's. A build runs, against
 // the one daemon:
 //
+//   - on a native build, the snapshotter for its report (snapshotterReport);
 //   - on a native build that keeps $XDG_CACHE_HOME, the seed (xdgSeed);
 //   - the image's solve, exactly as asked: its archive and nothing else. A
 //     failure is the wrapper's exit status, and nothing after it runs;
@@ -246,6 +247,9 @@ func buildctlWrapper(o Options) string {
 shift
 [ "${1:-}" = build ] || exec buildctl "$bex_addr" "$@"
 `)
+	if o.Builder == BuilderNative {
+		b.WriteString(snapshotterReport)
+	}
 	if o.xdgCache() {
 		b.WriteString(xdgSeed)
 	}
@@ -271,6 +275,21 @@ shift
 	b.WriteString("exit 0\n")
 	return b.String()
 }
+
+// snapshotterFile is where the buildctl wrapper leaves, for a native build's
+// report and never its log or transcript, the snapshotter the daemon chose
+// (snapshotterReport, w8-routine/m984).
+const snapshotterFile = "/tmp/bex-snapshotter"
+
+// snapshotterReport is the wrapper's record of the snapshotter, BuildKit's
+// worker label, ahead of a native build's solves: whether the daemon unpacks
+// layers into overlay snapshots or copies each parent into the next (native)
+// decides what the stretch before the command costs. nativeExportReport puts
+// it in the phase's report. It never fails the build, and records nothing
+// when the daemon does not say.
+const snapshotterReport = `{ timeout 10 buildctl "$bex_addr" debug workers -v |
+  sed -n 's/^[[:space:]]*org\.mobyproject\.buildkit\.worker\.snapshotter:[[:space:]]*\([a-z0-9-][a-z0-9-]*\)[[:space:]]*$/snapshotter \1/p' | head -n 1 > ` + snapshotterFile + `; } 2>/dev/null
+`
 
 // buildkitBesidePush reports whether o's BuildKit runs beside its push,
 // rather than whole before it: not when o signs its image (the push then runs

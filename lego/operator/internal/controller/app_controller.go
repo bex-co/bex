@@ -1797,6 +1797,7 @@ func (r *AppReconciler) meterBuildSignals(ctx context.Context, app *appv1alpha1.
 		}
 		logf.FromContext(ctx).Info("build export seconds", kv...)
 	}
+	logBuildPrepare(ctx, sig.Prepare)
 	// Same once-per-build gate as the histogram above, which is what keeps a
 	// re-reconcile of an already-finished build from counting one slow push
 	// twice toward the trial's latency rule.

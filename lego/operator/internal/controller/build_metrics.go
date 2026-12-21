@@ -17,7 +17,10 @@ limitations under the License.
 package controller
 
 import (
+	"context"
+
 	"github.com/prometheus/client_golang/prometheus"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
@@ -214,6 +217,20 @@ var (
 		// minutes on 2026-11-22.
 		Buckets: []float64{1, 5, 15, 30, 60, 120, 240, 480, 900},
 	}, []string{"part"})
+
+	// What a native build spent before its build command (w8-routine/m984):
+	// the phase's seconds to the command's step, the silence after the
+	// version lines, and, in the image's solve, the layers' downloads, their
+	// unpacking and the toolchain steps besides, by the snapshotter BuildKit
+	// chose. They say where the minute Render's log does not have goes. The
+	// parts are build.PrepareParts and the snapshotters a closed set.
+	buildPrepareSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "bex_build_prepare_seconds",
+		Help: "Seconds a native build's buildkit phase spent before its build command, by part: total (from the phase's start to the command's step), silent (from the version lines to it), pull (the layers' downloads, side by side), unpack (their unpacking) and steps (the toolchain steps besides), and by the snapshotter BuildKit chose (overlayfs, native, fuse-overlayfs, stargz, other, unknown).",
+		// Render reaches the command within seconds; bex took about a minute
+		// on 2026-12-21 (w8-routine/477).
+		Buckets: []float64{1, 2, 5, 10, 20, 30, 60, 120, 300},
+	}, []string{"part", "snapshotter"})
 )
 
 // The closed reason set for buildCacheWithdrawalsTotal, and for the log line
@@ -232,6 +249,7 @@ func init() {
 		buildPushSeconds, buildPushErrorsTotal, buildRetriesTotal,
 		buildCacheEnabled, buildCacheWithdrawalsTotal,
 		buildCachePhaseSeconds, buildCacheBytes, buildExportSeconds,
+		buildPrepareSeconds,
 	)
 }
 
@@ -303,6 +321,24 @@ func recordBuildSignals(sig build.Signals) {
 	}
 	for _, part := range sig.Export {
 		buildExportSeconds.WithLabelValues(part.Part).Observe(part.Seconds)
+	}
+	for _, report := range sig.Prepare {
+		for _, part := range report.Parts {
+			buildPrepareSeconds.WithLabelValues(part.Part, report.Snapshotter).Observe(part.Seconds)
+		}
+	}
+}
+
+// logBuildPrepare logs each native build's report of the stretch before its
+// build command (w8-routine/m984), one line per build Job.
+func logBuildPrepare(ctx context.Context, reports []build.PrepareReport) {
+	for _, report := range reports {
+		kv := make([]any, 0, 4+2*len(report.Parts))
+		kv = append(kv, "job", report.Job, "snapshotter", report.Snapshotter)
+		for _, part := range report.Parts {
+			kv = append(kv, part.Part+"Seconds", part.Seconds)
+		}
+		logf.FromContext(ctx).Info("build prepare seconds", kv...)
 	}
 }
 

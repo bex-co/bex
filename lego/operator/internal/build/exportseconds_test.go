@@ -36,7 +36,7 @@ import (
 // exportReport is the termination message a successful native buildkit
 // phase leaves for nativeAfterCommand followed by the wrapper's archive line
 // (xdgExport): every part before total, which the run itself decides.
-var exportReport = regexp.MustCompile(`^export image 434\.1\nexport layers 412\.6\nexport cache 12\.3\nexport xdg 40\n(?:export xdgPack 30\.5\nexport xdgCompress 20\nexport xdgCopy 4\.2\nexport xdgExport 2\.1\n)?export total ([0-9]+)\n$`)
+var exportReport = regexp.MustCompile(`^export image 434\.1\nexport layers 412\.6\nexport cache 12\.3\nexport xdg 40\n(?:export xdgPack 30\.5\nexport xdgCompress 20\nexport xdgCopy 4\.2\nexport xdgExport 2\.1\n)?export total ([0-9]+)\n(?:prepare [a-z]+ [0-9]+\.[0-9]{2}\n|snapshotter [a-z0-9-]+\n)*$`)
 
 // withEachAwk runs f with each awk on the host first on PATH: busybox's, as
 // production's BuildKit image has, mawk, as CI's runner has, and gawk.
