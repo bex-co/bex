@@ -10,7 +10,7 @@
 ## Inbox
 
 - [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
-- [ ] **002** — **BLOCKED (your action, as for w22/m1089 and w10/m1179 (`/unblock w27`): production read access with the credentials issued after the 2026-12-18 rebuild. Put a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env` (mode 0600); `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56 with the one there. Then confirm `prometheus-server` runs with the 2-core limit, read its CPU use and throttling and the platform nodes' free CPU, set `server.resources.requests.cpu` from them, and close)** — [Prometheus gets the CPU a long metrics read needs](blocked/002.md) (~30m; the 2-core limit and its ADR010 record are done, the CPU request is left) ← w27/m1133's first task, the one its triage kept, 2026-12-20. Before w27/m1134/t004, which needs only the limit
+- [ ] **002** — [Prometheus gets the CPU a long metrics read needs](002.md) (~30m; the 2-core limit runs on production and the 100m CPU request ships with this line; next: confirm the pod after Argo's sync, then close) ← w27/m1133's first task, the one its triage kept, 2026-12-20. Before w27/m1134/t004, which needs only the limit
 
 ## Closed
 
