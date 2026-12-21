@@ -159,6 +159,14 @@ patches:
         name: log-forwarder-egress
         namespace: bex-system
       $patch: delete
+  # So is the static server's (ADR103).
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      metadata:
+        name: static-server-egress
+        namespace: bex-system
+      $patch: delete
   # The CAPD mock has neither Cilium nor the runsc-backed sandbox pool. Keep
   # installing the OpenSandbox CRDs/controller for API tests, but do not deploy
   # the production lifecycle server or advertise a RuntimeClass with no handler.

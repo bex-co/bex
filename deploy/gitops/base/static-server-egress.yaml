@@ -1,0 +1,74 @@
+# The static server's egress (docs/ADR029-static-sites.md,
+# docs/ADR103-security-review-static-rewrite-proxy.md) is the least that works:
+#
+#   - DNS;
+#   - the Kubernetes API server, on 443 and the 6443 backend Cilium sees after
+#     the kubernetes Service's DNAT: the server watches static_site Apps for
+#     their hosts and edge rules;
+#   - the public internet, as a CIDR rule that leaves out every private,
+#     loopback, link-local and carrier-grade range: the object store it serves
+#     every site from, and each site's external rewrite destinations, on any
+#     TCP port a destination may name. A CIDR rule matches only world traffic,
+#     so no pod, node or host address is reached through it.
+#
+# Allow-only, never an egressDeny. A deny overrides every allow, and Cilium
+# labels the API server's control-plane nodes host or remote-node as well as
+# kube-apiserver, so denying those entities would cut the server off from its
+# App watch and stop every static site. Selecting the pods in a policy with
+# egress rules default-denies every other destination; ingress is untouched,
+# so Traefik and the kubelet's TCP probe reach :8080 as before. The proxy's
+# dialer refuses a non-public address at every dial as well
+# (netutil.UnsafeOriginIP). scripts/gitops-validate.sh holds this shape. The
+# local CAPD overlay runs Calico and drops this (deploy/gitops/overlays/local).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: static-server-egress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: static-server
+  enableDefaultDeny:
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 0.0.0.0/8
+            - 10.0.0.0/8
+            - 100.64.0.0/10
+            - 127.0.0.0/8
+            - 169.254.0.0/16
+            - 172.16.0.0/12
+            - 192.0.0.0/24
+            - 192.168.0.0/16
+            - 198.18.0.0/15
+            - 224.0.0.0/3
+        - cidr: ::/0
+          except:
+            - ::1/128
+            - fc00::/7
+            - fe80::/10
+            - ff00::/8
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 65535
+              protocol: TCP
