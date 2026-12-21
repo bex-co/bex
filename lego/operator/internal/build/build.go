@@ -229,10 +229,16 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // named: the command's exit code, or BuildKit's error for a step around it.
 // What buildctl prints before BuildKit's first step (a daemon that never
 // started) passes through. A command step BuildKit served from its layer
-// cache ran nothing, and says so after the narration (w4/582). Since the log is no longer the transcript, bex_run
-// writes the transcript's tail to the termination message, which the failure
-// reason and the platform-fetch classification read (failureDetail). The
-// command reaches the filter through BEX_BUILD_COMMAND, never the script text.
+// cache ran nothing, and says so after the narration (w4/582). A static
+// site's step installs its dependencies before the command
+// (nativeStaticInstall), and Render announces the command after the install's
+// output, so there the narration waits for the install's last line,
+// nativeStaticInstallDone, which the log never shows (w8-routine/468); a step
+// that ends or fails first prints it then. Since the log is no longer the
+// transcript, bex_run writes the transcript's tail to the termination
+// message, which the failure reason and the platform-fetch classification read
+// (failureDetail). The command reaches the filter through BEX_BUILD_COMMAND,
+// never the script text.
 //
 // An empty build command runs nothing, and the log reads Render's `==> Empty
 // build command; skipping build` where `==> Running build command '…'...`
@@ -275,6 +281,12 @@ bex_display() {
       }
       return (s ~ /^[0-9]+(\.[0-9]+)?$/) ? s : ""
     }
+    function announce() {
+      if (ENVIRON["BEX_BUILD_COMMAND"] != "" && !announced) {
+        announced = 1
+        printf "` + awkString(renderlog.BuildShell, "Running build command %c%s%c...") + `\n", 39, ENVIRON["BEX_BUILD_COMMAND"], 39
+      }
+    }
     function skipped_build() {
       if (ENVIRON["BEX_BUILD_COMMAND"] == "" && !skipped) {
         skipped = 1
@@ -305,13 +317,15 @@ bex_display() {
       }
       if (step == "" && index($0, "] ` + nativeEnvRunMount + `") > 0) {
         step = n
-        if (ENVIRON["BEX_BUILD_COMMAND"] != "") {
-          printf "` + awkString(renderlog.BuildShell, "Running build command %c%s%c...") + `\n", 39, ENVIRON["BEX_BUILD_COMMAND"], 39
+        installing = ENVIRON["` + nativeStaticInstallEnv + `"] != ""
+        if (!installing) {
+          announce()
           fflush()
         }
         next
       }
       if (n == step && ($2 == "DONE" || $2 == "CACHED")) {
+        announce()
         if ($2 == "CACHED" && ENVIRON["BEX_BUILD_COMMAND"] != "") {
           print "==> Reusing the cached result: nothing the build command reads has changed since an earlier build"
         }
@@ -330,6 +344,12 @@ bex_display() {
         if (n == step && $2 ~ /^[0-9]+\.[0-9]+$/) {
           line = $0
           sub(/^#[0-9]+ [0-9]+\.[0-9]+ ?/, "", line)
+          if (installing && line == "` + nativeStaticInstallDone + `") {
+            installing = 0
+            announce()
+            fflush()
+            next
+          }
           if (index(line, "==> ` + nativePublishMissing + `") == 1) {
             nopublish = 1
             skipped_build()
@@ -344,6 +364,9 @@ bex_display() {
       code = ""
       if (match(line, /exit code: [0-9]+/)) {
         code = substr(line, RSTART + 11, RLENGTH - 11)
+      }
+      if (n == step) {
+        announce()
       }
       if (n == step && nopublish && code == "` + nativePublishCheckExit + `") {
         # The publish check already said why (w8/291).
@@ -403,6 +426,18 @@ func buildCommandEnv(command string) corev1.EnvVar {
 		command = ""
 	}
 	return corev1.EnvVar{Name: "BEX_BUILD_COMMAND", Value: execution.KubernetesLiteral(command)}
+}
+
+// nativeBuildkitEnv is a native build's buildkit phase environment: the
+// command nativeLogDisplay names, whether the command's step installs a static
+// site's dependencies first (nativeStaticInstall), and BuildKit's step log
+// limits lifted.
+func nativeBuildkitEnv(o Options) []corev1.EnvVar {
+	env := []corev1.EnvVar{buildCommandEnv(o.BuildCommand)}
+	if nativeStaticInstalls(o) {
+		env = append(env, corev1.EnvVar{Name: nativeStaticInstallEnv, Value: "1"})
+	}
+	return append(env, nativeStepLogEnv...)
 }
 
 // nativeExportReport leaves a native build's export seconds as the
@@ -1548,9 +1583,10 @@ func buildkitFailureSummary(msg string) string {
 		return msg
 	}
 	body := lines[open+1 : closing]
-	command := false
+	command, native := false, false
 	if len(body) > 0 && strings.HasPrefix(strings.TrimSpace(body[0]), "> [") {
 		command = strings.Contains(body[0], "] "+nativeCommandStep)
+		native = command || strings.Contains(body[0], "] "+nativeEnvRunMount)
 		body = body[1:]
 	}
 	// A native build command's output as it printed it: `QA84`, not
@@ -1560,6 +1596,12 @@ func buildkitFailureSummary(msg string) string {
 		for i, l := range body {
 			body[i] = buildkitElapsed.ReplaceAllString(l, "")
 		}
+	}
+	// The static install's last line is for the log filter (w8-routine/468).
+	if native {
+		body = slices.DeleteFunc(body, func(l string) bool {
+			return buildkitElapsed.ReplaceAllString(l, "") == nativeStaticInstallDone
+		})
 	}
 	out := append(append([]string{}, body...), lines[closing+1:]...)
 	return strings.TrimSpace(strings.Join(out, "\n"))
@@ -1897,8 +1939,7 @@ fi
 	if o.Builder != BuilderNative {
 		env = append(env, dockerBuildInputsEnv(o, dockerLiterals)...)
 	} else {
-		env = append(env, buildCommandEnv(o.BuildCommand))
-		env = append(env, nativeStepLogEnv...)
+		env = append(env, nativeBuildkitEnv(o)...)
 	}
 
 	deadline := int64(BuildTimeout / time.Second)

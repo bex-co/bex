@@ -348,7 +348,7 @@ func TestTheResolvePhaseSeesOnlyWhetherTheCacheWasRestored(t *testing.T) {
 // the Node.js version and docs lines.
 func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *testing.T) {
 	repo, head := cloneFixture(t)
-	install := []string{"==> Installing dependencies with npm...", "added 3 packages, and audited 4 packages in 1s"}
+	install := []string{"==> Installing dependencies with npm...", "added 3 packages, and audited 4 packages in 1s", nativeStaticInstallDone}
 
 	runCase := func(t *testing.T, o Options, env map[string]string, warm bool) []string {
 		t.Helper()
@@ -435,8 +435,8 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		"==> Checking out commit " + head + " in branch main",
 		"==> Using Node.js version " + nodeVersion("24") + " (default)",
 		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
-		"==> Running build command 'npm run build'...",
 		"==> Installing dependencies with npm...",
+		"==> Running build command 'npm run build'...",
 		"==> Uploading build...",
 	}
 	if !slices.Equal(gotWithBuild, wantWithBuild) {

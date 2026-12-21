@@ -115,10 +115,12 @@ func TestNativeBuildLogNamesAMissingPublishDirectory(t *testing.T) {
 			process := strconv.Quote("/bin/bash -c " + script)
 			verdict := " did not complete successfully: exit code: " + nativePublishCheckExit
 			transcript := header + `
+#23 1.103 ` + nativeStaticInstallDone + `
 #23 1.204 ==> Publish directory nope does not exist!
 #23 ERROR: process ` + process + verdict + `
 ------
  > ` + strings.TrimPrefix(header, "#23 ") + `:
+1.103 ` + nativeStaticInstallDone + `
 1.204 ==> Publish directory nope does not exist!
 ------
 error: failed to solve: process ` + process + verdict + `

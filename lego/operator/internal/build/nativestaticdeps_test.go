@@ -327,6 +327,77 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 	}
 }
 
+// w8-routine/468: a static site's log names its build command after the
+// automatic install and its output, as Render's does, and before the
+// command's own output: the install step's real output, run with a stand-in
+// Yarn, through the log filter. A skipped install, a cached step and a failed
+// command name it exactly once, the install's last line never reaches the log
+// or the failure reason, and a service's step (no install) names it at once.
+func TestNativeStaticBuildAnnouncesItsCommandAfterTheInstall(t *testing.T) {
+	if exec.Command("bash", "-c", "type mapfile").Run() != nil {
+		t.Skip("needs bash 4 or later, as every toolchain image has")
+	}
+	stubs, script, src := t.TempDir(), filepath.Join(t.TempDir(), "install-deps"), t.TempDir()
+	must(t, os.WriteFile(filepath.Join(stubs, "yarn"), []byte("#!/bin/sh\necho 'yarn install v1.22.22'\necho 'Done in 1.03s.'\n"), 0o755))
+	must(t, os.WriteFile(script, []byte(nativeStaticInstallScript), 0o644))
+	must(t, os.WriteFile(filepath.Join(src, "package.json"), []byte("{}"), 0o644))
+	must(t, os.WriteFile(filepath.Join(src, "yarn.lock"), []byte(staticYarnLock), 0o644))
+	installOutput := func(skip string) []string {
+		t.Helper()
+		cmd := exec.Command("bash", script)
+		cmd.Dir, cmd.Env = src, []string{"PATH=" + stubs + ":/usr/bin:/bin", "SKIP_INSTALL_DEPS=" + skip}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("install step: %v\n%s", err, out)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+		if lines[len(lines)-1] != nativeStaticInstallDone {
+			t.Fatalf("the install step's last line is not %q:\n%s", nativeStaticInstallDone, out)
+		}
+		return lines
+	}
+
+	o := publishCheckOptions("out")
+	o.BuildCommand = "yarn build"
+	named := rendersShellLine("Running build command 'yarn build'...") + "\n"
+	uploading := rendersRuntimeLine("Uploading build...") + "\n"
+	installed := "==> Installing dependencies with Yarn...\nyarn install v1.22.22\nDone in 1.03s.\n"
+	for _, tc := range []struct {
+		name, skip, end, want string
+		exit                  int
+	}{
+		{name: "install, then the command", end: "DONE", want: installed + named + "built\n" + uploading},
+		{name: "SKIP_INSTALL_DEPS=true", skip: "true", end: "DONE",
+			want: "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)\n" + named + "built\n" + uploading},
+		{name: "cached", end: "CACHED",
+			want: named + "==> Reusing the cached result: nothing the build command reads has changed since an earlier build\n" + uploading},
+		{name: "the command fails", end: "3", exit: 1,
+			want: installed + named + "built\nerror: build command 'yarn build' exited with code 3\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := append(installOutput(tc.skip), "built")
+			log, message, exit := runBuildkit(t, o, nativeRunTranscript(o, output, tc.end), tc.exit)
+			if log != tc.want {
+				t.Fatalf("exit %d, log:\n%q\nwant:\n%q", exit, log, tc.want)
+			}
+			if tc.exit == 0 {
+				return
+			}
+			obs := failedBuildkit(t, o, exit, message)
+			if obs.FailedStep != nativeBuildCommandStep ||
+				!strings.HasSuffix(obs.Tail, "Done in 1.03s.\nbuilt\nerror: build command 'yarn build' exited with code 3") {
+				t.Errorf("FailedStep, Tail = %q, %q; want the build command's step and output alone", obs.FailedStep, obs.Tail)
+			}
+		})
+	}
+
+	service := nativeLogOptions("npm run build")
+	log, _, _ := runBuildkit(t, service, nativeRunTranscript(service, []string{"built"}, "DONE"), 0)
+	if want := rendersShellLine("Running build command 'npm run build'...") + "\nbuilt\n" + uploading; log != want {
+		t.Errorf("a service's log:\n%q\nwant:\n%q", log, want)
+	}
+}
+
 // TestNativeStaticInstallReportsAuditAndFunding proves w6/230 against real
 // npm and a local mock registry (no network, no Docker): the automatic npm
 // install prints npm's audit and funding summaries, those lines pass through

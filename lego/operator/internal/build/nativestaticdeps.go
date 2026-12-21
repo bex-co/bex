@@ -35,6 +35,14 @@ const (
 	// nativeStaticInstallCopy writes the step into the image; the resolve
 	// phase reads it as "this build installs a static site's dependencies".
 	nativeStaticInstallCopy = "COPY --chmod=0755 <<'" + nativeStaticInstallEOF + "' " + nativeStaticInstallPath + "\n"
+	// nativeStaticInstallDone is the line the step prints last, however it
+	// ends, so the log filter can announce the build command after the
+	// install's output, where Render's log has it (w8-routine/468). The
+	// filter drops it, and so does a failure's summary.
+	nativeStaticInstallDone = "bex-install-deps-done"
+	// nativeStaticInstallEnv tells the filter that the build's command step
+	// carries the install, so it waits for nativeStaticInstallDone.
+	nativeStaticInstallEnv = "BEX_BUILD_INSTALLS_DEPS"
 )
 
 // nativeStaticInstallScript decides at build time, under the effective
@@ -63,7 +71,9 @@ const (
 // `==> Installing dependencies with npm...` (Anaxagorius/S.I.R.E.#24, 2026),
 // `==> Installing dependencies with Yarn...` and `==> Installing dependencies
 // with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md).
+// However it exits, its last line is nativeStaticInstallDone.
 var nativeStaticInstallScript = `#!/bin/bash
+trap 'echo ` + nativeStaticInstallDone + `' EXIT
 case "${SKIP_INSTALL_DEPS:-}" in
   [Tt][Rr][Uu][Ee]) echo "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)"; exit 0 ;;
 esac

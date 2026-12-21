@@ -113,8 +113,9 @@ func TestNativeStaticSiteWithAnEmptyCommandSaysSoAfterItsInstall(t *testing.T) {
 		t.Fatalf("a static site with an empty build command: %v", err)
 	}
 	install := []string{"==> Installing dependencies with npm...", "added 3 packages in 1s"}
+	installed := append(append([]string{}, install...), nativeStaticInstallDone)
 
-	missing := append(append([]string{}, install...), "==> Publish directory dist does not exist!")
+	missing := append(append([]string{}, installed...), "==> Publish directory dist does not exist!")
 	log, message, exit := runBuildkit(t, o, nativeRunTranscript(o, missing, nativePublishCheckExit), 1)
 	if want := strings.Join(install, "\n") + "\n" + rendersEmptyBuildLine + "\n==> Publish directory dist does not exist!\n"; exit != ExitTenantError || log != want {
 		t.Fatalf("exit %d, log:\n%q\nwant:\n%q", exit, log, want)
@@ -123,7 +124,7 @@ func TestNativeStaticSiteWithAnEmptyCommandSaysSoAfterItsInstall(t *testing.T) {
 		t.Errorf("FailedStep, Tail = %q, %q; want %q and Render's sentence", obs.FailedStep, obs.Tail, nativePublishStep)
 	}
 
-	log, _, exit = runBuildkit(t, o, nativeRunTranscript(o, install, "DONE"), 0)
+	log, _, exit = runBuildkit(t, o, nativeRunTranscript(o, installed, "DONE"), 0)
 	if want := strings.Join(install, "\n") + "\n" + rendersEmptyBuildLine + "\n" + rendersRuntimeLine("Uploading build...") + "\n"; exit != 0 || log != want {
 		t.Fatalf("exit %d, log:\n%q\nwant:\n%q", exit, log, want)
 	}
