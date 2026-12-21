@@ -269,10 +269,9 @@ describe("reservedPortWarning", () => {
     expect(reservedPortWarning(d("live"), "free")).toBeNull();
     expect(reservedPortWarning(d("update_in_progress"), "starter")).toBeNull();
     expect(reservedPortWarning(d("update_in_progress"), null)).toBeNull();
-    // An untiered App's plan arrives as "" (bex-api's omitted-plan
-    // spelling); the operator defaults it to the free tier, so the
-    // free-plan warning reads it as free. Null (unknown) still does not.
-    expect(reservedPortWarning(d("update_in_progress"), "")).toBe(18012);
+    // Render's banner names "free compute plans": an untiered service ("" on
+    // the wire, null in older fixtures) is not a plan named Free.
+    expect(reservedPortWarning(d("update_in_progress"), "")).toBeNull();
     expect(
       reservedPortWarning(deploy({ status: "update_failed" }), "free"),
     ).toBeNull();

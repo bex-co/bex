@@ -261,7 +261,7 @@ describe("shellAccess", () => {
 
   // w6/m1001's cron Shell reads the loaded service, whose untiered plan
   // arrives as "": the same not-paid spelling the fallback above reads.
-  it("does not open a cron Shell on an untiered (\"\") plan", () => {
+  it('does not open a cron Shell on an untiered ("") plan', () => {
     expect(isCronShellEligible({ type: "cron_job", plan: "" })).toBe(false);
     expect(isCronShellEligible({ type: "cron_job", plan: "starter" })).toBe(
       true,

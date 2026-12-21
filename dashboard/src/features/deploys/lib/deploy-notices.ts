@@ -218,15 +218,13 @@ export const RESERVED_PORTS = [18012, 18013, 19099] as const;
 /**
  * The reserved port Render's warning names (w1/m659): a deploy in progress or
  * failed, on a free plan, whose instance serves HTTP on a reserved port; null
- * otherwise. An untiered App's plan arrives as "" (bex-api's omitted-plan
- * spelling) and the operator defaults it to the free tier, so "" warns
- * like "free"; null/undefined (plan not read yet) does not.
+ * otherwise.
  */
 export function reservedPortWarning(
   deploy: DeployView,
   plan: string | null | undefined,
 ): number | null {
-  if ((plan !== "free" && plan !== "") || !deploy.reservedPort) return null;
+  if (plan !== "free" || !deploy.reservedPort) return null;
   if (
     deploy.status !== "update_in_progress" &&
     !isFailedDeployStatus(deploy.status)
