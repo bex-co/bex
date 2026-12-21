@@ -7773,12 +7773,15 @@ func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool)
 		return nil, err
 	}
 	lifted := []string{core.AnnotUserSuspended, core.AnnotCrashLoopSuspended, core.AnnotCrashLoopObserved, core.AnnotBillingEnforcement}
+	// In billingSuspension's order (Render's banner checks Monthly Quota
+	// Exceeded first): when several holds apply, the refusal names the same
+	// first cause the banner and the action-capability projection name.
 	for _, allowance := range []struct {
 		annotation string
 		check      func() error
 	}{
-		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(ctx, a) }},
 		{core.AnnotBandwidthSuspended, func() error { return s.requireBandwidthAvailable(ctx, a) }},
+		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(ctx, a) }},
 		{core.AnnotHighEgressSuspended, func() error { return s.requireHighEgressLifted(a) }},
 	} {
 		err := allowance.check()
