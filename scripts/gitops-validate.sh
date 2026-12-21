@@ -1092,6 +1092,16 @@ if [ "$(yq -N '[.rules[] | select(.resources | contains(["nodes"]) | not)] | len
   echo "FAIL: the apiserver-handoff agent may only get Nodes; it writes nothing to the API" >&2
   fail=1
 fi
+# Production runs both halves. drain-guard without the agent holds every
+# control-plane Machine for --handoff-max-hold and changes nothing; the agent
+# without the flag is never asked. Either way the next roll cuts the worker
+# kubelets off again.
+handoff_selector="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "bex-drain-guard") | .spec.template.spec.containers[].args[] | select(test("^--control-plane-selector="))' <<<"$prod_operator_render")"
+handoff_agents="$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "bex-apiserver-handoff") | .metadata.namespace' <<<"$prod_operator_render")"
+if [ "$handoff_selector" != "--control-plane-selector=cluster.x-k8s.io/control-plane" ] || [ "$handoff_agents" != kube-system ]; then
+  echo "FAIL: config/prod must run both halves of the control-plane hand-off: drain-guard's --control-plane-selector=cluster.x-k8s.io/control-plane (got '$handoff_selector') and DaemonSet kube-system/bex-apiserver-handoff (got namespace '$handoff_agents')" >&2
+  fail=1
+fi
 
 # The listener reader (w6/m530) reads every node process's /proc entry, so its
 # privilege set is pinned whole: the node's PID namespace and nothing more. No

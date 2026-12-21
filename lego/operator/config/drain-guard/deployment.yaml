@@ -40,6 +40,10 @@ spec:
             # replaces a node. The build pools (bex-tenant-burst, bex-tenant-lg)
             # carry the build-only taint, so no App runs there to hand over.
             - --machine-selector=nodepool in (bex-tenant-0,bex-tenant-xl,bex-tenant-xxl)
+            # Every control-plane Machine: its API server stops before KCP
+            # removes its etcd member (w9/m1192). ../apiserver-handoff does the
+            # stopping, so the two ship together (scripts/gitops-validate.sh).
+            - --control-plane-selector=cluster.x-k8s.io/control-plane
           ports:
             - name: health
               containerPort: 8081

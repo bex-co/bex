@@ -17,6 +17,10 @@ resources:
   # The CAPI pre-drain hook for node rolls (w1/m186). Prod-only: production
   # CAPI manages its own cluster; the local mock keeps it in kind-bex-mgmt.
   - ../drain-guard
+  # The control-plane half of drain-guard's hand-off (w9/m1192,
+  # docs/runbooks/drain-guard.md): stops a leaving node's API server when
+  # drain-guard's --control-plane-selector asks. Prod-only like drain-guard.
+  - ../apiserver-handoff
   # TLS-passthrough CONNECT proxy for external OCI registry traffic (w4/m717,
   # docs/ADR125-stable-tenant-egress.md D12). Prod-only: local CAPD/Calico
   # clusters have no Cilium egress gateway and dial registries directly.
