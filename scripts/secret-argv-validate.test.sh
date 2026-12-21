@@ -46,6 +46,9 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
   printf 'curl -s -X POST "$url" -d @- <<< "grant_type=client_credentials&client_id=x&client_secret=$%s"\n' "$boot"
   printf 'boot_bearer="$(%s %s bex-bootstrap "$url" | jq -r .access_token)"\n' "$mint" "$boot"
   printf 'bex_curl_bearer boot_bearer -sf "https://example.invalid"\n'
+  # A command substitution in a flag's argument, in the file that mints:
+  # dashboard-env-verify.sh's login body.
+  printf 'curl -sf -X POST "$url" -d "{\\"jwt\\":\\"$(cat "$jwt_file")\\"}"\n'
   printf '# curl -H "Authorization: Bearer $%s" (the old form)\n' "$hc"
   printf 'curl -H "Authorization: Bearer $DEV_ONLY_TOKEN" http://localhost\n'
   printf 'curl -H "Authorization: Bearer $RENDER_API_KEY" https://api.render.com/v1/services\n'
@@ -65,6 +68,14 @@ run() { SECRET_ARGV_ROOT="$repo" bash "$validator" "$@" > "$work/out" 2>&1; }
 echo "secret-argv-validate.sh"
 if run; then ok "the clean forms pass"; else bad "the clean forms failed: $(cat "$work/out")"; fi
 if run HEAD; then ok "the clean forms pass at HEAD"; else bad "the clean forms failed at HEAD"; fi
+# Stock Ubuntu's awk is mawk, which evaluates some expressions in another order
+# than gawk or macOS's awk; where it is installed, the clean forms pass under
+# it too, whatever awk the host runs by default.
+if mawk_bin="$(command -v mawk)"; then
+  mkdir -p "$work/mawk"
+  ln -s "$mawk_bin" "$work/mawk/awk"
+  if PATH="$work/mawk:$PATH" run HEAD; then ok "the clean forms pass under mawk"; else bad "the clean forms failed under mawk: $(cat "$work/out")"; fi
+fi
 
 # expect_hit <description> <lines> [<line number>]: planting the lines as
 # line 3 on fails the gate, which names the file and the line (3 unless given);

@@ -112,9 +112,13 @@ minted="$(grep_sh "$mint_re" '*.sh' ":(exclude)$helper" | while IFS= read -r hit
   fi
 done)"
 if [ -n "$minted" ]; then
+  # The awk below tests `in` before it assigns v[$1]: mawk, Ubuntu's default
+  # awk, creates the element on an assignment's left first, so the one-line
+  # `v[$1] = ($1 in v) ? ...` yields "|token", whose empty alternative matches
+  # every `$(`.
   while IFS=$'\t' read -r file vars; do
     hits+=$'\n'"$(grep_sh "$(argv_re "$vars")" ":(literal)$file")"
-  done < <(awk -F '\t' '{ v[$1] = ($1 in v) ? v[$1] "|" $2 : $2 } END { for (f in v) print f "\t" v[f] }' <<< "$minted")
+  done < <(awk -F '\t' '{ if ($1 in v) v[$1] = v[$1] "|" $2; else v[$1] = $2 } END { for (f in v) print f "\t" v[f] }' <<< "$minted")
 fi
 hits="$(awk 'NF && !seen[$0]++' <<< "$hits")"
 [ -n "$hits" ] || exit 0

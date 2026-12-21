@@ -934,7 +934,12 @@ STUB
 chmod +x "$tmp/gcstub/docker"
 # 2026-12-15T01:00:00Z = 1797296400
 gc_now=1797296400
-gc_dry=$(TMPDIR="$tmp/gctmp" BEX_TEST_GC_NOW="$gc_now" PATH="$tmp/gcstub:$PATH" bash "$root/scripts/backend-test-deps.sh" gc --dry-run) \
+# On macOS the script moves a TMPDIR outside $HOME to under it, where the
+# Docker VM can mount it, and macOS's mktemp -d puts $tmp in /var/folders: a
+# HOME of the test's own keeps $tmp/gctmp the directory gc cleans, on Linux
+# and macOS alike, and leaves the real home alone.
+gc_deps() { HOME="$tmp" TMPDIR="$tmp/gctmp" BEX_TEST_GC_NOW="$gc_now" PATH="$tmp/gcstub:$PATH" bash "$root/scripts/backend-test-deps.sh" gc "$@"; }
+gc_dry=$(gc_deps --dry-run) \
   || fail "backend-test-deps gc --dry-run failed"
 grep -q 'would remove 3 container(s) (3 kept)' <<<"$gc_dry" || fail "gc --dry-run summary unexpected: $gc_dry"
 grep -q '^rm ' "$tmp/gc-docker.log" && fail "gc --dry-run must not call docker rm: $(cat "$tmp/gc-docker.log")"
@@ -942,7 +947,7 @@ grep -q '^ps -a --filter label=bex\.test-deps=1' "$tmp/gc-docker.log" || fail "g
 [ -d "$tmp/gctmp/bex-test-aaaa1111" ] || fail "gc --dry-run removed shim dir"
 
 rm -f "$tmp/gc-docker.log"
-gc_out=$(TMPDIR="$tmp/gctmp" BEX_TEST_GC_NOW="$gc_now" PATH="$tmp/gcstub:$PATH" bash "$root/scripts/backend-test-deps.sh" gc) \
+gc_out=$(gc_deps) \
   || fail "backend-test-deps gc failed"
 grep -q 'removed 3 container(s) (3 kept)' <<<"$gc_out" || fail "gc summary unexpected: $gc_out"
 rm_line=$(grep '^rm -f -v ' "$tmp/gc-docker.log" || true)
