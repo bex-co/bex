@@ -105,6 +105,38 @@ class Credentials(Repo):
             """)
         self.assert_flags("scripts/b.sh")
 
+    def test_bracket_secrets_syntax_is_a_credential(self):
+        # GitHub's index syntax for the secrets context reads the same secret
+        # as the dot form; a job using it holds the credential all the same.
+        self.write("scripts/b.sh", "echo b\n")
+        for token in ("${{ secrets['HCLOUD_TOKEN'] }}", '${{ secrets["HCLOUD_TOKEN"] }}'):
+            self.write(".github/workflows/w.yml", secret_job("bash scripts/b.sh").replace("${{ secrets.HCLOUD_TOKEN }}", token))
+            self.assert_flags("scripts/b.sh")
+        # The automatic token stays no credential in bracket form either.
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/b.sh").replace(
+            "${{ secrets.HCLOUD_TOKEN }}", "${{ secrets['GITHUB_TOKEN'] }}"))
+        self.assert_clean()
+
+    def test_id_token_write_inline_or_quoted_is_a_credential(self):
+        # YAML flow maps and quoted scalars grant the same id-token: write as
+        # the block form; the job holds an OIDC credential either way.
+        self.write("scripts/b.sh", "echo b\n")
+        workflow = """\
+            name: w
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                {perms}
+                steps:
+                  - run: bash scripts/b.sh
+            """
+        for perms in ("permissions: {contents: read, id-token: write}\n",
+                      "permissions:\n                  contents: read\n                  id-token: 'write'\n",
+                      'permissions:\n                  contents: read\n                  "id-token": "write"\n'):
+            self.write(".github/workflows/w.yml", workflow.format(perms=perms))
+            self.assert_flags("scripts/b.sh")
+
     def test_oidc_from_the_workflow_unless_the_job_sets_its_own_permissions(self):
         self.write("scripts/b.sh", "echo b\n")
         workflow = """\
