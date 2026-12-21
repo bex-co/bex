@@ -53,8 +53,8 @@ func init() {
 
 // options are drain-guard's flags.
 type options struct {
-	namespace, selector, capiKubeconfig, probeAddr string
-	maxHold                                        time.Duration
+	namespace, selector, capiKubeconfig, metricsAddr, probeAddr string
+	maxHold                                                     time.Duration
 	// The control-plane hand-off (w9/m1192): empty selector, none.
 	controlPlaneSelector          string
 	handoffMaxHold, handoffSettle time.Duration
@@ -73,6 +73,7 @@ func main() {
 		"longest a control-plane Machine's etcd member removal waits for its API server to stop")
 	flag.DurationVar(&o.handoffSettle, "handoff-settle", drainguard.DefaultHandoffSettle,
 		"how long after its API server stopped a control-plane Machine's etcd member removal still waits")
+	flag.StringVar(&o.metricsAddr, "metrics-bind-address", ":8080", "address of the metrics endpoint")
 	flag.StringVar(&o.probeAddr, "health-probe-bind-address", ":8081", "address of the health probe endpoint")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -107,7 +108,7 @@ func run(o options) error {
 	}
 	mgr, err := ctrl.NewManager(capiCfg, ctrl.Options{
 		Scheme:                 scheme,
-		Metrics:                metricsserver.Options{BindAddress: "0"},
+		Metrics:                metricsserver.Options{BindAddress: o.metricsAddr},
 		HealthProbeBindAddress: o.probeAddr,
 		// The Role grants Machines in this namespace only.
 		Cache: cache.Options{DefaultNamespaces: map[string]cache.Config{o.namespace: {}}},
@@ -136,7 +137,8 @@ func run(o options) error {
 	if err := mgr.Add(workloadCluster); err != nil {
 		return err
 	}
-	r := &drainguard.Reconciler{Machines: mgr.GetClient(), Workload: workload, Selector: sel, MaxHold: o.maxHold}
+	r := &drainguard.Reconciler{Machines: mgr.GetClient(), Workload: workload, Selector: sel, MaxHold: o.maxHold,
+		Events: mgr.GetEventRecorder("bex-drain-guard")}
 	if err := r.SetupWithManager(mgr, workloadCluster.GetCache()); err != nil {
 		return err
 	}

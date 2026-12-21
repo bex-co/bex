@@ -180,6 +180,17 @@ groups:
           summary: "The node fence cannot use its Hetzner token"
           description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
 
+      # drain-guard (w9/m1194, docs/runbooks/drain-guard.md) holds a node's
+      # drain until its services run elsewhere. A hold that reached its bound
+      # let the drain take down whatever had not moved.
+      - alert: BexDrainGuardHoldTimedOut
+        expr: sum(increase(bex_drain_guard_releases_total{reason="timeout"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A node was drained before its services had moved"
+          description: "drain-guard held a node's drain for its 10-minute bound and then let it go, so a service on that node may have gone down with it: a replacement never became Ready, or a cron run was still active. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. Check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
+
       # The shared-filesystems store (w6/m888, lego/operator/config/sfs-store)
       # is one XFS volume under every workspace's shared filesystems. Each has
       # its own quota, but a full volume answers ENOSPC to all of them at once,

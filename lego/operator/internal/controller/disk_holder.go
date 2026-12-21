@@ -23,7 +23,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -41,6 +40,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 	"github.com/bex-co/bex/lego/types/deploybudgets"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -207,7 +207,7 @@ func diskHolderJob(app *appv1alpha1.App, tier, node string, scheme *runtime.Sche
 func diskNodeAffinity(node string) *corev1.Affinity {
 	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
 		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
-			MatchFields: []corev1.NodeSelectorRequirement{{Key: diskNodeField, Operator: corev1.NodeSelectorOpIn, Values: []string{node}}},
+			MatchFields: []corev1.NodeSelectorRequirement{{Key: placement.NodeNameField, Operator: corev1.NodeSelectorOpIn, Values: []string{node}}},
 		}}},
 	}}
 }
@@ -260,7 +260,7 @@ func diskJobNode(job *batchv1.Job) string {
 	}
 	for _, term := range affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
 		for _, field := range term.MatchFields {
-			if field.Key == diskNodeField && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
+			if field.Key == placement.NodeNameField && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
 				return field.Values[0]
 			}
 		}
@@ -319,16 +319,21 @@ func (r *AppReconciler) holdDiskThroughRollout(ctx context.Context, app *appv1al
 	projected := stored.DeepCopy()
 	project(projected)
 	if equality.Semantic.DeepEqual(stored.Spec.Template, projected.Spec.Template) {
-		// The volume is where the holder holds it, or else on the node the
-		// template prefers: its instance's when the template was written.
+		// The volume is where the holder holds it, or else on the node
+		// drain-guard has just said it leaves, or else on the one the template
+		// prefers: its instance's when the template was written, and none for
+		// a service deployed only once.
 		from := storedDiskNode(stored.Spec.Template.Spec)
+		if node, noticed := placement.ReadMovingFrom(stored.Annotations); time.Since(noticed) < diskHoldMaxAge {
+			from = cmp.Or(node, from)
+		}
 		if holder != nil && metav1.IsControlledBy(holder, app) {
 			from = cmp.Or(diskJobNode(holder), from)
 			if reason := r.diskHoldEnd(ctx, app, holder, stored, replicas); reason != "" {
 				r.endDiskHold(ctx, holder, reason)
 			}
 		}
-		if !r.prePullOnMove(ctx, app, tier, from, prePull, stored, replicas) {
+		if !r.prePullOnMove(ctx, app, tier, from, prePull, stored, replicas) && !r.prePullAheadOfMove(ctx, app, tier, prePull, stored, replicas) {
 			r.settleDiskPrePull(ctx, app, prePull, stored, replicas)
 		}
 		return diskHoldStep{}
@@ -436,10 +441,10 @@ func (r *AppReconciler) diskHoldNode(ctx context.Context, tier string, holder *b
 		}
 		return skip(diskHoldSkippedUnschedulable)
 	}
-	if !nodeTakesPod(n, diskHolderTolerations(tier)) {
+	if !placement.NodeTakes(n, diskHolderTolerations(tier)) {
 		return skip(diskHoldSkippedUnschedulable)
 	}
-	if !nodeTakesPod(n, projected.Spec.Template.Spec.Tolerations) || !nodeMatchesPod(n, &projected.Spec.Template.Spec) {
+	if !placement.NodeTakes(n, projected.Spec.Template.Spec.Tolerations) || !placement.NodeMatches(n, &projected.Spec.Template.Spec) {
 		return skip(diskHoldSkippedOtherPool)
 	}
 	return node, holder, ""
@@ -712,75 +717,4 @@ func diskHolderTolerations(tier string) []corev1.Toleration {
 	var spec corev1.PodSpec
 	execution.TolerateServingPool(&spec, tiers.Compute.ServingPool(tier))
 	return spec.Tolerations
-}
-
-// nodeTakesPod reports a node that admits a new pod with tolerations: not
-// cordoned or being deleted, and no NoSchedule or NoExecute taint the pod
-// does not tolerate (not-ready, the cluster-autoscaler's
-// ToBeDeletedByClusterAutoscaler, a pool the pod is not for).
-func nodeTakesPod(node *corev1.Node, tolerations []corev1.Toleration) bool {
-	if node.Spec.Unschedulable || !node.DeletionTimestamp.IsZero() {
-		return false
-	}
-	for i := range node.Spec.Taints {
-		taint := &node.Spec.Taints[i]
-		if taint.Effect == corev1.TaintEffectPreferNoSchedule {
-			continue
-		}
-		if !slices.ContainsFunc(tolerations, func(t corev1.Toleration) bool { return t.ToleratesTaint(logr.Discard(), taint, false) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// nodeMatchesPod reports a node that satisfies spec's node selector and
-// required node affinity: the serving pool a tier names (PlaceOnServingPool).
-func nodeMatchesPod(node *corev1.Node, spec *corev1.PodSpec) bool {
-	for key, value := range spec.NodeSelector {
-		if got, ok := node.Labels[key]; !ok || got != value {
-			return false
-		}
-	}
-	if spec.Affinity == nil || spec.Affinity.NodeAffinity == nil || spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
-		return true
-	}
-	return slices.ContainsFunc(spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms,
-		func(term corev1.NodeSelectorTerm) bool { return nodeMatchesTerm(node, term) })
-}
-
-// nodeMatchesTerm is one ORed node selector term, as the scheduler reads it:
-// every requirement holds, and an empty term matches no node.
-func nodeMatchesTerm(node *corev1.Node, term corev1.NodeSelectorTerm) bool {
-	if len(term.MatchExpressions) == 0 && len(term.MatchFields) == 0 {
-		return false
-	}
-	for _, req := range term.MatchExpressions {
-		value, ok := node.Labels[req.Key]
-		if !requirementHolds(req, value, ok) {
-			return false
-		}
-	}
-	for _, req := range term.MatchFields {
-		if req.Key != diskNodeField || !requirementHolds(req, node.Name, true) {
-			return false
-		}
-	}
-	return true
-}
-
-// requirementHolds is one node selector requirement on a value that is
-// present or not. Gt and Lt, which no bex template uses, hold for no node.
-func requirementHolds(req corev1.NodeSelectorRequirement, value string, present bool) bool {
-	switch req.Operator {
-	case corev1.NodeSelectorOpIn:
-		return present && slices.Contains(req.Values, value)
-	case corev1.NodeSelectorOpNotIn:
-		return !present || !slices.Contains(req.Values, value)
-	case corev1.NodeSelectorOpExists:
-		return present
-	case corev1.NodeSelectorOpDoesNotExist:
-		return !present
-	}
-	return false
 }

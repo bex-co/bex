@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -267,16 +268,12 @@ func preferDiskNode(spec *corev1.PodSpec, app *appv1alpha1.App, node string) {
 	spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution = []corev1.PreferredSchedulingTerm{{
 		Weight: 100,
 		Preference: corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{
-			Key:      diskNodeField,
+			Key:      placement.NodeNameField,
 			Operator: corev1.NodeSelectorOpIn,
 			Values:   []string{node},
 		}}},
 	}}
 }
-
-// diskNodeField is the node field preferDiskNode matches on: the Node's own
-// name, which a hostname label need not equal.
-const diskNodeField = "metadata.name"
 
 // storedDiskNode is the node a stored pod spec prefers (preferDiskNode), ""
 // for none.
@@ -286,7 +283,7 @@ func storedDiskNode(spec corev1.PodSpec) string {
 	}
 	for _, term := range spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution {
 		for _, field := range term.Preference.MatchFields {
-			if field.Key == diskNodeField && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
+			if field.Key == placement.NodeNameField && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
 				return field.Values[0]
 			}
 		}

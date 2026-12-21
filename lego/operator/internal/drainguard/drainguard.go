@@ -26,9 +26,10 @@ limitations under the License.
 // deletion drain-guard cordons the node itself, rolls each bex App Deployment
 // whose only Ready pods are there (RollingUpdate starts the replacement on
 // another node before it retires the old pod), and releases the hook once none
-// is left at risk and no active cron run pod remains on the node. The hold is
-// bounded so neither a replacement that never becomes Ready nor a long-running
-// cron job can pin the node.
+// is left at risk, no active cron run pod remains on the node and the images of
+// its disk services are on another (pullahead.go). The hold is bounded so
+// neither a replacement that never becomes Ready nor a long-running cron job can
+// pin the node.
 //
 // Cluster Autoscaler removes a node differently: it taints the node, evicts its
 // pods itself, and deletes the Machine only once it is empty, so the hook never
@@ -36,8 +37,12 @@ limitations under the License.
 // guarded node as soon as CA marks it, inside the delay CA sleeps between that
 // taint and its drain (--node-delete-delay-after-taint).
 //
+// During a pool's roll it also keeps what a drain moves off the nodes the roll
+// will drain next (steer.go, w9/m1194).
+//
 // It runs as its own ServiceAccount, never the operator's; an admission policy
-// confines its writes to the hook, the cordon and the evacuation annotation
+// confines its writes to the hook, the cordon, the leaving taint, the
+// evacuation annotation and the notice of a disk service's move (pullahead.go)
 // (deploy/gitops/base/drain-guard-admission.yaml).
 package drainguard
 
@@ -45,6 +50,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -56,6 +62,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -98,6 +105,10 @@ const (
 	appLabel       = appv1alpha1.LabelApp
 	appIDLabel     = renderenv.LabelAppID
 	componentLabel = appv1alpha1.LabelComponent
+	// cnpgClusterLabel and keyValueLabel mark the pods of a Postgres and of a
+	// Key Value instance. Neither carries appLabel.
+	cnpgClusterLabel = "cnpg.io/cluster"
+	keyValueLabel    = appv1alpha1.LabelKeyValue
 	// nodeNameField is the pod field selector for the node a pod runs on.
 	nodeNameField = "spec.nodeName"
 	// recheck paces a held Machine, or a node CA has marked, while its
@@ -117,6 +128,15 @@ type Reconciler struct {
 	Selector labels.Selector
 	MaxHold  time.Duration
 	Now      func() time.Time
+	// Events records each hold and release on its Machine.
+	Events events.EventRecorder
+
+	// Memory of the Machine controller, which runs one reconcile at a time. A
+	// restart forgets it: a hold in progress is announced again, and a pod
+	// waits strandedAfter once more.
+	holding map[types.UID]bool // Machines whose hold has been announced
+	relaxed map[types.UID]bool // deleting Machines whose drain no longer steers
+	swept   bool               // LeavingTaint has been checked since the start
 }
 
 // SetupWithManager watches Machines through mgr, whose cache must be scoped to
@@ -135,49 +155,75 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, nodes cache.Cache) error
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	m := capi.NewMachine()
 	if err := r.Machines.Get(ctx, req.NamespacedName, m); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			// Its drain is over, and so is the steering that went with it.
+			// Another Machine still draining requeues itself.
+			_, err := r.steer(ctx)
+			return paced(logf.FromContext(ctx), "steering pods off the leaving nodes", ctrl.Result{}, err)
+		}
+		return ctrl.Result{}, err
 	}
 	_, hooked := m.GetAnnotations()[HookAnnotation]
+	guarded := r.Selector.Matches(labels.Set(m.GetLabels()))
 	if m.GetDeletionTimestamp() != nil {
-		if !hooked {
+		if !hooked && !guarded {
 			return ctrl.Result{}, nil
 		}
-		res, err := r.hold(ctx, m)
-		return paced(logf.FromContext(ctx).WithValues("machine", m.GetName()), "holding the drain", res, err)
+		// Steer before the hold starts any replacement, and until the Machine
+		// is gone: the drain moves the services the hold does not.
+		res := r.steered(ctx)
+		if !hooked {
+			return res, nil
+		}
+		held, err := r.hold(ctx, m)
+		held, err = paced(logf.FromContext(ctx).WithValues("machine", m.GetName()), "holding the drain", held, err)
+		if held.RequeueAfter == 0 {
+			held = res
+		}
+		return held, err
 	}
-	if guarded := r.Selector.Matches(labels.Set(m.GetLabels())); guarded != hooked {
+	if guarded != hooked {
 		return ctrl.Result{}, r.setHook(ctx, m, guarded)
+	}
+	if !r.swept {
+		return r.steered(ctx), nil
 	}
 	return ctrl.Result{}, nil
 }
 
 // hold keeps a deleting Machine's hook until no App Deployment on its node is
-// at risk and no active cron run pod remains on it, then releases it.
+// at risk, no active cron run pod remains on it and no disk service on it still
+// has its images being pulled elsewhere, then releases it.
 func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ctrl.Result, error) {
 	log := logf.FromContext(ctx).WithValues("machine", m.GetName())
-	release := func(reason string, keysAndValues ...any) (ctrl.Result, error) {
-		log.Info("releasing the pre-drain hook: "+reason, keysAndValues...)
-		return ctrl.Result{}, r.setHook(ctx, m, false)
+	nodeName := capi.NodeOf(m)
+	held := r.now().Sub(m.GetDeletionTimestamp().Time)
+	release := func(reason, message string) (ctrl.Result, error) {
+		if err := r.setHook(ctx, m, false); err != nil {
+			return ctrl.Result{}, err
+		}
+		r.released(logf.IntoContext(ctx, log), m, reason, message, held)
+		return ctrl.Result{}, nil
 	}
 
-	nodeName := capi.NodeOf(m)
 	if nodeName == "" {
-		return release("the Machine has no node")
+		return release(releaseNoNode, "the Machine has no node")
 	}
 	log = log.WithValues("node", nodeName)
-	if held := r.now().Sub(m.GetDeletionTimestamp().Time); held >= r.MaxHold {
-		return release("the hold reached its bound", "held", held.Round(time.Second).String())
+	if held >= r.MaxHold {
+		return release(releaseTimeout, "the hold reached its bound"+r.stillWaiting(ctx, nodeName))
 	}
 	var node corev1.Node
 	if err := r.Workload.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
 		if apierrors.IsNotFound(err) {
-			return release("the node is gone")
+			return release(releaseNoNode, "the node is gone")
 		}
 		return ctrl.Result{}, err
 	}
 	if !nodeReady(&node) {
-		return release("the node is not Ready, so nothing on it is serving")
+		return release(releaseNodeNotReady, "the node is not Ready, so nothing on it is serving")
 	}
+	r.announce(m)
 	if !node.Spec.Unschedulable {
 		// Cordon first, so neither a Deployment replacement nor a new cron run
 		// lands on the node it leaves. CAPI's own drain would cordon it next
@@ -194,13 +240,14 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	atRisk, err := r.atRisk(ctx, nodeName, onNode)
+	atRisk, disks, err := r.atRisk(ctx, nodeName, onNode)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	cronRuns := activeCronRuns(onNode)
-	if len(atRisk) == 0 && len(cronRuns) == 0 {
-		return release("every App on the node has a Ready instance elsewhere and no cron run is active")
+	pulling := r.pullsAhead(logf.IntoContext(ctx, log), nodeName, disks)
+	if len(atRisk) == 0 && len(cronRuns) == 0 && len(pulling) == 0 {
+		return release(releaseReady, "every App on the node has a Ready instance elsewhere and no cron run is active")
 	}
 	if len(atRisk) > 0 {
 		if err := r.evacuate(logf.IntoContext(ctx, log), nodeName, atRisk); err != nil {
@@ -210,7 +257,129 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 	if len(cronRuns) > 0 {
 		log.V(1).Info("waiting for active cron runs", "pods", cronRuns)
 	}
+	if len(pulling) > 0 {
+		log.V(1).Info("waiting for disk services' images on the nodes they move to", "deployments", pulling)
+	}
 	return ctrl.Result{RequeueAfter: recheck}, nil
+}
+
+// stillWaiting names what a hold on its bound was waiting for, as the end of a
+// sentence; "" when that cannot be read.
+func (r *Reconciler) stillWaiting(ctx context.Context, node string) string {
+	onNode, err := r.appPodsOnNode(ctx, node)
+	if err != nil {
+		return ""
+	}
+	atRisk, _, err := r.atRisk(ctx, node, onNode)
+	if err != nil {
+		return ""
+	}
+	waiting := activeCronRuns(onNode)
+	for i := range atRisk {
+		waiting = append(waiting, atRisk[i].Namespace+"/"+atRisk[i].Name)
+	}
+	if len(waiting) == 0 {
+		return ""
+	}
+	return " waiting for " + strings.Join(waiting, ", ")
+}
+
+// steered runs steer and paces the next look while it is steering. A failure is
+// logged and retried, never a reason not to hold: without the taint, Cluster
+// API's own preference still steers.
+func (r *Reconciler) steered(ctx context.Context) ctrl.Result {
+	active, err := r.steer(ctx)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "steering pods off the leaving nodes")
+	} else {
+		r.swept = true
+	}
+	if active || err != nil {
+		return ctrl.Result{RequeueAfter: recheck}
+	}
+	return ctrl.Result{}
+}
+
+// announce records the start of m's hold, once.
+func (r *Reconciler) announce(m *unstructured.Unstructured) {
+	if r.holding[m.GetUID()] {
+		return
+	}
+	if r.holding == nil {
+		r.holding = map[types.UID]bool{}
+	}
+	r.holding[m.GetUID()] = true
+	holdsTotal.Inc()
+	r.event(m, corev1.EventTypeNormal, "DrainHeld", "HoldDrain", "holding the drain of node "+capi.NodeOf(m)+" while its services move")
+}
+
+// released records the end of m's hold: why, how long it was, and what it
+// leaves for the drain to take down.
+func (r *Reconciler) released(ctx context.Context, m *unstructured.Unstructured, reason, message string, held time.Duration) {
+	log := logf.FromContext(ctx)
+	delete(r.holding, m.GetUID())
+	releasesTotal.WithLabelValues(reason).Inc()
+	holdSeconds.Observe(held.Seconds())
+	var left leftToDrain
+	if reason == releaseReady || reason == releaseTimeout {
+		var err error
+		if left, err = r.leftToDrain(ctx, capi.NodeOf(m)); err != nil {
+			log.Error(err, "counting what the drain takes down")
+		}
+		leftToDrainTotal.WithLabelValues(leftDiskService).Add(float64(left.diskServices))
+		leftToDrainTotal.WithLabelValues(leftDatastore).Add(float64(left.datastores))
+	}
+	took := held.Round(time.Second).String()
+	log.Info("releasing the pre-drain hook: "+message, "reason", reason, "held", took,
+		"diskServices", left.diskServices, "datastores", left.datastores)
+	eventType := corev1.EventTypeNormal
+	if reason == releaseTimeout {
+		eventType = corev1.EventTypeWarning
+	}
+	r.event(m, eventType, "DrainReleased", "ReleaseDrain", fmt.Sprintf("released the drain after %s (%s): %s; left to the drain: %d disk-backed services, %d datastore pods",
+		took, reason, message, left.diskServices, left.datastores))
+}
+
+func (r *Reconciler) event(m *unstructured.Unstructured, eventType, reason, action, note string) {
+	const maxNote = 1024 // the API server refuses a longer one
+	if len(note) > maxNote {
+		note = note[:maxNote]
+	}
+	if r.Events != nil {
+		r.Events.Eventf(m, nil, eventType, reason, action, "%s", note)
+	}
+}
+
+// leftToDrain is what a hold never protects: the instances that cannot overlap
+// a replacement, which the drain takes down.
+type leftToDrain struct{ diskServices, datastores int }
+
+func (r *Reconciler) leftToDrain(ctx context.Context, node string) (leftToDrain, error) {
+	var left leftToDrain
+	var pods corev1.PodList
+	if err := r.Workload.List(ctx, &pods, client.MatchingFields{nodeNameField: node}); err != nil {
+		return left, fmt.Errorf("list pods on node %s: %w", node, err)
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		switch {
+		case !podReady(pod) || pod.DeletionTimestamp != nil || ownedByJob(pod):
+		case pod.Labels[cnpgClusterLabel] != "" || pod.Labels[keyValueLabel] != "":
+			left.datastores++
+		case pod.Labels[appLabel] != "" && ownedByReplicaSet(pod):
+			var dep appsv1.Deployment
+			if err := r.Workload.Get(ctx, types.NamespacedName{Namespace: pod.Namespace, Name: pod.Labels[appLabel]}, &dep); err != nil {
+				if apierrors.IsNotFound(err) {
+					continue
+				}
+				return left, err
+			}
+			if dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
+				left.diskServices++
+			}
+		}
+	}
+	return left, nil
 }
 
 // ReconcileNode hands the at-risk Apps off a guarded node CA has marked for
@@ -249,7 +418,7 @@ func (r *Reconciler) handOver(ctx context.Context, nodeName string) (ctrl.Result
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	atRisk, err := r.atRisk(ctx, nodeName, onNode)
+	atRisk, _, err := r.atRisk(ctx, nodeName, onNode)
 	if err != nil || len(atRisk) == 0 {
 		return ctrl.Result{}, err
 	}
@@ -303,13 +472,13 @@ func (r *Reconciler) appPodsOnNode(ctx context.Context, node string) ([]corev1.P
 
 // atRisk returns the App Deployments with a Ready pod on node and no Ready pod
 // on any other node: the services a drain of node would take down. A Recreate
-// Deployment (a persistent disk, ADR082) cannot overlap two pods, so holding
-// for it would only delay the roll; it is left to the drain. Only an App's
-// ReplicaSet pods serve it: Job pods (cron runs, pre-deploy, backups) carry the
-// same label and count neither on the node nor elsewhere.
-func (r *Reconciler) atRisk(ctx context.Context, node string, onNode []corev1.Pod) ([]appsv1.Deployment, error) {
+// Deployment (a persistent disk, ADR082) cannot overlap two pods, so it is left
+// to the drain and returned in disks: the hold waits only for its images
+// (pullahead.go). Only an App's ReplicaSet pods serve it: Job pods (cron runs,
+// pre-deploy, backups) carry the same label and count neither on the node nor
+// elsewhere.
+func (r *Reconciler) atRisk(ctx context.Context, node string, onNode []corev1.Pod) (atRisk, disks []appsv1.Deployment, err error) {
 	seen := map[types.NamespacedName]bool{}
-	var out []appsv1.Deployment
 	for i := range onNode {
 		pod := &onNode[i]
 		key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Labels[appLabel]}
@@ -322,21 +491,24 @@ func (r *Reconciler) atRisk(ctx context.Context, node string, onNode []corev1.Po
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return nil, err
+			return nil, nil, err
 		}
-		if dep.Spec.Selector == nil || dep.Spec.Selector.MatchLabels[appLabel] != key.Name ||
-			dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
+		if dep.Spec.Selector == nil || dep.Spec.Selector.MatchLabels[appLabel] != key.Name {
+			continue
+		}
+		if dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
+			disks = append(disks, dep)
 			continue
 		}
 		var pods corev1.PodList
 		if err := r.Workload.List(ctx, &pods, client.InNamespace(key.Namespace), client.MatchingLabels{appLabel: key.Name}); err != nil {
-			return nil, fmt.Errorf("list pods of %s: %w", key, err)
+			return nil, nil, fmt.Errorf("list pods of %s: %w", key, err)
 		}
 		if !slices.ContainsFunc(pods.Items, func(p corev1.Pod) bool { return p.Spec.NodeName != node && serving(&p) }) {
-			out = append(out, dep)
+			atRisk = append(atRisk, dep)
 		}
 	}
-	return out, nil
+	return atRisk, disks, nil
 }
 
 // setHook adds or removes the pre-drain hook annotation.
@@ -378,9 +550,10 @@ func rolledOut(dep *appsv1.Deployment) bool {
 
 // serving is an App instance that answers traffic and is not on its way out.
 func serving(pod *corev1.Pod) bool {
-	if pod.DeletionTimestamp != nil || !ownedByReplicaSet(pod) {
-		return false
-	}
+	return pod.DeletionTimestamp == nil && ownedByReplicaSet(pod) && podReady(pod)
+}
+
+func podReady(pod *corev1.Pod) bool {
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodReady {
 			return c.Status == corev1.ConditionTrue
@@ -430,8 +603,6 @@ func ownedByJob(pod *corev1.Pod) bool {
 	return owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String()
 }
 
-func markedForScaleDown(node *corev1.Node) bool {
-	return slices.ContainsFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == ScaleDownTaint })
-}
+func markedForScaleDown(node *corev1.Node) bool { return hasTaint(node, ScaleDownTaint) }
 
 func nodeReady(node *corev1.Node) bool { return capi.ReadyStatus(node) == corev1.ConditionTrue }

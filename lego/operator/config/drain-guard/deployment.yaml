@@ -47,6 +47,10 @@ spec:
           ports:
             - name: health
               containerPort: 8081
+            # --metrics-bind-address's default (w9/m1194), scraped by the
+            # bex-drain-guard job in deploy/gitops/base/prometheus.yaml.
+            - name: metrics
+              containerPort: 8080
           livenessProbe:
             httpGet:
               path: /healthz

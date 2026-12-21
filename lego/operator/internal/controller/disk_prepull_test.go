@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -52,7 +53,7 @@ func prePullTemplate() *corev1.PodTemplateSpec {
 
 func diskPrePullFor(t *testing.T, app *appv1alpha1.App, tier string, images ...string) *batchv1.Job {
 	t.Helper()
-	job, err := diskPrePullJob(app, tier, "node-a", images, prePullTemplate(), diskHoldScheme(t))
+	job, err := diskPrePullJob(app, tier, diskNodeAffinity("node-a"), images, prePullTemplate(), diskHoldScheme(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestDiskPrePullJobIsTheAppsAndNoInstance(t *testing.T) {
 	if job.Spec.Template.Labels[execution.LabelVerifyImage] != execution.VerifyImageEnabled {
 		t.Errorf("pod labels %v: want the template's verify-image label, so the webhook refuses an unsigned image before any node pulls it", job.Spec.Template.Labels)
 	}
-	if unsigned, err := diskPrePullJob(app, "starter", "node-a", []string{"x"}, &corev1.PodTemplateSpec{}, diskHoldScheme(t)); err != nil {
+	if unsigned, err := diskPrePullJob(app, "starter", diskNodeAffinity("node-a"), []string{"x"}, &corev1.PodTemplateSpec{}, diskHoldScheme(t)); err != nil {
 		t.Fatal(err)
 	} else if _, ok := unsigned.Spec.Template.Labels[execution.LabelVerifyImage]; ok {
 		t.Error("a template the webhook does not verify gave its pre-pull the verify-image label")
@@ -793,7 +794,7 @@ func TestDiskPrePullPullsEachImageAsTheInstanceDoes(t *testing.T) {
 	template.Spec.InitContainers = []corev1.Container{{Name: "health-probe", Image: "zot/bex-operator@sha256:probe", ImagePullPolicy: corev1.PullIfNotPresent}}
 	template.Spec.Containers = []corev1.Container{{Name: appContainerName, Image: "zot/blog:2", ImagePullPolicy: corev1.PullAlways}}
 	images := []string{"zot/bex-operator@sha256:probe", "zot/blog:2", "zot/unnamed:1"}
-	job, err := diskPrePullJob(diskHoldApp(), "starter", "node-b", images, template, diskHoldScheme(t))
+	job, err := diskPrePullJob(diskHoldApp(), "starter", diskNodeAffinity("node-b"), images, template, diskHoldScheme(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -852,4 +853,117 @@ func (f *diskHoldFixture) expectImage(want, when string) {
 
 func diskPrePullCount(result string) float64 {
 	return testutil.ToFloat64(diskPrePullsTotal.WithLabelValues(result))
+}
+
+// notice is drain-guard's word that node is about to be drained.
+func (f *diskHoldFixture) notice(node string, ago time.Duration) {
+	f.t.Helper()
+	dep := f.stored()
+	metav1.SetMetaDataAnnotation(&dep.ObjectMeta, placement.MovingFromAnnotation, placement.MovingFrom(node, time.Now().Add(-ago)))
+	if err := f.c.Update(context.Background(), dep); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// w9/m1194: a disk service whose node is about to be drained has its images
+// pulled elsewhere while it still serves, by a pod the scheduler places as it
+// would the instance.
+func TestDiskPrePullRunsAheadOfADrain(t *testing.T) {
+	f := newDiskHoldFixture(t)
+	started := diskPrePullCount(diskPrePullAhead)
+	f.notice("node-a", 0)
+	f.apply()
+	prePull := f.prePull()
+	if prePull == nil || !slices.Equal(diskPrePullImages(prePull), []string{"nginx:1"}) {
+		t.Fatalf("pre-pull = %v, want one of the running image", prePull)
+	}
+	spec := prePull.Spec.Template.Spec
+	for name, want := range map[string]bool{"node-a": false, "node-b": true} {
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if got := placement.NodeMatches(node, &spec); got != want {
+			t.Errorf("the pre-pull may run on %s = %t, want %t", name, got, want)
+		}
+	}
+	instance := f.stored().Spec.Template.Spec.Containers[0].Resources
+	if got := spec.Containers[0].Resources; got.Requests.Cpu().IsZero() || !equality.Semantic.DeepEqual(got, instance) {
+		t.Errorf("the pre-pull requests %v, want the instance's %v: it must land where the instance fits", got, instance)
+	}
+
+	// It ends while the instance still serves: it stays, and none follows.
+	pod := f.prePullPod(prePull, pullingState)
+	pod.Spec.NodeName = "node-b"
+	if err := f.c.Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	f.endPull(pod, pulledState)
+	f.apply()
+	f.apply()
+	if got := f.prePull(); got == nil || got.UID != prePull.UID {
+		t.Fatalf("pre-pull = %v, want the one drain-guard is reading", got)
+	}
+	if got := diskPrePullCount(diskPrePullAhead) - started; got != 1 {
+		t.Errorf("ahead count rose by %v, want 1", got)
+	}
+
+	// The drain moves the instance onto the node that has the images: no
+	// second pull starts, and the first goes once the volume has arrived.
+	f.deleteInstance(f.instance)
+	f.apply()
+	next := f.runInstance("new", "node-b", corev1.PodPending)
+	// The Deployment's status lags the move at first and still reads settled.
+	for _, available := range []int32{1, 0} {
+		dep := f.stored()
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: available}
+		f.updateStatus(dep)
+		f.apply()
+		if got := f.prePull(); got == nil || got.UID != prePull.UID {
+			t.Fatalf("with %d available: pre-pull = %v, want none started where the images are", available, got)
+		}
+	}
+	f.mount(next)
+	f.apply()
+	if f.prePull() != nil {
+		t.Error("the pre-pull outlived the move")
+	}
+}
+
+// An instance that lands elsewhere than its pre-pull has its images pulled
+// there, as on any move. The template prefers no node here, as a service never
+// deployed again since its first: only the notice says where the volume was.
+func TestDiskPrePullAheadFollowsAnInstanceThatLandsElsewhere(t *testing.T) {
+	f := newDiskHoldFixture(t)
+	f.notice("node-a", 0)
+	f.apply()
+	ahead := f.prePull()
+	pod := f.prePullPod(ahead, pullingState)
+	pod.Spec.NodeName = "node-b"
+	if err := f.c.Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	f.deleteInstance(f.instance)
+	f.runInstance("new", "node-c", corev1.PodPending)
+	f.apply()
+	if got := f.prePull(); got == nil || diskJobNode(got) != "node-c" {
+		t.Fatalf("pre-pull = %v, want node-b's replaced by one on node-c", got)
+	}
+}
+
+func TestDiskPrePullAheadStartsNone(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*diskHoldFixture)
+	}{
+		{"without a notice", func(*diskHoldFixture) {}},
+		{"for a node the instance is not on", func(f *diskHoldFixture) { f.notice("node-b", 0) }},
+		{"once the notice is old", func(f *diskHoldFixture) { f.notice("node-a", diskPrePullMoveBound+time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDiskHoldFixture(t)
+			tc.setup(f)
+			f.apply()
+			if got := f.prePull(); got != nil {
+				t.Errorf("a pre-pull started: %v", got.Spec.Template.Spec.Affinity)
+			}
+		})
+	}
 }

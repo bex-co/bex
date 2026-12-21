@@ -44,6 +44,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/apiserverhandoff"
 	"github.com/bex-co/bex/lego/operator/internal/capi"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 )
 
 // drainGuardUser is the identity the admission policy confines.
@@ -93,6 +94,16 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	for _, n := range []*corev1.Node{cpCordoned, cpServing, cpAsked, workerCordoned} {
 		must(t, admin.Create(ctx, n))
 	}
+	// w9/m1194: a node of an outgoing MachineSet, one drain-guard has marked
+	// leaving, and one it marked before Cluster API lifted its own taint.
+	leavingTaint := corev1.Taint{Key: LeavingTaint, Effect: corev1.TaintEffectNoSchedule}
+	outgoing := outdated(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "outgoing"}})
+	marked := outdated(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "marked"}})
+	marked.Spec.Taints = append(marked.Spec.Taints, leavingTaint)
+	rolledBack := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "rolled-back"}, Spec: corev1.NodeSpec{Taints: []corev1.Taint{leavingTaint}}}
+	for _, n := range []*corev1.Node{outgoing, marked, rolledBack} {
+		must(t, admin.Create(ctx, n))
+	}
 	handoffM := testMachine("handoff", false)
 	controlPlane(handoffM)
 	withHandoffHook(handoffM)
@@ -133,6 +144,27 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 		return `{"spec":{"template":{"metadata":{"annotations":{"` + key + `":"` + value + `"}}}}}`
 	}
 
+	// changeNode writes change over the node as the API server holds it: its
+	// own admission taints a node at creation.
+	changeNode := func(n *corev1.Node, change func(*corev1.Node)) func() error {
+		return func() error {
+			live := &corev1.Node{}
+			if err := admin.Get(ctx, client.ObjectKeyFromObject(n), live); err != nil {
+				return err
+			}
+			before := live.DeepCopy()
+			change(live)
+			return guard.Patch(ctx, live, client.MergeFrom(before), client.DryRunAll)
+		}
+	}
+	addTaint := func(key string, effect corev1.TaintEffect) func(*corev1.Node) {
+		return func(n *corev1.Node) {
+			n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: key, Effect: effect})
+		}
+	}
+	markLeaving := addTaint(LeavingTaint, corev1.TaintEffectNoSchedule)
+	clearLeaving := func(n *corev1.Node) { n.Spec.Taints = withoutTaint(n.Spec.Taints, LeavingTaint) }
+
 	// The policy compiles asynchronously; wait until it denies a write.
 	waitDenied(t, merge(nodeA, `{"metadata":{"labels":{"bex.co/pool":"platform"}}}`))
 
@@ -165,6 +197,22 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 		{"node: uncordon", false, merge(nodeA, `{"spec":{"unschedulable":false}}`)},
 		{"node: cordon plus a label", false, merge(nodeA, `{"metadata":{"labels":{"x":"y"}},"spec":{"unschedulable":true}}`)},
 		{"node: cordon plus a taint", false, merge(nodeA, `{"spec":{"unschedulable":true,"taints":[{"key":"x","effect":"NoSchedule"}]}}`)},
+		{"node: mark one of an outgoing MachineSet leaving", true, changeNode(outgoing, markLeaving)},
+		{"node: clear its leaving mark", true, changeNode(marked, clearLeaving)},
+		{"node: clear its leaving mark after a rollback", true, changeNode(rolledBack, clearLeaving)},
+		{"node: mark a node nothing replaces leaving", false, changeNode(nodeA, markLeaving)},
+		{"node: a leaving mark that evicts", false, changeNode(outgoing, addTaint(LeavingTaint, corev1.TaintEffectNoExecute))},
+		{"node: a leaving mark with a value", false, changeNode(outgoing, func(n *corev1.Node) {
+			markLeaving(n)
+			n.Spec.Taints[len(n.Spec.Taints)-1].Value = "x"
+		})},
+		{"node: another taint on an outgoing node", false, changeNode(outgoing, addTaint("x", corev1.TaintEffectNoSchedule))},
+		{"node: Cluster API's taint removed with the mark", false, changeNode(marked, func(n *corev1.Node) {
+			clearLeaving(n)
+			n.Spec.Taints = withoutTaint(n.Spec.Taints, OutdatedRevisionTaint)
+		})},
+		{"node: the mark plus a cordon", false, changeNode(outgoing, func(n *corev1.Node) { markLeaving(n); n.Spec.Unschedulable = true })},
+		{"node: the mark plus a label", false, changeNode(outgoing, func(n *corev1.Node) { markLeaving(n); n.Labels = map[string]string{"x": "y"} })},
 		{"node: an annotation", false, merge(nodeA, annotation("x", `"y"`))},
 		{"node: delete", false, func() error { return guard.Delete(ctx, nodeA, client.DryRunAll) }},
 		{"deployment: evacuation annotation", true, merge(dep, templateAnnotation(EvacuatedFromAnnotation, doomed))},
@@ -173,6 +221,10 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 		{"deployment: replicas", false, merge(dep, `{"spec":{"replicas":3}}`)},
 		{"deployment: image", false, merge(dep, `{"spec":{"template":{"spec":{"containers":[{"name":"app","image":"evil:1"}]}}}}`)},
 		{"deployment: an annotation", false, merge(dep, annotation("x", `"y"`))},
+		{"deployment: the notice of a move", true, merge(dep, annotation(placement.MovingFromAnnotation, `"`+placement.MovingFrom(doomed, deletedAt)+`"`))},
+		{"deployment: a notice of a move that names no time", false, merge(dep, annotation(placement.MovingFromAnnotation, `"`+doomed+`"`))},
+		{"deployment: the notice of a move plus another annotation", false, merge(dep, `{"metadata":{"annotations":{"`+placement.MovingFromAnnotation+`":"`+placement.MovingFrom(doomed, deletedAt)+`","x":"y"}}}`)},
+		{"deployment: the notice of a move on a Deployment that is not an App's", false, merge(infra, annotation(placement.MovingFromAnnotation, `"`+placement.MovingFrom(doomed, deletedAt)+`"`))},
 		{"deployment: a template finalizer", false, merge(dep, templateMetadata(`"finalizers":["bex.co/hold"]`))},
 		{"deployment: a template owner reference", false, merge(dep, templateMetadata(`"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"x","uid":"11111111-1111-1111-1111-111111111111"}]`))},
 		{"deployment: a template generateName", false, merge(dep, templateMetadata(`"generateName":"web-"`))},
@@ -213,6 +265,10 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	if got := evacuated.Spec.Template.Annotations[EvacuatedFromAnnotation]; got != doomed {
 		t.Fatalf("after evacuate the template annotation = %q, want %q", got, doomed)
 	}
+
+	// So do its own marking of an outgoing node and its notice of a disk
+	// service's move (w9/m1194).
+	checkRollWritesPass(ctx, t, admin, guard, outgoing, dep.Spec.Template)
 
 	// drain-guard's own hand-off request passes the policy too (w9/m1192).
 	liveNode := &corev1.Node{}
@@ -358,6 +414,37 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 			t.Fatal("pre-drain hook outlived DefaultMaxHold")
 		}
 	})
+}
+
+// checkRollWritesPass runs drain-guard's own writes for a roll, not hand-written
+// patches, as the identity the policy confines: the leaving mark both ways on
+// outgoing, and the notice of a disk service's move.
+func checkRollWritesPass(ctx context.Context, t *testing.T, admin, guard client.Client, outgoing *corev1.Node, template corev1.PodTemplateSpec) {
+	t.Helper()
+	for _, on := range []bool{true, false} {
+		n := &corev1.Node{}
+		must(t, admin.Get(ctx, client.ObjectKeyFromObject(outgoing), n))
+		if err := (&Reconciler{Workload: guard}).setLeaving(ctx, n, on); err != nil {
+			t.Fatalf("setLeaving %t: %v", on, err)
+		}
+		must(t, admin.Get(ctx, client.ObjectKeyFromObject(outgoing), n))
+		if hasTaint(n, LeavingTaint) != on || !hasTaint(n, OutdatedRevisionTaint) {
+			t.Fatalf("after setLeaving %t the taints are %v", on, n.Spec.Taints)
+		}
+	}
+
+	disk := deployment("disk", 0, appsv1.RecreateDeploymentStrategyType)
+	disk.Spec.Template = *template.DeepCopy()
+	disk.Spec.Template.Labels = map[string]string{appLabel: "disk"}
+	disk.ResourceVersion = ""
+	must(t, admin.Create(ctx, disk))
+	if wait, err := (&Reconciler{Workload: guard}).pullAhead(ctx, doomed, disk); err != nil || !wait {
+		t.Fatalf("pullAhead = %t, %v; want the notice given and waited for", wait, err)
+	}
+	must(t, admin.Get(ctx, client.ObjectKeyFromObject(disk), disk))
+	if from, _ := placement.ReadMovingFrom(disk.Annotations); from != doomed {
+		t.Fatalf("after pullAhead the notice names %q, want %q", from, doomed)
+	}
 }
 
 // envtestAssets finds the API server binaries `make test` downloads, or skips.

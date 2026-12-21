@@ -1,18 +1,28 @@
 # Runbook: drain-guard (node rolls hand single-instance services over)
 
-**What it is:** `bex-system/bex-drain-guard` holds a CAPI pre-drain hook on every guarded serving-pool Machine (`bex-tenant-0`, `bex-tenant-xl`, `bex-tenant-xxl`). When a Machine is deleted, it cordons the node, rolls each App whose only Ready pods are there onto another node, waits for any active cron run pods on the node to finish, and then releases the hook so CAPI drains. It does the same Deployment hand-over, without a hook, when Cluster Autoscaler marks a guarded node for removal (see below; CA already skips active cron runs via `safe-to-evict: "false"`). Design: [ADR004 § Node rolls](../ADR004-app-deployment.md#node-rolls-hand-single-instance-services-over-before-the-drain-w1m186). Board: `w1/m186`, `w1/m187`, `w35/004`.
+**What it is:** `bex-system/bex-drain-guard` holds a CAPI pre-drain hook on every guarded serving-pool Machine (`bex-tenant-0`, `bex-tenant-xl`, `bex-tenant-xxl`). When a Machine is deleted, it cordons the node, rolls each App whose only Ready pods are there onto another node, waits for any active cron run pods on the node to finish, and then releases the hook so CAPI drains. It does the same Deployment hand-over, without a hook, when Cluster Autoscaler marks a guarded node for removal (see below; CA already skips active cron runs via `safe-to-evict: "false"`). Design: [ADR004 § Node rolls](../ADR004-app-deployment.md#node-rolls-hand-single-instance-services-over-before-the-drain-w1m186). Board: `w1/m186`, `w1/m187`, `w35/004`, `w9/m1194`.
 
 ## What you will see during a roll
 
 - The deleting Machine reports that it is waiting for a pre-drain hook (`kubectl -n bex-capi get machine <m> -o yaml`, `Deleting` condition). The hook is `pre-drain.delete.hook.machine.cluster.x-k8s.io/bex-drain-guard: bex-drain-guard`.
 - The node is cordoned before CAPI drains it.
+- While a Machine of the pool is being deleted, every node the roll has still to replace carries `drain-guard.bex.co/leaving:NoSchedule`, so nothing moves onto a node that drains next (w9/m1194). It comes off when the Machine is gone. If a pod fits on no new node for 10 s, it comes off early for that drain and the log says `no surviving node has room`.
+- Each disk service on the node gains `drain-guard.bex.co/moving-from: <node>/<time>` on its Deployment. The operator answers with a `dskpul-<app>` Job that pulls the service's images onto another node, and drain-guard waits for that pull, 90 s at most. The service then goes down once, for its volume's move and its start.
 - Each handed-over App's Deployment gains `drain-guard.bex.co/evacuated-from: <node>` on its pod template. The annotation stays there, like `kubectl rollout restart`'s, and is harmless.
 - The App reconciler records the handover on `App.status.platformRedeploy` (`Started` → `Ended`), and bex-api records one `zero_downtime_redeploy_started` (`trigger: node_replacement` for a Machine roll, `node_consolidation` for a CA scale-down) and one `zero_downtime_redeploy_ended` on the service's Events feed, REST/GraphQL/MCP and subscribed webhooks (`w4/m504`). Disk-attached (`Recreate`) services record neither.
-- drain-guard logs in this order: `cordoned the node`, `starting a replacement off the node`, then `releasing the pre-drain hook: <reason>`.
+- drain-guard logs in this order: `marked a node of the outgoing MachineSet`, `cordoned the node`, `starting a replacement off the node`, `asked for a disk service's images on the node it will move to`, then `releasing the pre-drain hook: <reason>`.
+- Each hold and release is also an Event on the Machine: `DrainHeld`, then `DrainReleased` with the reason, how long the hold was, and how many disk services and datastore pods it leaves the drain to take down.
 
 ```bash
-kubectl -n bex-system logs deploy/bex-drain-guard --since=1h
+kubectl -n bex-system logs deploy/bex-drain-guard --since=1h      # Loki keeps it: {type="platform", service="drain-guard"}
+kubectl -n bex-capi get events.events.k8s.io --field-selector regarding.kind=Machine | grep Drain
 ```
+
+Prometheus scrapes `bex_drain_guard_holds_total`, `_releases_total{reason}`, `_hold_duration_seconds`, `_left_to_drain_total{kind}` and `_steering_relaxed_total` (the platform-availability dashboard's drain-guard panel).
+
+**`BexDrainGuardHoldTimedOut`** fires when a release's reason is `timeout`: the hold reached its bound, and the drain took down whatever had not moved. The log before the release names the Deployments or cron runs it waited for. Fix that service's rollout before the roll reaches the next node.
+
+To check a roll before production, run `scripts/tenant-roll-drill.sh up`, `run` and `down` on the CAPD mock. It rolls three tenant nodes under a request loop and exits 1 unless each service was disrupted at most once.
 
 ## Cluster Autoscaler scale-downs
 
@@ -31,7 +41,7 @@ drain-guard releases the hook at the latest **10 minutes** after the Machine's d
 - the Machine has no node;
 - the node is gone or not Ready;
 - every App Deployment on the node already has a Ready instance elsewhere and no cron run pod on the node is active (`Pending`/`Running`, non-deleting);
-- the only Apps there are disk-attached (`Recreate`) and no cron run is active.
+- the only Apps there are disk-attached (`Recreate`), their images are pulled elsewhere (or 15 s passed without a pull starting, 90 s without it ending, or it failed), and no cron run is active.
 
 A roll is therefore never pinned by drain-guard. The worst case is the eviction behavior from before m186 (and for a cron run still active after `--max-hold`, `w35/m933` classifies its eviction as `unsuccessful` with `reason.evicted`).
 
@@ -77,16 +87,18 @@ To check the hand-off before a production roll, run `scripts/control-plane-roll-
 
 `system:serviceaccount:bex-system:bex-drain-guard` holds the following grants, defined in `lego/operator/config/drain-guard/`:
 
-- a Role in `bex-capi`: Machines get/list/watch/patch, and no Secrets;
+- a Role in `bex-capi`: Machines get/list/watch/patch, Events create/patch, and no Secrets;
 - a ClusterRole: nodes get/list/watch/patch, pods list, deployments get/patch;
 - a Role in `default`: endpointslices list, to see a leaving API server leave the `kubernetes` Service.
 
-The fail-closed policy `bex-drain-guard-writes` (`deploy/gitops/base/drain-guard-admission.yaml`) narrows every write to four changes:
+The fail-closed policy `bex-drain-guard-writes` (`deploy/gitops/base/drain-guard-admission.yaml`) narrows every write to six changes:
 
 - its own hook annotations on a Machine (the pre-drain hook and the control-plane hand-off hook);
 - `spec.unschedulable: true` on a Node;
+- `drain-guard.bex.co/leaving:NoSchedule` on a Node that Cluster API's `outdated-revision` taint already marks, and its removal;
 - `drain-guard.bex.co/stop-apiserver`, set once to a UTC time, on a cordoned control-plane Node;
-- the evacuation annotation on a Deployment's pod template.
+- the evacuation annotation on an App Deployment's pod template;
+- `drain-guard.bex.co/moving-from` on an App's Deployment.
 
 Check it with:
 

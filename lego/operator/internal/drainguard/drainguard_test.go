@@ -30,12 +30,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/operator/internal/capi"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -122,6 +124,12 @@ func deployment(app string, replicas int32, strategy appsv1.DeploymentStrategyTy
 	}
 }
 
+// pulledAhead is dep once the hold has waited for its images as long as it may.
+func pulledAhead(dep *appsv1.Deployment) *appsv1.Deployment {
+	dep.Annotations = map[string]string{placement.MovingFromAnnotation: placement.MovingFrom(doomed, deletedAt.Add(-pullBound))}
+	return dep
+}
+
 func pod(app, name, onNode string, ready bool) *corev1.Pod {
 	status := corev1.ConditionFalse
 	if ready {
@@ -184,8 +192,9 @@ var failingList = interceptor.Funcs{
 }
 
 type fixture struct {
-	r   *Reconciler
-	now time.Time
+	r      *Reconciler
+	now    time.Time
+	events *events.FakeRecorder
 }
 
 func newFixture(t *testing.T, m *unstructured.Unstructured, objs ...client.Object) *fixture {
@@ -196,12 +205,20 @@ func newFixture(t *testing.T, m *unstructured.Unstructured, objs ...client.Objec
 // newFixtureWith wraps the workload client in funcs, to inject API failures.
 func newFixtureWith(t *testing.T, funcs interceptor.Funcs, m *unstructured.Unstructured, objs ...client.Object) *fixture {
 	t.Helper()
+	return newPoolFixture(t, funcs, []client.Object{m}, objs...)
+}
+
+// newPoolFixture is newFixtureWith for several Machines.
+func newPoolFixture(t *testing.T, funcs interceptor.Funcs, machines []client.Object, objs ...client.Object) *fixture {
+	t.Helper()
 	s := testScheme(t)
-	f := &fixture{now: deletedAt.Add(time.Minute)}
+	f := &fixture{now: deletedAt.Add(time.Minute), events: events.NewFakeRecorder(20)}
 	f.r = &Reconciler{
-		Machines: fake.NewClientBuilder().WithScheme(s).WithObjects(m).Build(),
+		Events:   f.events,
+		Machines: fake.NewClientBuilder().WithScheme(s).WithObjects(machines...).Build(),
 		Workload: fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).
 			WithIndex(&corev1.Pod{}, nodeNameField, func(o client.Object) []string { return []string{o.(*corev1.Pod).Spec.NodeName} }).
+			WithIndex(&corev1.Pod{}, podPhaseField, func(o client.Object) []string { return []string{string(o.(*corev1.Pod).Status.Phase)} }).
 			WithInterceptorFuncs(funcs).
 			Build(),
 		Selector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-tenant-0"}),
@@ -370,8 +387,8 @@ func TestReleasesWithoutHolding(t *testing.T) {
 			node(doomed, true), deployment("web", 2, appsv1.RollingUpdateDeploymentStrategyType),
 			pod("web", "web-a", doomed, true), pod("web", "web-b", spare, true),
 		}},
-		{"disk App (Recreate)", machine(doomed, withHook, deleting), []client.Object{
-			node(doomed, true), deployment("db", 1, appsv1.RecreateDeploymentStrategyType), pod("db", "db-0", doomed, true),
+		{"disk App whose images are pulled", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), pulledAhead(deployment("db", 1, appsv1.RecreateDeploymentStrategyType)), pod("db", "db-0", doomed, true),
 		}},
 		{"only a pre-deploy Job pod", machine(doomed, withHook, deleting), []client.Object{
 			node(doomed, true), deployment("web", 1, appsv1.RollingUpdateDeploymentStrategyType),

@@ -1061,6 +1061,33 @@ tests:
               summary: "The node fence cannot use its Hetzner token"
               description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
 
+  # BexDrainGuardHoldTimedOut (w9/m1194): releases whose services had moved are
+  # silent; one on the bound fires, and clears once it is 15m old.
+  - name: BexDrainGuardHoldTimedOut fires on a timeout release only
+    interval: 1m
+    input_series:
+      - series: 'bex_drain_guard_releases_total{reason="ready", job="bex-drain-guard", pod="a"}'
+        values: "0x5 1x5 2x5 3x60"
+      - series: 'bex_drain_guard_releases_total{reason="node_not_ready", job="bex-drain-guard", pod="a"}'
+        values: "0x8 1x70"
+      - series: 'bex_drain_guard_releases_total{reason="timeout", job="bex-drain-guard", pod="a"}'
+        values: "0x30 1x50"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A node was drained before its services had moved"
+              description: "drain-guard held a node's drain for its 10-minute bound and then let it go, so a service on that node may have gone down with it: a replacement never became Ready, or a cron run was still active. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. Check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
+      - eval_time: 60m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts: []
+
   # BexControlPlanePruneRefused (w10/m778): silent at zero, fires while a
   # replica keeps counting kept objects, one alert per kind and reason summed
   # over the replicas, and clears once nothing is kept any more.

@@ -945,6 +945,28 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_node_fence_.*
                     action: keep
+              # drain-guard (w9/m1194): every hold of a node's drain, why and
+              # when it was released, and what it left the drain to take down.
+              - job_name: bex-drain-guard
+                scrape_interval: 15s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-system]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_bex_co_component]
+                    action: keep
+                    regex: drain-guard
+                  # One target per pod: the metrics port, not health.
+                  - source_labels: [__meta_kubernetes_pod_container_port_name]
+                    action: keep
+                    regex: metrics
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_drain_guard_.*
+                    action: keep
               # The shared-filesystems store's agent (w6/m888,
               # lego/operator/config/sfs-store): the store volume's capacity
               # and free bytes (SfsStoreFilling) and each workspace's usage,

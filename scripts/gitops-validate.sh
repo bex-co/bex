@@ -2426,9 +2426,10 @@ if [ -f "$LOGSHIP" ]; then
   # can be read days later. Behavior test: scripts/test_log_shipper.py.
   echo "==> $LOGSHIP node capacity platform retention (w10/m1183)"
   for required in \
-    '|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*"' \
+    '|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*|bex-system;drain-guard;.*"' \
     'replacement   = "cluster-autoscaler"' \
     'replacement   = "node-fence"' \
+    'replacement   = "drain-guard"' \
     'replacement   = "caph"' \
     '(?P<klog_level>[IWEF])'; do
     grep -qF "$required" <<<"$vals" \
@@ -4174,7 +4175,10 @@ for required_drain_guard_clause in \
   "object.spec.template.metadata.?ownerReferences.orValue([])" \
   "object.spec.template.metadata.?generateName.orValue('')" \
   "object.spec.template.metadata.?name.orValue('')" \
-  "object.spec.template.metadata.?namespace.orValue('')"; do
+  "object.spec.template.metadata.?namespace.orValue('')" \
+  "t.effect == 'NoSchedule' && t.?value.orValue('') == '' &&" \
+  "oldObject.spec.?taints.orValue([]).exists(o, o.key == 'node.cluster.x-k8s.io/outdated-revision')" \
+  "variables.annotations.all(k, k == variables.movingFrom ||"; do
   grep -qF "$required_drain_guard_clause" deploy/gitops/base/drain-guard-admission.yaml || {
     echo "FAIL: drain-guard admission lost '$required_drain_guard_clause'" >&2
     fail=1

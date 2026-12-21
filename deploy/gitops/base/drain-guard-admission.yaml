@@ -9,10 +9,14 @@
 #   - Machines: add or remove its own pre-drain hook annotation, or its own
 #     pre-terminate API-server hand-off hook (w9/m1192), nothing else;
 #   - Nodes: cordon (spec.unschedulable true), nothing else; never uncordon;
+#     or put its own NoSchedule taint (drain-guard.bex.co/leaving, w9/m1194) on
+#     a node Cluster API already marks outdated, and take it off;
 #     or ask a cordoned control-plane node to stop its kube-apiserver
 #     (drain-guard.bex.co/stop-apiserver, set once to the time of asking);
 #   - Deployments: set the pod-template annotation that rolls an App off a
-#     node, on an App's Deployment only, nothing else.
+#     node, or the notice that a disk service's node is about to be drained
+#     (drain-guard.bex.co/moving-from, w9/m1194), on an App's Deployment only,
+#     nothing else.
 #
 # Every other write by it, CREATE and DELETE included, is denied.
 apiVersion: admissionregistration.k8s.io/v1
@@ -49,6 +53,10 @@ spec:
       expression: "'drain-guard.bex.co/stop-apiserver'"
     - name: evacuation
       expression: "'drain-guard.bex.co/evacuated-from'"
+    - name: leaving
+      expression: "'drain-guard.bex.co/leaving'"
+    - name: movingFrom
+      expression: "'drain-guard.bex.co/moving-from'"
     # Variables are evaluated lazily, and every use below sits behind
     # sameMetadata (UPDATE only) and a resource check, so the ones that read
     # object or oldObject need no guards of their own.
@@ -77,19 +85,37 @@ spec:
         variables.oldAnnotations.all(k, k == variables.hook || k == variables.handoffHook || k in variables.annotations) &&
         (!(variables.hook in variables.annotations) || variables.annotations[variables.hook] == 'bex-drain-guard') &&
         (!(variables.handoffHook in variables.annotations) || variables.annotations[variables.handoffHook] == 'bex-drain-guard')
-    # A cordon: unschedulable ends true, and every other spec field, label and
-    # annotation is untouched.
-    - name: nodeWrite
+    # A Node differs at most in unschedulable and its taints.
+    - name: sameNode
       expression: >-
         request.resource.resource == 'nodes' &&
         variables.sameMetadata && variables.sameAnnotations &&
-        object.spec.?unschedulable.orValue(false) &&
-        object.spec.?taints.orValue([]) == oldObject.spec.?taints.orValue([]) &&
         object.spec.?providerID.orValue('') == oldObject.spec.?providerID.orValue('') &&
         object.spec.?podCIDR.orValue('') == oldObject.spec.?podCIDR.orValue('') &&
         object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([]) &&
         has(object.spec.configSource) == has(oldObject.spec.configSource) &&
         (!has(object.spec.configSource) || object.spec.configSource == oldObject.spec.configSource)
+    # A cordon: unschedulable ends true, and every other spec field, label and
+    # annotation is untouched.
+    - name: nodeWrite
+      expression: >-
+        variables.sameNode &&
+        object.spec.?unschedulable.orValue(false) &&
+        object.spec.?taints.orValue([]) == oldObject.spec.?taints.orValue([])
+    # The leaving mark (w9/m1194): only drain-guard's own taint comes or goes, a
+    # bare NoSchedule one, and it comes only to a node of an outgoing
+    # MachineSet, which Cluster API's own taint names. Never a way to close a
+    # node that nothing is about to replace.
+    - name: nodeLeaving
+      expression: >-
+        variables.sameNode &&
+        object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false) &&
+        object.spec.?taints.orValue([]) != oldObject.spec.?taints.orValue([]) &&
+        object.spec.?taints.orValue([]).filter(t, t.key != variables.leaving) ==
+          oldObject.spec.?taints.orValue([]).filter(t, t.key != variables.leaving) &&
+        object.spec.?taints.orValue([]).filter(t, t.key == variables.leaving).all(t,
+          t.effect == 'NoSchedule' && t.?value.orValue('') == '' &&
+          oldObject.spec.?taints.orValue([]).exists(o, o.key == 'node.cluster.x-k8s.io/outdated-revision'))
     # A stop request (w9/m1192): a cordoned control-plane node gains
     # drain-guard.bex.co/stop-apiserver, set to the UTC second drain-guard
     # asked, and nothing else changes. The request is never changed or
@@ -114,8 +140,9 @@ spec:
         request.resource.resource == 'deployments' && request.operation == 'UPDATE'
           ? oldObject.spec.template.metadata.?annotations.orValue({}) : {}
     # An App's Deployment (its selector names the App, as drain-guard's own
-    # evacuation requires) may differ only in the evacuation annotation on its
-    # pod template, set to a node name; the pod spec, labels, replicas,
+    # evacuation requires) may differ only in the notice of a move among its own
+    # annotations, set to a node and a UTC second, and in the evacuation
+    # annotation on its pod template, set to a node name; the pod spec, labels, replicas,
     # selector, strategy and the template's own metadata stay as they were. The
     # template's finalizers, owner references and names are copied onto every
     # pod the Deployment makes.
@@ -123,7 +150,12 @@ spec:
       expression: >-
         request.resource.resource == 'deployments' &&
         object.spec.selector.?matchLabels['app.bex.co/app'].orValue('') == object.metadata.name &&
-        variables.sameMetadata && variables.sameAnnotations &&
+        variables.sameMetadata &&
+        variables.annotations.all(k, k == variables.movingFrom ||
+          (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
+        variables.oldAnnotations.all(k, k in variables.annotations) &&
+        (!(variables.movingFrom in variables.annotations) ||
+          variables.annotations[variables.movingFrom].matches('^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')) &&
         object.spec.replicas == oldObject.spec.replicas &&
         object.spec.selector == oldObject.spec.selector &&
         object.spec.strategy == oldObject.spec.strategy &&
@@ -144,13 +176,14 @@ spec:
         (!(variables.evacuation in variables.templateAnnotations) ||
           variables.templateAnnotations[variables.evacuation].matches('^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$'))
   validations:
-    - expression: variables.machineWrite || variables.nodeWrite || variables.nodeStopRequest || variables.deploymentWrite
+    - expression: variables.machineWrite || variables.nodeWrite || variables.nodeLeaving || variables.nodeStopRequest || variables.deploymentWrite
       reason: Forbidden
       message: >-
         drain-guard may only set or clear its pre-drain or API-server hand-off hook
-        on a Machine, cordon a Node, ask a cordoned control-plane Node to stop its
-        API server, or set drain-guard.bex.co/evacuated-from on a Deployment's pod
-        template
+        on a Machine, cordon a Node, set or clear drain-guard.bex.co/leaving on a Node
+        of an outgoing MachineSet, ask a cordoned control-plane Node to stop its
+        API server, or set drain-guard.bex.co/moving-from on an App's Deployment or
+        drain-guard.bex.co/evacuated-from on its pod template
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

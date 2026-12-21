@@ -1057,9 +1057,14 @@ func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
 	rolled := live.Spec.Template.DeepCopy()
 	rolled.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "reg-pull-" + app.Name}}
 	rolled.Labels[execution.LabelVerifyImage] = execution.VerifyImageEnabled
-	prePull, err := diskPrePullJob(app, tier, "node-a", []string{"busybox:latest", "busybox:stable"}, rolled, r.Scheme)
+	prePull, err := diskPrePullJob(app, tier, diskNodeAffinity("node-a"), []string{"busybox:latest", "busybox:stable"}, rolled, r.Scheme)
 	Expect(err).NotTo(HaveOccurred())
-	return append(workloads, hook, holder, prePull)
+	// The pre-pull ahead of a node drain (w9/m1194): the instance's own
+	// resources and placement rules, away from the node it leaves.
+	r, app = newApp("ahead", appv1alpha1.TypeWebService)
+	ahead, err := diskPrePullAheadJob(app, tier, "node-a", []string{"busybox:latest"}, rolled, r.Scheme)
+	Expect(err).NotTo(HaveOccurred())
+	return append(workloads, hook, holder, prePull, ahead)
 }
 
 // admissionEdgeCacheWorkloads is the real Deployment of a paid image-port web

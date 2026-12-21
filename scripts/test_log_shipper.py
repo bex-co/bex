@@ -670,9 +670,12 @@ class PlatformLogsTest(unittest.TestCase):
              '(resource_unavailable, 0a1b2c3d)"}'),
             (pod("bex-capi", "capi-unlisted-1", "manager", control_plane="controller-manager"),
              "m1183-unlisted-bex-capi-pod-must-not-ship"),
+            # What a node roll did (w9/m1194).
+            (pod("bex-system", "bex-drain-guard-6f5d4-mnbvc", "drain-guard", app_bex_co_component="drain-guard"),
+             '2026-12-14T05:11:07Z\tINFO\tm1194-releasing-the-pre-drain-hook\t{"reason": "ready"}'),
         ]
         actual, output = run_pipeline(self, "platform_logs", [line for _, line in pods], "platform",
-                                      relabel=("platform_pods", [meta for meta, _ in pods]), expect=12)
+                                      relabel=("platform_pods", [meta for meta, _ in pods]), expect=13)
         want = {
             pods[0][1]: ("bex-api", "bex-system", "bex-api-1", "api", "unknown"),
             pods[1][1]: ("operator", "bex-system", "bex-controller-manager-1", "manager", "error"),
@@ -688,6 +691,7 @@ class PlatformLogsTest(unittest.TestCase):
                           "clusterapi-cluster-autoscaler", "info"),
             pods[11][1]: ("node-fence", "bex-capi", "bex-node-fence-5d9c7-abcde", "fence", "info"),
             pods[12][1]: ("caph", "caph-system", "caph-controller-manager-7f9b8-zxcvb", "manager", "error"),
+            pods[14][1]: ("drain-guard", "bex-system", "bex-drain-guard-6f5d4-mnbvc", "drain-guard", "info"),
         }
         self.assertEqual(set(actual), set(want), f"unexpected platform lines:\n{output}")
         for line, (service, ns, pod_name, container, level) in want.items():

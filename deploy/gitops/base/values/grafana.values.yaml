@@ -4496,6 +4496,50 @@ dashboards:
                  "legendFormat": "limit-pass errors (15m)"
                 }
               ]
+            },
+            {
+             "id": 38,
+             "type": "timeseries",
+             "title": "drain-guard: node holds, releases by reason, left to the drain",
+             "description": "During a node roll, drain-guard (w9/m1194, docs/runbooks/drain-guard.md) holds each node's drain until its services run elsewhere. Holds and releases, over 10m: ready (everything had moved), timeout (the 10-minute bound; BexDrainGuardHoldTimedOut fires, and a service may have gone down), node_not_ready and no_node (nothing left to protect). Left to the drain: disk services and Postgres or Key Value pods, which cannot overlap two instances and go down once. Outgoing nodes reopened: drains in which a pod fitted on no new node, so replacements could land on a node the roll drains next. Mean hold: seconds from the Machine's deletion to the release. Flat at 0 between rolls.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 180 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": [
+                  {
+                   "matcher": { "id": "byFrameRefID", "options": "E" },
+                   "properties": [{ "id": "unit", "value": "s" }, { "id": "custom.axisPlacement", "value": "right" }]
+                  }
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum(increase(bex_drain_guard_holds_total[10m]))",
+                 "legendFormat": "holds"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum by (reason) (increase(bex_drain_guard_releases_total[10m]))",
+                 "legendFormat": "released: {{reason}}"
+                },
+                {
+                 "refId": "C",
+                 "expr": "sum by (kind) (increase(bex_drain_guard_left_to_drain_total[10m]))",
+                 "legendFormat": "left to the drain: {{kind}}"
+                },
+                {
+                 "refId": "D",
+                 "expr": "sum(increase(bex_drain_guard_steering_relaxed_total[10m]))",
+                 "legendFormat": "outgoing nodes reopened"
+                },
+                {
+                 "refId": "E",
+                 "expr": "sum(rate(bex_drain_guard_hold_duration_seconds_sum[10m])) / sum(rate(bex_drain_guard_hold_duration_seconds_count[10m]))",
+                 "legendFormat": "mean hold"
+                }
+              ]
             }
           ]
         }

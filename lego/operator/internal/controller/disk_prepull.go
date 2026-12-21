@@ -36,6 +36,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/placement"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -69,6 +70,14 @@ import (
 // there for every image the instance runs, which that node may lack, and the
 // pull overlaps the move (prePullOnMove). Nothing waits for it.
 //
+// When a node is about to be drained (w9/m1194), drain-guard says so on the
+// Deployment (placement.MovingFromAnnotation) and holds the drain. The Job then
+// runs ahead of the move, on whichever other node the scheduler picks for a pod
+// of the instance's size (prePullAheadOfMove), and the old instance serves
+// until the pull has ended. On a node a roll has just added, every pod's pull
+// queues behind the others', so a pull that starts with the move can outlast
+// it.
+//
 // The operator deletes the Job once the template is written and its pull has
 // ended, never while it still pulls: the kubelet serializes pulls, so the new
 // instance's pull waits for that one and then finds the layers there, where a
@@ -100,19 +109,21 @@ const (
 	diskPrePullMoveBound = time.Duration(diskHolderTTLSeconds) * time.Second
 )
 
-// What a held rollout's write waited for (diskPrePullsTotal), and moved for a
-// pre-pull started on the node a moving volume's new instance is bound to.
+// What a held rollout's write waited for (diskPrePullsTotal), moved for a
+// pre-pull started on the node a moving volume's new instance is bound to, and
+// ahead for one started before the drain that moves the instance.
 const (
 	diskPrePullPulled  = "pulled"
 	diskPrePullFailed  = "failed"
 	diskPrePullTimeout = "timeout"
 	diskPrePullRefused = "refused"
 	diskPrePullMoved   = "moved"
+	diskPrePullAhead   = "ahead"
 )
 
 var diskPrePullsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "bex_disk_prepulls_total",
-	Help: "Disk pre-pulls. A held rollout whose new template runs an image the running one does not counts what the template write waited for: pulled (every new image was on the volume's node), failed (a pull or the pre-pull's pod failed; the instance's own pull reports it), timeout (the pull was still running past its bound and goes on in the kubelet), refused (the pre-pull Job could not be created). moved counts a pre-pull started on the node a moving volume's new instance is bound to, which pulls while the volume detaches and attaches.",
+	Help: "Disk pre-pulls. A held rollout whose new template runs an image the running one does not counts what the template write waited for: pulled (every new image was on the volume's node), failed (a pull or the pre-pull's pod failed; the instance's own pull reports it), timeout (the pull was still running past its bound and goes on in the kubelet), refused (the pre-pull Job could not be created). moved counts a pre-pull started on the node a moving volume's new instance is bound to, which pulls while the volume detaches and attaches. ahead counts a pre-pull started off a node about to be drained, while the instance still serves there.",
 }, []string{"result"})
 
 func init() {
@@ -123,10 +134,10 @@ func diskPrePullName(appName string) string {
 	return appv1alpha1.DiskChildName(diskPrePullPrefix, appName)
 }
 
-// diskPrePullJob is the Job whose one pod pulls images onto node with the
-// pull credentials of template, the pod template being rolled, and runs none
-// of them. tier is that template's compute tier, whose serving pool the node
-// is in when the tier names one.
+// diskPrePullJob is the Job whose one pod pulls images onto the node affinity
+// leaves it, with the pull credentials of template, the pod template being
+// rolled, and runs none of them. tier is that template's compute tier, whose
+// serving pool the node is in when the tier names one.
 //
 // It carries template's verify-image label, so the signature webhook refuses
 // an unsigned tenant image before any node pulls it, as it does for the
@@ -134,7 +145,7 @@ func diskPrePullName(appName string) string {
 // reconciles on its pod's events, and a component label, so no instance
 // surface lists it, and never app.bex.co/app-id or the container policy label:
 // bex-operator-workloads holds it to the strict container shape.
-func diskPrePullJob(app *appv1alpha1.App, tier, node string, images []string, template *corev1.PodTemplateSpec, scheme *runtime.Scheme) (*batchv1.Job, error) {
+func diskPrePullJob(app *appv1alpha1.App, tier string, affinity *corev1.Affinity, images []string, template *corev1.PodTemplateSpec, scheme *runtime.Scheme) (*batchv1.Job, error) {
 	verify := template.Labels[execution.LabelVerifyImage] == execution.VerifyImageEnabled
 	labels := execution.PodLabels(app.Name, string(app.UID), diskPrePullComponent, "", "", verify)
 	containers := make([]corev1.Container, len(images))
@@ -161,7 +172,7 @@ func diskPrePullJob(app *appv1alpha1.App, tier, node string, images []string, te
 		EnableServiceLinks:            new(false),
 		TerminationGracePeriodSeconds: new(int64(1)),
 		ImagePullSecrets:              slices.Clone(template.Spec.ImagePullSecrets),
-		Affinity:                      diskNodeAffinity(node),
+		Affinity:                      affinity,
 		Containers:                    containers,
 	}
 	execution.TolerateServingPool(&spec, tiers.Compute.ServingPool(tier))
@@ -338,7 +349,7 @@ func (r *AppReconciler) prePullThroughHold(ctx context.Context, app *appv1alpha1
 // waits for it.
 func (r *AppReconciler) createDiskPrePull(ctx context.Context, app *appv1alpha1.App, tier, node string, images []string, template *corev1.PodTemplateSpec) diskHoldStep {
 	log := logf.FromContext(ctx).WithValues("app", app.Name, "node", node)
-	job, err := diskPrePullJob(app, tier, node, images, template, r.Scheme)
+	job, err := diskPrePullJob(app, tier, diskNodeAffinity(node), images, template, r.Scheme)
 	if err == nil {
 		err = r.Create(ctx, job)
 	}
@@ -390,25 +401,130 @@ func (r *AppReconciler) prePullOnMove(ctx context.Context, app *appv1alpha1.App,
 		return true // another lifetime's: left alone
 	case diskJobNode(prePull) == node && slices.Equal(diskPrePullImages(prePull), images):
 		return true // the move's own, pulling or pulled
+	case diskJobNode(prePull) == "" && slices.Equal(diskPrePullImages(prePull), images) && r.prePullRanOn(ctx, prePull, node):
+		return true // prePullAheadOfMove's, and the instance followed it
 	default:
 		r.endDiskJob(ctx, prePull, diskHoldEndMoved)
 	}
 	if boundFor(instance) >= diskPrePullMoveBound {
 		return true
 	}
-	job, err := diskPrePullJob(app, tier, node, images, &stored.Spec.Template, r.Scheme)
+	job, err := diskPrePullJob(app, tier, diskNodeAffinity(node), images, &stored.Spec.Template, r.Scheme)
+	r.startMovePrePull(logf.IntoContext(ctx, log.WithValues("to", node)), job, err, diskPrePullMoved)
+	return true
+}
+
+// startMovePrePull creates job, a moving instance's pre-pull, unless building it
+// failed with err, and counts it as result. Nothing depends on it: a refused one
+// leaves the instance to pull its images itself.
+func (r *AppReconciler) startMovePrePull(ctx context.Context, job *batchv1.Job, err error, result string) {
+	log := logf.FromContext(ctx).WithValues("move", result)
 	if err == nil {
 		err = r.Create(ctx, job)
 	}
 	switch {
 	case err == nil:
-		log.Info("pulling the instance's images onto the node its disk moves to", "job", job.Name, "node", node, "images", images)
-		diskPrePullsTotal.WithLabelValues(diskPrePullMoved).Inc()
+		log.Info("pulling the instance's images for its disk's move", "job", job.Name, "images", diskPrePullImages(job))
+		diskPrePullsTotal.WithLabelValues(result).Inc()
 	case !apierrors.IsAlreadyExists(err):
-		// Quota or admission: the instance pulls after the attach, as before.
-		log.Error(err, "the pre-pull onto the node the disk moves to was refused", "node", node)
+		// Quota or admission.
+		log.Error(err, "the pre-pull for the disk's move was refused")
 	}
+}
+
+// prePullAheadOfMove is the pre-pull's part of a pass that finds drain-guard's
+// notice that node, where the App's instance serves, is about to be drained.
+// It starts one pre-pull, on another node, for every image the instance runs,
+// and reports that settleDiskPrePull must leave it: drain-guard reads its pod
+// to know when to drain, and prePullOnMove, once the next instance is bound, to
+// know whether it is where the images are. From then on those two decide.
+func (r *AppReconciler) prePullAheadOfMove(ctx context.Context, app *appv1alpha1.App, tier string, prePull *batchv1.Job, stored *appsv1.Deployment, replicas int32) bool {
+	node, noticed := placement.ReadMovingFrom(stored.Annotations)
+	if node == "" || time.Since(noticed) >= diskHoldMaxAge || replicas == 0 ||
+		stored.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || !mountsDiskClaim(stored.Spec.Template.Spec, app.Name) {
+		return false
+	}
+	log := logf.FromContext(ctx).WithValues("app", app.Name, "from", node)
+	instances, err := r.currentInstances(ctx, stored)
+	if err != nil {
+		log.Error(err, "reading the instance for the disk pre-pull failed")
+		return false
+	}
+	if !slices.ContainsFunc(instances, func(pod *corev1.Pod) bool { return pod.Spec.NodeName == node }) {
+		// The move is under way until the next instance has the volume. The
+		// Deployment's status can still read settled then, and so hide the
+		// move from prePullOnMove.
+		return prePull != nil && diskJobNode(prePull) == "" && !slices.ContainsFunc(instances, volumesMounted)
+	}
+	images := podImages(&stored.Spec.Template.Spec)
+	switch {
+	case prePull == nil:
+	case !metav1.IsControlledBy(prePull, app):
+		return true // another lifetime's: left alone
+	case diskJobNode(prePull) == "" && slices.Equal(diskPrePullImages(prePull), images):
+		return true // this notice's own, pulling or pulled
+	default:
+		r.endDiskJob(ctx, prePull, diskHoldEndMoved)
+	}
+	if time.Since(noticed) >= diskPrePullMoveBound {
+		// Past the Job's TTL, as in prePullOnMove: an ended one may have been
+		// reaped, and none starts again.
+		return false
+	}
+	job, err := diskPrePullAheadJob(app, tier, node, images, &stored.Spec.Template, r.Scheme)
+	r.startMovePrePull(logf.IntoContext(ctx, log), job, err, diskPrePullAhead)
 	return true
+}
+
+// diskPrePullAheadJob is diskPrePullJob for an instance about to leave from,
+// whose next node is not known: the scheduler places the pod by the instance's
+// own rules and requests anywhere but there, and so where the instance fits.
+func diskPrePullAheadJob(app *appv1alpha1.App, tier, from string, images []string, template *corev1.PodTemplateSpec, scheme *runtime.Scheme) (*batchv1.Job, error) {
+	job, err := diskPrePullJob(app, tier, awayFromNode(template.Spec.Affinity, from), images, template, scheme)
+	if err != nil {
+		return nil, err
+	}
+	spec := &job.Spec.Template.Spec
+	spec.NodeSelector = maps.Clone(template.Spec.NodeSelector)
+	spec.Tolerations = slices.Clone(template.Spec.Tolerations)
+	for _, c := range template.Spec.Containers {
+		if c.Name == appContainerName {
+			spec.Containers[0].Resources = *c.Resources.DeepCopy()
+		}
+	}
+	return job, nil
+}
+
+// awayFromNode is affinity's required node terms, each also excluding node.
+func awayFromNode(affinity *corev1.Affinity, node string) *corev1.Affinity {
+	terms := []corev1.NodeSelectorTerm{{}}
+	if affinity != nil && affinity.NodeAffinity != nil && affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		terms = affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.DeepCopy().NodeSelectorTerms
+	}
+	for i := range terms {
+		terms[i].MatchFields = append(terms[i].MatchFields, corev1.NodeSelectorRequirement{
+			Key: placement.NodeNameField, Operator: corev1.NodeSelectorOpNotIn, Values: []string{node},
+		})
+	}
+	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: terms},
+	}}
+}
+
+// prePullRanOn reports that job's pod is or was on node.
+func (r *AppReconciler) prePullRanOn(ctx context.Context, job *batchv1.Job, node string) bool {
+	pod, err := r.prePullPod(ctx, job)
+	return err == nil && pod != nil && pod.Spec.NodeName == node
+}
+
+// prePullPod is the pod of job, a pre-pull, nil while it has none.
+func (r *AppReconciler) prePullPod(ctx context.Context, job *batchv1.Job) (*corev1.Pod, error) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(job.Namespace), client.MatchingLabels(job.Spec.Template.Labels)); err != nil {
+		logf.FromContext(ctx).Error(err, "listing the pre-pull's pod failed", "job", job.Name)
+		return nil, err
+	}
+	return jobPod(pods.Items, job), nil
 }
 
 // boundFor is how long ago pod was bound to its node, 0 when its status does
@@ -439,12 +555,8 @@ func (r *AppReconciler) settleDiskPrePull(ctx context.Context, app *appv1alpha1.
 		r.endDiskJob(ctx, prePull, diskHoldEndExpired)
 		return
 	}
-	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name, execution.LabelComponent: diskPrePullComponent}); err != nil {
-		logf.FromContext(ctx).Error(err, "listing the pre-pull's pod failed", "app", app.Name)
-		return
-	}
-	if diskPrePullState(prePull, jobPod(pods.Items, prePull)) != prePullPulling {
+	pod, err := r.prePullPod(ctx, prePull)
+	if err == nil && diskPrePullState(prePull, pod) != prePullPulling {
 		r.endDiskJob(ctx, prePull, diskHoldEndFinished)
 	}
 }

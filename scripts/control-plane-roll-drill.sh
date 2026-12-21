@@ -51,62 +51,13 @@ DRILL_TIMEOUT="${DRILL_TIMEOUT:-2400}"
 DRILL_MAX_GAP="${DRILL_MAX_GAP:-20}"
 # Kubeconfigs and run records, outside the repository.
 state="${DRILL_STATE:-$HOME/.cache/bex/control-plane-roll-drill/$DRILL_CLUSTER}"
-MGMT_KUBECONFIG="$state/mgmt.kubeconfig"
-WL_KUBECONFIG="$state/workload.kubeconfig"
 WEB_NS=drill
-CALICO=https://raw.githubusercontent.com/projectcalico/calico/v3.28.2/manifests/calico.yaml
-AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.53
 CURL=curlimages/curl:8.11.1
 STALE_HOOK=pre-terminate.delete.hook.machine.cluster.x-k8s.io/drill-stale-apiserver
 HANDOFF_HOOK=pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff
 guard_pid=""
-
-log() { printf '%s %s\n' "$(date -u +%T)" "$*" >&2; }
-die() { log "error: $*"; exit 1; }
-mgmt() { kubectl --kubeconfig "$MGMT_KUBECONFIG" "$@"; }
-wl() { kubectl --kubeconfig "$WL_KUBECONFIG" --request-timeout="${WL_TIMEOUT:-10s}" "$@"; }
-
-refresh_mgmt() {
-  mkdir -p "$state"
-  kind get kubeconfig --name bex-mgmt >"$state/mgmt.tmp" || die "no bex-mgmt kind cluster: run scripts/mock-cluster.sh first"
-  chmod 600 "$state/mgmt.tmp"
-  mv "$state/mgmt.tmp" "$MGMT_KUBECONFIG"
-}
-
-# publish_kubeconfig points the workload kubeconfig at the load balancer's
-# host-published port: CAPD's internal addresses are not reachable from here.
-publish_kubeconfig() {
-  local port
-  port=$(docker port "$DRILL_CLUSTER-lb" 6443/tcp | head -1 | sed 's/.*://')
-  [ -n "$port" ] || die "no published port on $DRILL_CLUSTER-lb"
-  mgmt -n "$DRILL_NS" get secret "$DRILL_CLUSTER-kubeconfig" -o jsonpath='{.data.value}' | base64 -d |
-    sed -E "s#server: https://[^ ]+#server: https://127.0.0.1:$port#" >"$state/workload.tmp"
-  chmod 600 "$state/workload.tmp"
-  mv "$state/workload.tmp" "$WL_KUBECONFIG"
-}
-
-wait_for() { # <seconds> <what> <command...>
-  local deadline=$(($(date +%s) + $1)) what=$2
-  shift 2
-  until "$@" >/dev/null 2>&1; do
-    [ "$(date +%s)" -lt "$deadline" ] || die "timed out waiting for $what"
-    sleep 5
-  done
-}
-
-# approve_serving_certs approves pending kubelet serving-certificate requests:
-# the quick-start kubelets rotate their serving certificates (w2/m81), and
-# until one is issued nothing reaches that kubelet, KCP's etcd checks through
-# it included. scripts/mock-cluster.sh installs kubelet-csr-approver for this;
-# the drill's nodes come and go too fast to wait for a chart.
-approve_serving_certs() {
-  local csr
-  for csr in $(wl get csr -o json 2>/dev/null | jq -r '.items[]
-      | select(.spec.signerName == "kubernetes.io/kubelet-serving" and ((.status.conditions // []) | length) == 0)
-      | .metadata.name'); do
-    wl certificate approve "$csr" >/dev/null 2>&1 || true
-  done
-}
+# shellcheck source=scripts/lib/capd-drill.sh
+. scripts/lib/capd-drill.sh
 
 nodes_ready() {
   approve_serving_certs
@@ -191,13 +142,7 @@ EOF
   local dc
   dc=$(mgmt -n "$DRILL_NS" get dockercluster -l "cluster.x-k8s.io/cluster-name=$DRILL_CLUSTER" -o name | head -1)
   mgmt -n "$DRILL_NS" patch "$dc" --type merge -p "{\"spec\":{\"loadBalancer\":{\"customHAProxyConfigTemplateRef\":{\"name\":\"$DRILL_CLUSTER-haproxy-tcp\"}}}}" >/dev/null
-  log "waiting for the control plane (several minutes)"
-  wait_for 1200 "the kubeconfig secret" mgmt -n "$DRILL_NS" get secret "$DRILL_CLUSTER-kubeconfig"
-  wait_for 600 "the load balancer" docker port "$DRILL_CLUSTER-lb" 6443/tcp
-  publish_kubeconfig
-  wait_for 600 "the API" wl get --raw /readyz
-  log "installing Calico"
-  wl apply -f "$CALICO" >/dev/null
+  cluster_api_up
   wait_for 1500 "five Ready nodes" nodes_ready
   log "deploying the web workload"
   wl apply -f - >/dev/null <<EOF
@@ -368,7 +313,7 @@ run() {
     KUBECONFIG="$WL_KUBECONFIG" "$out/drain-guard" --capi-kubeconfig="$MGMT_KUBECONFIG" --machine-namespace="$DRILL_NS" \
       --machine-selector='bex.co/drill-guards=none' \
       --control-plane-selector="cluster.x-k8s.io/cluster-name=$DRILL_CLUSTER,cluster.x-k8s.io/control-plane" \
-      --health-probe-bind-address=0 >"$out/drain-guard.log" 2>&1 &
+      --health-probe-bind-address=0 --metrics-bind-address=0 >"$out/drain-guard.log" 2>&1 &
     guard_pid=$!
     # drain-guard hooks the control-plane Machines before the roll starts.
     wait_for 120 "the hand-off hook on every control-plane Machine" sh -c \

@@ -169,6 +169,9 @@
 # beside the ~3 GB every other stream keeps.
 # The SSH gateway and opensandbox-system ship with the other platform pods.
 #
+# DRAIN-GUARD (w9/m1194), service=drain-guard in bex-system: what each node roll
+# held, handed over and left to its drain.
+#
 # NODE CAPACITY PATH (w10/m1183): the cluster autoscaler
 # (service=cluster-autoscaler) and the node fence (service=node-fence) in
 # bex-capi, and CAPH in caph-system (service=caph), ship with the platform
@@ -547,13 +550,15 @@ spec:
                 // run the agent sandboxes. And the node capacity path
                 // (w10/m1183, NODE CAPACITY PATH above): the cluster
                 // autoscaler and the node fence in bex-capi, and every
-                // caph-system pod. Closed service= vocabulary is stamped
-                // below; bex-system's other components (activator, proxies,
+                // caph-system pod. And drain-guard (w9/m1194), whose holds
+                // and releases explain what a node roll did to a service.
+                // Closed service= vocabulary is stamped below; bex-system's
+                // other components (activator, proxies,
                 // egress meter) stay out.
                 rule {
                   source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_bex_co_component", "__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_control_plane"]
                   separator     = ";"
-                  regex         = "dashboard;.*|bex-registry;.*|bex-system;static-server;.*|bex-system;;bex-api;.*|bex-system;;[^;]*;controller-manager|bex-system;;bex-ssh-gateway;.*|opensandbox-system;.*|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*"
+                  regex         = "dashboard;.*|bex-registry;.*|bex-system;static-server;.*|bex-system;;bex-api;.*|bex-system;;[^;]*;controller-manager|bex-system;;bex-ssh-gateway;.*|opensandbox-system;.*|bex-capi;;clusterapi-cluster-autoscaler;.*|bex-capi;node-fence;.*|caph-system;.*|bex-system;drain-guard;.*"
                   action        = "keep"
                 }
                 rule {
@@ -619,6 +624,13 @@ spec:
                   regex         = "bex-capi;node-fence"
                   target_label  = "service"
                   replacement   = "node-fence"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_bex_co_component"]
+                  separator     = ";"
+                  regex         = "bex-system;drain-guard"
+                  target_label  = "service"
+                  replacement   = "drain-guard"
                 }
                 rule {
                   source_labels = ["__meta_kubernetes_namespace"]

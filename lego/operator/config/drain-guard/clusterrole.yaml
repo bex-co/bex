@@ -1,21 +1,25 @@
 # Workload-side rights. The admission policy
 # deploy/gitops/base/drain-guard-admission.yaml narrows the two patches to a
-# cordon and the evacuation annotation, whatever these rules grow into.
+# cordon, the leaving taint, the evacuation annotation and the notice of a disk
+# service's move, whatever these rules grow into.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: bex-drain-guard
 rules:
-  # Read the deleting Machine's node; cordon it so replacements land elsewhere.
+  # Read the deleting Machine's node; cordon it so replacements land elsewhere,
+  # and taint the other nodes the same roll will replace (w9/m1194).
   # Watch nodes for Cluster Autoscaler's removal taint (w1/m187).
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch", "patch"]
-  # Find the App pods on that node and whether each App is Ready elsewhere.
+  # Find the App pods on that node, whether each App is Ready elsewhere, and
+  # whether a disk service's images are pulled there yet.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
-  # Roll an App off the node through its pod template annotation.
+  # Roll an App off the node through its pod template annotation, or give the
+  # operator notice of a disk service's move.
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "patch"]
