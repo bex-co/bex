@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,9 +40,12 @@ import (
 
 func bandwidthGranularityService(t *testing.T) (*Service, *[]RequestMetricsRequest) {
 	t.Helper()
+	var mu sync.Mutex // the traffic types are read at once
 	var got []RequestMetricsRequest
 	src := func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		mu.Lock()
 		got = append(got, req)
+		mu.Unlock()
 		return []MetricSeries{{Unit: unitBytes, Points: []MetricPoint{{Timestamp: "2026-10-10T16:15:00Z", Value: 245}}}}, nil
 	}
 	return newService(nil, src, sampleApp("web")), &got

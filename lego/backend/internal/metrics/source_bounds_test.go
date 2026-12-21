@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 )
 
 func oversizedBody(w http.ResponseWriter) {
@@ -51,7 +52,7 @@ func TestPrometheusSourceRejectsOversizedResponse(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { oversizedBody(w) }))
 	defer srv.Close()
 
-	src := NewPrometheusRequestSource(srv.URL, srv.Client())
+	src := NewPrometheusRequestSource(srv.URL, srv.Client(), egressquery.NewReader(srv.URL, srv.Client()))
 	_, err := src(context.Background(), RequestMetricsRequest{
 		App: "web", Routers: []string{"default-web-web-onbex-co@kubernetes"}, Metric: MetricHTTPRequests,
 		Start: time.Now().Add(-time.Minute), End: time.Now(), Resolution: time.Minute,

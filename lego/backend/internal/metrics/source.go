@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -81,9 +82,37 @@ const LabelResource = "resource"
 // stays distinguishable after the per-metric results are concatenated.
 const LabelMetric = "metric"
 
+// maxConcurrentSourceReads bounds the egress sources one bandwidth read asks
+// Prometheus about at once: a web service has three.
+const maxConcurrentSourceReads = 3
+
+// readSources reads each of one bandwidth read's sources, at most
+// maxConcurrentSourceReads at once, so the read waits for its slowest source
+// and not for all of them in turn. The answers are in the sources' order and
+// the error is the first source's that failed, as one after another they were.
+func readSources[S, R any](sources []S, read func(S) (R, error)) ([]R, error) {
+	out, errs := make([]R, len(sources)), make([]error, len(sources))
+	var g errgroup.Group
+	g.SetLimit(maxConcurrentSourceReads)
+	for i, source := range sources {
+		g.Go(func() error {
+			out[i], errs[i] = read(source)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // NewPrometheusRequestSource returns the production RequestMetricsSource, backed
-// by a Prometheus range query over Traefik's metrics.
-func NewPrometheusRequestSource(base string, hc *http.Client) RequestMetricsSource {
+// by a Prometheus range query over Traefik's metrics. egress judges a bandwidth
+// read's sources.
+func NewPrometheusRequestSource(base string, hc *http.Client, egress *egressquery.Reader) RequestMetricsSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
@@ -103,13 +132,15 @@ func NewPrometheusRequestSource(base string, hc *http.Client) RequestMetricsSour
 			// rejects the whole window — the series is served and the failing
 			// sources travel as the degraded_sources label so clients can
 			// annotate. The usage rollup keeps the strict gate.
-			seconds := int64(end.Sub(req.Start) / time.Second)
-			for _, spec := range bandwidthSpecs(req) {
-				health, err := egressquery.Instant(ctx, hc, base, egressquery.Health(spec, seconds), end)
-				if err != nil {
-					return nil, err
-				}
-				if health < 1 {
+			specs := bandwidthSpecs(req)
+			healthy, err := readSources(specs, func(spec egressquery.Spec) (bool, error) {
+				return egress.Healthy(ctx, spec, end.Sub(req.Start), end)
+			})
+			if err != nil {
+				return nil, err
+			}
+			for i, spec := range specs {
+				if !healthy[i] {
 					degraded = append(degraded, string(spec.Source))
 				}
 			}
@@ -694,7 +725,7 @@ type promRangeResponse struct {
 	} `json:"data"`
 }
 
-// --- Month-to-date bandwidth: a Prometheus increase() instant query ---
+// --- Month-to-date bandwidth ---
 
 // NewMonthToDateBandwidthSource returns the production composed egress
 // source. Best-effort (ADR023 § Observability reads vs billing reads, w1/m50):
@@ -702,37 +733,35 @@ type promRangeResponse struct {
 // recorded — chart-grade, not billing-grade — and is named in the returned
 // degraded list instead of rejecting the whole month. A Postgres's or Key
 // Value's proxy egress is its NAT category (w6/m868).
-func NewMonthToDateBandwidthSource(base string, hc *http.Client) MonthToDateBandwidthSource {
-	if hc == nil {
-		hc = core.UpstreamClient
+func NewMonthToDateBandwidthSource(egress *egressquery.Reader) MonthToDateBandwidthSource {
+	type month struct {
+		bytes   float64
+		healthy bool
 	}
-	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, specs []egressquery.Spec, since, at time.Time) (BandwidthBytes, []string, error) {
-		elapsed := at.Sub(since)
-		if elapsed <= 0 {
+		if !at.After(since) {
 			return BandwidthBytes{}, nil, nil
+		}
+		months, err := readSources(specs, func(spec egressquery.Spec) (m month, err error) {
+			m.bytes, m.healthy, err = egress.MonthToDate(ctx, spec, since, at)
+			return m, err
+		})
+		if err != nil {
+			return BandwidthBytes{}, nil, err
 		}
 		var out BandwidthBytes
 		var degraded []string
-		for _, spec := range specs {
-			health, err := egressquery.Instant(ctx, hc, base, egressquery.Health(spec, int64(elapsed/time.Second)), at)
-			if err != nil {
-				return BandwidthBytes{}, nil, err
-			}
-			if health < 1 {
+		for i, spec := range specs {
+			if !months[i].healthy {
 				degraded = append(degraded, string(spec.Source))
-			}
-			value, err := monthToDateIncrease(ctx, hc, base, spec, since, at)
-			if err != nil {
-				return BandwidthBytes{}, nil, err
 			}
 			switch spec.Source {
 			case egressquery.HTTP:
-				out.HTTP += value
+				out.HTTP += months[i].bytes
 			case egressquery.Direct, egressquery.Postgres, egressquery.KeyValue:
-				out.NAT += value
+				out.NAT += months[i].bytes
 			case egressquery.WebSocket:
-				out.WebSocket += value
+				out.WebSocket += months[i].bytes
 			}
 		}
 		return out, degraded, nil
@@ -1104,34 +1133,4 @@ func parsePromMatrix(pr promRangeResponse) ([]MetricSeries, error) {
 		out = append(out, MetricSeries{Labels: labels, Points: points})
 	}
 	return out, nil
-}
-
-// monthToDateIncrease reads one source's bytes over [since, at] as the whole
-// UTC hours that have ended (each a fixed window, so their sum never shrinks
-// between reads) plus the current partial hour. One increase() over the whole
-// window extrapolates across a span that grows with every read, which made a
-// flat counter's month-to-date figure go down for an App created this month
-// (w4/468). The current hour is an exact counter delta, not increase(), which
-// still extrapolated over a window that grows with every read (w4/477); a
-// window inside a single hour is just that delta.
-func monthToDateIncrease(ctx context.Context, hc *http.Client, base string, spec egressquery.Spec, since, at time.Time) (float64, error) {
-	hourStart := at.Truncate(time.Hour)
-	firstHour := since.Truncate(time.Hour)
-	if !hourStart.After(firstHour) {
-		return egressquery.Instant(ctx, hc, base, egressquery.ExactDelta(spec, int64(at.Sub(since)/time.Second)), at)
-	}
-	hours := int64(hourStart.Sub(firstHour) / time.Hour)
-	completed, err := egressquery.Instant(ctx, hc, base, egressquery.CompletedHoursIncrease(spec, hours), hourStart)
-	if err != nil {
-		return 0, err
-	}
-	partial := int64(at.Sub(hourStart) / time.Second)
-	if partial <= 0 {
-		return completed, nil
-	}
-	current, err := egressquery.Instant(ctx, hc, base, egressquery.ExactDelta(spec, partial), at)
-	if err != nil {
-		return 0, err
-	}
-	return completed + current, nil
 }

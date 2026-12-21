@@ -62,6 +62,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/cliauth"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/highegress"
@@ -958,10 +959,13 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 	// unreachable surfaces the query error, it does not silently fall back).
 	promURL := cfg.PromURL
 	if promURL != "" {
-		deps.RequestMetrics = metrics.NewPrometheusRequestSource(promURL, nil)
+		// One reader, so the bandwidth chart and the month-to-date figure share
+		// the hours either has read.
+		egress := egressquery.NewReader(promURL, nil)
+		deps.RequestMetrics = metrics.NewPrometheusRequestSource(promURL, nil, egress)
 		deps.ResourceMetricsRange = metrics.NewPrometheusResourceSource(promURL, nil)
 		deps.ResourceLimitRange = metrics.NewPrometheusResourceLimitSource(promURL, nil)
-		deps.MonthToDateBandwidth = metrics.NewMonthToDateBandwidthSource(promURL, nil)
+		deps.MonthToDateBandwidth = metrics.NewMonthToDateBandwidthSource(egress)
 		deps.MetricsFilterValues = metrics.NewPrometheusFilterValuesSource(promURL, nil)
 		deps.InstanceFilterValues = metrics.NewPrometheusInstanceFilterValuesSource(promURL, nil)
 		// Datastore metrics (w3/m10): PVC usage (kubelet, already scraped

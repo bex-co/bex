@@ -19,10 +19,14 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,30 +40,122 @@ import (
 // "egress source X unhealthy" error. The billing rollup's strict refusal is
 // pinned separately by usage's TestQueryEgressBytesRejectsPartialSourceHealth.
 
-// bandwidthFakeProm serves health instants per source and a fixed matrix for
-// the range query. A health query reads 0 when it contains any of unhealthy:
-// an `up{job="…"}` selector, or the direct meter's health metric (its query has
-// no up term, w4/442).
-func bandwidthFakeProm(t *testing.T, unhealthy ...string) (*httptest.Server, *[]string) {
-	t.Helper()
-	var queries []string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query().Get("query")
-		queries = append(queries, query)
-		if strings.HasSuffix(r.URL.Path, "/query_range") {
-			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[1000000,"42"]]}]}}`))
-			return
+// egressProm is a Prometheus for one web service's egress. Each source sent
+// egressPromHour in every ended hour and egressPromCurrent in the one in
+// progress, and a chart's range query reads 42 at its first step. A source is unhealthy when a query
+// that judges it reads any of unhealthy: an `up{job="…"}` selector, or the
+// direct meter's health metric (its query has no up term, w4/442).
+type egressProm struct {
+	unhealthy []string
+	// before, when set, runs ahead of each answer; a status it returns is
+	// answered instead.
+	before func(query string) (status int)
+
+	mu      sync.Mutex
+	queries []egressPromQuery
+}
+
+type egressPromQuery struct {
+	query            string
+	start, end, step int64 // step is 0 for an instant query, evaluated at end
+}
+
+const (
+	egressPromHour    = 4 << 20 // bytes a source sent in each ended hour
+	egressPromCurrent = 1 << 20 // and so far in the hour in progress
+)
+
+var egressPromTerm = regexp.MustCompile(`"term", "(\w+)"`)
+
+func (p *egressProm) RoundTrip(r *http.Request) (*http.Response, error) {
+	params := r.URL.Query()
+	number := func(name string) int64 {
+		n, _ := strconv.ParseInt(params.Get(name), 10, 64)
+		return n
+	}
+	q := egressPromQuery{query: params.Get("query"), end: number("time")}
+	if strings.HasSuffix(r.URL.Path, "/query_range") {
+		q = egressPromQuery{query: q.query, start: number("start"), end: number("end"), step: number("step")}
+	}
+	p.mu.Lock()
+	p.queries = append(p.queries, q)
+	p.mu.Unlock()
+	reply := func(status int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	}
+	if p.before != nil {
+		if status := p.before(q.query); status != 0 {
+			return reply(status, "")
 		}
-		value := "1"
-		for _, marker := range unhealthy {
-			// `up{job="traefik"}` must not match `up{job="traefik-websocket-meter"}`.
-			if strings.Contains(query, marker) {
-				value = "0"
+	}
+	var result []string
+	for metric, value := range p.answer(q) {
+		if q.step == 0 {
+			result = append(result, fmt.Sprintf(`{"metric":%s,"value":[%d,"%d"]}`, metric, q.end, value))
+			continue
+		}
+		var points []string
+		for at := q.start; at <= q.end; at += q.step {
+			points = append(points, fmt.Sprintf(`[%d,"%d"]`, at, value))
+			if q.step != 3600 {
+				break // a chart's
 			}
 		}
-		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"value":[0,"` + value + `"]}]}}`))
-	}))
-	return ts, &queries
+		result = append(result, fmt.Sprintf(`{"metric":%s,"values":[%s]}`, metric, strings.Join(points, ",")))
+	}
+	kind := map[bool]string{true: "vector", false: "matrix"}[q.step == 0]
+	return reply(http.StatusOK, fmt.Sprintf(`{"status":"success","data":{"resultType":%q,"result":[%s]}}`, kind, strings.Join(result, ",")))
+}
+
+// answer is each answered series' value, by its labels as JSON.
+func (p *egressProm) answer(q egressPromQuery) map[string]int {
+	// `up{job="traefik"}` must not match `up{job="traefik-websocket-meter"}`.
+	unhealthy := slices.ContainsFunc(p.unhealthy, func(marker string) bool { return strings.Contains(q.query, marker) })
+	terms := egressPromTerm.FindAllStringSubmatch(q.query, -1)
+	switch {
+	case len(terms) > 0:
+		out := map[string]int{}
+		for _, m := range terms {
+			labels := fmt.Sprintf(`{"term":%q,"instance":"a"}`, m[1])
+			switch m[1] {
+			case "up", "health":
+				out[labels] = 240
+			case "holder":
+				out[labels] = 1
+			case "start", "loss":
+				out[labels] = 0
+			case "beside":
+				out[labels] = egressPromCurrent
+			case "low":
+				if unhealthy {
+					out[labels] = 0
+				}
+			}
+		}
+		return out
+	case q.step != 0 && q.step != 3600:
+		return map[string]int{`{}`: 42}
+	case strings.Contains(q.query, "clamp_min("):
+		return map[string]int{`{}`: egressPromCurrent}
+	case strings.Contains(q.query, "min_over_time("): // a health product
+		return map[string]int{`{}`: map[bool]int{false: 1}[unhealthy]}
+	default:
+		return map[string]int{`{}`: egressPromHour}
+	}
+}
+
+func (p *egressProm) asked() []egressPromQuery {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.queries)
+}
+
+// sources are the production bandwidth sources over p, sharing a reader as
+// bex-api's do.
+func (p *egressProm) sources() (RequestMetricsSource, MonthToDateBandwidthSource) {
+	hc := &http.Client{Transport: p}
+	reader := egressquery.NewReader("http://prometheus", hc)
+	return NewPrometheusRequestSource("http://prometheus", hc, reader), NewMonthToDateBandwidthSource(reader)
 }
 
 func bandwidthReq() RequestMetricsRequest {
@@ -71,10 +167,9 @@ func bandwidthReq() RequestMetricsRequest {
 }
 
 func TestBandwidthServesSeriesWithDegradedSourceLabel(t *testing.T) {
-	ts, queries := bandwidthFakeProm(t, "bex_egress_meter_healthy")
-	defer ts.Close()
-
-	series, err := NewPrometheusRequestSource(ts.URL, ts.Client())(context.Background(), bandwidthReq())
+	prom := &egressProm{unhealthy: []string{"bex_egress_meter_healthy"}}
+	chart, _ := prom.sources()
+	series, err := chart(context.Background(), bandwidthReq())
 	if err != nil {
 		t.Fatalf("degraded source must not error the read: %v", err)
 	}
@@ -84,16 +179,16 @@ func TestBandwidthServesSeriesWithDegradedSourceLabel(t *testing.T) {
 	if got := series[0].Labels[LabelDegradedSources]; got != "direct" {
 		t.Fatalf("degraded_sources label: got %q want %q", got, "direct")
 	}
-	if joined := strings.Join(*queries, "\n"); !strings.Contains(joined, "traefik_router_responses_bytes_total") {
-		t.Fatalf("the range query must still run: %q", joined)
+	if !slices.ContainsFunc(prom.asked(), func(q egressPromQuery) bool {
+		return q.step == 300 && strings.Contains(q.query, "traefik_router_responses_bytes_total")
+	}) {
+		t.Fatalf("the range query must still run: %+v", prom.asked())
 	}
 }
 
 func TestBandwidthHealthyWindowCarriesNoDegradedLabel(t *testing.T) {
-	ts, _ := bandwidthFakeProm(t)
-	defer ts.Close()
-
-	series, err := NewPrometheusRequestSource(ts.URL, ts.Client())(context.Background(), bandwidthReq())
+	chart, _ := (&egressProm{}).sources()
+	series, err := chart(context.Background(), bandwidthReq())
 	if err != nil || len(series) != 1 {
 		t.Fatalf("healthy roundtrip: %v %+v", err, series)
 	}
@@ -122,7 +217,7 @@ func TestMonthToDateBandwidthSourceBestEffortOnUnhealthySource(t *testing.T) {
 
 	// Inside one UTC hour: a single exact delta per source, whatever the clock says.
 	now := time.Date(2026, 11, 4, 10, 40, 0, 0, time.UTC)
-	value, degraded, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(
+	value, degraded, err := NewMonthToDateBandwidthSource(egressquery.NewReader(ts.URL, ts.Client()))(
 		context.Background(), egressquery.App("srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true), now.Add(-30*time.Minute), now)
 	if err != nil {
 		t.Fatalf("degraded source must not error month-to-date: %v", err)
@@ -143,6 +238,7 @@ func TestMonthToDateBandwidthSourceBestEffortOnUnhealthySource(t *testing.T) {
 // It records each instant's time and the range's end.
 func futurePromFake(t *testing.T) (*httptest.Server, *[]int64, *int64) {
 	t.Helper()
+	var mu sync.Mutex // the sources are judged at once
 	var instants []int64
 	var rangeEnd int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +260,9 @@ func futurePromFake(t *testing.T) (*httptest.Server, *[]int64, *int64) {
 			return
 		}
 		at, _ := strconv.ParseInt(q.Get("time"), 10, 64)
+		mu.Lock()
 		instants = append(instants, at)
+		mu.Unlock()
 		value := "1"
 		if at > now {
 			value = "0"
@@ -181,7 +279,7 @@ func futurePromFake(t *testing.T) (*httptest.Server, *[]int64, *int64) {
 func TestBandwidthWindowEndingAfterNowReadsUpToNow(t *testing.T) {
 	ts, instants, rangeEnd := futurePromFake(t)
 	defer ts.Close()
-	src := NewPrometheusRequestSource(ts.URL, ts.Client())
+	src := NewPrometheusRequestSource(ts.URL, ts.Client(), egressquery.NewReader(ts.URL, ts.Client()))
 	req := bandwidthReq()
 	before := time.Now()
 	req.Start, req.End, req.Resolution = before.Add(-5*time.Minute), before.Add(15*time.Minute), time.Minute

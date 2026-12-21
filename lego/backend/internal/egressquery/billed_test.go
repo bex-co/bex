@@ -215,9 +215,6 @@ func TestBilledOnPrometheus(t *testing.T) {
 						}
 					})},
 					[]expect{{Health(spec, 3600), "0"}}},
-				{"the month-to-date read sums the billed hours", "", always("1"),
-					map[string]string{"": session},
-					[]expect{{CompletedHoursIncrease(spec, 2), "52000"}}},
 			}
 			// onTarget adds the scrape target's labels, and a counter's base
 			// labels, to a selector made only of equality matchers, so it can

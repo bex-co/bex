@@ -732,7 +732,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolv
 	for _, res := range resolved.IDs {
 		var series []QuantileSeries
 		if isBandwidth {
-			series, err = s.graphQLBandwidth(core.WithAuditVerb(ctx, AuditVerbMetrics), q, res, in.byTrafficSource, completeThrough)
+			series, err = s.graphQLBandwidth(ctx, q, res, in.byTrafficSource, completeThrough)
 		} else {
 			series, err = s.readGraphQLResource(ctx, q, res)
 		}

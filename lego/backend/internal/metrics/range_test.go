@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -380,11 +381,11 @@ func TestPrometheusSourcesEndAtNow(t *testing.T) {
 				Namespace: "default", App: "web", Metric: MetricMemory, Start: start, End: end, Resolution: time.Minute})
 		}},
 		{"http_requests", func(start, end time.Time) ([]MetricSeries, error) {
-			return NewPrometheusRequestSource(base, hc)(context.Background(), RequestMetricsRequest{
+			return NewPrometheusRequestSource(base, hc, egressquery.NewReader(base, hc))(context.Background(), RequestMetricsRequest{
 				App: "web", Routers: routers, Metric: MetricHTTPRequests, Start: start, End: end, Resolution: time.Minute})
 		}},
 		{"http_latency", func(start, end time.Time) ([]MetricSeries, error) {
-			return NewPrometheusRequestSource(base, hc)(context.Background(), RequestMetricsRequest{
+			return NewPrometheusRequestSource(base, hc, egressquery.NewReader(base, hc))(context.Background(), RequestMetricsRequest{
 				App: "web", Routers: routers, Metric: MetricHTTPLatency, Quantile: 0.95, Start: start, End: end, Resolution: time.Minute})
 		}},
 		{"disk_usage", func(start, end time.Time) ([]MetricSeries, error) {

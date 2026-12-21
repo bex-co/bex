@@ -116,6 +116,7 @@ const trafficDirectionEgress = "egress"
 // graphQLBandwidth reads one resource after the requested window has been
 // checked and capped. Only enriched reads label their individual traffic types.
 func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res string, enriched bool, completeThrough time.Time) ([]QuantileSeries, error) {
+	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
 	sources := []string{""}
 	datastore := isDatastoreResource(res)
 	if enriched {
@@ -124,20 +125,20 @@ func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res strin
 			sources = []string{trafficSourceNAT}
 		}
 	}
-	out := []QuantileSeries{}
-	for _, source := range sources {
-		var series []MetricSeries
-		var err error
+	reads, err := readSources(sources, func(source string) ([]MetricSeries, error) {
 		if datastore {
-			series, err = s.datastoreAppMetricInWindow(ctx, q, res)
-		} else {
-			q.App, q.BandwidthSource = res, source
-			series, err = s.metricsInWindow(ctx, q)
+			return s.datastoreAppMetricInWindow(ctx, q, res)
 		}
-		if err != nil {
-			return nil, err
-		}
-		for _, ser := range series {
+		read := q
+		read.App, read.BandwidthSource = res, source
+		return s.metricsInWindow(ctx, read)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []QuantileSeries{}
+	for i, source := range sources {
+		for _, ser := range reads[i] {
 			if enriched {
 				ser.SetLabel(LabelTrafficSource, source)
 				ser.SetLabel(LabelTrafficDirection, trafficDirectionEgress)

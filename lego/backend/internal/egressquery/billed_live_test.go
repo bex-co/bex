@@ -245,6 +245,80 @@ func TestTargetHealthOnRecordedHours(t *testing.T) {
 	}
 }
 
+// TestReaderOnRecordedHours reads services' months, weeks and 30-day charts
+// from a live Prometheus, read-only, both ways at one instant: in one query per
+// figure over the whole window, as bex-api did before w27/m1134, and through a
+// Reader. It fails when the bytes or a source's health differ, and logs how
+// long each took: the queries one after another, a Reader's first read and its
+// second.
+//
+// Name each service with its Traefik routers, and an instant for the figures
+// to be of (the default is a minute ago). Run it with a port-forward to the
+// production Prometheus:
+//
+//	BEX_TEST_EGRESS_PROM_URL=http://127.0.0.1:19090 BEX_TEST_EGRESS_APPS='srv-a=router1,router2 srv-b=router3' \
+//	  BEX_TEST_EGRESS_AT=2026-12-20T10:20:00Z go test ./internal/egressquery -run ReaderOnRecordedHours -v -timeout 60m
+func TestReaderOnRecordedHours(t *testing.T) {
+	base, apps := os.Getenv("BEX_TEST_EGRESS_PROM_URL"), strings.Fields(os.Getenv("BEX_TEST_EGRESS_APPS"))
+	if base == "" || len(apps) == 0 {
+		t.Skip("set BEX_TEST_EGRESS_PROM_URL and BEX_TEST_EGRESS_APPS to compare a Reader with whole-window reads on a live Prometheus")
+	}
+	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	if fixed := os.Getenv("BEX_TEST_EGRESS_AT"); fixed != "" {
+		var err error
+		if at, err = time.Parse(time.RFC3339, fixed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hour := at.Truncate(time.Hour)
+	for _, app := range apps {
+		id, routers, _ := strings.Cut(app, "=")
+		specs := App(id, strings.Split(routers, ","), true)
+		for _, window := range []struct {
+			name  string
+			since time.Time
+		}{
+			{"month to date", time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)},
+			{"7 days", at.Add(-7 * 24 * time.Hour)},
+			{"30 days", at.Add(-30 * 24 * time.Hour)},
+		} {
+			t.Run(id+"/"+window.name, func(t *testing.T) {
+				since := window.since
+				reader := NewReader(base, nil)
+				var whole, first, second time.Duration
+				timed := func(took *time.Duration, read func()) {
+					began := time.Now()
+					read()
+					*took += time.Since(began)
+				}
+				for _, spec := range specs {
+					var wantBytes, bytes float64
+					var want, healthy bool
+					var err error
+					timed(&whole, func() {
+						want = mustInstant(t, base, Health(spec, int64(at.Sub(since)/time.Second)), at) >= 1
+						wantBytes = mustInstant(t, base, endedHoursSubquery(spec, int64(hour.Sub(since.Truncate(time.Hour))/time.Hour)), hour)
+						if current := int64(at.Sub(hour) / time.Second); current > 0 {
+							wantBytes += mustInstant(t, base, ExactDelta(spec, current), at)
+						}
+					})
+					for _, took := range []*time.Duration{&first, &second} {
+						timed(took, func() { bytes, healthy, err = reader.MonthToDate(context.Background(), spec, since, at) })
+						if err != nil {
+							t.Fatal(err)
+						}
+						if math.Abs(bytes-wantBytes) >= 0.5 || healthy != want {
+							t.Errorf("%s: %.0f bytes, healthy %t, want %.0f and %t", spec.Source, bytes, healthy, wantBytes, want)
+						}
+					}
+					t.Logf("%s: %.0f bytes, healthy %t", spec.Source, bytes, healthy)
+				}
+				t.Logf("three sources in turn: whole-window queries %s, first read %s, second read %s", whole, first, second)
+			})
+		}
+	}
+}
+
 type liveSample struct {
 	metric map[string]string
 	value  float64

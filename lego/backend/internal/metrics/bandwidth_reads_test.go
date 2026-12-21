@@ -1,0 +1,197 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// webEgress is a web service's three egress sources.
+func webEgress() []egressquery.Spec {
+	return egressquery.App("srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true)
+}
+
+// counterOf names the source whose counter or meter a query reads.
+func counterOf(query string) egressquery.Source {
+	switch {
+	case strings.Contains(query, "traefik_router_responses_bytes_total"):
+		return egressquery.HTTP
+	case strings.Contains(query, "bex_websocket_egress_bytes_total"):
+		return egressquery.WebSocket
+	default:
+		return egressquery.Direct
+	}
+}
+
+// w27/m1134: a web service's month-to-date read waits for its slowest source,
+// not for its three sources in turn, and a second read in the hour asks each
+// source one query.
+func TestMonthToDateReadsItsSourcesAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight, most atomic.Int64
+		prom := &egressProm{unhealthy: []string{`up{job="traefik"}`}, before: func(string) int {
+			most.Store(max(most.Load(), inFlight.Add(1)))
+			time.Sleep(100 * time.Millisecond)
+			inFlight.Add(-1)
+			return 0
+		}}
+		_, month := prom.sources()
+		at := time.Now() // synctest's clock starts at midnight UTC, 2000-01-01
+		at = at.Add(-time.Duration(at.UnixNano()) % time.Hour).Add(-20 * time.Minute)
+		since := at.Add(-300 * time.Hour).Truncate(24 * time.Hour)
+		ended := float64(at.Sub(since) / time.Hour)
+		for _, want := range []time.Duration{300 * time.Millisecond, 100 * time.Millisecond} {
+			began := time.Now()
+			value, degraded, err := month(context.Background(), webEgress(), since, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := ended*egressPromHour + egressPromCurrent
+			if value != (BandwidthBytes{HTTP: source, WebSocket: source, NAT: source}) || !slices.Equal(degraded, []string{"http"}) {
+				t.Errorf("month = %+v degraded %v, want %v from each source and http degraded", value, degraded, source)
+			}
+			if took := time.Since(began); took != want {
+				t.Errorf("a read of three sources with 100 ms queries took %s, want %s", took, want)
+			}
+		}
+		if got := most.Load(); got != maxConcurrentSourceReads {
+			t.Errorf("at most %d queries ran at once, want %d", got, maxConcurrentSourceReads)
+		}
+	})
+}
+
+// The error of a read is the one a read of its sources in turn would meet
+// first, whichever source fails first.
+func TestABandwidthReadFailsAsItsFirstFailedSource(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status map[egressquery.Source]int
+		want   string
+	}{
+		{"the slow first source and the quick last", map[egressquery.Source]int{egressquery.HTTP: 502, egressquery.Direct: 500}, "prometheus: status 502"},
+		{"only the last", map[egressquery.Source]int{egressquery.Direct: 500}, "prometheus: status 500"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				prom := &egressProm{before: func(query string) int {
+					source := counterOf(query)
+					if source == egressquery.HTTP {
+						time.Sleep(time.Second)
+					}
+					return c.status[source]
+				}}
+				chart, month := prom.sources()
+				at := time.Now()
+				if value, _, err := month(context.Background(), webEgress(), at.Add(-50*time.Hour), at); err == nil || err.Error() != c.want || value != (BandwidthBytes{}) {
+					t.Errorf("month = %+v, %v, want %q", value, err, c.want)
+				}
+				req := bandwidthReq()
+				req.Start, req.End = at.Add(-50*time.Hour), at
+				if series, err := chart(context.Background(), req); err == nil || err.Error() != c.want || series != nil {
+					t.Errorf("chart = %+v, %v, want %q", series, err, c.want)
+				}
+			})
+		})
+	}
+}
+
+// The enriched chart's three traffic types are read at once, each a health
+// check and a range query.
+func TestEnrichedBandwidthReadsItsTrafficTypesAtOnce(t *testing.T) {
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelAppID: "srv-web", core.LabelTenant: "tea-a"}
+	app.Spec.Host = "web.onbex.co"
+	arrived := make(chan struct{}, 3)
+	together := make(chan struct{})
+	var waited atomic.Bool
+	prom := &egressProm{before: func(string) int {
+		select {
+		case arrived <- struct{}{}:
+			if len(arrived) == cap(arrived) {
+				close(together)
+			}
+		default: // past the first three
+			return 0
+		}
+		select {
+		case <-together:
+		case <-time.After(10 * time.Second):
+			waited.Store(true)
+		}
+		return 0
+	}}
+	chart, _ := prom.sources()
+	svc := newService(nil, chart, app, ingressFor("web", "web", "web.onbex.co"))
+	series := gqlMetricSeries(t, svc, "web", "ENRICHED_BANDWIDTH")
+	if waited.Load() {
+		t.Error("a traffic type waited for another's answer")
+	}
+	var types []string
+	for _, s := range series {
+		types = append(types, s.label("TRAFFIC_SOURCE"))
+	}
+	if len(types) != 3 {
+		t.Errorf("traffic types = %v, want three in order", types)
+	}
+}
+
+// The hours an attack window takes off the footer come from the hours the
+// month's read already holds.
+func TestAttackHoursAreNotReadTwice(t *testing.T) {
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelAppID: "srv-web", core.LabelTenant: "tea-a"}
+	app.Spec.Host = "web.onbex.co"
+	prom := &egressProm{}
+	svc := newService(nil, nil, app, ingressFor("web", "web", "web.onbex.co"))
+	_, svc.MonthToDateBandwidthSource = prom.sources()
+	attack := store.MonthStartUTC(fixedClock()).Add(26 * time.Hour)
+	svc.AttackWindows = &attackWindowsFake{windows: []store.EgressAttackWindow{{
+		WorkspaceID: "tea-a", StartsAt: attack.Add(10 * time.Minute), EndsAt: attack.Add(2*time.Hour + 5*time.Minute),
+	}}}
+	got, err := svc.MonthToDateBandwidth(context.Background(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hours := float64(fixedClock().Sub(store.MonthStartUTC(fixedClock())) / time.Hour)
+	if want := (hours-3)*4 + 1; got.HTTPEgressBandwidthMB != want || got.NATEgressBandwidthMB != want || got.WebsocketEgressBandwidthMB != want {
+		t.Errorf("footer = %+v, want %v MB of each type: every ended hour but the attack's three, and the current one", got, want)
+	}
+	ranges := map[string]int{}
+	for _, q := range prom.asked() {
+		if q.step == 3600 {
+			ranges[q.query]++
+		}
+	}
+	if len(ranges) != 6 {
+		t.Errorf("%d ended-hours queries, want the bytes and the health of three sources", len(ranges))
+	}
+	for query, times := range ranges {
+		if times != 1 {
+			t.Errorf("asked %d times for the ended hours of %s", times, query)
+		}
+	}
+}

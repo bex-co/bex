@@ -769,7 +769,7 @@ func TestRemovedRouterTrafficMatchesMetricsAndMetersOnce(t *testing.T) {
 			}
 			chart := &metrics.Service{
 				Base: base, RouterHistory: st,
-				RequestMetrics: metrics.NewPrometheusRequestSource(prom.URL, prom.Client()),
+				RequestMetrics: metrics.NewPrometheusRequestSource(prom.URL, prom.Client(), egressquery.NewReader(prom.URL, prom.Client())),
 			}
 			series, err := chart.Metrics(ctx, metrics.MetricQuery{
 				App: crName, Metric: metrics.MetricBandwidth, Start: window, End: end, Resolution: time.Hour,

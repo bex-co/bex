@@ -88,6 +88,11 @@ type Spec struct {
 	DrainedMetric string
 }
 
+// series selects the source's counter.
+func (s Spec) series() string {
+	return fmt.Sprintf(`%s{%s}`, s.Counter, s.Matchers)
+}
+
 func App(appID string, routers []string, direct bool) []Spec {
 	var out []Spec
 	if matcher := routerMatcher(routers); matcher != "" {
@@ -115,6 +120,9 @@ func App(appID string, routers []string, direct bool) []Spec {
 // (lego/operator/internal/egressmeter): what an App's pods sent to
 // destinations outside the cluster, counted before source NAT.
 const directCounter = "bex_app_direct_egress_bytes_total"
+
+// directLossTime is when each direct meter last lost a counter it had saved.
+const directLossTime = "bex_egress_meter_last_counter_loss_time_seconds"
 
 // DirectByApp is every app's direct egress over the `seconds` ending at the
 // instant it is evaluated at, by app_id: the traffic its pods initiated to
@@ -178,10 +186,7 @@ func Health(spec Spec, seconds int64) string {
 	if seconds < 15 {
 		seconds = 15
 	}
-	expected := seconds * 8 / (15 * 10)
-	if expected < 1 {
-		expected = 1
-	}
+	expected := expectedSamples(seconds)
 	if spec.Source == Direct {
 		return directHealth(spec, seconds, expected)
 	}
@@ -215,6 +220,11 @@ func Health(spec Spec, seconds int64) string {
 	return strings.Join(parts, " * ")
 }
 
+// expectedSamples is 80% of the 15-second scrapes `seconds` hold, at least one.
+func expectedSamples(seconds int64) int64 {
+	return max(seconds*8/(15*10), 1)
+}
+
 // directHealth judges the direct source on the meters that hold this app's
 // counter (w4/442), not the whole fleet. Each node meter keeps a persistent,
 // monotonic counter per app it has seen, so a missed scrape loses no bytes:
@@ -227,19 +237,18 @@ func Health(spec Spec, seconds int64) string {
 // app no meter has counted yet is judged on the whole fleet's health, so a
 // broken meter can never pass as an app with no traffic.
 func directHealth(spec Spec, seconds, expected int64) string {
-	counter := fmt.Sprintf(`%s{%s}`, spec.Counter, spec.Matchers)
+	counter := spec.series()
 	holders := fmt.Sprintf(`group by (instance) (count_over_time(%s[%ds]))`, counter, seconds)
 	scoped := func(agg, series string) string {
 		return fmt.Sprintf(`(%s(%s and on(instance) %s) or %s(%s))`, agg, series, holders, agg, series)
 	}
 	healthMin := fmt.Sprintf(`min_over_time(%s[%ds])`, spec.HealthMetric, seconds)
 	healthCount := fmt.Sprintf(`count_over_time(%s[%ds])`, spec.HealthMetric, seconds)
-	const loss = "bex_egress_meter_last_counter_loss_time_seconds"
 	return strings.Join([]string{
 		scoped("min", healthMin),
 		fmt.Sprintf(`((min(%s and on(instance) %s) >= bool %d) or (min(%s) >= bool %d))`, healthCount, holders, expected, healthCount, expected),
 		fmt.Sprintf(`((sum(resets(%s[%ds])) or vector(0)) == bool 0)`, counter, seconds),
-		fmt.Sprintf(`((max(%s and on(instance) %s) or max(%s) or vector(0)) < bool (time() - %d))`, loss, holders, loss, seconds),
+		fmt.Sprintf(`((max(%s and on(instance) %s) or max(%s) or vector(0)) < bool (time() - %d))`, directLossTime, holders, directLossTime, seconds),
 	}, " * ")
 }
 
@@ -360,7 +369,7 @@ func Billed(spec Spec, seconds int64) string {
 
 // newSeries selects, at its last value, every series Billed counts from zero.
 func newSeries(spec Spec, seconds int64) string {
-	series := fmt.Sprintf(`%s{%s}`, spec.Counter, spec.Matchers)
+	series := spec.series()
 	guarded := fmt.Sprintf(`((last_over_time(%[1]s[%[2]ds]) unless last_over_time(%[1]s[%[3]ds] offset %[2]ds)) and on(instance) (max_over_time(up{job=%[4]q}[%[3]ds] offset %[2]ds) == 1))`,
 		series, seconds, newSeriesGuard, spec.Job)
 	if spec.DrainedMetric == "" {
@@ -368,18 +377,6 @@ func newSeries(spec Spec, seconds int64) string {
 	}
 	return fmt.Sprintf(`(%s or (last_over_time(%s[%ds]) and on(instance, pod) (min_over_time(%s[%ds]) >= (time() - %d))))`,
 		guarded, series, seconds, spec.ProcessMetric, seconds, seconds)
-}
-
-// CompletedHoursIncrease is the sum of Billed over each whole UTC hour in the
-// window ending at the hour-aligned instant it is evaluated at, so it reads
-// what the hourly meter bills: the subquery steps on absolute hour boundaries,
-// so every hour's term is a fixed window whose value no longer changes once
-// the hour has ended. Reading a long window as one increase() instead
-// extrapolates over a span that grows with each read, so a flat counter's
-// total shrinks between reads (w4/468). A source with no samples yet
-// contributes 0.
-func CompletedHoursIncrease(spec Spec, hours int64) string {
-	return fmt.Sprintf(`(sum_over_time((%s)[%ds:3600s]) or vector(0))`, Billed(spec, 3600), hours*3600)
 }
 
 // ExactDelta is the bytes counted over the last `seconds` as the counter's value
@@ -391,7 +388,7 @@ func CompletedHoursIncrease(spec Spec, hours int64) string {
 // only for the live current-hour term: billing windows are fixed and keep
 // Increase.
 func ExactDelta(spec Spec, seconds int64) string {
-	series := fmt.Sprintf(`%s{%s}`, spec.Counter, spec.Matchers)
+	series := spec.series()
 	return fmt.Sprintf(`(sum(clamp_min(%[1]s - (%[1]s offset %[2]ds or %[1]s * 0), 0)) or vector(0))`, series, seconds)
 }
 

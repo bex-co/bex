@@ -87,7 +87,7 @@ func instantBy(ctx context.Context, hc *http.Client, base, query, label string, 
 // to the raw vector samples, rejecting every shape that is not a populated
 // vector result.
 func fetchInstantVector(ctx context.Context, hc *http.Client, base, query string, at time.Time) ([]instantSample, error) {
-	raw, err := fetchResult(ctx, hc, base, query, at, "vector")
+	raw, err := fetchResult(ctx, hc, base, "query", instantParams(query, at), "vector")
 	if err != nil {
 		return nil, err
 	}
@@ -98,16 +98,17 @@ func fetchInstantVector(ctx context.Context, hc *http.Client, base, query string
 	return samples, nil
 }
 
-// fetchResult evaluates one query at one instant and returns the result of
-// the wanted type, still encoded.
-func fetchResult(ctx context.Context, hc *http.Client, base, query string, at time.Time, resultType string) (json.RawMessage, error) {
+func instantParams(query string, at time.Time) url.Values {
+	return url.Values{"query": {query}, "time": {strconv.FormatInt(at.Unix(), 10)}}
+}
+
+// fetchResult evaluates one query on the "query" or "query_range" endpoint and
+// returns the result of the wanted type, still encoded.
+func fetchResult(ctx context.Context, hc *http.Client, base, endpoint string, params url.Values, resultType string) (json.RawMessage, error) {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
-	u := fmt.Sprintf("%s/api/v1/query?%s", strings.TrimRight(base, "/"), url.Values{
-		"query": {query},
-		"time":  {strconv.FormatInt(at.Unix(), 10)},
-	}.Encode())
+	u := fmt.Sprintf("%s/api/v1/%s?%s", strings.TrimRight(base, "/"), endpoint, params.Encode())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -150,17 +151,38 @@ type Sample struct {
 // selector that matches nothing is an empty result, not an error. A sample
 // that is malformed, not finite or negative fails the read, as in Instant.
 func RawSamples(ctx context.Context, hc *http.Client, base, selector string, at time.Time) ([][]Sample, error) {
-	raw, err := fetchResult(ctx, hc, base, selector, at, "matrix")
+	matrix, err := fetchMatrix(ctx, hc, base, "query", instantParams(selector, at))
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]Sample, 0, len(matrix))
+	for _, series := range matrix {
+		out = append(out, series.samples)
+	}
+	return out, nil
+}
+
+// matrixSeries is one series of a matrix result, its samples oldest first.
+type matrixSeries struct {
+	metric  map[string]string
+	samples []Sample
+}
+
+// fetchMatrix performs a query whose result is a matrix, refusing any sample
+// parseSample refuses.
+func fetchMatrix(ctx context.Context, hc *http.Client, base, endpoint string, params url.Values) ([]matrixSeries, error) {
+	raw, err := fetchResult(ctx, hc, base, endpoint, params, "matrix")
 	if err != nil {
 		return nil, err
 	}
 	var matrix []struct {
-		Values [][]any `json:"values"`
+		Metric map[string]string `json:"metric"`
+		Values [][]any           `json:"values"`
 	}
 	if err := json.Unmarshal(raw, &matrix); err != nil {
 		return nil, fmt.Errorf("decode prometheus matrix result: %w", err)
 	}
-	out := make([][]Sample, 0, len(matrix))
+	out := make([]matrixSeries, 0, len(matrix))
 	for _, series := range matrix {
 		samples := make([]Sample, 0, len(series.Values))
 		for _, pair := range series.Values {
@@ -173,7 +195,7 @@ func RawSamples(ctx context.Context, hc *http.Client, base, selector string, at 
 			}
 			samples = append(samples, sample)
 		}
-		out = append(out, samples)
+		out = append(out, matrixSeries{metric: series.Metric, samples: samples})
 	}
 	return out, nil
 }

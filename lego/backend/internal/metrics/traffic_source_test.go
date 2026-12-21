@@ -143,7 +143,7 @@ func gqlMetricSeriesWindow(t *testing.T, svc *Service, resource, name string, st
 func egressService(t *testing.T, objs ...client.Object) (*Service, func() []string) {
 	t.Helper()
 	ts, queries := stubEgressProm(t)
-	svc := newService(nil, NewPrometheusRequestSource(ts.URL, ts.Client()), objs...)
+	svc := newService(nil, NewPrometheusRequestSource(ts.URL, ts.Client(), egressquery.NewReader(ts.URL, ts.Client())), objs...)
 	return svc, queries
 }
 
@@ -396,7 +396,7 @@ func TestMonthToDateBandwidthSourceFilesDatastoreEgressAsNAT(t *testing.T) {
 	defer ts.Close()
 	now := time.Date(2026, 11, 4, 10, 40, 0, 0, time.UTC)
 	spec := egressquery.Datastore("dpg-one", "postgres", true)
-	value, degraded, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(context.Background(), spec, now.Add(-30*time.Minute), now)
+	value, degraded, err := NewMonthToDateBandwidthSource(egressquery.NewReader(ts.URL, ts.Client()))(context.Background(), spec, now.Add(-30*time.Minute), now)
 	if err != nil || value != (BandwidthBytes{NAT: 3145728}) || len(degraded) != 0 {
 		t.Fatalf("datastore month source = %+v %v %v, want 3 MiB of NAT", value, degraded, err)
 	}
