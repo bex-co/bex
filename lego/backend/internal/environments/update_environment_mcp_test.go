@@ -262,6 +262,55 @@ func TestUpdateEnvironmentPreflightPreventsPartialWrites(t *testing.T) {
 	}
 }
 
+// TestUpdateEnvironmentMCPProtectedRenameAuthorizesBeforeNameValidation:
+// the REST/GraphQL verb (Update) checks the protected-environment admin
+// requirement before judging the new name, so a Developer renaming a
+// protected environment to an invalid name gets
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED, never a 400 naming the name. The MCP
+// preflight must answer identically — it replays Update's checks read-only
+// so a later refusal commits no earlier write, and the two copies must not
+// drift on which refusal comes first.
+func TestUpdateEnvironmentMCPProtectedRenameAuthorizesBeforeNameValidation(t *testing.T) {
+	isAdminOnly := func(err error, envID string) bool {
+		var coded *core.CodedError
+		return errors.As(err, &coded) && coded.Code == core.ProtectedPlacementCode &&
+			errors.Is(err, core.ErrForbidden) && coded.Params["environmentId"] == envID
+	}
+
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	svc, _ := newServiceWithClient(st, sampleApp("web"))
+	svc.Databases = newDatabaseIndex()
+	svc.KeyValues = newKeyValueIndex()
+	svc.EnvGroups = &fakeEnvGroupIndex{}
+	ctx := ctxAs("user-a")
+	prod, err := svc.CreateWithACL(ctx, CreateEnvironmentRequest{
+		ProjectID:       "prj-1",
+		Name:            "production",
+		ProtectedStatus: ProtectedStatusProtected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A Developer (can_create, never can_manage) now acts on it.
+	svc.Authz = developerChecker{}
+	svc.Audit = &recordingSink{}
+
+	// A blank name is invalid input, but the admin requirement must be
+	// judged first on every surface.
+	blank := "   "
+	if _, err := svc.Update(ctx, prod.ID, EnvironmentPatch{Name: &blank}); !isAdminOnly(err, prod.ID) {
+		t.Fatalf("Update(protected, invalid name) as developer = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for %s", err, prod.ID)
+	}
+	if _, err := svc.applyEnvironmentPatch(ctx, updateEnvironmentArgs{ID: prod.ID, Name: &blank}); !isAdminOnly(err, prod.ID) {
+		t.Fatalf("MCP update_environment(protected, invalid name) as developer = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for %s", err, prod.ID)
+	}
+	if got, err := svc.Get(ctx, prod.ID); err != nil || got.Name != "production" {
+		t.Fatalf("refused rename changed state: %+v %v", got, err)
+	}
+}
+
 // TestUpdateEnvironmentMCPAuthorizesBeforeAllowListConflict pins
 // w34-routine/182: MCP update_environment resolves ipAllowList/ipAllowListCidrs
 // conflicts inside preflightEnvironmentPatch after workspace scoping,
