@@ -52,6 +52,24 @@ func withSecurityHeaders(trusted core.TrustedProxies, next http.Handler) http.Ha
 	})
 }
 
+// withRenderRequestID answers Render's render-request-id on every response
+// (w6/m1153). Each answer of Render's API carries it, its 401s and unknown
+// routes included (api.render.com, read 2026-12-21), and Render's SDKs read it
+// before Rndr-ID for an error's request_id / requestId (python/v1.15.0,
+// typescript/v1.16.0). bex's value is the edge's Rndr-Id for the request, the
+// id the edge's access log and bex-api's own log lines (edgeRequestID) carry,
+// so an id a customer quotes finds the request. Like X-Forwarded-Proto for
+// HSTS, it is believed only from a trusted proxy: with no edge in front there
+// is no id, and a caller's own Rndr-Id is never echoed.
+func withRenderRequestID(trusted core.TrustedProxies, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id := r.Header.Get("Rndr-Id"); id != "" && trusted.TrustsPeer(r) {
+			w.Header().Set("Render-Request-Id", id)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // requestIsHTTPS reports whether the request reached bex-api over TLS, believing
 // X-Forwarded-Proto only when the immediate peer is a configured trusted proxy.
 func requestIsHTTPS(trusted core.TrustedProxies, r *http.Request) bool {

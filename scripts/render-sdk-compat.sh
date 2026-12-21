@@ -49,6 +49,15 @@ set -euo pipefail
 #                                       It creates and changes nothing, so it
 #                                       can read a real workspace; the sandbox
 #                                       walks below do not run.
+#   SDK_COMPAT_HOSTING_FIXTURES=1       with SDK_COMPAT_HOSTING=1, first create
+#                                       a free Postgres and an image build
+#                                       source through the SDK, so the reads
+#                                       reach a Postgres, then call the writes
+#                                       render-sdk 1.15.0 added on them
+#                                       (update_postgres' password_encryption,
+#                                       link_services_to_build_source) and
+#                                       delete both (w6/m1153). Needs a
+#                                       workspace with no free Postgres yet.
 #
 # Walks every sandbox method of both SDKs and every typed error bex can raise
 # (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
@@ -81,7 +90,7 @@ export BEX_API_URL="${BEX_API_URL%/}"
 
 # The two languages release separately, so their newest versions differ.
 python_sdk_version=1.16.0
-typescript_sdk_version=1.16.0
+typescript_sdk_version=1.17.0
 only="${SDK_COMPAT_ONLY:-}"
 suites=",${SDK_COMPAT_SUITE:-sandboxes,objects},"
 for suite in ${suites//,/ }; do

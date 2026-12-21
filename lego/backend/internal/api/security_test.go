@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -150,5 +151,61 @@ func TestAPIResponsesAreNoStore(t *testing.T) {
 	own.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe", nil))
 	if got := w.Header().Values("Cache-Control"); len(got) != 1 || got[0] != "no-cache" {
 		t.Errorf("a route's own policy = %v, want [no-cache]", got)
+	}
+}
+
+// TestEveryAnswerCarriesTheEdgesRequestIDAsRenderRequestID is w6/m1153:
+// Render's API answers render-request-id on every answer, and Render's SDKs
+// read it first for an error's request id. bex's is the edge's Rndr-Id, on a
+// success, a refused credential, an unknown route, GraphQL and a sandbox
+// connect URI alike, and is believed only from a trusted peer.
+func TestEveryAnswerCarriesTheEdgesRequestIDAsRenderRequestID(t *testing.T) {
+	srv := matrixServer(t)
+	srv.TrustedProxies = trustedForTestPeer(t)
+	h, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const edgeID = "0f3c2a1b-9d8e-4f7a"
+	send := func(method, path, token, body, rndrID, remote string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		if rndrID != "" {
+			r.Header.Set("Rndr-Id", rndrID)
+		}
+		if remote != "" {
+			r.RemoteAddr = remote
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		method, path, token, body string
+		status                    int
+	}{
+		{http.MethodGet, "/v1/services?limit=1", testToken, "", http.StatusOK},
+		{http.MethodGet, "/v1/services?limit=1", "", "", http.StatusUnauthorized},
+		{http.MethodGet, "/v1/no-such-route", testToken, "", http.StatusNotFound},
+		// The data plane's connect URI; this server has no sandbox exec.
+		{http.MethodPost, "/v1/sandboxes/sbx-d0000000000000000000/runs/exe-d0000000000000000000/stream", "not-a-connect-token", `{"command":"true"}`, http.StatusServiceUnavailable},
+		{http.MethodPost, "/graphql", testToken, `{"query":"{ services { id } }"}`, http.StatusOK},
+	} {
+		rec := send(tc.method, tc.path, tc.token, tc.body, edgeID, "")
+		if rec.Code != tc.status {
+			t.Errorf("%s %s = %d, want %d: %s", tc.method, tc.path, rec.Code, tc.status, rec.Body.String())
+		}
+		if got := rec.Header().Get("Render-Request-Id"); got != edgeID {
+			t.Errorf("%s %s (%d): Render-Request-Id %q, want the edge's Rndr-Id %q", tc.method, tc.path, rec.Code, got, edgeID)
+		}
+	}
+	if got := send(http.MethodGet, "/v1/services?limit=1", testToken, "", "", "").Header().Values("Render-Request-Id"); len(got) != 0 {
+		t.Errorf("a request with no edge id answers Render-Request-Id %v", got)
+	}
+	// A caller outside the trusted proxies sets its own Rndr-Id: never echoed.
+	if got := send(http.MethodGet, "/v1/services?limit=1", testToken, "", edgeID, "203.0.113.9:5555").Header().Values("Render-Request-Id"); len(got) != 0 {
+		t.Errorf("an untrusted caller's Rndr-Id is echoed as Render-Request-Id %v", got)
 	}
 }

@@ -18,6 +18,13 @@ value: the exception's message, which can quote one, is never printed, and the
 path comes from parsing the captured body again with each object marked by its
 place in the document. The exit status is the number of failing operations.
 
+With SDK_COMPAT_HOSTING_FIXTURES=1 it first creates, through the SDK's own
+creates, what a workspace may lack for these reads: a free Postgres and an
+image build source (w6/m1153). The reads then reach the Postgres, and after
+them it calls the writes render-sdk 1.15.0 added on the two and deletes both,
+checking each is gone. Those writes change nothing that outlives the run, so
+use a disposable or fixture workspace with no free Postgres yet.
+
 Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID and BEX_API_URL
 (the bare origin), as scenario.py does.
 """
@@ -29,10 +36,22 @@ import json
 import linecache
 import os
 import re
+import secrets
 import sys
 import time
 
 from render import Render
+from render.public_api.api.build_sources import get_build_source
+from render.public_api.api.postgres import retrieve_postgres
+from render.public_api.models import (
+    BuildSourceImage,
+    BuildSourcePOSTInput,
+    LinkServicesToBuildSourceBody,
+    PostgresPATCHInput,
+    PostgresPlans,
+    PostgresPOSTInput,
+    PostgresVersion,
+)
 from render.public_api.models.list_logs_values_label import ListLogsValuesLabel
 
 PAGE = 20
@@ -496,6 +515,102 @@ class Walk:
                       resource=resources)
 
 
+# --- the fixtures and the writes on them (w6/m1153) --------------------------
+
+# In the order they run. The PATCH switches the new database to SCRAM, which a
+# PostgreSQL 18 database already uses, and the link names a service that does
+# not exist, which Render answers per service.
+WRITES = [
+    "postgres.create_postgres",
+    "build_sources.create_build_source",
+    "postgres.update_postgres",
+    "build_sources.link_services_to_build_source",
+    "build_sources.delete_build_source",
+    "postgres.delete_postgres",
+]
+FIXTURE_IMAGE = "docker.io/library/caddy:2-alpine"
+MISSING_SERVICE = "srv-d0000000000000000000"
+READY_WITHIN = 600  # seconds for the new Postgres to become available
+GONE_WITHIN = 300  # seconds for a deleted fixture to read 404
+POLL = 10
+
+
+class Fixtures:
+    """A free Postgres and an image build source the walk reads, writes and
+    deletes. Waiting and checking deletions read through the SDK too, but are
+    not graded as the walk's reads."""
+
+    def __init__(self, walk, run, poll=POLL):
+        self.walk = walk
+        self.run = run
+        self.poll = poll
+        self.postgres = None
+        self.build_source = None
+        walk.grades.update({name: Grade() for name in WRITES})
+
+    def status(self, module, **args):
+        resp = module.sync_detailed(client=self.walk.client, **args)
+        return int(resp.status_code), body(resp.content) or {}
+
+    def create(self):
+        w = self.walk
+        # databaseName and databaseUser are given: the SDK's defaults send the
+        # placeholder "randomly generated", which bex refuses.
+        made = w.call("postgres.create_postgres", body=PostgresPOSTInput(
+            name=f"sdk-compat-pg-{self.run}", owner_id=w.owner, plan=PostgresPlans("free"),
+            version=PostgresVersion("18"), database_name="sdk_compat", database_user="sdk_compat"))
+        self.postgres = (made or {}).get("id")
+        made = w.call("build_sources.create_build_source", body=BuildSourcePOSTInput(
+            owner_id=w.owner, name=f"sdk-compat-bs-{self.run}",
+            image=BuildSourceImage(owner_id=w.owner, image_url=FIXTURE_IMAGE)))
+        self.build_source = (made or {}).get("id")
+        if self.postgres:
+            self.wait_available()
+
+    def wait_available(self):
+        deadline = time.monotonic() + READY_WITHIN
+        while True:
+            code, read = self.status(retrieve_postgres, postgres_id=self.postgres)
+            if code == 200 and read.get("status") == "available":
+                return
+            if time.monotonic() >= deadline:
+                self.walk.grades["postgres.create_postgres"].fail(
+                    f"not available after {READY_WITHIN} s (HTTP {code}, status {read.get('status')})")
+                return
+            time.sleep(self.poll)
+
+    def writes(self):
+        w = self.walk
+        if self.postgres:
+            patched = w.call("postgres.update_postgres", postgres_id=self.postgres,
+                             body=PostgresPATCHInput(password_encryption="scram-sha-256"))
+            if patched is not None and patched.get("passwordEncryption") != "scram-sha-256":
+                w.grades["postgres.update_postgres"].fail("the answer's passwordEncryption is not scram-sha-256")
+        if self.build_source:
+            linked = w.call("build_sources.link_services_to_build_source", build_source_id=self.build_source,
+                            body=LinkServicesToBuildSourceBody(service_ids=[MISSING_SERVICE]))
+            entries = [(e.get("serviceId"), e.get("status")) for e in (linked or {}).get("services") or []]
+            if linked is not None and entries != [(MISSING_SERVICE, "not_linked")]:
+                w.grades["build_sources.link_services_to_build_source"].fail(
+                    "a service that does not exist is not one not_linked entry")
+
+    def delete(self):
+        for name, read, key, resource in (
+            ("build_sources.delete_build_source", get_build_source, "build_source_id", self.build_source),
+            ("postgres.delete_postgres", retrieve_postgres, "postgres_id", self.postgres),
+        ):
+            if not resource:
+                continue
+            self.walk.call(name, **{key: resource})
+            deadline = time.monotonic() + GONE_WITHIN
+            while (code := self.status(read, **{key: resource})[0]) != 404:
+                if time.monotonic() >= deadline:
+                    self.walk.grades[name].fail(f"still HTTP {code} {GONE_WITHIN} s after the delete")
+                    print(f"cleanup: {resource} was not deleted; delete it by hand", file=sys.stderr, flush=True)
+                    break
+                time.sleep(self.poll)
+
+
 def report(grades):
     """One line per operation; returns the number that failed."""
     failed = skipped = 0
@@ -517,7 +632,16 @@ def report(grades):
 def main():
     client = Render(base_url=os.environ["BEX_API_URL"]).client.internal
     walk = Walk(client, os.environ["RENDER_WORKSPACE_ID"])
-    walk.run()
+    fixtures = Fixtures(walk, secrets.token_hex(3)) if os.environ.get("SDK_COMPAT_HOSTING_FIXTURES") else None
+    try:
+        if fixtures:
+            fixtures.create()
+        walk.run()
+        if fixtures:
+            fixtures.writes()
+    finally:
+        if fixtures:
+            fixtures.delete()
     return min(report(walk.grades), 100)
 
 

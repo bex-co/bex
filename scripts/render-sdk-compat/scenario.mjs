@@ -154,6 +154,22 @@ const text = (download) => new TextDecoder().decode(download.data);
 const assert = (ok, detail) => {
   if (!ok) throw new Error(JSON.stringify(detail));
 };
+const apiOrigin = new URL(process.env.BEX_API_URL);
+const edge = !["localhost", "127.0.0.1", "[::1]"].includes(apiOrigin.hostname);
+// The request id an answer carries, as the SDK reads it: render-request-id,
+// or rndr-id when it has none (w6/m1153).
+const requestIdHeader = (headers) =>
+  headers.get("render-request-id") ? "render-request-id" : "rndr-id";
+// err's requestId is its own response's request id, and through the edge it
+// is never empty. Returns which header carried it.
+const requestIdOf = (err, status) => {
+  const response = seen.findLast((r) => r.status === status);
+  const header = requestIdHeader(response.headers);
+  const want = response.headers.get(header) ?? undefined;
+  assert(err.requestId === want, { requestId: err.requestId, want });
+  assert(!edge || want, "bex answered no request id through the edge");
+  return want ? `requestId from ${header}` : "no edge, so no requestId";
+};
 
 // A sandbox's public ports (w22/m939). The server answers HTTP with the run's
 // token on both ports and, after an upgrade, echoes what it reads. The edge
@@ -388,7 +404,7 @@ if (state.id) {
         err.code !== "invalid_idle_timeout_seconds"
       )
         throw err;
-      return `${err.constructor.name} 400 code=${err.code}: ${err.message}`;
+      return `${err.constructor.name} 400 code=${err.code}, ${requestIdOf(err, 400)}: ${err.message}`;
     }
     throw new Error("a 59 s idle timeout was accepted");
   });
@@ -484,7 +500,7 @@ if (state.id) {
               err.usage === 10,
             { code: err.code, limit: err.limit, usage: err.usage },
           );
-          said = `${err.constructor.name}: limit ${err.limit}, usage ${err.usage}`;
+          said = `${err.constructor.name}: limit ${err.limit}, usage ${err.usage}, ${requestIdOf(err, 409)}`;
         }
         assert(said, "an eleventh port was exposed");
         await sandboxes.ports.expose({ sandboxId, port: 8080 });
@@ -541,14 +557,20 @@ if (state.id) {
     await step("terminate drops the ports", async () => {
       await sandboxes.terminate(sandboxId);
       created.delete(sandboxId);
-      assert((await listed()) === "", await listed());
+      // Render answers a terminated sandbox's ports operations 404
+      // sandbox_ingress_not_found (OpenAPI round 14, w2/m1156).
+      const said = await raises(
+        ClientError,
+        () => sandboxes.ports.list({ sandboxId }),
+        "sandbox_ingress_not_found",
+      );
       const { status } = await until(
         () => publicGet(state.url),
         (got) => got.status === 404,
         10,
       );
       assert(status === 404, status);
-      return "lists no port and its URL answers 404";
+      return `ports.list raises ${said}, and its URL answers 404`;
     });
   }
   if (state.defaultGroup) {
@@ -1271,8 +1293,6 @@ if (state.sfs) {
 }
 // The SDKs' error metadata and the connectHost warm-up (w2/m1159, TypeScript
 // v1.16.0).
-const apiOrigin = new URL(process.env.BEX_API_URL);
-const edge = !["localhost", "127.0.0.1", "[::1]"].includes(apiOrigin.hostname);
 await step(
   "a sandbox's connectHost is the host of its connect URIs, and /warmup answers 204",
   async () => {
@@ -1316,29 +1336,48 @@ await step(
     return `connectHost ${detail.connectHost}; the SDK sent ${warmups.length} warm-ups, answered ${answered.map((w) => w.status).join()}`;
   },
 );
-await step("a typed error's requestId is the response's rndr-id", async () => {
-  const err = await sandboxes.get(missingSandbox).then(
-    () => undefined,
-    (e) => e,
+await step(
+  "a typed error's requestId is the response's request id",
+  async () => {
+    const err = await sandboxes.get(missingSandbox).then(
+      () => undefined,
+      (e) => e,
+    );
+    assert(err instanceof SandboxNotFoundError, err);
+    const said = requestIdOf(err, 404);
+    // bex sends RateLimit-* on every answer, so a 404 carries the state too, and no Retry-After.
+    assert(err.retryAfter === undefined && err.rateLimit?.limit > 0, {
+      retryAfter: err.retryAfter,
+      rateLimit: err.rateLimit,
+    });
+    return said;
+  },
+);
+// The data plane: a connect URI refuses a token it did not mint, before any
+// sandbox lookup, and that answer carries the request id as an API answer
+// does (w6/m1153). The SDK reads these headers from a refused run too.
+await step("a refused connect URI answers a request id", async () => {
+  const refused = await realFetch(
+    `${apiOrigin.origin}/v1/sandboxes/${missingSandbox}/runs/exe-d0000000000000000000/stream`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer not-a-connect-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ command: "true" }),
+    },
   );
-  assert(err instanceof SandboxNotFoundError, err);
-  const response = seen.findLast((r) =>
-    r.path.endsWith(`/sandboxes/${missingSandbox}`),
+  await refused.text();
+  assert(refused.status === 401, refused.status);
+  const header = requestIdHeader(refused.headers);
+  assert(
+    !edge || refused.headers.get(header),
+    "the connect URI answered no request id through the edge",
   );
-  const want =
-    response.headers.get("render-request-id") ??
-    response.headers.get("rndr-id") ??
-    undefined;
-  assert(err.requestId === want, { requestId: err.requestId, want });
-  assert(!edge || want, "bex answered no request id through the edge");
-  // bex sends RateLimit-* on every answer, so a 404 carries the state too, and no Retry-After.
-  assert(err.retryAfter === undefined && err.rateLimit?.limit > 0, {
-    retryAfter: err.retryAfter,
-    rateLimit: err.rateLimit,
-  });
-  return want
-    ? `requestId ${err.requestId}`
-    : "no edge, so no request id: requestId is undefined";
+  return edge
+    ? `401 with a request id from ${header}`
+    : "401; no edge, so no request id";
 });
 // create -> first exec, with the SDK's warm-up and with it answered locally.
 const firstExec = async (warm) => {

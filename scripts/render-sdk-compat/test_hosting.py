@@ -12,8 +12,10 @@ import contextlib
 import importlib
 import inspect
 import io
+import json
 import pkgutil
 import unittest
+from unittest import mock
 
 import httpx2
 from render.public_api.client import AuthenticatedClient
@@ -139,6 +141,95 @@ class Paging(unittest.TestCase):
         self.assertEqual(failed, 0)
         self.assertIn("PASS users.get_user (2 calls)", out)
         self.assertIn("SKIP disks.retrieve_disk", out)
+
+
+POSTGRES_ID = "dpg-d0000000000000000000-a"
+BUILD_SOURCE_ID = "bsr-d0000000000000000000"
+STAMP = {"createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"}
+POSTGRES = {
+    "id": POSTGRES_ID, **STAMP, "ipAllowList": [], "dashboardUrl": f"https://dashboard.bex.test/{MARKER}",
+    "databaseName": "sdk_compat", "databaseUser": "sdk_compat", "highAvailabilityEnabled": False, "name": MARKER,
+    "owner": {"id": OWNER, "name": MARKER, "email": "qa@bex.test", "type": "team"}, "plan": "free",
+    "region": "oregon", "readReplicas": [], "role": "primary", "status": "available", "version": "18",
+    "suspended": "not_suspended", "suspenders": [], "diskAutoscalingEnabled": False, "connectionPool": "none",
+    "passwordEncryption": "scram-sha-256", "minorVersion": "18.1",
+}
+BUILD_SOURCE = {"id": BUILD_SOURCE_ID, "name": MARKER, "ownerId": OWNER, **STAMP, "serviceLinks": []}
+
+
+class FixtureBex:
+    """bex-api's answers to the fixture leg: each resource reads 404 once
+    deleted, and the link answers per service as link_status says."""
+
+    def __init__(self, link_status="not_linked"):
+        self.link_status = link_status
+        self.deleted = set()
+        self.bodies = {}
+
+    def resource(self, path, document, request):
+        if request.method == "DELETE":
+            self.deleted.add(path)
+            return 204, None
+        if path in self.deleted:
+            return 404, {"id": "not_found", "message": MARKER}
+        if request.method == "PATCH":
+            self.bodies[path] = json.loads(request.content)
+        return 200, document
+
+    def link(self, request):
+        body = json.loads(request.content)
+        self.bodies["link"] = body
+        return 200, {"services": [{"serviceId": sid, "status": self.link_status} for sid in body["serviceIds"]]}
+
+    def routes(self):
+        pg, bs = f"/v1/postgres/{POSTGRES_ID}", f"/v1/build-sources/{BUILD_SOURCE_ID}"
+        return {
+            "/v1/postgres": lambda r: (201, POSTGRES) if r.method == "POST" else (200, []),
+            "/v1/build-sources": (201, BUILD_SOURCE),
+            pg: lambda r: self.resource(pg, POSTGRES, r),
+            bs: lambda r: self.resource(bs, BUILD_SOURCE, r),
+            f"{bs}/services": self.link,
+        }
+
+
+def fixture_leg(bex):
+    w, answers = walk(bex.routes())
+    fixtures = hosting.Fixtures(w, "abc123", poll=0)
+    fixtures.create()
+    fixtures.writes()
+    fixtures.delete()
+    return w, answers
+
+
+class FixtureLeg(unittest.TestCase):
+    def test_the_fixtures_are_made_written_and_deleted_through_the_sdk(self):
+        bex = FixtureBex()
+        w, answers = fixture_leg(bex)
+        for name in hosting.WRITES:
+            self.assertEqual((w.grades[name].calls, w.grades[name].failures), (1, {}), name)
+        self.assertEqual(bex.bodies[f"/v1/postgres/{POSTGRES_ID}"]["passwordEncryption"], "scram-sha-256")
+        self.assertEqual(bex.bodies["link"]["serviceIds"], [hosting.MISSING_SERVICE])
+        created = [json.loads(r.content) for r in answers.requests if r.method == "POST" and r.url.path == "/v1/postgres"]
+        self.assertEqual([(c["plan"], c["databaseName"]) for c in created], [("free", "sdk_compat")])
+        self.assertEqual(bex.deleted, {f"/v1/postgres/{POSTGRES_ID}", f"/v1/build-sources/{BUILD_SOURCE_ID}"})
+        failed, out = report({name: w.grades[name] for name in hosting.WRITES})
+        self.assertEqual(failed, 0)
+        self.assertNotIn(MARKER, out)
+
+    def test_a_link_that_links_a_missing_service_fails(self):
+        w, _ = fixture_leg(FixtureBex(link_status="linked"))
+        self.assertEqual(
+            w.grades["build_sources.link_services_to_build_source"].failures,
+            {"a service that does not exist is not one not_linked entry": 1},
+        )
+
+    def test_a_fixture_still_readable_after_its_delete_fails_its_delete(self):
+        bex = FixtureBex()
+        bex.resource = lambda path, document, request: (204, None) if request.method == "DELETE" else (200, document)
+        with mock.patch.object(hosting, "GONE_WITHIN", 0), contextlib.redirect_stderr(io.StringIO()) as said:
+            w, _ = fixture_leg(bex)
+        self.assertEqual(w.grades["postgres.delete_postgres"].failures, {"still HTTP 200 0 s after the delete": 1})
+        self.assertIn(f"cleanup: {POSTGRES_ID} was not deleted", said.getvalue())
 
 
 class Catalog(unittest.TestCase):

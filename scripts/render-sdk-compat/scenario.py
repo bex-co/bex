@@ -39,11 +39,13 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 
+import render.client.util as client_util
 import render.sandbox.api as sandbox_api_async
 import render.sandbox.api_sync as sandbox_api_sync
 from render import Render, RenderAsync
@@ -178,6 +180,9 @@ def run_command(sandbox_id, command):
 # --- error metadata and the connectHost warm-up (w2/m1159, Python v1.15.0) ---
 
 API_ORIGIN = urllib.parse.urlsplit(os.environ["BEX_API_URL"])
+# Production's edge refuses urllib's default User-Agent with 403 (Cloudflare
+# error 1010, ADR006 § Edge), so the harness's own requests name themselves.
+HARNESS_UA = {"User-Agent": "bex-render-sdk-compat"}
 EDGE = API_ORIGIN.hostname not in ("localhost", "127.0.0.1", "::1")
 # Each error response's headers, as the SDK read them, and each warm-up the SDK
 # sent: the metadata steps compare an error with its own response.
@@ -197,6 +202,26 @@ def _record_error_context(original):
 
 sandbox_api_sync.error_context = _record_error_context(sandbox_api_sync.error_context)
 sandbox_api_async.error_context = _record_error_context(sandbox_api_async.error_context)
+# A refusal with no typed class (a 400 such as invalid_idle_timeout_seconds) is
+# raised by the client's generic handler, which reads its own copy.
+client_util.error_context = _record_error_context(client_util.error_context)
+
+
+def request_id_header(headers):
+    """The header an answer's request id is read from, as the SDK reads it:
+    render-request-id, or rndr-id when it has none (w6/m1153)."""
+    return "render-request-id" if headers.get("render-request-id") else "rndr-id"
+
+
+def request_id_of(exc):
+    """exc's request_id is its own response's request id, and through the edge
+    it is never empty. Returns which header carried it."""
+    headers = seen_headers[-1]
+    header = request_id_header(headers)
+    want = headers.get(header)
+    assert exc.request_id == want, (exc.request_id, want)
+    assert not EDGE or want, "bex answered no request id through the edge"
+    return f"request_id from {header}" if want else "no edge, so no request_id"
 
 _warm_connect_host = sandbox_api_sync.warm_connect_host
 
@@ -213,7 +238,7 @@ sandbox_api_sync.warm_connect_host = _record_warm_connect_host
 
 def connect_host_and_warmup():
     base = os.environ["BEX_API_URL"]
-    headers = {"Authorization": f"Bearer {os.environ['RENDER_API_KEY']}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {os.environ['RENDER_API_KEY']}", "Content-Type": "application/json", **HARNESS_UA}
 
     def call(method, path, body=None):
         request = urllib.request.Request(base + path, method=method, headers=headers, data=body and body.encode())
@@ -229,24 +254,40 @@ def connect_host_and_warmup():
     minted = json.loads(raw)
     assert urllib.parse.urlsplit(minted["uri"]).netloc == detail["connectHost"], (minted["uri"], detail["connectHost"])
     # No credential, no body.
-    with urllib.request.urlopen(base + "/warmup", timeout=60) as bare:
+    with urllib.request.urlopen(urllib.request.Request(base + "/warmup", headers=HARNESS_UA), timeout=60) as bare:
         assert bare.status == 204 and bare.read() == b"", bare.status
     assert detail["connectHost"] in warmups, warmups
     return f"connectHost {detail['connectHost']}; the SDK sent {len(warmups)} warm-ups"
 
 
-def request_id_from_rndr_id():
+def request_id_of_a_404():
     try:
         sandboxes.from_id(missing_sandbox)
     except SandboxNotFoundError as exc:
-        headers = seen_headers[-1]
-        want = headers.get("render-request-id") or headers.get("rndr-id")
-        assert exc.request_id == want, (exc.request_id, want)
-        assert not EDGE or want, "bex answered no request id through the edge"
+        said = request_id_of(exc)
         # bex sends RateLimit-* on every answer, so a 404 carries the state too, and no Retry-After.
         assert exc.retry_after is None and exc.rate_limit is not None and exc.rate_limit.limit > 0, (exc.retry_after, exc.rate_limit)
-        return f"request_id {exc.request_id}" if want else "no edge, so no request id: request_id is None"
+        return said
     raise AssertionError("expected SandboxNotFoundError")
+
+
+def connect_uri_request_id():
+    # The data plane: a connect URI refuses a token it did not mint, before any
+    # sandbox lookup, and that answer carries the request id as an API answer
+    # does (w6/m1153). The SDK reads these headers from a refused run too.
+    uri = f"{os.environ['BEX_API_URL']}/v1/sandboxes/{missing_sandbox}/runs/exe-d0000000000000000000/stream"
+    request = urllib.request.Request(uri, method="POST", data=b'{"command":"true"}', headers={
+        "Authorization": "Bearer not-a-connect-token", "Content-Type": "application/json", **HARNESS_UA})
+    try:
+        urllib.request.urlopen(request, timeout=60).close()
+    except urllib.error.HTTPError as refused:
+        status, headers = refused.code, refused.headers
+    else:
+        raise AssertionError("a connect URI accepted a token it never minted")
+    assert status == 401, status
+    header = request_id_header(headers)
+    assert not EDGE or headers.get(header), "the connect URI answered no request id through the edge"
+    return f"401 with a request id from {header}" if EDGE else "401; no edge, so no request id"
 
 
 def first_exec(warm):
@@ -481,7 +522,7 @@ def idle_timeout_refused():
         created.append(box.id)
     except ClientError as exc:
         assert exc.status_code == 400 and exc.code == "invalid_idle_timeout_seconds", (exc.status_code, exc.code, str(exc))
-        return f"ClientError 400 code={exc.code}: {exc}"
+        return f"ClientError 400 code={exc.code}, {request_id_of(exc)}: {exc}"
     raise AssertionError("a 59 s idle timeout was accepted")
 
 
@@ -602,6 +643,8 @@ def ports_limit():
         sandboxes.ports.expose(box_id, 3009)
     except PortLimitExceededError as exc:
         assert (exc.code, exc.limit, exc.usage) == ("port_limit_exceeded", 10, 10), (exc.code, exc.limit, exc.usage)
+        # render-sdk 1.16.0 builds this class without the response's headers,
+        # so its request_id is None on Render too; TypeScript's carries one.
         said = f"PortLimitExceededError: limit {exc.limit}, usage {exc.usage}"
     else:
         raise AssertionError("an eleventh port was exposed")
@@ -640,10 +683,12 @@ def ports_terminate():
     box_id = state["ports"]
     sandboxes.terminate(box_id)
     created.remove(box_id)
-    assert sandboxes.ports.list(box_id) == []
+    # Render answers a terminated sandbox's ports operations 404
+    # sandbox_ingress_not_found (OpenAPI round 14, w2/m1156).
+    said = raises(ClientError, lambda: sandboxes.ports.list(box_id), code="sandbox_ingress_not_found")
     status = until(lambda: public_get(state["url"])[0], lambda got: got == 404, 10)
     assert status == 404, status
-    return "lists no port and its URL answers 404"
+    return f"ports.list raises {said}, and its URL answers 404"
 
 
 def suspend():
@@ -1421,7 +1466,8 @@ step("shared_filesystems.create twice / list", shared_filesystem_create_list)
 if "sfs" in state:
     step("create(shared_filesystems) / two sandboxes share a file", shared_filesystem_mounts)
 step("connectHost is the host of the connect URIs, and /warmup answers 204", connect_host_and_warmup)
-step("a typed error's request_id is the response's rndr-id", request_id_from_rndr_id)
+step("a typed error's request_id is the response's request id", request_id_of_a_404)
+step("a refused connect URI answers a request id", connect_uri_request_id)
 step("first exec timings with and without the warm-up", first_exec_timings)
 step("list_owner_audit_logs over the run", audit_owner)
 step("list_events for every service, paged to the end", service_events)

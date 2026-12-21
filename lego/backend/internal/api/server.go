@@ -1982,7 +1982,7 @@ func (s *Server) wrapMuxes(m serverMuxes) http.Handler {
 	// pattern of the product mux even when CORS answers a preflight itself.
 	// Outside it, every request runs under a held-rows buffer, so no route can
 	// be mounted where a refused write still records `success` (w37/m947).
-	api := withGzip(withSecurityHeaders(s.TrustedProxies, withCORS(s.CORSOrigin, m.corsRoutes())))
+	api := withGzip(withSecurityHeaders(s.TrustedProxies, withRenderRequestID(s.TrustedProxies, withCORS(s.CORSOrigin, m.corsRoutes()))))
 	return withHeldAuditRows(recordRoutePattern(m.root, s.withBareOIDCIssuerHost(m.root, api)))
 }
 
