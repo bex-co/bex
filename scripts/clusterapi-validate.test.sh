@@ -485,6 +485,20 @@ d="$(fixture hop-retired-line)"
 set_bake "$d" 1.32.13; set_fleet "$d" 1.31.14; set_autoscaler "$d" v1.31.5
 assert "a hop that keeps workloads on the retired 1.31 line" 1 "$d" "above 1.31"
 
+# ── RED (w9/m1192): the unreachable-node toleration and bex-api's hold agree ──
+# bex-api holds an unreachable node's instances for nodeUnreachableHold; the
+# API server evicts them after default-unreachable-toleration-seconds. A drift
+# either way records a node still away as nothing, or evicts inside the hold.
+d="$(fixture unreachable-toleration-drift)"
+yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration.apiServer.extraArgs."default-unreachable-toleration-seconds") = "60"' "$d/cluster.yaml"
+assert "a toleration that no longer matches bex-api's hold" 1 "$d" "default-unreachable-toleration-seconds is '60'"
+d="$(fixture node-grace-lowered)"
+yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration.controllerManager.extraArgs."node-monitor-grace-period") = "40s"' "$d/cluster.yaml"
+assert "a lowered node-monitor-grace-period" 1 "$d" "node-monitor-grace-period '40s' is below"
+d="$(fixture node-grace-raised)"
+yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration.controllerManager.extraArgs."node-monitor-grace-period") = "1m30s"' "$d/cluster.yaml"
+assert "a raised node-monitor-grace-period" 0 "$d"
+
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then
   echo "ok: real tree passes end-to-end"

@@ -4588,8 +4588,8 @@ func (r *AppReconciler) reportRolloutProgress(ctx context.Context, app *appv1alp
 		stampNotReadyCondition(app, reason, msg+r.healthCheckResultHint(ctx, app, dep, reason, false))
 	} else if reason, msg := r.rolloutQuotaBlockMessage(ctx, dep); msg != "" {
 		stampNotReadyCondition(app, reason, msg)
-	} else if msg := r.nodeLossMessage(ctx, dep); msg != "" {
-		stampNotReadyCondition(app, appv1alpha1.ReasonNodeLost, msg)
+	} else if reason, msg := r.nodeLoss(ctx, dep); msg != "" {
+		stampNotReadyCondition(app, reason, msg)
 	}
 	keepHealthCheckFailureWithReady(app)
 	setRunningReplicas(app, dep.Status.ReadyReplicas)
@@ -7723,21 +7723,28 @@ var nodeLossDisruptions = map[string]bool{
 	"DeletionByPodGC":        true,
 }
 
-// nodeLossMessage reports an unready instance of dep that was lost with its
-// node: a pod Kubernetes disrupted for a node reason, or one still bound to a
-// node that is NotReady or no longer exists. Empty when every unready pod is
-// unready for a reason of its own. Node reads go through the cached client;
-// one that fails for any other reason is treated as no evidence.
-func (r *AppReconciler) nodeLossMessage(ctx context.Context, dep *appsv1.Deployment) string {
+// nodeLoss reports an unready instance of dep that is down because of its
+// node, as the Ready reason and message to stamp. ReasonNodeLost is a loss for
+// good: a pod Kubernetes disrupted for a node reason, one being deleted, or one
+// bound to a node that is NotReady or no longer exists. ReasonNodeUnreachable
+// is a pod still bound, untouched, to a node that stopped reporting (Ready
+// Unknown), which comes back as it was if the node does: a control-plane roll
+// that cut the kubelets off the API did that to every worker on 2026-12-11
+// (w9/m1192). Any instance lost for good outranks an unreachable one. Empty
+// when every unready pod is unready for a reason of its own. Node reads go
+// through the cached client; one that fails for any other reason is treated
+// as no evidence.
+func (r *AppReconciler) nodeLoss(ctx context.Context, dep *appsv1.Deployment) (reason, message string) {
 	if dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 {
-		return ""
+		return "", ""
 	}
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(dep.Namespace),
 		client.MatchingLabels(dep.Spec.Selector.MatchLabels)); err != nil {
-		return ""
+		return "", ""
 	}
 	pods.Items = instancePods(pods.Items)
+	unreachable := ""
 pods:
 	for i := range pods.Items {
 		p := &pods.Items[i]
@@ -7756,9 +7763,9 @@ pods:
 				continue pods
 			}
 			if p.Spec.NodeName == "" {
-				return fmt.Sprintf("instance %s was lost with its node (%s)", p.Name, c.Reason)
+				return appv1alpha1.ReasonNodeLost, fmt.Sprintf("instance %s was lost with its node (%s)", p.Name, c.Reason)
 			}
-			return fmt.Sprintf("instance %s was lost with node %s (%s)", p.Name, p.Spec.NodeName, c.Reason)
+			return appv1alpha1.ReasonNodeLost, fmt.Sprintf("instance %s was lost with node %s (%s)", p.Name, p.Spec.NodeName, c.Reason)
 		}
 		if p.Spec.NodeName == "" {
 			continue
@@ -7767,17 +7774,28 @@ pods:
 		err := r.Get(ctx, client.ObjectKey{Name: p.Spec.NodeName}, &node)
 		switch {
 		case apierrors.IsNotFound(err):
-			return fmt.Sprintf("instance %s was lost with node %s (node removed)", p.Name, p.Spec.NodeName)
+			return appv1alpha1.ReasonNodeLost, fmt.Sprintf("instance %s was lost with node %s (node removed)", p.Name, p.Spec.NodeName)
 		case err != nil:
 			continue
 		}
 		for _, c := range node.Status.Conditions {
-			if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
-				return fmt.Sprintf("instance %s was lost with node %s (node %s)", p.Name, p.Spec.NodeName, nodeReadyWord(c.Status))
+			if c.Type != corev1.NodeReady || c.Status == corev1.ConditionTrue {
+				continue
 			}
+			// A pod already being deleted is not coming back with its node.
+			if c.Status == corev1.ConditionUnknown && p.DeletionTimestamp == nil {
+				if unreachable == "" {
+					unreachable = fmt.Sprintf("instance %s is on node %s, which stopped reporting (node unreachable)", p.Name, p.Spec.NodeName)
+				}
+				continue pods
+			}
+			return appv1alpha1.ReasonNodeLost, fmt.Sprintf("instance %s was lost with node %s (node %s)", p.Name, p.Spec.NodeName, nodeReadyWord(c.Status))
 		}
 	}
-	return ""
+	if unreachable != "" {
+		return appv1alpha1.ReasonNodeUnreachable, unreachable
+	}
+	return "", ""
 }
 
 func nodeReadyWord(status corev1.ConditionStatus) string {

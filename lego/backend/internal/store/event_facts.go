@@ -625,11 +625,16 @@ type ObservedServiceState struct {
 	// that is still starting. Only a concrete failure is an availability
 	// conclusion while a service comes up from Hibernated (heldAvailability).
 	ConcreteFailure bool
-	// NodeLost marks an unhealthy conclusion whose Ready reason is NodeLost:
-	// the instance went down with its node, so the edge is
-	// server_hardware_failure rather than server_failed.
-	NodeLost   bool
-	InstanceID string
+	// NodeLost marks an unhealthy conclusion whose Ready reason is NodeLost
+	// or NodeUnreachable: the instance went down with its node, so the edge
+	// is server_hardware_failure rather than server_failed.
+	NodeLost bool
+	// NodeUnreachable marks a NodeLost conclusion whose node only stopped
+	// reporting, with the pod still bound to it and untouched (Ready reason
+	// NodeUnreachable). The reconciler holds it for nodeUnreachableHold from
+	// its Ready transition (holdUnreachableNode, w9/m1192).
+	NodeUnreachable bool
+	InstanceID      string
 	// ReadyTransitionAt is the Ready condition's LastTransitionTime backing
 	// this availability conclusion (w6/m41) — the operator-side timestamp the
 	// reconciler's stale-conclusion guard orders an unhealthy edge against the

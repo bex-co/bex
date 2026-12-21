@@ -6,8 +6,11 @@
 # "this annotation only" or "cordon only". Whatever its Role and ClusterRole
 # (lego/operator/config/drain-guard/) grow into, the identity may:
 #
-#   - Machines: add or remove its own pre-drain hook annotation, nothing else;
+#   - Machines: add or remove its own pre-drain hook annotation, or its own
+#     pre-terminate API-server hand-off hook (w9/m1192), nothing else;
 #   - Nodes: cordon (spec.unschedulable true), nothing else; never uncordon;
+#     or ask a cordoned control-plane node to stop its kube-apiserver
+#     (drain-guard.bex.co/stop-apiserver, set once to the time of asking);
 #   - Deployments: set the pod-template annotation that rolls an App off a
 #     node, on an App's Deployment only, nothing else.
 #
@@ -40,6 +43,10 @@ spec:
   variables:
     - name: hook
       expression: "'pre-drain.delete.hook.machine.cluster.x-k8s.io/bex-drain-guard'"
+    - name: handoffHook
+      expression: "'pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff'"
+    - name: stopAPIServer
+      expression: "'drain-guard.bex.co/stop-apiserver'"
     - name: evacuation
       expression: "'drain-guard.bex.co/evacuated-from'"
     # Variables are evaluated lazily, and every use below sits behind
@@ -59,16 +66,17 @@ spec:
       expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
     - name: sameAnnotations
       expression: variables.annotations == variables.oldAnnotations
-    # A Machine may differ only in drain-guard's own hook, owned by it.
+    # A Machine may differ only in drain-guard's own hooks, owned by it.
     - name: machineWrite
       expression: >-
         request.resource.resource == 'machines' &&
         variables.sameMetadata &&
         object.spec == oldObject.spec &&
-        variables.annotations.all(k, k == variables.hook ||
+        variables.annotations.all(k, k == variables.hook || k == variables.handoffHook ||
           (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
-        variables.oldAnnotations.all(k, k == variables.hook || k in variables.annotations) &&
-        (!(variables.hook in variables.annotations) || variables.annotations[variables.hook] == 'bex-drain-guard')
+        variables.oldAnnotations.all(k, k == variables.hook || k == variables.handoffHook || k in variables.annotations) &&
+        (!(variables.hook in variables.annotations) || variables.annotations[variables.hook] == 'bex-drain-guard') &&
+        (!(variables.handoffHook in variables.annotations) || variables.annotations[variables.handoffHook] == 'bex-drain-guard')
     # A cordon: unschedulable ends true, and every other spec field, label and
     # annotation is untouched.
     - name: nodeWrite
@@ -82,6 +90,23 @@ spec:
         object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([]) &&
         has(object.spec.configSource) == has(oldObject.spec.configSource) &&
         (!has(object.spec.configSource) || object.spec.configSource == oldObject.spec.configSource)
+    # A stop request (w9/m1192): a cordoned control-plane node gains
+    # drain-guard.bex.co/stop-apiserver, set to the UTC second drain-guard
+    # asked, and nothing else changes. The request is never changed or
+    # withdrawn: the node is on its way out.
+    - name: nodeStopRequest
+      expression: >-
+        request.resource.resource == 'nodes' &&
+        variables.sameMetadata &&
+        object.spec == oldObject.spec &&
+        oldObject.spec.?unschedulable.orValue(false) &&
+        'node-role.kubernetes.io/control-plane' in oldObject.metadata.?labels.orValue({}) &&
+        !(variables.stopAPIServer in variables.oldAnnotations) &&
+        variables.stopAPIServer in variables.annotations &&
+        variables.annotations[variables.stopAPIServer].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$') &&
+        variables.annotations.all(k, k == variables.stopAPIServer ||
+          (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
+        variables.oldAnnotations.all(k, k in variables.annotations)
     - name: templateAnnotations
       expression: "request.resource.resource == 'deployments' ? object.spec.template.metadata.?annotations.orValue({}) : {}"
     - name: oldTemplateAnnotations
@@ -119,11 +144,13 @@ spec:
         (!(variables.evacuation in variables.templateAnnotations) ||
           variables.templateAnnotations[variables.evacuation].matches('^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$'))
   validations:
-    - expression: variables.machineWrite || variables.nodeWrite || variables.deploymentWrite
+    - expression: variables.machineWrite || variables.nodeWrite || variables.nodeStopRequest || variables.deploymentWrite
       reason: Forbidden
       message: >-
-        drain-guard may only set or clear its pre-drain hook on a Machine, cordon a
-        Node, or set drain-guard.bex.co/evacuated-from on a Deployment's pod template
+        drain-guard may only set or clear its pre-drain or API-server hand-off hook
+        on a Machine, cordon a Node, ask a cordoned control-plane Node to stop its
+        API server, or set drain-guard.bex.co/evacuated-from on a Deployment's pod
+        template
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

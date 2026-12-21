@@ -609,8 +609,8 @@ func TestTheDiskPrePullIsNoInstanceOfTheRollout(t *testing.T) {
 			if reason, msg := r.stuckPodMessage(ctx, dep, 8080); msg != "" {
 				t.Errorf("stuckPodMessage = %s: %q, want nothing: the pre-pull is no instance", reason, msg)
 			}
-			if msg := r.nodeLossMessage(ctx, dep); msg != "" {
-				t.Errorf("nodeLossMessage = %q, want nothing: the pre-pull is no instance", msg)
+			if _, msg := r.nodeLoss(ctx, dep); msg != "" {
+				t.Errorf("nodeLoss = %q, want nothing: the pre-pull is no instance", msg)
 			}
 			if node := r.diskNode(ctx, app); node != "" {
 				t.Errorf("diskNode = %q, want none: only an instance places the volume", node)

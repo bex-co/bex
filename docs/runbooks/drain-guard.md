@@ -49,17 +49,43 @@ Removing the Deployment does not remove the hooks already on the Machines. To re
 kubectl -n bex-capi annotate machines --all pre-drain.delete.hook.machine.cluster.x-k8s.io/bex-drain-guard-
 ```
 
+## Control-plane rolls: the API-server hand-off
+
+Once production runs it (`--control-plane-selector=cluster.x-k8s.io/control-plane` on the Deployment and `../apiserver-handoff` in `config/prod`, added after a pin carries both binaries; w9/m1192/t005), drain-guard also holds a CAPI **pre-terminate** hook on every control-plane Machine: `pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff: bex-drain-guard`. KCP removes a leaving Machine's etcd member only after every other pre-terminate hook is gone, so drain-guard first has that node's API server stopped and its clients moved to the others (w9/m1192, [ADR004](../ADR004-app-deployment.md#control-plane-rolls-stop-the-leaving-api-server-first-w9m1192)). Without it, the worker kubelets connected to the leaving API server stop renewing their leases once its etcd member goes, and their nodes go `Unknown`.
+
+During a roll, for each replaced control-plane Machine:
+
+- once its drain is done, the node gains `drain-guard.bex.co/stop-apiserver: <time asked>`;
+- `kube-system/bex-apiserver-handoff` on that node moves `/etc/kubernetes/manifests/kube-apiserver.yaml` to `.kube-apiserver.yaml.stopped-by-bex` and logs `stopped the kube-apiserver`;
+- the node's address leaves `kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes`;
+- 10 s later drain-guard logs `releasing the pre-terminate hook: the API server has stopped and its clients have moved`, and KCP removes the etcd member.
+
+```bash
+kubectl -n bex-system logs deploy/bex-drain-guard --since=1h | grep -E 'API server|pre-terminate'
+kubectl -n kube-system logs ds/bex-apiserver-handoff --all-containers --prefix --since=1h
+```
+
+The hold releases at once when the Machine has no node or its node is gone or not Ready, and at the latest 2 minutes after the request (`--handoff-max-hold`). The agent acts only on a cordoned node carrying the request. If drain-guard is down, release the hook by hand so KCP can go on:
+
+```bash
+kubectl -n bex-capi annotate machine <machine> pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff-
+```
+
+To check the hand-off before a production roll, run `scripts/control-plane-roll-drill.sh up`, then `run --handoff` (and `run` for the behavior without it) on the CAPD mock, and `down`.
+
 ## What the identity can do
 
 `system:serviceaccount:bex-system:bex-drain-guard` holds the following grants, defined in `lego/operator/config/drain-guard/`:
 
 - a Role in `bex-capi`: Machines get/list/watch/patch, and no Secrets;
-- a ClusterRole: nodes get/list/watch/patch, pods list, deployments get/patch.
+- a ClusterRole: nodes get/list/watch/patch, pods list, deployments get/patch;
+- a Role in `default`: endpointslices list, to see a leaving API server leave the `kubernetes` Service.
 
-The fail-closed policy `bex-drain-guard-writes` (`deploy/gitops/base/drain-guard-admission.yaml`) narrows every write to three changes:
+The fail-closed policy `bex-drain-guard-writes` (`deploy/gitops/base/drain-guard-admission.yaml`) narrows every write to four changes:
 
-- its own hook annotation on a Machine;
+- its own hook annotations on a Machine (the pre-drain hook and the control-plane hand-off hook);
 - `spec.unschedulable: true` on a Node;
+- `drain-guard.bex.co/stop-apiserver`, set once to a UTC time, on a cordoned control-plane Node;
 - the evacuation annotation on a Deployment's pod template.
 
 Check it with:

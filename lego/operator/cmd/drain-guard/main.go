@@ -55,6 +55,9 @@ func init() {
 type options struct {
 	namespace, selector, capiKubeconfig, probeAddr string
 	maxHold                                        time.Duration
+	// The control-plane hand-off (w9/m1192): empty selector, none.
+	controlPlaneSelector          string
+	handoffMaxHold, handoffSettle time.Duration
 }
 
 func main() {
@@ -64,6 +67,12 @@ func main() {
 	flag.StringVar(&o.capiKubeconfig, "capi-kubeconfig", "",
 		"kubeconfig of the cluster that holds the Machines; empty means the cluster drain-guard runs in")
 	flag.DurationVar(&o.maxHold, "max-hold", drainguard.DefaultMaxHold, "longest a deleting Machine's drain is held")
+	flag.StringVar(&o.controlPlaneSelector, "control-plane-selector", "",
+		"label selector of the control-plane Machines whose API server stops before their etcd member goes; empty disables")
+	flag.DurationVar(&o.handoffMaxHold, "handoff-max-hold", drainguard.DefaultHandoffMaxHold,
+		"longest a control-plane Machine's etcd member removal waits for its API server to stop")
+	flag.DurationVar(&o.handoffSettle, "handoff-settle", drainguard.DefaultHandoffSettle,
+		"how long after its API server stopped a control-plane Machine's etcd member removal still waits")
 	flag.StringVar(&o.probeAddr, "health-probe-bind-address", ":8081", "address of the health probe endpoint")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -130,6 +139,19 @@ func run(o options) error {
 	r := &drainguard.Reconciler{Machines: mgr.GetClient(), Workload: workload, Selector: sel, MaxHold: o.maxHold}
 	if err := r.SetupWithManager(mgr, workloadCluster.GetCache()); err != nil {
 		return err
+	}
+	if o.controlPlaneSelector != "" {
+		cpSel, err := labels.Parse(o.controlPlaneSelector)
+		if err != nil {
+			return fmt.Errorf("--control-plane-selector: %w", err)
+		}
+		h := &drainguard.HandoffReconciler{Machines: mgr.GetClient(), Workload: workload, Selector: cpSel,
+			MaxHold: o.handoffMaxHold, Settle: o.handoffSettle}
+		if err := h.SetupWithManager(mgr); err != nil {
+			return err
+		}
+		ctrl.Log.WithName("drain-guard").Info("handing control-plane API servers over",
+			"selector", o.controlPlaneSelector, "maxHold", o.handoffMaxHold.String(), "settle", o.handoffSettle.String())
 	}
 	ctrl.Log.WithName("drain-guard").Info("guarding Machines",
 		"namespace", o.namespace, "selector", o.selector, "maxHold", o.maxHold.String())

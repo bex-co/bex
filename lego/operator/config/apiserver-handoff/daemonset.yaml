@@ -1,0 +1,71 @@
+# One agent per control-plane node (w9/m1192, internal/apiserverhandoff). When
+# drain-guard asks, on a node its Machine's deletion has drained and cordoned,
+# it moves the kube-apiserver static pod manifest aside so the kubelet stops
+# the API server before KCP removes the node's etcd member. It mounts only the
+# static pod directory, and runs as root because kubeadm writes that directory
+# root-owned; kube-system admits the hostPath, as for etcd-backup.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: bex-apiserver-handoff
+  namespace: kube-system
+  labels:
+    app.bex.co/component: apiserver-handoff
+spec:
+  selector:
+    matchLabels:
+      app.bex.co/component: apiserver-handoff
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: apiserver-handoff
+    spec:
+      serviceAccountName: bex-apiserver-handoff
+      priorityClassName: system-node-critical
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        # Stay through the drain of the node's own Machine: that is when it acts.
+        - key: node.kubernetes.io/unschedulable
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: apiserver-handoff
+          image: controller:latest  # overridden by kustomize; same image as the manager, different entrypoint
+          command: ["/apiserver-handoff"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: static-pods
+              mountPath: /etc/kubernetes/manifests
+      volumes:
+        - name: static-pods
+          hostPath:
+            path: /etc/kubernetes/manifests
+            type: Directory

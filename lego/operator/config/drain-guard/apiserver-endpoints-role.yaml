@@ -1,0 +1,26 @@
+# The control-plane hand-off (w9/m1192) waits for a leaving node's API server
+# to leave the kubernetes Service before it lets KCP remove the node's etcd
+# member. Read only, and only in the namespace that Service lives in.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-drain-guard-apiserver-endpoints
+  namespace: default
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-drain-guard-apiserver-endpoints
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-drain-guard-apiserver-endpoints
+subjects:
+  - kind: ServiceAccount
+    name: bex-drain-guard
+    namespace: bex-system

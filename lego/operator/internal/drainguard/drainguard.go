@@ -339,16 +339,22 @@ func (r *Reconciler) atRisk(ctx context.Context, node string, onNode []corev1.Po
 	return out, nil
 }
 
-// setHook adds or removes the hook annotation. The patch is raw: a merge patch
-// computed from an unstructured Machine whose last annotation goes would send
-// annotations: null rather than removing just this key.
+// setHook adds or removes the pre-drain hook annotation.
 func (r *Reconciler) setHook(ctx context.Context, m *unstructured.Unstructured, on bool) error {
+	return setMachineHook(ctx, r.Machines, m, HookAnnotation, on)
+}
+
+// setMachineHook adds or removes one of drain-guard's hook annotations. The
+// patch is raw: a merge patch computed from an unstructured Machine whose last
+// annotation goes would send annotations: null rather than removing just this
+// key.
+func setMachineHook(ctx context.Context, machines client.Client, m *unstructured.Unstructured, hook string, on bool) error {
 	value := "null"
 	if on {
 		value = `"` + hookOwner + `"`
 	}
-	patch := []byte(`{"metadata":{"annotations":{"` + HookAnnotation + `":` + value + `}}}`)
-	if err := r.Machines.Patch(ctx, m, client.RawPatch(types.MergePatchType, patch)); err != nil {
+	patch := []byte(`{"metadata":{"annotations":{"` + hook + `":` + value + `}}}`)
+	if err := machines.Patch(ctx, m, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	return nil

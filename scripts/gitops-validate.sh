@@ -1063,6 +1063,26 @@ if [ "$egress_apparmor" != "Unconfined" ] || [ "$egress_seccomp" != "RuntimeDefa
   fail=1
 fi
 
+# The apiserver-handoff agent (w9/m1192) moves a leaving control-plane node's
+# kube-apiserver static pod manifest aside when drain-guard asks. kubeadm owns
+# that directory as root, so the agent runs as root, the one way it falls below
+# the baseline above. Its privilege set is pinned whole: the static pod
+# directory as its only volume, on control-plane nodes only, no host network,
+# PID or IPC, no privileged container, no capability (ALL dropped), no
+# escalation and a read-only root filesystem, under RuntimeDefault seccomp.
+echo "==> apiserver-handoff has the static pod directory as its only privilege"
+handoff_ds="lego/operator/config/apiserver-handoff/daemonset.yaml"
+handoff_privileges="$(yq -N -o=json -I=0 '.spec.template.spec | [(.hostNetwork // false), (.hostPID // false), (.hostIPC // false), .volumes, .nodeSelector, .securityContext.seccompProfile.type, ([(.containers + (.initContainers // []))[] | [(.securityContext.privileged // false), .securityContext.allowPrivilegeEscalation, .securityContext.readOnlyRootFilesystem, ((.securityContext.capabilities.add // []) | length), .securityContext.capabilities.drop, .securityContext.runAsUser, [.volumeMounts[]? | [.mountPath, (.readOnly // false)]]]])]' "$handoff_ds")"
+if [ "$handoff_privileges" != '[false,false,false,[{"name":"static-pods","hostPath":{"path":"/etc/kubernetes/manifests","type":"Directory"}}],{"node-role.kubernetes.io/control-plane":""},"RuntimeDefault",[[false,false,true,0,["ALL"],0,[["/etc/kubernetes/manifests",false]]]]]' ]; then
+  echo "FAIL: $handoff_ds must keep the static pod directory as its only privilege (want the hostPath /etc/kubernetes/manifests alone, control-plane nodes, no host namespaces, root with ALL capabilities dropped, no escalation, read-only root filesystem, RuntimeDefault); got $handoff_privileges" >&2
+  fail=1
+fi
+if [ "$(yq -N '[.rules[] | select(.resources | contains(["nodes"]) | not)] | length' <(yq -N 'select(.kind == "ClusterRole")' lego/operator/config/apiserver-handoff/rbac.yaml))" != 0 ] ||
+  [ "$(yq -N 'select(.kind == "ClusterRole") | .rules | map(.verbs) | flatten | unique | join(",")' lego/operator/config/apiserver-handoff/rbac.yaml)" != get ]; then
+  echo "FAIL: the apiserver-handoff agent may only get Nodes; it writes nothing to the API" >&2
+  fail=1
+fi
+
 # The listener reader (w6/m530) reads every node process's /proc entry, so its
 # privilege set is pinned whole: the node's PID namespace and nothing more. No
 # host network or IPC, no host path or any volume, no capability added, no

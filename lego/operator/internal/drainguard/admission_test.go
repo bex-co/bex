@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	"github.com/bex-co/bex/lego/operator/internal/apiserverhandoff"
 	"github.com/bex-co/bex/lego/operator/internal/capi"
 )
 
@@ -80,6 +81,22 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	must(t, admin.Create(ctx, hookedM))
 	nodeA := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: doomed}}
 	must(t, admin.Create(ctx, nodeA))
+	// w9/m1192: the leaving control-plane node the hand-off asks to stop its
+	// API server (cordoned by its drain), the same node not yet cordoned, one
+	// already asked, and a cordoned worker.
+	cpLabels := map[string]string{"node-role.kubernetes.io/control-plane": ""}
+	cpCordoned := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cp-leaving", Labels: cpLabels}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	cpServing := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cp-serving", Labels: cpLabels}}
+	cpAsked := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cp-asked", Labels: cpLabels,
+		Annotations: map[string]string{apiserverhandoff.StopAnnotation: "2026-12-11T08:59:00Z"}}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	workerCordoned := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-cordoned"}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	for _, n := range []*corev1.Node{cpCordoned, cpServing, cpAsked, workerCordoned} {
+		must(t, admin.Create(ctx, n))
+	}
+	handoffM := testMachine("handoff", false)
+	controlPlane(handoffM)
+	withHandoffHook(handoffM)
+	must(t, admin.Create(ctx, handoffM))
 	dep := deployment("web", 0, appsv1.RollingUpdateDeploymentStrategyType)
 	dep.ObjectMeta = metav1.ObjectMeta{Namespace: tenantNS, Name: "web"}
 	dep.Status = appsv1.DeploymentStatus{}
@@ -132,6 +149,18 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 		{"machine: a label", false, merge(plain, `{"metadata":{"labels":{"x":"y"}}}`)},
 		{"machine: a spec field", false, merge(plain, `{"spec":{"clusterName":"other"}}`)},
 		{"machine: delete", false, func() error { return guard.Delete(ctx, plain, client.DryRunAll) }},
+		{"machine: add its own hand-off hook", true, merge(plain, annotation(HandoffHookAnnotation, `"`+hookOwner+`"`))},
+		{"machine: clear its own hand-off hook", true, merge(handoffM, annotation(HandoffHookAnnotation, "null"))},
+		{"machine: hand-off hook with another owner", false, merge(plain, annotation(HandoffHookAnnotation, `"someone-else"`))},
+		{"machine: KCP's pre-terminate hook", false, merge(handoffM, annotation("pre-terminate.delete.hook.machine.cluster.x-k8s.io/kcp-cleanup", "null"))},
+		{"node: ask a leaving control-plane node to stop its API server", true, merge(cpCordoned, annotation(apiserverhandoff.StopAnnotation, `"2026-12-11T08:59:00Z"`))},
+		{"node: ask a control-plane node that is not cordoned", false, merge(cpServing, annotation(apiserverhandoff.StopAnnotation, `"2026-12-11T08:59:00Z"`))},
+		{"node: ask a worker", false, merge(workerCordoned, annotation(apiserverhandoff.StopAnnotation, `"2026-12-11T08:59:00Z"`))},
+		{"node: a request that is not a time", false, merge(cpCordoned, annotation(apiserverhandoff.StopAnnotation, `"yes"`))},
+		{"node: change a request", false, merge(cpAsked, annotation(apiserverhandoff.StopAnnotation, `"2026-12-11T09:30:00Z"`))},
+		{"node: withdraw a request", false, merge(cpAsked, annotation(apiserverhandoff.StopAnnotation, "null"))},
+		{"node: a request plus another annotation", false, merge(cpCordoned, `{"metadata":{"annotations":{"`+apiserverhandoff.StopAnnotation+`":"2026-12-11T08:59:00Z","x":"y"}}}`)},
+		{"node: a request plus an uncordon", false, merge(cpCordoned, `{"metadata":{"annotations":{"`+apiserverhandoff.StopAnnotation+`":"2026-12-11T08:59:00Z"}},"spec":{"unschedulable":false}}`)},
 		{"node: cordon", true, merge(nodeA, `{"spec":{"unschedulable":true}}`)},
 		{"node: uncordon", false, merge(nodeA, `{"spec":{"unschedulable":false}}`)},
 		{"node: cordon plus a label", false, merge(nodeA, `{"metadata":{"labels":{"x":"y"}},"spec":{"unschedulable":true}}`)},
@@ -183,6 +212,18 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	must(t, admin.Get(ctx, client.ObjectKeyFromObject(dep), evacuated))
 	if got := evacuated.Spec.Template.Annotations[EvacuatedFromAnnotation]; got != doomed {
 		t.Fatalf("after evacuate the template annotation = %q, want %q", got, doomed)
+	}
+
+	// drain-guard's own hand-off request passes the policy too (w9/m1192).
+	liveNode := &corev1.Node{}
+	must(t, admin.Get(ctx, client.ObjectKeyFromObject(cpCordoned), liveNode))
+	askedAt := time.Date(2026, 12, 11, 8, 59, 0, 0, time.UTC)
+	if _, err := (&HandoffReconciler{Workload: guard, Now: func() time.Time { return askedAt }}).ask(ctx, liveNode); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	must(t, admin.Get(ctx, client.ObjectKeyFromObject(cpCordoned), liveNode))
+	if got := liveNode.Annotations[apiserverhandoff.StopAnnotation]; got != askedAt.Format(time.RFC3339) {
+		t.Fatalf("after ask the stop request = %q, want %q", got, askedAt.Format(time.RFC3339))
 	}
 
 	// The policy confines only drain-guard: another identity may still label.

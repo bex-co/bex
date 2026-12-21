@@ -813,8 +813,8 @@ func TestTheDiskHolderIsNoInstanceOfTheRollout(t *testing.T) {
 			if reason, msg := r.stuckPodMessage(context.Background(), dep, 8080); msg != "" {
 				t.Errorf("stuckPodMessage = %s: %q, want nothing: the holder is no instance", reason, msg)
 			}
-			if msg := r.nodeLossMessage(context.Background(), dep); msg != "" {
-				t.Errorf("nodeLossMessage = %q, want nothing: the holder is no instance", msg)
+			if _, msg := r.nodeLoss(context.Background(), dep); msg != "" {
+				t.Errorf("nodeLoss = %q, want nothing: the holder is no instance", msg)
 			}
 			if node := r.diskNode(context.Background(), app); node != "" {
 				t.Errorf("diskNode = %q, want none: only an instance places the volume", node)

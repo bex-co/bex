@@ -74,6 +74,21 @@ spec: { template: { spec: { hostNetwork: true, containers: [ { name: c } ] } } }
 YAML
 hardened good; } | flagged)"
 
+# (d) w9/m1192: apiserver-handoff is exempt too (gitops-validate.sh pins its
+# whole privilege set instead); a name merely like it is not.
+expect "apiserver-handoff exempt" "" "$( { cat <<'YAML'
+kind: DaemonSet
+metadata: { name: bex-apiserver-handoff }
+spec: { template: { spec: { containers: [ { name: c, securityContext: { runAsUser: 0 } } ] } } }
+YAML
+} | flagged)"
+expect "a look-alike name is not exempt" "bex-apiserver-handoff-2" "$( { cat <<'YAML'
+kind: DaemonSet
+metadata: { name: bex-apiserver-handoff-2 }
+spec: { template: { spec: { containers: [ { name: c } ] } } }
+YAML
+} | flagged)"
+
 if [ "$fail" -ne 0 ]; then
   echo "platform-pod hardening guard self-test FAILED" >&2
   exit 1

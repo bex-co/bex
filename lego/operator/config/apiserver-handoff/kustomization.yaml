@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# apiserver-handoff (w9/m1192): on every control-plane node, stops the node's
+# kube-apiserver when drain-guard asks, as Cluster API removes the node, so no
+# client is left on an API server whose etcd member is gone. Production only
+# (config/prod, once a pin carries the /apiserver-handoff binary: Argo applies
+# a manifest at the push and moves the image only at the next pin), beside
+# drain-guard, which asks. The local mock keeps CAPI in
+# kind-bex-mgmt, so scripts/control-plane-roll-drill.sh runs both from the host
+# there. No namePrefix or namespace transformer reaches this tree, so names are
+# written in full.
+resources:
+  - rbac.yaml
+  - daemonset.yaml

@@ -9,4 +9,5 @@ resources:
   - serviceaccount.yaml
   - clusterrole.yaml
   - capi-role.yaml
+  - apiserver-endpoints-role.yaml
   - deployment.yaml

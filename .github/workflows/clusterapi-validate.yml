@@ -29,6 +29,8 @@ on:
       - "lego/operator/internal/execution/security.go"
       # The cluster-autoscaler values: its startup taint and drain delay.
       - "infra/clusterapi/autoscaler-values.yaml"
+      # w9/m1192: the unreachable-node toleration must equal bex-api's hold.
+      - "lego/backend/internal/store/reconciler.go"
   push:
     branches: [main]
     paths:
@@ -50,6 +52,8 @@ on:
       - "lego/operator/internal/execution/security.go"
       # The cluster-autoscaler values: its startup taint and drain delay.
       - "infra/clusterapi/autoscaler-values.yaml"
+      # w9/m1192: the unreachable-node toleration must equal bex-api's hold.
+      - "lego/backend/internal/store/reconciler.go"
 
 permissions:
   contents: read

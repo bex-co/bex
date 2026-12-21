@@ -131,6 +131,7 @@ lego/operator/config/egress-meter/daemonset.yaml	controller:latest	same manager 
 lego/operator/config/listener-reader/daemonset.yaml	controller:latest	same manager image, /listener-reader entrypoint; rewritten by the same kustomize edit (w6/m530)
 lego/operator/config/api/agent-image-prewarm.yaml	bex-agent-sandbox:from-bex-api	kustomize replacement placeholder (w22/m1173): config/api's kustomization copies bex-api's BEX_AGENT_SESSION_IMAGE into it, the agent image deploy.yml pins by digest, and scripts/gitops-validate.sh fails on the RENDERED output unless the two match
 lego/operator/config/drain-guard/deployment.yaml	controller:latest	same manager image, /drain-guard entrypoint; rewritten by the same kustomize edit (config/prod)
+lego/operator/config/apiserver-handoff/daemonset.yaml	controller:latest	same manager image, /apiserver-handoff entrypoint; rewritten by the same kustomize edit (config/prod, w9/m1192)
 lego/operator/config/image-pull-proxy/deployment.yaml	controller:latest	same manager image, /image-pull-proxy entrypoint; rewritten by the same kustomize edit (config/prod, w4/m717)
 lego/operator/config/node-fence/deployment.yaml	controller:latest	same manager image, /node-fence entrypoint; rewritten by the same kustomize edit (config/prod, w10/m779)
 lego/operator/config/sfs-store/statefulset.yaml	controller:latest	same manager image, /sfs-agent entrypoint; rewritten by the same kustomize edit (config/prod, w6/m888)

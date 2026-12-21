@@ -738,10 +738,19 @@ const (
 	ReasonRolloutBlockedByQuota = "RolloutBlockedByQuota"
 
 	// ReasonNodeLost is Ready=False because an instance was lost with its
-	// node — the node went NotReady or away, or Kubernetes evicted the pod for
-	// it — not because the service's own container failed. The control plane
+	// node — the node went NotReady or away, Kubernetes evicted the pod for
+	// it, or the pod is being deleted on a node that stopped reporting — not
+	// because the service's own container failed. The control plane
 	// records it as Render's server_hardware_failure rather than server_failed.
 	ReasonNodeLost = "NodeLost"
+	// ReasonNodeUnreachable is Ready=False because an instance's node stopped
+	// reporting (its Ready condition went Unknown) while the pod is still
+	// bound to it and nothing has disrupted or deleted it: the instance may
+	// still be running, and is back as it was if the node returns (w9/m1192).
+	// The control plane holds it for the unreachable-node toleration before
+	// recording server_hardware_failure, timed from the start. Once Kubernetes
+	// evicts the pod or the node goes away, the reason becomes ReasonNodeLost.
+	ReasonNodeUnreachable = "NodeUnreachable"
 )
 
 // DefaultBranch is the git branch a repo-backed App tracks when none is

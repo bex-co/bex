@@ -25,6 +25,9 @@
 #      verified against SHA-512 digests pinned in this repository — never a
 #      checksum co-fetched from the release origin — and fails closed on any
 #      non-x86_64 architecture.
+#   8. the API server's unreachable-node toleration equals bex-api's hold of an
+#      unreachable node's instances, and the node grace period is never lowered
+#      below Kubernetes' default (w9/m1192).
 # Run locally before pushing overlay/packer changes; CI runs it via
 # .github/workflows/clusterapi-validate.yml.
 # Requires: yq v4.
@@ -1274,6 +1277,36 @@ if [ -f "$METAL_OVERLAY" ]; then
   if ! yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.register-with-taints' "$METAL_OVERLAY" \
     | grep -q 'bex.co/sandbox=true:NoSchedule'; then
     echo "FAIL: $METAL_OVERLAY must register its node with the bex.co/sandbox NoSchedule taint" >&2
+    fail=1
+  fi
+fi
+
+# 8. w9/m1192: bex-api holds an instance whose node stopped reporting for the
+#    API server's default-unreachable-toleration-seconds; past it the pod is
+#    evicted and the operator reports NodeLost anyway. The two must agree: a
+#    longer toleration records a node that is still away as nothing, a shorter
+#    one evicts before the hold ends. And the node lifecycle controller's grace
+#    period is never lowered below Kubernetes' 50 s default, which the
+#    2026-12-11 control-plane roll's lease gaps were measured against: a lower
+#    one marks nodes Unknown sooner for the same gap (w6/m1094).
+echo "==> the unreachable-node toleration matches bex-api's hold, and the node grace period is never lowered"
+HOLD_SOURCE="${HOLD_SOURCE_FILE:-lego/backend/internal/store/reconciler.go}"
+kcp_cluster_config='select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration'
+unreachable_toleration="$(yq -N "$kcp_cluster_config | .apiServer.extraArgs.\"default-unreachable-toleration-seconds\" // \"\"" "$OVERLAY")"
+unreachable_hold="$(grep -oE '^var nodeUnreachableHold = [0-9]+ \* time\.Second' "$HOLD_SOURCE" | grep -oE '[0-9]+' | head -1 || true)"
+if [ -z "$unreachable_hold" ] || [ "$unreachable_toleration" != "$unreachable_hold" ]; then
+  echo "FAIL: the API server's default-unreachable-toleration-seconds is '$unreachable_toleration' but bex-api holds an unreachable node's instances for '${unreachable_hold:-?}' s ($HOLD_SOURCE nodeUnreachableHold); keep them equal (w9/m1192)" >&2
+  fail=1
+fi
+node_grace="$(yq -N "$kcp_cluster_config | .controllerManager.extraArgs.\"node-monitor-grace-period\" // \"\"" "$OVERLAY")"
+if [ -n "$node_grace" ]; then
+  if [[ "$node_grace" =~ ^(([0-9]+)m)?(([0-9]+)s)?$ ]] && [ -n "${BASH_REMATCH[0]}" ]; then
+    grace_seconds=$(( ${BASH_REMATCH[2]:-0} * 60 + ${BASH_REMATCH[4]:-0} ))
+  else
+    grace_seconds=-1
+  fi
+  if [ "$grace_seconds" -lt 50 ]; then
+    echo "FAIL: kube-controller-manager node-monitor-grace-period '$node_grace' is below Kubernetes' 50s default; a control-plane roll's lease gap then marks workers Unknown sooner (w9/m1192, w6/m1094)" >&2
     fail=1
   fi
 fi

@@ -2,15 +2,17 @@
 # (scripts/gitops-validate.sh) and its self-test (scripts/gitops-hardening-guard-test.sh)
 # assert the identical rule and cannot drift.
 #
-# Emits the .metadata.name of every Deployment/DaemonSet that is NOT the
-# deliberately-privileged egress-meter exemption AND is below the hardened
+# Emits the .metadata.name of every Deployment/DaemonSet that is NOT one of the
+# deliberately-privileged exemptions (egress-meter; apiserver-handoff, w9/m1192,
+# which must be root to move a static pod manifest kubeadm owns, and whose
+# whole privilege set scripts/gitops-validate.sh pins) AND is below the hardened
 # baseline: pod-level runAsNonRoot:true + seccompProfile RuntimeDefault, and each
 # container allowPrivilegeEscalation:false + readOnlyRootFilesystem:true +
 # capabilities.drop containing ALL. Fail-closed: a MISSING field (a workload with
 # no securityContext at all — the static-server bug) is non-compliant, not passed.
 # Run with `yq ea` over a rendered (multi-doc) manifest stream.
 select(.kind == "Deployment" or .kind == "DaemonSet")
-| select(.metadata.name != "bex-egress-meter")
+| select(.metadata.name != "bex-egress-meter" and .metadata.name != "bex-apiserver-handoff")
 | select(
     (.spec.template.spec.securityContext.runAsNonRoot != true)
     or (.spec.template.spec.securityContext.seccompProfile.type != "RuntimeDefault")

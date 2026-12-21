@@ -329,6 +329,10 @@ type Reconciler struct {
 	watchKicks watchKickSpacing
 	// confirmPending coalesces confirmUnhealthySoon's scheduled pass.
 	confirmPending atomic.Bool
+	// recheckUntil is the end of the hold recheckAt's earliest scheduled pass
+	// runs for (zero: none), guarded by recheckMu.
+	recheckMu    sync.Mutex
+	recheckUntil time.Time
 }
 
 // namespaceFor returns the namespace an App row projects into: its
@@ -337,19 +341,80 @@ func namespaceFor(d DesiredApp) string {
 	return WorkspaceNamespace(d.TenantID)
 }
 
-// guardServiceObservation runs an observation through both availability
-// guards, stale rejection first (see rejectStaleUnhealthy for why the order
-// matters).
+// guardServiceObservation runs an observation through the availability
+// guards: stale rejection first (see rejectStaleUnhealthy for why the order
+// matters), then the debounce, then the unreachable-node hold. The hold comes
+// last so the passes it holds keep the debounce satisfied: the pass that ends
+// it records at once, and the first email stays within the hold.
 func (r *Reconciler) guardServiceObservation(ctx context.Context, obs ObservedServiceState) ObservedServiceState {
 	if r.unhealthyOnce == nil {
 		r.unhealthyOnce = make(map[string]bool)
 	}
 	fresh := r.rejectStaleUnhealthy(ctx, obs)
-	guarded := debounceUnhealthy(fresh, r.unhealthyOnce)
-	if fresh.AvailabilityObserved && !guarded.AvailabilityObserved {
+	debounced := debounceUnhealthy(fresh, r.unhealthyOnce)
+	now := obs.At
+	if now.IsZero() {
+		now = time.Now()
+	}
+	guarded, until := holdUnreachableNode(debounced, now)
+	switch {
+	case !until.IsZero():
+		r.recheckAt(until, now)
+	case fresh.AvailabilityObserved && !guarded.AvailabilityObserved:
 		r.confirmUnhealthySoon()
 	}
 	return guarded
+}
+
+// nodeUnreachableHold is how long an instance whose node stopped reporting,
+// its pod untouched, is held before its outage is recorded (w9/m1192). It is
+// the API server's default-unreachable-toleration-seconds
+// (infra/clusterapi/overlays/hetzner-caph/cluster.yaml): past it Kubernetes
+// evicts the pod and the operator reports NodeLost anyway. A node that comes
+// back within it, with the same pod, records nothing. On 2026-12-11 a
+// control-plane roll cut every worker kubelet off the API: nodes went Unknown
+// for up to about 35 s, every instance kept running, and 36
+// server_hardware_failure facts and their emails reported hardware that never
+// failed.
+var nodeUnreachableHold = 45 * time.Second
+
+// holdUnreachableNode suppresses an unhealthy NodeUnreachable conclusion until
+// nodeUnreachableHold has passed since its Ready transition, and returns when
+// the hold ends (zero when it does not hold). Once it ends, the edge it
+// records is dated at that transition (availabilityEdgeAt), because a
+// suppressed pass never moves the checkpoint. A conclusion with no transition
+// time cannot be timed and is not held, failing toward recording, as
+// rejectStaleUnhealthy does.
+func holdUnreachableNode(obs ObservedServiceState, now time.Time) (ObservedServiceState, time.Time) {
+	if !obs.AvailabilityObserved || obs.Availability != "unhealthy" || !obs.NodeUnreachable || obs.ReadyTransitionAt.IsZero() {
+		return obs, time.Time{}
+	}
+	until := obs.ReadyTransitionAt.Add(nodeUnreachableHold)
+	if !now.Before(until) {
+		return obs, time.Time{}
+	}
+	return suppressAvailability(obs), until
+}
+
+// recheckAt schedules one reconcile pass for when a hold ends (until, seen at
+// now), so the held conclusion is recorded then rather than a resync later. A
+// pass already scheduled for a hold that ends no later covers it: that pass
+// holds this one again and asks anew.
+func (r *Reconciler) recheckAt(until, now time.Time) {
+	r.recheckMu.Lock()
+	defer r.recheckMu.Unlock()
+	if !r.recheckUntil.IsZero() && !r.recheckUntil.After(until) {
+		return
+	}
+	r.recheckUntil = until
+	time.AfterFunc(until.Sub(now), func() {
+		r.recheckMu.Lock()
+		if r.recheckUntil.Equal(until) {
+			r.recheckUntil = time.Time{}
+		}
+		r.recheckMu.Unlock()
+		r.kickFrom(kickSourceConfirm)
+	})
 }
 
 // unhealthyConfirmAfter is how soon a debounced first unhealthy sighting is
@@ -394,6 +459,7 @@ func clearAvailability(obs ObservedServiceState) ObservedServiceState {
 	obs.ReasonCode = ""
 	obs.ConcreteFailure = false
 	obs.NodeLost = false
+	obs.NodeUnreachable = false
 	obs.ReadyTransitionAt = time.Time{}
 	return obs
 }
@@ -3516,7 +3582,8 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 				obs.Availability = "unhealthy"
 				obs.AvailabilityObserved = true
 				obs.ConcreteFailure = concreteContainerFailure(condition.Reason)
-				obs.NodeLost = condition.Reason == appv1alpha1.ReasonNodeLost
+				obs.NodeUnreachable = condition.Reason == appv1alpha1.ReasonNodeUnreachable
+				obs.NodeLost = condition.Reason == appv1alpha1.ReasonNodeLost || obs.NodeUnreachable
 				// A node loss is not a readiness failure of the service's own
 				// container; server_hardware_failure carries no reason code.
 				if !obs.NodeLost {
