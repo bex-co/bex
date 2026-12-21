@@ -1,6 +1,6 @@
 # w4 · m1190 — A service's Environment editor adds a datastore's URL from Add variable › Datastore URL, as Render's does
 
-**Worker:** worker4 **Goal:** while editing a web service's, private service's, background worker's or cron job's Environment Variables, a member picks a Postgres or Key Value from Render's **Datastore URL** item and gets a `DATABASE_URL` or `REDIS_URL` row holding its internal URL in the same region and its external URL otherwise, with the same permissions and audit as revealing that URL **Status:** blocked — pin must carry `182681de6d`; then t004 clicks Add variable › Datastore URL with the mouse on production as the QA user in `bex-canary`, at 1440 and 390 px, on a disposable Free web service with a disposable Free Postgres or Key Value (deleted afterwards, 404): the picker stays open with the focus on Back, and choosing a datastore adds its row; then flip the ADR018 row's UI cell to ✅ and `servicesForOwnerToLinkSearch` to `matched`, and close with t008 (t001–t003 and t005–t007 done; everything else t004 checks held on production on 2026-12-20)
+**Worker:** worker4 **Goal:** while editing a web service's, private service's, background worker's or cron job's Environment Variables, a member picks a Postgres or Key Value from Render's **Datastore URL** item and gets a `DATABASE_URL` or `REDIS_URL` row holding its internal URL in the same region and its external URL otherwise, with the same permissions and audit as revealing that URL **Status:** done (2026-12-21: walked on production at pin `0d34442c686a`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | Record the reopening in ADR018 and the Render-source ledgers — **DONE** | 20m | — |
 | [t002](done/t002.md) | The editor can list the datastores a member may link, in Render's order — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Add variable › Datastore URL: the picker, its groups and states, and the row it adds — **DONE** | 1h15m | t002 |
-| [t004](t004.md) | Walk it on a dev stack and on production | 30m | t003 |
+| [t004](done/t004.md) | Walk it on a dev stack and on production — **DONE** | 30m | t003 |
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 15m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t006, t007 |
 
 8 tasks, 265m (4h25m).
 
@@ -60,3 +60,17 @@ As the QA user in `bex-canary`, on three Free fixtures in Oregon, all `(disposab
 ## Parked 2026-12-20 (`/loopx w4`)
 
 Pin must carry `182681de6d`. Then t004 clicks Datastore URL with the mouse on production at 1440 and 390 px, on a disposable Free web service with a disposable Free Postgres or Key Value: the picker must stay open with the focus on Back, and choosing adds the row. After that, flip the ADR018 row's UI cell to ✅ and `dashboard-operations.md`'s `servicesForOwnerToLinkSearch` to `matched`, and close with t008.
+
+## Unblocked 2026-12-21, second time (`/loopx w4`)
+
+- **Affected:** t004, then t008.
+- **Source:** verified evidence. Production pin `0d34442c686a` (`c7f5635c2a`, `chore(deploy): pin platform images to 0d34442c686a`, the newest pin on `origin/main`) carries `182681de6d`: `git merge-base --is-ancestor 182681de6d 0d34442c686a` exits 0.
+- **Next:** t004 clicks Add variable › Datastore URL with the mouse on production at 1440 and 390 px on disposable Free fixtures in `bex-canary`; the picker must stay open with the focus on Back, and choosing a datastore must add its row. Then flip the ADR018 row's UI cell to ✅ and `servicesForOwnerToLinkSearch` to `matched`, and close with t008.
+
+## Production walk 2026-12-21 (t004, pin `0d34442c686a`)
+
+As the QA user in `bex-canary`, on two Free fixtures in Oregon, both `(disposable)`, created 07:36Z and deleted 07:38Z (about 2 minutes, $0 at list price), each `404` afterwards: the web service `qa-20261221-m1190-web` `srv-dckde2gublqs73f99u3g` (disposable) (image `docker.io/library/busybox:1.36`) and the Key Value `qa-20261221-m1190-kv` `red-dckde1e71iis738ch69g` (disposable). The run's session was logged out.
+
+- **Held, at 1440 and at 390 px:** the pointer pressed the menu's chevron, moved onto Datastore URL and clicked it, then stayed where the item had been. The menu closed, and "Select a datastore" opened by 300 ms and was still open at 2.5 s with the focus on Back (1440: under the Add variable button; 390: 358 px wide, 16 px from each edge, no sideways scroll). Clicking the Key Value added `REDIS_URL` = `redis://red-dckde1e71iis738ch69g:6379`, its internal URL. At 390 px, Back returned to the menu and Close closed the picker, both by mouse.
+- **Seen in passing:** the Starter Key Value an earlier QA run left in `bex-canary` is still listed (noted on 2026-12-20); this walk left it alone.
+
