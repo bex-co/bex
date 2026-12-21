@@ -1,18 +1,18 @@
 # w8-routine · m985 — A new service's first native build uploads in seconds, as its later builds do: its push links the platform's common base instead of sending it again
 
-**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** todo
+**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** todo (t001–t007 done; t008 waits for production to run them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The registry keeps the pinned common base in a platform repository that every App identity can read and only the platform writes | 2h | — |
-| [t002](t002.md) | A native push mounts the common base's blobs from that repository before its copy | 1h30m | t001 |
-| [t003](t003.md) | Push test against the pinned Zot: a first push to an empty repository sends only the image's own layers, and another App's blobs stay out of reach | 1h30m | t002 |
-| [t004](t004.md) | The runtime layers: measure what a first push still sends after t002, and share the runtime's layer the same way when it is the same in every service | 1h30m | t002 |
-| [t005](t005.md) | Amend ADR060 D4 and ADR022 § Registry access control for the platform repository and the mount | 30m | t003, t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
+| [t001](done/t001.md) | The registry keeps the pinned common base in a platform repository that every App identity can read and only the platform writes — **DONE** | 2h | — |
+| [t002](done/t002.md) | A native push mounts the common base's blobs from that repository before its copy — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Push test against the pinned Zot: a first push to an empty repository sends only the image's own layers, and another App's blobs stay out of reach — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | The runtime layers: measure what a first push still sends after t002, and share the runtime's layer the same way when it is the same in every service — **DONE** | 1h30m | t002 |
+| [t005](done/t005.md) | Amend ADR060 D4 and ADR022 § Registry access control for the platform repository and the mount — **DONE** | 30m | t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
 
 Total: **8 tasks, about 8h50m**.
@@ -43,6 +43,41 @@ Total: **8 tasks, about 8h50m**.
   So the production pattern reproduces: a new repository receives every blob, and its second push sends none. Seeding a readable platform repository is not enough while `HEAD` stays repository-local. A mount from it is, and it leaves the S-4 pin as it is. Hydration would also work, but it would reopen S-4 for the importer, so this milestone does not use it.
 - **What the fix leaves.** A first push will still send the layers BuildKit makes: the runtime's `COPY --link --from=<primary> /usr/local/ /usr/local/` (`nativebases.go:149`), the `ldconfig` and Python tools steps, and the app's own layers. Node's `--clear-cache` rebuild, which made every such layer again, read `Uploaded in 20.7s` against a cached 13.8 s, so on Node the base is most of the gap. Python's first push took 90.1 s against Node's 67.6 s, so 20 s or more of Python's gap may be its runtime and tools layers. t004 measures it. If those layers are the same in every service, they can be shared the same way.
 - **Not checked here:** production's registry, because this host has no production kubeconfig (`HCLOUD_TOKEN` is unset, as for w8-routine/m781). The fix does not need it. t001's seed and t002's mount run in the operator's Jobs, and t008's walk reads `Uploaded in` with the bex CLI.
+
+## Worked (2026-12-21, `6ea9496aa0`)
+
+**Verdict: work.** The premise held on `6ea9496aa0`: the native push copied the archive to the App's own repository with no mount (`build.go:2142`), and `hydrateBlobOnRead` was still pinned off (`creds_test.go:1245`).
+
+**Deviation from t001 and t002: the operator links the base, not the push script.** The tasks had the push phase mount the base with the App's own credential, which needed read on the platform repository for every identity (a `defaultPolicy: ["read"]` like `bex-cnb-builder`'s) and a `curl` step in the push script that parses the authfile and the manifest with `awk`. Instead, once the operator has created an App's native build Job, it mounts the platform copy's layers into the App's repository itself, with the builder's credential (`AppReconciler.linkNativeBase`, `registry.LinkPlatformBase`). The intent holds and the push's `HEAD`s find the base the same way. What it changes:
+
+- The platform repository needs no tenant grant at all. It has no ACL entry, so the `**` rule and the `adminPolicy` leave it to `bex-builder`, and an App's credential gets `403` on it (t003's test). No tenant's reach changes, not even to read the public base.
+- No credential, registry host or digest is handled in the push script, which is unchanged, as is its narration.
+- The link runs before the build, so its seconds stay out of `Uploaded in` entirely.
+- The seed is an in-process copy (`registry.BaseSeeder`, a leader-only runnable beside the registry forecast) rather than a Job, with the same `ghcr.io` client the native rollback rebase already streams base layers with (`ExternalRegistryHTTPClient`). It needs no new RBAC: it reads the push Secret the forecast reads.
+
+**What shipped:**
+
+- t001: `registry.PlatformBaseRepository` (`bex_native-base`), `PlatformBaseTag` (`<os>-<arch>-<pin's hex>`), `SeedPlatformBase` and `BaseSeeder`, wired in `cmd/manager` (`setupAppReconciler`). The seed stores the base's linux/amd64 manifest byte for byte with its config and layers, so its layers are the very blobs BuildKit exports into every native image. Tests: `TestBaseSeederCopiesThePinnedBaseOncePerPin` (a seeded pin is left alone, a moved pin seeds again), `TestBaseSeederNeedsThePushSecret`, `TestNoAppOwnsThePlatformBaseRepository`. `TestZotNeverHydratesBlobsAcrossRepositoriesOnRead` is unchanged.
+- t002: `LinkPlatformBase` and `linkNativeBase` (`lego/operator/internal/controller/native_base_link.go`), called in `buildFromSource` once a native build Job is created and not shed, bounded by 10 s, logging and going on after any failure. Tests: `TestLinkPlatformBaseLinksTheBaseLayersIntoTheAppRepository` (the layers only, not the base's config), `…WithoutAPlatformCopyLinksNothing`, `…StopsAtARefusedMountAndClosesItsSession`, `…RefusesThePlatformRepositoryAsATarget`, `TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository` (the builder's credential, the App's own repository, nothing for a Dockerfile build or without the push Secret).
+- t003: `TestNativePushSendsOnlyItsOwnLayersOnceThePlatformBaseIsLinked` (`lego/operator/internal/build/nativepush_zot_test.go`, `BEX_TEST_ZOT=1`, now set in `operator-test.yml`'s `checks` job). It runs the pinned Zot with the config and htpasswd `EnsureCredsFor` writes, seeds the platform copy from an anonymous upstream with `SeedPlatformBase`, links, and runs `nativePushNarration` in the pinned skopeo with the Job's own `skopeoCopyArgs` as each App. From Zot's `PUT` log: `web-a` and `web-b`'s first pushes upload only their own layers and config; the layer both images carry, which only `web-a`'s repository held, is uploaded by `web-b` (never linked); `web-c`, with no copy of its pin, uploads the base itself and its push succeeds; and `web-b`'s credential gets `403` on the platform copy. With the mount removed from `LinkPlatformBase`, the test fails (both pushes upload the base).
+- t004: below.
+- t005: [ADR060 D4](../../../docs/ADR060-build-worker-reliability-and-performance.md#d4--registry-hardening-for-the-build-path) and [ADR022 § Registry access control](../../../docs/ADR022-tenant-isolation.md#registry-access-control-w7m8) amended.
+
+**t004: what a first push still sends.** Two apps per runtime, each built in a fresh BuildKit (the pinned `moby/buildkit:v0.30.0`, `--cpus 2`, `--opt platform=linux/amd64`, exported as the build exports, `compression=zstd`), from the native final stage's own lines: the base, the `COPY --link` of the primary's `os-release`, the source guard's `RUN`, the `COPY --link` of `/usr/local/`, `ldconfig`, Python's `bex-native-python-tools`, and an app file.
+
+| layers | Python 3.14 (`python:3.14-bookworm`) | Node 26 (`node:26-bookworm`) | the same in both apps |
+| --- | --- | --- | --- |
+| the common base (20, gzip) | 799 MB | 799 MB | yes: linked by t002 |
+| `COPY --link` os-release | 0.003 MB | 0.003 MB | no |
+| source guard `RUN` | 0.001 MB | 0.001 MB | no |
+| `COPY --link /usr/local/` (the runtime) | 27.8 MB | 50.7 MB | no |
+| `ldconfig` | 0.02 MB | 0.02 MB | no |
+| `bex-native-python-tools` | 5.2 MB | — | no |
+| the app's own layers | the app's | the app's | no |
+
+No layer BuildKit makes is the same in two builds, so after t002 a first push sends exactly what a `--clear-cache` push sends. Why: the uncompressed tars of the two runtime layers differ in one header of 1,835, the mtime of the `usr` directory BuildKit creates for the copy, which is the build's time (likewise `opt` for the os-release copy), and a `RUN` layer's files carry its time. The compression is not the cause. So no further layer is linked, and t003's test covers the base only. Making them reproducible would mean rewriting timestamps in every image (`SOURCE_DATE_EPOCH` with the exporter's `rewrite-timestamp`), which changes what every tenant's files say and is not done here.
+
+**Point 3 of the definition of done, decided:** it stands for both runtimes. Node's production `--clear-cache` push (20.7 s against 13.8 s cached, w8-routine/478) is what its first push now sends, within 10 s. Python's extra 22 s on its first push over Node's is not in the runtime layers, which are smaller than Node's. It is in the layers its own build made (its Poetry venv, the project's `.venv` and the tools, w8-routine/m984 t001), which a cached deploy reuses and a first push sends, or in the one sample's noise. t008 therefore adds a `--clear-cache` deploy on the Python service: if the first deploy misses 10 s of the second but is within 10 s of the clear-cache one, the rest is Python's own build layers, and t008 adds a task to this milestone for them instead of closing on it.
 
 ## Source + Goal linkage
 

@@ -106,6 +106,9 @@ jobs:
       GOWORK: "off"
       # Exercise persistence conversion with the pinned Valkey 7/8 images.
       BEX_TEST_VALKEY: "1"
+      # Push to the pinned Zot with the pinned skopeo under the operator's own
+      # registry configuration (w8-routine/m985).
+      BEX_TEST_ZOT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

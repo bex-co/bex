@@ -37,6 +37,13 @@ import (
 // 43883107194's).
 var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d"
 
+// NativeCommonBase is the image every native build's final stage starts from,
+// or "" when native builds keep their selected official images. The registry
+// keeps the platform's copy of it, and links its layers into an App's
+// repository before that App's native build pushes (registry.BaseSeeder,
+// registry.LinkPlatformBase; w8-routine/m985).
+func NativeCommonBase() string { return nativeCommonBase }
+
 // nativeRuntimeArtifacts reuses approved runtime TREES, never their final
 // system base. Keys are exact selected upstream identities; a line artifact
 // must not substitute a newer patch for another exact request. These are the

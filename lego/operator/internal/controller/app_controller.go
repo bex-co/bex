@@ -1538,6 +1538,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 				holdBuild(app, appv1alpha1.BuildHoldAdmission, time.Now()))
 			return halt(ctrl.Result{RequeueAfter: 30 * time.Second}, nil)
 		}
+		r.linkNativeBase(ctx, app, builder)
 	}
 	// The build exists now: the hold before it is over (status.buildHold), and
 	// how it clones is recorded (status.cloneLines). Every branch below writes

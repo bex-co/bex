@@ -716,6 +716,28 @@ func setupAppReconciler(
 			os.Exit(1)
 		}
 	}
+	// The platform's copy of the native common base (w8-routine/m985, ADR060
+	// D4): copied once per pin into the registry, so the operator can link it
+	// into a new App's repository before that App's first native push.
+	if base := build.NativeCommonBase(); base != "" && appReconciler.Registry != "" {
+		seeder := &registry.BaseSeeder{
+			Client:           uncachedClient,
+			Registry:         appReconciler.Registry,
+			HTTPClient:       boundedhttp.Shared,
+			SourceHTTPClient: extRegistryClient,
+			Image:            base,
+		}
+		if appReconciler.RegistryPushSecret != "" {
+			seeder.PushSecret = client.ObjectKey{
+				Namespace: cmp.Or(appReconciler.BuildNamespace, appsNamespace),
+				Name:      appReconciler.RegistryPushSecret,
+			}
+		}
+		if err := mgr.Add(seeder); err != nil {
+			setupLog.Error(err, "Failed to add runnable", "runnable", "native-base-seed")
+			os.Exit(1)
+		}
+	}
 }
 
 // setupDatastoreReconcilers constructs and registers the Database and KeyValue

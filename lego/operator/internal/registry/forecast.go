@@ -230,7 +230,7 @@ func (f *Forecaster) Forecast(ctx context.Context) (map[string]float64, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth, err := f.authorization(ctx)
+	auth, err := builderAuthorization(ctx, f.Client, f.PushSecret, f.Registry)
 	if err != nil {
 		return nil, err
 	}
@@ -302,19 +302,19 @@ func (f *Forecaster) classify(repo string, appCounts map[string]int) (string, in
 	return ForecastOther, 0
 }
 
-// authorization is the builder's Basic header from PushSecret, or "" for an
-// anonymous registry.
-func (f *Forecaster) authorization(ctx context.Context) (string, error) {
-	if f.PushSecret.Name == "" {
+// builderAuthorization is the builder's Basic header on registryHost from the
+// push Secret key, or "" for an anonymous registry (an empty Name).
+func builderAuthorization(ctx context.Context, c client.Client, key client.ObjectKey, registryHost string) (string, error) {
+	if key.Name == "" {
 		return "", nil
 	}
 	var sec corev1.Secret
-	if err := f.Client.Get(ctx, f.PushSecret, &sec); err != nil {
-		return "", fmt.Errorf("read the registry push Secret %s: %w", f.PushSecret, err)
+	if err := c.Get(ctx, key, &sec); err != nil {
+		return "", fmt.Errorf("read the registry push Secret %s: %w", key, err)
 	}
-	user, password, ok := BasicAuthFromDockerConfig(sec.Data[corev1.DockerConfigJsonKey], f.Registry)
+	user, password, ok := BasicAuthFromDockerConfig(sec.Data[corev1.DockerConfigJsonKey], registryHost)
 	if !ok {
-		return "", fmt.Errorf("the registry push Secret %s has no credential for %s", f.PushSecret, f.Registry)
+		return "", fmt.Errorf("the registry push Secret %s has no credential for %s", key, registryHost)
 	}
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password)), nil
 }
