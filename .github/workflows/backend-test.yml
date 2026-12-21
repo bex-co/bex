@@ -54,6 +54,10 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # They split the suite into this workflow's jobs.
+      - "scripts/backend_gate.py"
+      - "scripts/backend_test_seconds.json"
+      - "scripts/ci_test_inputs.py"
       # The Render SDK models check (w22/m987) and the SDK pin it reads.
       - "scripts/render-sdk-compat.sh"
       - "scripts/render-sdk-compat/hosting.py"
@@ -125,6 +129,10 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # They split the suite into this workflow's jobs.
+      - "scripts/backend_gate.py"
+      - "scripts/backend_test_seconds.json"
+      - "scripts/ci_test_inputs.py"
       # The Render SDK models check (w22/m987) and the SDK pin it reads.
       - "scripts/render-sdk-compat.sh"
       - "scripts/render-sdk-compat/hosting.py"
@@ -161,12 +169,20 @@ concurrency:
   group: backend-test-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# `go test -p 1 ./...` took about 15 of the job's 17 minutes: every package ran
+# one at a time, because the packages that use Postgres, OpenFGA, OpenBao and
+# Loki share one set of them. The suite now runs as scripts/backend_gate.py
+# splits it for ship-gates.sh: `unit` runs the packages that need no service in
+# parallel, and `integration` gives each of three shards its own services and a
+# share of the rest, balanced by recorded package times. `render-sdk` then
+# checks the whole Render response corpus the jobs recorded. deploy.yml calls
+# this workflow and still gets one result: it fails when any job fails.
 jobs:
-  backend:
+  unit:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    timeout-minutes: 45
     env:
       # GOWORK=off, same as operator-test.yml: the backend module resolves
       # standalone via `replace …/lego/types => ../types` — exactly how the
@@ -209,6 +225,91 @@ jobs:
           fi
           git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE"
           python3 -B scripts/migration_order_guard.py "$BASE" HEAD
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: lego/backend/go.mod
+          # Hosted runners start empty: restore the module + build caches
+          # (shared by every job with the same Go version and go.sum set).
+          cache-dependency-path: |
+            lego/backend/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lego/agent-image/driver/package-lock.json
+      - name: test agent session driver (ACP spawn, streams, resume gate, overlay, delivery check, bex MCP)
+        working-directory: lego/agent-image/driver
+        run: npm ci --ignore-scripts && npm test
+      # Fill the module cache first, with retries: a single proxy.golang.org
+      # fetch failure otherwise fails the suite (operator run 42069264215).
+      - name: download Go modules (with retries)
+        working-directory: lego/backend
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+      # The shared CRD contract's own tests: no other job runs them, so a
+      # regression there passed CI while its importers still compiled (w4/589).
+      - name: go test ./... (types)
+        working-directory: lego/types
+        run: go test ./...
+      - name: go test (backend packages that need no service)
+        working-directory: lego/backend
+        env:
+          # As ship-gates.sh runs them: no service is provided, and a test
+          # that wants one fails rather than skips (testenv.Skip, w5/m112).
+          BEX_TEST_REQUIRE_DEPS: "1"
+          BEX_RENDERTEST_CORPUS: ${{ runner.temp }}/rendertest-corpus
+        run: |
+          mapfile -t packages < <(cd ../.. && python3 -B scripts/backend_gate.py --ci unit)
+          go test "${packages[@]}"
+      - name: keep this job's share of the Render response corpus
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rendertest-corpus-unit
+          path: ${{ runner.temp }}/rendertest-corpus
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
+      - name: test Stripe billing operations (offline guards + reconciliation)
+        run: >-
+          python3 -m unittest
+          scripts/test_stripe_billing_secret.py
+          scripts/test_stripe_billing_operations.py
+          scripts/test_stripe_billing_reconcile.py
+          scripts/test_stripe_orphan_audit.py
+          scripts/test_stripe_customer_names.py
+
+  integration:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      # GOWORK=off, same as operator-test.yml: the backend module resolves
+      # standalone via `replace …/lego/types => ../types` — exactly how the
+      # release image (lego/Dockerfile, no go.work) compiles it — so test with
+      # the workspace off, matching prod. Go version is lego/backend/go.mod's
+      # go line, which TestTheModuleIsTestedOnTheGoTheImageBuildsItWith holds
+      # to the Go of lego/Dockerfile's builder image (w6/217); setup-go pins
+      # GOTOOLCHAIN=local.
+      GOWORK: "off"
+    strategy:
+      # Every shard reports, so one red push names all its failing packages.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
       # The runner's Docker Hub pulls intermittently time out on
       # registry-1.docker.io (run 39504771495: three postgres pulls in under a
       # minute, then the job failed). A `services:` container is pulled before
@@ -270,14 +371,6 @@ jobs:
           # (shared by every job with the same Go version and go.sum set).
           cache-dependency-path: |
             lego/backend/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: lego/agent-image/driver/package-lock.json
-      - name: test agent session driver (ACP spawn, streams, resume gate, overlay, delivery check, bex MCP)
-        working-directory: lego/agent-image/driver
-        run: npm ci --ignore-scripts && npm test
       # OpenFGA runs as a step, not a `services:` container: its image entrypoint
       # is the bare binary and the HTTP server only starts under the `run`
       # subcommand — which a services: block can't supply, so a service container
@@ -350,12 +443,7 @@ jobs:
             [ "$i" -lt 3 ] || exit 1
             echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
           done
-      # The shared CRD contract's own tests: no other job runs them, so a
-      # regression there passed CI while its importers still compiled (w4/589).
-      - name: go test ./... (types)
-        working-directory: lego/types
-        run: go test ./...
-      - name: go test ./... (backend)
+      - name: go test (backend packages that need services, shard ${{ matrix.shard }} of 3)
         working-directory: lego/backend
         env:
           BEX_TEST_DB_URI: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
@@ -368,11 +456,57 @@ jobs:
           # w5/m112), so the job can't quietly stop running it.
           BEX_TEST_REQUIRE_DEPS: "1"
           BEX_RENDERTEST_CORPUS: ${{ runner.temp }}/rendertest-corpus
-        # The integration packages share this one ephemeral database, and
-        # legacy store suites intentionally TRUNCATE their fixtures. Serialize
-        # package test binaries so those resets cannot erase another package's
-        # live rows; tests within each package remain normally parallelizable.
-        run: go test -p 1 ./...
+        # These packages share this job's one ephemeral database, and legacy
+        # store suites intentionally TRUNCATE their fixtures. Serialize package
+        # test binaries so those resets cannot erase another package's live
+        # rows; tests within each package remain normally parallelizable.
+        run: |
+          mapfile -t packages < <(cd ../.. && python3 -B scripts/backend_gate.py --ci integration "${{ matrix.shard }}" 3)
+          go test -p 1 "${packages[@]}"
+      - name: keep this job's share of the Render response corpus
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rendertest-corpus-integration-${{ matrix.shard }}
+          path: ${{ runner.temp }}/rendertest-corpus
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
+      - name: stop test Postgres, OpenBao and Loki
+        if: always()
+        run: docker rm -f backend-test-postgres backend-test-openbao backend-test-loki
+
+  render-sdk:
+    needs: [unit, integration]
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      # Each job's test binaries named their files corpus-<pid>.jsonl, and pids
+      # repeat across runners: each job's files keep their job's name.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rendertest-corpus-*
+          path: ${{ runner.temp }}/corpus-parts
+      - name: merge the jobs' corpus files
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendertest-corpus"
+          for part in "$RUNNER_TEMP"/corpus-parts/*/; do
+            job=$(basename "$part")
+            for file in "$part"corpus-*.jsonl; do
+              [ -e "$file" ] || continue
+              mv "$file" "$RUNNER_TEMP/rendertest-corpus/corpus-$job-${file##*/corpus-}"
+            done
+          done
+          ls "$RUNNER_TEMP/rendertest-corpus" | wc -l
       # w22/m987: Render's Python SDK, at the version scripts/render-sdk-compat.sh
       # pins, parses every response the step above recorded with its own
       # generated parser for the operation. The schema check's Allowlist
@@ -389,14 +523,3 @@ jobs:
             echo "pip install attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
           done
           "$RUNNER_TEMP/render-sdk/bin/python" -I scripts/render-sdk-compat/models_check.py "$RUNNER_TEMP/rendertest-corpus"
-      - name: test Stripe billing operations (offline guards + reconciliation)
-        run: >-
-          python3 -m unittest
-          scripts/test_stripe_billing_secret.py
-          scripts/test_stripe_billing_operations.py
-          scripts/test_stripe_billing_reconcile.py
-          scripts/test_stripe_orphan_audit.py
-          scripts/test_stripe_customer_names.py
-      - name: stop test Postgres, OpenBao and Loki
-        if: always()
-        run: docker rm -f backend-test-postgres backend-test-openbao backend-test-loki
