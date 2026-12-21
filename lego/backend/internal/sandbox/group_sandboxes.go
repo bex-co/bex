@@ -181,12 +181,21 @@ func validatePtrWindow(after, before *time.Time) error {
 	return core.ValidateBoundOrder("createdAfter", *after, "createdBefore", *before)
 }
 
-// createdWithin reports whether b was created in [after, before).
+// inExclusiveWindow reports whether at falls in (after, before) — the
+// window every createdAfter/createdBefore list shares (core.TimeWindow:
+// exclusive on both ends, matching Render). A nil bound is open.
+func inExclusiveWindow(at time.Time, after, before *time.Time) bool {
+	return (after == nil || at.After(*after)) && (before == nil || at.Before(*before))
+}
+
+// createdWithin reports whether b was created inside the shared exclusive
+// window. A sandbox with no creation time is inside only an unbounded
+// window, as a NULL created_at reads in the store's SQL.
 func createdWithin(b Sandbox, after, before *time.Time) bool {
 	if b.CreatedAt == nil {
 		return after == nil && before == nil
 	}
-	return (after == nil || !b.CreatedAt.Before(*after)) && (before == nil || b.CreatedAt.Before(*before))
+	return inExclusiveWindow(*b.CreatedAt, after, before)
 }
 
 // countRunningSandboxes counts how many of boxes currently hold a concurrency
