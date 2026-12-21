@@ -1,4 +1,5 @@
 import type { Translate } from "@/common/hooks/use-translations";
+import { admitsAllIPv4Rule } from "@/common/lib/ip-allow-list";
 import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
@@ -53,13 +54,13 @@ export function aclBearing(e: EnvironmentView): boolean {
 
 /**
  * An allow-list restricts unless some entry admits every IPv4 address, as
- * bex-api's `EnvironmentACLBearing` reads it: `0.0.0.0/0` is the only entry
- * that opens the list (datastore enforcement widens it to `::/0`), so `::/0`
- * alone or beside a narrow IPv4 range still bears an ACL.
+ * bex-api's `EnvironmentACLBearing` reads it: an entry masking to `0.0.0.0/0`
+ * is the only kind that opens the list (datastore enforcement widens it to
+ * `::/0`), so `::/0` alone or beside a narrow IPv4 range still bears an ACL.
  */
 function restrictsInbound(e: EnvironmentView): boolean {
-  return !e.ipAllowListEntries.some(
-    (entry) => entry.cidrBlock === "0.0.0.0/0",
+  return !e.ipAllowListEntries.some((entry) =>
+    admitsAllIPv4Rule(entry.cidrBlock),
   );
 }
 

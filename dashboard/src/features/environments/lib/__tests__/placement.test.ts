@@ -60,6 +60,25 @@ describe("aclBearing", () => {
       ),
     ).toBe(false);
   });
+  // Enforcement masks a rule to its prefix, so a host-bit spelling of the
+  // IPv4 allow-all (10.0.0.1/0) opens the list exactly as 0.0.0.0/0 does;
+  // a host-bit narrow spelling (10.0.0.1/8 = 10.0.0.0/8) still bears.
+  it("opens on a host-bit 0.0.0.0/0 spelling, as enforcement masks it", () => {
+    expect(
+      aclBearing(
+        env({
+          ipAllowListEntries: [{ cidrBlock: "10.0.0.1/0", description: "" }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      aclBearing(
+        env({
+          ipAllowListEntries: [{ cidrBlock: "10.0.0.1/8", description: "" }],
+        }),
+      ),
+    ).toBe(true);
+  });
   it("counts an emptied (deny-all) list and a narrowing list", () => {
     expect(aclBearing(env({ ipAllowListEntries: [] }))).toBe(true);
     expect(

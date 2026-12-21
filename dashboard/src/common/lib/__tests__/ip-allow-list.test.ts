@@ -4,6 +4,7 @@ import {
   ALLOW_ALL_PAIR_ENTRIES,
   checkInboundAddress,
   inboundRangesAllowedByEveryLevel,
+  isAllowAllRule,
   type IPAllowListEntryDraft,
 } from "@/common/lib/ip-allow-list";
 
@@ -86,6 +87,24 @@ describe("inboundRangesAllowedByEveryLevel", () => {
         rules("255.255.255.255/32"),
       ]),
     ).toEqual(["255.255.255.255/32"]);
+  });
+});
+
+// bex-api's RestrictsServiceInbound draws the same line: enforcement masks
+// a rule to its prefix, so 10.0.0.1/0 is the IPv4 allow-all and 1::/0 the
+// IPv6 one, while ::/0 alone admits no IPv4 client of a service.
+describe("isAllowAllRule", () => {
+  it("opens on host-bit spellings of the allow-all ranges", () => {
+    expect(isAllowAllRule(rules("10.0.0.1/0"))).toBe(true);
+    expect(isAllowAllRule(rules("10.0.0.1/0", "::/0"))).toBe(true);
+    expect(isAllowAllRule(rules("0.0.0.0/0", "1::/0"))).toBe(true);
+  });
+
+  it("still restricts on ::/0 alone, a host-bit narrow rule, and a narrow beside the allow-all", () => {
+    expect(isAllowAllRule(rules("::/0"))).toBe(false);
+    expect(isAllowAllRule(rules("10.0.0.1/8"))).toBe(false);
+    expect(isAllowAllRule(rules("10.0.0.1/0", "10.0.0.0/8"))).toBe(false);
+    expect(isAllowAllRule(rules("bogus/0"))).toBe(false);
   });
 });
 
