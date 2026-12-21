@@ -376,6 +376,24 @@ jobs:
             --set extraConfig.direct-routing-device=enp7s0 \
             --set 'operator.nodeSelector.node-role\.kubernetes\.io/control-plane='
 
+      # helm upgrade returns before the agents roll. Watch the roll to Ready on
+      # every node, cilium-envoy included, and check that the agents read Envoy
+      # configs, before anything relies on them: the sandbox credential
+      # broker's 443 redirect (deploy/gitops/base/sandbox-credential-broker.yaml)
+      # would otherwise send a group sandbox's HTTPS to a listener no agent
+      # serves (w4/m1208 t003, ADR122 D6).
+      - name: wait for the Cilium roll
+        run: |
+          set -o pipefail
+          for r in ds/cilium ds/cilium-envoy deploy/cilium-operator; do
+            kubectl -n kube-system rollout status "$r" --timeout=20m
+          done
+          kubectl -n kube-system get ds cilium cilium-envoy
+          envoy_config=$(kubectl -n kube-system get configmap cilium-config -o jsonpath='{.data.enable-envoy-config}')
+          echo "cilium-config enable-envoy-config: ${envoy_config:-<unset>}"
+          test "$envoy_config" = true
+          kubectl get crd ciliumclusterwideenvoyconfigs.cilium.io ciliumenvoyconfigs.cilium.io -o name | python3 scripts/ops/lib/public_log.py
+
       # hcloud-csi: PersistentVolumes (registry volume, stateful apps like a Postgres).
       # Scheduling (w1/m19 t003): the node DaemonSet tolerates everything by default;
       # the controller is not bootstrap-critical (PVs are first needed by the platform

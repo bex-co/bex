@@ -2541,6 +2541,13 @@ if [ -f "$EGRESS" ]; then
     grep -qF -- '--set envoyConfig.enabled=true' "$cilium_install" \
       || { echo "FAIL: $cilium_install must install Cilium with envoyConfig.enabled=true (the sandbox credential broker's transparent listener, w4/m1208)" >&2; fail=1; }
   done
+  # helm upgrade returns before the agents roll: production's install watches
+  # cilium and cilium-envoy to Ready and checks that the agents read Envoy
+  # configs (w4/m1208 t003).
+  for roll_check in 'rollout status "$r"' 'ds/cilium ds/cilium-envoy' '{.data.enable-envoy-config}' 'test "$envoy_config" = true'; do
+    grep -qF -- "$roll_check" .github/workflows/app-cluster.yml \
+      || { echo "FAIL: .github/workflows/app-cluster.yml must watch the Cilium roll (cilium, cilium-envoy) and check enable-envoy-config after the install; missing: $roll_check (w4/m1208)" >&2; fail=1; }
+  done
   sandbox_selector="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-egress-default-deny") |
       .spec.endpointSelector.matchLabels."app.bex.co/regime"' "$EGRESS" | tr -d '\n')"
