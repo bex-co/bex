@@ -132,7 +132,8 @@ export function legacyFreeNotice(
   const notice = serviceType ? LEGACY_FREE_NOTICE[serviceType] : undefined;
   if (!notice) return null;
   if (currentPlan === "free") return notice.free;
-  if (currentPlan === null) return notice.untiered;
+  // "" is the wire's spelling of the same untiered omission null names.
+  if (currentPlan === null || currentPlan === "") return notice.untiered;
   return null;
 }
 

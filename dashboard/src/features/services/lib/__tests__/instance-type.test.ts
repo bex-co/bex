@@ -104,6 +104,7 @@ describe("legacyFreeNotice", () => {
     const paidOnly = !offersFreeTier(type);
     expect(legacyFreeNotice(type, "free") !== null).toBe(paidOnly);
     expect(legacyFreeNotice(type, null) !== null).toBe(paidOnly);
+    expect(legacyFreeNotice(type, "") !== null).toBe(paidOnly);
   });
 
   it("names Free or untiered, and stays silent for a paid or unknown plan", () => {
@@ -111,6 +112,10 @@ describe("legacyFreeNotice", () => {
       "services.planPickerLegacyFreeCronJob",
     );
     expect(legacyFreeNotice("cron_job", null)).toBe(
+      "services.planPickerUntieredCronJob",
+    );
+    // "" is the wire's spelling of that same untiered omission.
+    expect(legacyFreeNotice("cron_job", "")).toBe(
       "services.planPickerUntieredCronJob",
     );
     expect(legacyFreeNotice("cron_job", "starter")).toBeNull();
