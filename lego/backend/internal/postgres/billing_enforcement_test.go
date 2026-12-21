@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -527,4 +529,199 @@ func TestInvalidVersionPatchMeetsNoBillingGate(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestBillingEnforcementAllowsAddOnSheddingAndFreeDowngrade (w5/m1058): a
+// workspace under billing enforcement can still shed what it pays for —
+// turn high availability, disk autoscaling or the pooler off, remove some or
+// all read replicas, re-send its disk size, and move a database onto free —
+// on REST, GraphQL and MCP, while every change that adds to the bill stays
+// 409 BILLING_ENFORCED and writes nothing. The free plan's one-instance rule
+// and the all-plans payment rule still hold for a move onto free.
+func TestBillingEnforcementAllowsAddOnSheddingAndFreeDowngrade(t *testing.T) {
+	const enforcedWS = "tea-delinquent"
+	makeDB := func(name string, mutate func(*appv1alpha1.DatabaseSpec)) *appv1alpha1.Database {
+		spec := appv1alpha1.DatabaseSpec{Name: name, Plan: "1c-2g", StorageGB: 10, Version: "16"}
+		mutate(&spec)
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{core.LabelTenant: enforcedWS}},
+			Spec:       spec,
+			Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: "16",
+				HighAvailabilityEnabled: spec.HighAvailability},
+		}
+	}
+	replicas := func(names ...string) []appv1alpha1.DatabaseReadReplica {
+		out := make([]appv1alpha1.DatabaseReadReplica, len(names))
+		for i, name := range names {
+			out[i].Name = name
+		}
+		return out
+	}
+	loaded := makeDB("dpg-loaded", func(s *appv1alpha1.DatabaseSpec) {
+		s.HighAvailability, s.DiskAutoscaling, s.Pooler, s.ReadReplicas = true, true, true, replicas("a", "b", "c")
+	})
+	lean := makeDB("dpg-lean", func(s *appv1alpha1.DatabaseSpec) { s.ReadReplicas = replicas("a") })
+	smallREST := makeDB("dpg-small-rest", func(s *appv1alpha1.DatabaseSpec) {
+		s.Plan, s.StorageGB, s.DiskAutoscaling, s.Pooler = "basic-256mb", 1, true, true
+	})
+	smallGQL := makeDB("dpg-small-gql", func(s *appv1alpha1.DatabaseSpec) { s.Plan, s.StorageGB = "basic-256mb", 1 })
+	smallUpgrade := makeDB("dpg-small-upgrade", func(s *appv1alpha1.DatabaseSpec) { s.Plan, s.StorageGB = "basic-256mb", 1 })
+	svc, cl := newService(loaded, lean, smallREST, smallGQL, smallUpgrade)
+	svc.Billing = &stubBillingGate{enforced: map[string]bool{enforcedWS: true}}
+	session, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+
+	rest := func(t *testing.T, id, body string) (int, string) {
+		t.Helper()
+		w := serveREST(svc, http.MethodPatch, "/v1/postgres/"+id, body)
+		var out struct{ Code string }
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.Code
+	}
+	mcpCall := func(t *testing.T, args map[string]any) string {
+		t.Helper()
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "update_postgres", Arguments: args})
+		if err != nil {
+			t.Fatalf("MCP update_postgres %v: %v", args, err)
+		}
+		if !res.IsError {
+			return ""
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	gql := func(t *testing.T, query string) string {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
+		if len(res.Errors) == 0 {
+			return ""
+		}
+		code, _ := res.Errors[0].Extensions["code"].(string)
+		return code
+	}
+
+	t.Run("each paid add-on sheds", func(t *testing.T) {
+		if code, _ := rest(t, loaded.Name, `{"enableHighAvailability":false}`); code != http.StatusOK {
+			t.Fatalf("REST HA off => %d, want 200", code)
+		}
+		if msg := mcpCall(t, map[string]any{"postgresId": loaded.Name, "enableDiskAutoscaling": false}); msg != "" {
+			t.Fatalf("MCP disk autoscaling off => %s", msg)
+		}
+		if code := gql(t, `mutation { setDatabaseReadReplicas(id: "dpg-loaded", readReplicas: [{name: "c"}, {name: "a"}]) { id } }`); code != "" {
+			t.Fatalf("GraphQL replica subset => %s", code)
+		}
+		if got := getDatabase(t, cl, loaded.Name).Spec.ReadReplicas; !slices.Equal(replicaNames(got), []string{"c", "a"}) {
+			t.Fatalf("replicas after the subset = %v, want [c a]", got)
+		}
+		if code, _ := rest(t, loaded.Name, `{"readReplicas":[]}`); code != http.StatusOK {
+			t.Fatalf("REST remove every replica => %d, want 200", code)
+		}
+		if msg := mcpCall(t, map[string]any{"postgresId": loaded.Name, "connectionPool": "none"}); msg != "" {
+			t.Fatalf("MCP pooler off => %s", msg)
+		}
+		// A full-form client re-sends what it read, the disk size included.
+		if code, _ := rest(t, loaded.Name, `{"diskSizeGB":10,"enableHighAvailability":false,"enableDiskAutoscaling":false,"connectionPool":"none","readReplicas":[]}`); code != http.StatusOK {
+			t.Fatalf("REST full-form echo => %d, want 200", code)
+		}
+		got := getDatabase(t, cl, loaded.Name).Spec
+		if got.HighAvailability || got.DiskAutoscaling || got.Pooler || len(got.ReadReplicas) != 0 || got.StorageGB != 10 || got.Plan != "1c-2g" {
+			t.Fatalf("spec after shedding = %+v, want every add-on off on the same plan and disk", got)
+		}
+	})
+
+	t.Run("every addition stays refused", func(t *testing.T) {
+		before := getDatabase(t, cl, lean.Name).Spec
+		for name, body := range map[string]string{
+			"HA on":            `{"enableHighAvailability":true}`,
+			"replica renamed":  `{"readReplicas":[{"name":"z"}]}`,
+			"replica added":    `{"readReplicas":[{"name":"a"},{"name":"b"}]}`,
+			"disk grown":       `{"diskSizeGB":15}`,
+			"pooler on":        `{"connectionPool":"pgbouncer"}`,
+			"autoscaling on":   `{"enableDiskAutoscaling":true}`,
+			"shed and add one": `{"enableHighAvailability":false,"readReplicas":[{"name":"b"}]}`,
+		} {
+			if code, coded := rest(t, lean.Name, body); code != http.StatusConflict || coded != "BILLING_ENFORCED" {
+				t.Errorf("REST %s => %d %s, want 409 BILLING_ENFORCED", name, code, coded)
+			}
+		}
+		if msg := mcpCall(t, map[string]any{"postgresId": lean.Name, "enableHighAvailability": true}); !strings.Contains(msg, "BILLING_ENFORCED") {
+			t.Errorf("MCP HA on => %q, want BILLING_ENFORCED", msg)
+		}
+		if msg := mcpCall(t, map[string]any{"postgresId": lean.Name, "readReplicas": []map[string]any{{"name": "a"}, {"name": "b"}}}); !strings.Contains(msg, "BILLING_ENFORCED") {
+			t.Errorf("MCP replica added => %q, want BILLING_ENFORCED", msg)
+		}
+		if code := gql(t, `mutation { setDatabaseReadReplicas(id: "dpg-lean", readReplicas: [{name: "z"}]) { id } }`); code != "BILLING_ENFORCED" {
+			t.Errorf("GraphQL replica renamed => %q, want BILLING_ENFORCED", code)
+		}
+		if code := gql(t, `mutation { updateDatabaseDiskAutoscaling(id: "dpg-lean", enabled: true) { id } }`); code != "BILLING_ENFORCED" {
+			t.Errorf("GraphQL autoscaling on => %q, want BILLING_ENFORCED", code)
+		}
+		if code := gql(t, `mutation { updateDatabasePlan(id: "dpg-lean", plan: "pro-4gb") { id } }`); code != "BILLING_ENFORCED" {
+			t.Errorf("GraphQL paid plan change => %q, want BILLING_ENFORCED", code)
+		}
+		// Onto free, but with a major upgrade: the addition holds it.
+		if code, coded := rest(t, smallUpgrade.Name, `{"plan":"free","version":"17"}`); code != http.StatusConflict || coded != "BILLING_ENFORCED" {
+			t.Errorf("REST free plus an upgrade => %d %s, want 409 BILLING_ENFORCED", code, coded)
+		}
+		if after := getDatabase(t, cl, lean.Name).Spec; !reflect.DeepEqual(before, after) {
+			t.Fatalf("refused additions wrote the spec: %+v, want %+v", after, before)
+		}
+		if got := getDatabase(t, cl, smallUpgrade.Name).Spec; got.Plan != "basic-256mb" || got.Version != "16" {
+			t.Fatalf("refused free-plus-upgrade wrote plan %q version %q", got.Plan, got.Version)
+		}
+	})
+
+	t.Run("a paid database moves onto free in one PATCH", func(t *testing.T) {
+		if code, _ := rest(t, smallREST.Name, `{"plan":"free","enableDiskAutoscaling":false,"connectionPool":"none","diskSizeGB":1}`); code != http.StatusOK {
+			t.Fatalf("REST downgrade to free => %d, want 200", code)
+		}
+		if got := getDatabase(t, cl, smallREST.Name).Spec; got.Plan != "free" || got.DiskAutoscaling || got.Pooler {
+			t.Fatalf("spec after the downgrade = %+v, want free with no add-ons", got)
+		}
+		// The workspace holds its one free database now.
+		if code := gql(t, `mutation { updateDatabasePlan(id: "dpg-small-gql", plan: "free") { id } }`); code != core.FreeInstanceLimitCode {
+			t.Fatalf("GraphQL second free => %q, want %s", code, core.FreeInstanceLimitCode)
+		}
+	})
+
+	t.Run("updateDatabasePlan moves onto free, under the all-plans payment rule", func(t *testing.T) {
+		db := makeDB("dpg-solo", func(s *appv1alpha1.DatabaseSpec) { s.Plan, s.StorageGB = "basic-256mb", 1 })
+		solo, soloCl := newService(db)
+		solo.Billing = &stubBillingGate{enforced: map[string]bool{enforcedWS: true}}
+		gate := &switchablePaymentGate{}
+		solo.Payment, solo.PaymentAllPlans = gate, true
+		if _, err := solo.SetPlan(context.Background(), db.Name, "free"); errorCode(err) != "PAYMENT_REQUIRED" {
+			t.Fatalf("SetPlan free with no payment method => %v, want PAYMENT_REQUIRED", err)
+		}
+		gate.bound = true
+		if _, err := solo.SetPlan(context.Background(), db.Name, "free"); err != nil {
+			t.Fatalf("SetPlan free under enforcement => %v, want admitted", err)
+		}
+		if got := getDatabase(t, soloCl, db.Name).Spec.Plan; got != "free" {
+			t.Fatalf("plan after SetPlan = %q, want free", got)
+		}
+	})
+}
+
+// TestRepeatedReplicaNameIsRefused: a replica set naming one replica twice is
+// written as asked, so admission refuses it, rather than read as the current
+// set and answered as a no-op.
+func TestRepeatedReplicaNameIsRefused(t *testing.T) {
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-dup", Namespace: "default", Labels: map[string]string{core.LabelTenant: "tea-healthy"}},
+		Spec: appv1alpha1.DatabaseSpec{Name: "dpg-dup", Plan: "1c-2g", StorageGB: 10,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}},
+		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady},
+	}
+	svc, cl := newService(db)
+	repeated := []ReadReplicaInput{{Name: "a"}, {Name: "a"}}
+	if _, err := svc.UpdatePostgres(context.Background(), db.Name, PostgresPatch{ReadReplicas: &repeated}); errorCode(err) != "POSTGRES_READ_REPLICA_NAME_DUPLICATE" {
+		t.Fatalf("repeated replica name => %v, want POSTGRES_READ_REPLICA_NAME_DUPLICATE", err)
+	}
+	if got := getDatabase(t, cl, db.Name).Spec.ReadReplicas; len(got) != 2 {
+		t.Fatalf("refused replica set wrote %v", got)
+	}
 }

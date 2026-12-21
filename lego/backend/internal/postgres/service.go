@@ -1724,13 +1724,8 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	if err := checkPostgresPatchAdmission(d, PostgresPatch{Plan: &plan}); err != nil {
 		return PostgresView{}, err
 	}
-	if err := s.RequirePlanBilling(ctx, d.Labels[core.LabelTenant], plan); err != nil {
+	if err := s.requirePlanChangeBilling(ctx, d, plan, false); err != nil {
 		return PostgresView{}, err
-	}
-	if plan == core.FreePlanID {
-		if err := s.refuseSecondFreeDatabase(ctx, d.Labels[core.LabelTenant], d.Name); err != nil {
-			return PostgresView{}, err
-		}
 	}
 	from := d.Spec.Plan
 	view, err := s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
@@ -1997,7 +1992,7 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 		switchToSCRAM(d)
 	}
 	// A replica is its name: a reordered set is the same replicas, no change.
-	if patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas) {
+	if patch.ReadReplicas != nil && !sameReplicaNames(d, *patch.ReadReplicas) {
 		d.Spec.ReadReplicas = readReplicaSpecs(d.Spec.ReadReplicas, *patch.ReadReplicas)
 	}
 	patch.datadog.apply(d)
@@ -2013,18 +2008,26 @@ func stripReplicaRestartStamps(in []appv1alpha1.DatabaseReadReplica) []appv1alph
 	return out
 }
 
-func sameReplicaNames(current []appv1alpha1.DatabaseReadReplica, requested []ReadReplicaInput) bool {
-	if len(current) != len(requested) {
-		return false
-	}
-	names := make(map[string]bool, len(current))
-	for _, r := range current {
-		names[r.Name] = true
-	}
+// sameReplicaNames reports whether requested names exactly the current
+// replicas, in any order. A repeated name is never the same set: it is
+// written as asked, so admission refuses it (checkReadReplicaNames).
+func sameReplicaNames(d *appv1alpha1.Database, requested []ReadReplicaInput) bool {
+	return len(d.Spec.ReadReplicas) == len(requested) && !addsReadReplica(d, requested) && uniqueReplicaNames(requested)
+}
+
+// addsReadReplica reports whether requested names a replica d does not have:
+// a new one, or a rename. Keeping some or none of its replicas adds nothing.
+func addsReadReplica(d *appv1alpha1.Database, requested []ReadReplicaInput) bool {
+	return slices.ContainsFunc(requested, func(r ReadReplicaInput) bool { return !core.HasReadReplica(d, r.Name) })
+}
+
+func uniqueReplicaNames(requested []ReadReplicaInput) bool {
+	seen := make(map[string]bool, len(requested))
 	for _, r := range requested {
-		if !names[r.Name] {
+		if seen[r.Name] {
 			return false
 		}
+		seen[r.Name] = true
 	}
 	return true
 }
@@ -2346,17 +2349,19 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	// A plan change is paid intent (ADR046): the gate SetPlan runs, so a
 	// free-plan change meets the all-plans payment rule here too. The other
 	// billed dimensions are mutations of a plan already chosen, which the
-	// dunning gate alone holds. Each gate fires on the transition it holds,
-	// judged exactly as apply judges it (canonical plan, storage above the
-	// post-patch baseline, replica names): a PATCH naming the values
-	// already in effect changes nothing, so it answers the current view
-	// under enforcement like the pooler-enable and resume no-ops do.
+	// dunning gate alone holds. Each gate fires on the transition that adds
+	// to the bill, judged exactly as apply judges it (canonical plan,
+	// storage above the post-patch baseline, replica names): a PATCH naming
+	// the values already in effect changes nothing, and one that turns high
+	// availability, disk autoscaling or the pooler off, or removes read
+	// replicas, sheds what the workspace pays for, so a workspace under
+	// enforcement can still make either (w5/m1058).
 	planChanged := patch.Plan != nil && tiers.Postgres.CanonicalID(*patch.Plan) != d.Spec.Plan
 	billedChange := (patch.Version != nil && *patch.Version != d.Spec.Version) ||
 		(patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageBaseline(d, patchPlanID(d, patch))) ||
-		(patch.EnableDiskAutoscaling != nil && *patch.EnableDiskAutoscaling != d.Spec.DiskAutoscaling) ||
-		(patch.EnableHighAvailability != nil && *patch.EnableHighAvailability != d.Spec.HighAvailability) ||
-		(patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas)) ||
+		(patch.EnableDiskAutoscaling != nil && *patch.EnableDiskAutoscaling && !d.Spec.DiskAutoscaling) ||
+		(patch.EnableHighAvailability != nil && *patch.EnableHighAvailability && !d.Spec.HighAvailability) ||
+		(patch.ReadReplicas != nil && addsReadReplica(d, *patch.ReadReplicas)) ||
 		(patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler)
 	// Admission first: the storage step and wait and the plan-capacity
 	// rules are pure functions of the stored database and the patch, so an
@@ -2388,13 +2393,8 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	}
 	switch {
 	case planChanged:
-		if err := s.RequirePlanBilling(ctx, d.Labels[core.LabelTenant], tiers.Postgres.CanonicalID(*patch.Plan)); err != nil {
+		if err := s.requirePlanChangeBilling(ctx, d, tiers.Postgres.CanonicalID(*patch.Plan), billedChange); err != nil {
 			return err
-		}
-		if tiers.Postgres.CanonicalID(*patch.Plan) == core.FreePlanID {
-			if err := s.refuseSecondFreeDatabase(ctx, d.Labels[core.LabelTenant], d.Name); err != nil {
-				return err
-			}
 		}
 	case billedChange:
 		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
@@ -2407,6 +2407,28 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		}
 	}
 	return nil
+}
+
+// requirePlanChangeBilling is the billing gate a move onto plan meets. Any
+// plan but free meets the plan gate, dunning included. A move onto free sheds
+// a paid plan, so it meets only the all-plans payment rule
+// (core.RequireFreePlanBilling) unless the same change adds something billed;
+// the one-free-instance rule holds either way.
+func (s *Service) requirePlanChangeBilling(ctx context.Context, d *appv1alpha1.Database, plan string, billedChange bool) error {
+	tenant := d.Labels[core.LabelTenant]
+	var err error
+	switch {
+	case plan != core.FreePlanID:
+		return s.RequirePlanBilling(ctx, tenant, plan)
+	case billedChange:
+		err = s.RequirePlanBilling(ctx, tenant, plan)
+	default:
+		err = s.RequireFreePlanBilling(ctx, tenant)
+	}
+	if err != nil {
+		return err
+	}
+	return s.refuseSecondFreeDatabase(ctx, tenant, d.Name)
 }
 
 // recordUpdateEffects records what a successful PATCH actually changed, one

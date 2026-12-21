@@ -808,6 +808,17 @@ func (b *Base) RequirePlanBilling(ctx context.Context, workspaceID, plan string)
 	return b.RequireBillingFor(ctx, workspaceID, PaidPlan(plan))
 }
 
+// RequireFreePlanBilling is RequirePlanBilling for a move onto the free plan
+// that adds nothing billed: the payment gate as PaymentAllPlans widens it
+// (ADR075 D7), without the dunning check, so a workspace under enforcement
+// can stop paying for an instance (w5/m1058).
+func (b *Base) RequireFreePlanBilling(ctx context.Context, workspaceID string) error {
+	if b == nil || !b.PaymentAllPlans {
+		return nil
+	}
+	return b.RequirePaymentMethod(ctx, workspaceID)
+}
+
 // RequireBillingFor is RequirePlanBilling for a request that carries several
 // plans at once (a Blueprint stack): paidIntent reports whether any of them is
 // paid. The PaymentAllPlans widening and the dunning check live only here, so
