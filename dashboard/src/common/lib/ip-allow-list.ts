@@ -78,12 +78,31 @@ function isIPv6Address(address: string): boolean {
 /**
  * Whether one rule is an all-addresses range of either family, masked as
  * enforcement masks it: any IPv4 address with `/0`, and any IPv6 address
- * with `/0` (which masks to `::/0`).
+ * with `/0` (which masks to `::/0`). The IPv6 address may carry a
+ * dotted-quad tail (`::ffff:192.0.2.1/0`), which bex-api's
+ * `netip.ParsePrefix` accepts and masks to `::/0` exactly as the hex
+ * spelling does, so the tail is read as its two hex groups here too.
  */
 function isAllowAllCIDR(cidrBlock: string): boolean {
   if (parseIPv4Range(cidrBlock) !== null) return admitsAllIPv4Rule(cidrBlock);
   const trimmed = cidrBlock.trim();
-  return trimmed.endsWith("/0") && isIPv6Address(trimmed.slice(0, -2));
+  if (!trimmed.endsWith("/0")) return false;
+  return isIPv6Address(withoutDottedTail(trimmed.slice(0, -2)));
+}
+
+/**
+ * `address` with a dotted-quad IPv6 tail rewritten as two hex groups, or
+ * `address` unchanged when it has none or the tail is not an IPv4 address
+ * (which `isIPv6Address` then refuses, as `netip` refuses it).
+ */
+function withoutDottedTail(address: string): string {
+  const dotted = /^(.*:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(address);
+  if (!dotted) return address;
+  const quad = parseIPv4Address(dotted[2]);
+  if (quad === null) return address;
+  const hi = ((quad >>> 16) & 0xffff).toString(16);
+  const lo = (quad & 0xffff).toString(16);
+  return `${dotted[1]}${hi}:${lo}`;
 }
 
 /**
@@ -134,7 +153,15 @@ function ipv4Mask(bits: number): number {
 
 function parseIPv4Range(cidr: string): IPv4Range | null {
   const [address, prefix, ...rest] = cidr.trim().split("/");
-  if (rest.length > 0 || prefix === undefined || !/^\d{1,2}$/.test(prefix)) {
+  // A zero-padded prefix length (`/08`, `/00`) is not a CIDR: bex-api's
+  // `netip.ParsePrefix` refuses it on save, so the row matches no range
+  // here either, as a half-typed draft row does.
+  if (
+    rest.length > 0 ||
+    prefix === undefined ||
+    !/^\d{1,2}$/.test(prefix) ||
+    (prefix.length > 1 && prefix.startsWith("0"))
+  ) {
     return null;
   }
   const bits = Number(prefix);

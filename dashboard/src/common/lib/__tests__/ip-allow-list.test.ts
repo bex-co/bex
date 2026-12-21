@@ -106,6 +106,41 @@ describe("isAllowAllRule", () => {
     expect(isAllowAllRule(rules("10.0.0.1/0", "10.0.0.0/8"))).toBe(false);
     expect(isAllowAllRule(rules("bogus/0"))).toBe(false);
   });
+
+  // bex-api parses a rule with netip.ParsePrefix, which accepts an IPv6
+  // address with a dotted-quad tail (::ffff:192.0.2.1/0 masks to ::/0), so
+  // enforcement reads it as the IPv6 allow-all and the dashboard must too.
+  it("opens on a dotted-quad tail spelling of the IPv6 allow-all", () => {
+    expect(isAllowAllRule(rules("0.0.0.0/0", "::ffff:192.0.2.1/0"))).toBe(true);
+    expect(isAllowAllRule(rules("0.0.0.0/0", "::192.0.2.1/0"))).toBe(true);
+    expect(isAllowAllRule(rules("0.0.0.0/0", "1:2:3:4::192.0.2.1/0"))).toBe(
+      true,
+    );
+    expect(
+      isAllowAllRule(rules("0.0.0.0/0", "1:2:3:4:5:6:192.0.2.1/0")),
+    ).toBe(true);
+    // A narrow dotted range, or one whose tail is not an IPv4 address,
+    // admits no such reading.
+    expect(isAllowAllRule(rules("0.0.0.0/0", "::ffff:192.0.2.1/120"))).toBe(
+      false,
+    );
+    expect(isAllowAllRule(rules("0.0.0.0/0", "::ffff:300.0.0.1/0"))).toBe(
+      false,
+    );
+  });
+
+  // netip rejects a zero-padded prefix length (10.0.0.0/08), so such a
+  // draft row is not a CIDR: it opens nothing and matches no range, exactly
+  // as bex-api refuses it on save.
+  it("does not parse a zero-padded prefix length", () => {
+    expect(isAllowAllRule(rules("10.0.0.0/00"))).toBe(false);
+    expect(
+      inboundRangesAllowedByEveryLevel([
+        rules("0.0.0.0/0"),
+        rules("10.0.0.0/08"),
+      ]),
+    ).toEqual([]);
+  });
 });
 
 describe("checkInboundAddress", () => {
