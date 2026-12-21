@@ -1771,6 +1771,7 @@ func TestStaleWorkspaceNameBlocksOnlyConsumers(t *testing.T) {
 			wantErr string
 		}{
 			{args: []string{"ea", "blueprints", "plan", exsID, "-o", "json"}, wantErr: ""},
+			{args: []string{"blueprints", "plan", exsID, "-o", "json"}, wantErr: ""},
 			{args: []string{"ssh", srvID + "-inst123", "-o", "json"}, wantErr: "no live deploys"},
 		} {
 			code, stderr := run(workspace, tc.args...)
@@ -1846,6 +1847,12 @@ func TestStaleWorkspaceNameBlocksOnlyConsumers(t *testing.T) {
 		{args: []string{"s3", "public", "photos", "status", "-o", "json"}, extraEnv: s3KeyEnv},
 		{args: []string{"s3", "info", "photos", "-o", "json"}, extraEnv: s3KeyEnv},
 		{args: []string{"s3", "info", "s3://photos", "-o", "json"}, extraEnv: s3KeyEnv},
+		// Blueprint commands without a typed id, on both of v2.44.0's paths (w6/m1155).
+		{args: []string{"blueprints", "list", "-o", "json"}},
+		{args: []string{"ea", "blueprints", "list", "-o", "json"}},
+		{args: []string{"blueprints", "create", "--repo", "https://github.com/acme/app", "--confirm", "-o", "json"}},
+		{args: []string{"blueprints", "plan", "my-blueprint", "-o", "json"}},
+		{args: []string{"ea", "blueprints", "plan", "my-blueprint", "-o", "json"}},
 		// Typed-ID commands that still pass config.WorkspaceID() as ownerId (w32/117).
 		{args: []string{"sandboxes", "stop", sbxID, "--confirm", "-o", "json"}},
 		{args: []string{"sandboxes", "exec", sbxID, "--", "true"}},
@@ -2031,6 +2038,7 @@ func TestStaleWorkspaceNameNeverLeaksOnDirectIDMiss(t *testing.T) {
 		{"agent", "get", agsMiss, "-o", "json"},
 		{"sandbox-groups", "delete", sbgMiss, "-o", "json"},
 		{"ea", "blueprints", "plan", exsMiss, "-o", "json"},
+		{"blueprints", "plan", exsMiss, "-o", "json"},
 	} {
 		if _, stderr := run(args...); strings.Contains(stderr, "BEX_WORKSPACE") {
 			t.Errorf("stale bex %v failed on workspace resolution: %s", args, stderr)

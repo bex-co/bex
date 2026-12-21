@@ -23,8 +23,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/render-oss/cli/cmd"
 	"github.com/render-oss/cli/pkg/command"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -433,5 +436,53 @@ func TestRuntimeOutputKeepsATerminalStdoutATerminal(t *testing.T) {
 	}
 	if _, isTerm := seen.(terminalFile); isTerm {
 		t.Fatalf("a non-terminal stdout became a terminalFile: %T", seen)
+	}
+}
+
+var setupPinnedTree sync.Once
+
+// pinnedTree is the pinned CLI's whole command tree: upstream registers most
+// of it in SetupCommands, during Execute. The API client that builds takes
+// RENDER_API_KEY as it is, so nothing is read from a config or sent.
+func pinnedTree(t *testing.T) *cobra.Command {
+	t.Helper()
+	t.Setenv("RENDER_API_KEY", "test-key")
+	t.Setenv("RENDER_CLI_CONFIG_DIR", t.TempDir())
+	var err error
+	setupPinnedTree.Do(func() { err = cmd.SetupCommands() })
+	if err != nil {
+		t.Fatalf("set up the pinned command tree: %v", err)
+	}
+	return cmd.RootCmd
+}
+
+// v2.44.0 serves Render's Blueprint commands twice, from one set of
+// constructors: at the root and under the hidden `ea blueprints`
+// (cmd/root.go setupBlueprintCommands). Both print the same next steps, so
+// each pair shares a runtimeStdout mode, and every path the map names is a
+// command of the pinned tree. A pin that adds a command to `ea blueprints`,
+// or renames one, fails here until both paths are listed (w6/m1155).
+func TestRuntimeStdoutCoversBothBlueprintPaths(t *testing.T) {
+	root := pinnedTree(t)
+	ea, _, err := root.Find([]string{"ea", "blueprints"})
+	if err != nil || ea.CommandPath() != root.Name()+" ea blueprints" || len(ea.Commands()) == 0 {
+		t.Fatalf("the pinned tree has no `ea blueprints` commands (%v): the layout changed", err)
+	}
+	for _, c := range ea.Commands() {
+		eaPath, rootPath := "ea blueprints "+c.Name(), "blueprints "+c.Name()
+		twin, _, err := root.Find(strings.Fields(rootPath))
+		if err != nil || twin.Name() != c.Name() {
+			t.Errorf("`%s` has no twin at `%s`", eaPath, rootPath)
+			continue
+		}
+		if runtimeStdout[eaPath] != runtimeStdout[rootPath] {
+			t.Errorf("runtimeStdout[%q] = %d but runtimeStdout[%q] = %d: one path prints render next steps", eaPath, runtimeStdout[eaPath], rootPath, runtimeStdout[rootPath])
+		}
+	}
+	for path := range runtimeStdout {
+		c, _, err := root.Find(strings.Fields(path))
+		if err != nil || strings.TrimPrefix(c.CommandPath(), root.Name()+" ") != path {
+			t.Errorf("runtimeStdout names %q, which the pinned tree does not have", path)
+		}
 	}
 }

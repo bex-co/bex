@@ -144,6 +144,54 @@ func testBlueprintNextSteps(t *testing.T, prefix []string) {
 	})
 }
 
+// `plan` and an `update` that plans a sync print the same next step, which
+// names two commands, on both of v2.44.0's paths and in every format
+// (w6/m1155). The stub answers the PATCH an update sends and the sync both
+// commands plan, with the no-changes outcome production gave.
+func TestBlueprintPlanAndUpdateNextStepsNameBex(t *testing.T) {
+	const id = "exs-d0k8jv3e4t2s73a1b2c0"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/blueprints/"+id+"/syncs":
+			_, _ = w.Write([]byte(`{"planningOutcome":"no_changes","sync":null,"notices":[]}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/v1/blueprints/"+id:
+			_, _ = w.Write([]byte(`{"id":"` + id + `","name":"render-x","repo":"https://github.com/acme/render-x","branch":"release","path":"render.yaml","ownerId":"tea-bex","status":"in_sync","autoSync":false}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	want := `No changes to approve. No further action is needed for this result. If you previously planned changes that are still waiting for approval, running "bex blueprints approve ` + id + `" now will approve that earlier plan. If you expected changes from this run, push your Blueprint file changes to the Blueprint's branch, then re-plan with "bex blueprints plan ` + id + `".`
+	for _, prefix := range [][]string{{"blueprints"}, {"ea", "blueprints"}} {
+		for _, verb := range [][]string{{"plan", id}, {"update", id, "--branch", "release"}} {
+			for _, format := range []string{"text", "json", "yaml"} {
+				args := append(append(append([]string{}, prefix...), verb...), "-o", format)
+				stdout, stderr := runAgainst(t, api.URL, args...)
+				var next string
+				var err error
+				var out struct {
+					Meta struct{ Next string }
+				}
+				switch format {
+				case "text":
+					_, next, _ = strings.Cut(stdout, "Next:\n  ")
+					next, _, _ = strings.Cut(next, "\n")
+				case "json":
+					err = json.Unmarshal([]byte(stdout), &out)
+					next = out.Meta.Next
+				case "yaml":
+					err = yaml.Unmarshal([]byte(stdout), &out)
+					next = out.Meta.Next
+				}
+				if err != nil || next != want {
+					t.Errorf("bex %s: next step = %q (%v), want %q\nstdout: %s\nstderr: %s", strings.Join(args, " "), next, err, want, stdout, stderr)
+				}
+			}
+		}
+	}
+}
+
 func TestWorkspaceCurrentWithoutWorkspaceNamesBex(t *testing.T) {
 	api := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(api.Close)
