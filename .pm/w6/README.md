@@ -441,7 +441,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-14 
   - The clients Render ships: CLI v2.44.0, the Terraform provider and `render-oss/sdk` `main`.
 - **Already matched, not filed:**
   - Deleting a non-empty environment or a project's last environment answers 409 (w22/044).
-  - The env-group list's `{envGroup, cursor}` envelope, which bex answers and Render's live API answers ([w22/096](../w22/blocked/096.md)); m1153 t001 records that the spec now agrees.
+  - The env-group list's `{envGroup, cursor}` envelope, which bex answers and Render's live API answers ([w22/096](../w22/done/096.md)); m1153 t001 records that the spec now agrees.
   - A create's `exposedPorts` (w22/m939).
 - **No duplicates:** `python3 scripts/pm-search.py` finds nothing for `queuedServices`, `default_sandbox_group_not_allowed`, `invalid_port` or `sandbox_ingress_not_found`.
 - **Not filed:** Render's other `errorCode` values bex never sends are owned or do not apply:
