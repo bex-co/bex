@@ -763,15 +763,17 @@ func TestPublicTLSSANExpansionWaitsBeforeFirstServing(t *testing.T) {
 
 // TestPublicTLSWithdrawalWaitsForSuspendedReplicas (w5/m1058): turning public
 // access off on a suspended database leaves its replicas unsettled, yet they
-// must leave the public Secrets before those are deleted. The replica's spec
-// drops them at once, and the Secrets go only once CNPG observes that.
+// must leave the public Secrets before those are deleted. Each replica's spec
+// drops them at once, and the Secrets go only once CNPG observes that on the
+// primary and on every replica, whichever is last.
 func TestPublicTLSWithdrawalWaitsForSuspendedReplicas(t *testing.T) {
-	names := append(slices.Clone(publicNames), "dpg-orders-ro-a.db.example", "dpg-orders-rp-a.db.example")
+	names := append(slices.Clone(publicNames), "dpg-orders-ro-a.db.example", "dpg-orders-rp-a.db.example",
+		"dpg-orders-ro-b.db.example", "dpg-orders-rp-b.db.example")
 	root, tlsCrt := issuedChain(t, names, publicTLSNow.Add(90*24*time.Hour))
 	h := newPublicTLSHarness(t, "letsencrypt-prod", publicTLSRoots(root))
 	db := h.database()
 	db.Spec.StorageGB = 10
-	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}
 	if err := h.cl.Update(h.ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -787,23 +789,30 @@ func TestPublicTLSWithdrawalWaitsForSuspendedReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.reconcile()
-	replicaKey := types.NamespacedName{Namespace: "default", Name: appv1alpha1.ReadReplicaClusterName("dpg-orders", "a")}
-	replica := func() *unstructured.Unstructured {
+	replica := func(name string) *unstructured.Unstructured {
 		t.Helper()
 		c := &unstructured.Unstructured{}
 		c.SetGroupVersionKind(cnpgClusterGVK)
-		if err := h.cl.Get(h.ctx, replicaKey, c); err != nil {
-			t.Fatalf("replica cluster: %v", err)
+		key := types.NamespacedName{Namespace: "default", Name: appv1alpha1.ReadReplicaClusterName("dpg-orders", name)}
+		if err := h.cl.Get(h.ctx, key, c); err != nil {
+			t.Fatalf("replica %s cluster: %v", name, err)
 		}
 		return c
 	}
-	if got := clusterCertificates(replica())["serverTLSSecret"]; got != "dpg-orders-public-tls" {
-		t.Fatalf("replica serves %v, want the primary's public certificate", got)
+	// CNPG serves each replica the primary's certificate.
+	observe := func(name, serverTLSSecret string) {
+		t.Helper()
+		c := replica(name)
+		_ = unstructured.SetNestedField(c.Object, serverTLSSecret, "status", "certificates", "serverTLSSecret")
+		if err := h.cl.Update(h.ctx, c); err != nil {
+			t.Fatal(err)
+		}
 	}
-	r := replica()
-	_ = unstructured.SetNestedField(r.Object, "dpg-orders-public-tls", "status", "certificates", "serverTLSSecret")
-	if err := h.cl.Update(h.ctx, r); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"a", "b"} {
+		if got := clusterCertificates(replica(name))["serverTLSSecret"]; got != "dpg-orders-public-tls" {
+			t.Fatalf("replica %s serves %v, want the primary's public certificate", name, got)
+		}
+		observe(name, "dpg-orders-public-tls")
 	}
 
 	db = h.database()
@@ -814,25 +823,26 @@ func TestPublicTLSWithdrawalWaitsForSuspendedReplicas(t *testing.T) {
 	}
 	h.reconcile()
 	h.requireSecrets(true)
-	certs := clusterCertificates(replica())
-	if certs["serverTLSSecret"] != nil || certs["serverCASecret"] != "dpg-orders-ca" {
-		t.Fatalf("suspended replica certificates = %v, want CNPG's own, signed by the primary's CA", certs)
-	}
-	sources, _, _ := unstructured.NestedSlice(replica().Object, "spec", "externalClusters")
-	if got, _, _ := unstructured.NestedString(sources[0].(map[string]any), "sslRootCert", "name"); got != "dpg-orders-ca" {
-		t.Fatalf("suspended replica verifies the primary against %q, want dpg-orders-ca", got)
+	for _, name := range []string{"a", "b"} {
+		certs := clusterCertificates(replica(name))
+		if certs["serverTLSSecret"] != nil || certs["serverCASecret"] != "dpg-orders-ca" {
+			t.Fatalf("suspended replica %s certificates = %v, want CNPG's own, signed by the primary's CA", name, certs)
+		}
+		sources, _, _ := unstructured.NestedSlice(replica(name).Object, "spec", "externalClusters")
+		if got, _, _ := unstructured.NestedString(sources[0].(map[string]any), "sslRootCert", "name"); got != "dpg-orders-ca" {
+			t.Fatalf("suspended replica %s verifies the primary against %q, want dpg-orders-ca", name, got)
+		}
 	}
 
-	// The primary moved off it; the replica, as CNPG last saw it, has not.
+	// The primary moved off them; the replicas, as CNPG last saw them, have
+	// not. Each one CNPG catches up on leaves the other still holding them.
 	h.cnpgObserves("dpg-orders-server")
 	h.reconcile()
 	h.requireSecrets(true)
-
-	r = replica()
-	_ = unstructured.SetNestedField(r.Object, "dpg-orders-ro-a-server", "status", "certificates", "serverTLSSecret")
-	if err := h.cl.Update(h.ctx, r); err != nil {
-		t.Fatal(err)
-	}
+	observe("b", "dpg-orders-ro-b-server")
+	h.reconcile()
+	h.requireSecrets(true)
+	observe("a", "dpg-orders-ro-a-server")
 	h.reconcile()
 	h.requireSecrets(false)
 	if got := h.database().Status.ExternalCertificate; got != "" {

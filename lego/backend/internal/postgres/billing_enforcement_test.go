@@ -604,6 +604,10 @@ func TestBillingEnforcementAllowsAddOnSheddingAndFreeDowngrade(t *testing.T) {
 	}
 
 	t.Run("each paid add-on sheds", func(t *testing.T) {
+		// Re-sending HA on, as a full-form client does, changes nothing.
+		if code, _ := rest(t, loaded.Name, `{"enableHighAvailability":true}`); code != http.StatusOK || !getDatabase(t, cl, loaded.Name).Spec.HighAvailability {
+			t.Fatalf("REST HA on echoed => %d, want 200 and HA still on", code)
+		}
 		if code, _ := rest(t, loaded.Name, `{"enableHighAvailability":false}`); code != http.StatusOK {
 			t.Fatalf("REST HA off => %d, want 200", code)
 		}
