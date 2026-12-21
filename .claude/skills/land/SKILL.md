@@ -8,11 +8,11 @@ allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git
 
 # Task: Land the current main branch
 
-Commit any pending work, pass the pre-push gates (Step 4), pull/rebase onto `origin/main` (Step 5), re-verify fast gates (reusing cached heavy-suite results when the rebase left a suite's inputs unchanged), and push to `origin/main`. A successful push is the end of the landing — do not watch CI, do not monitor the deploy, do not chase runs to green. Report the pushed HEAD and stop.
+Commit any pending work, rebase onto `origin/main` (Step 4), pass the pre-push gates once (Step 5), and push to `origin/main` (Step 6). A push that loses the race to a newer `main` pulls again, reruns only the seconds-long fast gates and pushes; it never runs the suites again for main's new commits. A successful push is the end of the landing — do not watch CI, do not monitor the deploy, do not chase runs to green. Report the pushed HEAD and stop.
 
 ## Conflicts are yours to resolve — do not hand them back
 
-A rebase or merge conflict is a normal part of landing, **not** a reason to stop. When one appears, resolve it yourself using the procedure in Step 5, validate the result, continue the rebase, and push. Never pause at a conflict to ask "how should I resolve this?", never list the conflicted files and wait, and never leave the rebase half-finished for the user to pick up.
+A rebase or merge conflict is a normal part of landing, **not** a reason to stop. When one appears, resolve it yourself using the procedure in Step 4, validate the result, continue the rebase, and push. Never pause at a conflict to ask "how should I resolve this?", never list the conflicted files and wait, and never leave the rebase half-finished for the user to pick up.
 
 The **only** conditions under which /land stops before the push are:
 
@@ -59,7 +59,7 @@ git diff --stat
 git diff --cached --stat
 ```
 
-If the working tree is clean and there's nothing to commit, skip Step 3: still do Step 4 (if commits are unpushed) and Step 5 (pull, re-gate if rebased, push).
+If the working tree is clean and there's nothing to commit, skip Step 3: when commits are unpushed, still do Steps 4–6.
 
 ## Step 3 — Stage and commit (if changes pending)
 
@@ -79,13 +79,34 @@ EOF
 
 If a pre-commit hook fails, fix the underlying issue and create a NEW commit. Do not use `--no-verify` or `--amend`.
 
-## Step 4 — Run pre-push gates first (before pulling)
+## Step 4 — Rebase onto `origin/main`
 
-Run the pre-push gates against local `HEAD` before pulling/rebasing, so slow heavy suites (backend, dashboard, CLI, analytics, native) run and cache their input-tree verdicts without racing `origin/main`. The backend suite can take several minutes on a cold run, so give the command a long timeout (30 minutes):
+Rebase before the gate, so its one slow run tests your change on the newest `main` and the push only has to absorb what lands while it runs.
 
 ```bash
-bash scripts/ship-gates.sh origin/main
+git pull --rebase origin main
 ```
+
+If the pull/rebase has conflicts, resolve them yourself and continue landing:
+
+1. Inspect `git status`, the unmerged-file list (`git diff --name-only --diff-filter=U`), each combined diff, and relevant surrounding code/history. For difficult cases, inspect both index stages (`git show :2:<path>` and `git show :3:<path>`) and the commits being replayed.
+2. Infer the intent of both sides and produce the smallest coherent merge that preserves both whenever possible. Follow current repository conventions and update dependent code, tests, generated outputs, or documentation when the combined result requires it.
+3. Do not resolve wholesale with `--ours`, `--theirs`, `--strategy=ours`, or by blindly choosing the newer side. Use a side-specific version only when inspection shows that it is the complete intended result for that file.
+4. Remove all conflict markers, run the most relevant formatting, generation, and tests that are practical, and review the resolved diff for accidental loss.
+5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes. If an autostash is restored with conflicts after the rebase, resolve and validate those conflicts with the same care, but do not run `git rebase --continue` when no rebase is active.
+
+Exhaust repository evidence and reasonable repairs before escalating. Escalate only under the stop conditions listed at the top of this skill: competing resolutions would materially change behavior and the intended choice cannot be inferred safely, or resolution requires unavailable credentials/external state. If you escalate, leave the worktree and rebase state intact, name the exact files and the competing semantics, and ask one narrow decision question — never a generic "what should I do?" Do not abort the rebase unless the user directs it.
+
+## Step 5 — Run the pre-push gates once
+
+A cold backend suite outlasts Bash's 10-minute foreground limit, so start the gate detached and poll it every few minutes until it leaves `state=running`:
+
+```bash
+bash scripts/ship-gates.sh --detach origin/main
+bash scripts/ship-gates.sh --status
+```
+
+`--status` exits 0 for a pass on the current `HEAD`'s tree, 1 for a failure or a pass for another tree, 2 while running. Read the verdict from that exit status or its `state=` and `exit=` lines, never from a pipeline such as `| tail`, whose exit status is the pipe's. A run on the same `HEAD` always runs fresh, which is how a flake is retried; after a fix commit, a suite whose inputs the fix left identical is reused and the backend reruns only the packages it reaches.
 
 They report main's CI status and gate this push's own code. The code gates run in a detached worktree at `HEAD`, so uncommitted or in-progress edits neither break nor rescue the commit being pushed (the first run in a checkout builds that worktree from scratch):
 
@@ -103,31 +124,21 @@ They report main's CI status and gate this push's own code. The code gates run i
 - **A pushed backend migration numbers at or below `origin/main`'s highest: a stop.** `scripts/migration_order_guard.py` names each one. A rebase over a teammate's newer migration keeps yours at its old number, every fresh database still applies it, and a database already past that number (production) skips it for good (w4/701). Rename your unpushed migration's `.up.sql`/`.down.sql` pair above the highest on `origin/main`, update any test that reads it by name, and run the gates again. Never renumber a migration already on `origin/main`: repeat its DDL idempotently in a new, higher migration instead.
 - **A pushed line names a workspace that is not bex's own: a warning, never a stop.** `scripts/workspace_id_guard.py` lists each `tea-` id the push adds under `.pm/` or `docs/` that `scripts/lib/first_party_workspaces.txt` does not hold and its line does not mark `(disposable)`. The repository is public ([the rule](../../../AGENTS.md)), so before the push mark a disposable QA or drill workspace, add a new bex fixture to the list, or hash or drop another tenant's id in your unpushed commits. Then land.
 
-## Step 5 — Pull with rebase, re-verify fast gates, and push
-
-```bash
-git pull --rebase origin main
-```
-
-If the pull/rebase has conflicts, resolve them yourself and continue landing:
-
-1. Inspect `git status`, the unmerged-file list (`git diff --name-only --diff-filter=U`), each combined diff, and relevant surrounding code/history. For difficult cases, inspect both index stages (`git show :2:<path>` and `git show :3:<path>`) and the commits being replayed.
-2. Infer the intent of both sides and produce the smallest coherent merge that preserves both whenever possible. Follow current repository conventions and update dependent code, tests, generated outputs, or documentation when the combined result requires it.
-3. Do not resolve wholesale with `--ours`, `--theirs`, `--strategy=ours`, or by blindly choosing the newer side. Use a side-specific version only when inspection shows that it is the complete intended result for that file.
-4. Remove all conflict markers, run the most relevant formatting, generation, and tests that are practical, and review the resolved diff for accidental loss.
-5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes. If an autostash is restored with conflicts after the rebase, resolve and validate those conflicts with the same care, but do not run `git rebase --continue` when no rebase is active.
-
-Exhaust repository evidence and reasonable repairs before escalating. Escalate only under the stop conditions listed at the top of this skill: competing resolutions would materially change behavior and the intended choice cannot be inferred safely, or resolution requires unavailable credentials/external state. If you escalate, leave the worktree and rebase state intact, name the exact files and the competing semantics, and ask one narrow decision question — never a generic "what should I do?" Do not abort the rebase unless the user directs it.
-
-If `git pull --rebase` changed `HEAD` (remote had new commits), re-run `bash scripts/ship-gates.sh origin/main` before pushing. Fast gates (migration numbering, `.pm` board collisions, gitleaks, prettier, gofmt, manifest flags) always re-run. A recent passing suite can be reused if its tracked inputs are identical. The backend gate also reuses unaffected packages after a Go edit, rerunning changed packages and their dependents. Changes to shared inputs such as migrations, types, the authz model or external fixtures force a full backend run. If `git pull --rebase` left `HEAD` unchanged, push immediately:
+## Step 6 — Push; on a lost race, pull and push again
 
 ```bash
 git push origin main
 ```
 
-If the clone has run `bash scripts/install-git-hooks.sh` (idempotent), a `pre-push` hook refuses a push to `main` whose tree has no recorded passing gate and says what to run; never `--no-verify`. `python3 scripts/loopx-guard.py pushcheck` shows the verdict ahead of the push.
+A non-fast-forward rejection means `main` moved while the gate ran. Do not run the suites again for it: pull, rerun the gate in the foreground and push, as one loop, until the push goes. Do not force-push to `main`.
 
-If the push is rejected (non-fast-forward), repeat Step 5 (pull with rebase, resolve any conflicts, re-run `bash scripts/ship-gates.sh origin/main` — fast when remote left your suite's inputs untouched — and retry push). Do not force-push to `main`.
+```bash
+git pull --rebase origin main && bash scripts/ship-gates.sh origin/main && git push origin main
+```
+
+A rebase that leaves this push's own change (its diff from `origin/main`) as it was reruns no suite: the gate says `this push's own change passed every suite at …`, and only the fast gates run (migration numbering, `.pm` board collisions, gitleaks, skip-CI markers, prettier, gofmt, links), in seconds. Main's newer commits are CI's to test, and the deploy tests them again before it builds an image; a clash they cause turns `main` red and is fixed forward, which never blocks a landing (user decision 2026-12-20). A rebase that needed a conflict resolved changes your own change, so the suites it reaches run again: resolve as in Step 4, and let that run finish as in Step 5.
+
+If the clone has run `bash scripts/install-git-hooks.sh` (idempotent), a `pre-push` hook refuses a push to `main` whose tree has no recorded passing gate and says what to run; never `--no-verify`. `python3 scripts/loopx-guard.py pushcheck` shows the verdict ahead of the push.
 
 If the push is rejected by **push protection** (`GH013: Repository rule violations found` naming `GITHUB PUSH PROTECTION` and a secret type, w3-routine/m365), a commit carries a credential in a format GitHub recognizes. Never follow the "allow the secret" URL, and never bypass it any other way.
 
@@ -139,7 +150,7 @@ If the push is rejected by **push protection** (`GH013: Repository rule violatio
 
 `main` itself refuses deletion and non-fast-forward pushes (ruleset `main history`). A deliberate history rewrite follows `docs/runbooks/main-history-rewrite.md`; it is never part of a landing.
 
-## Step 6 — Report
+## Step 7 — Report
 
 Once the push succeeds, the landing is done. Print one line — the landed `HEAD` SHA + subject:
 

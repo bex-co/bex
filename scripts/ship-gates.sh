@@ -120,6 +120,13 @@
 # as does BEX_SHIP_GATES_NO_CACHE=1. Gates
 # 3, 5, 14 and 15 hash their complete input sets. Only a different commit
 # can reuse results. Same-HEAD runs and BEX_SHIP_GATES_NO_CACHE=1 run fresh.
+# A push whose own change (its diff from the merge base, hunk positions and
+# blob ids left out) already passed within the TTL reruns no suite at all: a
+# clean rebase over <base>'s newer commits leaves that change as it was, and
+# those commits are CI's to test after the push (deploy.yml tests again before
+# it builds an image), so a race to push costs the fast gates, in seconds, and
+# never a suite run (user decision 2026-12-20). A resolved conflict or a new
+# commit changes the own change, and every suite it reaches runs again.
 # A gate already running from this checkout makes the next one use a
 # throwaway worktree.
 # BEX_SHIP_GATES_TREE overrides the worktree path.
@@ -378,7 +385,7 @@ done
 wait $ci_pids
 for workflow in $workflows; do
   if [ ! -s "$ci_runs/$workflow" ]; then
-    echo "ship-gates: warning: could not read main's CI status (gh unavailable?)" >&2
+    echo "ship-gates: warning: could not read main's CI status (no gh, or it is not signed in: see \`gh auth status\`; an invalid GH_TOKEN hides a keyring login)" >&2
     break
   fi
   latest=$(jq -r 'map(select(.headBranch == "main" and .event != "pull_request" and .status == "completed"
@@ -523,6 +530,13 @@ analytics_changed=$({
     scripts/test_cli_analytics.py scripts/test_product_analytics.py deploy/gitops/base/values/grafana.values.yaml
   git diff --name-only --diff-filter=MDR "$base"...HEAD -- lego/backend/internal/store/migrations
 })
+# What this push itself changes, wherever it sits on <base>: its diff from the
+# merge base without the blob ids and hunk positions (function names included)
+# that a rebase over commits elsewhere moves. Three lines of context stay, so
+# an edit next to this push's own lines counts as a change to it. sed reads
+# everything, so pipefail sees git's status and a bad base fails the gate.
+own_change=$(git diff --binary --no-renames --no-color --no-ext-diff --no-textconv "$base"...HEAD \
+  | sed -E '/^index /d; s/^@@ .*/@@/' | shasum -a 256 | cut -d' ' -f1)
 
 # The longest any one step that can wait on Docker or a test may run, so a
 # hung pull, container or test cannot hang the gate; 15 minutes covers a cold
@@ -767,6 +781,19 @@ suite_cache_write() { # <suite> <key> [original full pass time]
   printf '%s\n%s\n' "$head" "${3:-$(date +%s)}" >"$tmp_f"
   mv -f "$tmp_f" "$f"
 }
+
+# Own-change reuse (see the header) skips only the suites: every fast gate
+# still runs against the current <base>.
+own_change_passed() {
+  local cached_head cached_ts age
+  suite_cache_read own "$own_change" || return 1
+  echo "ship-gates: this push's own change passed every suite at ${cached_head:0:10} (${age}s ago); no suite re-runs for $base's newer commits, which CI tests (set BEX_SHIP_GATES_NO_CACHE=1 to force)" >&2
+}
+own_reused=0
+if own_change_passed; then
+  own_reused=1
+  analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed=""
+fi
 
 # The Go files this push changes must be gofmt-clean: only the operator's
 # golangci-lint config runs the formatters, so backend, types and cli files
@@ -1024,4 +1051,6 @@ if [ "$security_rc" -eq 1 ]; then
   grep '^DRIFT' "$security_out" >&2 || true
 fi
 rm -f "$security_out"
+# A reuse keeps the pass it reused, so the TTL still counts from a real run.
+[ "$own_reused" = 1 ] || suite_cache_write own "$own_change"
 echo "ship-gates: ok" >&2

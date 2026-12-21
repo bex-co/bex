@@ -634,11 +634,12 @@ grep -q ".pm/w4/m510/t001.md has id: w4/m999/t001, want w4/m510/t001" "$tmp/err"
 git -C "$repo" rm -qr .pm/w4/m510
 commit "clean board fixture"
 
-# Heavy-suite input-tree cache: after a passing run, rebasing onto an unrelated
-# commit (new HEAD SHA, identical suite input tree) reuses the cached verdict
-# while still running fast gates; a remote edit touching the suite's inputs, an
-# explicit re-run on the same HEAD, or BEX_SHIP_GATES_NO_CACHE=1 forces a fresh
-# run.
+# Heavy-suite caches. After a passing run, a rebase that leaves the push's own
+# change as it was reruns no suite, whatever the newer base commits touch,
+# while every fast gate still runs. A new local commit changes the own change:
+# a suite whose inputs it left identical reuses its verdict, and the backend
+# reruns only the packages it reaches. An explicit re-run on the same HEAD,
+# BEX_SHIP_GATES_NO_CACHE=1, a failed run or an expired TTL runs the suites again.
 cache_base=$(git -C "$repo" rev-parse HEAD)
 mkdir -p "$repo/lego/backend/internal/cachetest"
 echo "v1" >"$repo/lego/backend/internal/cachetest/a.txt"
@@ -657,8 +658,9 @@ rm -f "$tmp/cli.log"
 cli_gate "$cache_base" || fail "same-HEAD re-run failed: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "same-HEAD re-run unexpectedly hit cache: $(cat "$tmp/err")"
 
-# Simulate a rebase onto a newer unrelated commit on origin/main (docs only):
-# HEAD changes, backend inputs are bit-for-bit identical -> cache hit.
+# Simulate a rebase onto newer commits on origin/main: HEAD changes, the own
+# change does not -> no suite runs, and the fast gates (the secret scan here)
+# still do.
 git -C "$repo" branch remote-sim "$cache_base"
 rebase_change() {
   git -C "$repo" checkout -q remote-sim
@@ -667,34 +669,45 @@ rebase_change() {
   git -C "$repo" rebase -q remote-sim
 }
 rebase_change docs/unrelated.md "unrelated note"
+rm -f "$tmp/gitleaks.log"
 cli_gate remote-sim || fail "rebased backend run failed: $(cat "$tmp/err")"
-if [ -s "$tmp/cli.log" ]; then fail "rebased unrelated commit did not reuse backend cache: $(cat "$tmp/cli.log")"; fi
-grep -q "backend inputs unchanged since passing run .* reusing cached result" "$tmp/err" || fail "cache reuse was not reported: $(cat "$tmp/err")"
+if [ -s "$tmp/cli.log" ]; then fail "a clean rebase re-ran the backend suite: $(cat "$tmp/cli.log")"; fi
+grep -q "this push's own change passed every suite at .*no suite re-runs" "$tmp/err" || fail "own-change reuse was not reported: $(cat "$tmp/err")"
+[ -s "$tmp/gitleaks.log" ] || fail "own-change reuse skipped the secret scan"
+# The same holds when the newer base commits touch the suite's own inputs:
+# testing them is CI's job after the push.
+rebase_change lego/backend/internal/cachetest/b.txt "remote backend touch"
+cli_gate remote-sim || fail "rebase over a backend commit failed: $(cat "$tmp/err")"
+if [ -s "$tmp/cli.log" ]; then fail "a base commit touching backend inputs re-ran the suite for an unchanged own change: $(cat "$tmp/cli.log")"; fi
 
 # BEX_SHIP_GATES_NO_CACHE=1 forces fresh execution even on the rebased commit.
-rm -f "$tmp/cli.log"
 rebase_change docs/unrelated.md "another unrelated note"
 BEX_SHIP_GATES_NO_CACHE=1 cli_gate remote-sim || fail "NO_CACHE run failed: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "BEX_SHIP_GATES_NO_CACHE=1 did not force fresh run: $(cat "$tmp/err")"
 
-# A remote commit that touches backend inputs invalidates the cache on rebase.
-rebase_change lego/backend/internal/cachetest/b.txt "remote backend touch"
-cli_gate remote-sim || fail "rebased backend-touching run failed: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "remote backend change did not invalidate cache: $(cat "$tmp/err")"
+# A failed run records no pass for its own change: rebased, it runs again.
+cli_push lego/backend/internal/cachetest/a.txt "local v2"
+if CLI_FAIL='test -count=1 -p 1 example/db' cli_gate remote-sim; then fail "a failing DB package passed the gate"; fi
+rebase_change docs/unrelated.md "a third unrelated note"
+cli_gate remote-sim || fail "the run after a failure failed: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "an own change that only failed was reused after a rebase: $(cat "$tmp/err")"
 
 # Reusing a result does not extend its original full-pass TTL.
 cache_file="$tmp/tree.suites/backend-last"
 original_time=$(($(date +%s) - 600))
 printf '%s\n%s\n' "$(git -C "$repo" rev-parse HEAD)" "$original_time" >"$cache_file"
-# A remote Go edit re-runs the package and its external test importer,
+# A local Go edit re-runs the package and its external test importer,
 # without touching types or starting (or tearing down) a database.
-rebase_change lego/backend/internal/leaf/leaf.go "// leaf edit"
+cli_push lego/backend/internal/leaf/leaf.go "// leaf edit"
 if CLI_FAIL='test -count=1 example/leaf example/unit' cli_gate remote-sim; then fail "incremental unit failure was ignored"; fi
 rm -f "$tmp/cli.log"
 cli_gate remote-sim || fail "incremental retry failed: $(cat "$tmp/err")"
 [ "$(cat "$tmp/cli.log")" = "lego/backend CI= KUBECONFIG= go test -count=1 example/leaf example/unit" ] || fail "wrong incremental test set: $(cat "$tmp/cli.log")"
 
-rebase_change lego/backend/internal/db/db_test.go "// db edit"
+# A local edit in a package whose tests need services reruns it, alone, against
+# fresh ones.
+printf '// Licensed under the Apache License, Version 2.0.\n\npackage db\n' >"$repo/lego/backend/internal/db/db.go"
+cli_push lego/backend/internal/db/db.go "// db edit"
 cli_gate remote-sim || fail "incremental DB check failed: $(cat "$tmp/err")"
 [ "$(cat "$tmp/cli.log")" = "deps up
 deps env
@@ -702,11 +715,24 @@ lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db
 deps down" ] || fail "incremental DB run must use fresh services: $(cat "$tmp/cli.log")"
 
 [ "$(sed -n 2p "$cache_file")" = "$original_time" ] || fail "incremental pass renewed reused packages"
-rebase_change docs/unrelated.md "another unrelated note"
-# An expired cache compares the push with its base instead. This push's own
-# backend change is a non-Go file (cachetest/a.txt), which runs everything.
+# A local docs commit leaves the backend inputs identical, and the backend
+# verdict is past its TTL: the gate compares the push with its base instead.
+# This push's own backend change is a non-Go file (cachetest/a.txt), which
+# runs everything.
+cli_push docs/local.md "a local note"
 BEX_SHIP_GATES_CACHE_TTL=60 cli_gate remote-sim || fail "expired cache run failed: $(cat "$tmp/err")"
 grep -qxF "lego/types CI= KUBECONFIG= go test -count=1 ./..." "$tmp/cli.log" || fail "an expired cache with a non-Go backend change did not run in full"
+cli_push docs/local.md "another local note"
+cli_gate remote-sim || fail "a backend-identical local commit failed: $(cat "$tmp/err")"
+if [ -s "$tmp/cli.log" ]; then fail "identical backend inputs re-ran the suite: $(cat "$tmp/cli.log")"; fi
+grep -q "backend inputs unchanged since passing run .* reusing cached result" "$tmp/err" || fail "input-tree reuse was not reported: $(cat "$tmp/err")"
+# An own-change pass expires with the same TTL.
+for own in "$tmp/tree.suites"/own-*; do
+  printf '%s\n%s\n' "$(sed -n 1p "$own")" "$(($(date +%s) - 600))" >"$own"
+done
+rebase_change docs/unrelated.md "a fourth unrelated note"
+BEX_SHIP_GATES_CACHE_TTL=60 cli_gate remote-sim || fail "the run past an own-change TTL failed: $(cat "$tmp/err")"
+if grep -q "this push's own change passed" "$tmp/err"; then fail "an expired own-change pass was reused: $(cat "$tmp/err")"; fi
 
 # With no cache at all, a push that edits one Go file runs that package and
 # its importers against its base, not the whole suite.
