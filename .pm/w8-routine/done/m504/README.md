@@ -1,6 +1,6 @@
 # w8-routine · m504 — A service switched to a prebuilt image goes live on the port its image binds, private services included
 
-**Worker:** worker8 **Goal:** a web or private service switched from a native build to a prebuilt image (`bex services update <id> --image <ref>`, the REST/GraphQL/MCP source writers, a Blueprint sync) goes live on the port its image binds, as Render serves it, and reads that port afterwards, as an image-created service does. **Status:** todo (t001–t006 and t008 done; the user OK'd the paid Starter private service on 2026-12-14: t007's private case)
+**Worker:** worker8 **Goal:** a web or private service switched from a native build to a prebuilt image (`bex services update <id> --image <ref>`, the REST/GraphQL/MCP source writers, a Blueprint sync) goes live on the port its image binds, as Render serves it, and reads that port afterwards, as an image-created service does. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
 | [t008](done/t008.md) | A switched web service's deploy log names the port detection found — **DONE** | 30m | t006 |
-| [t007](t007.md) | Closeout | 30m | t008 |
+| [t007](done/t007.md) | Closeout — **DONE** | 30m | t008 |
 
 Total: **8 tasks, about 4h25m**.
 
@@ -94,7 +94,7 @@ Production pin `c81d2d447bd8` (the pin moved to `c624a4f217ff` at 18:51:25, whic
 | REST `GET /v1/services/{id}` `port` / `openPorts` | 10000 / `[{10000, TCP}]`, the native release | the image's port, as an image-created service reads | ✅ `TestSwitchedServiceReadsAsAnImageCreatedOne` (web and private) |
 | MCP `get_service` | same as REST | equal to an image-created service's full read | ✅ same test |
 | GraphQL `port`, `openPorts` | 10000 | the image's port | ✅ same test |
-| Dashboard Settings → Port (`configuredPort`, `App.SavedPort`) | 10000 | the image's port | ✅ same value. The row shows a detected port as if configured: follow-up [w8-routine/338](../done/338.md) (done 2026-11-19) |
+| Dashboard Settings → Port (`configuredPort`, `App.SavedPort`) | 10000 | the image's port | ✅ same value. The row shows a detected port as if configured: follow-up [w8-routine/338](../338.md) (done 2026-11-19) |
 | Blueprint sync, native entry → `runtime: image` | — | no port mode written; the port is detected as after any other switch | ✅ `TestBlueprintGitToImageKeepsTheConfiguredPortMode` (web and private); `ApplyBlueprintServiceSpec` has no port-mode applier |
 | Operator, private service | probed on 10000 only, so it failed at 15 minutes | listener adopted after two scans | ✅ t001 |
 
@@ -102,9 +102,9 @@ Render serves a private service on any port it binds, and a web service on the p
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w8-routine/337](../done/337.md), a follow-up from w8-routine/m461 t004 on 2026-11-17. It was promoted by `/loopx w8-routine` on 2026-11-19, when triage found that the note's premise holds only for private services and that its proposed fix is unsafe.
+- **Source:** inbox note [w8-routine/337](../337.md), a follow-up from w8-routine/m461 t004 on 2026-11-17. It was promoted by `/loopx w8-routine` on 2026-11-19, when triage found that the note's premise holds only for private services and that its proposed fix is unsafe.
 - **Triage evidence (code at `36463267c`, 2026-11-19):**
-  - **Web: detection already serves the switched image.** A switched web service keeps no port mode and the default `spec.port` 10000. `explicitServingPort` (`lego/operator/internal/controller/port_detect.go`) is therefore false, and `detectBoundPort` adopts the image's lone HTTP listener while the startup check on 10000 fails (w8-routine/177, w8-routine/202). On production pin `838feec85fdd` (2026-10-28), a configured-port `nginx:1.27-alpine` service in exactly this state went live on 80 in under a minute ([w8-routine/177](../done/177.md), [w4/393](../../w4/done/393.md)). The note's claim that nginx "still fails its first deploy after a switch" was inferred from a fake-client read diff. It was never measured.
+  - **Web: detection already serves the switched image.** A switched web service keeps no port mode and the default `spec.port` 10000. `explicitServingPort` (`lego/operator/internal/controller/port_detect.go`) is therefore false, and `detectBoundPort` adopts the image's lone HTTP listener while the startup check on 10000 fails (w8-routine/177, w8-routine/202). On production pin `838feec85fdd` (2026-10-28), a configured-port `nginx:1.27-alpine` service in exactly this state went live on 80 in under a minute ([w8-routine/177](../177.md), [w4/393](../../../w4/done/393.md)). The note's claim that nginx "still fails its first deploy after a switch" was inferred from a fake-client read diff. It was never measured.
   - **Private: the gap is real, and wider than the switch.** `detectBoundPort` returns early for any type but a web service. `detectPrivatePrimary` (`private_ports.go`) needs `UsesImagePorts()`. A configured-port private service is probed by TCP on its configured port only (`healthCheckHandler`, `deployment_projection.go`). So a private service switched to an image that binds anything else, such as redis on 6379, fails at the 15-minute start limit. So does a native private service that binds another port. Render: "Private services can listen on _almost_ any port" and "must bind to at least one port" ([render.com/docs/private-services](https://render.com/docs/private-services), read 2026-11-19).
   - **The note's fix (stamp `web-image-v1` / `image-v1` in the source writer) would break a save-only switch.** The operator gates `resolveImageNetwork` and the image-port Service projection on `app.Spec.HasImagePorts()`, which is the saved spec (`app_controller.go`, `image_network.go`). `PortMode` is release identity (`lego/types/v1alpha1/app_identity.go`). Update Source saves without deploying, as on Render, so flipping the mode at the save would re-project, and could roll, the native release that is still serving. `port_mode` is also a projector-owned row column (`store/reconciler.go` `applyOwnedSpec`), which `SetAppSource` does not write. Detection reaches Render's behavior without any of that. Render routes to the port a service binds; it does not read `EXPOSE`. Stamping the mode at the switched release's deploy remains a possible later variant if detection's ~1-minute first-deploy delay matters.
 - **Goal linkage:** ADR008 § Render parity first. Switching a service's source to a prebuilt image is a Render dashboard, API and CLI flow, and the service must serve afterwards.
@@ -115,7 +115,19 @@ Render serves a private service on any port it binds, and a web service on the p
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t007 (its private case).
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** one disposable Starter private service in `bex-canary`, switched to `redis:7-alpine`, checked live on 6379, then deleted.
 - **Remaining gates:** none that needs a person; production already carries `9fac4888a`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.
+
+## Production replay 3 (t007, 2026-12-21 08:35–08:48 UTC): closed
+
+Production pin `0d34442c686a` (pinned 07:09Z; it carries `0d5ef6256`, `cf5f56884` and `9fac4888a`), `https://api.bex.co/v1/`, bex CLI v0.9.0, the QA user by device OAuth in an isolated config, workspace `bex-canary`, under the user's 2026-12-14 paid-walk rule. Every mutation ran with `--confirm </dev/null`. **Every line of the definition of done holds.**
+
+1. **Private switch: passes.**
+   - `bex services create --name qa-20261221-m504-pserv --type private_service --repo https://github.com/render-examples/express-hello-world --branch main --runtime node --plan starter --build-command yarn --start-command 'node app.js' --confirm -o json` exited 0 with `srv-dcke9pu71iis738chtdg` (disposable). Its native deploy went `live` at 08:38:46, and REST read `port: 10000`, `openPorts: [{10000, TCP}]` and `url: qa-20261221-m504-pserv:10000`.
+   - `bex services update <id> --image docker.io/library/redis:7-alpine --confirm -o json` exited 0 and started no deploy. REST read `runtime: image`, `env: image`, and still `port: 10000` with `openPorts: [{10000, TCP}]`, the native release's (t002).
+   - `bex deploys create <id> --wait --confirm -o json` exited 0 after 53 s: `dep-dckebeu71iis738chtn0` went `live` at 08:40:13 on `redis:7-alpine` (`sha256:7f7d30b7fdd0…`). REST then read `port: 6379`, `openPorts: [{port: 6379, protocol: TCP}]` and `url: qa-20261221-m504-pserv:6379` (t001's adoption). Its deploy log names no port, as t008 and `portConfirmationAt` intend for a private service.
+   - It was deleted at 08:40:35, right after that read, and `GET /v1/services/<id>` answered 404.
+2. **Web switch: passes again, in Render's current wording.** `qa-20261221-m504-web` (`srv-dcke9q0ublqs73f9ajag`, disposable, Free), made as in replay 2, went `live` at 08:40:18 and answered 200 `<title>Hello from Render!` on 10000. The nginx switch saved without a deploy and still read 10000. `bex deploys create … --wait` exited 0 after 79 s: `dep-dckec5u71iis738chtog` went `live` at 08:42:09 on `nginx:1.27-alpine` (`sha256:65645c7bb6a0…`). The URL answered 200 `text/html` `<title>Welcome to nginx!`, and REST read `port: 80`, `openPorts: [{port: 80, protocol: TCP}]`. The deploy log read `==> Detected service running on port 80` and `==> Docs on specifying a port: https://render.com/docs/web-services#port-binding` at 08:47:09.56, five minutes after the live line. Since `0278753648` (2026-12-09) that is Render's own line and timing; it replaced t008's `==> Detected HTTP on port 80; serving it` at the live line. It was deleted at 08:47:41: REST and its URL answered 404.
+3. **Fixtures and cost.** `srv-dcke9pu71iis738chtdg` (disposable), Starter: 4 min 44 s, $0.0005 of compute at $4.90/month. `srv-dcke9q0ublqs73f9ajag` (disposable), Free: 11 min 49 s, $0 of compute. Their two builds took under 7 minutes, at most $0.024 at $0.0035/minute, inside the build minutes `bex-canary`'s plan includes. Total: about $0.025 at list price. No plan or payment-method change. `hello-go` was not touched. The CLI was logged out, the Kratos session was logged out (`ok logged-out`), and its jar and the isolated config were deleted.
