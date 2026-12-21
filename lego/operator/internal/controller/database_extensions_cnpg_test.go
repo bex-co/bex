@@ -255,6 +255,9 @@ const (
 	operandMoveStartedAt = "SELECT pg_postmaster_start_time()"
 	operandMovePreload   = "SHOW local_preload_libraries"
 	operandMoveSuperuser = "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
+	// statementTextsRead fetches every statement text pg_stat_statements
+	// holds, as deploy/pg-operand/check.sh's statement_texts_read does.
+	statementTextsRead = "SELECT count(*) > 0 AND bool_and(octet_length(query) >= 0) FROM pg_stat_statements WHERE query IS NOT NULL"
 )
 
 func (m *operandMove) run(sql string) string {
@@ -531,10 +534,11 @@ func (m *operandMove) verifyPartman(migration string) {
 // installs nothing, and starts with the plan's bounds, whose settings the
 // owner cannot change. (The owner's own session can still raise DuckDB's
 // limits through duckdb.raw_query, which upstream grants to PUBLIC, as it can
-// raise work_mem.) Not checked yet: that pg_stat_statements' texts still read
-// after the scans. pg_duckdb 1.1.1 records its scan with freed text under
-// track = all (duckdb/pg_duckdb#1150), so they do not; that read joins this
-// test with the pg_duckdb build that fixes it (w8/m109 t001).
+// raise work_mem.) After each run the owner reads every statement text
+// pg_stat_statements holds, as Top Queries does, under the cluster's
+// track = all: pg_duckdb before v1.2.3 recorded its scan with freed text
+// (duckdb/pg_duckdb#1150, fixed by #1153), and every read then failed with
+// invalid byte sequence for encoding "UTF8" (w8/m109 t001).
 func (m *operandMove) verifyDuckdb(analytics string) {
 	t := m.t
 	if !servesPgDuckdb(m.major) {
@@ -585,6 +589,9 @@ func (m *operandMove) verifyDuckdb(analytics string) {
 		}
 		if !strings.Contains(out, "Custom Scan (DuckDBScan)") || duckdbOperatorRows(out, "Hash Group By") != "3" || duckdbOperatorRows(out, "Table Scan") != "5" {
 			t.Fatalf("run %d: DuckDB did not group the 5 rows into 3 itself: %q", run, out)
+		}
+		if out, err := m.asOwner(statementTextsRead); err != nil || out != "t" {
+			t.Fatalf("after run %d of the original pg_duckdb analytics the owner's read of every pg_stat_statements text = %v %q, want t", run, err, out)
 		}
 	}
 	for _, step := range []struct{ sql, want string }{
