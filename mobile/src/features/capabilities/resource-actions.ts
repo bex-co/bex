@@ -25,8 +25,9 @@ export type ResourceActionId = (typeof RESOURCE_ACTION_IDS)[number];
 // Mirrors the server's full list, as the dashboard's normalizer does: the
 // projections mobile consumes emit not_suspended and the allowance gates
 // (free_hours_exhausted, bandwidth_exhausted, high_egress) on resume,
-// no_running_instance on restart, and expired on a database resume, and
-// each must reach its own blocked copy instead of collapsing to unavailable.
+// no_running_instance on restart, and expired and recovery_failed on a
+// database's mutations, and each must reach its own blocked copy instead of
+// collapsing to unavailable.
 export const RESOURCE_PRECONDITIONS = [
   "protected_confirmation_required",
   "suspended",
@@ -36,6 +37,7 @@ export const RESOURCE_PRECONDITIONS = [
   "no_eligible_rollback_target",
   "billing_blocked",
   "expired",
+  "recovery_failed",
   "free_hours_exhausted",
   "bandwidth_exhausted",
   "high_egress",
@@ -261,6 +263,8 @@ export function blockedReasonKey(
       return "resourceActions.blocked.billingBlocked";
     case "expired":
       return "resourceActions.blocked.expired";
+    case "recovery_failed":
+      return "resourceActions.blocked.recoveryFailed";
     case "free_hours_exhausted":
       return "resourceActions.blocked.freeHoursExhausted";
     case "bandwidth_exhausted":

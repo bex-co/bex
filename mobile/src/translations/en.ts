@@ -328,6 +328,8 @@ export const en = {
         "This resource is already running, so there is nothing to resume.",
       expired:
         "The free plan expired, so this resource stays suspended. Upgrade to a paid plan to resume it.",
+      recoveryFailed:
+        "This database's recovery failed, so it stays in this state until it is deleted. Delete it and start a new recovery.",
       freeHoursExhausted:
         "This workspace used its monthly Free instance hours, so this service stays suspended. Free services resume next month, or upgrade to a paid plan to run it now.",
       bandwidthExhausted:

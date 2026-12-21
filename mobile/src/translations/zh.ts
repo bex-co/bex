@@ -310,6 +310,8 @@ export const zh = {
       notSuspended: "该资源正在运行中，无需恢复。",
       expired:
         "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
+      recoveryFailed:
+        "该数据库的恢复失败，因此在删除前一直保持此状态。请删除它并开始一次新的恢复。",
       freeHoursExhausted:
         "此工作区已用完本月免费实例时长，因此该服务保持暂停状态。免费服务将于下月恢复，或升级到付费套餐以立即运行。",
       bandwidthExhausted:

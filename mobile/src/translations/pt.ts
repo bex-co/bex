@@ -329,6 +329,8 @@ export const pt = {
         "Este recurso já está em execução, então não há nada para retomar.",
       expired:
         "O plano gratuito expirou, por isso este recurso permanece suspenso. Mude para um plano pago para retomá-lo.",
+      recoveryFailed:
+        "A recuperação deste banco de dados falhou, por isso ele permanece neste estado até ser excluído. Exclua-o e inicie uma nova recuperação.",
       freeHoursExhausted:
         "Este workspace usou suas horas de instância gratuitas do mês, por isso este serviço permanece suspenso. Serviços gratuitos são retomados no próximo mês, ou mude para um plano pago para executá-lo agora.",
       bandwidthExhausted:
