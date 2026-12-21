@@ -146,11 +146,12 @@ class Check(unittest.TestCase):
         self.assertIn("FAIL retrieve-service: Service: ValueError at $.type (a string; not a ServiceType)", out)
 
     def test_a_success_the_sdk_does_not_parse_fails(self):
-        # Render's spec, and so the SDK, reads list-snapshots' answer only as 201.
-        self.records(record("list-snapshots", 200, []))
+        # Render's spec, and so the SDK, reads list-snapshots' answer only as 200
+        # (201 until render-sdk 1.16.0).
+        self.records(record("list-snapshots", 201, []))
         status, out = self.run_check()
         self.assertEqual(status, 1, out)
-        self.assertIn("FAIL list-snapshots: HTTP 200, an answer the SDK does not parse", out)
+        self.assertIn("FAIL list-snapshots: HTTP 201, an answer the SDK does not parse", out)
 
     def test_a_body_that_is_not_json_fails_without_the_body(self):
         self.records(record("retrieve-service", 500, MARKER))

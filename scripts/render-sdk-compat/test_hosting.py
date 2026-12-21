@@ -106,11 +106,12 @@ class ParseFailures(unittest.TestCase):
         self.assertNotIn(MARKER, out)
 
     def test_a_success_the_sdk_does_not_parse_fails(self):
-        # Render's spec, and so the SDK, reads list-snapshots' answer only as 201.
-        w, _ = walk({"/v1/disks/dsk-1/snapshots": (200, [])})
+        # Render's spec, and so the SDK, reads list-snapshots' answer only as 200
+        # (201 until render-sdk 1.16.0).
+        w, _ = walk({"/v1/disks/dsk-1/snapshots": (201, [])})
         w.items("disks.list_snapshots", disk_id="dsk-1")
         self.assertEqual(
-            w.grades["disks.list_snapshots"].failures, {"HTTP 200, an answer the SDK does not parse": 1}
+            w.grades["disks.list_snapshots"].failures, {"HTTP 201, an answer the SDK does not parse": 1}
         )
 
 
