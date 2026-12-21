@@ -44,6 +44,17 @@
 # tenant-node-egress.yaml, and the reason an earlier `allow-cnpg-kube-apiserver`
 # could be deleted outright once that policy stopped enabling default-deny —
 # see the obsolete-allow guard in scripts/gitops-validate.sh.
+#
+# The allow carries the API server's ports, because Cilium gives the
+# control-plane nodes' addresses the kube-apiserver identity: a CNPG pod in a
+# default-deny namespace reaches those nodes as an API client only. The instance
+# manager dials the kubernetes Service on 443, and Cilium enforces the rule on
+# the backend's 6443 after the DNAT, as opensandbox-server-egress
+# (tenant-node-egress.yaml) records: 443 alone fails here, and 6443 alone would
+# fail wherever the rule is enforced before the DNAT.
+# Never select CNPG pods into a host or remote-node egressDeny instead: the
+# control-plane nodes are those entities too, and that deny cut every managed
+# Postgres off the API server once (w7/004).
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -58,3 +69,9 @@ spec:
   egress:
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP

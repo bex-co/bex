@@ -113,7 +113,9 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/bex-ssh"
       # ADR043's matrix: cross-workspace DENY, platform-service DENY, node and
-      # cloud-metadata egress DENY, same-workspace and public-internet ALLOW.
+      # cloud-metadata egress DENY, same-workspace and public-internet ALLOW,
+      # and from a managed-Postgres (CNPG-labelled) pod node and metadata DENY
+      # with the API-server ALLOW (ADR043 D8.3).
       # The harness is the real ADR043 per-namespace shape: it provisions two
       # disposable workspaces through the control-plane tenant API, waits for the
       # NamespaceReconciler to build their `<ws>` namespaces, and plants the test

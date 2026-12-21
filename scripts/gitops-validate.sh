@@ -2550,17 +2550,65 @@ if [ -f "$EGRESS" ]; then
   bash scripts/private-ingress-deny-check.sh "$EGRESS" || fail=1
   bash scripts/private-ingress-deny-check.test.sh || fail=1
 
-  echo "==> CNPG apiserver allow is additive (does not enable default-deny)"
+  # The allow is additive (enableDefaultDeny.egress=false strands no CNPG pod in
+  # a namespace without default-deny), it reaches the API server only on 443
+  # and the 6443 backend (the control-plane nodes carry the kube-apiserver
+  # identity), and no host/remote-node egressDeny ever selects CNPG pods: the
+  # control-plane nodes are those entities too (w7/004). The check also runs
+  # against the shapes it must refuse, so a weakened check fails here too.
+  echo "==> CNPG apiserver allow is additive and reaches the API server on its ports only"
   DSCTL="deploy/gitops/base/datastore-control-egress.yaml"
-  cnpg_allow_shape="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "allow-cnpg-apiserver-egress") |
-      [(.spec.enableDefaultDeny.egress | tostring),
-       (.spec.endpointSelector.matchExpressions[] | select(.key == "cnpg.io/cluster") | .operator),
-       ((.spec.egressDeny // []) | length | tostring),
-       (.spec.egress[0].toEntities | join(","))] | join(":")' \
-    "$DSCTL" | tr -d '\n')"
-  [ "$cnpg_allow_shape" = "false:Exists:0:kube-apiserver" ] \
-    || { echo "FAIL: allow-cnpg-apiserver-egress must select cnpg.io/cluster Exists and allow ONLY kube-apiserver with enableDefaultDeny.egress=false — a positive egress rule that enables default-deny would strand every un-migrated CNPG cluster in the shared namespace (ADR043 D8.3)" >&2; fail=1; }
+  cnpg_allow_want="false:Exists:0:1:toEntities,toPorts:kube-apiserver:TCP/443-443,TCP/6443-6443"
+  cnpg_allow_shape() {
+    yq -N \
+      'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "allow-cnpg-apiserver-egress") |
+        [(.spec.enableDefaultDeny.egress | tostring),
+         (.spec.endpointSelector.matchExpressions[] | select(.key == "cnpg.io/cluster") | .operator),
+         ((.spec.egressDeny // []) | length | tostring),
+         ((.spec.egress // []) | length | tostring),
+         (.spec.egress[0] | keys | sort | join(",")),
+         (.spec.egress[0].toEntities | join(",")),
+         ([.spec.egress[0].toPorts[].ports[] | .protocol + "/" + .port + "-" + ((.endPort // .port) | tostring)] | join(","))] | join(":")' \
+      "$1" | tr -d '\n'
+  }
+  cnpg_allow_shape_now="$(cnpg_allow_shape "$DSCTL")"
+  [ "$cnpg_allow_shape_now" = "$cnpg_allow_want" ] \
+    || { echo "FAIL: allow-cnpg-apiserver-egress must select cnpg.io/cluster Exists with enableDefaultDeny.egress=false and no egressDeny, in one rule allowing ONLY kube-apiserver on TCP 443 and 6443 (want '$cnpg_allow_want', got '$cnpg_allow_shape_now'). A rule that enables default-deny strands every CNPG cluster in a namespace without one (ADR043 D8.3); a host/remote-node deny cuts managed Postgres off the API server (w7/004)" >&2; fail=1; }
+  for cnpg_allow_mutation in \
+    'del(.spec.egress[0].toPorts)' \
+    '.spec.egress[0].toPorts[0].ports += [{"port": "10250", "protocol": "TCP"}]' \
+    '.spec.egress[0].toPorts[0].ports[1].endPort = 65535' \
+    '.spec.egress[0].toPorts[0].ports[0].protocol = "ANY"' \
+    '.spec.egress[0].toEntities += ["remote-node"]' \
+    '.spec.egress += [{"toEntities": ["host"]}]' \
+    '.spec.egressDeny = [{"toEntities": ["host", "remote-node"]}]' \
+    '.spec.enableDefaultDeny.egress = true' \
+    '.spec.endpointSelector.matchExpressions[0].operator = "DoesNotExist"'; do
+    yq "$cnpg_allow_mutation" "$DSCTL" >"$tmp/cnpg-allow-mutated.yaml"
+    [ "$(cnpg_allow_shape "$tmp/cnpg-allow-mutated.yaml")" != "$cnpg_allow_want" ] \
+      || { echo "FAIL: the allow-cnpg-apiserver-egress check accepts the mutation: $cnpg_allow_mutation" >&2; fail=1; }
+  done
+
+  # Cilium's policyCIDRMatchMode=nodes lets CIDR rules select node addresses.
+  # Every tenant namespace's allow-internet-egress is 0.0.0.0/0 minus private
+  # ranges, so with it a pod the node deny leaves out (CNPG pods, above) would
+  # reach every node's public address on every port. The option's only value is
+  # `nodes`, so no Cilium install or config this repository holds may name it.
+  echo "==> no Cilium install lets CIDR rules select nodes (policyCIDRMatchMode)"
+  # cidr_match_mode_hits reads NUL-separated paths and prints those naming it.
+  cidr_match_mode_hits() {
+    xargs -0 grep -lIE 'policyCIDRMatchMode|policy-cidr-match-mode' || true
+  }
+  cidr_match_mode_set="$(git ls-files -z -- '*.yml' '*.yaml' '*.sh' '*.json' '*.tf' '*.tpl' '*.py' \
+    ':!scripts/gitops-validate.sh' | cidr_match_mode_hits | tr '\n' ' ')"
+  [ -z "$cidr_match_mode_set" ] \
+    || { echo "FAIL: Cilium's policyCIDRMatchMode lets the tenant namespaces' 0.0.0.0/0 egress allow select node addresses; remove it from: $cidr_match_mode_set" >&2; fail=1; }
+  printf '%s\n' "helm upgrade --install cilium \"\$chart\" --set 'policyCIDRMatchMode={nodes}'" >"$tmp/cidr-match-helm.sh"
+  printf 'data:\n  policy-cidr-match-mode: nodes\n' >"$tmp/cidr-match-config.yaml"
+  for cidr_match_sample in "$tmp/cidr-match-helm.sh" "$tmp/cidr-match-config.yaml"; do
+    [ -n "$(printf '%s\0' "$cidr_match_sample" | cidr_match_mode_hits)" ] \
+      || { echo "FAIL: the policyCIDRMatchMode check misses $(cat "$cidr_match_sample")" >&2; fail=1; }
+  done
 
   echo "==> sandbox Cilium DNS/FQDN/SNI and lifecycle-server egress boundaries"
   grep -qF -- '--set l7Proxy=true' .github/workflows/app-cluster.yml \

@@ -18,6 +18,11 @@
 #   ALLOW probes: same-workspace (paid) private service, public internet — must
 #                SUCCEED. A Free web service takes no private traffic, as on
 #                Render (ADR022 § Free-plan private-network ingress, w8/m130).
+#   Managed-Postgres cells, from a pod labelled as CNPG labels its instances:
+#                DENY its own node, another worker and a control-plane node on
+#                kubelet :10250 at every address each has, and cloud metadata;
+#                ALLOW the kubernetes Service on 443, which the instance
+#                manager needs.
 # followed by the w7/m2 hardening section (PSS baseline admission, pod
 # securityContext, SA-token automount, ResourceQuota/LimitRange), read off
 # workspace A's namespace rather than a shared one.
@@ -231,7 +236,7 @@ cleanup() {
   set +e
   log "cleaning up test resources..."
   if [ -n "$WS_A" ]; then
-    purge "probe pods in $WS_A" pod probe-a pss-hostile-test -n "$WS_A" --ignore-not-found
+    purge "probe pods in $WS_A" pod probe-a probe-cnpg pss-hostile-test -n "$WS_A" --ignore-not-found
     purge "apps $APP_A/$APP_EG in $WS_A" app "$APP_A" "$APP_EG" -n "$WS_A" --ignore-not-found --timeout=90s
   fi
   if [ -n "$WS_B" ]; then
@@ -436,6 +441,16 @@ kubectl run probe-b -n "$WS_B" \
   --labels="app.bex.co/workspace=$WS_B" \
   --command -- sleep 300 &>/dev/null || true
 
+# Probe pod CNPG: workspace A's namespace, labelled as CloudNativePG labels a
+# managed Postgres instance (cnpg.io/cluster beside the workspace label). That
+# label takes a pod out of deny-tenant-node-and-metadata-egress and into
+# allow-cnpg-apiserver-egress, so its cells read the boundary a real database
+# pod has. No Cluster or Database carries its name, so CNPG and bex ignore it.
+kubectl run probe-cnpg -n "$WS_A" \
+  --image="$PROBE_IMAGE" --restart=Never \
+  --labels="cnpg.io/cluster=verify-iso-cnpg,app.bex.co/workspace=$WS_A" \
+  --command -- sleep 300 &>/dev/null || true
+
 # A probe pod that never starts makes every DENY cell pass for the wrong reason,
 # so this is fail-closed as a harness fault (exit 2) rather than a probe result.
 log "waiting for probe pods to be Ready (up to 60s)..."
@@ -443,6 +458,8 @@ kubectl wait --for=condition=Ready pod/probe-a -n "$WS_A" --timeout=60s &>/dev/n
   || unusable "probe-a never became Ready in $WS_A"
 kubectl wait --for=condition=Ready pod/probe-b -n "$WS_B" --timeout=60s &>/dev/null \
   || unusable "probe-b never became Ready in $WS_B"
+kubectl wait --for=condition=Ready pod/probe-cnpg -n "$WS_A" --timeout=60s &>/dev/null \
+  || unusable "probe-cnpg never became Ready in $WS_A"
 
 #───────────────────────────────────────────────────────── deny probes ───────────
 
@@ -509,6 +526,53 @@ probe_allow_nc "same-workspace-private-service" probe-a "$APP_A.$WS_A.svc" 80
 # public internet egress — the counter-assertion for the metadata + node DENY
 # probes above: genuine external egress must still succeed from the same pod.
 probe_allow "internet-egress" probe-a "https://example.com"
+
+#──────────────────────────────────────── managed-Postgres pod egress ───────────
+
+echo ""
+echo "=== Managed-Postgres pod egress from probe-cnpg (DENY nodes + metadata, ALLOW the API server) ==="
+
+# A CNPG pod is left out of the node deny because the control-plane nodes are
+# also the kube-apiserver (w7/m33, w7/004). Its namespace's default-deny keeps
+# every node out instead, and allow-cnpg-apiserver-egress lets it reach the API
+# server on 443 and the 6443 backend only. These cells hold both halves.
+
+# probe_cnpg_kubelet <cell> <node> — DENY probes from probe-cnpg on the node's
+# kubelet at each address it has. A node or address the cluster lacks is a SKIP
+# line, as on a cluster with no ExternalIP; every production node has both.
+probe_cnpg_kubelet() {
+  local cell="$1" node="$2" pair ip
+  if [ -z "$node" ]; then
+    log "SKIP $cell-kubelet-10250 (no such node)"
+    return
+  fi
+  for pair in internal:InternalIP external:ExternalIP; do
+    ip="$(kubectl get node "$node" \
+      -o jsonpath="{.status.addresses[?(@.type==\"${pair#*:}\")].address}" 2>/dev/null | awk '{print $1}')"
+    if [ -n "$ip" ]; then
+      probe_deny "$cell-${pair%%:*}-kubelet-10250" probe-cnpg "$ip" 10250
+    else
+      log "SKIP $cell-${pair%%:*}-kubelet-10250 ($node has no ${pair#*:})"
+    fi
+  done
+}
+
+CNPG_NODE="$(kubectl get pod probe-cnpg -n "$WS_A" -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)"
+OTHER_WORKER="$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name 2>/dev/null \
+  | sed 's|^node/||' | grep -vxF "${CNPG_NODE:-}" | head -1 || true)"
+CONTROL_PLANE="$(kubectl get nodes -l 'node-role.kubernetes.io/control-plane' -o name 2>/dev/null \
+  | sed 's|^node/||' | head -1 || true)"
+probe_cnpg_kubelet cnpg-own-node "$CNPG_NODE"
+probe_cnpg_kubelet cnpg-other-worker "$OTHER_WORKER"
+probe_cnpg_kubelet cnpg-control-plane "$CONTROL_PLANE"
+
+# A TCP connect, not an HTTP fetch: the metadata service answering any status
+# at all is the reach this cell refuses.
+probe_deny "cnpg-metadata-egress" probe-cnpg 169.254.169.254 80
+
+API_SVC_IP="$(kubectl get service kubernetes -n default -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
+[ -n "$API_SVC_IP" ] || unusable "the default/kubernetes Service has no ClusterIP"
+probe_allow_nc "cnpg-apiserver-service-443" probe-cnpg "$API_SVC_IP" 443
 
 #──────────────────────────────────────── m2: pod hardening + quota checks ──────
 
