@@ -9,6 +9,7 @@ import {
   SandboxGroupDeletionSummaryDocument,
   SandboxGroupDocument,
   SandboxGroupsDocument,
+  SetDefaultSandboxGroupDocument,
   UpdateSandboxGroupNameDocument,
 } from "@/graphql/definitions";
 import {
@@ -111,7 +112,11 @@ function Layout() {
 }
 
 /** Renders the page over a real cache; `sent` records each operation's name. */
-function setup(mocks: MockLink.MockedResponse[], listAfter = [GROUP, OTHER]) {
+function setup(
+  mocks: MockLink.MockedResponse[],
+  listAfter = [GROUP, OTHER],
+  group = GROUP,
+) {
   const sent: string[] = [];
   const record = new ApolloLink((operation, forward) => {
     sent.push(operation.operationName ?? "");
@@ -123,14 +128,14 @@ function setup(mocks: MockLink.MockedResponse[], listAfter = [GROUP, OTHER]) {
         query: SandboxGroupDocument,
         variables: { id: GROUP.id },
       },
-      result: { data: { sandboxGroup: GROUP } },
+      result: { data: { sandboxGroup: group } },
     },
     {
       request: {
         query: SandboxGroupsDocument,
         variables: { ownerId: "tea-a" },
       },
-      result: { data: { sandboxGroups: [GROUP, OTHER] } },
+      result: { data: { sandboxGroups: [group, OTHER] } },
     },
     // The rename's refetch of the list.
     {
@@ -350,6 +355,56 @@ describe("SandboxGroupSettingsPage: the concurrency limit (w1/229)", () => {
     expect(
       screen.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SandboxGroupSettingsPage: Make default (w6/299)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gate.denied = false;
+    gate.reason = undefined;
+  });
+
+  // Render's set-default-sandbox-group refuses a group in an environment
+  // (409 default_sandbox_group_not_allowed_in_environment); the page shows
+  // bex-api's words, as its other refusals, and the group stays not default.
+  it("shows bex-api's refusal for a group in an environment", async () => {
+    const user = userEvent.setup();
+    const placed = { ...GROUP, environmentId: "evm-dc44tha9086ovmjtv6e0" };
+    const refusal =
+      "The group is in an environment. The default group can't be in one.";
+    const { sent } = setup(
+      [
+        {
+          request: {
+            query: SetDefaultSandboxGroupDocument,
+            variables: { id: GROUP.id, ownerId: "tea-a" },
+          },
+          result: {
+            errors: [
+              {
+                message: refusal,
+                extensions: {
+                  code: "default_sandbox_group_not_allowed_in_environment",
+                  errorCode: "default_sandbox_group_not_allowed_in_environment",
+                  id: GROUP.id,
+                },
+              },
+            ],
+          },
+        },
+      ],
+      [placed, OTHER],
+      placed,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Make default" }),
+    );
+
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(refusal));
+    expect(sent).toContain("SetDefaultSandboxGroup");
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Make default" })).toBeEnabled();
   });
 });
 

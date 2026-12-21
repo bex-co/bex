@@ -320,8 +320,9 @@ func (s *Service) validateGroupRegion(region string) error {
 }
 
 // CreateGroup adds a group to the caller's workspace, in the project
-// environment the request names, if any. The workspace's first group becomes
-// its default.
+// environment the request names, if any. The first group created outside an
+// environment becomes the workspace's default; one created in an environment
+// never does (Render's create-sandbox-group).
 func (s *Service) CreateGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
@@ -571,7 +572,9 @@ func (s *Service) writableGroup(ctx context.Context, id string) (context.Context
 
 // SetDefaultGroup makes a group its workspace's default (Render's
 // `sandbox-groups default set`); a create or an import that names no group
-// then uses it.
+// then uses it. A group in an environment cannot be the default: 409
+// default_sandbox_group_not_allowed_in_environment, as Render's
+// set-default-sandbox-group answers.
 func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error) {
 	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
@@ -580,6 +583,9 @@ func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error)
 	g, changed, err := s.Groups.SetDefaultSandboxGroup(ctx, s.WorkspaceOrDefault(ctx), id)
 	if errors.Is(err, store.ErrNotFound) {
 		return Group{}, core.SandboxGroupNotFound(id)
+	}
+	if errors.Is(err, store.ErrDefaultSandboxGroupInEnvironment) {
+		return Group{}, core.SandboxGroupInEnvironmentNotDefault(id)
 	}
 	if err != nil {
 		return Group{}, store.MapError(err)

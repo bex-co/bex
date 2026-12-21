@@ -182,11 +182,17 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	//   before deleting anything (w22/030).
 	// - REST DELETE /v1/environments/{id} and /v1/projects/{id} count sandbox groups
 	//   as occupying resources and refuse with 409 ENVIRONMENT_NOT_EMPTY / PROJECT_NOT_EMPTY (w22/044).
-	// A group created in an environment is never the default, and adding the
-	// default to one is refused (round 14, w2/m1156): rest is made the default
-	// here, as an older placement has it.
-	if _, _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, restID); err != nil {
-		t.Fatal(err)
+	// A group created in an environment is never the default, and neither
+	// adding the default to one (round 14, w2/m1156) nor making a group in one
+	// the default (w6/299) is allowed: rest is made the default in the store,
+	// as an older placement has it.
+	for _, q := range []string{
+		`UPDATE sandbox_groups SET is_default = false WHERE workspace_id = $1 AND id <> $2`,
+		`UPDATE sandbox_groups SET is_default = true WHERE workspace_id = $1 AND id = $2`,
+	} {
+		if _, err := st.Pool.Exec(ctx, q, mine.ID, restID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	stagingRow, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging))
 	if err != nil {

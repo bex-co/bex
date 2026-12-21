@@ -40,8 +40,9 @@ import (
 // where it is, and the answer says where that is.
 type fakeSandboxGroupIndex struct {
 	groups []store.SandboxGroup
-	// refuse fails every move of that group.
-	refuse string
+	// refuse fails every move of that group, with refuseWith when it is set.
+	refuse     string
+	refuseWith error
 }
 
 func (f *fakeSandboxGroupIndex) add(workspace string) string {
@@ -62,6 +63,9 @@ func (f *fakeSandboxGroupIndex) SandboxGroups(_ context.Context, workspaceID str
 
 func (f *fakeSandboxGroupIndex) SetSandboxGroupEnvironment(_ context.Context, workspaceID, id, from, to string) (string, error) {
 	if id == f.refuse {
+		if f.refuseWith != nil {
+			return "", f.refuseWith
+		}
 		return "", errors.New("store unavailable")
 	}
 	for i := range f.groups {
@@ -575,6 +579,26 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 	}
 	if occupied, err := clearer.EnvironmentsOccupied(ctx, "prj-1"); err != nil || occupied {
 		t.Fatalf("EnvironmentsOccupied after deleting groups = %v, %v; want false, nil", occupied, err)
+	}
+}
+
+// A group made the default after the membership write read the groups is
+// refused by the store, under the row lock its set-default takes too
+// (store.ErrDefaultSandboxGroupInEnvironment): the answer is the same 409 in
+// Render's words, and the group stays out of the environment (w6/299).
+func TestADefaultSandboxGroupRacingIntoAnEnvironmentIsRefused(t *testing.T) {
+	f := newSandboxGroupFixture(t)
+	raced := f.groups.add("tea-a")
+	f.groups.refuse, f.groups.refuseWith = raced, store.ErrDefaultSandboxGroupInEnvironment
+
+	_, err := f.svc.ChangeResources(ctxAs("user-a"), f.staging, []string{raced}, true)
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotAllowedInEnvironmentCode ||
+		coded.Error() != "The resources include the workspace's default sandbox group, which can't be in an environment. Set another group as the default first." {
+		t.Fatalf("adding a group the store finds is the default = %v, want 409 %s", err, core.DefaultSandboxGroupNotAllowedInEnvironmentCode)
+	}
+	if f.groups.in(raced) != "" {
+		t.Fatalf("the refused add placed the group in %q", f.groups.in(raced))
 	}
 }
 

@@ -880,6 +880,16 @@ func DefaultSandboxGroupNotAllowedInEnvironment(id string) error {
 		map[string]any{"id": id})
 }
 
+// SandboxGroupInEnvironmentNotDefault is the same code's refusal to make a
+// group that is in an environment the default, in the words Render's
+// set-default-sandbox-group documents for it (render-oss/sdk f2aa950888,
+// 2026-12-15).
+func SandboxGroupInEnvironmentNotDefault(id string) error {
+	return NewConflictError(DefaultSandboxGroupNotAllowedInEnvironmentCode,
+		"The group is in an environment. The default group can't be in one.",
+		map[string]any{"id": id})
+}
+
 // WorkspaceMemberForbidden refuses a project or environment membership write
 // that names a resource ID not belonging to workspaceID. It identifies the
 // offending slice index without reflecting arbitrary untrusted caller input

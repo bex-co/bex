@@ -595,9 +595,14 @@ func (g sandboxGroupResources) list(ctx context.Context, workspaceID string) ([]
 }
 
 // join moves the group out of the environment the caller observed it in, so
-// one moved since is refused, as a datastore's join refuses one.
+// one moved since is refused, as a datastore's join refuses one. A group that
+// became the default after refuseDefaultSandboxGroup read it is refused the
+// same way, by the store under the group's row lock.
 func (g sandboxGroupResources) join(ctx context.Context, e store.Environment, id, observedEnvironmentID string) error {
 	now, err := g.SetSandboxGroupEnvironment(ctx, e.TenantID, id, observedEnvironmentID, e.ID)
+	if errors.Is(err, store.ErrDefaultSandboxGroupInEnvironment) {
+		return core.DefaultSandboxGroupNotAllowedInEnvironment(id)
+	}
 	if err != nil {
 		return store.MapError(err)
 	}

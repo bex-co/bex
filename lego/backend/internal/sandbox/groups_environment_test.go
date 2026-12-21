@@ -105,6 +105,20 @@ func (f *groupFixture) createGroupIn(t *testing.T, name, environmentID string) (
 	return f.do(t, http.MethodPost, "/v1/sandbox-groups", fmt.Sprintf(`{"name":%q,"environmentId":%q}`, name, environmentID))
 }
 
+// makeOlderDefault makes a group the workspace's default in the store
+// directly, as a default placed in an environment before round 14 (w2/m1156)
+// is: no verb makes a group in an environment the default any more.
+func (f *groupFixture) makeOlderDefault(t *testing.T, id string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := f.st.Pool.Exec(ctx, `UPDATE sandbox_groups SET is_default = false WHERE workspace_id = $1 AND id <> $2`, f.ws, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.Pool.Exec(ctx, `UPDATE sandbox_groups SET is_default = true WHERE workspace_id = $1 AND id = $2`, f.ws, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *groupFixture) mustCreateGroupIn(t *testing.T, name, environmentID string) Group {
 	t.Helper()
 	code, body := f.createGroupIn(t, name, environmentID)
@@ -155,15 +169,22 @@ func TestGroupEchoesItsEnvironment(t *testing.T) {
 		t.Fatalf("list environments = %v, want placed and legacy in %s and plain in none", byName, env)
 	}
 
-	// The other group verbs answer with the group as it is: an update and a
-	// default swap neither move nor clear the placement.
+	// An update answers with the group as it is, neither moving nor clearing
+	// the placement. A group in an environment cannot be the default: Render's
+	// set-default-sandbox-group answers 409, and nothing moves (w6/299).
 	if g := f.setLimit(t, placed, 3); environmentOfGroup(g) != env {
 		t.Errorf("update answered environmentId %s, want %s", environmentOfGroup(g), env)
 	}
 	code, body = f.do(t, http.MethodPost, "/v1/sandbox-groups/"+placed.ID+"/set-default", "")
-	var swapped Group
-	if err := json.Unmarshal([]byte(body), &swapped); code != http.StatusOK || err != nil || environmentOfGroup(swapped) != env {
-		t.Errorf("set-default = %d %s, want environmentId %s", code, body, env)
+	var refusal struct{ Code, Message string }
+	if err := json.Unmarshal([]byte(body), &refusal); code != http.StatusConflict || err != nil ||
+		refusal.Code != core.DefaultSandboxGroupNotAllowedInEnvironmentCode ||
+		refusal.Message != "The group is in an environment. The default group can't be in one." {
+		t.Errorf("set-default of a group in an environment = %d %s, want 409 %s", code, body, core.DefaultSandboxGroupNotAllowedInEnvironmentCode)
+	}
+	code, body = f.do(t, http.MethodGet, "/v1/sandbox-groups/"+placed.ID, "")
+	if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil || got.IsDefault || environmentOfGroup(got) != env {
+		t.Errorf("after the refused set-default = %d %s, want it in %s and not the default", code, body, env)
 	}
 }
 
@@ -231,9 +252,11 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	box := f.mustCreate(t, g.ID)
 	// A group created in an environment is never the default, and adding the
 	// default to one is refused since round 14 (w2/m1156); an older placement
-	// is a default made so afterwards.
-	if _, _, err := f.st.SetDefaultSandboxGroup(context.Background(), f.ws, g.ID); err != nil {
-		t.Fatal(err)
+	// is still a default in one, and a create that names no group runs in it.
+	f.makeOlderDefault(t, g.ID)
+	unnamed := f.mustCreate(t, "")
+	if unnamed.SandboxGroupID != g.ID {
+		t.Fatalf("a create naming no group ran in %s, want the placed default %s", unnamed.SandboxGroupID, g.ID)
 	}
 
 	f.addSibling(t, env)
@@ -255,8 +278,8 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	if got.EnvironmentID != nil || got.Name != "survivor" || got.ID != g.ID || got.IsDefault {
 		t.Fatalf("group after the delete = %+v, want the same group in no environment", got)
 	}
-	if listed := f.listIDs(t, "&sandboxGroupId="+g.ID); len(listed) != 1 || listed[0] != box.ID {
-		t.Fatalf("the group's sandboxes after the delete = %v, want %s", listed, box.ID)
+	if listed := f.listIDs(t, "&sandboxGroupId="+g.ID); len(listed) != 2 || !slices.Contains(listed, box.ID) || !slices.Contains(listed, unnamed.ID) {
+		t.Fatalf("the group's sandboxes after the delete = %v, want %s and %s", listed, box.ID, unnamed.ID)
 	}
 }
 

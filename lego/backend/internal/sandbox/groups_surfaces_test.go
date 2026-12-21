@@ -70,6 +70,9 @@ type groupDriver interface {
 	// "" takes it out of the one it is in, as Render's SDK setGroupEnvironment
 	// does (w22/m603).
 	setGroupEnvironment(id, environmentID string) outcome
+	// setDefaultGroup makes a group the workspace's default, as Render's
+	// `sandbox-groups default set` and SDK setDefaultGroup do.
+	setDefaultGroup(id string) outcome
 	createSandbox(groupID string) outcome
 	listSandboxes(groupID string) outcome
 	// execOn runs a command in a sandbox, which wakes it when it is suspended.
@@ -206,6 +209,10 @@ func (d restDriver) setGroupEnvironment(id, environmentID string) outcome {
 	return d.getGroup(id)
 }
 
+func (d restDriver) setDefaultGroup(id string) outcome {
+	return d.call(http.MethodPost, "/v1/sandbox-groups/"+id+"/set-default", "")
+}
+
 func (d restDriver) createSandbox(groupID string) outcome {
 	body := `{}`
 	if groupID != "" {
@@ -315,6 +322,10 @@ func (d gqlDriver) setGroupEnvironment(id, environmentID string) outcome {
 	return d.run("setSandboxGroupEnvironment", `mutation($id: String!, $e: String) { setSandboxGroupEnvironment(id: $id, environmentId: $e) { `+gqlGroupFields+` } }`, vars)
 }
 
+func (d gqlDriver) setDefaultGroup(id string) outcome {
+	return d.run("setDefaultSandboxGroup", `mutation($id: String!) { setDefaultSandboxGroup(id: $id) { `+gqlGroupFields+` } }`, map[string]any{"id": id})
+}
+
 func (d gqlDriver) createSandbox(groupID string) outcome {
 	args := ""
 	vars := map[string]any{}
@@ -405,6 +416,10 @@ func (d mcpDriver) setGroupEnvironment(id, environmentID string) outcome {
 		args["environmentId"] = environmentID
 	}
 	return d.call("set_sandbox_group_environment", args)
+}
+
+func (d mcpDriver) setDefaultGroup(id string) outcome {
+	return d.call("set_default_sandbox_group", map[string]any{"id": id})
 }
 
 func (d mcpDriver) createSandbox(groupID string) outcome {
@@ -500,6 +515,38 @@ func wantGroupIn(t *testing.T, f *groupFixture, name, environment string) {
 			t.Errorf("the refused move left %s in %q, want %s", name, ids.EnvironmentPublicID(g.EnvironmentID), environment)
 		}
 	}
+}
+
+// wantDefault checks whether the group a surface answered is the workspace's
+// default, as the surface sent it.
+func wantDefault(t *testing.T, got outcome, want bool) {
+	t.Helper()
+	if got.Code != "" {
+		t.Fatalf("the surface refused with %s, want a group", got.Code)
+	}
+	if result, _ := got.Raw["result"].(map[string]any); result["isDefault"] != want {
+		t.Errorf("isDefault = %v, want %v", result["isDefault"], want)
+	}
+}
+
+// wantStoredGroup checks the named group's stored environment (a public id,
+// "" for none) and whether it is the default, after a refusal.
+func wantStoredGroup(t *testing.T, f *groupFixture, name, environment string, isDefault bool) {
+	t.Helper()
+	groups, err := f.st.SandboxGroups(context.Background(), f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g.Name != name {
+			continue
+		}
+		if got := ids.EnvironmentPublicID(g.EnvironmentID); got != environment || g.IsDefault != isDefault {
+			t.Errorf("after the refusal %s is in %q, default %v; want %q, default %v", name, got, g.IsDefault, environment, isDefault)
+		}
+		return
+	}
+	t.Errorf("no group named %s", name)
 }
 
 // wantNoGroups checks that a refused placement left no group in the workspace.
@@ -638,6 +685,26 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 		{"create with an explicit null environment", "", func(e env) outcome {
 			return e.d.createGroupInNull("plain")
 		}},
+		// w6/299: Render's create-sandbox-group makes the first group created
+		// outside an environment the default, and one created in an
+		// environment never; its set-default-sandbox-group and
+		// add-resources-to-environment keep the default out of environments.
+		{"the first group created outside an environment after one in an environment", "", func(e env) outcome {
+			e.f.mustCreateGroupIn(t, "placed", e.f.environment(t, "staging", false))
+			return e.d.createGroup("loose")
+		}},
+		{"making a group outside an environment the default", "", func(e env) outcome {
+			e.f.createGroup(t, "home")
+			return e.d.setDefaultGroup(e.f.createGroup(t, "other").ID)
+		}},
+		{"making a group in an environment the default", core.DefaultSandboxGroupNotAllowedInEnvironmentCode, func(e env) outcome {
+			e.f.createGroup(t, "home")
+			return e.d.setDefaultGroup(e.f.mustCreateGroupIn(t, "placed", e.f.environment(t, "staging", false)).ID)
+		}},
+		{"putting the default group in an environment", core.DefaultSandboxGroupNotAllowedInEnvironmentCode, func(e env) outcome {
+			home := e.f.createGroup(t, "home")
+			return e.d.setGroupEnvironment(home.ID, e.f.environment(t, "staging", false))
+		}},
 		{"create in another workspace's environment", core.NotFoundCode, func(e env) outcome {
 			theirs := e.f.environmentOf(t, e.f.addWorkspace(t, "id-b"), "theirs", false)
 			return e.d.createGroupIn("mine", theirs)
@@ -755,9 +822,27 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 	refusedNothingWritten := func(t *testing.T, e env, _ outcome) { wantNoGroups(t, e.f) }
 	verify := map[string]func(t *testing.T, e env, got outcome){
 		"create a group": unplaced,
-		"create in an environment of the workspace":              placed,
-		"create in an environment named by its legacy id":        placed,
-		"create with an explicit null environment":               unplaced,
+		"create in an environment of the workspace": func(t *testing.T, e env, got outcome) {
+			placed(t, e, got)
+			wantDefault(t, got, false) // the workspace's first group, but in an environment
+		},
+		"create in an environment named by its legacy id": placed,
+		"create with an explicit null environment":        unplaced,
+		"the first group created outside an environment after one in an environment": func(t *testing.T, e env, got outcome) {
+			unplaced(t, e, got)
+			wantDefault(t, got, true)
+		},
+		"making a group outside an environment the default": func(t *testing.T, e env, got outcome) {
+			wantDefault(t, got, true)
+			wantStoredGroup(t, e.f, "home", "", false)
+		},
+		"making a group in an environment the default": func(t *testing.T, e env, _ outcome) {
+			wantStoredGroup(t, e.f, "placed", e.f.lastEnvironment, false)
+			wantStoredGroup(t, e.f, "home", "", true)
+		},
+		"putting the default group in an environment": func(t *testing.T, e env, _ outcome) {
+			wantStoredGroup(t, e.f, "home", "", true)
+		},
 		"create in another workspace's environment":              refusedNothingWritten,
 		"create in an environment that does not exist":           refusedNothingWritten,
 		"create in a malformed environment id":                   refusedNothingWritten,

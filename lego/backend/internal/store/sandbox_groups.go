@@ -56,6 +56,11 @@ var (
 	// ErrSandboxGroupIsDefault is a delete of the workspace's default group
 	// (Render's `default_sandbox_group_not_deletable`).
 	ErrSandboxGroupIsDefault = errors.New("the default sandbox group cannot be deleted")
+	// ErrDefaultSandboxGroupInEnvironment is a write that would leave the
+	// workspace's default group in an environment: putting the default in one,
+	// or making a group that is in one the default (Render's
+	// `default_sandbox_group_not_allowed_in_environment`).
+	ErrDefaultSandboxGroupInEnvironment = errors.New("the default sandbox group cannot be in an environment")
 )
 
 // SandboxGroup is one row of sandbox_groups. ConcurrencyLimit is the configured
@@ -324,19 +329,26 @@ func (s *PGStore) SetSandboxGroupName(ctx context.Context, workspaceID, id, name
 // environment from ("" for none) to environment to ("" for none), and returns
 // the environment the group is in afterwards: to, or the one another writer
 // moved it to since the caller looked, which this write then leaves alone
-// (w22/m603, Render's environment-resources routes). A group that does not
-// exist, or is being deleted, is ErrNotFound, and an environment that does not
-// exist is refused by the database; that to belongs to workspaceID is the
-// caller's check.
+// (w22/m603, Render's environment-resources routes). Moving the workspace's
+// default group into an environment is ErrDefaultSandboxGroupInEnvironment,
+// decided under the row lock SetDefaultSandboxGroup takes too, so the two
+// cannot race a default into an environment; taking it out is allowed. A
+// group that does not exist, or is being deleted, is ErrNotFound, and an
+// environment that does not exist is refused by the database; that to belongs
+// to workspaceID is the caller's check.
 func (s *PGStore) SetSandboxGroupEnvironment(ctx context.Context, workspaceID, id, from, to string) (string, error) {
 	var current string
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(environment_id, '') FROM sandbox_groups
-			WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL FOR UPDATE`, workspaceID, id).Scan(&current); err != nil {
+		var isDefault bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(environment_id, ''), is_default FROM sandbox_groups
+			WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL FOR UPDATE`, workspaceID, id).Scan(&current, &isDefault); err != nil {
 			return err
 		}
 		if current != from || current == to {
 			return nil
+		}
+		if isDefault && to != "" {
+			return ErrDefaultSandboxGroupInEnvironment
 		}
 		current = to
 		_, err := tx.Exec(ctx, `UPDATE sandbox_groups SET environment_id = $2, updated_at = now() WHERE id = $1`, id, nullIfEmpty(to))
@@ -361,7 +373,9 @@ func lockedSandboxGroup(ctx context.Context, tx pgx.Tx, workspaceID, id string) 
 // SetDefaultSandboxGroup makes a group the workspace's default and returns it
 // along with whether the default changed (Render's `sandbox-groups default set`).
 // The previous default stops being one in the same transaction, so a workspace
-// always has exactly one. Setting the current default is a no-op with changed == false.
+// always has exactly one. Setting the current default is a no-op with changed == false,
+// and a group in an environment is ErrDefaultSandboxGroupInEnvironment (a default
+// cannot be in one, Render's set-default-sandbox-group).
 func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (SandboxGroup, bool, error) {
 	var out SandboxGroup
 	var changed bool
@@ -373,6 +387,9 @@ func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id st
 		if target.IsDefault {
 			out = target
 			return nil
+		}
+		if target.EnvironmentID != "" {
+			return ErrDefaultSandboxGroupInEnvironment
 		}
 		if _, err := tx.Exec(ctx, `UPDATE sandbox_groups SET is_default = false, updated_at = now()
 			WHERE workspace_id = $1 AND is_default`, workspaceID); err != nil {

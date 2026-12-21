@@ -17,7 +17,6 @@ limitations under the License.
 package sandbox
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -126,9 +125,7 @@ func TestRenderClientsMoveAGroupBetweenEnvironments(t *testing.T) {
 	// The first group outside an environment is the default, which cannot be
 	// placed (round 14, w2/m1156): the group the create placed takes the role,
 	// as an older placement has it, so the mover is free to move.
-	if _, _, err := f.st.SetDefaultSandboxGroup(context.Background(), f.ws, created.ID); err != nil {
-		t.Fatal(err)
-	}
+	f.makeOlderDefault(t, created.ID)
 	for _, name := range []string{"set", "move", "clear", "clearWhenInNone"} {
 		f.replay(t, name, c.Sequences[name], vars)
 	}

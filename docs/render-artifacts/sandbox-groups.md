@@ -7,7 +7,7 @@ Captured 2026-11-12 for w2/m359 from the pinned Render CLI v2.36 (`render-oss/cl
 | CLI | Route | Success | Refusals |
 | --- | --- | --- | --- |
 | `render sandbox-groups delete <sbg-id> [--confirm]` | `DELETE /v1/sandbox-groups/{sandboxGroupId}` | `204`, no body (`ParseDeleteSandboxGroupResponse`) | `409 default_sandbox_group_not_deletable`, `409 sandbox_group_suspended` (`pkg/sandboxgroup/repo.go`) |
-| `render sandbox-groups default set <sbg-id>` | `POST /v1/sandbox-groups/{sandboxGroupId}/set-default`, no body | `200` with the group (`ParseSetDefaultSandboxGroupResponse`) | `409 sandbox_group_suspended` |
+| `render sandbox-groups default set <sbg-id>` | `POST /v1/sandbox-groups/{sandboxGroupId}/set-default`, no body | `200` with the group (`ParseSetDefaultSandboxGroupResponse`) | `409 sandbox_group_suspended`; `409 default_sandbox_group_not_allowed_in_environment`, "The group is in an environment. The default group can't be in one." (Render's SDK schema `set-default-sandbox-group`, render-oss/sdk `f2aa950888`, 2026-12-15; w6/299) |
 
 ## Behavior the CLI states
 
