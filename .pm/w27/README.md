@@ -9,7 +9,7 @@
 
 ## Inbox
 
-- [ ] **004** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](004.md) (~1h) ← found by w27/m1134/t004 on production, 2026-12-21
+- [ ] **004** — **BLOCKED (pin must carry `8b6924be51`. Then read the busiest service's 30-day chart through bex-api and time a later read with `TestChartOnRecordedHours`: close if it takes under 0.05 s of Prometheus time)** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](blocked/004.md) (~1h; shipped in `8b6924be51`: each ended hour's points are read once per replica. Run from a checkout against production's Prometheus, the points are the same and a later read takes 0.006 to 0.009 s, with one, two or three days of history) ← found by w27/m1134/t004 on production, 2026-12-21
 - [ ] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](005.md) (~45m) ← found by w27/001, 2026-12-21
 
 ## Closed
