@@ -107,9 +107,10 @@
 #      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
 #      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
 #      can put every change to them before a person.
-#  21. A pushed commit's message, or a line the push adds to Markdown under
-#      .pm/, docs/ or .claude/ or to an AGENTS.md or CLAUDE.md, names a bare
-#      milestone or task (`m5`, `t003`) instead of `wN/mN` or `wN/mN/tNNN`
+#  21. A pushed commit's message, a line the push adds to Markdown under
+#      .pm/, docs/ or .claude/ or to an AGENTS.md or CLAUDE.md, or the comment
+#      on a line it adds to code names a milestone or task without its
+#      workstream instead of as `wN/mN` or `wN/mN/tNNN`
 #      (scripts/board_ref_guard.py). Blocks: milestone numbers are per
 #      workstream, so a bare one names no one milestone.
 #

@@ -4,10 +4,17 @@
 Milestone numbers are per workstream (.claude/skills/pm/SKILL.md, Numbering),
 and m1-m199 were each already used by up to eleven workstreams, so a bare `m5`
 or `t003` names no one item. A reference is written whole: `wN/mN`,
-`wN/mN/tNNN`, `wN/NNN`. This refuses a push when a commit message in
-<base>..<head>, or a line the push adds to a Markdown file under .pm/, docs/ or
-.claude/ or to an AGENTS.md or CLAUDE.md, names a bare `mN` or `tNNN`. A bare
-note number is a plain number, so it is not checked.
+`wN/mN/tNNN`, `wN/NNN`. This refuses a push when a bare `mN` or `tNNN` is in
+  - a commit message in <base>..<head>;
+  - a line the push adds to a Markdown file under .pm/, docs/ or .claude/, or
+    to an AGENTS.md or CLAUDE.md;
+  - the comment on a line the push adds to code: `//`, `/* */` and JSDoc lines
+    in Go, TypeScript, JavaScript and C-like files, `#` in Python, shell,
+    YAML, TOML, Terraform, GraphQL, Dockerfiles and Makefiles, `--` in SQL.
+    Strings and code outside the comment are not read, nor is a generated
+    file (a `Code generated ... DO NOT EDIT` or `@generated` header) or a tree
+    in NOT_OURS.
+A bare note number is a plain number, so it is not checked.
 
 Not a reference, so never refused:
   - a Markdown link target `](...)` or reference definition: a path, resolved
@@ -30,6 +37,7 @@ revision cannot be read. It reads git objects only, never the working tree.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import subprocess
 import sys
@@ -49,14 +57,31 @@ INDEX_ENTRY = re.compile(rf"^\s*- \[[ xX]\] \*\*{MILESTONE}\*\*")
 OWN_MILESTONE = re.compile(rf"^\.pm/{WS}/(?:(?:done|blocked)/)?{MILESTONE}/")
 WORKSTREAM_README = re.compile(rf"^\.pm/{WS}/README\.md$")
 CLOSED_ARCHIVE = re.compile(rf"^\.pm/{WS}/done/closed-\d+\.md$")
-PATHS = (
-    ":(glob).pm/**/*.md",
-    ":(glob)docs/**/*.md",
-    ":(glob).claude/**/*.md",
-    ":(glob)**/AGENTS.md",
-    ":(glob)**/CLAUDE.md",
-)
+MARKDOWN = re.compile(r"^(?:\.pm|docs|\.claude)/.*\.md$|(?:^|/)(?:AGENTS|CLAUDE)\.md$")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+# Upstream content kept byte for byte, and output generated from it, as
+# .prettierignore lists them: bex did not write their comments.
+NOT_OURS = (
+    ".agents/skills/security-audit/",
+    ".claude/skills/security-audit/",
+    "deploy/gitops/charts/opensandbox-controller/",
+    "external/",
+    "lego/cli/internal/skills/pack/",
+    "lego/operator/internal/build/testdata/render-jekyll/",
+    "node_modules/",
+    "operator/dist/",
+    "plugins/",
+    "scripts/fixtures/render-",
+)
+SLASH = {".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".c", ".h", ".proto", ".css", ".scss", ".swift", ".kt", ".java", ".rs"}
+HASH = {".py", ".sh", ".bash", ".yaml", ".yml", ".toml", ".tf", ".graphql", ".rb", ".mk"}
+HASH_NAMES = re.compile(r"^(?:Dockerfile(?:\..+)?|Makefile|.+\.Dockerfile)$")
+# A line inside a block comment or a JSDoc block: `/*`, `{/*`, or `* text`.
+# Go writes `//` comments, and its `*p = x` lines are code, so Go is left out.
+BLOCK_LINE = re.compile(r"^\s*(?:/\*|\{/\*|\*(?:\s|/|$))")
+QUOTES = {"//": "\"'`", "#": "\"'", "--": "'\""}
+GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$|@generated", re.MULTILINE)
 
 
 def git(*args: str) -> str:
@@ -82,6 +107,45 @@ def bare_ids(text: str, tasks_are_local: bool = False) -> list[str]:
     return found
 
 
+def comment_marker(path: str) -> str | None:
+    """How PATH's comments start, or None for a file whose comments are not read."""
+    name = posixpath.basename(path)
+    ext = posixpath.splitext(name)[1]
+    if ext in SLASH:
+        return "//"
+    if ext in HASH or HASH_NAMES.match(name):
+        return "#"
+    if ext == ".sql":
+        return "--"
+    return None
+
+
+def comment(path: str, line: str) -> str | None:
+    """The comment on LINE of PATH, read without the lines around it: a marker
+    at the start or after whitespace, outside a quoted string."""
+    marker = comment_marker(path)
+    if marker is None:
+        return None
+    if marker == "//" and not path.endswith(".go") and BLOCK_LINE.match(line):
+        return line
+    quote, i = "", 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in QUOTES[marker]:
+            quote = ch
+        elif line.startswith(marker, i) and (i == 0 or line[i - 1] in " \t"):
+            return line[i:]
+        elif marker == "//" and line.startswith("/*", i) and (i == 0 or line[i - 1] in " \t({"):
+            return line[i:]
+        i += 1
+    return None
+
+
 def message_refs(base: str, head: str) -> list[str]:
     out = git("log", "--format=%x1e%h%x1f%B", f"{base}..{head}")
     report = []
@@ -92,10 +156,15 @@ def message_refs(base: str, head: str) -> list[str]:
     return report
 
 
+def generated(head: str, path: str) -> bool:
+    shown = subprocess.run(["git", "show", f"{head}:{path}"], capture_output=True, text=True, errors="replace")
+    return shown.returncode == 0 and bool(GENERATED.search(shown.stdout[:4096]))
+
+
 def file_refs(base: str, head: str) -> list[str]:
     """Bare ids on the lines the push adds, from the merge base (w7/108)."""
     diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=0",
-               "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}", "--", *PATHS)
+               "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}")
     added: dict[str, list[tuple[int, str]]] = {}
     removed: dict[str, set[str]] = {}
     path, number, header = "", 0, False
@@ -119,14 +188,22 @@ def file_refs(base: str, head: str) -> list[str]:
             removed.setdefault(path, set()).update(t for m in BARE.finditer(line[1:]) for t in m.groups() if t)
     report = []
     for path, lines in added.items():
-        if not path or CLOSED_ARCHIVE.match(path):
+        if not path or path.startswith(NOT_OURS) or CLOSED_ARCHIVE.match(path):
             continue
+        markdown = bool(MARKDOWN.search(path))
+        if not markdown and comment_marker(path) is None:
+            continue
+        found = []
         for number, text in lines:
-            if WORKSTREAM_README.match(path):
+            if not markdown:
+                text = comment(path, text) or ""
+            elif WORKSTREAM_README.match(path):
                 text = blank(INDEX_ENTRY, text)
             for token in bare_ids(text, tasks_are_local=bool(OWN_MILESTONE.match(path))):
                 if token not in removed.get(path, set()):
-                    report.append(f"{path}:{number} names {token} {fix(token)}")
+                    found.append(f"{path}:{number} names {token} {fix(token)}")
+        if found and (markdown or not generated(head, path)):
+            report.extend(found)
     return report
 
 
