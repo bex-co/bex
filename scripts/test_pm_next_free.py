@@ -74,33 +74,40 @@ class NextFreeTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
-    def test_skips_done_blocked_untracked_and_origin_only_numbers(self) -> None:
-        touch(self.mine, ".pm/w2/done/m11/README.md")  # tracked-or-not, in done/
-        touch(self.mine, ".pm/w3/blocked/m12/t001.md")  # in blocked/
-        touch(self.mine, ".pm/w4/m13/README.md")  # untracked, never committed
-        # A teammate files m20 and note 007 on origin after this clone's last fetch.
+    def test_counts_the_workstreams_done_blocked_untracked_and_origin_only_numbers(self) -> None:
+        touch(self.mine, ".pm/w1/done/m11/README.md")  # tracked-or-not, in done/
+        touch(self.mine, ".pm/w1/blocked/m12/t001.md")  # in blocked/
+        touch(self.mine, ".pm/w1/m13/README.md")  # untracked, never committed
+        # A teammate files w1/m20 and note 007 on origin after this clone's last fetch.
         git(self.other, "pull", "-q", "origin", "main")
-        touch(self.other, ".pm/w5/m20/README.md")
+        touch(self.other, ".pm/w1/m20/README.md")
         touch(self.other, ".pm/w1/done/007.md")
         git(self.other, "add", ".")
         git(self.other, "commit", "-q", "-m", "teammate")
         git(self.other, "push", "-q", "origin", "main")
-        out = self.run_cmd("--worker", "w1")
-        self.assertEqual(out.split("\n")[:2], ["milestone: m21", "note: 008"])
+        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m21\nnote: 008\n")
 
-    def test_untracked_milestone_alone_is_taken(self) -> None:
-        for number in ("11", "12", "13"):
-            touch(self.mine, f".pm/w2/m{number}/README.md")
-        self.assertEqual(self.run_cmd("--worker", "w9"), "milestone: m14\nnote: 001\n")
+    def test_other_workstreams_numbers_are_not_taken(self) -> None:
+        touch(self.mine, ".pm/w5/m99/README.md")
+        touch(self.mine, ".pm/w1-routine/done/m50/README.md")  # a named workstream is not w1
+        touch(self.mine, ".pm/w2/007.md")
+        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m11\nnote: 003\n")
+        self.assertEqual(self.run_cmd("--worker", "w1-routine"), "milestone: m51\nnote: 001\n")
+        self.assertEqual(self.run_cmd("--worker", "w9"), "milestone: m1\nnote: 001\n")
 
     def test_no_fetch_uses_last_fetched_origin(self) -> None:
         git(self.other, "pull", "-q", "origin", "main")
-        touch(self.other, ".pm/w5/m30/README.md")
+        touch(self.other, ".pm/w1/m30/README.md")
         git(self.other, "add", ".")
         git(self.other, "commit", "-q", "-m", "teammate")
         git(self.other, "push", "-q", "origin", "main")
-        self.assertEqual(self.run_cmd("--no-fetch"), "milestone: m11\n")
-        self.assertEqual(self.run_cmd(), "milestone: m31\n")
+        self.assertEqual(self.run_cmd("--no-fetch", "--worker", "w1"), "milestone: m11\nnote: 003\n")
+        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m31\nnote: 003\n")
+
+    def test_a_workstream_is_required(self) -> None:
+        done = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.mine)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("--worker", done.stderr)
 
 
 if __name__ == "__main__":

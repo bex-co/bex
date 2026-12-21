@@ -11,19 +11,20 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
-"""pm-next-free.py — print the next free milestone and note numbers.
+"""pm-next-free.py — print a workstream's next free milestone and note numbers.
 
-Milestone numbers are global across workstreams and every worker has its own
-checkout, so the highest number in the local tree is not free: a teammate may
-have filed it on origin/main. This fetches origin/main, then takes the highest
-number over origin/main's .pm tree (every workstream, done/ and blocked/
-included) and the local working tree (uncommitted and untracked files too), and
-prints one more.
+Milestone and note numbers are per workstream: w1/m5 and w2/m5 are two
+milestones, so every reference names its workstream (scripts/board_ref_guard.py).
+Every worker has its own checkout, so the highest number in the local tree is
+not free: a teammate may have filed the next one for the same workstream on
+origin/main. This fetches origin/main, then takes the workstream's highest
+number over origin/main's .pm tree (done/ and blocked/ included) and the local
+working tree (uncommitted and untracked files too), and prints one more.
 
-  python3 scripts/pm-next-free.py [--worker wN] [--base REV] [--no-fetch] [--root DIR]
+  python3 scripts/pm-next-free.py --worker wN [--base REV] [--no-fetch] [--root DIR]
 
-Prints "milestone: mNNN", and with --worker "note: NNN" (the next inbox note
-`.pm/wN/NNN.md`). Exit 0, or 2 when the base cannot be read.
+Prints "milestone: mN" (the next `.pm/wN/mN/`) and "note: NNN" (the next inbox
+note `.pm/wN/NNN.md`). Exit 0, or 2 when the base cannot be read.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ import pm_numbers
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--worker", help="workstream whose next note number to print, e.g. w2")
+    parser.add_argument("--worker", required=True, help="workstream whose next numbers to print, e.g. w2")
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--no-fetch", action="store_true")
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -55,9 +56,8 @@ def main() -> int:
         print(err, file=sys.stderr)
         return 2
     paths = remote_paths + pm_numbers.local_paths(root)
-    print(f"milestone: m{pm_numbers.next_free(pm_numbers.milestone_numbers(paths))}")
-    if args.worker:
-        print(f"note: {pm_numbers.next_free(pm_numbers.note_numbers(paths, args.worker)):03d}")
+    print(f"milestone: m{pm_numbers.next_free(pm_numbers.milestone_numbers(paths, args.worker))}")
+    print(f"note: {pm_numbers.next_free(pm_numbers.note_numbers(paths, args.worker)):03d}")
     return 0
 
 

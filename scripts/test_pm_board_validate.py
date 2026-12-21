@@ -83,40 +83,48 @@ class BoardValidateTest(unittest.TestCase):
     def test_a_clean_board_passes(self):
         self.assertGreen(self.board())
 
-    def test_a_milestone_number_added_under_another_workstream_fails(self):
-        board = self.board()
-        board.write({".pm/w2/m5/README.md": "# m5 again\n", ".pm/w2/m5/t001.md": task("w2/m5/t001")})
-        self.assertRed(board, ".pm/w2/m5 adds milestone m5, already used by w1")
-        self.assertRed(board, "pm-next-free.py")
+    def test_a_number_another_workstream_uses_is_free_for_this_one(self):
+        for where in (".pm/w2/m5", ".pm/w2/done/m5", ".pm/w2/blocked/m5"):
+            with self.subTest(where):
+                board = self.board()
+                board.write({f"{where}/README.md": "# w2's own m5\n", f"{where}/t001.md": task("w2/m5/t001")})
+                self.assertGreen(board)
 
-    def test_the_duplicate_is_caught_committed_staged_and_untracked(self):
+    def test_a_number_its_own_workstream_holds_is_caught_committed_staged_and_untracked(self):
         for stage in ("untracked", "staged", "committed"):
             with self.subTest(stage):
                 board = self.board()
-                board.write({".pm/w2/m5/README.md": "# m5 again\n"})
+                board.write({".pm/w1/blocked/m5/README.md": "# m5 again\n"})
                 if stage != "untracked":
                     board.git("add", "-A")
                 if stage == "committed":
                     board.git("commit", "-q", "-m", "dup")
-                self.assertRed(board, "already used by w1")
+                self.assertRed(board, "milestone w1/m5 exists in 2 places at once")
 
-    def test_a_number_added_to_a_done_or_blocked_directory_counts_too(self):
-        for where in (".pm/w2/done/m5", ".pm/w2/blocked/m5"):
-            with self.subTest(where):
-                board = self.board()
-                board.write({f"{where}/README.md": "# m5 again\n"})
-                self.assertRed(board, f"{where} adds milestone m5, already used by w1")
-
-    def test_a_number_taken_on_the_base_branch_after_the_checkout_counts(self):
-        board = self.board()
+    def taken_upstream(self, board: Board, directory: str) -> None:
+        """A teammate files DIRECTORY on origin/main after this checkout."""
         board.git("checkout", "-q", "-b", "other")
-        board.write({".pm/w3/m8/README.md": "# m8\n"})
+        board.write({f"{directory}/README.md": "# theirs\n"})
         board.git("add", "-A")
-        board.git("commit", "-q", "-m", "someone else takes m8")
+        board.git("commit", "-q", "-m", "a teammate files it")
         board.git("update-ref", "refs/remotes/origin/main", "HEAD")
         board.git("checkout", "-q", "main")
-        board.write({".pm/w2/m8/README.md": "# m8 too\n"})
-        self.assertRed(board, ".pm/w2/m8 adds milestone m8, already used by w3")
+
+    def test_a_number_the_base_branch_gave_the_same_workstream_after_the_checkout_fails(self):
+        for theirs in (".pm/w2/m8", ".pm/w2/done/m8"):
+            with self.subTest(theirs):
+                board = self.board()
+                self.taken_upstream(board, theirs)
+                board.write({".pm/w2/m8/README.md": "# mine\n"})
+                self.assertRed(board, f".pm/w2/m8 adds milestone w2/m8, which origin/main already has at {theirs}")
+                self.assertRed(board, "run `python3 scripts/pm-next-free.py --worker w2`")
+                self.assertRed(board, "m9 was free for w2 in this check")
+
+    def test_a_number_the_base_branch_gave_another_workstream_after_the_checkout_passes(self):
+        board = self.board()
+        self.taken_upstream(board, ".pm/w3/m8")
+        board.write({".pm/w2/m8/README.md": "# mine\n"})
+        self.assertGreen(board)
 
     def test_moving_a_milestone_within_its_workstream_is_not_a_duplicate(self):
         board = self.board()
@@ -129,11 +137,6 @@ class BoardValidateTest(unittest.TestCase):
         self.assertGreen(board)
         board.move(".pm/w2/m5", ".pm/w2/done/m5")
         self.assertGreen(board)
-
-    def test_a_workstream_cannot_take_a_number_another_workstream_uses_by_moving_a_new_milestone_in(self):
-        board = self.board()
-        board.write({".pm/w2/blocked/m5/README.md": "# new here, m5 is w1's\n"})
-        self.assertRed(board, ".pm/w2/blocked/m5 adds milestone m5, already used by w1")
 
     def test_a_milestone_present_open_and_done_at_once_fails(self):
         board = self.board()
@@ -156,11 +159,11 @@ class BoardValidateTest(unittest.TestCase):
 
     def test_an_unresolvable_base_skips_the_duplicate_check_and_says_so(self):
         board = self.board()
-        board.write({".pm/w2/m5/README.md": "# m5 again\n", ".pm/w1/m5/t002.md": task("w4/m5/t002")})
+        board.write({".pm/w1/blocked/m5/README.md": "# m5 again\n", ".pm/w1/m5/t002.md": task("w4/m5/t002")})
         code, out = board.run("origin/nowhere")
         self.assertEqual(code, 1, out)
         self.assertIn("does not resolve; the duplicate check is skipped", out)
-        self.assertNotIn("adds milestone", out)
+        self.assertNotIn("places at once", out)
         self.assertIn("has id: w4/m5/t002", out)
 
     def test_adding_a_task_to_a_milestone_whose_number_is_a_historical_duplicate_passes(self):
@@ -181,11 +184,11 @@ class BoardValidateTest(unittest.TestCase):
         board.write({".pm/w1-routine/m5/t001.md": task("w1-routine/m5/t001")})
         self.assertGreen(board)
 
-    def test_re_homing_one_copy_does_not_let_a_second_new_copy_in(self):
-        board = self.board({".pm/w2/m5/README.md": "# m5 older duplicate\n"})
-        board.move(".pm/w1/m5", ".pm/w3/m5")
-        board.write({".pm/w3/m5/t001.md": task("w3/m5/t001"), ".pm/w4/m5/README.md": "# new m5\n"})
-        self.assertRed(board, ".pm/w4/m5 adds milestone m5, already used by")
+    def test_re_homing_onto_a_number_the_target_workstream_holds_fails(self):
+        board = self.board()
+        board.move(".pm/w1/m5", ".pm/w2/m7")
+        board.write({".pm/w2/m7/t001.md": task("w2/m7/t001")})
+        self.assertRed(board, "milestone w2/m7 exists in 2 places at once: .pm/w2/blocked/m7, .pm/w2/m7")
 
     def test_ids_are_read_through_quotes_a_comment_and_a_byte_order_mark(self):
         board = self.board()
@@ -206,7 +209,7 @@ class BoardValidateTest(unittest.TestCase):
     def test_head_reads_committed_tree_and_ignores_uncommitted_working_tree_noise(self):
         board = self.board()
         # Uncommitted duplicate and mismatched task id in the working tree must not break a clean HEAD.
-        board.write({".pm/w2/m5/README.md": "# uncommitted dup\n", ".pm/w1/m5/t002.md": task("w4/m5/t002")})
+        board.write({".pm/w1/blocked/m5/README.md": "# uncommitted dup\n", ".pm/w1/m5/t002.md": task("w4/m5/t002")})
         code, out = board.run(head="HEAD")
         self.assertEqual(code, 0, out)
         # Once committed, --head HEAD catches both the colliding milestone and the wrong id.
@@ -214,7 +217,7 @@ class BoardValidateTest(unittest.TestCase):
         board.git("commit", "-q", "-m", "dup and bad id")
         code, out = board.run(head="HEAD")
         self.assertEqual(code, 1, out)
-        self.assertIn(".pm/w2/m5 adds milestone m5, already used by w1", out)
+        self.assertIn("milestone w1/m5 exists in 2 places at once", out)
         self.assertIn(".pm/w1/m5/t002.md has id: w4/m5/t002, want w1/m5/t002", out)
 
     def test_head_rejects_unresolvable_revision(self):

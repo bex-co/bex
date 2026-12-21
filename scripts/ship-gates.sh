@@ -62,7 +62,7 @@
 #      (scripts/secret-argv-validate.sh), where `ps` shows it to every local
 #      user. Blocks: pass it on stdin through scripts/ops/lib/curl-auth.sh instead
 #      (w3/m472).
-#  12. The push changes .pm/ and adds a milestone number another workstream
+#  12. The push changes .pm/ and adds a milestone number its own workstream
 #      already uses or leaves an open/blocked task with an id: differing from
 #      its path (scripts/pm-board-validate.py --head HEAD). Blocks before push
 #      so a rebased .pm filing cannot turn references.yml red on main.
@@ -107,6 +107,11 @@
 #      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
 #      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
 #      can put every change to them before a person.
+#  21. A pushed commit's message, or a line the push adds to Markdown under
+#      .pm/, docs/ or .claude/ or to an AGENTS.md or CLAUDE.md, names a bare
+#      milestone or task (`m5`, `t003`) instead of `wN/mN` or `wN/mN/tNNN`
+#      (scripts/board_ref_guard.py). Blocks: milestone numbers are per
+#      workstream, so a bare one names no one milestone.
 #
 # Gates 2, 3, 5, 6, 14, 15, 19 and 20 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
@@ -431,6 +436,7 @@ if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' <<<"$messag
   echo "ship-gates: a commit message in this push carries a skip-CI marker, so GitHub would run no workflow for the push; reword it" >&2
   exit 1
 fi
+python3 -B scripts/board_ref_guard.py "$base" HEAD
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
 if [ -n "$(git diff --name-only "$base"...HEAD -- .pm)" ]; then

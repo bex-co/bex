@@ -133,7 +133,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
 # manifest_flag_guard.py imports deploy_latency.py from scripts/ops/; gate 20
 # reads every workflow through ops_boundary_guard.py.
@@ -607,32 +607,47 @@ commit "w9 names a disposable workspace"
 gate HEAD~1 || fail "a disposable workspace id stopped the ship: $(cat "$tmp/err")"
 if grep -q "workspace_id_guard" "$tmp/err"; then fail "a marked disposable id warned: $(cat "$tmp/err")"; fi
 
-# The .pm board gate (gate 12): a commit that adds a milestone number another
+# The .pm board gate (gate 12): a commit that adds a milestone number its own
 # workstream already uses or leaves a task with a mismatched id blocks before
-# push, while an uncommitted board edit in the working tree does not affect
-# a clean commit.
+# push, while another workstream's use of the number does not, nor does an
+# uncommitted board edit in the working tree.
 mkdir -p "$repo/.pm/w3/m505"
-echo '# w3 m505' >"$repo/.pm/w3/m505/README.md"
+echo '# w3 · m505' >"$repo/.pm/w3/m505/README.md"
 printf -- '---\nid: w3/m505/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w3/m505/t001.md"
-commit "w3 files m505"
-mkdir -p "$repo/.pm/w4/m510"
-echo '# w4 m510' >"$repo/.pm/w4/m510/README.md"
-printf -- '---\nid: w4/m510/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w4/m510/t001.md"
-commit "w4 files free m510"
-# Uncommitted collision in the working tree must not break a clean HEAD.
+commit "w3 files w3/m505"
 mkdir -p "$repo/.pm/w4/m505"
-echo '# uncommitted dup' >"$repo/.pm/w4/m505/README.md"
+echo '# w4 · m505' >"$repo/.pm/w4/m505/README.md"
+printf -- '---\nid: w4/m505/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w4/m505/t001.md"
+commit "w4 files w4/m505, a number w3 uses too"
+gate HEAD~1 || fail "another workstream's milestone number stopped the ship: $(cat "$tmp/err")"
+# Uncommitted collision in the working tree must not break a clean HEAD.
+mkdir -p "$repo/.pm/w4/blocked/m505"
+echo '# uncommitted dup' >"$repo/.pm/w4/blocked/m505/README.md"
 gate HEAD~1 || fail "a clean .pm commit failed because of an uncommitted collision: $(cat "$tmp/err")"
-commit "w4 commits colliding m505"
-if gate HEAD~1; then fail "a colliding milestone number passed the gate"; fi
-grep -q ".pm/w4/m505 adds milestone m505, already used by w3" "$tmp/err" || fail "the colliding milestone was not named: $(cat "$tmp/err")"
-git -C "$repo" rm -qr .pm/w4/m505
-printf -- '---\nid: w4/m999/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w4/m510/t001.md"
+commit "w4 commits a second w4/m505"
+if gate HEAD~1; then fail "a milestone number added twice in one workstream passed the gate"; fi
+grep -q "milestone w4/m505 exists in 2 places at once" "$tmp/err" || fail "the colliding milestone was not named: $(cat "$tmp/err")"
+git -C "$repo" rm -qr .pm/w4/blocked/m505
+printf -- '---\nid: w4/m999/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w4/m505/t001.md"
 commit "w4 breaks task id"
 if gate HEAD~1; then fail "a mismatched task id passed the gate"; fi
-grep -q ".pm/w4/m510/t001.md has id: w4/m999/t001, want w4/m510/t001" "$tmp/err" || fail "the mismatched task id was not named: $(cat "$tmp/err")"
-git -C "$repo" rm -qr .pm/w4/m510
+grep -q ".pm/w4/m505/t001.md has id: w4/m999/t001, want w4/m505/t001" "$tmp/err" || fail "the mismatched task id was not named: $(cat "$tmp/err")"
+git -C "$repo" rm -qr .pm/w4/m505
 commit "clean board fixture"
+
+# The board reference gate (gate 21): a commit message or an added board line
+# that names a bare milestone or task blocks; whole references pass.
+echo 'Started.' >>"$repo/.pm/w3/m505/README.md"
+commit "w3 starts m505"
+if gate HEAD~1; then fail "a bare milestone in a commit message passed the gate"; fi
+grep -q "message names m505 without its workstream" "$tmp/err" || fail "the bare milestone was not named: $(cat "$tmp/err")"
+printf -- '# 001\n\nWhy: t001 of w3/m505 first.\n' >"$repo/.pm/w3/001.md"
+commit "w3 files w3/001 for w3/m505/t001"
+if gate HEAD~1; then fail "a bare task on an added board line passed the gate"; fi
+grep -q ".pm/w3/001.md:3 names t001 without its workstream and milestone" "$tmp/err" || fail "the bare task was not named: $(cat "$tmp/err")"
+printf -- '# 001\n\nWhy: w3/m505/t001 first.\n' >"$repo/.pm/w3/001.md"
+commit "w3/001 names w3/m505/t001 whole"
+gate HEAD~1 || fail "whole references stopped the ship: $(cat "$tmp/err")"
 
 # Heavy-suite caches. After a passing run, a rebase that leaves the push's own
 # change as it was reruns no suite, whatever the newer base commits touch,

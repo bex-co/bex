@@ -14,20 +14,20 @@
 # limitations under the License.
 """pm-board-validate.py — the .pm board's forward-looking invariants.
 
-Every worker has its own checkout, so the board's numbering is handed out
-without coordination: milestone numbers have already collided across
-workstreams (m348 is used by three), and a bare `m348` in a commit message or a
-note names no one milestone. Old tasks also carry an `id:` that no longer
-matches their path after re-homings. Repairing that history is churn, and the
-`wN/` prefix disambiguates it; this gate only stops the board getting worse.
+Milestone numbers are per workstream: w1/m5 and w2/m5 are two milestones, and
+every reference names its workstream (scripts/board_ref_guard.py). Every worker
+has its own checkout, so two of them can still file the same number for one
+workstream. Old tasks also carry an `id:` that no longer matches their path
+after re-homings. Repairing that history is churn; this gate only stops the
+board getting worse.
 
   1. A milestone directory a change ADDS (a new `mN/`, or one moved into `done/`
-     or `blocked/`) must not carry a number another workstream already uses,
-     counting the base branch's tip and the working tree, less what the change
-     itself deletes. Moving a milestone within its own workstream is not a
-     duplicate; having it in two places at once is. Adding a task or a note to
-     an existing milestone adds no directory, so a historical duplicate stays
-     workable.
+     or `blocked/`) must not carry a number its own workstream already uses:
+     on the base branch's tip when the merge base did not hold it there (a
+     teammate filed it since), or in a second directory of the working tree.
+     Another workstream's use of the number is no conflict. Moving a milestone
+     within its own workstream is not a duplicate; having it in two places at
+     once is.
   2. An open or blocked task (outside `done/`) carries `id: wN/mN/tNNN`, the
      same as its path.
   3. A BLOCKED summary on a workstream line (`- [ ] … **BLOCKED (…)**`) that
@@ -72,7 +72,6 @@ import re
 import subprocess
 import sys
 import urllib.parse
-from collections import Counter
 
 import pm_gates
 import pm_numbers
@@ -154,25 +153,19 @@ def check_duplicates(
     current = milestone_dirs(tree)
     added, deleted = current - before, before - current
     # A milestone the base already held under this workstream keeps its number when
-    # it moves between live, blocked/ and done/: that is not an addition, even if a
-    # historical duplicate of the number sits in another workstream.
+    # it moves between live, blocked/ and done/: that is not an addition.
     held = {(number, ws) for number, ws, _ in before}
-    # Nor is a milestone this change re-homes to another workstream, a renamed one
-    # included (w8 -> w8-routine): it removes as many copies of the number as it adds.
-    removed = Counter(number for number, _, _ in deleted)
-    added_count = Counter(number for number, _, _ in added)
-    rehomed = {number for number, count in added_count.items() if removed[number] >= count}
     # What the base branch holds now, less what this change moves or removes.
-    taken = current | (milestone_dirs(tree_files(root, base)) - deleted)
-    free = pm_numbers.next_free({int(n[1:]) for n, _, _ in taken})
+    upstream = milestone_dirs(tree_files(root, base)) - deleted
     problems = []
     for number, ws, directory in sorted(added):
-        elsewhere = sorted({other for n, other, _ in taken if n == number and other != ws})
-        if elsewhere and (number, ws) not in held and number not in rehomed:
+        theirs = sorted(d for n, w, d in upstream if n == number and w == ws)
+        if theirs and (number, ws) not in held:
+            free = pm_numbers.next_free({int(n[1:]) for n, w, _ in current | upstream if w == ws})
             problems.append(
-                f"{directory} adds milestone {number}, already used by {', '.join(elsewhere)}; "
-                f"take the next free number: run `python3 scripts/pm-next-free.py` (it fetches origin/main; "
-                f"m{free} was free in this check)"
+                f"{directory} adds milestone {ws}/{number}, which {base} already has at {', '.join(theirs)}; "
+                f"take {ws}'s next free number: run `python3 scripts/pm-next-free.py --worker {ws}` "
+                f"(it fetches origin/main; m{free} was free for {ws} in this check)"
             )
         here = sorted(d for n, w, d in current if n == number and w == ws)
         if len(here) > 1:

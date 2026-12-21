@@ -4,8 +4,8 @@ name: references (docs links, .pm board)
 # relative path, and the board's numbering is handed out by workers who cannot
 # see each other's checkouts. This runs the two cheap checks that keep both
 # honest: scripts/docs-links-validate.sh (no relative Markdown link points at a
-# file that is gone) and scripts/pm-board-validate.py (no newly added duplicate
-# milestone number, open tasks carry the id their path names, a release or
+# file that is gone) and scripts/pm-board-validate.py (no milestone number added
+# twice in one workstream, open tasks carry the id their path names, a release or
 # date gate on a BLOCKED line is in the form scripts/pm_gates.py reads), and
 # self-tests scripts/pm-roll-closed.py, which moves a workstream README's closed
 # lines into done/closed-K.md before the markdown size guard warns. It also runs

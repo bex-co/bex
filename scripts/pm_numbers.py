@@ -20,13 +20,14 @@ import subprocess
 
 _WS = r"w\d+(?:-[a-z0-9]+)*"
 # .pm/wN/mN/..., also under done/ and blocked/.
-_MILESTONE = re.compile(rf"^\.pm/{_WS}/(?:(?:done|blocked)/)?m(\d+)/")
+_MILESTONE = re.compile(rf"^\.pm/({_WS})/(?:(?:done|blocked)/)?m(\d+)/")
 # .pm/wN/NNN.md, also under done/ and blocked/.
 _NOTE = re.compile(rf"^\.pm/({_WS})/(?:(?:done|blocked)/)?(\d{{3}})\.md$")
 
 
-def milestone_numbers(paths: list[str]) -> set[int]:
-    return {int(m.group(1)) for p in paths if (m := _MILESTONE.match(p))}
+def milestone_numbers(paths: list[str], worker: str) -> set[int]:
+    """The milestone numbers WORKER uses: numbering is per workstream, so w1/m5 and w2/m5 are two milestones."""
+    return {int(m.group(2)) for p in paths if (m := _MILESTONE.match(p)) and m.group(1) == worker}
 
 
 def note_numbers(paths: list[str], worker: str) -> set[int]:
