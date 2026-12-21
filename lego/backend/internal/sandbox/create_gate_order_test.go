@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -69,6 +70,132 @@ func TestPaymentRefusedCreateMeetsNoGroupAdmission(t *testing.T) {
 		}
 		if groups.ensureDefault != 0 {
 			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+}
+
+// gateOrderImageStore is an ImageStore whose every build answers not-found;
+// it only counts lookups, so a gate-order cell can prove no lookup ran.
+type gateOrderImageStore struct {
+	ImageStore
+	lookups int
+}
+
+func (c *gateOrderImageStore) SandboxBuild(context.Context, string, string, string) (store.SandboxBuild, error) {
+	c.lookups++
+	return store.SandboxBuild{}, store.ErrNotFound
+}
+
+func (c *gateOrderImageStore) NewestSucceededSandboxBuild(context.Context, string, string, string) (store.SandboxBuild, error) {
+	c.lookups++
+	return store.SandboxBuild{}, store.ErrNotFound
+}
+
+func (c *gateOrderImageStore) SandboxBuilds(context.Context, string, string, string, []string) ([]store.SandboxBuild, error) {
+	c.lookups++
+	return nil, nil
+}
+
+// A build-named create meets the same ladder as a plain one (#549's qualifying
+// redo): pure selection validation (both names, a malformed build id) still
+// answers before the gates, but the build lookup itself — resolving the
+// group, ensuring the default one, reading the build — runs only after the
+// payment and billing gates pass, so a payment-refused create naming an
+// unknown build answers the payment refusal and changes nothing. The
+// snapshot path keeps its order: restoreSource's capture authorization
+// (requireAgentSessionAccess) still runs ahead of the gates.
+func TestPaymentRefusedBuildCreateMeetsNoBuildLookup(t *testing.T) {
+	wired := func(t *testing.T) (*Service, *sandboxRejectingPaymentGate, *countingGroupStore, *gateOrderImageStore) {
+		t.Helper()
+		svc, gate := gatedSandboxService(t)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{}}
+		images := &gateOrderImageStore{}
+		svc.Groups = groups
+		svc.Images = &Images{Store: images}
+		return svc, gate, groups, images
+	}
+
+	t.Run("unknown build id meets the payment gate first", func(t *testing.T) {
+		svc, gate, groups, images := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", BuildID: "sbb-00000000000000000000",
+		})
+		if !errors.Is(err, core.ErrPaymentRequired) {
+			t.Fatalf("payment-refused create naming an unknown build = %v, want the payment refusal, never build_not_found", err)
+		}
+		if len(gate.calls) != 1 {
+			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+		if images.lookups != 0 {
+			t.Fatalf("refused create looked up builds %d times, want 0", images.lookups)
+		}
+	})
+
+	t.Run("unknown build name meets the payment gate first", func(t *testing.T) {
+		svc, gate, groups, images := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", BuildName: "nope",
+		})
+		if !errors.Is(err, core.ErrPaymentRequired) {
+			t.Fatalf("payment-refused create naming an unknown build name = %v, want the payment refusal, never build_not_found", err)
+		}
+		if len(gate.calls) != 1 {
+			t.Fatalf("payment gate calls = %v, want exactly one", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("refused create ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+		if images.lookups != 0 {
+			t.Fatalf("refused create looked up builds %d times, want 0", images.lookups)
+		}
+	})
+
+	t.Run("both build names are pure validation and meet no gate", func(t *testing.T) {
+		svc, gate, _, images := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", BuildID: "sbb-00000000000000000000", BuildName: "py",
+		})
+		if err == nil || !strings.Contains(err.Error(), "not both") {
+			t.Fatalf("create naming both buildId and buildName = %v, want the invalid-selection refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+		}
+		if images.lookups != 0 {
+			t.Fatalf("pure validation looked up builds %d times, want 0", images.lookups)
+		}
+	})
+
+	t.Run("a malformed build id is pure validation and ensures no group", func(t *testing.T) {
+		svc, gate, groups, images := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", BuildID: "not-a-build-id",
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid build ID") {
+			t.Fatalf("create naming a malformed build id = %v, want the invalid-id refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+		if images.lookups != 0 {
+			t.Fatalf("pure validation looked up builds %d times, want 0", images.lookups)
+		}
+	})
+
+	t.Run("an unknown template on a plain create meets no gate", func(t *testing.T) {
+		svc, gate, _, _ := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{Template: "nope"})
+		if err == nil || !strings.Contains(err.Error(), "unknown template") {
+			t.Fatalf("create naming an unknown template = %v, want the unknown-template refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
 		}
 	})
 }

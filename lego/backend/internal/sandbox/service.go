@@ -1064,6 +1064,22 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if size, named := planResources[req.Plan]; named {
 		tmpl.CPU, tmpl.Memory = size.CPU, size.Memory
 	}
+	// The image selection's pure part (both names, a malformed build id) is
+	// judged here with the other pure validation; its lookup runs after the
+	// gates below.
+	if err := s.validateCreateImage(req.BuildID, req.BuildName); err != nil {
+		return Sandbox{}, err
+	}
+	// Every pure validation has passed; the payment and billing gates judge
+	// before the build lookup resolves its group, before group admission
+	// resolves or creates a group or takes a slot, and before listing live
+	// sandboxes — as both resume verbs already judge billing before
+	// admitResume — so a refused create changes nothing. A snapshot create
+	// is the exception above: restoreSource already ran its capture
+	// authorization (requireAgentSessionAccess) before these gates.
+	if err := s.requireCreateGates(ctx, ws); err != nil {
+		return Sandbox{}, err
+	}
 	// An imported image replaces the template's image and keeps its entrypoint,
 	// environment and size, so the sandbox behaves as a base one does. Its saved
 	// WorkingDir travels to the base sh -c entrypoint as $1 (never as an env var)
@@ -1082,13 +1098,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	// source's whole root filesystem.
 	if restoredImage != "" {
 		tmpl.Image = restoredImage
-	}
-	// Every pure validation has passed; the payment and billing gates judge
-	// before group admission resolves or creates a group, takes a slot, or
-	// lists live sandboxes — as both resume verbs already judge billing
-	// before admitResume — so a refused create changes nothing.
-	if err := s.requireCreateGates(ctx, ws); err != nil {
-		return Sandbox{}, err
 	}
 	// Mint the tenant-facing id here: OpenSandbox accepts no client-supplied id,
 	// so bex stamps its own and carries it as durable metadata (metadataPublicID).
