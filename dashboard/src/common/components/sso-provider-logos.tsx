@@ -12,9 +12,10 @@ type LogoProps = SVGProps<SVGSVGElement> & { size?: number };
  * dashboard took them over; its map is internal to `@ory/elements-react/theme`
  * and has no Bitbucket. GitHub's follows the text colour (`currentColor`), as
  * the monochrome mark is meant to, so it stays visible on the dark theme.
- * Bitbucket's is Atlassian's mark.
+ * Bitbucket's is Atlassian's mark. GitHub's and GitLab's also mark a registry
+ * credential's registry (`registry-icon.tsx`).
  */
-function GithubLogo({ size = 20, ...props }: LogoProps) {
+export function GithubLogo({ size = 20, ...props }: LogoProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -61,7 +62,7 @@ function GoogleLogo({ size = 20, ...props }: LogoProps) {
   );
 }
 
-function GitlabLogo({ size = 20, ...props }: LogoProps) {
+export function GitlabLogo({ size = 20, ...props }: LogoProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

@@ -15,6 +15,11 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     message: "名前",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_other": {
+    message: "合計 {count} 行",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "作成者",
     description:

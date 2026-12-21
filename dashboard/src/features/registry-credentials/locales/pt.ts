@@ -15,6 +15,21 @@ const ptRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Nome",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_one": {
+    message: "{count} linha no total",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_many": {
+    message: "{count} linhas no total",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_other": {
+    message: "{count} linhas no total",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "Criada por",
     description:

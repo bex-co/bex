@@ -13,10 +13,11 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { useMemberAvatarURL } from "@/features/avatars/hooks/use-member-avatar";
 import { registryLabel } from "@/features/registry-credentials/lib/registries";
-import {
-  FIELD_COLUMNS,
-  type FieldKey,
+import type {
+  FieldColumn,
+  FieldKey,
 } from "@/features/registry-credentials/lib/columns";
+import { RegistryIcon } from "@/features/registry-credentials/components/registry-icon";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 
 /** The overflow menu's column: its 32 px button and the cell's sides. */
@@ -43,6 +44,8 @@ function fieldValues(
 
 export interface RegistryCredentialRowProps {
   entry: RegistryCredentialView;
+  /** The columns after Name the viewer sees (`fieldColumns`). */
+  fields: readonly FieldColumn[];
   /** Each receives the menu's trigger, which takes the focus back when the
    *  dialog it opens closes: the menu item that opened it is gone by then. */
   onEdit: (entry: RegistryCredentialView, trigger: HTMLElement | null) => void;
@@ -55,6 +58,7 @@ export interface RegistryCredentialRowProps {
 /** One credential in the table: each cell on one line, a long value cut short. */
 export function RegistryCredentialRow({
   entry,
+  fields,
   onEdit,
   onRemove,
 }: RegistryCredentialRowProps) {
@@ -64,7 +68,7 @@ export function RegistryCredentialRow({
       <TableCell className="truncate text-sm" title={entry.name}>
         {entry.name}
       </TableCell>
-      {FIELD_COLUMNS.map(({ key }) => (
+      {fields.map(({ key }) => (
         <TableCell key={key} className={FIELD_CELL_CLASS[key]}>
           {values[key]}
         </TableCell>
@@ -88,6 +92,7 @@ export function RegistryCredentialRow({
  */
 export function RegistryCredentialItem({
   entry,
+  fields,
   onEdit,
   onRemove,
 }: RegistryCredentialRowProps) {
@@ -106,7 +111,7 @@ export function RegistryCredentialItem({
         />
       </div>
       <dl className="px-2 pb-3 text-sm">
-        {FIELD_COLUMNS.map(({ key, label }) => (
+        {fields.map(({ key, label }) => (
           <StackedField key={key} label={t(label)}>
             {values[key]}
           </StackedField>
@@ -141,7 +146,7 @@ function RegistryCredentialMenu({
   entry,
   onEdit,
   onRemove,
-}: RegistryCredentialRowProps) {
+}: Omit<RegistryCredentialRowProps, "fields">) {
   const { t } = useTranslations();
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
@@ -171,12 +176,21 @@ function RegistryCredentialMenu({
   );
 }
 
-/** Render's registry label, or a self-hosted registry's host, cut short. */
+/**
+ * Render's Registry cell (its `GitRepoURL` chunk, w4/857): the registry's
+ * icon in a 20 px box, then its label, or a self-hosted registry's host, cut
+ * short.
+ */
 function RegistryName({ entry }: { entry: RegistryCredentialView }) {
   const label = registryLabel(entry);
   return (
-    <span className="block truncate" title={label}>
-      {label}
+    <span className="flex min-w-0 items-center">
+      <span className="mr-1 inline-flex w-5 shrink-0">
+        <RegistryIcon registry={entry.registry} />
+      </span>
+      <span className="truncate" title={label}>
+        {label}
+      </span>
     </span>
   );
 }

@@ -15,6 +15,16 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Name",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_one": {
+    message: "{count} Zeile insgesamt",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_other": {
+    message: "{count} Zeilen insgesamt",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "Erstellt von",
     description:

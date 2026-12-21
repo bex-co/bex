@@ -88,7 +88,10 @@ export function SortHeaderButton({
       type="button"
       onClick={onSort}
       className={cn(
-        "group/column-header inline-flex items-center gap-1 rounded-sm text-left font-medium text-inherit transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        // At most the cell's width, as Render's header fills its cell: a
+        // title too long for a narrow column is cut short instead of running
+        // into the next one.
+        "group/column-header inline-flex max-w-full items-center gap-1 rounded-sm text-left font-medium text-inherit transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         alignRight && "ml-auto flex-row-reverse justify-end text-right",
       )}
     >

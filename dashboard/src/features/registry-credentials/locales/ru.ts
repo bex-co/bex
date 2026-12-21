@@ -15,6 +15,26 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Название",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_one": {
+    message: "Всего {count} строка",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_few": {
+    message: "Всего {count} строки",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_many": {
+    message: "Всего {count} строк",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
+  "registryCredentials.rowCount_other": {
+    message: "Всего {count} строки",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "Создал(а)",
     description:

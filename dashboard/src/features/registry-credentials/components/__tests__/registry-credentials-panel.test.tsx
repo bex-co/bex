@@ -80,6 +80,12 @@ vi.mock("@/features/avatars/hooks/use-member-avatar", () => ({
   useMemberAvatarURL: (email: string | null) =>
     (email && uploads[email]) || null,
 }));
+// Whether the workspace is the viewer's personal one, which leaves Created by
+// out (w4/857), and whether the roster that says so is still loading.
+const personalWorkspace = { personal: false, loading: false };
+vi.mock("@/common/hooks/use-personal-workspace", () => ({
+  usePersonalWorkspace: () => personalWorkspace,
+}));
 vi.mock("@/config/config", () => ({
   config: { apiBaseUrl: "https://api.bex.test" },
 }));
@@ -113,6 +119,8 @@ beforeEach(() => {
   moveBindings.mockReset();
   boundServices = [];
   deleting.id = null;
+  personalWorkspace.personal = false;
+  personalWorkspace.loading = false;
   for (const email of Object.keys(uploads)) delete uploads[email];
 });
 
@@ -220,7 +228,7 @@ describe("RegistryCredentialsPanel — Render's columns (w1/222)", () => {
     state.credentials = [cred()];
     render(<RegistryCredentialsPanel />);
     expect(columnHeaders()).toEqual([
-      "Name",
+      expect.stringMatching(/^Name/),
       "Registry",
       "Created by",
       "Created",
@@ -314,14 +322,14 @@ describe("RegistryCredentialsPanel — Render's columns (w1/222)", () => {
     });
     expect(updated).toHaveAttribute("aria-sort", "descending");
 
-    await user.click(within(table()).getByRole("button", { name: "Name" }));
+    await user.click(within(table()).getByRole("button", { name: /^Name/ }));
     expect(names()).toEqual(["a-mid", "b-old", "c-new"]);
     expect(
-      within(table()).getByRole("columnheader", { name: "Name" }),
+      within(table()).getByRole("columnheader", { name: /^Name/ }),
     ).toHaveAttribute("aria-sort", "ascending");
     expect(updated).toHaveAttribute("aria-sort", "none");
 
-    await user.click(within(table()).getByRole("button", { name: "Name" }));
+    await user.click(within(table()).getByRole("button", { name: /^Name/ }));
     expect(names()).toEqual(["c-new", "b-old", "a-mid"]);
   });
 });
@@ -559,7 +567,7 @@ describe("RegistryCredentialsPanel — stacked list (w1/222)", () => {
         .getAllByRole("listitem")
         .map((item) => item.querySelector("p")?.textContent);
     expect(order()).toEqual(["b", "a"]);
-    await user.click(within(stacked()).getByRole("button", { name: "Name" }));
+    await user.click(within(stacked()).getByRole("button", { name: /^Name/ }));
     expect(order()).toEqual(["a", "b"]);
   });
 });
@@ -622,5 +630,168 @@ describe("RegistryCredentialsPanel — Created by (w1/m756)", () => {
     expect(cell).toHaveTextContent("—");
     expect(cell.querySelector("img, [data-slot='monogram']")).toBeNull();
     expect(gravatar.probes).toEqual([]);
+  });
+});
+
+// w4/857: Render's DataTable puts the row count beside its first header, in a
+// small badge a screen reader reads as "N total rows".
+describe("RegistryCredentialsPanel — row count (w4/857)", () => {
+  it("counts the rows beside Name, in the table and the stacked list", () => {
+    state.credentials = [
+      cred({ id: "rgc-1", name: "a" }),
+      cred({ id: "rgc-2", name: "b" }),
+      cred({ id: "rgc-3", name: "c" }),
+    ];
+    render(<RegistryCredentialsPanel />);
+    for (const list of [table(), stacked()]) {
+      expect(
+        within(list).getByTestId("registry-credentials-row-count"),
+      ).toHaveTextContent(/^3$/);
+      expect(
+        within(list).getByRole("button", { name: "Name 3 total rows" }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      within(table()).getByRole("columnheader", { name: "Name 3 total rows" }),
+    ).toHaveAttribute("aria-sort", "none");
+  });
+
+  it("says one row in the singular", () => {
+    state.credentials = [cred()];
+    render(<RegistryCredentialsPanel />);
+    expect(
+      within(table()).getByRole("button", { name: "Name 1 total row" }),
+    ).toBeInTheDocument();
+  });
+});
+
+// w4/857: Render's Registry cell draws the registry's icon before its label
+// (its GitRepoURL and RegistryIcon chunks), and its generic registry box for a
+// registry its enum cannot name.
+describe("RegistryCredentialsPanel — registry icons (w4/857)", () => {
+  it("draws each registry's mark before its label", () => {
+    state.credentials = [
+      cred({ id: "rgc-1", name: "gh", registry: "GITHUB", host: "ghcr.io" }),
+      cred({
+        id: "rgc-2",
+        name: "gl",
+        registry: "GITLAB",
+        host: "registry.gitlab.com",
+      }),
+      cred({ id: "rgc-3", name: "hub", registry: "DOCKER", host: "docker.io" }),
+      cred({
+        id: "rgc-4",
+        name: "gar",
+        registry: "GOOGLE_ARTIFACT",
+        host: "us-docker.pkg.dev",
+      }),
+      cred({
+        id: "rgc-5",
+        name: "ecr",
+        registry: "AWS_ECR",
+        host: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+      }),
+      cred({
+        id: "rgc-6",
+        name: "own",
+        registry: null,
+        host: "registry.example.com:5000",
+      }),
+    ];
+    render(<RegistryCredentialsPanel />);
+    const registryCell = (name: string) => {
+      const row = within(table())
+        .getAllByRole("row")
+        .find(
+          (r) => within(r).queryAllByRole("cell")[0]?.textContent === name,
+        )!;
+      return within(row).getAllByRole("cell")[1];
+    };
+    const cells = {
+      gh: ["GITHUB", "GitHub"],
+      gl: ["GITLAB", "GitLab"],
+      hub: ["DOCKER", "Docker"],
+      gar: ["GOOGLE_ARTIFACT", "Google Artifact"],
+      ecr: ["AWS_ECR", "AWS ECR"],
+      own: ["generic", "registry.example.com:5000"],
+    };
+    for (const [name, [icon, label]] of Object.entries(cells)) {
+      const cell = registryCell(name);
+      const mark = cell.querySelector("[data-registry-icon]");
+      expect(mark).toHaveAttribute("data-registry-icon", icon);
+      expect(mark).toHaveAttribute("aria-hidden", "true");
+      expect(cell).toHaveTextContent(label);
+      // The mark comes first, then the label cut short with its whole text.
+      expect(
+        mark!.compareDocumentPosition(within(cell).getByTitle(label)) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("gives each AWS ECR mark its own gradient", () => {
+    state.credentials = [
+      cred({ id: "rgc-1", name: "one", registry: "AWS_ECR" }),
+      cred({ id: "rgc-2", name: "two", registry: "AWS_ECR" }),
+    ];
+    render(<RegistryCredentialsPanel />);
+    const ids = [...document.querySelectorAll("linearGradient")].map(
+      (gradient) => gradient.id,
+    );
+    expect(ids.length).toBe(4);
+    expect(new Set(ids).size).toBe(4);
+  });
+});
+
+// w4/857: Render leaves Created by out where the signed-in user owns the
+// workspace (its WorkspaceSettings chunk: hideCreatedByColumn), and its table
+// then stacks at a narrower width.
+describe("RegistryCredentialsPanel — personal workspace (w4/857)", () => {
+  it("leaves Created by out of the viewer's personal workspace", () => {
+    personalWorkspace.personal = true;
+    state.credentials = [cred({ createdByEmail: "ada@example.com" })];
+    render(<RegistryCredentialsPanel />);
+    expect(columnHeaders()).toEqual([
+      expect.stringMatching(/^Name/),
+      "Registry",
+      "Created",
+      "Updated",
+      "Actions",
+    ]);
+    expect(
+      [...table().querySelectorAll("col")].map((col) => col.className),
+    ).toEqual(["", "w-30", "w-24", "w-24", "w-12"]);
+    expect(within(table()).getAllByRole("cell")).toHaveLength(5);
+    const item = within(stacked()).getByRole("listitem");
+    expect(
+      [...item.querySelectorAll("dt")].map((dt) => dt.textContent),
+    ).toEqual(["Registry", "Created", "Updated"]);
+    expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
+    expect(table().closest(".hidden")).toHaveClass("@min-[460px]:block");
+    expect(stacked()).toHaveClass("@min-[460px]:hidden");
+  });
+
+  it("shows Created by in every other workspace", () => {
+    state.credentials = [cred({ createdByEmail: "ada@example.com" })];
+    render(<RegistryCredentialsPanel />);
+    expect(columnHeaders()).toContain("Created by");
+    expect(within(table()).getByText("ada@example.com")).toBeInTheDocument();
+    expect(table().closest(".hidden")).toHaveClass("@min-[640px]:block");
+  });
+
+  it("keeps the loading frame until the roster says whether Created by is drawn", () => {
+    personalWorkspace.loading = true;
+    state.credentials = [cred()];
+    render(<RegistryCredentialsPanel />);
+    expect(
+      screen.getByTestId("registry-credentials-loading-frame"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("shows the empty state without waiting for the roster", () => {
+    personalWorkspace.loading = true;
+    render(<RegistryCredentialsPanel />);
+    expect(screen.getByText("No registry credentials")).toBeInTheDocument();
   });
 });

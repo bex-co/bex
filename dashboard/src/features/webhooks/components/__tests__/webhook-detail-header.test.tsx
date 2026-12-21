@@ -147,6 +147,7 @@ function member(
       mfaEnabled: false,
       identityResolved: true,
       isSelf: false,
+      isOwner: false,
       avatarDownload: avatarURL
         ? { __typename: "PresignedDownload", url: avatarURL }
         : null,

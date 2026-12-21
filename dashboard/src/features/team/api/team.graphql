@@ -21,6 +21,10 @@ query WorkspaceMembers($workspaceId: String!) {
     # The caller's own row, whose Remove / role controls the server refuses
     # (w5/m101).
     isSelf
+    # The member the workspace is bound to as its personal owner (ADR024):
+    # on their own row it makes this their personal workspace, where
+    # Workspace Settings' credential list leaves Created by out (w4/857).
+    isOwner
     # The member's uploaded avatar (w1/m648), else their Gravatar or monogram.
     avatarDownload {
       url

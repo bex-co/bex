@@ -15,6 +15,11 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     message: "名称",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_other": {
+    message: "共 {count} 行",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "创建者",
     description:

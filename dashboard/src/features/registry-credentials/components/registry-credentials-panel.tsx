@@ -18,8 +18,10 @@ import {
   PanelCenteredState,
   TableActionsHead,
 } from "@/common/components/panel-states";
+import { Badge } from "@/common/components/ui/badge";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { usePersonalWorkspace } from "@/common/hooks/use-personal-workspace";
 import {
   SortableTableHead,
   SortHeaderButton,
@@ -39,7 +41,10 @@ import { CreateRegistryCredentialDialog } from "@/features/registry-credentials/
 import { EditRegistryCredentialDialog } from "@/features/registry-credentials/components/edit-registry-credential-dialog";
 import { RemoveRegistryCredentialDialog } from "@/features/registry-credentials/components/remove-registry-credential-dialog";
 import { RegistryCredentialsLoadingFrame } from "@/features/registry-credentials/components/registry-credentials-panel-skeleton";
-import { REGISTRY_CREDENTIAL_COLUMNS } from "@/features/registry-credentials/lib/columns";
+import {
+  fieldColumns,
+  visibleColumns,
+} from "@/features/registry-credentials/lib/columns";
 import {
   DEFAULT_REGISTRY_CREDENTIAL_SORT,
   sortRegistryCredentials,
@@ -56,9 +61,12 @@ import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-nav
  *
  * The list is Render's DataTable (w1/222): its columns, sorted by Updated,
  * newest first, until a header is chosen, and each row's actions in an
- * overflow menu. Where the table does not fit, below 640 px of card (a phone),
- * Render's stacked list draws the same rows instead; the switch is a container
- * query, so the server's markup is the one that stays.
+ * overflow menu. Its first header carries the row count, each Registry cell
+ * the registry's icon, and Created by is left out of the viewer's personal
+ * workspace (w4/857). Where the table does not fit, below 640 px of card (a
+ * phone), or 460 without Created by, Render's stacked list draws the same
+ * rows instead; the switch is a container query, so the server's markup is
+ * the one that stays.
  */
 export function RegistryCredentialsPanel() {
   const { t } = useTranslations();
@@ -67,6 +75,11 @@ export function RegistryCredentialsPanel() {
     primed: true,
   });
   const { remove, deleting } = useDeleteRegistryCredential();
+  const { personal, loading: rosterLoading } = usePersonalWorkspace();
+  const columns = visibleColumns(!personal);
+  const breakpoint = personal
+    ? STACK_BREAKPOINT.withoutCreatedBy
+    : STACK_BREAKPOINT.withCreatedBy;
   const [sort, setSort] = useState<SortState<RegistryCredentialSortKey>>(
     DEFAULT_REGISTRY_CREDENTIAL_SORT,
   );
@@ -78,7 +91,9 @@ export function RegistryCredentialsPanel() {
   );
 
   const forbidden = isForbiddenError(error);
-  const initialLoading = loading && credentials.length === 0;
+  // A list waits for the roster too, which says whether Created by is drawn,
+  // so the column never appears and then goes.
+  const initialLoading = credentials.length === 0 ? loading : rosterLoading;
 
   async function handleRemove(
     entry: RegistryCredentialView,
@@ -111,7 +126,12 @@ export function RegistryCredentialsPanel() {
     returnFocusRef.current = trigger;
     setRemoving(entry);
   }
-  const rowProps = { onEdit: openEdit, onRemove: openRemove };
+  const rowProps = {
+    fields: fieldColumns(columns),
+    onEdit: openEdit,
+    onRemove: openRemove,
+  };
+  const nameHeader = <NameHeader count={rows.length} />;
 
   return (
     <Card id="registry-credentials" className={SECTION_NAVIGATION_TARGET_CLASS}>
@@ -149,20 +169,20 @@ export function RegistryCredentialsPanel() {
           />
         ) : (
           <div className="@container">
-            <div className="hidden @min-[640px]:block">
+            <div className={breakpoint.table}>
               <Table className="table-fixed">
                 <colgroup>
-                  {REGISTRY_CREDENTIAL_COLUMNS.map(({ key, width }) => (
+                  {columns.map(({ key, width }) => (
                     <col key={key} className={width} />
                   ))}
                   <col className={REGISTRY_CREDENTIAL_ACTIONS_WIDTH} />
                 </colgroup>
                 <TableHeader>
                   <TableRow>
-                    {REGISTRY_CREDENTIAL_COLUMNS.map(({ key, label }) => (
+                    {columns.map(({ key, label }) => (
                       <SortableTableHead
                         key={key}
-                        label={t(label)}
+                        label={key === "name" ? nameHeader : t(label)}
                         sortDirection={directionFor(key)}
                         onSort={sortBy(key)}
                         className="whitespace-nowrap"
@@ -184,11 +204,11 @@ export function RegistryCredentialsPanel() {
             </div>
             <div
               data-testid="registry-credentials-stacked"
-              className="@min-[640px]:hidden"
+              className={breakpoint.stacked}
             >
               <div className="border-b px-2 py-2.5 text-sm">
                 <SortHeaderButton
-                  label={t("registryCredentials.colName")}
+                  label={nameHeader}
                   sortDirection={directionFor("name")}
                   onSort={sortBy("name")}
                 />
@@ -227,5 +247,50 @@ export function RegistryCredentialsPanel() {
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Where the table gives way to Render's stacked list: below 640 px of card,
+ * or 460 once Created by's 180 px are left out, where Render's stacks below
+ * 768 px of table, or 620 without Created by (its DataTable's `small` and
+ * `smaller` breakpoints, w4/857). Each is written out whole for Tailwind.
+ */
+const STACK_BREAKPOINT = {
+  withCreatedBy: {
+    table: "hidden @min-[640px]:block",
+    stacked: "@min-[640px]:hidden",
+  },
+  withoutCreatedBy: {
+    table: "hidden @min-[460px]:block",
+    stacked: "@min-[460px]:hidden",
+  },
+} as const;
+
+/**
+ * The Name header as Render's DataTable draws its first header: the title,
+ * then the row count in a small neutral badge, whose words ("3 total rows")
+ * a screen reader reads instead of the bare number. In a narrow column the
+ * title is cut short and the count stays.
+ */
+function NameHeader({ count }: { count: number }) {
+  const { t, i18n } = useTranslations();
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate">{t("registryCredentials.colName")}</span>
+      <Badge
+        variant="secondary"
+        aria-hidden="true"
+        data-testid="registry-credentials-row-count"
+        className="h-4 rounded-sm px-1 py-0 text-[0.625rem] tabular-nums"
+      >
+        {count.toLocaleString(i18n.language)}
+      </Badge>
+      {/* Keeps the words apart from the title in its accessible name; a
+          flex container draws no whitespace-only text. */}{" "}
+      <span className="sr-only">
+        {t("registryCredentials.rowCount", { count })}
+      </span>
+    </span>
   );
 }

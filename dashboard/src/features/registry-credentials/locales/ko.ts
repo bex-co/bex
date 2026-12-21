@@ -15,6 +15,11 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     message: "이름",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.rowCount_other": {
+    message: "총 {count}개 행",
+    description:
+      "Screen-reader words for the row count beside the Registry Credentials table's Name header (Render's DataTable, w4/857); {count} is the number of credentials",
+  },
   "registryCredentials.colCreatedBy": {
     message: "만든 사람",
     description:
