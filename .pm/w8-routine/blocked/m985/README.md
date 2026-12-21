@@ -1,6 +1,6 @@
 # w8-routine · m985 — A new service's first native build uploads in seconds, as its later builds do: its push links the platform's common base instead of sending it again
 
-**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** todo (t001–t007 done; t008 waits for production to run them)
+**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; t008, the production walk, waits for a production pin that carries it)
 
 ## Tasks (in order)
 
@@ -22,7 +22,7 @@ Total: **8 tasks, about 8h50m**.
 1. A push test (t003) runs the native push phase's script, with the pinned skopeo, against the pinned Zot under the operator's own configuration: htpasswd, the per-App ACL and `hydrateBlobOnRead` off. The platform repository holds the base. A push to an empty App repository sends only the image's own layers and its config, counted as `PUT` uploads in Zot's log. A blob that only another App's repository holds is still uploaded, never linked. The test fails with t002 reverted.
 2. A push still succeeds, and the build goes live, when the platform repository is missing or holds another base, and when a mount is refused. The mount only saves time.
 3. On production, in `bex-canary` with the bex CLI and the QA user, check a disposable free native service from `render-examples/flask-hello-world` (Python) and one from `examples/hello-node` (Node). On each, the first deploy's `Uploaded in` is within 10 s of its second deploy's. The services are then deleted, and `GET /v1/services/<id>` answers `404`.
-4. ADR060 D4 and ADR022 § Registry access control say what the platform repository holds, who writes it, and why an App's mount cannot link another workspace's blob. [ADR107](../../../docs/ADR107-security-review-round24.md) S-4's pin of `hydrateBlobOnRead` off still holds, and so does `TestZotNeverHydratesBlobsAcrossRepositoriesOnRead`.
+4. ADR060 D4 and ADR022 § Registry access control say what the platform repository holds, who writes it, and why an App's mount cannot link another workspace's blob. [ADR107](../../../../docs/ADR107-security-review-round24.md) S-4's pin of `hydrateBlobOnRead` off still holds, and so does `TestZotNeverHydratesBlobsAcrossRepositoriesOnRead`.
 
 ## Findings from triage (2026-12-21, `bbf80470e0`)
 
@@ -61,7 +61,7 @@ Total: **8 tasks, about 8h50m**.
 - t002: `LinkPlatformBase` and `linkNativeBase` (`lego/operator/internal/controller/native_base_link.go`), called in `buildFromSource` once a native build Job is created and not shed, bounded by 10 s, logging and going on after any failure. Tests: `TestLinkPlatformBaseLinksTheBaseLayersIntoTheAppRepository` (the layers only, not the base's config), `…WithoutAPlatformCopyLinksNothing`, `…StopsAtARefusedMountAndClosesItsSession`, `…RefusesThePlatformRepositoryAsATarget`, `TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository` (the builder's credential, the App's own repository, nothing for a Dockerfile build or without the push Secret).
 - t003: `TestNativePushSendsOnlyItsOwnLayersOnceThePlatformBaseIsLinked` (`lego/operator/internal/build/nativepush_zot_test.go`, `BEX_TEST_ZOT=1`, now set in `operator-test.yml`'s `checks` job). It runs the pinned Zot with the config and htpasswd `EnsureCredsFor` writes, seeds the platform copy from an anonymous upstream with `SeedPlatformBase`, links, and runs `nativePushNarration` in the pinned skopeo with the Job's own `skopeoCopyArgs` as each App. From Zot's `PUT` log: `web-a` and `web-b`'s first pushes upload only their own layers and config; the layer both images carry, which only `web-a`'s repository held, is uploaded by `web-b` (never linked); `web-c`, with no copy of its pin, uploads the base itself and its push succeeds; and `web-b`'s credential gets `403` on the platform copy. With the mount removed from `LinkPlatformBase`, the test fails (both pushes upload the base).
 - t004: below.
-- t005: [ADR060 D4](../../../docs/ADR060-build-worker-reliability-and-performance.md#d4--registry-hardening-for-the-build-path) and [ADR022 § Registry access control](../../../docs/ADR022-tenant-isolation.md#registry-access-control-w7m8) amended.
+- t005: [ADR060 D4](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d4--registry-hardening-for-the-build-path) and [ADR022 § Registry access control](../../../../docs/ADR022-tenant-isolation.md#registry-access-control-w7m8) amended.
 
 **t004: what a first push still sends.** Two apps per runtime, each built in a fresh BuildKit (the pinned `moby/buildkit:v0.30.0`, `--cpus 2`, `--opt platform=linux/amd64`, exported as the build exports, `compression=zstd`), from the native final stage's own lines: the base, the `COPY --link` of the primary's `os-release`, the source guard's `RUN`, the `COPY --link` of `/usr/local/`, `ldconfig`, Python's `bex-native-python-tools`, and an app file.
 
@@ -79,12 +79,19 @@ No layer BuildKit makes is the same in two builds, so after t002 a first push se
 
 **Point 3 of the definition of done, decided:** it stands for both runtimes. Node's production `--clear-cache` push (20.7 s against 13.8 s cached, w8-routine/478) is what its first push now sends, within 10 s. Python's extra 22 s on its first push over Node's is not in the runtime layers, which are smaller than Node's. It is in the layers its own build made (its Poetry venv, the project's `.venv` and the tools, w8-routine/m984 t001), which a cached deploy reuses and a first push sends, or in the one sample's noise. t008 therefore adds a `--clear-cache` deploy on the Python service: if the first deploy misses 10 s of the second but is within 10 s of the clear-cache one, the rest is Python's own build layers, and t008 adds a task to this milestone for them instead of closing on it.
 
+## Parked (2026-12-21)
+
+t001–t007 shipped in `de5a1eb221`. t008 is a walk on production, so it needs production to run that commit.
+
+- **Gate:** pin must carry `de5a1eb221`.
+- **Next, once it does:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`.
+
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/478](../done/478.md) on 2026-12-21 by `/loopx w8-routine`. Found in routine `cli-qa` sweep 9456 on 2026-12-21, production pin `c7652b19a3c4`, in `bex-canary`. That note has the repro, the deploys' `Uploaded in` table, and 33 public Render logs (1.7–25.0 s).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). A new user's first deploy is the first impression, and [ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) owns build-worker performance.
+- **Source:** promoted from [w8-routine/478](../../done/478.md) on 2026-12-21 by `/loopx w8-routine`. Found in routine `cli-qa` sweep 9456 on 2026-12-21, production pin `c7652b19a3c4`, in `bex-canary`. That note has the repro, the deploys' `Uploaded in` table, and 33 public Render logs (1.7–25.0 s).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). A new user's first deploy is the first impression, and [ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) owns build-worker performance.
 - **Expected outcome:** each new native service's first deploy is about 50 s faster on every runtime, with no change to its later deploys and no change to what any tenant can read.
 - **Why now:** every new native service pays it once. The cause is now known and the mechanism has been checked against the pinned Zot. The note said to promote it if the push tool had to change, and it does: the push must mount before it copies.
 - **Render parity task omitted:** the change has no REST, GraphQL, MCP or dashboard surface. The build log keeps its lines, `==> Uploading build...` and `Uploaded in …`, and only their seconds move. t008's walk reads that log as a tenant does.
 - **Severity:** minor (latency on each new service's first build, no functional effect).
-- **Related, not duplicates:** [w8-routine/m984](../blocked/m984/README.md) is the minute before the build command, while BuildKit loads and unpacks the same base. Its node-side copy does not change what the push sends. Dockerfile builds (`dockerfilePush`) push whatever public base their `FROM` names, so they are outside this milestone: `examples/hello-go`'s first push read 16 s.
+- **Related, not duplicates:** [w8-routine/m984](../m984/README.md) is the minute before the build command, while BuildKit loads and unpacks the same base. Its node-side copy does not change what the push sends. Dockerfile builds (`dockerfilePush`) push whatever public base their `FROM` names, so they are outside this milestone: `examples/hello-go`'s first push read 16 s.
