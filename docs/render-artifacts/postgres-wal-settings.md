@@ -46,10 +46,10 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `max_parallel_workers_per_gather` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
 | `max_standby_archive_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
 | `max_standby_streaming_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
-| `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/295.md) |
+| `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `max_wal_size` | 128 MB | configuration file | 128 MB | 128 MB at 1 GB | — |
 | `max_worker_processes` | 8 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
-| `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/295.md) |
+| `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `port` | 5432 | configuration file | — | 5432 | — |
 | `random_page_cost` | 1.1 | configuration file | — | 4 | [w6/310](../../.pm/w6/310.md) |
 | `shared_buffers` | 64 MB | configuration file | 64 MB | 64 MB | — |
@@ -61,7 +61,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `TimeZone` | UTC | database | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
 | `unix_socket_permissions` | 0777 | configuration file | — | 0777 | — |
 | `wal_compression` | lz4 | configuration file | off (`default`) | off; lz4 on 15 and later since [w6/293](../../.pm/w6/done/293.md) | — |
-| `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/295.md) |
+| `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/blocked/295.md) |
 | `wal_receiver_status_interval` | 10 s | configuration file | — | 10 s | — |
 | `work_mem` | 1654 kB | configuration file | — | 4 MB | [w6/310](../../.pm/w6/310.md) |
 | `wal_keep_size` | 0 | default | 0 | 0 at 1 GB | — |
@@ -70,12 +70,12 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `checkpoint_timeout` | 300 s | default | 300 s | 300 s | — |
 | `checkpoint_completion_target` | 0.9 | default | 0.9 | 0.9 | — |
 | `wal_segment_size` | 16 MB | default | 16 MB | 16 MB | — |
-| `wal_log_hints` | off | default | off | on | [w6/295](../../.pm/w6/295.md) |
+| `wal_log_hints` | off | default | off | on | [w6/295](../../.pm/w6/blocked/295.md) |
 | `full_page_writes` | on | default | on | on | — |
-| `max_replication_slots` | 10 | default | 10 | 32 | [w6/295](../../.pm/w6/295.md) |
+| `max_replication_slots` | 10 | default | 10 | 32 | [w6/315](../../.pm/w6/315.md) |
 | `superuser_reserved_connections` | 3 | default | — | 3 | — |
 | `reserved_connections` | 0 | default | — | 0 | — |
-| `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/295.md), for databases made before |
+| `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/blocked/295.md), for databases made before |
 | `pg_stat_statements.track` | top | default | — | all | [w6/314](../../.pm/w6/314.md) |
 
 ## What the settings show
