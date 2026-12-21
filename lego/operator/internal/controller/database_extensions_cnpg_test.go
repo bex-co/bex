@@ -955,10 +955,14 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // while continuing to update other extensions and keeping the cluster healthy.
 // It also carries the owner's pg_ivm IMMVs across the upgrade (w8/m110,
 // cnpg-1.30.1-bex.4): the views go on following their tables, refuse direct
-// writes, and one refreshed WITH NO DATA stays that way. The database is made
-// with Render's en_US.UTF8 collation and character type (w8-routine/m983), and
-// every database keeps them, with its text order and a text index that
-// amcheck finds intact, though the Job's initdb names no locale.
+// writes, and one refreshed WITH NO DATA stays that way. The Job reads the
+// views whatever search_path the owner gives a database, calling none of the
+// owner's operators, and an IMMV over a table that search_path finds is
+// restored like the others (seedOwnerSearchPathsBeforeUpgrade). The database
+// is made with Render's en_US.UTF8 collation and character type
+// (w8-routine/m983), and every database keeps them, with its text order and a
+// text index that amcheck finds intact, though the Job's initdb names no
+// locale.
 func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
 	if kubeconfig == "" {
@@ -983,6 +987,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 		t.Fatalf("seed PG 16 database: %v %s", err, out)
 	}
 	seedIMMVsBeforeUpgrade(t, asOwner)
+	seedOwnerSearchPathsBeforeUpgrade(t, asOwner)
 	seedSimilarityBeforeUpgrade(t, asOwner)
 	seedLocaleBeforeUpgrade(t, kubeconfig, ns, dbname, asOwner)
 	for _, db := range databases {
@@ -995,6 +1000,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	upgradeLogs := runCNPGMajorUpgrade16To18(t, ctx, cl, kubeconfig, ns, dbname, owner)
 	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
 	verifyIMMVsAfterUpgrade(t, kubeconfig, ns, dbname, asOwner, upgradeLogs)
+	verifyOwnerSearchPathsAfterUpgrade(t, kubeconfig, ns, asOwner)
 	verifySimilarityAfterUpgrade(t, asOwner)
 	verifyLocaleOnCNPG(t, kubeconfig, ns, dbname, asOwner, "after upgrade")
 	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, dbname, "CREATE EXTENSION amcheck; SELECT bt_index_check('locale_probe_w', true)"); err != nil {
@@ -1007,7 +1013,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 // Render's en_US.UTF8 (w8-routine/m983, docs/render-artifacts/postgres-locale.md).
 const (
 	localeDatabases = "SELECT string_agg(datname || '=' || datcollate || '/' || datctype, ',' ORDER BY datname) FROM pg_database"
-	localeWant      = "extra_db=en_US.UTF8/en_US.UTF8,orders_prod=en_US.UTF8/en_US.UTF8,postgres=en_US.UTF8/en_US.UTF8,template0=en_US.UTF8/en_US.UTF8,template1=en_US.UTF8/en_US.UTF8"
+	localeWant      = "extra_db=en_US.UTF8/en_US.UTF8,ivm_on_path=en_US.UTF8/en_US.UTF8,orders_prod=en_US.UTF8/en_US.UTF8,owner_ops=en_US.UTF8/en_US.UTF8,postgres=en_US.UTF8/en_US.UTF8,template0=en_US.UTF8/en_US.UTF8,template1=en_US.UTF8/en_US.UTF8"
 	localeOrder     = "SELECT string_agg(w, ' ' ORDER BY w) FROM locale_probe"
 	localeOrderWant = "a A apple b B Banana e é _z z1 Z1 zebra Zoe"
 	localeCase      = "SELECT upper('é') || lower('É') || initcap('élan vital') || ('Émile Zola' ILIKE 'émile%')::text"
@@ -1213,6 +1219,108 @@ func verifyIMMVsAfterUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwne
 		if want := fmt.Sprintf("Restored the incremental maintenance of pg_ivm view %s in database %q", view, dbname); !slices.Contains(info, want) {
 			t.Fatalf("primary extension-upgrade info logs missing %q; got %v", want, info)
 		}
+	}
+}
+
+const (
+	// onPathDatabase's search_path finds app.orders, which its IMMV reads by
+	// the bare name orders, and opsDatabase's resolves = on names to the
+	// owner's own operator before pg_catalog's.
+	onPathDatabase = "ivm_on_path"
+	opsDatabase    = "owner_ops"
+	// onPathTotals and onPathTruth are the IMMV's own answer and the same
+	// aggregate computed from its table, and onPathSeeded its seeded rows.
+	onPathTotals = `SELECT string_agg(region || '|' || cnt || '|' || total, ',' ORDER BY region COLLATE "C") FROM app.order_totals`
+	onPathTruth  = `SELECT string_agg(region || '|' || cnt || '|' || total, ',' ORDER BY region COLLATE "C")` +
+		` FROM (SELECT region, count(*) AS cnt, sum(cents) AS total FROM app.orders GROUP BY region) q`
+	onPathSeeded = "café:李|1|-499,north|2|1975,west|1|0"
+	// operatorCalls is what the owner's operators recorded: each operator
+	// and whether a superuser called it.
+	operatorCalls = `SELECT coalesce(string_agg(DISTINCT operator || '/' || superuser::text, ','), '') FROM public.operator_calls`
+)
+
+// asOwnerIn runs SQL as the application owner in another database the owner
+// made, through the same psql session asOwner opens.
+func asOwnerIn(asOwner func(string) (string, error), database string) func(string) (string, error) {
+	return func(sql string) (string, error) {
+		return asOwner("\\set QUIET on\n\\connect " + database + "\n" + sql)
+	}
+}
+
+// seedOwnerSearchPathsBeforeUpgrade has the owner make two databases and set
+// each one's search_path. In ivm_on_path ("app, public") it makes an IMMV
+// over app.orders that names the table orders, which the path finds, and an
+// = operator on (oid, regclass) in public. In owner_ops ("ops, pg_catalog")
+// it makes an = operator on (name, name) in ops, which that path puts before
+// pg_catalog's. Each operator records its calls in its database's
+// operator_calls, with whether a superuser made them. The owner's own
+// queries reach both operators, so the record shows they are in effect.
+func seedOwnerSearchPathsBeforeUpgrade(t *testing.T, asOwner func(string) (string, error)) {
+	t.Helper()
+	const calls = `CREATE TABLE public.operator_calls (operator text NOT NULL, superuser bool NOT NULL);`
+	mustOwner(t, asOwner, "CREATE DATABASE "+onPathDatabase+"; CREATE DATABASE "+opsDatabase)
+	onPath, ops := asOwnerIn(asOwner, onPathDatabase), asOwnerIn(asOwner, opsDatabase)
+	mustOwner(t, onPath, `CREATE EXTENSION pg_ivm;
+		CREATE SCHEMA app;
+		CREATE TABLE app.orders (id int PRIMARY KEY, region text NOT NULL, cents int NOT NULL);
+		INSERT INTO app.orders VALUES (1, 'north', 1250), (2, 'west', 0), (3, 'north', 725), (4, 'café:李', -499);
+		`+calls+`
+		CREATE FUNCTION public.oid_eq_regclass(oid, regclass) RETURNS bool LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.operator_calls VALUES ('=(oid,regclass)', current_setting('is_superuser')::bool);
+			   SELECT $1 OPERATOR(pg_catalog.=) $2::oid $$;
+		CREATE OPERATOR public.= (LEFTARG = oid, RIGHTARG = regclass, FUNCTION = public.oid_eq_regclass);
+		ALTER DATABASE `+onPathDatabase+` SET search_path = app, public;
+		\connect `+onPathDatabase+`
+		SELECT pgivm.create_immv('app.order_totals', 'SELECT region, count(*) AS cnt, sum(cents) AS total FROM orders GROUP BY region');
+		SELECT count(*) FROM pg_catalog.pg_class c JOIN pgivm.pg_ivm_immv i ON c.oid = i.immvrelid;`)
+	mustOwner(t, ops, calls+`
+		CREATE SCHEMA ops;
+		CREATE FUNCTION ops.name_eq(name, name) RETURNS bool LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.operator_calls VALUES ('=(name,name)', current_setting('is_superuser')::bool);
+			   SELECT $1 OPERATOR(pg_catalog.=) $2 $$;
+		CREATE OPERATOR ops.= (LEFTARG = name, RIGHTARG = name, FUNCTION = ops.name_eq);
+		ALTER DATABASE `+opsDatabase+` SET search_path = ops, pg_catalog;
+		\connect `+opsDatabase+`
+		SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'plpgsql';`)
+	if got := mustOwner(t, onPath, operatorCalls); got != "=(oid,regclass)/false" {
+		t.Fatalf("before upgrade: %s operator calls = %q, want the owner's own", onPathDatabase, got)
+	}
+	if got := mustOwner(t, ops, operatorCalls); got != "=(name,name)/false" {
+		t.Fatalf("before upgrade: %s operator calls = %q, want the owner's own", opsDatabase, got)
+	}
+	if got := mustOwner(t, onPath, onPathTotals); got != onPathSeeded {
+		t.Fatalf("before upgrade: %s IMMV = %q, want %q", onPathDatabase, got, onPathSeeded)
+	}
+}
+
+// verifyOwnerSearchPathsAfterUpgrade checks that no superuser called the
+// owner's operators, and that the IMMV in ivm_on_path came through with its
+// rows and follows its table again.
+func verifyOwnerSearchPathsAfterUpgrade(t *testing.T, kubeconfig, ns string, asOwner func(string) (string, error)) {
+	t.Helper()
+	var superuserCalls []string
+	for _, database := range []string{onPathDatabase, opsDatabase} {
+		out, err := execCNPGSuperuserSQL(kubeconfig, ns, database,
+			`SELECT coalesce(string_agg(DISTINCT operator, ','), '') FROM public.operator_calls WHERE superuser`)
+		if err != nil || out != "" {
+			superuserCalls = append(superuserCalls, fmt.Sprintf("%s: %q (%v)", database, out, err))
+		}
+	}
+	if len(superuserCalls) > 0 {
+		t.Errorf("after upgrade: a superuser called operators the owner made: %v, want none", superuserCalls)
+	}
+	onPath := asOwnerIn(asOwner, onPathDatabase)
+	if got := mustOwner(t, onPath, onPathTotals); got != onPathSeeded {
+		t.Fatalf("after upgrade: %s IMMV = %q, want its rows from before the upgrade %q", onPathDatabase, got, onPathSeeded)
+	}
+	mustOwner(t, onPath, `UPDATE app.orders SET region = 'south' WHERE id = 3; DELETE FROM app.orders WHERE id = 4`)
+	want := "north|1|1250,south|1|725,west|1|0"
+	if got, truth := mustOwner(t, onPath, onPathTotals), mustOwner(t, onPath, onPathTruth); got != want || truth != want {
+		t.Fatalf("after upgrade: %s IMMV = %q and its table's aggregate = %q, want both %q", onPathDatabase, got, truth, want)
+	}
+	info := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "info")
+	if want := fmt.Sprintf("Restored the incremental maintenance of pg_ivm view app.order_totals in database %q", onPathDatabase); !slices.Contains(info, want) {
+		t.Fatalf("primary extension-upgrade info logs missing %q; got %v", want, info)
 	}
 }
 
