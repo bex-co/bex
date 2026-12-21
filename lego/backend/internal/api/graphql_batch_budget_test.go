@@ -104,22 +104,28 @@ func errCode(r wireResult) string {
 	return code
 }
 
-// The a570 failure, at test scale: three mutations, each well inside the
-// per-document budget, sent as one Apollo batch to a server whose write
-// deadline sits just above that budget. Per-member budgets summed past the
-// write deadline and the client read nothing. With one shared deadline the
-// client reads an ordered result per member: the completed one keeps its data,
-// the one running at the deadline is WRITE_OUTCOME_UNKNOWN, and the one never
-// dispatched is OPERATION_NOT_STARTED and never ran (w4/m211).
+// The a570 failure, at test scale: three mutations sent as one Apollo batch to
+// a server whose write deadline sits just above the per-document budget.
+// Per-member budgets summed past the write deadline and the client read
+// nothing. With one shared deadline the client reads an ordered result per
+// member: the completed one keeps its data, the one running at the deadline is
+// WRITE_OUTCOME_UNKNOWN, and the one never dispatched is OPERATION_NOT_STARTED
+// and never ran (w4/m211).
+//
+// Each member's slot follows from the sleeps alone, whatever the load: the
+// first leaves most of the budget unspent, and the second, which cannot start
+// before the first ends, runs far past the deadline. Per-member budgets would
+// answer no sooner than the first plus two full budgets, after the write
+// deadline at two budgets.
 func TestGraphQLBatchSharesOneBudgetInsideTheWriteDeadline(t *testing.T) {
 	const budget = 300 * time.Millisecond
 	srv, probe := budgetServer(t, budget)
 	ts := httptest.NewUnstartedServer(srv.graphqlHandler())
-	ts.Config.WriteTimeout = budget + 400*time.Millisecond
+	ts.Config.WriteTimeout = 2 * budget
 	ts.Start()
 	defer ts.Close()
 
-	body := "[" + stepOp("first", 250) + "," + stepOp("second", 250) + "," + stepOp("third", 250) + "]"
+	body := "[" + stepOp("first", 10) + "," + stepOp("second", 3000) + "," + stepOp("third", 3000) + "]"
 	start := time.Now()
 	resp, err := ts.Client().Post(ts.URL, "application/json", strings.NewReader(body))
 	if err != nil {
@@ -143,7 +149,7 @@ func TestGraphQLBatchSharesOneBudgetInsideTheWriteDeadline(t *testing.T) {
 	if got := errCode(results[2]); got != core.CodeOperationNotStarted || !strings.Contains(results[2].Errors[0].Message, "did not start") {
 		t.Errorf("unstarted member = %+v, want %s saying it did not start", results[2], core.CodeOperationNotStarted)
 	}
-	// The second resolver finishes late, after its slot was answered; the
+	// The second resolver is still running after its slot was answered; the
 	// third must never have been entered.
 	time.Sleep(250 * time.Millisecond)
 	if got := probe.names(); strings.Join(got, ",") != "first,second" {
