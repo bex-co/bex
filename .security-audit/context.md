@@ -1,0 +1,39 @@
+# Security context: bex
+
+<!--
+The organisation context file of the vendored security-audit skill (.claude/skills/security-audit/ORG-CONTEXT-TEMPLATE.md).
+Each topic is a posture the owners accepted and recorded in .pm/DO_NOT_DO.md under its anchor: a finding whose only
+fix reverses it is an accepted residual, not open work. A packet gets at most 2 KB of topics, chosen by the words of
+its Signals: line, so keep each topic short.
+-->
+
+## onbex.co is not on the Public Suffix List (#PSL)
+
+Signals: onbex, bex_base_domain, base_domain, public_suffix, psl
+
+- Accepted residual: tenant apps share `onbex.co`, which browsers treat as one site, so an app can set a cookie for `.onbex.co` (`.pm/DO_NOT_DO.md` `#PSL`, ADR080 #8). Unsetting `BEX_BASE_DOMAIN` is no fix: it removes every app's address. Is the finding more than this cookie scope?
+
+## CI runs on GitHub-hosted runners (#CI-RUNNERS)
+
+Signals: ubuntu, github_token, workflow_dispatch, pull_request, runner
+
+- Every job runs on `ubuntu-24.04-arm`, or `ubuntu-latest` for amd64 image work (`.pm/DO_NOT_DO.md` `#CI-RUNNERS`, ADR083 §Amendment 2026-11-09, ADR019 §Decision 5). Moving jobs to self-hosted runners is no fix.
+- `scripts/github-actions-validate.sh` checks the credential boundary per job: a credentialed job rejects `pull_request`, a registry publisher without an environment is main-only with only `GITHUB_TOKEN`, production secrets sit in main-only environments. Does this job break one? That is a real finding.
+
+## OpenSandbox tenant keys are plaintext at rest (#SANDBOX-KEY-AT-REST)
+
+Signals: sandbox_tenant_key, opensandbox, osk
+
+- Accepted residual: each workspace's `osk-` key is stored in plaintext in `sandbox_tenant_keys`, and only bex-api reaches `opensandbox-server` (`.pm/DO_NOT_DO.md` `#SANDBOX-KEY-AT-REST`, ADR047, ADR090). A hash-only store would fail every sandbox call. Can anything but bex-api reach OpenSandbox or read the key?
+
+## Kratos, Hydra and OpenFGA own authentication (#AUTH-UPSTREAM)
+
+Signals: kratos, openfga, oauth, consent, challenge
+
+- Kratos owns identity, sessions, recovery and second factors; Hydra owns OAuth2 clients, grants, tokens and consent; OpenFGA owns authorization (`.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM`, ADR012). Give the upstream configuration, hook or release that fixes a finding, never a bex-side store, token or check beside theirs. Does bex code bypass an upstream decision?
+
+## Account-security gaps the owner declined (#AUTH-DECLINED)
+
+Signals: password, privileged, cliauth, logout
+
+- Accepted divergences from Render (`.pm/DO_NOT_DO.md` `#AUTH-DECLINED`, ADR018 identity, workspaces and account): an email change applies at once and leaves the new address unverified; a password change asks for no current password (Kratos's privileged session is the step-up); the dashboard lists no per-login CLI tokens. Is the finding one of these, or a defect beside them?

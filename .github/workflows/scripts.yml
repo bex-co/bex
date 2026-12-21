@@ -123,6 +123,12 @@ jobs:
       # Every maintainer skill stays out of `npx skills add bex-co/bex` (w4/729).
       - name: Skill layout guard self-test
         run: bash scripts/skill-layout-validate.test.sh
+      # A vendored skill pinned to an upstream commit in skills-lock.json is
+      # that commit's tree, unedited: bex's own text goes beside it.
+      - name: Vendored skills match skills-lock.json
+        run: node scripts/skills-lock-validate.mjs
+      - name: Vendored skills guard self-test
+        run: node --test scripts/skills-lock-validate.test.mjs
       # Agent prose stays within its context budget: conventions belong in
       # checks, and text must earn its bytes (2026-12-04 ablation).
       - name: Agent context budget
