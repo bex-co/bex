@@ -423,6 +423,8 @@ unset CI
 mkdir -p "$tmp/clistub"
 cat >"$tmp/clistub/go" <<STUB
 #!/bin/sh
+# The gofmt check's toolchain lookup, for a push that changes a Go file.
+if [ "\$*" = "env GOROOT" ]; then echo "$tmp/goroot"; exit 0; fi
 if [ "\$1" = list ]; then
   [ "\$GOWORK" = off ] || exit 1
   [ -z "\$EMPTY_LIST" ] || exit 0
@@ -701,8 +703,20 @@ deps down" ] || fail "incremental DB run must use fresh services: $(cat "$tmp/cl
 
 [ "$(sed -n 2p "$cache_file")" = "$original_time" ] || fail "incremental pass renewed reused packages"
 rebase_change docs/unrelated.md "another unrelated note"
+# An expired cache compares the push with its base instead. This push's own
+# backend change is a non-Go file (cachetest/a.txt), which runs everything.
 BEX_SHIP_GATES_CACHE_TTL=60 cli_gate remote-sim || fail "expired cache run failed: $(cat "$tmp/err")"
-grep -qxF "lego/types CI= KUBECONFIG= go test -count=1 ./..." "$tmp/cli.log" || fail "expired cache did not force a full run"
+grep -qxF "lego/types CI= KUBECONFIG= go test -count=1 ./..." "$tmp/cli.log" || fail "an expired cache with a non-Go backend change did not run in full"
+
+# With no cache at all, a push that edits one Go file runs that package and
+# its importers against its base, not the whole suite.
+rm -f "$cache_file"
+echo "// leaf edit without a cache" >>"$repo/lego/backend/internal/leaf/leaf.go"
+commit "leaf edit without a cache"
+rm -f "$tmp/cli.log"
+cli_gate HEAD~1 || fail "an uncached Go push failed: $(cat "$tmp/err")"
+[ "$(cat "$tmp/cli.log")" = "lego/backend CI= KUBECONFIG= go test -count=1 example/leaf example/unit" ] \
+  || fail "an uncached Go push ran more than its own packages: $(cat "$tmp/cli.log")"
 
 # Both suites must reach their test command before either one exits, and a
 # failure from either must still block the push after both have finished.

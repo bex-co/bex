@@ -14,6 +14,7 @@
 # limitations under the License.
 """Tests for the detached backend package selector."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -88,6 +89,28 @@ class BackendGateTests(unittest.TestCase):
                 self.assertIsNone(gate.changed_inputs("old", "new"))
         with mock.patch.object(subprocess, "check_output", return_value=b"docs/note.md\0lego/backend/pkg/x.go\0"):
             self.assertEqual(gate.changed_inputs("old", "new"), {gate.BACKEND / "pkg/x.go"})
+
+
+class CiShardTests(unittest.TestCase):
+    def test_shards_cover_every_package_once_longest_first(self):
+        names = [gate.MODULE + n for n in ("a", "b", "c", "d", "e")]
+        seconds = {"a": 10.0, "b": 6.0, "c": 5.0, "d": 4.0}
+        shards = gate.shard(names, seconds, 2)
+        self.assertEqual(sorted(sum(shards, [])), sorted(names))
+        # e has no time, so it weighs the median (5.5): a 10 | b 6, e 5.5 | c 5 onto a | d 4 onto b.
+        self.assertEqual(shards, [[gate.MODULE + n for n in ("a", "c")], [gate.MODULE + n for n in ("b", "e", "d")]])
+
+    def test_an_unrecorded_package_counts_as_the_median(self):
+        shards = gate.shard([gate.MODULE + n for n in ("new", "x", "y")], {"x": 1.0, "y": 9.0}, 2)
+        self.assertEqual(shards, [[gate.MODULE + "y"], [gate.MODULE + "new", gate.MODULE + "x"]])
+
+    def test_record_reads_go_test_output(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gate, "TIMES", Path(tmp) / "t.json"):
+            gate.record("ok  \tgithub.com/bex-co/bex/lego/backend/internal/api\t121.181s\n"
+                        "2026-12-21T02:14Z FAIL\tgithub.com/bex-co/bex/lego/backend/cmd/x 2.5s\n"
+                        "?   \tgithub.com/bex-co/bex/lego/backend/internal/none\t[no test files]\n")
+            self.assertEqual(json.loads(gate.TIMES.read_text()), {"cmd/x": 2.5, "internal/api": 121.181})
+
 
 if __name__ == "__main__":
     unittest.main()

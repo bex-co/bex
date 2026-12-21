@@ -114,7 +114,10 @@
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
 # cache and dashboard/node_modules stay warm across pushes. Passing heavy-suite
 # verdicts last BEX_SHIP_GATES_CACHE_TTL seconds (default 3600). Gate 2
-# compares the last passing backend tree to HEAD package by package. Gates
+# compares the last passing backend tree to HEAD package by package, or the
+# push's base when it has none, and runs only the changed packages and their
+# importers; a shared input (types, a migration, go.mod, ...) runs them all,
+# as does BEX_SHIP_GATES_NO_CACHE=1. Gates
 # 3, 5, 14 and 15 hash their complete input sets. Only a different commit
 # can reuse results. Same-HEAD runs and BEX_SHIP_GATES_NO_CACHE=1 run fresh.
 # A gate already running from this checkout makes the next one use a
@@ -882,7 +885,14 @@ run_backend_checks() (
   trap 'sub_interrupted=1; exit 130' INT
   trap 'sub_interrupted=1; exit 143' TERM
 
-  suite_cache_read backend last || cached_head=""
+  # Without a passing run of its own in the last hour, the gate compares the
+  # push with its base: the base's packages are CI's to prove, so only what
+  # the push changes, and what imports it, runs here. BEX_SHIP_GATES_NO_CACHE=1
+  # runs the whole suite.
+  if ! suite_cache_read backend last; then
+    cached_head="" cached_ts=""
+    [ "${BEX_SHIP_GATES_NO_CACHE:-0}" = 1 ] || cached_head=$(git merge-base "$base" "$head" 2>/dev/null || true)
+  fi
   plan=$(python3 -B scripts/backend_gate.py "$cached_head" "$head")
   stamp=""
   serial=()

@@ -12,12 +12,27 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Select backend test packages for ship-gates.sh, from the detached candidate."""
+"""Select backend test packages for ship-gates.sh, from the detached candidate.
+
+backend-test.yml splits the suite the same way (`--ci`):
+
+    python3 -B scripts/backend_gate.py --ci unit                 # packages that need no service
+    python3 -B scripts/backend_gate.py --ci integration N TOTAL  # shard N (from 1) of the rest
+    python3 -B scripts/backend_gate.py --record GO_TEST_LOG      # re-record per-package seconds
+
+The packages that need Postgres, OpenFGA, OpenBao, Loki or promtool run one at
+a time against one set of services (`go test -p 1`), so they are the slow part.
+Each integration shard gets its own services and a share of those packages,
+balanced longest-first by the seconds in backend_test_seconds.json; a package
+with no recorded time counts as the median. Every shard computes the same
+split, which covers each such package once.
+"""
 
 import json
 import os
 from pathlib import Path
 import re
+import statistics
 import subprocess
 import sys
 
@@ -27,6 +42,8 @@ BACKEND = Path("lego/backend")
 WORKFLOW = Path(".github/workflows/backend-test.yml")
 SHARED = ("lego/types/", "deploy/gitops/authz/", "lego/backend/internal/testenv/",
           "lego/backend/internal/rendertest/", "lego/backend/internal/validationcorpus/")
+TIMES = Path(__file__).resolve().parent / "backend_test_seconds.json"
+MODULE = "github.com/bex-co/bex/lego/backend/"
 GATES = {"scripts/ship-gates.sh", "scripts/backend-test-deps.sh",
          "scripts/backend_gate.py", "scripts/ci_test_inputs.py", str(WORKFLOW)}
 
@@ -142,6 +159,39 @@ def partition(packages, changes):
     return parallel, serial, reused
 
 
+def shard(names, seconds, total):
+    """Longest first onto the least loaded shard; ties go to the lower shard."""
+    recorded = [value for value in seconds.values() if value > 0]
+    default = statistics.median(recorded) if recorded else 1.0
+    weight = {name: seconds.get(name.removeprefix(MODULE), default) for name in names}
+    shards, load = [[] for _ in range(total)], [0.0] * total
+    for name in sorted(names, key=lambda name: (-weight[name], name)):
+        i = load.index(min(load))
+        shards[i].append(name)
+        load[i] += weight[name]
+    return shards
+
+
+def record(log):
+    """Per-package seconds from `go test` output (a CI log's lines will do)."""
+    found = re.findall(r"(?m)\b(?:ok|FAIL)\s+" + re.escape(MODULE) + r"(\S+)\s+([0-9.]+)s\b", log)
+    TIMES.write_text(json.dumps({name: float(value) for name, value in sorted(found)}, indent=1) + "\n")
+
+
+def ci(argv):
+    if argv == ["unit"]:
+        group = 0
+    elif argv[:1] == ["integration"] and len(argv) == 3 and 1 <= int(argv[1]) <= int(argv[2]):
+        group = int(argv[1])
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    parallel, serial, _ = partition(list_packages(), None)
+    chosen = parallel if group == 0 else shard(serial, json.loads(TIMES.read_text()), int(argv[2]))[group - 1]
+    print("\n".join(sorted(chosen)))
+    return 0
+
+
 def main(previous, head):
     changes = None
     if previous:
@@ -171,4 +221,9 @@ def main(previous, head):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--ci"]:
+        raise SystemExit(ci(sys.argv[2:]))
+    if sys.argv[1:2] == ["--record"] and len(sys.argv) == 3:
+        record(Path(sys.argv[2]).read_text())
+        raise SystemExit(0)
     main(*sys.argv[1:])

@@ -83,8 +83,8 @@ concurrency:
 
 # `make test` took about 24 minutes on one runner, 17 of them the controller
 # package's Ginkgo suite. CI runs it in parts: `checks` runs make test's code
-# generation, fmt and vet, every other test, and the drift and race checks;
-# `controller` runs the Ginkgo suite in four shards that
+# generation, fmt and vet, every other test and the drift check; `race` runs
+# the -race step; `controller` runs the Ginkgo suite in four shards that
 # hack/controller_shard.py balances by recorded spec times. deploy.yml calls
 # this workflow and still gets one result: a reusable workflow fails when any
 # of its jobs fails. `make test` stays the local entry point.
@@ -187,15 +187,6 @@ jobs:
           assets=$(ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make -s setup-envtest | tail -n1)
           test -d "$assets"
           KUBEBUILDER_ASSETS="$assets" LC_ALL=C go test -timeout 30m $(go list ./... | grep -v /e2e) -skip '^TestControllers$'
-      # w6/235: staticserver guards shared state across goroutines (streamBody,
-      # admission limiter, cache, client-key limiter), while make test runs
-      # without -race because the controller envtest package already needs a 30m
-      # deadline. Scoped here, -race adds ~2m (~120s vs ~11s without -race on
-      # arm64).
-      - name: go test -race (staticserver)
-        working-directory: lego/operator
-        run: go test -race ./internal/staticserver/...
-
   controller:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -254,3 +245,47 @@ jobs:
           test -d "$assets"
           mapfile -t focus < <(python3 -B hack/controller_shard.py "${{ matrix.shard }}" 4)
           KUBEBUILDER_ASSETS="$assets" LC_ALL=C go test -timeout 30m ./internal/controller -run '^TestControllers$' -args "${focus[@]}"
+
+  race:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: lego/operator/go.mod
+          # Hosted runners start empty: restore the module + build caches
+          # (shared by every job with the same Go version and go.sum set).
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      # One proxy.golang.org fetch failure inside `make vet` failed a deploy's
+      # test stage (run 42069264215, gomega). Fill the module cache first, with
+      # retries, so make test reads it.
+      - name: download Go modules (with retries)
+        working-directory: lego/operator
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+      # w6/235: staticserver guards shared state across goroutines (streamBody,
+      # admission limiter, cache, client-key limiter), while make test runs
+      # without -race because the controller envtest package already needs a 30m
+      # deadline. Scoped here, -race adds ~2m (~120s vs ~11s without -race on
+      # arm64).
+      - name: go test -race (staticserver)
+        working-directory: lego/operator
+        run: go test -race ./internal/staticserver/...
