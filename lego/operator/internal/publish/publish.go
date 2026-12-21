@@ -552,7 +552,8 @@ func cloneWindow(pods []corev1.Pod) (start, finish time.Time) {
 
 // userSourceExit is the exit code a publish step uses when the tenant's own
 // source is the cause: a branch, commit, submodule or repository the clone
-// cannot fetch (w32/028). No tool the steps run exits with it (EX_NOINPUT), so
+// cannot fetch (w32/028), or a root or publish directory that resolves
+// outside the checkout. No tool the steps run exits with it (EX_NOINPUT), so
 // it cannot be mistaken for a platform fault. A missing root or publish
 // directory has its own code, missingDirectoryExit.
 const userSourceExit = 66
@@ -1054,9 +1055,19 @@ const cloneStep = "clone"
 // its publish directory (Anaxagorius/S.I.R.E.#24). The publish Job installs
 // nothing itself, since that would run the tenant's install scripts with its
 // environment and secret files on the publish plane.
-var cloneDirectoryChecks = `cd "/work/$ROOT_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + doubleQuoted(renderlog.MissingRootDirectory("$ROOT_DIR")) + `" "` + doubleQuoted(renderlog.RootDirectoryCdFailure("$ROOT_DIR")) + `"
+//
+// Each directory must also resolve inside the checkout, so only the
+// repository's own files are staged: one that resolves elsewhere through a
+// committed link fails as the tenant's source, in the sentence a source
+// build's clone gives the same link (w21/m411). In-repository links, monorepo
+// roots and submodules all resolve inside it.
+var cloneDirectoryChecks = `checkout="$(cd /work && pwd -P)"
+contained() { case "$(pwd -P)/" in "$checkout"/*) ;; *) ` + failUserSource + ` "the $1 \"$2\" is a link that leaves the repository" ;; esac; }
+cd "/work/$ROOT_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + doubleQuoted(renderlog.MissingRootDirectory("$ROOT_DIR")) + `" "` + doubleQuoted(renderlog.RootDirectoryCdFailure("$ROOT_DIR")) + `"
+contained "root directory" "$ROOT_DIR"
 if [ -n "$INSTALL_HANDOVER" ] && { [ -f package.json ] || [ -f Gemfile ]; }; then fail ` + strconv.Itoa(installHandoverExit) + ` "the root directory holds a dependency manifest, so the site builds to install its dependencies"; fi
-cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + MissingDirectoryHead + `$PUBLISH_PATH` + MissingDirectoryEnd + `"`
+cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + MissingDirectoryHead + `$PUBLISH_PATH` + MissingDirectoryEnd + `"
+contained "publish directory" "$PUBLISH_PATH"`
 
 // doubleQuoted is text as the inside of a double-quoted shell word: its
 // quotes escaped, its variables expanded.

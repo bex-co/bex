@@ -292,3 +292,132 @@ func TestDirectPublishWithEmptyTokenClonesAnonymously(t *testing.T) {
 		t.Fatalf("staged index.html = %q (%v), want public-site", got, err)
 	}
 }
+
+// fixtureLinkedRepo is fixtureRepo with committed symbolic links besides the
+// files (link path → target, as the link stores it).
+func fixtureLinkedRepo(t *testing.T, dir string, files, links map[string]string) {
+	t.Helper()
+	for name, target := range links {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixtureRepo(t, dir, "main", files)
+}
+
+// directPublishFrom runs the direct publish's clone script for a fresh
+// checkout of repo with rootDir and publishPath, in its own run directory.
+func directPublishFrom(t *testing.T, repo, rootDir, publishPath string) (out, msg string, code int) {
+	t.Helper()
+	o := testOptions()
+	o.Image, o.Repo, o.Ref, o.RootDir, o.PublishPath = "", "file://"+repo, "main", rootDir, publishPath
+	return runClone(t, t.TempDir(), o)
+}
+
+// assertStagedNothing fails unless the publish staged no file for upload.
+func assertStagedNothing(t *testing.T, name, out string) {
+	t.Helper()
+	if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 {
+		t.Errorf("%s: staged %v (%v); want nothing staged", name, entries, err)
+	}
+}
+
+// A direct publish stages only the repository's own files: a publish
+// directory that resolves outside the checkout, through a committed link at
+// any step of its path, fails as the tenant's source, in the sentence a
+// source build gives the same link (w21/m411), and stages nothing.
+func TestDirectPublishRefusesPublishPathLinkOutOfRepo(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(filepath.Join(outside, "site"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "site", "index.html"), []byte("not the repository's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	fixtureLinkedRepo(t, repo, map[string]string{"index.html": "site\n", "web/index.html": "web\n"}, map[string]string{
+		"dist":     outside,
+		"web/dist": filepath.Join(outside, "site"),
+		"up":       "..",
+		"nested":   "web/../up",
+	})
+
+	for _, tc := range []struct{ name, rootDir, publishPath string }{
+		{"absolute link", "", "dist"},
+		{"link above the checkout", "", "up"},
+		{"link to a link above the checkout", "", "nested"},
+		{"link as a parent of the publish directory", "", "dist/site"},
+		{"link under the root directory", "web", "dist"},
+	} {
+		out, msg, code := directPublishFrom(t, repo, tc.rootDir, tc.publishPath)
+		want := `the publish directory "` + tc.publishPath + `" is a link that leaves the repository`
+		if code != userSourceExit || msg != want {
+			t.Errorf("%s: exit %d, message %q; want exit %d with %q", tc.name, code, msg, userSourceExit, want)
+		}
+		assertStagedNothing(t, tc.name, out)
+		if obs := failedPublishObservation(t, cloneStep, int32(code), msg); !obs.UserError || obs.Message != want {
+			t.Errorf("%s: observation = %+v, want the bare sentence flagged as a user error", tc.name, obs)
+		}
+	}
+}
+
+// A root directory that resolves outside the checkout fails the same way,
+// before its contents decide anything (a dependency manifest there would
+// otherwise hand the release over to a build).
+func TestDirectPublishRefusesRootDirLinkOutOfRepo(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(filepath.Join(outside, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"package.json", "public/index.html"} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(root, "repo")
+	fixtureLinkedRepo(t, repo, map[string]string{"index.html": "site\n"}, map[string]string{"app": outside, "up": ".."})
+
+	for _, tc := range []struct{ name, rootDir, publishPath string }{
+		{"absolute link", "app", "public"},
+		{"absolute link publishing the root", "app", "."},
+		{"link above the checkout", "up", "."},
+	} {
+		out, msg, code := directPublishFrom(t, repo, tc.rootDir, tc.publishPath)
+		want := `the root directory "` + tc.rootDir + `" is a link that leaves the repository`
+		if code != userSourceExit || msg != want {
+			t.Errorf("%s: exit %d, message %q; want exit %d with %q", tc.name, code, msg, userSourceExit, want)
+		}
+		assertStagedNothing(t, tc.name, out)
+	}
+}
+
+// Links that stay inside the checkout publish as before: a publish directory
+// or root directory that names another directory of the repository.
+func TestDirectPublishFollowsLinkInsideRepo(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	fixtureLinkedRepo(t, repo, map[string]string{"dist/index.html": "dist\n", "packages/web/build/index.html": "web\n"}, map[string]string{
+		"public":              "dist",
+		"web":                 "packages/web",
+		"web-out":             "./packages/../packages/web/build",
+		"packages/web/public": "build",
+	})
+
+	for _, tc := range []struct{ name, rootDir, publishPath, want string }{
+		{"publish directory link", "", "public", "dist\n"},
+		{"root directory link", "web", "build", "web\n"},
+		{"publish directory link under a root directory link", "web", "public", "web\n"},
+		{"link through a parent inside the repository", "", "web-out", "web\n"},
+	} {
+		out, msg, code := directPublishFrom(t, repo, tc.rootDir, tc.publishPath)
+		got, err := os.ReadFile(filepath.Join(out, "index.html"))
+		if code != 0 || err != nil || string(got) != tc.want {
+			t.Errorf("%s: exit %d (%q), index.html %q (%v); want %q staged", tc.name, code, msg, got, err, tc.want)
+		}
+	}
+}
