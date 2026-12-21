@@ -7,7 +7,10 @@ import {
   DeleteRouterKeyDocument as DeleteDocument,
   type RouterOverviewQuery,
 } from "@/graphql/definitions";
-import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
+import {
+  RESOURCE_POLL_INTERVAL_MS,
+  skipPollWhenHidden,
+} from "@/common/lib/polling";
 export type RouterOverview = NonNullable<RouterOverviewQuery["routerOverview"]>;
 export type RouterKey = RouterOverview["keys"][number];
 export type RouterKeyOptions = Omit<
@@ -23,6 +26,7 @@ export function useRouterOverview() {
     skip: !ownerId,
     fetchPolicy: "no-cache",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
+    skipPollAttempt: skipPollWhenHidden,
   });
   const [create] = useMutation(CreateDocument);
   const [update] = useMutation(UpdateDocument);

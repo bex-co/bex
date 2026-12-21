@@ -1,4 +1,5 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 
 // Cadences share a store so a table has one timer, not one timer per cell.
 // Retaining the store while idle also makes StrictMode's unsubscribe/subscribe
@@ -28,7 +29,10 @@ function createClock(intervalMs: number) {
       const age = Date.now() - now;
       if (listeners.size === 1 || age >= intervalMs || age < 0) refresh();
       if (listeners.size === 1) {
-        timer = setInterval(refresh, intervalMs);
+        // A hidden tab re-renders nothing (w36/m1148); showing it resyncs.
+        timer = setInterval(() => {
+          if (!skipPollWhenHidden()) refresh();
+        }, intervalMs);
         document.addEventListener("visibilitychange", onVisibility);
         window.addEventListener("focus", refresh);
       }
@@ -46,7 +50,7 @@ function createClock(intervalMs: number) {
 }
 
 /** Current epoch ms from one shared clock per cadence (one minute by default).
- * Visible-tab resume and focus refresh immediately after timer throttling.
+ * A hidden tab skips its ticks; visible-tab resume and focus refresh it at once.
  * Server/client text can cross a bucket boundary; callers retain their existing
  * suppressHydrationWarning on clock-derived text, as RelativeAge does. */
 export function useNow(intervalMs = 60_000): number {

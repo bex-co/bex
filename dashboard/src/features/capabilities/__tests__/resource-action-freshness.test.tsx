@@ -57,6 +57,11 @@ vi.mock("@/features/deploys/hooks/use-deploys", () => ({
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({ service: { repo: null } }),
 }));
+// The shared capability check's receipt, which every successful check renews.
+let capabilityReceipt: number | null = 1;
+vi.mock("@/features/capabilities/hooks/use-capability-receipt", () => ({
+  useCapabilityReceipt: () => capabilityReceipt,
+}));
 
 type Pending = {
   answer: (response: ApolloLink.Result) => void;
@@ -96,6 +101,7 @@ beforeEach(() => {
   workspaceId = "tea-first";
   resetAccessGenerationForTests();
   capabilityOverrides = {};
+  capabilityReceipt = 1;
   requests = [];
   vi.mocked(useCapabilities).mockImplementation(() =>
     mockCapabilities({
@@ -242,7 +248,7 @@ describe("resource action projection freshness", () => {
       },
     ]);
     mode = "hold";
-    capabilityOverrides = { checkedAt: 2 };
+    capabilityReceipt = 2;
     await act(async () => rerender());
     expect(result.current.status).toBe("checking");
     expect(pending).toHaveLength(1);
@@ -258,7 +264,8 @@ describe("resource action projection freshness", () => {
         { wrapper: Wrapper },
       );
       await waitFor(() => expect(result.current.status).toBe("ready"));
-      capabilityOverrides = { loaded: false, checkedAt: null, [failure]: true };
+      capabilityOverrides = { loaded: false, [failure]: true };
+      capabilityReceipt = null;
       rerender();
       expect(result.current.status).toBe("unavailable");
     },
@@ -527,9 +534,9 @@ describe("confirmation recheck leases", () => {
       const binding = result.current.pending;
       capabilityOverrides = {
         loaded: false,
-        checkedAt: null,
         ...(gap === "checking" ? { loading: true } : { [gap]: true }),
       };
+      capabilityReceipt = null;
       rerender();
       expect(result.current.pending).toBe(binding);
       expect(result.current.isIntentCurrent(binding)).toBe(true);

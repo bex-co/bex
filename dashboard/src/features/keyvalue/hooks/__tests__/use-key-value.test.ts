@@ -57,4 +57,20 @@ describe("useKeyValue", () => {
       refetch.mock.invocationCallOrder[0],
     );
   });
+
+  // w36/m1148: the detail layout memoizes its context on this refetch.
+  it("keeps refetch's identity across a re-render", () => {
+    mockUseQuery.mockReturnValue({
+      data: settledKeyValue(),
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(),
+      startPolling: vi.fn(),
+      stopPolling: vi.fn(),
+    });
+    const { result, rerender } = renderHook(() => useKeyValue("kv"));
+    const first = result.current.refetch;
+    rerender();
+    expect(result.current.refetch).toBe(first);
+  });
 });

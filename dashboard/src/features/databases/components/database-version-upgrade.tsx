@@ -26,7 +26,10 @@ import {
   aroundPlaceholder,
 } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
-import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
+import {
+  RESOURCE_POLL_INTERVAL_MS,
+  skipPollWhenHidden,
+} from "@/common/lib/polling";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
@@ -166,6 +169,7 @@ function usePitrReady(id: string, enabled: boolean) {
       fetchPolicy: "cache-and-network",
       errorPolicy: "all",
       skip: !enabled,
+      skipPollAttempt: skipPollWhenHidden,
     },
   );
   const info = data?.databaseRecoveryInfo;

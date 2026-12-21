@@ -26,7 +26,7 @@ import {
   NO_APPENDED,
   type AppendedPages,
 } from "@/common/lib/appended-pages";
-import { skipPollWhenHidden } from "@/common/lib/polling";
+import { everyShownInterval, skipPollWhenHidden } from "@/common/lib/polling";
 import {
   rangeStart,
   isActiveSandbox,
@@ -61,14 +61,15 @@ export type ImageSourceRow =
 
 /**
  * The start of the selected range, its "now" re-anchored every minute while
- * live, so a poll's question changes at most once a minute.
+ * live, so a poll's question changes at most once a minute. A hidden tab
+ * keeps its anchor (w36/m1148); showing it re-anchors only if a minute was
+ * missed, so a brief alt-tab asks nothing new.
  */
 function useRangeStart(range: TimeRange, live: boolean): string | undefined {
   const [anchor, setAnchor] = useState(() => Date.now());
   useEffect(() => {
     if (!live || range === "all") return;
-    const id = setInterval(() => setAnchor(Date.now()), 60_000);
-    return () => clearInterval(id);
+    return everyShownInterval(() => setAnchor(Date.now()), 60_000);
   }, [live, range]);
   return rangeStart(range, anchor);
 }
@@ -342,6 +343,7 @@ export function useGroupSnapshots(q: GroupSnapshotsQuery) {
     },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
+    skipPollAttempt: skipPollWhenHidden,
   });
   const page = query.data?.sandboxSnapshotsForGroup;
   const snapshots = useMemo(() => page?.snapshots ?? [], [page]);
@@ -418,6 +420,7 @@ export function useGroupImageSources(
     },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
+    skipPollAttempt: skipPollWhenHidden,
   });
   const page = query.data?.sandboxBuildSources;
   const sources = useMemo(() => page?.sources ?? [], [page]);

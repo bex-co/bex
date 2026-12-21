@@ -86,7 +86,7 @@ describe("useResourceLimits", () => {
       expect.anything(),
       expect.objectContaining({
         variables: { ownerId: "tea-1" },
-        pollInterval: 15_000,
+        pollInterval: 60_000,
       }),
     );
   });

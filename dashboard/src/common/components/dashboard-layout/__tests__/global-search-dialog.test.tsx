@@ -30,41 +30,61 @@ const lists = vi.hoisted(() => ({
   blueprints: { rows: [] as object[], loading: false },
   buildSources: { rows: [] as object[], loading: false },
 }));
+// The options each polling list hook was last read with.
+const pollOptions = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: lists.services.rows,
-    loading: lists.services.loading,
-  }),
+  useServices: (options?: unknown) => {
+    pollOptions.set("useServices", options);
+    return {
+      services: lists.services.rows,
+      loading: lists.services.loading,
+    };
+  },
 }));
 vi.mock("@/features/databases/hooks/use-databases", () => ({
-  useDatabases: () => ({
-    databases: lists.databases.rows,
-    loading: lists.databases.loading,
-  }),
+  useDatabases: (options?: unknown) => {
+    pollOptions.set("useDatabases", options);
+    return {
+      databases: lists.databases.rows,
+      loading: lists.databases.loading,
+    };
+  },
 }));
 vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
-  useKeyValues: () => ({
-    keyValues: lists.keyValues.rows,
-    loading: lists.keyValues.loading,
-  }),
+  useKeyValues: (options?: unknown) => {
+    pollOptions.set("useKeyValues", options);
+    return {
+      keyValues: lists.keyValues.rows,
+      loading: lists.keyValues.loading,
+    };
+  },
 }));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
-  useProjects: () => ({
-    projects: lists.projects.rows,
-    loading: lists.projects.loading,
-  }),
+  useProjects: (options?: unknown) => {
+    pollOptions.set("useProjects", options);
+    return {
+      projects: lists.projects.rows,
+      loading: lists.projects.loading,
+    };
+  },
 }));
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
-  useEnvGroups: () => ({
-    groups: lists.envGroups.rows,
-    loading: lists.envGroups.loading,
-  }),
+  useEnvGroups: (options?: unknown) => {
+    pollOptions.set("useEnvGroups", options);
+    return {
+      groups: lists.envGroups.rows,
+      loading: lists.envGroups.loading,
+    };
+  },
 }));
 vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
-  useBlueprints: () => ({
-    blueprints: lists.blueprints.rows,
-    loading: lists.blueprints.loading,
-  }),
+  useBlueprints: (options?: unknown) => {
+    pollOptions.set("useBlueprints", options);
+    return {
+      blueprints: lists.blueprints.rows,
+      loading: lists.blueprints.loading,
+    };
+  },
 }));
 vi.mock("@/features/build-sources/hooks/use-build-sources-list", () => ({
   useBuildSourcesList: () => ({
@@ -92,6 +112,7 @@ const SERVICES = [
 
 beforeEach(() => {
   navigate.mockReset();
+  pollOptions.clear();
   role.admin = true;
   flags.agents = true;
   flags.router = true;
@@ -119,6 +140,20 @@ describe("GlobalSearchDialog", () => {
     // dialog to document.body, so query the whole document, not the root.
     expect(document.querySelector(".lucide-clock")).not.toBeNull();
     expect(document.querySelector(".lucide-globe-2")).toBeNull();
+  });
+
+  // w36/m1148: opening the palette starts no background poll; each list is
+  // read once beside the page's own polling readers.
+  it("reads every resource list without polling", () => {
+    render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    expect(Object.fromEntries(pollOptions)).toEqual({
+      useServices: { poll: false },
+      useDatabases: { poll: false },
+      useKeyValues: { poll: false },
+      useProjects: { poll: false },
+      useEnvGroups: { poll: false },
+      useBlueprints: { poll: false },
+    });
   });
 
   // w21/031: the palette's pages come from the sidebar's own list behind the
@@ -529,7 +564,10 @@ describe("GlobalSearchDialog", () => {
           id: "bds-1",
           name: "monorepo-api",
           kind: "git",
-          git: { repoUrl: "https://github.com/acme/payments", branch: "release" },
+          git: {
+            repoUrl: "https://github.com/acme/payments",
+            branch: "release",
+          },
           image: null,
         },
         {

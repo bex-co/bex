@@ -178,23 +178,30 @@ function ServiceMetrics({
       ? `${serviceBaseForType(service.type)}/${serviceId}/logs`
       : undefined;
   const emptyKind = serviceMetricsEmptyKind(service, openedAtMs);
-  const chartEmpty: ChartEmptyState =
-    emptyKind === "new"
-      ? {
-          title: t("metrics.emptyNewServiceTitle"),
-          body: t("metrics.emptyNewServiceBody"),
-        }
-      : emptyKind === "suspended"
-        ? { title: t("metrics.emptySuspended") }
-        : {
-            title:
-              range.id === "custom"
-                ? customWindow
-                  ? t("metrics.chartEmptyRange.custom", { range: customWindow })
-                  : t("metrics.chartEmpty")
-                : t(`metrics.chartEmptyRange.${range.id}`),
-            showClock: true,
-          };
+  // Memoized: every chart reads it, and the live window re-renders the page
+  // on each tick (w36/m1148).
+  const chartEmpty = useMemo<ChartEmptyState>(
+    () =>
+      emptyKind === "new"
+        ? {
+            title: t("metrics.emptyNewServiceTitle"),
+            body: t("metrics.emptyNewServiceBody"),
+          }
+        : emptyKind === "suspended"
+          ? { title: t("metrics.emptySuspended") }
+          : {
+              title:
+                range.id === "custom"
+                  ? customWindow
+                    ? t("metrics.chartEmptyRange.custom", {
+                        range: customWindow,
+                      })
+                    : t("metrics.chartEmpty")
+                  : t(`metrics.chartEmptyRange.${range.id}`),
+              showClock: true,
+            },
+    [emptyKind, range.id, customWindow, t],
+  );
 
   // Render's cron job Metrics page (`CronJobMetrics`, read from its public
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound

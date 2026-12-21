@@ -246,6 +246,9 @@ export interface UseUsageResult {
   error: Error | undefined;
 }
 
+/** How often the Usage page re-reads its usage and limits. */
+export const USAGE_POLL_INTERVAL_MS = 60_000;
+
 export function useUsage(
   period?: string,
   { skip = false }: { skip?: boolean } = {},
@@ -264,7 +267,7 @@ export function useUsage(
     // `skip`: the caller's role may not view billing details (w9/m620), so
     // the read would only be refused, and each refusal audited.
     skip: !resolved || skip,
-    pollInterval: 60_000,
+    pollInterval: USAGE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
     fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",

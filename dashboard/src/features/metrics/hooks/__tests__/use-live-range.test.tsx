@@ -227,3 +227,82 @@ describe("useLiveRange while paused (w4/399)", () => {
     expect(paused.result.current.endTime).not.toBe(frozen);
   });
 });
+
+// w36/m1148: every tick of a relative window is a new bounds pair, so a
+// hidden tab ticking on would refetch every chart on the page in the
+// background. It ticks only while shown, and catches up once shown.
+describe("useLiveRange in a hidden tab (w36/m1148)", () => {
+  const setHidden = (hidden: boolean) => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(
+      hidden ? "hidden" : "visible",
+    );
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  };
+  const renderCounted = () => {
+    let renders = 0;
+    const hook = renderHook(() => {
+      renders++;
+      return useLiveRange(relative);
+    });
+    return { ...hook, renders: () => renders };
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("holds the window still while hidden and moves it to the show time", () => {
+    const { result, renders } = renderCounted();
+    setHidden(true);
+    const before = renders();
+    act(() => vi.advanceTimersByTime(65_000));
+    expect(renders()).toBe(before);
+    expect(result.current.endTime).toBe("2026-10-02T12:00:00.000Z");
+
+    setHidden(false);
+    expect(result.current.endTime).toBe("2026-10-02T12:01:05.000Z");
+    expect(vi.getTimerCount()).toBe(1);
+    // The cadence restarts from the show-time sample.
+    act(() => vi.advanceTimersByTime(14_999));
+    expect(result.current.endTime).toBe("2026-10-02T12:01:05.000Z");
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current.endTime).toBe("2026-10-02T12:01:20.000Z");
+  });
+
+  it("catches up a throttled tab whose ticks never fired", () => {
+    const { result } = renderCounted();
+    setHidden(true);
+    // A background browser can deliver no timer callback at all.
+    vi.setSystemTime(new Date("2026-10-02T12:05:00.000Z"));
+    setHidden(false);
+    expect(result.current.endTime).toBe("2026-10-02T12:05:00.000Z");
+  });
+
+  it("leaves the window alone across a brief alt-tab", () => {
+    const { result, renders } = renderCounted();
+    act(() => vi.advanceTimersByTime(5_000));
+    setHidden(true);
+    act(() => vi.advanceTimersByTime(3_000));
+    const before = renders();
+    setHidden(false);
+    expect(renders()).toBe(before);
+    expect(result.current.endTime).toBe("2026-10-02T12:00:00.000Z");
+    act(() => vi.advanceTimersByTime(7_000));
+    expect(result.current.endTime).toBe("2026-10-02T12:00:15.000Z");
+  });
+
+  it("stops listening for visibility on unmount", () => {
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    const { unmount } = renderCounted();
+    const listener = added.mock.calls.find(
+      ([event]) => event === "visibilitychange",
+    )?.[1];
+    expect(listener).toBeDefined();
+    unmount();
+    expect(removed).toHaveBeenCalledWith("visibilitychange", listener);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

@@ -1,5 +1,5 @@
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Copy, Plus, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
@@ -21,6 +21,7 @@ import {
   DialogDescription,
 } from "@/common/components/ui/dialog";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useRouterOverview,
@@ -69,11 +70,7 @@ export function RouterContent({
 }: RouterContentProps) {
   const { t, i18n } = useTranslations();
   const [editing, setEditing] = useState<RouterKey | "new" | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow(30_000);
   const pending = Boolean(loading && !overview);
   // The viewer's zone is unknown to the server, so a time is shown only after
   // hydration: formatting it during the server pass bakes in the container's

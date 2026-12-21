@@ -78,4 +78,20 @@ describe("useWebhook", () => {
       }),
     );
   });
+
+  // w36/m1148: the webhook layout hands this result to every page through its
+  // context, so an unchanged poll keeps its identity.
+  it("keeps its result's identity while the query's answer is unchanged", () => {
+    const answer = {
+      data: undefined,
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    vi.mocked(useQuery).mockReturnValue(answer as never);
+    const { result, rerender } = renderHook(() => useWebhook("whk-1"));
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+  });
 });

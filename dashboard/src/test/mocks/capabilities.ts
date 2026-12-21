@@ -41,7 +41,6 @@ export function mockCapabilities(
     stale: false,
     unavailable: false,
     generation: 1,
-    checkedAt: 1,
     allows: () => true,
     denied: () => false,
     reasonKey: () => undefined,

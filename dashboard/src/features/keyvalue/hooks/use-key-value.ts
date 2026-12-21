@@ -1,7 +1,11 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { KeyValueDocument } from "@/graphql/definitions";
-import { eagerRefetch, useConvergingPoll } from "@/common/lib/polling";
+import {
+  eagerRefetch,
+  skipPollWhenHidden,
+  useConvergingPoll,
+} from "@/common/lib/polling";
 import { toKeyValueView, isConverging } from "@/features/keyvalue/lib/status";
 import type { KeyValueView } from "@/features/keyvalue/types";
 
@@ -36,7 +40,12 @@ export function useKeyValue(
 ): UseKeyValueResult {
   const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
     KeyValueDocument,
-    { variables: { id }, fetchPolicy: "cache-first", errorPolicy: "all" },
+    {
+      variables: { id },
+      fetchPolicy: "cache-first",
+      errorPolicy: "all",
+      skipPollAttempt: skipPollWhenHidden,
+    },
   );
 
   const keyValue = useMemo(
@@ -54,10 +63,16 @@ export function useKeyValue(
     poll,
   );
 
+  // Stable, so the detail layout's memoized context holds (w36/m1148).
+  const refetchNow = useCallback(
+    () => eagerRefetch(startPolling, refetch),
+    [startPolling, refetch],
+  );
+
   return {
     keyValue,
     loading,
     error,
-    refetch: () => eagerRefetch(startPolling, refetch),
+    refetch: refetchNow,
   };
 }

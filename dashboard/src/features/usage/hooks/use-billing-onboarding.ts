@@ -14,7 +14,10 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
-import { skipPollWhenHidden } from "@/common/lib/polling";
+import {
+  RESOURCE_POLL_INTERVAL_MS,
+  skipPollWhenHidden,
+} from "@/common/lib/polling";
 import { toast } from "sonner";
 import {
   BillingReadinessDocument,
@@ -114,7 +117,10 @@ export function billingReturnURL(
 
 export function useBillingOnboarding({
   active = true,
-  pollInterval = 15_000,
+  // The billing and plan pages' baseline; a surface waiting on a card binds
+  // passes useBillingConfirmPoll's cadence (w22/101). Each read waits on
+  // Stripe (w36/m1148).
+  pollInterval = RESOURCE_POLL_INTERVAL_MS,
   checkoutTarget = "same-tab",
   returnPath = DEFAULT_BILLING_RETURN_PATH,
 }: UseBillingOnboardingOptions = {}): UseBillingOnboardingResult {

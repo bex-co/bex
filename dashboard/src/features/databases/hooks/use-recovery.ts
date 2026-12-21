@@ -131,6 +131,7 @@ export function useRecovery(id: string) {
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     skip: !enabled || recoveryInfoUnavailable,
+    skipPollAttempt: skipPollWhenHidden,
   });
   const {
     data: exportsData,

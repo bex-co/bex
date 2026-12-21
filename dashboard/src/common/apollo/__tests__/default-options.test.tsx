@@ -1,7 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider, useLazyQuery, useQuery } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
@@ -30,19 +30,28 @@ const environment = {
   ipAllowListEntries: [],
 };
 
-function client(defaultOptions?: typeof apolloDefaultOptions) {
+function client(
+  defaultOptions?: typeof apolloDefaultOptions,
+  onRequest?: () => void,
+) {
+  const answers = new MockLink([
+    {
+      request: {
+        query: EnvironmentsDocument,
+        variables: { projectId: "prj-1" },
+      },
+      result: { data: { environments: [environment] } },
+      maxUsageCount: Number.POSITIVE_INFINITY,
+    },
+  ]);
   return new ApolloClient({
     cache: new InMemoryCache(),
-    link: new MockLink([
-      {
-        request: {
-          query: EnvironmentsDocument,
-          variables: { projectId: "prj-1" },
-        },
-        result: { data: { environments: [environment] } },
-        maxUsageCount: Number.POSITIVE_INFINITY,
-      },
-    ]),
+    link: onRequest
+      ? new ApolloLink((operation, forward) => {
+          onRequest();
+          return forward(operation);
+        }).concat(answers)
+      : answers,
     ...(defaultOptions ? { defaultOptions } : {}),
   });
 }
@@ -190,4 +199,48 @@ describe("apolloDefaultOptions (w1/m153)", () => {
 
     expect(seen).toContain(true);
   });
+});
+
+// w36/m1148: a background tab sends no poll, whether a query polls through
+// `pollInterval` or `startPolling`, even one that names no gate of its own.
+describe("apolloDefaultOptions in a hidden tab (w36/m1148)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const sleep = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each(["pollInterval", "startPolling"] as const)(
+    "a query polled through %s sends nothing while hidden and resumes once shown",
+    async (via) => {
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      let sent = 0;
+      const apollo = client(apolloDefaultOptions, () => sent++);
+      const { result } = renderHook(
+        () =>
+          useQuery(EnvironmentsDocument, {
+            variables: { projectId: "prj-1" },
+            fetchPolicy: "network-only",
+            ...(via === "pollInterval" ? { pollInterval: 20 } : {}),
+          }),
+        { wrapper: wrapperFor(apollo) },
+      );
+      if (via === "startPolling") {
+        await waitFor(() => expect(result.current.data).toBeDefined());
+        act(() => result.current.startPolling(20));
+      }
+      await waitFor(() => expect(sent).toBeGreaterThanOrEqual(3));
+
+      hidden.mockReturnValue(true);
+      await act(() => sleep(60)); // a request already in flight lands
+      const whileHidden = sent;
+      await act(() => sleep(200)); // ten poll intervals
+      expect(sent).toBe(whileHidden);
+
+      hidden.mockReturnValue(false);
+      await waitFor(() => expect(sent).toBeGreaterThan(whileHidden));
+      result.current.stopPolling();
+    },
+  );
 });

@@ -50,4 +50,20 @@ describe("useDatabase", () => {
     expect(startPolling).toHaveBeenCalledWith(3000);
     expect(refetch).toHaveBeenCalledOnce();
   });
+
+  // w36/m1148: the detail layout memoizes its context on this refetch.
+  it("keeps refetch's identity across a re-render", () => {
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+      startPolling: vi.fn(),
+      stopPolling: vi.fn(),
+    });
+    const { result, rerender } = renderHook(() => useDatabase("db"));
+    const first = result.current.refetch;
+    rerender();
+    expect(result.current.refetch).toBe(first);
+  });
 });

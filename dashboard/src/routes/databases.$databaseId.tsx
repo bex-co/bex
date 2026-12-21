@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { PageScroll } from "@/common/components/page-frame";
 import {
   Outlet,
@@ -159,6 +160,12 @@ function DatabaseDetailLayout({
     routePending ? null : loaded?.ownerId,
   );
   const database = adopting || routePending ? null : loaded;
+  // Memoized, so a layout re-render (a poll, a banner) re-renders only the
+  // pages whose detail changed (w36/m1148).
+  const detail = useMemo(
+    () => (database ? { database, refetch, lifecycle } : null),
+    [database, refetch, lifecycle],
+  );
 
   // A dead id keeps its URL and draws Render's Page not found; a refused read
   // draws Access denied and any other failure "An error occurred", so an
@@ -245,8 +252,8 @@ function DatabaseDetailLayout({
                 {t(pageLabelKey)}
               </PageHeading>
             ) : null}
-            {database ? (
-              <DatabaseDetailProvider value={{ database, refetch, lifecycle }}>
+            {detail ? (
+              <DatabaseDetailProvider value={detail}>
                 <Outlet />
               </DatabaseDetailProvider>
             ) : (

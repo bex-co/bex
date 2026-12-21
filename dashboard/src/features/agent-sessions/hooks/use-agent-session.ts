@@ -43,10 +43,14 @@ export function useAgentSession(id: string): UseAgentSessionResult {
 
   // A sidebar or tree poll can settle the normalized row before this query
   // receives the matching outcome, retry details and cost. Keep the next
-  // fast read until the two states agree.
+  // fast read until the two states agree. A session the answer does not find
+  // (deleted, or not the caller's) has nothing converging, so it reads at the
+  // baseline rather than every 5s (w36/m1148).
   const active =
-    !session?.isTerminal ||
-    (session.outcome != null && session.outcome.state !== session.state);
+    data === undefined ||
+    (session !== null &&
+      (!session.isTerminal ||
+        (session.outcome != null && session.outcome.state !== session.state)));
   useEffect(() => {
     if (!id) return;
     startPolling(

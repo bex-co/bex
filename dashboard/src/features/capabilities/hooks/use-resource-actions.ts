@@ -16,6 +16,7 @@ import {
 } from "@/features/capabilities/api/query-projection";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useCapabilityReceipt } from "@/features/capabilities/hooks/use-capability-receipt";
 import { getAccessGeneration } from "@/features/capabilities/lib/access-generation";
 import { snapshotIsFresh } from "@/features/capabilities/lib/capability-policy";
 import {
@@ -51,7 +52,8 @@ function useProjection(
   const { currentWorkspaceId: workspaceId } = useWorkspace();
   const capabilities = useCapabilities();
   const client = useApolloClient();
-  const { generation, checkedAt } = capabilities;
+  const { generation } = capabilities;
+  const checkedAt = useCapabilityReceipt();
   const eligible =
     capabilities.loaded && !capabilities.stale && !capabilities.unavailable;
   const lease = useMemo(
@@ -131,7 +133,7 @@ function useProjection(
     [evaluate, settle],
   );
 
-  // The provider's shared focus/reconnect/poll lifecycle supplies checkedAt.
+  // The provider's shared focus/reconnect/poll lifecycle renews checkedAt.
   // Its expiry disables these results too, without adding one timer per row.
   useEffect(() => {
     void evaluate(settle, { announce: false });

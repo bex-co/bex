@@ -122,6 +122,26 @@ describe("PaymentSetupGate", () => {
     expect(query.calls.every((call) => call.skip === true)).toBe(true);
   });
 
+  // w36/m1148: a non-manager's read is a refused, audited Stripe lookup, so
+  // the gate asks nothing until capabilities have answered.
+  it.each([
+    ["still checking", { loading: true, loaded: false }],
+    ["unavailable", { unavailable: true, loaded: false }],
+  ])(
+    "asks nothing while capabilities are %s, and renders the app",
+    async (_name, overrides) => {
+      vi.mocked(useCapabilities).mockReturnValue(mockCapabilities(overrides));
+      query.data = {
+        workspaceBillingReadiness: { paymentMethodOnboardingRequired: true },
+      };
+      const { router } = renderGate();
+      expect(await screen.findByText("App content")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe("/");
+      expect(query.calls.length).toBeGreaterThan(0);
+      expect(query.calls.every((call) => call.skip === true)).toBe(true);
+    },
+  );
+
   it("waits for a workspace before asking", async () => {
     workspace.id = null;
     query.data = {

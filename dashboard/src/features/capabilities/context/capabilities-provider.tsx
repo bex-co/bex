@@ -73,8 +73,6 @@ export interface Capabilities {
   unavailable: boolean;
   /** Identity/workspace/access generation; obsolete responses must ignore. */
   generation: number;
-  /** Receipt of the current successful evaluation; never renewed by rendering. */
-  checkedAt: number | null;
   allows: (action: CapabilityAction) => boolean;
   denied: (action: CapabilityAction) => boolean;
   /** Locale key for disable-with-reason / recovery copy, or undefined. */
@@ -87,17 +85,51 @@ type RefreshReason = "poll" | "focus" | "reconnect" | "manual" | "workspace";
 
 type Eligibility = { state: CapabilityState; generation: number };
 
+type InFlightCheck = {
+  controller: AbortController;
+  reason: RefreshReason;
+  /** Still the newest check for the current workspace and access generation. */
+  current: () => boolean;
+};
+
 const NO_ELIGIBILITY: Eligibility = {
   state: checkingCapabilities,
   generation: -1,
 };
 
 const CapabilitiesContext = createContext<Capabilities | null>(null);
+// Every successful check renews the receipt, an unchanged answer too, so it
+// lives in its own context: a 25s poll that confirms the same role and grants
+// re-renders only its readers (useCapabilityReceipt), not every gated control
+// (w36/m1148).
+const CapabilityReceiptContext = createContext<number | null>(null);
+
+/** The same decision: one workspace, role and outcome for every action. */
+function sameAnswer(a: CapabilityState, b: CapabilityState): boolean {
+  if (a === b) return true;
+  if (a.status !== "ready" || b.status !== "ready") return false;
+  return (
+    a.snapshot.workspaceId === b.snapshot.workspaceId &&
+    a.snapshot.role === b.snapshot.role &&
+    CAPABILITY_ACTIONS.every(
+      (action) => a.snapshot.grants[action] === b.snapshot.grants[action],
+    )
+  );
+}
+
+/**
+ * When a shown state is judged. The provider shows a ready state only while
+ * its receipt is fresh, and an unchanged answer keeps the snapshot it first
+ * arrived with, so its grants are judged at their own receipt rather than at
+ * a later clock.
+ */
+function judgedAt(state: CapabilityState): number {
+  return state.status === "ready" ? state.snapshot.receivedAt : 0;
+}
 
 function booleansFrom(
   state: CapabilityState,
   workspaceId: string | null,
-  now: number,
 ): Pick<
   Capabilities,
   | "canView"
@@ -112,7 +144,7 @@ function booleansFrom(
   | "canViewActivity"
 > {
   const flag = (key: CapabilityBoolean) =>
-    allowsAction(state, workspaceId, actionForBoolean(key), now);
+    allowsAction(state, workspaceId, actionForBoolean(key), judgedAt(state));
   return {
     canView: flag("canView"),
     canViewLogs: flag("canViewLogs"),
@@ -141,8 +173,11 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     getAccessGeneration,
   );
 
+  // `state` and `renderedEligibility` keep their identity through a check that
+  // confirms the same answer; `receipt` alone moves then. `receipt` is when the
+  // newest successful answer arrived, null once 30s pass without a newer one.
   const [state, setState] = useState<CapabilityState>(checkingCapabilities);
-  const [clock, setClock] = useState(() => Date.now());
+  const [receipt, setReceipt] = useState<number | null>(null);
   const lastResolved = useRef<CapabilityState>(checkingCapabilities);
   // The access generation `lastResolved` was decided under, so a denial never
   // outlives the identity or role change that bumped it.
@@ -154,10 +189,15 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     useState<Eligibility>(NO_ELIGIBILITY);
   const setEligibility = useCallback((next: Eligibility) => {
     eligibility.current = next;
-    setRenderedEligibility(next);
+    setRenderedEligibility((previous) =>
+      previous.generation === next.generation &&
+      sameAnswer(previous.state, next.state)
+        ? previous
+        : next,
+    );
   }, []);
   const workspaceRef = useRef(currentWorkspaceId);
-  const inFlight = useRef<AbortController | null>(null);
+  const inFlight = useRef<InFlightCheck | null>(null);
   const refreshRef = useRef<(reason: RefreshReason) => Promise<void>>(
     async () => undefined,
   );
@@ -175,6 +215,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     setScope({ workspaceId: currentWorkspaceId, generation });
     setState(checkingCapabilities);
     setRenderedEligibility(NO_ELIGIBILITY);
+    setReceipt(null);
   }
 
   const refresh = useCallback(
@@ -184,6 +225,19 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         lastResolved.current = checkingCapabilities;
         setEligibility(NO_ELIGIBILITY);
         setState(checkingCapabilities);
+        return;
+      }
+
+      // A tab's return fires visibilitychange and focus back to back. The
+      // second joins the check the first began, which has already withdrawn
+      // eligibility, rather than aborting it and asking again (w36/m1148).
+      const running = inFlight.current;
+      if (
+        reason === "focus" &&
+        running !== null &&
+        running.reason !== "poll" &&
+        running.current()
+      ) {
         return;
       }
 
@@ -198,14 +252,15 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         if (reason !== "poll") setState(checkingCapabilities);
       }
 
-      inFlight.current?.abort();
+      inFlight.current?.controller.abort();
       const ac = new AbortController();
-      inFlight.current = ac;
       const leaseGeneration = getAccessGeneration();
       const current = () =>
         !ac.signal.aborted &&
         leaseGeneration === getAccessGeneration() &&
         workspaceRef.current === workspaceId;
+      const check: InFlightCheck = { controller: ac, reason, current };
+      inFlight.current = check;
 
       const wantFresh =
         reason !== "poll" || lastResolved.current.status !== "ready";
@@ -272,8 +327,8 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           state: next,
           generation: getAccessGeneration(),
         });
-        setState(next);
-        setClock(Date.now());
+        setState((previous) => (sameAnswer(previous, next) ? previous : next));
+        setReceipt(next.snapshot.receivedAt);
       } catch {
         if (ac.signal.aborted || !current()) return;
         setEligibility({
@@ -282,7 +337,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         });
         setState(unavailableCapabilities);
       } finally {
-        if (inFlight.current === ac) inFlight.current = null;
+        if (inFlight.current === check) inFlight.current = null;
       }
     },
     [client, setEligibility],
@@ -297,7 +352,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     lastResolved.current = checkingCapabilities;
     void refreshRef.current("workspace");
-    return () => inFlight.current?.abort();
+    return () => inFlight.current?.controller.abort();
   }, [currentWorkspaceId, generation]);
 
   useEffect(() => {
@@ -327,50 +382,50 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     };
   }, [currentWorkspaceId]);
 
+  // Each receipt rearms the expiry, so an answer every poll confirms stays
+  // fresh, and one that is not confirmed within 30s expires.
   useEffect(() => {
-    if (state.status !== "ready") return;
+    if (receipt === null) return;
     const timeout = window.setTimeout(
-      () => setClock(Date.now()),
-      Math.max(
-        0,
-        state.snapshot.receivedAt + CAPABILITY_FRESHNESS_MS - Date.now(),
-      ),
+      () => setReceipt((current) => (current === receipt ? null : current)),
+      Math.max(0, receipt + CAPABILITY_FRESHNESS_MS - Date.now()),
     );
     return () => window.clearTimeout(timeout);
-  }, [state]);
+  }, [receipt]);
 
   const workspaceId = currentWorkspaceId;
+  const fresh = receipt !== null;
   // Presentation follows `state` (including unavailable). Action eligibility is
   // gated separately via eligibility so a failed refresh expires allows()
   // without pretending the role changed.
   const resolved: CapabilityState = !workspaceId
     ? checkingCapabilities
     : state.status === "ready" &&
-        (state.snapshot.workspaceId !== workspaceId ||
-          clock - state.snapshot.receivedAt >= CAPABILITY_FRESHNESS_MS)
+        (state.snapshot.workspaceId !== workspaceId || !fresh)
       ? checkingCapabilities
       : state;
 
-  const flags = booleansFrom(
+  const presented =
     renderedEligibility.generation === generation
       ? renderedEligibility.state
-      : checkingCapabilities,
-    workspaceId,
-    clock,
+      : checkingCapabilities;
+  const flags = useMemo(
+    () => booleansFrom(fresh ? presented : checkingCapabilities, workspaceId),
+    [fresh, presented, workspaceId],
   );
   const loaded =
     resolved.status === "ready" &&
     workspaceId !== null &&
     resolved.snapshot.workspaceId === workspaceId &&
-    snapshotIsFresh(resolved.snapshot, clock) &&
     renderedEligibility.generation === generation;
   const stale =
     state.status === "ready" &&
     workspaceId !== null &&
     state.snapshot.workspaceId === workspaceId &&
-    !snapshotIsFresh(state.snapshot, clock);
+    !fresh;
   const unavailable = resolved.status === "unavailable";
   const loading = resolved.status === "checking" || !workspaceId;
+  const checkedAt = loaded ? receipt : null;
 
   const value = useMemo<Capabilities>(() => {
     return {
@@ -381,10 +436,6 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
       stale,
       unavailable,
       generation,
-      checkedAt:
-        loaded && resolved.status === "ready"
-          ? resolved.snapshot.receivedAt
-          : null,
       allows: (action) =>
         eligibility.current.generation === getAccessGeneration() &&
         allowsAction(eligibility.current.state, workspaceId, action),
@@ -401,7 +452,12 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           confirmedDenied(lastResolved.current, workspaceId, action)),
       reasonKey: (action) => {
         if (stale) return "capabilities.grantStale";
-        return grantReasonKey(resolved, workspaceId, action, clock);
+        return grantReasonKey(
+          resolved,
+          workspaceId,
+          action,
+          judgedAt(resolved),
+        );
       },
       refresh: () => refreshRef.current("manual"),
     };
@@ -414,12 +470,13 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     unavailable,
     generation,
     workspaceId,
-    clock,
   ]);
 
   return (
     <CapabilitiesContext.Provider value={value}>
-      {children}
+      <CapabilityReceiptContext.Provider value={checkedAt}>
+        {children}
+      </CapabilityReceiptContext.Provider>
     </CapabilitiesContext.Provider>
   );
 }
@@ -441,7 +498,6 @@ const FALLBACK: Capabilities = {
   stale: false,
   unavailable: false,
   generation: 0,
-  checkedAt: null,
   allows: () => false,
   denied: () => false,
   reasonKey: () => undefined,
@@ -451,4 +507,9 @@ const FALLBACK: Capabilities = {
 /* eslint-disable-next-line react-refresh/only-export-components */
 export function useCapabilitiesContext(): Capabilities {
   return useContext(CapabilitiesContext) ?? FALLBACK;
+}
+
+/* eslint-disable-next-line react-refresh/only-export-components */
+export function useCapabilityReceiptContext(): number | null {
+  return useContext(CapabilityReceiptContext);
 }

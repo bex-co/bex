@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { render, renderHook, act } from "@testing-library/react";
 import { useLayoutEffect, type ReactNode } from "react";
 
 vi.unmock("@/features/capabilities/hooks/use-capabilities");
@@ -19,11 +19,13 @@ import {
   useCapabilities,
   type Capabilities,
 } from "@/features/capabilities/hooks/use-capabilities";
+import { useCapabilityReceipt } from "@/features/capabilities/hooks/use-capability-receipt";
 import {
   bumpAccessGeneration,
   resetAccessGenerationForTests,
 } from "@/features/capabilities/lib/access-generation";
 import { CAPABILITY_FRESHNESS_MS } from "@/features/capabilities/lib/capability-policy";
+import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 
 const allowedGrants = [
   "can_view",
@@ -73,7 +75,10 @@ describe("useCapabilities (fail-closed + freshness)", () => {
 
   it("never grants while the answer is unknown", async () => {
     mockQuery.mockReturnValue(new Promise(() => undefined));
-    const { result } = renderHook(() => useCapabilities(), { wrapper });
+    const { result } = renderHook(
+      () => ({ ...useCapabilities(), checkedAt: useCapabilityReceipt() }),
+      { wrapper },
+    );
     expect(result.current.canCreate).toBe(false);
     expect(result.current.canViewSensitive).toBe(false);
     expect(result.current.loaded).toBe(false);
@@ -87,9 +92,10 @@ describe("useCapabilities (fail-closed + freshness)", () => {
     mockQuery.mockResolvedValue({
       data: { viewerCapabilities: { role: "ADMIN", grants: allowedGrants } },
     });
-    const { result, rerender } = renderHook(() => useCapabilities(), {
-      wrapper,
-    });
+    const { result, rerender } = renderHook(
+      () => ({ ...useCapabilities(), checkedAt: useCapabilityReceipt() }),
+      { wrapper },
+    );
     await act(async () => {
       await Promise.resolve();
     });
@@ -233,6 +239,154 @@ describe("useCapabilities (fail-closed + freshness)", () => {
       expect(committed.length).toBeGreaterThan(0);
       expect(committed).not.toContain(true);
     });
+  });
+
+  // w36/m1148: a 25s poll that confirms the same answer renews its receipt
+  // and its expiry without handing every gated control a new value.
+  describe("a poll that confirms the same answer", () => {
+    const ready = (createOutcome: "allowed" | "denied" = "allowed") => ({
+      data: {
+        viewerCapabilities: {
+          role: "ADMIN",
+          grants: allowedGrants.map((g) =>
+            g.action === "can_create" ? { ...g, outcome: createOutcome } : g,
+          ),
+        },
+      },
+    });
+    let renders: Capabilities[];
+    let receipts: (number | null)[];
+    function Consumer() {
+      renders.push(useCapabilities());
+      return null;
+    }
+    function ReceiptReader() {
+      receipts.push(useCapabilityReceipt());
+      return null;
+    }
+    const mount = () =>
+      render(
+        <CapabilitiesProvider>
+          <Consumer />
+          <ReceiptReader />
+        </CapabilitiesProvider>,
+      );
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(() => {
+      renders = [];
+      receipts = [];
+      vi.useFakeTimers();
+      vi.setSystemTime(100_000);
+    });
+
+    it("re-renders no consumer, renews the receipt, and keeps allows() past 30s", async () => {
+      mockQuery.mockResolvedValue(ready());
+      mount();
+      await tick(0);
+      const answered = renders.length;
+      const shown = renders.at(-1)!;
+      expect(shown).toMatchObject({ loaded: true, canCreate: true });
+      expect(receipts.at(-1)).toBe(100_000);
+
+      await tick(RESOURCE_POLL_INTERVAL_MS);
+      await tick(RESOURCE_POLL_INTERVAL_MS);
+      expect(mockQuery).toHaveBeenCalledTimes(3);
+      expect(renders).toHaveLength(answered);
+      expect(receipts.at(-1)).toBe(100_000 + 2 * RESOURCE_POLL_INTERVAL_MS);
+      // 50s after the first answer: the renewed receipt keeps it fresh.
+      expect(shown).toMatchObject({ loaded: true, stale: false });
+      expect(shown.allows("can_create")).toBe(true);
+
+      // A changed answer still reaches the consumer.
+      mockQuery.mockResolvedValue(ready("denied"));
+      await tick(RESOURCE_POLL_INTERVAL_MS);
+      expect(renders.length).toBeGreaterThan(answered);
+      expect(renders.at(-1)).toMatchObject({ loaded: true, canCreate: false });
+      expect(renders.at(-1)!.denied("can_create")).toBe(true);
+    });
+
+    it("expires 30s after its last receipt, not its first, once polls stop answering", async () => {
+      mockQuery
+        .mockResolvedValueOnce(ready())
+        .mockResolvedValueOnce(ready())
+        .mockReturnValue(new Promise(() => undefined));
+      mount();
+      await tick(0);
+      await tick(RESOURCE_POLL_INTERVAL_MS);
+      expect(receipts.at(-1)).toBe(100_000 + RESOURCE_POLL_INTERVAL_MS);
+
+      await tick(CAPABILITY_FRESHNESS_MS - 1);
+      expect(renders.at(-1)).toMatchObject({ loaded: true, canCreate: true });
+      expect(renders.at(-1)!.allows("can_create")).toBe(true);
+
+      await tick(1);
+      expect(renders.at(-1)).toMatchObject({
+        loaded: false,
+        stale: true,
+        canCreate: false,
+      });
+      expect(renders.at(-1)!.allows("can_create")).toBe(false);
+      expect(renders.at(-1)!.reasonKey("can_create")).toBe(
+        "capabilities.grantStale",
+      );
+      expect(receipts.at(-1)).toBeNull();
+    });
+  });
+
+  // w36/m1148: a tab's return fires visibilitychange and focus back to back;
+  // ADR087's fail-closed re-check runs once instead of aborting itself.
+  it("asks once when visibilitychange and focus arrive together, and withdraws until it answers", async () => {
+    mockQuery.mockResolvedValueOnce({
+      data: { viewerCapabilities: { role: "ADMIN", grants: allowedGrants } },
+    });
+    const { result } = renderHook(() => useCapabilities(), { wrapper });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.allows("can_create")).toBe(true);
+
+    let answer!: (value: unknown) => void;
+    mockQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    const check = mockQuery.mock.calls[1][0];
+    expect(check.variables.fresh).toBe(true);
+    expect(check.context.fetchOptions.signal.aborted).toBe(false);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.canCreate).toBe(false);
+    expect(result.current.allows("can_create")).toBe(false);
+
+    await act(async () => {
+      answer({
+        data: { viewerCapabilities: { role: "ADMIN", grants: allowedGrants } },
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.allows("can_create")).toBe(true);
+
+    // A later return is a new transition: it withdraws and asks again.
+    mockQuery.mockReturnValueOnce(new Promise(() => undefined));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(result.current.allows("can_create")).toBe(false);
   });
 
   it("treats a failed check as unavailable, not a role denial", async () => {

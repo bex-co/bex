@@ -74,5 +74,9 @@ export function useWebhook(
 
   const endpoint = useMemo(() => toView(data?.webhookEndpoint), [data]);
 
-  return { endpoint, loading, error, refetch };
+  // The webhook layout hands this to every page through its context.
+  return useMemo(
+    () => ({ endpoint, loading, error, refetch }),
+    [endpoint, loading, error, refetch],
+  );
 }

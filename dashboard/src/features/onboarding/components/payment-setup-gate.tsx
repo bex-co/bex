@@ -38,6 +38,13 @@ import { paymentSetupGateBlocks, paymentSetupPath } from "../lib/payment-setup";
  * Reads the same query + variables as the wall and the billing page, so one
  * normalized cache entry serves all three; `cache-first` means a bound
  * workspace costs nothing after its first read.
+ *
+ * Asks only once capabilities confirm the caller manages billing
+ * (w36/m1148): a Viewer's, Contributor's or Developer's read is a refused,
+ * audited Stripe lookup, and the gate could not send them to the wall anyway.
+ * A billing manager in a workspace that still needs a card waits one
+ * capability round trip longer for the redirect; while capabilities are
+ * checking or unavailable, the page renders, as the gate always fails open.
  */
 export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
@@ -47,7 +54,10 @@ export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
     capabilities.loaded && !capabilities.canManageBilling;
   const { data } = useQuery(BillingReadinessDocument, {
     variables: { workspaceId: currentWorkspaceId ?? "" },
-    skip: currentWorkspaceId == null || billingForbidden,
+    skip:
+      currentWorkspaceId == null ||
+      !capabilities.loaded ||
+      !capabilities.canManageBilling,
     fetchPolicy: "cache-first",
     errorPolicy: "all",
   });

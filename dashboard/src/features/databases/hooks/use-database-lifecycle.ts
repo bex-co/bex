@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
@@ -107,5 +107,6 @@ export function useDatabaseLifecycle(
     [t, refetch],
   );
 
-  return { pending, run };
+  // The database layout hands this to every page through its context.
+  return useMemo(() => ({ pending, run }), [pending, run]);
 }

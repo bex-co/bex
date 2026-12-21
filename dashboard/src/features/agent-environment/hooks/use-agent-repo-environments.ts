@@ -11,6 +11,7 @@ import type {
 } from "@/features/agent-environment/lib/repo-environments";
 import { isActiveBuild } from "@/features/agent-environment/lib/repo-environment-builds";
 import { useBuildPolling } from "@/features/agent-environment/hooks/use-build-polling";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 
 export interface UseAgentRepoEnvironmentsResult {
   /** The workspace's repository environments, in the server's order. */
@@ -39,6 +40,7 @@ export function useAgentRepoEnvironments(
       variables: { ownerId: ownerId ?? "" },
       skip: ownerId == null,
       fetchPolicy: "cache-and-network",
+      skipPollAttempt: skipPollWhenHidden,
     },
   );
   const [setMutation, { loading: setting }] = useMutation(

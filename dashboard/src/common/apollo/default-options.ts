@@ -1,4 +1,5 @@
 import type { ApolloClient } from "@apollo/client";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 
 /**
  * Query defaults every Apollo client in the dashboard shares (w1/m153).
@@ -18,7 +19,14 @@ import type { ApolloClient } from "@apollo/client";
  * visible in-flight state, and always on `useLazyQuery`: a lazy query learns
  * of its own request only through that emission, so without it `loading`
  * never turns true when it runs.
+ *
+ * `skipPollAttempt` skips every poll tick, from `pollInterval` or
+ * `startPolling`, while the tab is hidden (w36/m1148), so a query that forgets
+ * its own gate still sends nothing from a background tab.
  */
 export const apolloDefaultOptions = {
-  watchQuery: { notifyOnNetworkStatusChange: false },
+  watchQuery: {
+    notifyOnNetworkStatusChange: false,
+    skipPollAttempt: skipPollWhenHidden,
+  },
 } satisfies ApolloClient.DefaultOptions;

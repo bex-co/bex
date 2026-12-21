@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   Outlet,
   createFileRoute,
@@ -135,12 +136,23 @@ function SandboxGroupLayout({
 }) {
   const { sandboxGroupId } = Route.useParams();
   const { t } = useTranslations();
-  const { group: loaded, loading, error, refetch } = useSandboxGroup(sandboxGroupId);
+  const {
+    group: loaded,
+    loading,
+    error,
+    refetch,
+  } = useSandboxGroup(sandboxGroupId);
   const adopting = useAdoptResourceWorkspace(
     sandboxGroupId,
     routePending ? null : loaded?.ownerId,
   );
   const group = adopting || routePending ? null : loaded;
+  // Memoized, so a layout re-render (a poll, a banner) re-renders only the
+  // pages whose detail changed (w36/m1148).
+  const detail = useMemo(
+    () => (group ? { group, refetch: () => void refetch() } : null),
+    [group, refetch],
+  );
   // A dead id keeps its URL and draws Render's "Sandbox group not found" (or
   // "deleted" with its cached name); a refused read draws Access denied and
   // any other failure "An error occurred" (w3/m706).
@@ -188,7 +200,9 @@ function SandboxGroupLayout({
               <div className={HEADER_TITLE_CLASS}>
                 <h1 className={HEADER_NAME_CLASS}>{group.name}</h1>
                 {group.isDefault ? (
-                  <Badge variant="secondary">{t("sandboxGroups.defaultBadge")}</Badge>
+                  <Badge variant="secondary">
+                    {t("sandboxGroups.defaultBadge")}
+                  </Badge>
                 ) : null}
               </div>
               <span className={`text-muted-foreground ${HEADER_ID_CLASS}`}>
@@ -214,8 +228,8 @@ function SandboxGroupLayout({
                 {t(pageHeadingKey)}
               </h2>
             ) : null}
-            {group ? (
-              <SandboxGroupDetailProvider value={{ group, refetch: () => void refetch() }}>
+            {detail ? (
+              <SandboxGroupDetailProvider value={detail}>
                 <Outlet />
               </SandboxGroupDetailProvider>
             ) : (

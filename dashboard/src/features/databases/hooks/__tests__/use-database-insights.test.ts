@@ -20,7 +20,10 @@ import {
   DatabaseParameterOverridesDocument,
   DatabaseParameterSpecDocument,
 } from "@/graphql/definitions";
-import { skipPollWhenHidden } from "@/common/lib/polling";
+import {
+  RESOURCE_POLL_INTERVAL_MS,
+  skipPollWhenHidden,
+} from "@/common/lib/polling";
 import { useDatabaseInsights } from "@/features/databases/hooks/use-database-insights";
 
 const mockUseQuery = vi.fn();
@@ -53,7 +56,7 @@ describe("useDatabaseInsights parameter reads", () => {
       expect(mockUseQuery).toHaveBeenCalledWith(
         document,
         expect.objectContaining({
-          pollInterval: 15_000,
+          pollInterval: RESOURCE_POLL_INTERVAL_MS,
           skipPollAttempt: skipPollWhenHidden,
         }),
       );

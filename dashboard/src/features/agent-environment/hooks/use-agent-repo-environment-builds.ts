@@ -12,6 +12,7 @@ import {
   type RepoEnvironmentBuildView,
 } from "@/features/agent-environment/lib/repo-environment-builds";
 import { useBuildPolling } from "@/features/agent-environment/hooks/use-build-polling";
+import { skipPollWhenHidden } from "@/common/lib/polling";
 
 /** One build read on its own: the list's fields plus its log. */
 export type RepoEnvironmentBuildDetail =
@@ -43,6 +44,7 @@ export function useAgentRepoEnvironmentBuilds(
     {
       variables: { ownerId, repo },
       fetchPolicy: "cache-and-network",
+      skipPollAttempt: skipPollWhenHidden,
     },
   );
   const [mutate, { loading: starting }] = useMutation(
@@ -98,6 +100,7 @@ export function useAgentRepoEnvironmentBuild(
       variables: { ownerId, id: id ?? "" },
       skip: id == null,
       fetchPolicy: "cache-first",
+      skipPollAttempt: skipPollWhenHidden,
     },
   );
   const detail = data?.agentRepoEnvironmentBuild ?? null;

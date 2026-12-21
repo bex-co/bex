@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { everyShownInterval } from "@/common/lib/polling";
 import {
   resolveRange,
   type CustomRange,
@@ -47,11 +48,11 @@ export function useLiveRange(
 
   useEffect(() => {
     if (custom || paused) return; // absolute window — nothing to slide; paused — frozen snapshot
-    const id = setInterval(
+    // A hidden tab neither re-renders nor refetches (w36/m1148).
+    return everyShownInterval(
       () => setClock((previous) => ({ ...previous, now: new Date() })),
       range.resolutionSeconds * 1000,
     );
-    return () => clearInterval(id);
     // `selection` restarts the cadence on a span-only change too: a tick left
     // pending would refetch again right after the fresh sample.
   }, [custom, paused, selection, range.resolutionSeconds]);

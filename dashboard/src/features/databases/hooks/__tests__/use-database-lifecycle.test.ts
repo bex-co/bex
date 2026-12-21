@@ -96,4 +96,16 @@ describe("useDatabaseLifecycle", () => {
     expect(refetch).not.toHaveBeenCalled();
     expect(result.current.pending).toBeNull();
   });
+
+  // w36/m1148: the database layout hands this result to every page through
+  // its context, so an unchanged one keeps its identity.
+  it("keeps its result's identity across a re-render", () => {
+    const refetch = vi.fn();
+    const { result, rerender } = renderHook(() =>
+      useDatabaseLifecycle({ refetch }),
+    );
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+  });
 });

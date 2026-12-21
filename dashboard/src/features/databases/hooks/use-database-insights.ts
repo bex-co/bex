@@ -37,53 +37,26 @@ import {
  * top-queries) doesn't block the others from rendering.
  */
 export function useDatabaseInsights(id: string) {
-  const processes = useQuery(DatabaseProcessesDocument, {
+  // One cadence for every panel, so each tick's reads leave in one batch
+  // (w36/m1148).
+  const live = {
     variables: { id },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
-  });
-  const topQueries = useQuery(DatabaseTopQueriesDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
-  const sizes = useQuery(DatabaseSizesDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
-  const tableScans = useQuery(DatabaseTableScansDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
-  const parameterOverrides = useQuery(DatabaseParameterOverridesDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: 15_000,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  } as const;
+  const processes = useQuery(DatabaseProcessesDocument, live);
+  const topQueries = useQuery(DatabaseTopQueriesDocument, live);
+  const sizes = useQuery(DatabaseSizesDocument, live);
+  const tableScans = useQuery(DatabaseTableScansDocument, live);
+  const parameterOverrides = useQuery(DatabaseParameterOverridesDocument, live);
 
   // The DECLARED overrides (Database.spec.parameters) — read-only since
   // parameterOverrides was retired (w2/066); a database that declared some
   // before then keeps applying them. parameterOverrides above is the observed
   // pg_settings config, most of which the operator owns (w6/m133).
-  const parameterSpec = useQuery(DatabaseParameterSpecDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: 15_000,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const parameterSpec = useQuery(DatabaseParameterSpecDocument, live);
 
   // The generated result types carry nullable list items; the panel renders
   // concrete rows, so drop the nulls here once. Memoized per query so a poll

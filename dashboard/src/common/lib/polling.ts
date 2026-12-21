@@ -92,3 +92,39 @@ export function useConvergingPoll(
 export function skipPollWhenHidden(): boolean {
   return typeof document !== "undefined" && document.hidden;
 }
+
+/**
+ * Run `tick` every `intervalMs` while the tab is shown, for a clock whose
+ * every tick asks bex-api a new question (a live window's bounds). A hidden
+ * tab skips its ticks (w36/m1148). Showing it runs `tick` at once only when a
+ * full interval has passed since the last run, so a brief alt-tab asks
+ * nothing, and restarts the cadence from there. Returns an effect's cleanup.
+ */
+export function everyShownInterval(
+  tick: () => void,
+  intervalMs: number,
+): () => void {
+  let ranAt = Date.now();
+  let id: ReturnType<typeof setInterval> | undefined;
+  const run = () => {
+    ranAt = Date.now();
+    tick();
+  };
+  const arm = () => {
+    clearInterval(id);
+    id = setInterval(() => {
+      if (!skipPollWhenHidden()) run();
+    }, intervalMs);
+  };
+  const onVisibility = () => {
+    if (skipPollWhenHidden() || Date.now() - ranAt < intervalMs) return;
+    run();
+    arm();
+  };
+  arm();
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    clearInterval(id);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}

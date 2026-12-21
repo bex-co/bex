@@ -175,3 +175,34 @@ describe("useNow resumed active clock", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("useNow in a hidden tab (w36/m1148)", () => {
+  it("re-renders nothing while hidden and resyncs once shown", () => {
+    const hidden = vi.spyOn(document, "hidden", "get");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    hidden.mockReturnValue(false);
+    visibility.mockReturnValue("visible");
+    const rendered = vi.fn();
+    const { result, unmount } = renderHook(() => {
+      rendered();
+      return useNow(60_000);
+    });
+    hidden.mockReturnValue(true);
+    visibility.mockReturnValue("hidden");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    const renders = rendered.mock.calls.length;
+    act(() => vi.advanceTimersByTime(5 * 60_000));
+    expect(rendered).toHaveBeenCalledTimes(renders);
+    expect(result.current).toBe(START);
+
+    hidden.mockReturnValue(false);
+    visibility.mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(result.current).toBe(START + 5 * 60_000);
+    // Shown again, it ticks on its cadence.
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(result.current).toBe(START + 6 * 60_000);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

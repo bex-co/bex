@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { PageScroll } from "@/common/components/page-frame";
 import {
@@ -158,6 +158,12 @@ function BlueprintDetailLayout({
     routePending ? null : loaded?.ownerId,
   );
   const blueprint = adopting || routePending ? null : loaded;
+  // Memoized, so a layout re-render (a poll, a banner) re-renders only the
+  // pages whose detail changed (w36/m1148).
+  const detail = useMemo(
+    () => (blueprint ? { blueprint, linkId } : null),
+    [blueprint, linkId],
+  );
 
   // A dead id keeps its URL and draws Render's Page not found; a refused read
   // draws Access denied and any other failure "An error occurred", so an
@@ -258,8 +264,8 @@ function BlueprintDetailLayout({
                 {t(pageLabelKey)}
               </h2>
             ) : null}
-            {blueprint ? (
-              <BlueprintDetailProvider value={{ blueprint, linkId }}>
+            {detail ? (
+              <BlueprintDetailProvider value={detail}>
                 <Outlet />
               </BlueprintDetailProvider>
             ) : (

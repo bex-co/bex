@@ -1,7 +1,11 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { DatabaseDocument } from "@/graphql/definitions";
-import { eagerRefetch, useConvergingPoll } from "@/common/lib/polling";
+import {
+  eagerRefetch,
+  skipPollWhenHidden,
+  useConvergingPoll,
+} from "@/common/lib/polling";
 import {
   toDatabaseDetailView,
   isConverging,
@@ -39,7 +43,12 @@ export function useDatabase(
 ): UseDatabaseResult {
   const { data, loading, error, startPolling, stopPolling, refetch } = useQuery(
     DatabaseDocument,
-    { variables: { id }, fetchPolicy: "cache-first", errorPolicy: "all" },
+    {
+      variables: { id },
+      fetchPolicy: "cache-first",
+      errorPolicy: "all",
+      skipPollAttempt: skipPollWhenHidden,
+    },
   );
 
   const database = useMemo(
@@ -57,10 +66,16 @@ export function useDatabase(
     poll,
   );
 
+  // Stable, so the detail layout's memoized context holds (w36/m1148).
+  const refetchNow = useCallback(
+    () => eagerRefetch(startPolling, refetch),
+    [startPolling, refetch],
+  );
+
   return {
     database,
     loading,
     error,
-    refetch: () => eagerRefetch(startPolling, refetch),
+    refetch: refetchNow,
   };
 }

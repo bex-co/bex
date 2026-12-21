@@ -15,6 +15,7 @@
 import { useQuery } from "@apollo/client/react";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { WorkspaceLimitsDocument } from "@/graphql/definitions";
+import { USAGE_POLL_INTERVAL_MS } from "@/features/usage/hooks/use-usage";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export interface ResourceCap {
@@ -73,8 +74,9 @@ export function useResourceLimits(): {
     errorPolicy: "all",
     // Counts change through three independent create/delete feature areas.
     // Polling keeps this cross-feature summary correct without coupling every
-    // mutation hook to the Usage page's query.
-    pollInterval: 15_000,
+    // mutation hook to the Usage page's query, at that page's cadence rather
+    // than a faster one of its own (w36/m1148).
+    pollInterval: USAGE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   });
 

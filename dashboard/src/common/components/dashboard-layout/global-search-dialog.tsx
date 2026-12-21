@@ -136,15 +136,26 @@ function SearchResults({
   const { t } = useTranslations();
   const query = search.trim().toLowerCase();
   const navigate = useNavigate();
-  const { services, loading: servicesLoading } = useServices();
-  const { databases, loading: databasesLoading } = useDatabases();
-  const { keyValues, loading: keyValuesLoading } = useKeyValues();
-  const { projects, loading: projectsLoading } = useProjects();
-  const { groups: envGroups, loading: envGroupsLoading } = useEnvGroups();
+  // The palette reads each list once as it opens and never polls: it is
+  // open for seconds, and a timer per list would drift into its own round
+  // trips beside the page's own polling readers (w36/m1148).
+  const { services, loading: servicesLoading } = useServices({ poll: false });
+  const { databases, loading: databasesLoading } = useDatabases({
+    poll: false,
+  });
+  const { keyValues, loading: keyValuesLoading } = useKeyValues({
+    poll: false,
+  });
+  const { projects, loading: projectsLoading } = useProjects({ poll: false });
+  const { groups: envGroups, loading: envGroupsLoading } = useEnvGroups({
+    poll: false,
+  });
   // Blueprints are a first-class sidebar resource (w4/147). Webhooks stay out
   // on purpose: an endpoint is named by its URL, a workspace has a handful, and
   // the Webhooks page is one Navigation result away.
-  const { blueprints, loading: blueprintsLoading } = useBlueprints();
+  const { blueprints, loading: blueprintsLoading } = useBlueprints({
+    poll: false,
+  });
   const { buildSources, loading: buildSourcesLoading } = useBuildSourcesList();
 
   function select(run: () => void) {
