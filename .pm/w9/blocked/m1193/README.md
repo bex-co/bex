@@ -1,17 +1,17 @@
 # w9 · m1193 — Stripe webhooks page only for real faults: a newer date in the same API release is a warning, and other products' Checkout Sessions are acknowledged
 
-**Worker:** worker9 **Goal:** the two critical billing-webhook alerts fire only when bex would mishandle an event. An event whose API version shares the SDK's release name (both `dahlia`) is counted as skew and dispatched without a page; a different release still pages. A `checkout.session.completed` for a session bex did not create (another product on the shared Stripe account) is acknowledged with a 2xx instead of failing through three days of Stripe retries. A Stripe SDK bump that changes the release fails CI until the endpoint is rotated, and the runbook says how to rotate a live endpoint. **Status:** todo
+**Worker:** worker9 **Goal:** the two critical billing-webhook alerts fire only when bex would mishandle an event. An event whose API version shares the SDK's release name (both `dahlia`) is counted as skew and dispatched without a page; a different release still pages. A `checkout.session.completed` for a session bex did not create (another product on the shared Stripe account) is acknowledged with a 2xx instead of failing through three days of Stripe retries. A Stripe SDK bump that changes the release fails CI until the endpoint is rotated, and the runbook says how to rotate a live endpoint. **Status:** blocked (t001–t003, t005 and t006 done; t004 waits for the pin and production access, then t007)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Compare API release names, not dates, and page once per fault](t001.md) | 1h | — |
-| t002 | [Acknowledge Checkout Sessions bex did not create](t002.md) | 45m | — |
-| t003 | [CI ties the SDK's API release to the endpoint's, and the runbook gains the live rotation](t003.md) | 45m | — |
+| t001 | [Compare API release names, not dates, and page once per fault](done/t001.md) — **DONE** | 1h | — |
+| t002 | [Acknowledge Checkout Sessions bex did not create](done/t002.md) — **DONE** | 45m | — |
+| t003 | [CI ties the SDK's API release to the endpoint's, and the runbook gains the live rotation](done/t003.md) — **DONE** | 45m | — |
 | t004 | [Production: 24 hours of live webhooks with no Drift and no Rejected page](t004.md) | 30m | t001, t002 |
-| t005 | [Simplify](t005.md) | 15m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 10m | t006 |
 
 Total: **7 tasks, about 3h55m**.
@@ -45,9 +45,17 @@ Total: **7 tasks, about 3h55m**.
   - An endpoint's `api_version` cannot be changed in place; the update call accepts only url, enabled_events, disabled, description and metadata. A new endpoint must be created through the API with an explicit `api_version` (the Dashboard offers only the latest, now `2026-11-18.endive`).
   - `scripts/stripe-billing-setup.py` refuses two enabled endpoints on one URL, the drift script matches the exact URL, and the receiver holds one signing secret.
   - Runbook §5's rotation covers test mode only. After t001 a same-release rotation is optional, so this milestone documents it and does not run it.
-  - [w2/070](../../w2/blocked/070.md) waits for the user's go-ahead to subscribe the live endpoint to `customer.updated`. A rotation that creates a new endpoint can carry that subscription in the same change once the user agrees.
+  - [w2/070](../../../w2/blocked/070.md) waits for the user's go-ahead to subscribe the live endpoint to `customer.updated`. A rotation that creates a new endpoint can carry that subscription in the same change once the user agrees.
 - **A false claim to correct:** `webhook.go`'s comments and Rejected's description say Stripe never retries a 4xx. In live mode Stripe retries any non-2xx for up to 3 days.
-- **Goal linkage:** billing operations that can be trusted ([w4/m81](../../w4/done/m81/README.md) graduated Stripe to live mode). A critical page that fires on every webhook teaches everyone to ignore the alerts that guard livemode and handler failures.
+- **Goal linkage:** billing operations that can be trusted ([w4/m81](../../../w4/done/m81/README.md) graduated Stripe to live mode). A critical page that fires on every webhook teaches everyone to ignore the alerts that guard livemode and handler failures.
 - **Expected outcome:** about 80 false critical pages every 15 days stop, a real livemode or handler fault still pages, and the next release-changing SDK bump is caught in CI rather than in production.
 - **Why now:** the false pages are going out now (Drift 58 and Rejected 23 times in 15 days), and dependabot groups Stripe bumps with others.
 - **Render parity is omitted:** Stripe's webhooks to bex are internal billing plumbing; nothing changes on REST, GraphQL, MCP or the dashboard.
+- **2026-12-21 (`/loopx w9`): parked on production.** t001–t003 shipped in `8ffe996713`, and t005 and t006 ran over that code; t004 adds none. What shipped:
+  - same-release skew counts `result="skew"` and pages nothing, and each webhook fault pages through one alert;
+  - `BillingWebhookVersionSkew` warns after 24 hours of skew;
+  - another product's Checkout Session is answered 204 and counted as `{operation="webhook_checkout",result="foreign"}`;
+  - `TestWebhookEndpointVersionSharesTheSDKRelease` ties the recorded endpoint version to stripe-go's release;
+  - runbook §5 has the live rotation, with `stripe-billing-setup.py --rotate-webhook`.
+- **What happens next.** Once production's pin carries `8ffe996713` and 24 hours have passed since that pin, t004 reads the window on production. Production cannot be read today: `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56, because the Hetzner API has answered `.env`'s `HCLOUD_TOKEN` with 401 since the 2026-12-18 rebuild, the same gate as w9/m1170 and w10/m1179. t004 then checks the definition of done's figures, and t007 closes the milestone.
+- **Expect `BillingWebhookVersionSkew` in the digest from about 24 hours after the pin.** The live endpoint sends `2026-06-24.dahlia` and stripe-go v86.4.2 is `2026-08-26.dahlia`. That warning is the skew counter t004 expects to rise; it clears 72 hours after a rotation (runbook §5), which stays optional.
