@@ -2356,13 +2356,10 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	// availability, disk autoscaling or the pooler off, or removes read
 	// replicas, sheds what the workspace pays for, so a workspace under
 	// enforcement can still make either (w5/m1058).
-	planChanged := patch.Plan != nil && tiers.Postgres.CanonicalID(*patch.Plan) != d.Spec.Plan
-	billedChange := (patch.Version != nil && *patch.Version != d.Spec.Version) ||
-		(patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageBaseline(d, patchPlanID(d, patch))) ||
-		(patch.EnableDiskAutoscaling != nil && *patch.EnableDiskAutoscaling && !d.Spec.DiskAutoscaling) ||
-		(patch.EnableHighAvailability != nil && *patch.EnableHighAvailability && !d.Spec.HighAvailability) ||
-		(patch.ReadReplicas != nil && addsReadReplica(d, *patch.ReadReplicas)) ||
-		(patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler)
+	next := d.DeepCopy()
+	patch.apply(next)
+	planChanged := next.Spec.Plan != d.Spec.Plan
+	billedChange := addsBilledSetting(d, next.Spec)
 	// Admission first: the storage step and wait and the plan-capacity
 	// rules are pure functions of the stored database and the patch, so an
 	// invalid billed PATCH is refused on its own merits under enforcement
@@ -2393,7 +2390,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	}
 	switch {
 	case planChanged:
-		if err := s.requirePlanChangeBilling(ctx, d, tiers.Postgres.CanonicalID(*patch.Plan), billedChange); err != nil {
+		if err := s.requirePlanChangeBilling(ctx, d, next.Spec.Plan, billedChange); err != nil {
 			return err
 		}
 	case billedChange:
@@ -2429,6 +2426,31 @@ func (s *Service) requirePlanChangeBilling(ctx context.Context, d *appv1alpha1.D
 		return err
 	}
 	return s.refuseSecondFreeDatabase(ctx, tenant, d.Name)
+}
+
+// DunningHolds reports whether moving d onto next makes a change dunning
+// enforcement holds: a move to any plan but its own or free, or a setting
+// that adds to the bill (addsBilledSetting). Turning a paid add-on off,
+// removing read replicas, a move onto free and a re-sent value shed or keep
+// what the workspace pays for, so they pass under enforcement (w5/m1058).
+// checkUpdateFields gates a PATCH with the same rule, and a Blueprint sync
+// gates each database it changes with this one (w5/229).
+func DunningHolds(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
+	plan := tiers.Postgres.CanonicalID(next.Plan)
+	return (plan != d.Spec.Plan && plan != core.FreePlanID) || addsBilledSetting(d, next)
+}
+
+// addsBilledSetting reports whether next adds a billed setting to d: a version
+// change, storage above the baseline the move leaves, turning high
+// availability, disk autoscaling or the pooler on, or a read replica d does
+// not have (a new one, or a rename).
+func addsBilledSetting(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
+	return next.Version != d.Spec.Version ||
+		next.StorageGB > DatabaseStorageBaseline(d, next.Plan) ||
+		(next.DiskAutoscaling && !d.Spec.DiskAutoscaling) ||
+		(next.HighAvailability && !d.Spec.HighAvailability) ||
+		(next.Pooler && !d.Spec.Pooler) ||
+		slices.ContainsFunc(next.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return !core.HasReadReplica(d, r.Name) })
 }
 
 // recordUpdateEffects records what a successful PATCH actually changed, one

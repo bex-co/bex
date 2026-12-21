@@ -729,3 +729,48 @@ func TestRepeatedReplicaNameIsRefused(t *testing.T) {
 		t.Fatalf("refused replica set wrote %v", got)
 	}
 }
+
+// TestDunningHolds pins the rule a Blueprint sync judges each database it
+// changes with under enforcement (w5/229), the one checkUpdateFields gates a
+// PATCH with: what adds to the bill holds, what sheds or keeps it passes.
+func TestDunningHolds(t *testing.T) {
+	live := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{
+		Plan: "pro-4gb", Version: "16", StorageGB: 20, HighAvailability: true,
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "east"}, {Name: "west"}},
+	}}
+	for _, tc := range []struct {
+		name   string
+		change func(*appv1alpha1.DatabaseSpec)
+		holds  bool
+	}{
+		{"unchanged", func(*appv1alpha1.DatabaseSpec) {}, false},
+		{"high availability off", func(s *appv1alpha1.DatabaseSpec) { s.HighAvailability = false }, false},
+		{"a replica dropped", func(s *appv1alpha1.DatabaseSpec) { s.ReadReplicas = s.ReadReplicas[1:] }, false},
+		{"every replica dropped", func(s *appv1alpha1.DatabaseSpec) { s.ReadReplicas = nil }, false},
+		{"onto free, shedding the rest", func(s *appv1alpha1.DatabaseSpec) {
+			s.Plan, s.HighAvailability, s.ReadReplicas = "free", false, nil
+		}, false},
+		{"its own plan under Render's flexible id", func(s *appv1alpha1.DatabaseSpec) { s.Plan = "1c-4g" }, false},
+		{"onto a smaller paid plan", func(s *appv1alpha1.DatabaseSpec) { s.Plan = "basic-1gb" }, true},
+		{"onto free with an added replica", func(s *appv1alpha1.DatabaseSpec) {
+			s.Plan, s.ReadReplicas = "free", append(s.ReadReplicas, appv1alpha1.DatabaseReadReplica{Name: "north"})
+		}, true},
+		{"a replica added", func(s *appv1alpha1.DatabaseSpec) {
+			s.ReadReplicas = append(s.ReadReplicas, appv1alpha1.DatabaseReadReplica{Name: "north"})
+		}, true},
+		{"a replica renamed", func(s *appv1alpha1.DatabaseSpec) { s.ReadReplicas[0].Name = "north" }, true},
+		{"storage grown", func(s *appv1alpha1.DatabaseSpec) { s.StorageGB = 30 }, true},
+		{"autoscaling on", func(s *appv1alpha1.DatabaseSpec) { s.DiskAutoscaling = true }, true},
+		{"the pooler on", func(s *appv1alpha1.DatabaseSpec) { s.Pooler = true }, true},
+		{"a version change", func(s *appv1alpha1.DatabaseSpec) { s.Version = "17" }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := live.DeepCopy()
+			next.Spec.ReadReplicas = slices.Clone(live.Spec.ReadReplicas)
+			tc.change(&next.Spec)
+			if got := DunningHolds(live, next.Spec); got != tc.holds {
+				t.Fatalf("DunningHolds = %v, want %v", got, tc.holds)
+			}
+		})
+	}
+}

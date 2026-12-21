@@ -1655,7 +1655,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		return BlueprintView{}, err
 	}
 	preflight := s.newWorkspaceSnapshot(ctx)
-	if err := s.requireStackBilling(ctx, parsed, preflight); err != nil {
+	if err := s.requireStackBilling(ctx, parsed, preflight, nil); err != nil {
 		return BlueprintView{}, err
 	}
 	plan, _, err := s.blueprintActionPlan(ctx, ir, parsed, "", preflight)
@@ -2102,7 +2102,7 @@ const BlueprintAwaitingApprovalCode = "BLUEPRINT_AWAITING_APPROVAL"
 // prepareSyncManifest validates one candidate manifest and stages it as the
 // blueprint's syncing manifest under the admitted generation. Both sync
 // sources — a caller-supplied YAML and a git-fetched file — run the identical
-// compile → payment-gate → action-plan preflight before anything is persisted,
+// compile → action-plan → billing-gate preflight before anything is persisted,
 // so a manifest that cannot be applied never becomes the stored one. Only the
 // manifest (the sync-owned field) is written: current name/path/autoSync
 // settings survive the sync (w8/m37 t005). branch is the one the manifest was
@@ -2122,15 +2122,17 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, parsed); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
-	if err := s.requireStackBilling(ctx, parsed, snap); err != nil {
-		return store.Blueprint{}, nil, nil, err
-	}
 	// Planned for this Blueprint, as validation plans it: a group renamed
 	// outside the file plans the update that renames it back, and a declared
 	// name another group has taken is refused here, before the manifest is
 	// staged (w34-routine/305).
 	plan, _, err := s.blueprintActionPlan(ctx, ir, parsed, b.ID, snap)
 	if err != nil {
+		return store.Blueprint{}, nil, nil, err
+	}
+	// The billing gate reads the plan: under enforcement only a sync that
+	// adds nothing billed applies (stackShedsOnly, w5/229).
+	if err := s.requireStackBilling(ctx, parsed, snap, plan.Actions); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
 	// So is wiring a datastore's connection the caller may not read, as a

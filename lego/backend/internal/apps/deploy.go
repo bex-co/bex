@@ -1098,7 +1098,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.validateBlueprintBuildSources(ctx, st, snap); err != nil {
 		return StackResult{}, err
 	}
-	if err := s.requireStackBilling(ctx, st, snap); err != nil {
+	if err := s.requireStackBilling(ctx, st, snap, req.currentActions); err != nil {
 		return StackResult{}, err
 	}
 	dbRefs, kvCRNames, err := s.resolveExistingBlueprintReferences(ctx, st, snap)
@@ -2332,23 +2332,91 @@ func uniqueMatching[T any](items []T, match func(*T) bool) (found *T, duplicate 
 // requireStackBilling runs the interactive create paths' billing gate over a
 // whole stack, through the same core seam (RequireBillingFor): a bound payment
 // method when any resource is on a paid plan (ADR046) — or for every stack
-// when PaymentAllPlans widens the gate (ADR075 D7) — and no mutation at all
-// under dunning enforcement. It derives only the stack's paid intent; the
-// policy is core's, so the Blueprint path cannot drift from the create paths.
-// Every stack apply (deployParsedStack) and preflight (Blueprint create/sync)
-// shares it. An existing resource whose entry omits plan is judged on the plan
-// the apply keeps (stackAtKeptPlans, w33/006), read through snap. Custom
-// domains past the plan's allowance ask too (requireStackDomainPayment).
-func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap *workspaceSnapshot) error {
+// when PaymentAllPlans widens the gate (ADR075 D7) — and, under dunning
+// enforcement, only a stack that adds nothing billed (stackShedsOnly, judged
+// on actions, the stack's current-state plan; nil when the caller has none).
+// It derives only the stack's paid intent; the policy is core's, so the
+// Blueprint path cannot drift from the create paths. Every stack apply
+// (deployParsedStack) and preflight (Blueprint create/sync) shares it. An
+// existing resource whose entry omits plan is judged on the plan the apply
+// keeps (stackAtKeptPlans, w33/006), read through snap. Custom domains past
+// the plan's allowance ask too (requireStackDomainPayment).
+func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap *workspaceSnapshot, actions []BlueprintPlanAction) error {
 	kept, err := s.stackAtKeptPlans(ctx, st, snap)
 	if err != nil {
 		return err
 	}
 	tenantID, _ := s.Tenant(ctx)
 	if err := s.RequireBillingFor(ctx, tenantID, stackHasPaidPlan(kept)); err != nil {
-		return err
+		// RequireBillingFor asks for the payment method before dunning, so
+		// an enforcement refusal is the only one a shedding stack outlives.
+		if !errors.Is(err, core.ErrBillingEnforced) {
+			return err
+		}
+		sheds, shedErr := s.stackShedsOnly(ctx, st, actions, snap)
+		if shedErr != nil {
+			return shedErr
+		}
+		if !sheds {
+			return err
+		}
 	}
 	return s.requireStackDomainPayment(ctx, tenantID, st, snap)
+}
+
+// stackShedsOnly reports whether a stack's current-state plan adds nothing
+// billed, the one apply dunning enforcement lets through (w5/229): every
+// resource it declares is unchanged or associated, every one it no longer
+// declares is detached, and every Postgres it changes passes the rule a PATCH
+// meets (postgres.DunningHolds), so a workspace under enforcement can turn
+// high availability, disk autoscaling or the pooler off, drop read replicas
+// and move onto free by Blueprint as it can through the API (w5/m1058). A
+// create, or a change to any other kind, keeps the whole stack refused, as
+// does a caller with no plan.
+func (s *Service) stackShedsOnly(ctx context.Context, st parsedStack, actions []BlueprintPlanAction, snap *workspaceSnapshot) (bool, error) {
+	if actions == nil {
+		return false, nil
+	}
+	for _, action := range actions {
+		switch {
+		case action.Operation == BlueprintPlanNoop, action.Operation == BlueprintPlanAssociate, action.Operation == BlueprintPlanDetach:
+		case action.Operation == BlueprintPlanUpdate && action.Kind == BlueprintResourcePostgres:
+			holds, err := s.blueprintDatabaseDunningHolds(ctx, st, action, snap)
+			if err != nil || holds {
+				return false, err
+			}
+		default:
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// blueprintDatabaseDunningHolds reports whether the update action plans for
+// a Postgres makes a change dunning enforcement holds: the database the plan
+// resolved (its ResourceID), moved by the file's entry as the apply moves it
+// (ApplyBlueprintDatabaseSpec). One the entry cannot be applied to holds.
+func (s *Service) blueprintDatabaseDunningHolds(ctx context.Context, st parsedStack, action BlueprintPlanAction, snap *workspaceSnapshot) (bool, error) {
+	declared, ok := parsedBlueprintDatabase(st, action.Name)
+	if !ok {
+		return true, nil
+	}
+	databases, err := snap.databases(ctx)
+	if err != nil {
+		return false, err
+	}
+	tenantID, scoped := s.Tenant(ctx)
+	live, _ := uniqueMatching(databases.Items, func(candidate *appv1alpha1.Database) bool {
+		return candidate.Name == action.ResourceID && (!scoped || candidate.Labels[core.LabelTenant] == tenantID)
+	})
+	if live == nil {
+		return true, nil
+	}
+	next := live.DeepCopy()
+	if _, err := ApplyBlueprintDatabaseSpec(next, declared.spec, declared.fields, s.Now()); err != nil {
+		return true, nil
+	}
+	return postgres.DunningHolds(live, next.Spec), nil
 }
 
 // requireStackDomainPayment is the add verb's custom-domain payment gate
