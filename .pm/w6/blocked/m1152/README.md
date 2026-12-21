@@ -1,6 +1,6 @@
 # w6 · m1152 — A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart
 
-**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** blocked (t001–t004, t008 and t009 done in `a68cfa5802`; t005 walked on dev-6 except its `basic-256mb` session check, which waits for [w6/303](../../303.md); t006 step 3 passed on production on 2026-12-21 (pin `0d34442c686a`), and its probe waits for w6/303; t007's code readings are recorded and its live ones come with t006)
+**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** blocked (t001–t004, t008 and t009 done in `a68cfa5802`; t005 walked on dev-6 except its `basic-256mb` session check, which waits for [w6/m1156](../../m1156/README.md); t006 step 3 passed on production on 2026-12-21 (pin `0d34442c686a`), and its probe waits for w6/m1156; t007's code readings are recorded and its live ones come with t006)
 
 ## Tasks (in order)
 
@@ -49,4 +49,4 @@
 - **Affected:** w6/m1152 t006 step 3.
 - **Source:** verified evidence. The newest `chore(deploy): pin platform images to 0d34442c686a` (`c7f5635c2a`) carries `a68cfa5802`: `git merge-base --is-ancestor a68cfa5802 0d34442c686a` succeeds. Deploy run 50739943273 put the operator on that pin, its `operator-pins.sh operator` step passing at 07:17Z.
 - **Gate cleared:** `pin must carry a68cfa5802`. t006 step 3 then passed (recorded in [t006](t006.md)): no existing database restarted for the rollout.
-- **Parked again (2026-12-21):** t005 step 3 and t006 steps 1, 2 and 4 still need a `basic-256mb` that holds 100 tenant sessions. Remaining gate: [w6/303](../../303.md) done (worker6). Then walk t005 step 3 on dev-6 and t006's `bex-canary` probe, t007 records the live readings, and t010 closes.
+- **Parked again (2026-12-21):** t005 step 3 and t006 steps 1, 2 and 4 still need a `basic-256mb` that holds 100 tenant sessions. Remaining gate: [w6/m1156](../../m1156/README.md) done (worker6). Then walk t005 step 3 on dev-6 and t006's `bex-canary` probe, t007 records the live readings, and t010 closes.
