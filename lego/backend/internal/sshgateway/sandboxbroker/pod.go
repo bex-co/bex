@@ -24,7 +24,6 @@ import (
 	"sync"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -110,8 +110,8 @@ func AuthorizeSandboxPod(namespace, podName, podUID string, labels map[string]st
 // cluster-wide Pod list privileges.
 //
 // An in-memory IP -> (namespace, podName) hint cache makes repeat lookups O(1)
-// (one direct Pod Get), and every hit re-verifies live PodIP and
-// DeletionTimestamp == nil against the apiserver before trusting it.
+// (one direct Pod Get), and every hit re-verifies the Pod against the apiserver
+// with sshgateway.LivePodAtIP before trusting it.
 type KubeSandboxPodResolver struct {
 	Client     kubernetes.Interface
 	Namespaces func(context.Context) ([]string, error)
@@ -137,18 +137,6 @@ func (r *KubeSandboxPodResolver) now() time.Time {
 	return time.Now()
 }
 
-// isLivePodAtIP reports whether p is a live, running, non-terminating,
-// non-hostNetwork Pod currently holding sourceIP. Exited Pods (Succeeded/Failed)
-// retain Status.PodIP with DeletionTimestamp == nil even after Cilium recycles
-// the IP to a different Pod, so Phase == PodRunning is mandatory (ADR123 F2).
-func isLivePodAtIP(p *corev1.Pod, sourceIP string) bool {
-	return p != nil &&
-		p.DeletionTimestamp == nil &&
-		p.Status.Phase == corev1.PodRunning &&
-		!p.Spec.HostNetwork &&
-		p.Status.PodIP == sourceIP
-}
-
 // ResolveSandboxPod binds sourceIP to a live, running, non-terminating
 // /v1/sandboxes Pod. Fails closed on unknown IP, non-running/terminating Pod,
 // hostNetwork Pod, ambiguous IP, transient apiserver errors, or missing
@@ -162,7 +150,7 @@ func (r *KubeSandboxPodResolver) ResolveSandboxPod(ctx context.Context, sourceIP
 	// pod exit (Phase != Running), or termination is always caught immediately.
 	if hint, ok := r.getHint(sourceIP); ok {
 		pod, err := r.Client.CoreV1().Pods(hint.namespace).Get(ctx, hint.name, metav1.GetOptions{})
-		if err == nil && isLivePodAtIP(pod, sourceIP) {
+		if err == nil && sshgateway.LivePodAtIP(pod, sourceIP) {
 			verified, authErr := AuthorizeSandboxPod(pod.Namespace, pod.Name, string(pod.UID), pod.Labels)
 			if authErr == nil {
 				verified.NodeName = pod.Spec.NodeName
@@ -240,7 +228,7 @@ func (r *KubeSandboxPodResolver) scanNamespaces(ctx context.Context, namespaces 
 			}
 			for i := range pods.Items {
 				p := &pods.Items[i]
-				if !isLivePodAtIP(p, sourceIP) {
+				if !sshgateway.LivePodAtIP(p, sourceIP) {
 					continue
 				}
 				verified, authErr := AuthorizeSandboxPod(namespace, p.Name, string(p.UID), p.Labels)

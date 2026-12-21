@@ -137,6 +137,10 @@ assert "ssh-gateway asks the host bex-api about API key grants" \
 # w10/m597: the session wake verb likewise, or a closed session's login gets the banner.
 assert "ssh-gateway asks the host bex-api to wake a closed agent session" \
   "grep -A1 'name: BEX_AGENT_SESSION_WAKE_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake'"
+# The egress proxy refuses node addresses and answers 503 while it can read no
+# Node list, so without this grant every full-tier request in a dev-N fails.
+assert "ssh-gateway may list Nodes for the outbound proxies' node-address floor" \
+  "yq -N 'select(.kind == \"ClusterRole\" and .metadata.name == \"bex-ssh-gateway-nodes-read\") | .rules[] | select(.resources[] == \"nodes\") | .verbs[]' scripts/dev-env/agent/ssh-gateway.yaml | grep -qx list && yq -N 'select(.kind == \"ClusterRoleBinding\" and .roleRef.name == \"bex-ssh-gateway-nodes-read\") | .subjects[] | select(.namespace == \"bex-system\") | .name' scripts/dev-env/agent/ssh-gateway.yaml | grep -qx bex-ssh-gateway"
 assert "local sandboxes co-locate with the gateway on the control-plane node" \
   "grep -q 'node-role.kubernetes.io/control-plane' scripts/dev-env/agent/batchsandbox-template.local.yaml"
 assert "agent-stub refreshes both gateway forwards after its rollout" \

@@ -100,7 +100,19 @@ func (r fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Ad
 	return out, nil
 }
 
+// nodeExternalIP is a cluster node's public address: public by every range,
+// refused only because a node holds it.
+const nodeExternalIP = "95.217.0.10"
+
+var testNodes = gatewaytest.StaticNodes{
+	netip.MustParsePrefix(nodeExternalIP + "/32"),
+	netip.MustParsePrefix("2a01:4f8:c0c:1::1/128"),
+}
+
 var resolver = fakeResolver{
+	"node.example.com.":                  {nodeExternalIP},
+	"node6.example.com.":                 {"2a01:4f8:c0c:1::1"},
+	"mixed-node.example.com.":            {"93.184.215.17", nodeExternalIP},
 	"example.com.":                       {"93.184.215.14"},
 	"plain.example.com.":                 {"93.184.215.15"},
 	"mirror.example.net.":                {"160.79.104.10"}, // shares a provider address
@@ -142,6 +154,7 @@ func newHarness(t *testing.T, upstream string, configure func(*egressproxy.Broke
 	h.broker = &egressproxy.Broker{
 		Pods:     fakePods{pod: sandboxPod(sessionID)},
 		API:      h.granter,
+		Nodes:    testNodes,
 		Audit:    h.audit,
 		Metrics:  sshgateway.NewMetrics(prometheus.NewRegistry()),
 		Resolver: resolver,
@@ -612,6 +625,64 @@ func TestPrivateClusterAndMetadataTargetsAreRefused(t *testing.T) {
 	}
 	if got := h.dials(); len(got) != 0 {
 		t.Fatalf("a refused private target was dialed: %v", got)
+	}
+}
+
+// A cluster node's addresses are refused on every allowed port, as a literal,
+// IPv4-mapped, or behind a public name, by CONNECT and by plain HTTP, before
+// any dial: a direct sandbox connection to a node meets Cilium's host and
+// remote-node floor, and the gateway's own Pod has none.
+func TestEgressProxyRefusesNodeAddresses(t *testing.T) {
+	h := newHarness(t, "127.0.0.1:1", nil)
+	for _, target := range []string{
+		nodeExternalIP + ":443", nodeExternalIP + ":80",
+		"[::ffff:" + nodeExternalIP + "]:443",
+		"[2a01:4f8:c0c:1::1]:443",
+		"node.example.com:443", "node6.example.com:443",
+		"mixed-node.example.com:443", // a public answer beside a node's
+	} {
+		if status, _, _ := h.connect(t, target, proxyAuth()); status != http.StatusForbidden {
+			t.Errorf("CONNECT %s = %d, want 403", target, status)
+		}
+	}
+	for _, target := range []string{
+		"http://" + nodeExternalIP + "/", "http://[::ffff:" + nodeExternalIP + "]/", "http://node.example.com/",
+	} {
+		recorder := httptest.NewRecorder()
+		h.broker.Handler().ServeHTTP(recorder, proxyRequest(target))
+		if recorder.Code != http.StatusForbidden {
+			t.Errorf("GET %s = %d, want 403", target, recorder.Code)
+		}
+	}
+	if got := h.dials(); len(got) != 0 {
+		t.Fatalf("a node address was dialed: %v", got)
+	}
+}
+
+// Without the node list the proxy cannot tell a node from a public host, so
+// it answers 503 rather than dial; an unwired list leaves the proxy off.
+func TestEgressProxyNodeListUnavailable(t *testing.T) {
+	h := newHarness(t, "127.0.0.1:1", func(b *egressproxy.Broker) { b.Nodes = gatewaytest.FailingNodes{} })
+	for _, target := range []string{"example.com:443", "93.184.215.14:443"} {
+		if status, _, _ := h.connect(t, target, proxyAuth()); status != http.StatusServiceUnavailable {
+			t.Errorf("CONNECT %s without node addresses = %d, want 503", target, status)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	h.broker.Handler().ServeHTTP(recorder, proxyRequest("http://plain.example.com/"))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET without node addresses = %d, want 503", recorder.Code)
+	}
+	if got := h.dials(); len(got) != 0 {
+		t.Fatalf("dialed without node addresses: %v", got)
+	}
+
+	unwired := newHarness(t, "127.0.0.1:1", func(b *egressproxy.Broker) { b.Nodes = nil })
+	if unwired.broker.Enabled() {
+		t.Fatal("a proxy without a node list is enabled")
+	}
+	if status, _, _ := unwired.connect(t, "example.com:443", proxyAuth()); status != http.StatusServiceUnavailable {
+		t.Fatalf("CONNECT through a proxy without a node list = %d, want 503", status)
 	}
 }
 

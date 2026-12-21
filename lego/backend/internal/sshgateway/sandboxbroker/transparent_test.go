@@ -46,6 +46,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
 const (
@@ -128,7 +129,7 @@ func newTransparentHarness(t *testing.T, policy sandbox.NetworkPolicy, creds []s
 	// The resolver answers another address than the one the sandbox chose:
 	// the transparent entry must dial the original destination.
 	b.Resolver = staticResolver{"api.example.com": {netip.MustParseAddr("93.184.216.99")}}
-	b.Nodes = staticNodes{netip.MustParsePrefix(nodeExternalIP + "/32")}
+	b.Nodes = gatewaytest.StaticNodes{netip.MustParsePrefix(nodeExternalIP + "/32")}
 	h.registry = prometheus.NewRegistry()
 	b.Metrics = sshgateway.NewMetrics(h.registry)
 	if tweak != nil {
@@ -475,7 +476,7 @@ func TestKubeCiliumInternalAddrs(t *testing.T) {
 		t.Fatalf("a miss after the gap = %t with %d lists, want a second list", ok, calls)
 	}
 	fail = true
-	now = now.Add(defaultNodeAddrsTTL)
+	now = now.Add(defaultInterceptorsTTL)
 	if _, _, err := k.NodeForAddr(ctx, netip.MustParseAddr("10.244.1.90")); err == nil {
 		t.Fatal("a failed list after the TTL answered from the stale map")
 	}

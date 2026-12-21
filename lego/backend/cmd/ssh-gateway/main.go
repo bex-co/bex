@@ -359,8 +359,12 @@ func main() {
 	// w10/m19: the egress proxy for full-tier sandboxes. Same trust model
 	// again (source-Pod binding, gateway-only HMAC to bex-api for the tier
 	// grant); it reaches the public internet on the allowed ports only and
-	// refuses the model providers and private ranges itself.
+	// refuses the model providers, private ranges and the nodes itself.
 	egress := &egressproxy.Broker{Metrics: metrics}
+	// The cluster's node addresses, which neither outbound proxy (the egress
+	// proxy, the sandbox credential broker) ever dials: one list shared by
+	// both, read with the cluster-wide Nodes list in bex-ssh-apps-rbac.yaml.
+	nodes := &sshgateway.KubeNodeAddrs{Client: clientset}
 	if secret := os.Getenv("BEX_SANDBOX_EXEC_SECRET"); secret != "" {
 		apiURL := env.Or("BEX_AGENT_CREDENTIAL_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalMintPath)
 		credentials.Pods = sshgateway.KubeSessionPodResolver{Client: clientset}
@@ -465,6 +469,7 @@ func main() {
 		)
 		egress.Ports = portsEnv("BEX_AGENT_EGRESS_PORTS", egressproxy.DefaultPorts)
 		egress.DenyPrefixes = prefixesEnv("BEX_AGENT_EGRESS_DENY_CIDRS")
+		egress.Nodes = nodes
 		// Tunnels and requests have no lifetime of their own, as over direct
 		// egress (w8-routine/445).
 		egress.IdleTimeout = durationEnv("BEX_AGENT_EGRESS_IDLE_TIMEOUT", 5*time.Minute)
@@ -480,6 +485,7 @@ func main() {
 		os.Getenv,
 		os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
 		clientset,
+		nodes,
 		st,
 		metrics,
 	)
@@ -1114,7 +1120,7 @@ type tenantLister interface {
 // (w2/m534, ADR122 D6). Returns (nil, "", nil) when completely unconfigured so
 // deployments without the Broker CA skip the listener cleanly. Any partial
 // configuration fails closed with an error at startup.
-func buildSandboxBroker(getenv func(string) string, execSecret string, clientset kubernetes.Interface, tenants tenantLister, metrics *sshgateway.Metrics) (*sandboxbroker.Broker, string, error) {
+func buildSandboxBroker(getenv func(string) string, execSecret string, clientset kubernetes.Interface, nodes sshgateway.NodeAddrs, tenants tenantLister, metrics *sshgateway.Metrics) (*sandboxbroker.Broker, string, error) {
 	addr := strings.TrimSpace(getenv("BEX_SANDBOX_BROKER_ADDR"))
 	certPath := strings.TrimSpace(getenv("BEX_SANDBOX_BROKER_CA_CERT_PATH"))
 	keyPath := strings.TrimSpace(getenv("BEX_SANDBOX_BROKER_CA_KEY_PATH"))
@@ -1185,8 +1191,8 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		API:  lookupClient,
 		CA:   ca,
 		// The nodes' addresses join the SSRF floor on every port
-		// (w8-routine/449); cluster-wide node list in bex-ssh-apps-rbac.yaml.
-		Nodes:   &sandboxbroker.KubeNodeAddrs{Client: clientset},
+		// (w8-routine/449); the list the egress proxy reads too.
+		Nodes:   nodes,
 		Metrics: metrics,
 		Limits: sshgateway.NewSessionLimiter(
 			intEnv("BEX_SANDBOX_BROKER_MAX_CONNS", 256),

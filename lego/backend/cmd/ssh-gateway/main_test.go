@@ -300,13 +300,14 @@ func (f fakeTenantLister) ListTenants(context.Context) ([]store.Tenant, error) {
 func TestBuildSandboxBrokerConfig(t *testing.T) {
 	metrics := sshgateway.NewMetrics(prometheus.NewRegistry())
 	k8s := fake.NewSimpleClientset()
+	nodes := &sshgateway.KubeNodeAddrs{Client: k8s}
 	tenants := fakeTenantLister{{ID: "tea-1"}}
 
 	// 1. Completely unconfigured -> skipped cleanly with no error.
 	envMap := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }
 	}
-	broker, addr, err := buildSandboxBroker(envMap(nil), "", k8s, tenants, metrics)
+	broker, addr, err := buildSandboxBroker(envMap(nil), "", k8s, nodes, tenants, metrics)
 	if err != nil || broker != nil || addr != "" {
 		t.Fatalf("unconfigured = (%v, %q, %v), want (nil, \"\", nil)", broker, addr, err)
 	}
@@ -359,7 +360,7 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	}
 	for _, tc := range partials {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := buildSandboxBroker(envMap(tc.vars), tc.secret, k8s, tc.st, metrics); err == nil {
+			if _, _, err := buildSandboxBroker(envMap(tc.vars), tc.secret, k8s, nodes, tc.st, metrics); err == nil {
 				t.Fatal("expected partial config to fail closed")
 			}
 		})
@@ -369,12 +370,17 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	broker, addr, err = buildSandboxBroker(envMap(map[string]string{
 		"BEX_SANDBOX_BROKER_CA_CERT_PATH": certPath,
 		"BEX_SANDBOX_BROKER_CA_KEY_PATH":  keyPath,
-	}), "0123456789abcdef", k8s, tenants, metrics)
+	}), "0123456789abcdef", k8s, nodes, tenants, metrics)
 	if err != nil {
 		t.Fatalf("valid config failed: %v", err)
 	}
 	if broker == nil || !broker.Enabled() || addr != ":8086" {
 		t.Fatalf("valid config = (enabled=%v, addr=%q), want (true, \":8086\")", broker != nil && broker.Enabled(), addr)
+	}
+	// The broker floors the node list it is given, the one the egress proxy
+	// shares, rather than reading its own.
+	if broker.Nodes != nodes {
+		t.Fatalf("valid config floors node list %v, want the shared %v", broker.Nodes, nodes)
 	}
 	// The transparent entry (w4/m1208) places its peers by CiliumNode and
 	// has caps of its own, above the proxy's 32 a Pod.

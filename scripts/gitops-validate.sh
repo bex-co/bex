@@ -1188,7 +1188,8 @@ fi
 # List (core.AuthorizeApp / appNamespaceByName) — the same pattern and
 # justification as bex-api. The gateway's only other cluster-wide grant is
 # list on Nodes: the sandbox credential broker refuses every node address on
-# every port (w8-routine/449), and list on CiliumNodes: its transparent entry
+# every port (w8-routine/449), as the agent egress proxy does on its ports,
+# and list on CiliumNodes: the broker's transparent entry
 # binds a connection to a Pod only from the Cilium internal address of the
 # Pod's node (w4/m1208). Nothing else: no Secrets (checked above), no
 # pods, no pods/exec — the sensitive verbs stay namespaced via the per-tenant

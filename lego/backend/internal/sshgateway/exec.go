@@ -82,10 +82,10 @@ func TargetTerminated(pod *corev1.Pod, container string) bool {
 
 // targetNotReady reports a Pod that is not Ready. The node lifecycle
 // controller marks every Pod on a NotReady or unreachable (Unknown) node
-// Ready=False, so the Pod's own Ready condition carries its node's state; the
-// gateway does not read Nodes, a cluster-scoped grant it deliberately does not
-// hold (scripts/gitops-validate.sh). A Pod with no Ready condition at all is
-// not known to be Ready either.
+// Ready=False, so the Pod's own Ready condition carries its node's state and
+// exec reads no Node: the gateway's one Nodes grant is list, for the outbound
+// proxies' node-address floor (NodeAddrs; scripts/gitops-validate.sh pins
+// it). A Pod with no Ready condition at all is not known to be Ready either.
 func targetNotReady(pod *corev1.Pod) bool {
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == corev1.PodReady {

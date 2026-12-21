@@ -21,7 +21,8 @@ limitations under the License.
 // CONNECT tunnels and absolute-form plain-HTTP requests to any public host on
 // the allowed ports, and refuses the model providers (by name and by TLS SNI,
 // so model traffic keeps going through the bex model proxy) and every private,
-// loopback, link-local, CGNAT, cluster and metadata address (SSRF guard).
+// loopback, link-local, CGNAT, cluster, node and metadata address (SSRF
+// guard).
 //
 // Trust model, identical to the Git and model proxies: the source Pod is
 // resolved from the TCP source IP and bound to the claimed session by its
@@ -83,11 +84,17 @@ type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
-// Broker is the egress proxy. It is disabled unless both the Pod resolver and
-// the grant client are wired, so an unconfigured gateway never starts it.
+// Broker is the egress proxy. It is disabled unless the Pod resolver, the
+// grant client and the node list are wired, so an unconfigured gateway never
+// starts it.
 type Broker struct {
-	Pods    sshgateway.SessionPodResolver
-	API     Granter
+	Pods sshgateway.SessionPodResolver
+	API  Granter
+	// Nodes lists the cluster's node addresses, which the proxy never dials:
+	// a direct sandbox connection to a node meets Cilium's host and
+	// remote-node floor, and the gateway's own Pod has none. When no list can
+	// be read the proxy answers 503 rather than dial.
+	Nodes   sshgateway.NodeAddrs
 	Audit   core.AuditSink
 	Metrics *sshgateway.Metrics
 	// Limits bounds concurrent requests/tunnels globally and per source Pod
@@ -165,7 +172,7 @@ func refuse(status int, reason, message string) *refusal {
 	return &refusal{status: status, reason: reason, message: message}
 }
 
-func (b *Broker) Enabled() bool { return b != nil && b.Pods != nil && b.API != nil }
+func (b *Broker) Enabled() bool { return b != nil && b.Pods != nil && b.API != nil && b.Nodes != nil }
 
 // Handler serves the egress listener. Origin-form requests are not proxy
 // requests: only GET /healthz answers; everything else is a 400 naming the
@@ -304,7 +311,8 @@ func (b *Broker) checkGrant(ctx context.Context, namespace string, verified agen
 }
 
 // target validates the requested authority and returns the one checked
-// address the proxy dials. Every refusal is a 403 except a resolution failure.
+// address the proxy dials. Every refusal is a 403 except a resolution failure
+// and an unreadable node list.
 func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPort, string, *refusal) {
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port <= 0 || port > 65535 || !slices.Contains(b.ports(), port) {
@@ -335,11 +343,17 @@ func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPo
 			candidates = append(candidates, addr.Unmap())
 		}
 	}
+	nodes, err := b.Nodes.NodePrefixes(ctx)
+	if err != nil {
+		log.Printf("agent egress proxy: node addresses unavailable: %v", err)
+		return netip.AddrPort{}, "", refuse(http.StatusServiceUnavailable, "nodes_unavailable", "bex egress proxy unavailable")
+	}
+	deny := append(slices.Clip(b.DenyPrefixes), nodes...)
 	// Every resolved address must pass, not just the one dialed: a mixed
 	// answer is how a rebinding name smuggles a private address in.
 	for _, addr := range candidates {
-		if b.blockedAddr(addr) {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster and metadata addresses are not reachable")
+		if sshgateway.BlockedEgressAddr(addr, deny) {
+			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster, node and metadata addresses are not reachable")
 		}
 	}
 	chosen := candidates[0]
@@ -577,12 +591,6 @@ func blockedName(host string) bool {
 		}
 	}
 	return false
-}
-
-// blockedAddr reports an address in the shared gateway non-public/SSRF deny
-// prefixes or in the deployment's DenyPrefixes.
-func (b *Broker) blockedAddr(addr netip.Addr) bool {
-	return sshgateway.BlockedEgressAddr(addr, b.DenyPrefixes)
 }
 
 func (b *Broker) sessionUsage(namespace string, verified agentsession.ModelMintRequest) *sessionUsage {

@@ -39,6 +39,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -287,11 +288,6 @@ func (r staticPodResolver) ResolveSandboxPod(_ context.Context, ip string) (Sand
 	return p, nil
 }
 
-// staticNodes is a cluster whose nodes have these addresses.
-type staticNodes []netip.Prefix
-
-func (s staticNodes) NodePrefixes(context.Context) ([]netip.Prefix, error) { return s, nil }
-
 type staticLookupClient struct {
 	resp sandbox.BrokerLookupResponse
 	err  error
@@ -322,7 +318,7 @@ func TestBrokerGuardrailsAndScrubbing(t *testing.T) {
 			},
 		},
 		CA:       ca,
-		Nodes:    staticNodes{},
+		Nodes:    gatewaytest.StaticNodes{},
 		Resolver: staticResolver{"api.example.com": {netip.MustParseAddr("93.184.216.34")}},
 	}
 

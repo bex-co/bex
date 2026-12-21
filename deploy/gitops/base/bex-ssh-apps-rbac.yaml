@@ -32,7 +32,8 @@
 #      floor a direct sandbox connection meets in Cilium. Traffic from the
 #      gateway's Pod to its own node's public address stays on that host, so
 #      without the list a sandbox could reach the node's host-network services
-#      through the broker. Node addresses, labels and taints are not secrets.
+#      through the broker. The agent egress proxy (:8085) refuses the same
+#      list on its ports. Node addresses, labels and taints are not secrets.
 #      Beside it, `list` on CiliumNodes (w4/m1208): the broker's transparent
 #      entry (:8087) takes a sandbox Pod's address from Cilium's Envoy only
 #      when the connection comes from the Cilium internal address of the node

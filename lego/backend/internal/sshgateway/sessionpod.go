@@ -21,12 +21,20 @@ import (
 	"net"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 )
+
+// sessionPodListLimit bounds one source-IP lookup. Pods that no longer hold
+// the IP (exited ones keep their Status.PodIP until they are deleted) count
+// toward it, so it leaves room for them; a list the API server cuts short at
+// it is refused rather than read as complete.
+const sessionPodListLimit = 16
 
 // SessionPod is the sandbox Pod a gateway source IP resolves to. It lives in
 // the kernel (not agentcred) so every transport that gates on the direct
@@ -42,24 +50,50 @@ type SessionPodResolver interface {
 	ResolveSessionPod(context.Context, string, string) (SessionPod, error)
 }
 
+// LivePodAtIP reports whether p is a live sandbox Pod that holds ip now:
+// running, not being deleted, not on the host network, and its sandbox
+// container not terminated. A Pod that has exited keeps its Status.PodIP, with
+// no DeletionTimestamp, after the IP has gone to another Pod, so only a
+// running Pod's IP names it (ADR123 F2). Every resolver that binds a gateway
+// caller to a Pod by its source IP applies this one check.
+func LivePodAtIP(p *corev1.Pod, ip string) bool {
+	return p != nil &&
+		p.Status.PodIP == ip &&
+		p.Status.Phase == corev1.PodRunning &&
+		!p.Spec.HostNetwork &&
+		!TargetTerminated(p, sandboxexec.SandboxContainer)
+}
+
 type KubeSessionPodResolver struct{ Client kubernetes.Interface }
 
+// ResolveSessionPod binds sourceIP to the one live Pod in namespace that holds
+// it (LivePodAtIP). Pods at the IP that are no longer live are skipped; none,
+// more than one, a list error or a list cut short at its limit is refused.
 func (r KubeSessionPodResolver) ResolveSessionPod(ctx context.Context, namespace, sourceIP string) (SessionPod, error) {
 	if r.Client == nil || namespace == "" || net.ParseIP(sourceIP) == nil {
 		return SessionPod{}, agentsession.ErrForbidden
 	}
 	pods, err := r.Client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fields.OneTermEqualSelector("status.podIP", sourceIP).String(),
-		Limit:         2,
+		Limit:         sessionPodListLimit,
 	})
-	if err != nil || len(pods.Items) != 1 {
+	if err != nil || pods.Continue != "" {
 		return SessionPod{}, agentsession.ErrForbidden
 	}
-	pod := pods.Items[0]
-	if pod.Status.PodIP != sourceIP || pod.DeletionTimestamp != nil {
+	var live *corev1.Pod
+	for i := range pods.Items {
+		if !LivePodAtIP(&pods.Items[i], sourceIP) {
+			continue
+		}
+		if live != nil {
+			return SessionPod{}, agentsession.ErrForbidden
+		}
+		live = &pods.Items[i]
+	}
+	if live == nil {
 		return SessionPod{}, agentsession.ErrForbidden
 	}
-	return SessionPod{Name: pod.Name, UID: string(pod.UID), Labels: pod.Labels}, nil
+	return SessionPod{Name: live.Name, UID: string(live.UID), Labels: live.Labels}, nil
 }
 
 // RemoteIP extracts the validated source IP from a request RemoteAddr. The

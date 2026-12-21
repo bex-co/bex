@@ -78,7 +78,7 @@ func main() {
 			HTTP:   &http.Client{Timeout: 5 * time.Second},
 		},
 		CA:           ca,
-		Nodes:        &sandboxbroker.KubeNodeAddrs{Client: clientset},
+		Nodes:        &sshgateway.KubeNodeAddrs{Client: clientset},
 		Interceptors: &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
 		Metrics:      metrics,
 	}

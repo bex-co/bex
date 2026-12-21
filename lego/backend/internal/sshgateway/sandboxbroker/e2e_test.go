@@ -48,6 +48,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -410,7 +411,7 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 		},
 		API:             lookupClient,
 		CA:              brokerCA,
-		Nodes:           staticNodes{},
+		Nodes:           gatewaytest.StaticNodes{},
 		Metrics:         metrics,
 		Resolver:        resolver,
 		UpstreamRootCAs: upstreamRoots,
@@ -855,7 +856,7 @@ func TestSandboxBrokerNon443PassthroughAndQueryErrorScrubbing(t *testing.T) {
 			},
 		},
 		CA:              brokerCA,
-		Nodes:           staticNodes{},
+		Nodes:           gatewaytest.StaticNodes{},
 		UpstreamRootCAs: upstreamRoots,
 		Resolver: staticResolver{
 			"api.example.com":  {netip.MustParseAddr(ipA)},
@@ -989,7 +990,7 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 			},
 		},
 		CA:              brokerCA,
-		Nodes:           staticNodes{},
+		Nodes:           gatewaytest.StaticNodes{},
 		UpstreamRootCAs: upstreamRoots,
 		Resolver: staticResolver{
 			"api.example.com":  {netip.MustParseAddr(ipA)},

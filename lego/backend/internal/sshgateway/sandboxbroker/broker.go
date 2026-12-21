@@ -94,7 +94,7 @@ type Broker struct {
 	API  LookupClient
 	CA   *CA
 	// Nodes lists the cluster's node addresses, which the broker never dials.
-	Nodes   NodeAddrs
+	Nodes   sshgateway.NodeAddrs
 	Metrics *sshgateway.Metrics
 	Limits  *sshgateway.SessionLimiter
 

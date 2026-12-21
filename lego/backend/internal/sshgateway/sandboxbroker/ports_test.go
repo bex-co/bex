@@ -25,25 +25,19 @@ package sandboxbroker
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
-
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
 const nodeExternalIP = "95.217.0.10"
@@ -56,7 +50,7 @@ type portHarness struct {
 	dials chan string
 }
 
-func newPortHarness(t *testing.T, policy sandbox.NetworkPolicy, nodes NodeAddrs) *portHarness {
+func newPortHarness(t *testing.T, policy sandbox.NetworkPolicy, nodes sshgateway.NodeAddrs) *portHarness {
 	t.Helper()
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -139,7 +133,7 @@ func (h *portHarness) noDial(t *testing.T, target string) {
 // to the checked address on that port. The old broker refused every port but
 // 443 before reading the policy: `403 destination port not allowed`.
 func TestBrokerAllowAllRelaysAnyPort(t *testing.T) {
-	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, staticNodes{})
+	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, gatewaytest.StaticNodes{})
 	for _, port := range []int{8443, 1012, 9243, 22, 80, 1, 65535, 443} {
 		target := fmt.Sprintf("api.example.com:%d", port)
 		code, body, tunnel := h.connect(t, target)
@@ -165,7 +159,7 @@ func TestBrokerAllowListKeepsPort443(t *testing.T) {
 	h := newPortHarness(t, sandbox.NetworkPolicy{
 		Default: sandbox.NetworkPolicyAllowList,
 		Rules:   []sandbox.NetworkPolicyRule{{Domain: "api.example.com", Protocol: sandbox.NetworkPolicyProtocolHTTPS}},
-	}, staticNodes{})
+	}, gatewaytest.StaticNodes{})
 	for _, target := range []string{"api.example.com:8443", "api.example.com:80", "api.example.com:1012"} {
 		code, body, _ := h.connect(t, target)
 		if code != http.StatusForbidden || !strings.Contains(body, "networkPolicy") {
@@ -180,7 +174,7 @@ func TestBrokerAllowListKeepsPort443(t *testing.T) {
 
 // deny-all refuses every port.
 func TestBrokerDenyAllRefusesEveryPort(t *testing.T) {
-	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyDenyAll}, staticNodes{})
+	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyDenyAll}, gatewaytest.StaticNodes{})
 	for _, target := range []string{"api.example.com:443", "api.example.com:8443"} {
 		if code, body, _ := h.connect(t, target); code != http.StatusForbidden {
 			t.Fatalf("deny-all CONNECT %s = %d %q, want 403", target, code, body)
@@ -194,7 +188,7 @@ func TestBrokerDenyAllRefusesEveryPort(t *testing.T) {
 // the cluster's nodes, by name or literal, which direct egress refuses as
 // Cilium's host and remote-node entities.
 func TestBrokerFloorHoldsOnEveryPort(t *testing.T) {
-	nodes := staticNodes{netip.MustParsePrefix(nodeExternalIP + "/32"), netip.MustParsePrefix("10.0.1.5/32")}
+	nodes := gatewaytest.StaticNodes{netip.MustParsePrefix(nodeExternalIP + "/32"), netip.MustParsePrefix("10.0.1.5/32")}
 	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, nodes)
 	for _, target := range []string{
 		"private.example.com:8443",
@@ -216,89 +210,14 @@ func TestBrokerFloorHoldsOnEveryPort(t *testing.T) {
 	}
 }
 
-type failingNodes struct{}
-
-func (failingNodes) NodePrefixes(context.Context) ([]netip.Prefix, error) {
-	return nil, errors.New("nodes is forbidden")
-}
-
 // Without the nodes' addresses the broker cannot tell a node from a public
 // host, so it refuses instead of dialing.
 func TestBrokerRefusesWhenNodeAddressesAreUnknown(t *testing.T) {
-	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, failingNodes{})
+	h := newPortHarness(t, sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, gatewaytest.FailingNodes{})
 	for _, target := range []string{"api.example.com:443", "api.example.com:8443"} {
 		if code, body, _ := h.connect(t, target); code != http.StatusServiceUnavailable {
 			t.Fatalf("CONNECT %s without node addresses = %d %q, want 503", target, code, body)
 		}
 		h.noDial(t, target)
-	}
-}
-
-func testNode(name string, addrs ...corev1.NodeAddress) *corev1.Node {
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{Addresses: addrs}}
-}
-
-// KubeNodeAddrs lists every node's IP addresses, internal and external, reuses
-// one list for its TTL, and returns an error rather than a stale list.
-func TestKubeNodeAddrs(t *testing.T) {
-	ctx := context.Background()
-	client := fake.NewSimpleClientset(
-		testNode("n1",
-			corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "10.0.1.5"},
-			corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: nodeExternalIP},
-			corev1.NodeAddress{Type: corev1.NodeHostName, Address: "n1"},
-		),
-		testNode("n2", corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: "2a01:4f8:c0c:1::1"}),
-	)
-	now := time.Unix(1_800_000_000, 0)
-	k := &KubeNodeAddrs{Client: client, Now: func() time.Time { return now }}
-	lists := func() int {
-		n := 0
-		for _, a := range client.Actions() {
-			if a.GetVerb() == "list" && a.GetResource().Resource == "nodes" {
-				n++
-			}
-		}
-		return n
-	}
-	addrs := func() string {
-		t.Helper()
-		got, err := k.NodePrefixes(ctx)
-		if err != nil {
-			t.Fatalf("NodePrefixes: %v", err)
-		}
-		s := make([]string, len(got))
-		for i, p := range got {
-			s[i] = p.String()
-		}
-		slices.Sort(s)
-		return strings.Join(s, ",")
-	}
-
-	want := "10.0.1.5/32,2a01:4f8:c0c:1::1/128," + nodeExternalIP + "/32"
-	if got := addrs(); got != want {
-		t.Fatalf("NodePrefixes = %s, want %s", got, want)
-	}
-
-	// A node that joins within the TTL is listed at the next refresh.
-	if _, err := client.CoreV1().Nodes().Create(ctx, testNode("n3", corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: "95.217.0.11"}), metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(29 * time.Second)
-	if got := addrs(); got != want || lists() != 1 {
-		t.Fatalf("within the TTL: NodePrefixes = %s after %d lists, want %s after 1", got, lists(), want)
-	}
-	now = now.Add(2 * time.Second)
-	if got := addrs(); got != want+",95.217.0.11/32" || lists() != 2 {
-		t.Fatalf("past the TTL: NodePrefixes = %s after %d lists, want n3 added after 2", got, lists())
-	}
-
-	// A failed refresh is an error, never the stale list.
-	client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("nodes is forbidden")
-	})
-	now = now.Add(time.Minute)
-	if got, err := k.NodePrefixes(ctx); err == nil {
-		t.Fatalf("failed refresh = %v, want an error", got)
 	}
 }
