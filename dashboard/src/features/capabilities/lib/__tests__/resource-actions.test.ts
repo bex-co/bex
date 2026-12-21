@@ -208,6 +208,31 @@ describe("not_suspended (w4/132)", () => {
     expect(blockedReasonKey("expired")).toBe("capabilities.blockedExpired");
   });
 
+  it("keeps recovery_failed known: a failed recovery's mutations block with the delete-and-retry reason", () => {
+    const state = toResourceSnapshot("tea-1", "dpg-1", [
+      {
+        action: "restart",
+        outcome: "allowed",
+        reason: null,
+        precondition: "recovery_failed",
+      },
+    ]);
+    expect(state.decisions.restart?.precondition).toBe("recovery_failed");
+    expect(
+      gateAction(
+        { outcome: "allowed", reason: "", precondition: "recovery_failed" },
+        "ready",
+      ),
+    ).toMatchObject({
+      kind: "blocked",
+      precondition: "recovery_failed",
+      reasonKey: "capabilities.blockedRecoveryFailed",
+    });
+    expect(blockedReasonKey("recovery_failed")).toBe(
+      "capabilities.blockedRecoveryFailed",
+    );
+  });
+
   it("keeps allowance preconditions known: a suspended resume blocks with its own reason", () => {
     for (const precondition of [
       "free_hours_exhausted",

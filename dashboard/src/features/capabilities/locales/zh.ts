@@ -99,6 +99,11 @@ const zhCapabilities: Record<string, TranslationEntry> = {
       "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "该数据库的恢复失败，因此在删除前一直保持此状态。请删除它并开始一次新的恢复。",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "此工作区已用完本月免费实例时长，因此该服务保持暂停状态。免费服务将于下月恢复，或升级到付费套餐以立即运行。",

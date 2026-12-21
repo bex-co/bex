@@ -113,6 +113,11 @@ const deCapabilities: Record<string, TranslationEntry> = {
       "Der kostenlose Plan ist abgelaufen, daher bleibt diese Ressource pausiert. Wechsle zu einem kostenpflichtigen Plan, um sie fortzusetzen.",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "Die Wiederherstellung dieser Datenbank ist fehlgeschlagen, daher bleibt sie in diesem Zustand, bis sie gelöscht wird. Lösche sie und starte eine neue Wiederherstellung.",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "Dieser Workspace hat seine monatlichen kostenlosen Instanzstunden aufgebraucht, daher bleibt dieser Service pausiert. Kostenlose Services werden nächsten Monat fortgesetzt, oder wechsle zu einem kostenpflichtigen Plan, um ihn jetzt auszuführen.",

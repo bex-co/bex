@@ -110,6 +110,11 @@ const koCapabilities: Record<string, TranslationEntry> = {
       "무료 플랜이 만료되어 이 리소스는 일시 중단된 상태로 유지됩니다. 다시 시작하려면 유료 플랜으로 업그레이드하세요.",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "이 데이터베이스의 복구가 실패했으므로 삭제할 때까지 이 상태로 유지됩니다. 삭제하고 새 복구를 시작하세요.",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "이번 달 무료 인스턴스 시간을 모두 사용했으므로 이 서비스는 일시 중단된 상태로 유지됩니다. 무료 서비스는 다음 달에 재개되며, 지금 실행하려면 유료 플랜으로 업그레이드하세요.",

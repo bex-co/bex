@@ -113,6 +113,11 @@ const ptCapabilities: Record<string, TranslationEntry> = {
       "O plano gratuito expirou, por isso este recurso permanece suspenso. Mude para um plano pago para retomá-lo.",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "A recuperação deste banco de dados falhou, por isso ele permanece neste estado até ser excluído. Exclua-o e inicie uma nova recuperação.",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "Este workspace usou suas horas de instância gratuitas do mês, por isso este serviço permanece suspenso. Serviços gratuitos são retomados no próximo mês, ou mude para um plano pago para executá-lo agora.",

@@ -107,6 +107,11 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "The free plan expired, so this resource stays suspended. Upgrade to a paid plan to resume it.",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "This database's recovery failed, so it stays in this state until it is deleted. Delete it and start a new recovery.",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "This workspace used its monthly Free instance hours, so this service stays suspended. Free services resume next month, or upgrade to a paid plan to run it now.",
