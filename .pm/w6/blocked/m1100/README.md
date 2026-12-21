@@ -6,7 +6,7 @@
 - the log explorer's end-of-retention line, which bex lacks entirely;
 - the Metrics pages' banner and footer, "Want to stream your metrics to another observability tool?".
 
-**Status:** blocked (t001–t004, t006 and t007 done in `1a577480fa`; t005 compared Render's bundle and filed w6/302, and its production walk waits for production's pin to carry `1a577480fa`; then t008 closes out)
+**Status:** blocked (t001–t004, t006 and t007 done in `1a577480fa`; t005 compared Render's bundle, filed w6/302 and w6/306, and walked production on 2026-12-21; the end-of-retention line waits for production's logs to reach a plan's floor, then t008 closes out)
 
 ## Tasks (in order)
 
@@ -55,3 +55,11 @@
 - **Expected outcome:** a customer who hits the retention limit or reads a Metrics page learns the streams exist, where Render tells them. bex's pages stop hiding a feature it ships.
 - **Why now:** each omission was justified only by the drains non-goal, which the user reopened on 2026-12-10. The streams have shipped (w6/m1002–m1006), and the dashboard still behaves as if they had not.
 - **Render parity task included (t005):** dashboard only. No API carries these strings.
+
+## Unblock record (2026-12-20)
+
+- **Affected:** w6/m1100 t005, then t008.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to b30b6c89aab8` (`9d6e17e042`) carries `1a577480fa`: `git merge-base --is-ancestor 1a577480fa b30b6c89aab8` succeeds.
+- **Gate cleared:** `pin must carry 1a577480fa`. No gate remains.
+- **Next:** t005 step 2, the production walk as the QA user in `bex-canary` at 1440 px and 390 px, then t008 closes out.
+- **Parked again (2026-12-20):** t005's walk passed everything but the end-of-retention line, which needs a resource whose lines reach its plan's floor. Production's log store starts about 2026-12-18 09:48Z, so the first such floor is Hobby's on 2026-12-25. Remaining gate: `date gate: 2026-12-25T12:00Z`, then t005 pages `tian-personal`'s `tianpan-v4-web` back to the floor and t008 closes out.
