@@ -133,7 +133,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
 # manifest_flag_guard.py imports deploy_latency.py from scripts/ops/; gate 20
 # reads every workflow through ops_boundary_guard.py.
@@ -309,6 +309,22 @@ if gate HEAD~1; then fail "a broken commit passed the gate"; fi
 git -C "$repo" rm -q dashboard/BROKEN
 commit unbroken
 [ ! -e "$tmp/tree.lock" ] || fail "the gate left its worktree locked"
+
+# A change under dashboard/src runs lint in full but only the tests it can
+# reach; dashboard-test.yml runs the whole suite after the push.
+mkdir -p "$repo/dashboard/src"
+echo 'export const near = 1' >"$repo/dashboard/src/near.ts"
+commit "dashboard source"
+rm -f "$tmp/yarn.log"
+gate HEAD~1 || fail "a dashboard source push failed the gate: $(cat "$tmp/err")"
+grep -qx "dashboard lint" "$tmp/yarn.log" || fail "a dashboard source change skipped lint: $(cat "$tmp/yarn.log")"
+grep -qx "dashboard vitest related --run --passWithNoTests src/near.ts" "$tmp/yarn.log" \
+  || fail "a dashboard source change did not run vitest related on it: $(cat "$tmp/yarn.log")"
+grep -qx "dashboard test" "$tmp/yarn.log" && fail "a dashboard source change ran the full suite"
+rm -f "$tmp/yarn.log"
+if YARN_FAIL="vitest" gate HEAD~1; then fail "a failing related dashboard test did not block the push"; fi
+grep -q "ship-gates: ok" "$tmp/err" && fail "a failing related dashboard test still reported ok"
+git -C "$repo" reset -q --hard HEAD~1
 
 # The secret scan (gate 7): the pushed commits are scanned, a finding blocks,
 # and a scanner that cannot run fails closed.

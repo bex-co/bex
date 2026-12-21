@@ -8,6 +8,9 @@
   // types the DOM matchers (.toBeInTheDocument, …) used in tests.
   "extends": "./tsconfig.app.json",
   "compilerOptions": {
+    // Incremental: a repeat typecheck (the ship gate's warm worktree) reuses the
+    // last run's state from the build-info file instead of starting over.
+    "incremental": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
     "noEmit": true
   },

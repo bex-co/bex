@@ -19,9 +19,12 @@
 #      This one blocks: a failure here is the push's own defect, fixed before
 #      it ships.
 #   3. The push changes dashboard/ (markdown excluded) and the dashboard's own
-#      CI checks fail: `yarn lint` (typecheck, eslint, knip) and `yarn test`,
-#      about two minutes locally. Blocks: four red mains in two days were
-#      dashboard pushes nothing checked before CI (w6/m159).
+#      CI checks fail: `yarn lint` (typecheck, eslint, knip) whole, and the
+#      tests the push can reach (`vitest related` on its changed src/ files plus
+#      every test that reads a file from disk, scripts/dashboard_test_selection.py;
+#      the full `yarn test` when it changes config, dependencies or src/test/).
+#      dashboard-test.yml runs the full suite after the push. Blocks: four red
+#      mains in two days were dashboard pushes nothing checked before CI (w6/m159).
 #   4. A commit in the push adds a build artifact or evidence dump: a blob over
 #      1 MiB or a binary/archive under .pm/ (scripts/repo-artifact-guard.sh,
 #      w6/100 D10), or leaves a markdown file it changes at 768 KiB or more
@@ -546,12 +549,15 @@ backend_deps_tree=""
 backend_deps_state=""
 backend_pid=""
 dashboard_pid=""
+analytics_pid=""
+cli_pid=""
+native_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
   trap - INT TERM
   interrupted=1
-  for pid in "$backend_pid" "$dashboard_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
   exit "$code"
@@ -560,7 +566,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -782,63 +788,60 @@ fi
 if [ -n "$suite_inputs_changed" ]; then
   python3 -B scripts/ci_test_inputs.py >&2
 fi
-if [ -n "$analytics_changed" ]; then
-  analytics_key=$(suite_cache_key analytics)
-  if ! suite_cache_hit analytics "$analytics_key"; then
-    echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
-    # The digest gitops.yml's cli-analytics job runs, read from it so the two
-    # cannot drift.
-    analytics_image=$(grep -m1 -oE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/gitops.yml) || {
-      echo "ship-gates: no postgres:17 digest pin in .github/workflows/gitops.yml" >&2
-      exit 1
-    }
-    analytics_db="bex-ship-gates-analytics-$$"
-    # Unpublished: the suites reach it through `docker exec`, as in CI.
-    bounded "$step_timeout" docker run -d --rm --name "$analytics_db" --label bex-ship-gates=analytics \
-      -e POSTGRES_PASSWORD=pw "$analytics_image" >/dev/null || {
-      echo "ship-gates: could not start $analytics_image (is Docker running?)" >&2
-      exit 1
-    }
-    analytics_ready=0
-    for _ in $(seq 1 90); do
-      if bounded 10 docker exec "$analytics_db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then
-        analytics_ready=1
-        break
-      fi
-      sleep 1
-    done
-    [ "$analytics_ready" = 1 ] || {
-      echo "ship-gates: the analytics Postgres did not become ready" >&2
-      exit 1
-    }
-    BEX_CLI_ANALYTICS_TEST_CONTAINER="$analytics_db" bounded "$step_timeout" \
-      python3 -B -m unittest scripts/test_cli_analytics.py scripts/test_product_analytics.py
-    bounded 60 docker rm -f -v "$analytics_db" >/dev/null 2>&1 || true
-    analytics_db=""
-    suite_cache_write analytics "$analytics_key"
-  fi
-fi
-if [ -n "$cli_changed" ]; then
-  cli_mode="standalone"
-  [ -z "$backend_changed" ] || cli_mode="with-backend"
-  cli_key=$(suite_cache_key cli "$cli_mode")
-  if ! suite_cache_hit cli "$cli_key"; then
-    echo "ship-gates: bex CLI inputs changed — running cli-test.yml's steps with CI=true" >&2
-    (
-      # As a hosted runner runs them: CI=true, which ed70568c4's test failed
-      # only under, and no cluster of the caller's.
-      export CI=true
-      unset KUBECONFIG
-      bash scripts/ops/bex-cli-validate.sh
-      (cd lego/cli && go test ./...)
-      # Gate 2 covers both packages, including any reusable verdicts.
-      if [ -z "$backend_changed" ]; then
-        (cd lego/backend && go test ./internal/cliauth ./internal/api)
-      fi
-    )
-    suite_cache_write cli "$cli_key"
-  fi
-fi
+run_analytics_checks() (
+  echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
+  # The digest gitops.yml's cli-analytics job runs, read from it so the two
+  # cannot drift.
+  analytics_image=$(grep -m1 -oE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/gitops.yml) || {
+    echo "ship-gates: no postgres:17 digest pin in .github/workflows/gitops.yml" >&2
+    exit 1
+  }
+  # Unpublished: the suites reach it through `docker exec`, as in CI.
+  bounded "$step_timeout" docker run -d --rm --name "$analytics_db" --label bex-ship-gates=analytics \
+    -e POSTGRES_PASSWORD=pw "$analytics_image" >/dev/null || {
+    echo "ship-gates: could not start $analytics_image (is Docker running?)" >&2
+    exit 1
+  }
+  analytics_ready=0
+  for _ in $(seq 1 90); do
+    if bounded 10 docker exec "$analytics_db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then
+      analytics_ready=1
+      break
+    fi
+    sleep 1
+  done
+  [ "$analytics_ready" = 1 ] || {
+    echo "ship-gates: the analytics Postgres did not become ready" >&2
+    exit 1
+  }
+  BEX_CLI_ANALYTICS_TEST_CONTAINER="$analytics_db" bounded "$step_timeout" \
+    python3 -B -m unittest scripts/test_cli_analytics.py scripts/test_product_analytics.py
+  bounded 60 docker rm -f -v "$analytics_db" >/dev/null 2>&1 || true
+  suite_cache_write analytics "$1"
+)
+
+run_cli_checks() (
+  echo "ship-gates: bex CLI inputs changed — running cli-test.yml's steps with CI=true" >&2
+  (
+    # As a hosted runner runs them: CI=true, which ed70568c4's test failed
+    # only under, and no cluster of the caller's.
+    export CI=true
+    unset KUBECONFIG
+    bash scripts/ops/bex-cli-validate.sh
+    (cd lego/cli && go test ./...)
+    # Gate 2 covers both packages, including any reusable verdicts.
+    if [ -z "$backend_changed" ]; then
+      (cd lego/backend && go test ./internal/cliauth ./internal/api)
+    fi
+  )
+  suite_cache_write cli "$1"
+)
+
+run_native_checks() (
+  echo "ship-gates: native qualification sources changed — running the native suites" >&2
+  python3 -B -m unittest discover -s .github/scripts -p 'test_native_oci_*.py'
+  suite_cache_write native "$1"
+)
 
 run_backend_checks() (
   deps_active=0
@@ -937,12 +940,48 @@ run_dashboard_checks() (
     exit 1
   }
   rm -f "$install_log"
-  (cd dashboard && yarn lint && yarn test)
+  (cd dashboard && yarn lint)
+  # The full suite runs in dashboard-test.yml after the push; here only the
+  # tests this push can reach (scripts/dashboard_test_selection.py).
+  selected=$(python3 -B scripts/dashboard_test_selection.py <<<"$dashboard_changed")
+  if [ "$selected" = full ]; then
+    (cd dashboard && yarn test)
+  else
+    related=()
+    while IFS= read -r path; do related+=("$path"); done <<<"$selected"
+    echo "ship-gates: dashboard — running the ${#related[@]} test inputs this push can reach (vitest related)" >&2
+    (cd dashboard && yarn vitest related --run --passWithNoTests "${related[@]}")
+  fi
   suite_cache_write dashboard "$1"
 )
 
-# Both suites read the same detached candidate. They write in their own module
-# directories and the backend dependency environment stays in its subshell.
+# Every suite reads the same detached candidate and runs at once. They write in
+# their own module directories, the backend dependency environment stays in its
+# subshell, and each Docker container has its own name.
+if [ -n "$analytics_changed" ]; then
+  analytics_key=$(suite_cache_key analytics)
+  if ! suite_cache_hit analytics "$analytics_key"; then
+    analytics_db="bex-ship-gates-analytics-$$"
+    run_analytics_checks "$analytics_key" &
+    analytics_pid=$!
+  fi
+fi
+if [ -n "$cli_changed" ]; then
+  cli_mode="standalone"
+  [ -z "$backend_changed" ] || cli_mode="with-backend"
+  cli_key=$(suite_cache_key cli "$cli_mode")
+  if ! suite_cache_hit cli "$cli_key"; then
+    run_cli_checks "$cli_key" &
+    cli_pid=$!
+  fi
+fi
+if [ -n "$native_changed" ]; then
+  native_key=$(suite_cache_key native)
+  if ! suite_cache_hit native "$native_key"; then
+    run_native_checks "$native_key" &
+    native_pid=$!
+  fi
+fi
 if [ -n "$backend_changed" ]; then
   backend_deps_tree="$tree"
   backend_deps_state=$(mktemp)
@@ -958,21 +997,15 @@ if [ -n "$dashboard_changed" ]; then
   fi
 fi
 suite_status=0
-for pid in "$backend_pid" "$dashboard_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
+analytics_pid=""
+cli_pid=""
+native_pid=""
 backend_pid=""
 dashboard_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"
-
-if [ -n "$native_changed" ]; then
-  native_key=$(suite_cache_key native)
-  if ! suite_cache_hit native "$native_key"; then
-    echo "ship-gates: native qualification sources changed — running the native suites" >&2
-    python3 -B -m unittest discover -s .github/scripts -p 'test_native_oci_*.py'
-    suite_cache_write native "$native_key"
-  fi
-fi
 security_rc=0
 wait "$security_pid" || security_rc=$?
 cd "$root"
