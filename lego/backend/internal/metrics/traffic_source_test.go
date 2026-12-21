@@ -189,13 +189,17 @@ func TestEnrichedBandwidthSplitsAServiceByTrafficType(t *testing.T) {
 func TestGraphQLBandwidthReadsCompletedUTCHours(t *testing.T) {
 	app := sampleApp("web")
 	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
-	svc, _ := egressService(t, app, ingressFor("web", "web", "web.onbex.co"), sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
+	svc, queries := egressService(t, app, ingressFor("web", "web", "web.onbex.co"), sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
 	lastHour := svc.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
 	start, end := lastHour.Add(-2*time.Hour+11*time.Minute), lastHour.Add(42*time.Minute)
 	for res, bytesPerMinute := range map[string]float64{"web": 1230, pgID: 4000, kvID: 500} {
 		t.Run(res, func(t *testing.T) {
 			total := gqlMetricSeriesWindow(t, svc, res, "BANDWIDTH", start, end, 3600)
+			asked := len(queries())
 			types := gqlMetricSeriesWindow(t, svc, res, "ENRICHED_BANDWIDTH", start, end, 3600)
+			if again := queries()[asked:]; len(again) != 0 {
+				t.Errorf("the traffic types' chart read ended hours the total already had: %q", again)
+			}
 			if len(total) != 1 || total[0].Unit != "MB" || len(total[0].Values) != 2 || len(types) == 0 {
 				t.Fatalf("total = %+v; traffic sources = %+v", total, types)
 			}

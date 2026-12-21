@@ -111,7 +111,7 @@ func readSources[S, R any](sources []S, read func(S) (R, error)) ([]R, error) {
 
 // NewPrometheusRequestSource returns the production RequestMetricsSource, backed
 // by a Prometheus range query over Traefik's metrics. egress judges a bandwidth
-// read's sources.
+// read's sources, and answers one that reads whole hours.
 func NewPrometheusRequestSource(base string, hc *http.Client, egress *egressquery.Reader) RequestMetricsSource {
 	if hc == nil {
 		hc = core.UpstreamClient
@@ -120,44 +120,73 @@ func NewPrometheusRequestSource(base string, hc *http.Client, egress *egressquer
 	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
 		// The health check reads the same bounded window as the range: over
 		// minutes that have not happened, every source read as degraded (w8/413).
-		end, ok := untilNow(req.Start, req.End)
-		if !ok {
+		var ok bool
+		if req.End, ok = untilNow(req.Start, req.End); !ok {
 			return []MetricSeries{}, nil
-		}
-		var degraded []string
-		if req.Metric == MetricBandwidth {
-			// Interactive reads are best-effort (ADR023 § Observability reads
-			// vs billing reads, w1/m50): a source failing its health product
-			// (up gap, in-window counter reset, counter loss) no longer
-			// rejects the whole window — the series is served and the failing
-			// sources travel as the degraded_sources label so clients can
-			// annotate. The usage rollup keeps the strict gate.
-			specs := bandwidthSpecs(req)
-			healthy, err := readSources(specs, func(spec egressquery.Spec) (bool, error) {
-				return egress.Healthy(ctx, spec, end.Sub(req.Start), end)
-			})
-			if err != nil {
-				return nil, err
-			}
-			for i, spec := range specs {
-				if !healthy[i] {
-					degraded = append(degraded, string(spec.Source))
-				}
-			}
 		}
 		query := promQueryFor(req)
 		if query == "" {
 			return []MetricSeries{}, nil
 		}
-		series, err := promQueryRange(ctx, hc, base, query, req.Start, end, stepSeconds(req.Resolution))
-		if err != nil {
-			return nil, err
+		wholeWindow := func() ([]MetricSeries, error) {
+			return promQueryRange(ctx, hc, base, query, req.Start, req.End, stepSeconds(req.Resolution))
 		}
-		if len(degraded) > 0 {
-			setLabelOnEach(series, LabelDegradedSources, strings.Join(degraded, ","))
+		if req.Metric == MetricBandwidth {
+			return bandwidthSeries(ctx, egress, req, wholeWindow)
 		}
-		return series, nil
+		return wholeWindow()
 	}
+}
+
+// bandwidthSeries reads a bandwidth chart and judges its sources. A chart of
+// whole hours comes from egress, which keeps the ended ones (w27/004); one that
+// starts inside an hour has a grid of its own and runs its window's query.
+//
+// Interactive reads are best-effort (ADR023 § Observability reads vs billing
+// reads, w1/m50): a source failing its health product (up gap, in-window
+// counter reset, counter loss) no longer rejects the whole window — the series
+// is served and the failing sources travel as the degraded_sources label so
+// clients can annotate. The usage rollup keeps the strict gate.
+func bandwidthSeries(ctx context.Context, egress *egressquery.Reader, req RequestMetricsRequest, wholeWindow func() ([]MetricSeries, error)) ([]MetricSeries, error) {
+	type sourceRead struct {
+		healthy bool
+		bytes   []float64 // in each step
+	}
+	specs, step := bandwidthSpecs(req), stepSeconds(req.Resolution)
+	byHour := egressquery.WholeHours(req.Start, step)
+	reads, err := readSources(specs, func(spec egressquery.Spec) (read sourceRead, err error) {
+		read.healthy, err = egress.Healthy(ctx, spec, req.End.Sub(req.Start), req.End)
+		if err == nil && byHour {
+			read.bytes, err = egress.Increases(ctx, spec, req.Start, req.End, step)
+		}
+		return read, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var series []MetricSeries
+	if byHour {
+		points := make([]MetricPoint, len(reads[0].bytes))
+		for i := range points {
+			points[i].Timestamp = time.Unix(req.Start.Unix()+int64(i)*step, 0).UTC().Format(time.RFC3339)
+			for _, read := range reads {
+				points[i].Value += read.bytes[i]
+			}
+		}
+		series = []MetricSeries{{Labels: map[string]string{}, Points: points}}
+	} else if series, err = wholeWindow(); err != nil {
+		return nil, err
+	}
+	var degraded []string
+	for i, spec := range specs {
+		if !reads[i].healthy {
+			degraded = append(degraded, string(spec.Source))
+		}
+	}
+	if len(degraded) > 0 {
+		setLabelOnEach(series, LabelDegradedSources, strings.Join(degraded, ","))
+	}
+	return series, nil
 }
 
 // untilNow bounds a range read's end at now, and reports false for a range

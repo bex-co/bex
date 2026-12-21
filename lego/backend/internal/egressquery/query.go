@@ -399,10 +399,11 @@ func IncreaseOrZero(spec Spec, seconds int64) string {
 }
 
 // SumIncreases composes per-bucket byte counts (increase over the step) across
-// App egress sources. Used by the Outbound Bandwidth chart so summing series
-// points over a day reconciles with the month-to-date Increase read. Billing
-// metering still calls Increase directly (usage/service.go) — do not route
-// money through this helper.
+// App egress sources. A bandwidth chart that starts inside an hour runs it over
+// its window, and Reader.Increases adds up to it for one of whole hours, so
+// summing series points over a day reconciles with the month-to-date Increase
+// read. Billing metering still calls Increase directly (usage/service.go) — do
+// not route money through this helper.
 func SumIncreases(specs []Spec, seconds int64) string {
 	if len(specs) == 0 {
 		return ""

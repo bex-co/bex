@@ -746,7 +746,15 @@ func TestRemovedRouterTrafficMatchesMetricsAndMetersOnce(t *testing.T) {
 					}
 				}
 				if r.URL.Path == "/api/v1/query_range" {
-					fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%d,"%d"]]}]}}`, end.Unix(), value)
+					number := func(name string) int64 {
+						n, _ := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+						return n
+					}
+					var points []string
+					for at := number("start"); at <= number("end"); at += number("step") {
+						points = append(points, fmt.Sprintf(`[%d,"%d"]`, at, value))
+					}
+					fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(points, ","))
 					return
 				}
 				fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"value":[%d,"%d"]}]}}`, end.Unix(), value)
@@ -774,8 +782,9 @@ func TestRemovedRouterTrafficMatchesMetricsAndMetersOnce(t *testing.T) {
 			series, err := chart.Metrics(ctx, metrics.MetricQuery{
 				App: crName, Metric: metrics.MetricBandwidth, Start: window, End: end, Resolution: time.Hour,
 			})
-			if err != nil || len(series) != 1 || len(series[0].Points) != 1 || series[0].Points[0].Value != float64(recorded) {
-				t.Errorf("Metrics series = %+v err=%v, want %d bytes", series, err, recorded)
+			// The metered hour is the last point's: the first holds the hour before.
+			if err != nil || len(series) != 1 || len(series[0].Points) != 2 || series[0].Points[1].Value != float64(recorded) {
+				t.Errorf("Metrics series = %+v err=%v, want %d bytes in the metered hour", series, err, recorded)
 			}
 		})
 	}

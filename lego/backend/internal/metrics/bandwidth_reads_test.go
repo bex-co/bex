@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -80,6 +81,54 @@ func TestMonthToDateReadsItsSourcesAtOnce(t *testing.T) {
 		}
 		if got := most.Load(); got != maxConcurrentSourceReads {
 			t.Errorf("at most %d queries ran at once, want %d", got, maxConcurrentSourceReads)
+		}
+	})
+}
+
+// w27/004: a chart that starts on the hour asks for an ended hour's points
+// once, source by source, and answers what one query over its window would.
+func TestABandwidthChartReadsEachEndedHourOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prom := &egressProm{unhealthy: []string{"bex_websocket_meter_healthy"}}
+		chart, _ := prom.sources()
+		time.Sleep(20*time.Minute + 30*time.Second) // past synctest's midnight UTC, 2000-01-01
+		from := time.Now().Truncate(time.Hour).Add(-30 * 24 * time.Hour)
+		for _, c := range []struct {
+			name  string
+			after time.Duration // since the read before
+			from  time.Time
+			end   time.Duration // the window's, from now
+			// asked is where the points asked of each source start and end, from
+			// the start of the hour in progress.
+			asked [][2]time.Duration
+		}{
+			{"the first read, which ends after now", 0, from, time.Hour,
+				[][2]time.Duration{{-30*24*time.Hour - 56*time.Minute, 0}, {4 * time.Minute, 20*time.Minute + 30*time.Second}}},
+			{"a poll", 25 * time.Second, from, 0, [][2]time.Duration{{4 * time.Minute, 20*time.Minute + 55*time.Second}}},
+			{"the dashboard's poll, up to the last ended hour", 0, from, -20*time.Minute - 55*time.Second, nil},
+			{"a poll in the next hour", time.Hour, from.Add(time.Hour), 0,
+				[][2]time.Duration{{-56 * time.Minute, 0}, {4 * time.Minute, 20*time.Minute + 55*time.Second}}},
+		} {
+			time.Sleep(c.after)
+			before := len(prom.asked())
+			req := bandwidthReq()
+			req.Start, req.End, req.Resolution = c.from, time.Now().Add(c.end), 4*time.Minute
+			series, err := chart(context.Background(), req)
+			if err != nil || len(series) != 1 || !maps.Equal(series[0].Labels, map[string]string{LabelDegradedSources: "websocket"}) {
+				t.Fatalf("%s = %+v, %v, want one series with websocket degraded", c.name, series, err)
+			}
+			wantEgressPromSteps(t, series[0].Points, req)
+			asked := map[egressquery.Source][][2]time.Duration{}
+			hour := time.Now().Truncate(time.Hour).Unix()
+			for _, q := range chartQueries(prom.asked()[before:]) {
+				source := counterOf(q.query)
+				asked[source] = append(asked[source], [2]time.Duration{time.Duration(q.start-hour) * time.Second, time.Duration(q.end-hour) * time.Second})
+			}
+			for _, spec := range webEgress() {
+				if !slices.Equal(asked[spec.Source], c.asked) {
+					t.Errorf("%s asked for %s points over %v from the hour, want %v", c.name, spec.Source, asked[spec.Source], c.asked)
+				}
+			}
 		}
 	})
 }

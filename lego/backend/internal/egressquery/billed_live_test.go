@@ -17,9 +17,11 @@ limitations under the License.
 package egressquery
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -261,22 +263,9 @@ func TestTargetHealthOnRecordedHours(t *testing.T) {
 //	BEX_TEST_EGRESS_PROM_URL=http://127.0.0.1:19090 BEX_TEST_EGRESS_APPS='srv-a=router1,router2 srv-b=router3' \
 //	  BEX_TEST_EGRESS_AT=2026-12-20T10:20:00Z go test ./internal/egressquery -run ReaderOnRecordedHours -v -timeout 60m
 func TestReaderOnRecordedHours(t *testing.T) {
-	base, apps := os.Getenv("BEX_TEST_EGRESS_PROM_URL"), strings.Fields(os.Getenv("BEX_TEST_EGRESS_APPS"))
-	if base == "" || len(apps) == 0 {
-		t.Skip("set BEX_TEST_EGRESS_PROM_URL and BEX_TEST_EGRESS_APPS to compare a Reader with whole-window reads on a live Prometheus")
-	}
-	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
-	if fixed := os.Getenv("BEX_TEST_EGRESS_AT"); fixed != "" {
-		var err error
-		if at, err = time.Parse(time.RFC3339, fixed); err != nil {
-			t.Fatal(err)
-		}
-	}
+	base, at, history, apps := recordedApps(t)
 	hour := at.Truncate(time.Hour)
-	history := time.Unix(int64(mustInstant(t, base, "min(prometheus_tsdb_lowest_timestamp_seconds)", at)), 0).UTC()
-	for _, app := range apps {
-		id, routers, _ := strings.Cut(app, "=")
-		specs := App(id, strings.Split(routers, ","), true)
+	for id, specs := range apps {
 		for _, window := range []struct {
 			name  string
 			since time.Time
@@ -319,6 +308,143 @@ func TestReaderOnRecordedHours(t *testing.T) {
 					t.Logf("%s: %.0f bytes, healthy %t", spec.Source, bytes, healthy)
 				}
 				t.Logf("three sources in turn: whole-window queries %s, first read %s, second read %s", whole, first, second)
+			})
+		}
+	}
+}
+
+// recordedApps is what the TestXOnRecordedHours that read services were asked
+// for: the live Prometheus, the instant, where its history starts, and each
+// service's sources.
+func recordedApps(t *testing.T) (base string, at, history time.Time, apps map[string][]Spec) {
+	t.Helper()
+	base = os.Getenv("BEX_TEST_EGRESS_PROM_URL")
+	named := strings.Fields(os.Getenv("BEX_TEST_EGRESS_APPS"))
+	if base == "" || len(named) == 0 {
+		t.Skip("set BEX_TEST_EGRESS_PROM_URL and BEX_TEST_EGRESS_APPS to compare a Reader with whole-window reads on a live Prometheus")
+	}
+	at = time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	if fixed := os.Getenv("BEX_TEST_EGRESS_AT"); fixed != "" {
+		var err error
+		if at, err = time.Parse(time.RFC3339, fixed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history = time.Unix(int64(mustInstant(t, base, "min(prometheus_tsdb_lowest_timestamp_seconds)", at)), 0).UTC()
+	apps = map[string][]Spec{}
+	for _, app := range named {
+		id, routers, _ := strings.Cut(app, "=")
+		apps[id] = App(id, strings.Split(routers, ","), true)
+	}
+	return base, at, history, apps
+}
+
+// execTime adds up Prometheus's own time for the queries sent through it,
+// which leaves out the port-forward's.
+type execTime struct {
+	total   time.Duration
+	queries int
+}
+
+func (e *execTime) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	params := r.URL.Query()
+	params.Set("stats", "true")
+	r.URL.RawQuery = params.Encode()
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Data struct {
+			Stats struct {
+				Timings struct {
+					ExecTotalTime float64 `json:"execTotalTime"`
+				} `json:"timings"`
+			} `json:"stats"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, err
+	}
+	e.total += time.Duration(answer.Data.Stats.Timings.ExecTotalTime * float64(time.Second))
+	e.queries++
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+// TestChartOnRecordedHours reads services' bandwidth charts from a live
+// Prometheus, read-only, both ways at one instant: in one range query over the
+// whole window, as bex-api did before w27/004, and through a Reader, source by
+// source. It fails when any point differs. It logs Prometheus's own time for
+// each: the whole-window query, and the slowest source's health and bytes, which
+// a read waits for, on a Reader's first read, on its second, and on a poll of
+// the dashboard's chart, which ends with the last ended hour.
+//
+// Run it as TestReaderOnRecordedHours, with -run ChartOnRecordedHours.
+func TestChartOnRecordedHours(t *testing.T) {
+	base, at, history, apps := recordedApps(t)
+	for id, specs := range apps {
+		for _, window := range []struct {
+			name string
+			from time.Time
+			step int64
+		}{
+			{"30 days", at.Add(-30 * 24 * time.Hour), 240},
+			{"all of the history", history, 60},
+			{"last day", at.Add(-24 * time.Hour), 60},
+		} {
+			t.Run(id+"/"+window.name, func(t *testing.T) {
+				from := window.from.Truncate(time.Hour)
+				before := &execTime{}
+				whole, err := fetchMatrix(context.Background(), &http.Client{Transport: before}, base, "query_range", url.Values{
+					"query": {SumIncreases(specs, window.step)}, "step": {strconv.FormatInt(window.step, 10)},
+					"start": {strconv.FormatInt(from.Unix(), 10)}, "end": {strconv.FormatInt(at.Unix(), 10)},
+				})
+				if err != nil || len(whole) != 1 {
+					t.Fatalf("the whole-window query answered %d series, %v", len(whole), err)
+				}
+				t.Logf("whole-window query: %s", before.total)
+				reader := NewReader(base, nil)
+				for _, read := range []struct {
+					name string
+					end  time.Time
+				}{{"first read", at}, {"second read", at}, {"dashboard's poll", at.Truncate(time.Hour)}} {
+					var slowest execTime
+					got := make([]float64, (read.end.Unix()-from.Unix())/window.step+1)
+					for _, spec := range specs {
+						took := &execTime{}
+						reader.hc = &http.Client{Transport: took}
+						if _, err := reader.Healthy(context.Background(), spec, read.end.Sub(from), read.end); err != nil {
+							t.Fatal(err)
+						}
+						sent, err := reader.Increases(context.Background(), spec, from, read.end, window.step)
+						if err != nil {
+							t.Fatal(err)
+						}
+						for i, v := range sent {
+							got[i] += v
+						}
+						if took.total >= slowest.total {
+							slowest = *took
+						}
+					}
+					differ := 0
+					for i, v := range got {
+						if want := whole[0].samples[i]; v != want.Value || int64(want.Time) != from.Unix()+int64(i)*window.step {
+							differ++
+						}
+					}
+					if differ > 0 {
+						t.Errorf("%s: %d of %d points differ", read.name, differ, len(got))
+					}
+					t.Logf("%s: %d points, slowest source %s in %d queries", read.name, len(got), slowest.total, slowest.queries)
+				}
 			})
 		}
 	}

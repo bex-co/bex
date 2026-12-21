@@ -25,6 +25,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -426,6 +427,70 @@ func TestReaderMatchesTheWholeWindowOnPrometheus(t *testing.T) {
 	}
 }
 
+// A chart's bytes, its sources added up, are the points one query over its
+// window answers, wherever its window ends and whatever its counters did.
+func TestReaderMatchesTheChartQueryOnPrometheus(t *testing.T) {
+	t.Parallel()
+	specs := App("srv-one", []string{"r@kubernetes"}, true)
+	series := map[string]string{}
+	for i, spec := range specs {
+		f := replayFleet()
+		rate := []int{100, 7, 13}[i]
+		// One counter resets on the first scrape of an hour, and one first
+		// appears inside an hour and is gone for ten minutes around the next.
+		f.bytes["a"] = func(i int) string {
+			if i > hourStep(3) {
+				i -= hourStep(3)
+			}
+			return strconv.Itoa(rate * i)
+		}
+		f.bytes["b"] = func(i int) string {
+			if i < hourStep(1.3) || i >= hourStep(2)-5*minute && i < hourStep(2)+5*minute {
+				return ""
+			}
+			return strconv.Itoa(rate * i * 3)
+		}
+		maps.Copy(series, f.series(spec))
+	}
+	prom := newPromtoolServer(t, series)
+	reader := NewReader(prom.URL, prom.Client())
+	for _, c := range []struct {
+		name           string
+		from, at, step int64
+	}{
+		{"to mid-hour", 3600, 4*3600 + 1230, 60},
+		{"to an hour, some hours kept", 2 * 3600, 5 * 3600, 60},
+		{"to inside a step", 3600, 4*3600 + 1230, 240},
+		{"to an hour's first seconds", 3600, 4*3600 + 30, 240},
+		{"every hour", 0, 4*3600 + 1230, 3600},
+		{"inside an hour", 3 * 3600, 3*3600 + 1230, 60},
+		{"shorter than a step", 3 * 3600, 3*3600 + 30, 60},
+	} {
+		whole, err := fetchMatrix(context.Background(), prom.Client(), prom.URL, "query_range", url.Values{
+			"query": {SumIncreases(specs, c.step)}, "step": {strconv.FormatInt(c.step, 10)},
+			"start": {strconv.FormatInt(c.from, 10)}, "end": {strconv.FormatInt(c.at, 10)},
+		})
+		if err != nil || len(whole) != 1 {
+			t.Fatalf("%s: the window's query answered %d series, %v", c.name, len(whole), err)
+		}
+		got := make([]float64, len(whole[0].samples))
+		for _, spec := range specs {
+			sent, err := reader.Increases(context.Background(), spec, time.Unix(c.from, 0), time.Unix(c.at, 0), c.step)
+			if err != nil || len(sent) != len(got) {
+				t.Fatalf("%s: %s = %d points, %v, want %d", c.name, spec.Source, len(sent), err, len(got))
+			}
+			for i, v := range sent {
+				got[i] += v
+			}
+		}
+		for i, want := range whole[0].samples {
+			if at := c.from + int64(i)*c.step; int64(want.Time) != at || math.Abs(got[i]-want.Value) > 1e-9*want.Value {
+				t.Errorf("%s: %v bytes at %d, want %v at %v", c.name, got[i], at, want.Value, want.Time)
+			}
+		}
+	}
+}
+
 // ADR023 § Observability reads vs billing reads: the one verdict that differs
 // from Health's. A series gone for longer than boundaryReach on either side of
 // an hour boundary and back at a lower value reset inside the window, but
@@ -470,8 +535,9 @@ func TestReaderMissesAResetAcrossALongGapAtAnHourBoundary(t *testing.T) {
 }
 
 // hourlyServer is a Prometheus that answers every range query with one series
-// worth 1000 at each step, and every instant query with an empty vector. It
-// records the evaluations of the range queries, each an ended hour's.
+// worth 1000 at each step, up to Prometheus's own limit of them, and every
+// instant query with an empty vector. It records the evaluations of the range
+// queries: each an ended hour's, or a point of a chart.
 type hourlyServer struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -499,8 +565,13 @@ func newHourlyServer(t *testing.T) *hourlyServer {
 		}
 		start, _ := strconv.ParseInt(params.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(params.Get("end"), 10, 64)
+		step, _ := strconv.ParseInt(params.Get("step"), 10, 64)
+		if (end-start)/step > 11_000 {
+			http.Error(w, "exceeded maximum resolution of 11,000 points per timeseries", http.StatusBadRequest)
+			return
+		}
 		var points []string
-		for at := start; at <= end; at += hourSeconds {
+		for at := start; at <= end; at += step {
 			h.hours = append(h.hours, evaluation{params.Get("query"), at})
 			points = append(points, fmt.Sprintf(`[%d,"1000"]`, at))
 		}
@@ -510,7 +581,7 @@ func newHourlyServer(t *testing.T) *hourlyServer {
 	return h
 }
 
-// take returns the ended hours asked for since the last take, and how many
+// take returns the evaluations asked for since the last take, and how many
 // instant queries came with them.
 func (h *hourlyServer) take() (hours []evaluation, instants int) {
 	h.mu.Lock()
@@ -590,6 +661,119 @@ func TestReaderAsksForEachEndedHourOnce(t *testing.T) {
 	for _, spec := range specs {
 		if kept := len(reader.answers(Billed(spec, hourSeconds)).byEnd); kept != hoursKept {
 			t.Errorf("%s keeps %d hours, want %d", spec.Source, kept, hoursKept)
+		}
+	}
+}
+
+// chartReader reads one source's chart at an instant and returns the points it
+// asked Prometheus for.
+func chartReader(t *testing.T) (*Reader, func(from, at time.Time, step int64) []int64) {
+	t.Helper()
+	prom := newHourlyServer(t)
+	reader := NewReader(prom.URL, prom.Client())
+	spec := App("srv-one", []string{"r@kubernetes"}, false)[0]
+	return reader, func(from, at time.Time, step int64) (asked []int64) {
+		t.Helper()
+		reader.now = func() time.Time { return at }
+		sent, err := reader.Increases(context.Background(), spec, from, at, step)
+		if want := (at.Unix()-from.Unix())/step + 1; err != nil || int64(len(sent)) != want || slices.ContainsFunc(sent, func(v float64) bool { return v != 1000 }) {
+			t.Errorf("chart from %s to %s every %d s = %d points, %v, want %d of 1000 bytes", from, at, step, len(sent), err, want)
+		}
+		points, _ := prom.take()
+		for _, p := range points {
+			asked = append(asked, p.at)
+		}
+		return asked
+	}
+}
+
+// w27/004: a chart asks for an ended hour's points once, and a poll only for
+// those of the hour in progress.
+func TestReaderAsksForAChartsEndedHoursOnce(t *testing.T) {
+	_, read := chartReader(t)
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	hour := from.Add(50 * time.Hour)
+	at := hour.Add(20*time.Minute + 30*time.Second)
+	every := func(from, to time.Time, step int64) (points []int64) {
+		for p := from.Unix(); p <= to.Unix(); p += step {
+			points = append(points, p)
+		}
+		return points
+	}
+	for _, c := range []struct {
+		name     string
+		from, at time.Time
+		step     int64
+		want     []int64
+	}{
+		{"the first read", from, at, 60, every(from.Add(-59*time.Minute), at, 60)},
+		{"a poll", from, at.Add(25 * time.Second), 60, every(hour.Add(time.Minute), at, 60)},
+		{"a shorter range", hour.Add(-24 * time.Hour), at, 60, every(hour.Add(time.Minute), at, 60)},
+		{"a chart that ends with the last ended hour", from, hour, 60, nil},
+		{"a poll in the next hour", from.Add(time.Hour), at.Add(time.Hour), 60, every(hour.Add(time.Minute), at.Add(time.Hour), 60)},
+		{"another step", from, at, 240, every(from.Add(-56*time.Minute), at, 240)},
+		{"its poll", from, at, 240, every(hour.Add(4*time.Minute), at, 240)},
+		// A scrape in flight at the boundary may still add to the hour.
+		{"ten seconds after an hour ended", from, hour.Add(2*time.Hour + 10*time.Second), 60, every(hour.Add(61*time.Minute), hour.Add(2*time.Hour), 60)},
+		{"half a minute after it ended", from, hour.Add(2*time.Hour + 30*time.Second), 60, every(hour.Add(61*time.Minute), hour.Add(2*time.Hour), 60)},
+		{"past half a minute", from, hour.Add(2*time.Hour + 31*time.Second), 60, nil},
+	} {
+		if asked := read(c.from, c.at, c.step); !slices.Equal(asked, c.want) {
+			t.Errorf("%s asked for %d points, want %d: %v", c.name, len(asked), len(c.want), asked)
+		}
+	}
+}
+
+// The longest chart at a step holds as many points as Prometheus answers a
+// query with, and the hour before it is read too. What is kept stays near that
+// many, however long a chart is polled.
+func TestReaderBoundsAChartsPoints(t *testing.T) {
+	reader, read := chartReader(t)
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, step := range []int64{60, 240} {
+		longest := time.Duration(maxRangePoints*step) * time.Second
+		for day := range 5 {
+			start := from.Add(time.Duration(day) * 24 * time.Hour)
+			read(start, start.Add(longest), step)
+			if asked := read(start, start.Add(longest), step); int64(len(asked)) > hourSeconds/step {
+				t.Errorf("step %d: a second read on day %d asked for %d points, want only the hour in progress", step, day, len(asked))
+			}
+		}
+		kept := reader.answers(IncreaseOrZero(App("srv-one", []string{"r@kubernetes"}, false)[0], step)).byEnd
+		if points := int64(len(kept)) * hourSeconds / step; points > maxRangePoints+2*hourSeconds/step {
+			t.Errorf("step %d: %d points kept, want about %d", step, points, maxRangePoints)
+		}
+	}
+}
+
+// A point's place in the answer is its time, so an answer that lacks one is an
+// error and never a shifted chart.
+func TestReaderRefusesAChartWithAPointMissing(t *testing.T) {
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		end := r.URL.Query().Get("end")
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%s,"1000"]]}]}}`, end)
+	}))
+	t.Cleanup(prom.Close)
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	sent, err := NewReader(prom.URL, prom.Client()).Increases(context.Background(), App("srv-one", nil, true)[0], from, from.Add(2*time.Hour), 60)
+	if err == nil || !strings.Contains(err.Error(), "answered 1 of a chart's 121 points") {
+		t.Errorf("a chart with points missing = %d points, %v, want an error", len(sent), err)
+	}
+}
+
+func TestWholeHours(t *testing.T) {
+	hour := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		from time.Time
+		step int64
+		want bool
+	}{
+		{hour, 60, true}, {hour, 240, true}, {hour, hourSeconds, true},
+		{hour.Add(time.Minute), 60, false}, {hour.Add(time.Second), 240, false},
+		{hour, 420, false}, {hour, 2 * hourSeconds, false}, {hour, 0, false},
+	} {
+		if got := WholeHours(c.from, c.step); got != c.want {
+			t.Errorf("WholeHours(%s, %d) = %t, want %t", c.from, c.step, got, c.want)
 		}
 	}
 }

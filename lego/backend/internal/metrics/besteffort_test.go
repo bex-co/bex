@@ -42,9 +42,10 @@ import (
 
 // egressProm is a Prometheus for one web service's egress. Each source sent
 // egressPromHour in every ended hour and egressPromCurrent in the one in
-// progress, and a chart's range query reads 42 at its first step. A source is unhealthy when a query
-// that judges it reads any of unhealthy: an `up{job="…"}` selector, or the
-// direct meter's health metric (its query has no up term, w4/442).
+// progress, and a chart's range query reads egressPromStep of each source it
+// names at each step. A source is unhealthy when a query that judges it reads
+// any of unhealthy: an `up{job="…"}` selector, or the direct meter's health
+// metric (its query has no up term, w4/442).
 type egressProm struct {
 	unhealthy []string
 	// before, when set, runs ahead of each answer; a status it returns is
@@ -64,6 +65,9 @@ const (
 	egressPromHour    = 4 << 20 // bytes a source sent in each ended hour
 	egressPromCurrent = 1 << 20 // and so far in the hour in progress
 )
+
+// egressPromStep is what a chart reads of each source at one step.
+func egressPromStep(at int64) int { return int(at / 60 % 1000) }
 
 var egressPromTerm = regexp.MustCompile(`"term", "(\w+)"`)
 
@@ -96,10 +100,11 @@ func (p *egressProm) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		var points []string
 		for at := q.start; at <= q.end; at += q.step {
-			points = append(points, fmt.Sprintf(`[%d,"%d"]`, at, value))
-			if q.step != 3600 {
-				break // a chart's
+			if q.step != 3600 { // a chart's, value the number of its sources
+				points = append(points, fmt.Sprintf(`[%d,"%d"]`, at, value*egressPromStep(at)))
+				continue
 			}
+			points = append(points, fmt.Sprintf(`[%d,"%d"]`, at, value))
 		}
 		result = append(result, fmt.Sprintf(`{"metric":%s,"values":[%s]}`, metric, strings.Join(points, ",")))
 	}
@@ -134,7 +139,7 @@ func (p *egressProm) answer(q egressPromQuery) map[string]int {
 		}
 		return out
 	case q.step != 0 && q.step != 3600:
-		return map[string]int{`{}`: 42}
+		return map[string]int{`{}`: strings.Count(q.query, "or vector(0)")}
 	case strings.Contains(q.query, "clamp_min("):
 		return map[string]int{`{}`: egressPromCurrent}
 	case strings.Contains(q.query, "min_over_time("): // a health product
@@ -166,6 +171,26 @@ func bandwidthReq() RequestMetricsRequest {
 	}
 }
 
+// chartQueries are the queries of a chart's points, without those of its
+// sources' health.
+func chartQueries(asked []egressPromQuery) []egressPromQuery {
+	return slices.DeleteFunc(asked, func(q egressPromQuery) bool { return q.step == 0 || q.step == 3600 })
+}
+
+// wantEgressPromSteps checks a chart's points: all three sources' bytes at each
+// of req's steps, up to now.
+func wantEgressPromSteps(t *testing.T, points []MetricPoint, req RequestMetricsRequest) {
+	t.Helper()
+	end, _ := untilNow(req.Start, req.End)
+	var want []MetricPoint
+	for at := req.Start.Unix(); at <= end.Unix(); at += stepSeconds(req.Resolution) {
+		want = append(want, MetricPoint{Timestamp: time.Unix(at, 0).UTC().Format(time.RFC3339), Value: float64(3 * egressPromStep(at))})
+	}
+	if !slices.Equal(points, want) {
+		t.Errorf("chart = %d points, want %d with the three sources' bytes at each step: %+v", len(points), len(want), points)
+	}
+}
+
 func TestBandwidthServesSeriesWithDegradedSourceLabel(t *testing.T) {
 	prom := &egressProm{unhealthy: []string{"bex_egress_meter_healthy"}}
 	chart, _ := prom.sources()
@@ -173,16 +198,17 @@ func TestBandwidthServesSeriesWithDegradedSourceLabel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("degraded source must not error the read: %v", err)
 	}
-	if len(series) != 1 || len(series[0].Points) != 1 || series[0].Points[0].Value != 42 {
+	if len(series) != 1 {
 		t.Fatalf("series must be served despite the degraded source: %+v", series)
 	}
+	wantEgressPromSteps(t, series[0].Points, bandwidthReq())
 	if got := series[0].Labels[LabelDegradedSources]; got != "direct" {
 		t.Fatalf("degraded_sources label: got %q want %q", got, "direct")
 	}
-	if !slices.ContainsFunc(prom.asked(), func(q egressPromQuery) bool {
-		return q.step == 300 && strings.Contains(q.query, "traefik_router_responses_bytes_total")
-	}) {
-		t.Fatalf("the range query must still run: %+v", prom.asked())
+	// The window starts inside an hour, so one query reads all of it.
+	want := egressPromQuery{promQueryFor(bandwidthReq()), 1_000_000, 1_043_200, 300}
+	if charts := chartQueries(prom.asked()); !slices.Equal(charts, []egressPromQuery{want}) {
+		t.Fatalf("the chart asked %+v, want only %+v", charts, want)
 	}
 }
 
@@ -283,6 +309,9 @@ func TestBandwidthWindowEndingAfterNowReadsUpToNow(t *testing.T) {
 	req := bandwidthReq()
 	before := time.Now()
 	req.Start, req.End, req.Resolution = before.Add(-5*time.Minute), before.Add(15*time.Minute), time.Minute
+	if egressquery.WholeHours(req.Start, 60) { // read hour by hour, TestABandwidthChartReadsEachEndedHourOnce's
+		req.Start = req.Start.Add(-time.Second)
+	}
 
 	series, err := src(context.Background(), req)
 	if err != nil || len(series) != 1 {

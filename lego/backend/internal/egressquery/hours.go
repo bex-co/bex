@@ -41,20 +41,24 @@ const (
 	// a read covers, a 31-day month or a 30-day chart.
 	hoursKept = 32 * 24
 	// maxHourQueries bounds the queries a Reader keeps hours of, the least
-	// recently read dropped first. A web service has six, two per source: 0.7 MB
-	// for a full month on an eleven-target fleet, so about 30 MB in all.
-	maxHourQueries = 256
+	// recently read dropped first. A web service has nine, three per source: its
+	// month's bytes and its health, 0.7 MB for a full month on an eleven-target
+	// fleet, and its chart at one step, 0.7 MB more. That is about 60 MB in all.
+	maxHourQueries = 384
+	// maxRangePoints is the most points per series Prometheus answers a range
+	// query with, so no chart is longer, and a query keeps no more of them.
+	maxRangePoints = 11_000
 	// boundaryReach is how far on each side of an hour boundary a counter reset
 	// across it is looked for: Prometheus's own staleness lookback.
 	boundaryReach = 300
 )
 
 // Reader answers the interactive reads of a resource's egress (ADR023 §
-// Observability reads vs billing reads), its bytes this month and whether a
-// source was healthy over a window. A whole UTC hour that has ended no longer
-// changes, so a Reader asks Prometheus about each once and keeps the answer;
-// a read then queries only the parts of its window outside those hours. Share
-// one Reader between the reads of a process.
+// Observability reads vs billing reads): its bytes this month, its bytes in
+// each step of a chart, and whether a source was healthy over a window. A whole
+// UTC hour that has ended no longer changes, so a Reader asks Prometheus about
+// each once and keeps the answer; a read then queries only the parts of its
+// window outside those hours. Share one Reader between the reads of a process.
 type Reader struct {
 	base string
 	hc   *http.Client
@@ -69,17 +73,18 @@ func NewReader(base string, hc *http.Client) *Reader {
 	return &Reader{base: base, hc: hc, now: time.Now, kept: lru.New(maxHourQueries)}
 }
 
-// hourAnswers are one query's answers at the end of each whole UTC hour, keyed
-// by that instant in Unix seconds.
+// hourAnswers are one query's answers in each whole UTC hour, oldest first,
+// keyed by the hour's end in Unix seconds.
 type hourAnswers struct {
 	reading chan struct{} // held while byEnd is used, so reads that overlap ask for an hour once
 	byEnd   map[int64][]termSample
 }
 
-// hours returns query's answer at the end of each whole hour from the one that
-// ends at first through the one that ends at last. It asks Prometheus only for
-// the hours it does not hold.
-func (r *Reader) hours(ctx context.Context, query string, first, last int64) ([][]termSample, error) {
+// hours returns query's answers in each whole hour from the one that ends at
+// first through the one that ends at last, evaluated every step seconds up to
+// the hour's end. One query is always read at one step, which divides an hour.
+// It asks Prometheus only for the hours it does not hold.
+func (r *Reader) hours(ctx context.Context, query string, step, first, last int64) ([][]termSample, error) {
 	kept := r.answers(query)
 	select {
 	case kept.reading <- struct{}{}:
@@ -96,13 +101,13 @@ func (r *Reader) hours(ctx context.Context, query string, first, last int64) ([]
 			continue
 		}
 		until := end
-		for until < last {
+		for until < last && (until+2*hourSeconds-end)/step <= maxRangePoints {
 			if _, ok := kept.byEnd[until+hourSeconds]; ok {
 				break
 			}
 			until += hourSeconds
 		}
-		read, err := r.hourly(ctx, query, end, until)
+		read, err := r.byHour(ctx, query, step, end-hourSeconds+step, until)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +118,12 @@ func (r *Reader) hours(ctx context.Context, query string, first, last int64) ([]
 			out = append(out, read[end])
 		}
 	}
-	maps.DeleteFunc(kept.byEnd, func(end int64, _ []termSample) bool { return end <= last-hoursKept*hourSeconds })
+	keep := min(hoursKept, int(maxRangePoints*step/hourSeconds)+1) // the longest read's, the hour before a chart included
+	if extra := len(kept.byEnd) - keep; extra > 0 {
+		for _, end := range slices.Sorted(maps.Keys(kept.byEnd))[:extra] {
+			delete(kept.byEnd, end)
+		}
+	}
 	return out, nil
 }
 
@@ -128,27 +138,31 @@ func (r *Reader) answers(query string) *hourAnswers {
 	return kept
 }
 
-// hourly evaluates query at the end of each hour from first through last.
-func (r *Reader) hourly(ctx context.Context, query string, first, last int64) (map[int64][]termSample, error) {
+// byHour evaluates query every step seconds from start through end, and returns
+// the answers in each hour, keyed as hourAnswers are.
+func (r *Reader) byHour(ctx context.Context, query string, step, start, end int64) (map[int64][]termSample, error) {
 	matrix, err := fetchMatrix(ctx, r.hc, r.base, "query_range", url.Values{
 		"query": {query},
-		"start": {strconv.FormatInt(first, 10)},
-		"end":   {strconv.FormatInt(last, 10)},
-		"step":  {strconv.Itoa(hourSeconds)},
+		"start": {strconv.FormatInt(start, 10)},
+		"end":   {strconv.FormatInt(end, 10)},
+		"step":  {strconv.FormatInt(step, 10)},
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int64][]termSample, (last-first)/hourSeconds+1)
+	out := make(map[int64][]termSample, (end-start)/hourSeconds+1)
 	for _, series := range matrix {
 		term := newTermSeries(series.metric)
 		for _, sample := range series.samples {
-			end := int64(sample.Time)
-			out[end] = append(out[end], termSample{term, sample.Value})
+			hour := hourEnd(int64(sample.Time))
+			out[hour] = append(out[hour], termSample{term, sample.Value})
 		}
 	}
 	return out, nil
 }
+
+// hourEnd is the end of the whole hour an instant is in; an hour's end is in it.
+func hourEnd(at int64) int64 { return (at + hourSeconds - 1) / hourSeconds * hourSeconds }
 
 // at evaluates the terms of one query at one instant.
 func (r *Reader) at(ctx context.Context, query string, instant int64) ([]termSample, error) {
@@ -188,7 +202,7 @@ func (r *Reader) MonthToDate(ctx context.Context, spec Spec, since, at time.Time
 	if firstHour >= w.last {
 		return bytes, healthy, nil
 	}
-	ended, err := r.hours(ctx, Billed(spec, hourSeconds), firstHour+hourSeconds, w.last)
+	ended, err := r.hours(ctx, Billed(spec, hourSeconds), hourSeconds, firstHour+hourSeconds, w.last)
 	if err != nil {
 		return 0, false, err
 	}
@@ -198,6 +212,46 @@ func (r *Reader) MonthToDate(ctx context.Context, spec Spec, since, at time.Time
 		}
 	}
 	return bytes, healthy, nil
+}
+
+// WholeHours reports whether a chart read every step seconds from `from` has the
+// same points in every UTC hour, which is what lets a Reader keep them.
+func WholeHours(from time.Time, step int64) bool {
+	return from.Unix()%hourSeconds == 0 && step > 0 && hourSeconds%step == 0
+}
+
+// Increases returns the bytes a source sent in the step seconds before each
+// point of a chart, from `from` through `at`: what a range query of
+// IncreaseOrZero over them answers. The chart must read WholeHours.
+func (r *Reader) Increases(ctx context.Context, spec Spec, from, at time.Time, step int64) ([]float64, error) {
+	query := IncreaseOrZero(spec, step)
+	start, end := from.Unix(), at.Unix()
+	last := end / hourSeconds * hourSeconds
+	hours, err := r.hours(ctx, query, step, start, last)
+	if err != nil {
+		return nil, err
+	}
+	if last+step <= end {
+		current, err := r.byHour(ctx, query, step, last+step, end)
+		if err != nil {
+			return nil, err
+		}
+		hours = append(hours, current[last+hourSeconds])
+	}
+	// The first point is the last one of the hour that ends at `from`.
+	hours[0] = hours[0][max(len(hours[0])-1, 0):]
+	out := make([]float64, 0, (end-start)/step+1)
+	for _, hour := range hours {
+		for _, sample := range hour {
+			out = append(out, sample.value)
+		}
+	}
+	// Every step has an answer, a zero when nothing was scraped, so a point's
+	// place among them is its time.
+	if want := (end-start)/step + 1; int64(len(out)) != want {
+		return nil, fmt.Errorf("prometheus answered %d of a chart's %d points", len(out), want)
+	}
+	return out, nil
 }
 
 // Healthy reports whether a source was healthy over the `length` ending at
@@ -219,7 +273,7 @@ func newHourWindow(at time.Time, length time.Duration) hourWindow {
 	start := end - int64(length/time.Second)
 	return hourWindow{
 		start: start,
-		first: (start + hourSeconds - 1) / hourSeconds * hourSeconds,
+		first: hourEnd(start),
 		last:  end / hourSeconds * hourSeconds,
 		end:   end,
 	}
@@ -245,7 +299,7 @@ func (r *Reader) judge(ctx context.Context, spec Spec, w hourWindow, fixedStart 
 	if err != nil {
 		return false, 0, err
 	}
-	hours, err := r.hours(ctx, wholeHourTerms(spec), w.first+hourSeconds, w.last)
+	hours, err := r.hours(ctx, wholeHourTerms(spec), hourSeconds, w.first+hourSeconds, w.last)
 	if err != nil {
 		return false, 0, err
 	}
@@ -273,7 +327,7 @@ func (r *Reader) partHourBefore(ctx context.Context, spec Spec, w hourWindow, fi
 	if !fixedStart {
 		return r.at(ctx, query, w.first)
 	}
-	kept, err := r.hours(ctx, query, w.first, w.first)
+	kept, err := r.hours(ctx, query, hourSeconds, w.first, w.first)
 	if err != nil {
 		return nil, err
 	}
