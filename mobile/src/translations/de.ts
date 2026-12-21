@@ -333,6 +333,8 @@ export const de = {
         "Diese Ressource läuft bereits, es gibt also nichts fortzusetzen.",
       expired:
         "Der kostenlose Plan ist abgelaufen, daher bleibt diese Ressource pausiert. Wechsle zu einem kostenpflichtigen Plan, um sie fortzusetzen.",
+      recoveryFailed:
+        "Die Wiederherstellung dieser Datenbank ist fehlgeschlagen, daher bleibt sie in diesem Zustand, bis sie gelöscht wird. Lösche sie und starte eine neue Wiederherstellung.",
       freeHoursExhausted:
         "Dieser Workspace hat seine monatlichen kostenlosen Instanzstunden aufgebraucht, daher bleibt dieser Service pausiert. Kostenlose Services werden nächsten Monat fortgesetzt, oder wechsle zu einem kostenpflichtigen Plan, um ihn jetzt auszuführen.",
       bandwidthExhausted:

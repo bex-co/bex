@@ -111,6 +111,11 @@ const jaCapabilities: Record<string, TranslationEntry> = {
       "無料プランの有効期限が切れたため、このリソースは一時停止のままです。再開するには有料プランにアップグレードしてください。",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "このデータベースの復旧に失敗したため、削除するまでこの状態のままになります。削除して、新しい復旧を開始してください。",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "今月の無料インスタンス時間を使い果たしたため、このサービスは一時停止のままです。無料サービスは翌月に再開します。今すぐ実行するには有料プランにアップグレードしてください。",

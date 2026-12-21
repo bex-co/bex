@@ -30,7 +30,9 @@ import (
 // (core.RestrictedDecision, w4/m578); suspend carries the protected-environment
 // confirmation hint for that Admin, resume carries the dunning and free-expiry
 // gates, and restart carries the suspended / dunning preconditions — computed
-// by the same core predicates setSuspended and Restart enforce.
+// by the same core predicates setSuspended and Restart enforce. A failed
+// recovery (ADR009) preempts all of those on every mutation row with the
+// recovery_failed precondition its verbs refuse with.
 // view_connection_info (can_view_sensitive) and update_ip_allow_list
 // (can_create, the PATCH's own permission since w9/m619) read the same way as
 // the verbs a protected environment keeps to Admins (w4/m594), so a client can
@@ -64,15 +66,27 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	suspend, isProtected := core.RestrictedDecision("suspend", operate, protected, admin)
 	resume, _ := core.RestrictedDecision("resume", operate, protected, admin)
 	billing := func() string { return s.BillingPreconditionFor(ctx, d.Labels[core.LabelTenant]) }
+	// A failed recovery is terminal until deleted (ADR009): RefuseRecoveryFailed
+	// is the verbs' first refusal past authorization — before the suspended
+	// state, the billing gate and free-expiry alike — so it names the
+	// precondition on every mutation row below. The read and delete rows stay
+	// ready: inspection and deletion are what remains open.
+	recoveryFailed := RefuseRecoveryFailed(d) != nil
 	restartPre := ""
 	if operate.Allowed() {
-		if d.Spec.Suspended { // Restart's guard order: state, then billing
+		switch {
+		case recoveryFailed: // Restart's guard order: recovery, state, then billing
+			restartPre = core.PrecondRecoveryFailed
+		case d.Spec.Suspended:
 			restartPre = core.PrecondSuspended
-		} else {
+		default:
 			restartPre = billing()
 		}
 	}
 	suspendPre, resumePre := core.LifecyclePreconditions(d.Spec.Suspended, d.Spec.Suspended, isProtected, resume, billing)
+	if recoveryFailed {
+		suspendPre, resumePre = core.PrecondRecoveryFailed, core.PrecondRecoveryFailed
+	}
 	if resume.Allowed() && resumePre == "" && freeExpired(d) {
 		// The verb refuses a resume the other guards pass (400
 		// POSTGRES_FREE_EXPIRED): an expired free database stays suspended
@@ -84,13 +98,20 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
 	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyPostgresManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
+	// SetIPAllowList runs the update ladder, whose first read-only check is
+	// RefuseRecoveryFailed (checkUpdateFields) — ahead of the patch's own
+	// validation and protection checks.
+	accessPre := ""
+	if recoveryFailed {
+		accessPre = core.PrecondRecoveryFailed
+	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionRestart, operate, restartPre),
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
-		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""),
+		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil
 }

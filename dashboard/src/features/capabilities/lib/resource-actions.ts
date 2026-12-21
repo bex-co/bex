@@ -53,6 +53,9 @@ export const RESOURCE_PRECONDITIONS = [
   "billing_blocked",
   // The free plan expired: the resource stays suspended until upgraded.
   "expired",
+  // A Postgres recovery failed: terminal until deleted (ADR009), and every
+  // mutation verb refuses it before its state and billing checks.
+  "recovery_failed",
   // The monthly allowance ran out: Free instance hours, or included
   // outbound bandwidth without a payment method.
   "free_hours_exhausted",
@@ -255,6 +258,8 @@ export function blockedReasonKey(
       return "capabilities.blockedBillingBlocked";
     case "expired":
       return "capabilities.blockedExpired";
+    case "recovery_failed":
+      return "capabilities.blockedRecoveryFailed";
     case "free_hours_exhausted":
       return "capabilities.blockedFreeHoursExhausted";
     case "bandwidth_exhausted":

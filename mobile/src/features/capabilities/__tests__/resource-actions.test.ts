@@ -111,6 +111,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "paid_plan_required",
       "no_running_instance",
       "no_successful_build",
+      "recovery_failed",
       "unavailable",
       "",
     ] as const) {
@@ -154,6 +155,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
     const cases = [
       ["resume", "not_suspended", "resourceActions.blocked.notSuspended"],
       ["resume", "expired", "resourceActions.blocked.expired"],
+      ["restart", "recovery_failed", "resourceActions.blocked.recoveryFailed"],
       [
         "resume",
         "free_hours_exhausted",
@@ -201,6 +203,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "paid_plan_required",
       "no_running_instance",
       "no_successful_build",
+      "recovery_failed",
       "unavailable",
     ] as const;
     for (const precondition of preconditions) {

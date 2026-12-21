@@ -111,6 +111,11 @@ const ruCapabilities: Record<string, TranslationEntry> = {
       "Срок бесплатного плана истёк, поэтому ресурс остаётся приостановленным. Перейдите на платный план, чтобы возобновить его.",
     description: "Blocked reason for expired precondition",
   },
+  "capabilities.blockedRecoveryFailed": {
+    message:
+      "Восстановление этой базы данных не удалось, поэтому она остаётся в этом состоянии до удаления. Удалите её и начните новое восстановление.",
+    description: "Blocked reason for recovery_failed precondition",
+  },
   "capabilities.blockedFreeHoursExhausted": {
     message:
       "Рабочая область израсходовала бесплатные часы инстансов за месяц, поэтому сервис остаётся приостановленным. Бесплатные сервисы возобновятся в следующем месяце, или перейдите на платный план, чтобы запустить его сейчас.",
