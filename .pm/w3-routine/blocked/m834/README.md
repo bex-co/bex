@@ -1,6 +1,6 @@
 # w3-routine · m834 — `pg_duckdb` on PostgreSQL 19, as Render lists it for 16 and later
 
-**Worker:** worker3 **Goal:** a database owner on PostgreSQL 19 runs `CREATE EXTENSION pg_duckdb` and DuckDB scans as on 16–18, on pg_duckdb v1.2.3, and query insights keep reading every statement text afterwards. **Status:** in progress (t001–t004 done)
+**Worker:** worker3 **Goal:** a database owner on PostgreSQL 19 runs `CREATE EXTENSION pg_duckdb` and DuckDB scans as on 16–18, on pg_duckdb v1.2.3, and query insights keep reading every statement text afterwards. **Status:** blocked (t001–t004, t007 and t008 done; t005 waits for production's pin to carry `751a1c1786`)
 
 ## Tasks (in order)
 
@@ -12,8 +12,8 @@
 | [t004](done/t004.md) | ADR092, ADR018, the docs-pages ledger and the operand README say 16–19 — **DONE** | 25m | t003 |
 | [t005](t005.md) | Production: every 19 cluster restarts once cleanly, and a disposable Free 19 runs DuckDB and still reads its statement texts | 40m | t003 |
 | [t006](t006.md) | Render parity — `pg_duckdb` on 19 across native clients, REST, GraphQL, MCP and the dashboard | 20m | t004, t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 25m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 25m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, ~4h45m**.
@@ -55,3 +55,9 @@ Total: **9 tasks, ~4h45m**.
 - **Expected outcome:** a 19 database's owner creates `pg_duckdb` and runs DuckDB as on 16–18. Top Queries keeps working afterwards on every major.
 - **Why now:** the only blocker was upstream's release, which shipped 2026-12-14. w8-routine/236 is moving 16–18 onto the same release this week, so 19 can share its gate, its CloudNativePG test changes and its docs pass.
 - **Render parity task included:** a 19 owner meets `CREATE EXTENSION pg_duckdb` through native clients, and the extensions and Top Queries surfaces (REST, GraphQL, MCP, dashboard) show its effects.
+
+## Park record — 2026-12-21 (`/loopx w3-routine`)
+
+- **Shipped.** Ship 1, `7b9c362944`: the 19 recipe carries pg_duckdb v1.2.3, `check.sh` reads every statement text after every owner restore and the platform restore on every major, and the 19 projection was held at 750ee73593's until the adoption (t001). `pg-operand-image.yml` run `50743179186` gated and published `19.0-postgres-7b9c362944…@sha256:6958d9d6…` on arm64 and amd64 (t002). Ship 2, `751a1c1786`: that digest is adopted and the hold is gone; both CloudNativePG tests pass on PG19 locally (t003); ADR092, ADR018, the docs-pages ledger, the operand README and `cnpg-operator-qualify.yml` say 16–19 (t004). Simplify and test coverage are done (t007, t008).
+- **Not yet in:** `cnpg-operator-qualify.yml` dispatched with `major=19` at `751a1c1786`, run `50794550118` (arm64 and amd64 legs), was still queued behind a congested hosted-runner queue at parking. The resuming worker records its result in [t003](done/t003.md).
+- **Gate.** Production's pin must carry `751a1c1786`; every managed 19 cluster then restarts once onto the new digest. Then t005: record that restart (production cluster access failed on 2026-12-20, `fetch-app-kubeconfig.sh` exit 56; if it still does, read it through the API and the databases' own events and say so), and walk a disposable Free 19 in `bex-canary` through `bex psql` and `render psql` (`CREATE EXTENSION pg_duckdb`, a forced DuckDB scan, the read of every statement text) and Top Queries, delete it and confirm `404`. Then t006 (Render parity) and t009 (closeout).
