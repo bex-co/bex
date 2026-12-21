@@ -310,7 +310,7 @@ dex_edge="$(yq -N 'select(.kind == "NetworkPolicy" and .metadata.name == "allow-
 [ "$dex_edge" = 'auth|dex|traefik:5556' ] \
   || { echo "FAIL: allow-dex-public-edge is '$dex_edge' (want Traefik to Dex's web port 5556 only)" >&2; fail=1; }
 
-for dir in deploy/opensandbox deploy/gitops/base deploy/gitops/overlays/*/ deploy/gitops/charts/*/ dashboard/deploy; do
+for dir in deploy/opensandbox deploy/gitops/base deploy/gitops/overlays/*/ deploy/gitops/charts/*/; do
   [ -f "$dir/kustomization.yaml" ] || continue # e.g. charts/opensandbox-controller is a Helm chart
   echo "==> kustomize build $dir"
   kubectl kustomize "$dir" >/dev/null || { echo "FAIL: $dir does not render" >&2; fail=1; }

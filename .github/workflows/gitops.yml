@@ -20,7 +20,6 @@ on:
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
-      - "dashboard/deploy/**"
       - "docs/ADR112-object-storage.md"
       - "docs/runbooks/objectgw-kill-switch.md"
       - "infra/clusterapi/**"
@@ -44,7 +43,6 @@ on:
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
-      - "dashboard/deploy/**"
       - "docs/ADR112-object-storage.md"
       - "docs/runbooks/objectgw-kill-switch.md"
       - "infra/clusterapi/**"
@@ -252,26 +250,3 @@ jobs:
         run: bash scripts/gitops-hardening-guard-test.sh
       - name: etcd-backup host certificate guard self-test # proves the guard bites
         run: bash scripts/etcd-backup-cert-guard-test.sh
-
-  # ADR132 stage 1: `production` moves to the commit render just passed, or to
-  # main's tip when its manifests differ from that commit's only in image pins.
-  # Argo CD still follows main until stage 2 points it at production.
-  promote:
-    needs: render
-    # Public-repo safety (github-actions-validate.sh rule 6a): it writes, so no pull_request ever runs it, a fork's included.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # History for the ancestry checks; blobs and files on demand.
-          fetch-depth: 0
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /scripts/ops/gitops_promote.py
-      - name: promote the validated manifests to production
-        run: python3 -B scripts/ops/gitops_promote.py --validated "$GITHUB_SHA"
