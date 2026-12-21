@@ -114,31 +114,74 @@ def choose(main: str, production: str | None, validated: str | None) -> str | No
     return target
 
 
+def _unquote(value: str) -> str:
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'" else value
+
+
 def source_paths(text: str) -> list[str]:
     """The paths an Argo CD manifest reads from this repository: each source's
-    `path` and every `$values/` file a Helm source takes from it."""
+    `path` and every `$values/` file a Helm source takes from it. A source's
+    keys may come in any order — `path` before `repoURL`, quoted scalars — so
+    each repoURL's whole mapping (its list item, or the enclosing block) is
+    searched, bounded by the neighbouring items and keys."""
     paths = re.findall(r"\$values/([^\s\"']+)", text)
     lines = text.splitlines()
+
+    def depth_of(line: str) -> int:
+        return len(line) - len(line.lstrip())
+
+    def is_dash(line: str) -> bool:
+        return line.lstrip().startswith("- ")
+
     for i, line in enumerate(lines):
         match = re.match(r"^(\s*(?:-\s+)?)repoURL:\s*(\S+)\s*$", line)
-        if not match or match.group(2) != REPO_URL:
+        if not match or _unquote(match.group(2)) != REPO_URL:
             continue
-        indent = len(match.group(1))
-        for following in lines[i + 1:]:
+        key_indent = len(match.group(1))
+        # The item starts at its own dash line when it is a list item, else at
+        # the first line inside the enclosing block (a shallower key ends it);
+        # a dash line above a non-first repoURL is that item's first key line.
+        item_indent = depth_of(line) if is_dash(line) else None
+        start = i if is_dash(line) else 0
+        if not is_dash(line):
+            for j in range(i - 1, -1, -1):
+                previous = lines[j]
+                if not previous.strip() or previous.lstrip().startswith("#"):
+                    continue
+                if is_dash(previous) and depth_of(previous) < key_indent:
+                    start, item_indent = j, depth_of(previous)
+                    break
+                if depth_of(previous) < key_indent:
+                    start = j + 1
+                    break
+        # The item ends at the next key shallower than this source's keys, or
+        # at the next list item at this item's own dash indent.
+        end = len(lines)
+        for j in range(i + 1, len(lines)):
+            following = lines[j]
             if not following.strip() or following.lstrip().startswith("#"):
                 continue
-            depth = len(following) - len(following.lstrip())
-            if depth < indent or (depth == indent and following.lstrip().startswith("- ")):
+            if depth_of(following) < key_indent or (
+                    item_indent is not None and depth_of(following) == item_indent and is_dash(following)):
+                end = j
                 break
-            key = re.match(r"^\s*path:\s*(\S+)\s*$", following)
-            if depth == indent and key:
-                paths.append(key.group(1))
+        for j in range(start, end):
+            stripped = lines[j].lstrip()
+            if stripped.startswith("- "):
+                if item_indent is None or depth_of(lines[j]) != item_indent:
+                    continue
+                stripped = stripped[2:]
+            elif depth_of(lines[j]) != key_indent:
+                continue
+            key = re.match(r"path:\s*(\S+)\s*$", stripped)
+            if key:
+                paths.append(_unquote(key.group(1)))
     return paths
 
 
 def unwatched_sources(rev: str) -> list[str]:
     found = []
-    for path in git("grep", "-l", f"repoURL: {REPO_URL}", rev, "--", *WATCHED, check=False).stdout.split():
+    for path in git("grep", "-l", "-E", r"repoURL:[[:space:]]+\"?git@github\.com:bex-co/bex\.git", rev, "--", *WATCHED, check=False).stdout.split():
         path = path.split(":", 1)[1]
         for source in source_paths(show(rev, path) or ""):
             if not (source.rstrip("/") + "/").startswith(WATCHED) and source not in WATCHED:

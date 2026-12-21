@@ -146,6 +146,14 @@ class GitopsPromoteTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIsNone(self.production())
 
+    def test_an_application_with_path_before_repoURL_refuses(self):
+        self.write("deploy/gitops/base/path-first.yaml", PATH_FIRST_APP)
+        tip = self.commit("an application whose path precedes its repoURL")
+        rc, out = self.promote("--validated", tip)
+        self.assertEqual(rc, 1)
+        self.assertIn("infra/elsewhere", out)
+        self.assertIsNone(self.production())
+
     def test_an_application_reading_outside_the_watched_paths_refuses(self):
         self.write("deploy/gitops/base/grafana.yaml", HELM_APP.format(path="infra/elsewhere"))
         tip = self.commit("an application on an unwatched path")
@@ -155,7 +163,36 @@ class GitopsPromoteTest(unittest.TestCase):
         self.assertIsNone(self.production())
 
 
+PATH_FIRST_APP = """apiVersion: argoproj.io/v1alpha1
+kind: Application
+spec:
+  source:
+    path: infra/elsewhere
+    repoURL: git@github.com:bex-co/bex.git
+"""
+LIST_PATH_FIRST_APP = """apiVersion: argoproj.io/v1alpha1
+kind: Application
+spec:
+  sources:
+    - repoURL: oci://ghcr.io/bex-co/bex-charts/x
+      path: charts/x
+    - path: infra/elsewhere
+      repoURL: git@github.com:bex-co/bex.git
+"""
+
+
 class SourcePathsTest(unittest.TestCase):
+    def test_path_before_repoURL_in_a_single_source(self):
+        self.assertEqual(promote.source_paths(PATH_FIRST_APP), ["infra/elsewhere"])
+
+    def test_path_as_first_key_of_a_list_source_not_the_previous_sources(self):
+        self.assertEqual(promote.source_paths(LIST_PATH_FIRST_APP), ["infra/elsewhere"])
+
+    def test_quoted_repoURL_and_path(self):
+        text = PATH_FIRST_APP.replace("path: infra/elsewhere", 'path: "infra/elsewhere"').replace(
+            "repoURL: git@github.com:bex-co/bex.git", 'repoURL: "git@github.com:bex-co/bex.git"')
+        self.assertEqual(promote.source_paths(text), ["infra/elsewhere"])
+
     def test_only_this_repository_s_sources_and_values_files_count(self):
         self.assertEqual(
             promote.source_paths(HELM_APP.format(path="deploy/gitops/charts/x")),
