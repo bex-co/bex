@@ -23,7 +23,7 @@ Total: **9 tasks, ~4h15m**.
 1. `bash scripts/render-schema-drift.sh` reports no REST operation drift, no REST schema drift and no `Render client vocabulary` error against Render's OpenAPI as fetched the day this ships. Its CLI release line belongs to [w6/307](../../../w6/307.md) and its TypeScript SDK pin line to [w2/m1159](../../../w2/blocked/m1159/README.md). If Render moved again, the newer document is pinned and its changes have verdicts.
 2. `bash scripts/render-pricing-drift.sh` exits 0.
 3. `docs/render-artifacts/openapi-rebaseline-history.md` and `docs/ADR018/surface-pins-and-corrections.md` record round 15, with a verdict for each changed operation and each new `errorCode` value.
-4. A REST `POST /v1/build-sources/{id}/builds` body carrying `commitId` is still refused (400) after the re-pin, never accepted and ignored, until [w41/m2](../../m2/README.md) serves it.
+4. A REST `POST /v1/build-sources/{id}/builds` body carrying `commitId` is still refused (400) after the re-pin, never accepted and ignored, until [w41/m2](../m2/README.md) serves it.
 5. `go test ./...` in `lego/backend` passes.
 
 ## What Render changed (read 2026-12-21)
@@ -31,7 +31,7 @@ Total: **9 tasks, ~4h15m**.
 Render's live document (`https://api-docs.render.com/openapi/render-public-api-1.json`, sha256 `a5782bb1d3b0…`, 279 operations) against the pin (`6643cf7a…`, 2026-12-14, [w2/m1156](../../../w2/done/m1156/README.md)):
 
 - **`PATCH /environments/{environmentId}`:** "Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing). Requests that fail this plan check return `403`." ([w41/m3](../../m3/README.md)). Its `ipAllowList` reads "Available to Enterprise and Scale workspaces", as do `POST /environments` and `POST /projects`.
-- **`POST /build-sources/{buildSourceId}/builds`:** a `commitId` body field that "Requires `deploy.serviceScope` to be `none` or `custom`" and turns auto-deploy off "for each service that receives a deploy from this build" when it is not the branch head ([w41/m2](../../m2/README.md)).
+- **`POST /build-sources/{buildSourceId}/builds`:** a `commitId` body field that "Requires `deploy.serviceScope` to be `none` or `custom`" and turns auto-deploy off "for each service that receives a deploy from this build" when it is not the branch head ([w41/m2](../m2/README.md)).
 - **`POST /build-sources`:** linked services now leave out PR previews.
 - **`POST /sandbox-groups/{sandboxGroupId}/builds`:** "Render preserves the source image's package repository configuration", with advice on `https://` apt sources under an allow-list policy.
 - **`POST /sandboxes`:** the plan enum adds `16c-32g`, `32c-64g` and `32c-128g` ([w41/001](../../001.md)).
@@ -47,7 +47,7 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 
 - **`PATCH /environments/{environmentId}`:** the Pro plan check and its 403 are [w41/m3](../../m3/README.md)'s. `ipAllowList` "Available to Enterprise and Scale workspaces" is **matched**: `RequireInboundIPRules` gates it at `core.FeatureInboundIPRules`, Scale and up (`lego/backend/internal/environments/service.go`).
 - **`POST /environments`, `POST /projects`:** the same `ipAllowList` note, **matched** by the same gate on create (`environments/service.go`, `projects/service.go`).
-- **`POST /build-sources/{buildSourceId}/builds`:** `commitId` and the description are [w41/m2](../../m2/README.md)'s. Until then a body naming it answers 400 `unknown field "commitId"` and builds nothing, through the full REST chain (`TestRenderConformanceBuildSources`; the `declaredFieldAllowlist` entry names w41/m2).
+- **`POST /build-sources/{buildSourceId}/builds`:** `commitId` and the description are [w41/m2](../m2/README.md)'s. Until then a body naming it answers 400 `unknown field "commitId"` and builds nothing, through the full REST chain (`TestRenderConformanceBuildSources`; the `declaredFieldAllowlist` entry names w41/m2).
 - **`POST /build-sources`, `GET /build-sources`, `GET` and `PATCH /build-sources/{buildSourceId}`:** `serviceLinks` "leaving out PR previews", **matched**: bex builds no PR previews (`.pm/DO_NOT_DO.md`), so no link is one.
 - **`POST /sandbox-groups/{sandboxGroupId}/builds`:** "Render preserves the source image's package repository configuration", **matched**: the import writes the source image's own layers and adds none (`Images.copy`, `lego/backend/internal/sandbox/images.go`). bex's allow-list policy, like Render's, admits only HTTPS (`spawn_sandbox`'s description), so the `https://` apt advice holds as written.
 - **`POST /sandboxes`:** `16c-32g`, `32c-64g` and `32c-128g` are [w41/001](../../001.md)'s.
@@ -70,6 +70,6 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 - **Verified by the platform owner (2026-12-21, at `a86545a736`):** a probe test (deleted afterwards) sent `{"commitId":"abc1234","deploy":{"serviceScope":"none"}}` through `newRenderRequestValidator`: 400 `request body contains unknown field "commitId"`. Without the validator's strict decoding, the handler (`lego/backend/internal/deploys/build_sources.go`, `registerBuildSourceRoutes`) dropped the field and built the branch head (201). DoD 4 keeps the first answer until w41/m2. The `/metrics/filters/path` parameters `startTime`, `endTime` and `resolutionSeconds` that Render CLI v2.44.0 sends are already accepted through `renderQueryExtensions` (`lego/backend/internal/api/render_openapi.go`, round 14), so t004 only writes their row.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../../docs/ADR006-bex-api.md) (bex-api is Render-compatible); [ADR018 § API contract](../../../../docs/ADR018/api-contract.md).
 - **Expected outcome:** the daily `render-schema` job (`.github/workflows/render-schema-drift.yml`) is green on its contract lines, and Render's next change lands against the current pin instead of a week-old one.
-- **Why now:** both drift jobs are red, and [w41/m2](../../m2/README.md) and [w41/m3](../../m3/README.md) validate their requests and answers against this pin (their first tasks depend on t001).
+- **Why now:** both drift jobs are red, and [w41/m2](../m2/README.md) and [w41/m3](../../m3/README.md) validate their requests and answers against this pin (their first tasks depend on t001).
 - **Render parity task omitted:** this milestone changes no REST, GraphQL, MCP or dashboard answer. It pins a document and records verdicts; the answers that change are w41/m2's, w41/m3's and w41/001's. A changed answer t002 finds is filed with `/pm add`, not changed here.
 - **Not here:** Render CLI v2.45.0 ([w6/307](../../../w6/307.md)); the TypeScript SDK pin at 1.17.0, whose release notes change no sandbox call, belongs with [w2/m1159](../../../w2/blocked/m1159/README.md)'s production run; the skills pack shipped in `3f8253b700` (w6/291).

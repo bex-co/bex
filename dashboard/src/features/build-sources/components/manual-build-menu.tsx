@@ -21,7 +21,10 @@ import {
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
-import { BuildSourceBuildsDocument } from "@/graphql/definitions";
+import {
+  BuildSourceBuildsDocument,
+  ServiceAutoDeployDocument,
+} from "@/graphql/definitions";
 import {
   BUILD_AND_DEPLOY_DIALOG_CLASS,
   BuildAndDeployStep,
@@ -126,12 +129,28 @@ export function ManualBuildDialog({
 }) {
   const client = useApolloClient();
   const afterAttempt = useCallback(
-    async ({ buildId }: DeployAttempt) => {
-      if (buildId !== null) {
-        await client.refetchQueries({ include: [BuildSourceBuildsDocument] });
+    async ({ buildId, results }: DeployAttempt) => {
+      if (buildId === null) return;
+      const reads: Promise<unknown>[] = [
+        client.refetchQueries({ include: [BuildSourceBuildsDocument] }),
+      ];
+      // A commit behind the branch head turns auto-deploy off on each service
+      // the build deploys (w41/m2): read theirs again, so their Settings and
+      // header banner show it without a reload.
+      if (kind === "commit") {
+        for (const id of Object.keys(results)) {
+          reads.push(
+            client.query({
+              query: ServiceAutoDeployDocument,
+              variables: { id },
+              fetchPolicy: "network-only",
+            }),
+          );
+        }
       }
+      await Promise.all(reads);
     },
-    [client],
+    [client, kind],
   );
   const deployState = useRebuildAndDeploy(buildSource.id, afterAttempt);
   const dismiss = () => {

@@ -23,3 +23,16 @@ mutation SetAutoDeployTrigger($id: String!, $trigger: String!) {
     autoDeployDisabledReason
   }
 }
+
+# ServiceAutoDeploy reads a service's Auto-Deploy again after a change made
+# elsewhere: a Build Source's build of a commit behind its branch head turns it
+# off on each service the build deploys (w41/m2). It updates the cached Service
+# the Settings tab and the header's banner read.
+query ServiceAutoDeploy($id: String!) {
+  server(id: $id) {
+    id
+    autoDeploy
+    autoDeployTrigger
+    autoDeployDisabledReason
+  }
+}

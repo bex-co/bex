@@ -246,8 +246,8 @@ func (s *Service) buildSourceAppAs(ctx context.Context, verb, relation, id strin
 }
 
 // BuildRequest is what a build of a build source takes: Render's
-// trigger-build-source-build body, and the commit its dashboard's Build a
-// specific commit sends (w2/m862).
+// trigger-build-source-build body, which its dashboard's Build a specific
+// commit also sends (w2/m862).
 type BuildRequest struct {
 	// ClearCache is Render's optional "clear" | "do_not_clear" (round 7,
 	// w3/m367), honored as a service deploy's is; "" is do_not_clear.
@@ -256,8 +256,9 @@ type BuildRequest struct {
 	// omitted defaults to autodeploy_only.
 	Deploy *BuildDeployScope
 	// CommitID builds this commit (a short or full SHA, or a ref) instead of
-	// the branch head, as Render's buildArtifactSourceV2 input.commitId does.
-	// Render's REST body has no commit, so only GraphQL sets it.
+	// the branch head: Render's commitId on REST and MCP (its 2026-12-21
+	// OpenAPI, w41/m2) and buildArtifactSourceV2's input.commitId on GraphQL.
+	// It needs deploy.serviceScope none or custom.
 	CommitID string
 }
 
@@ -266,8 +267,9 @@ type BuildRequest struct {
 // exists. Only a git source builds. Each targeted linked service gets a
 // readable deploy row immediately (awaiting_build), promoted in place when
 // the build succeeds or closed terminal if the build fails or is canceled.
-// A commit build leaves the source's auto-build alone: Render turns
-// auto-deploy off only for a service's Deploy a specific commit.
+// A commit is refused unless the scope is none or custom, and a build of one
+// behind the branch head turns auto-deploy off on each service it deploys,
+// as Render's commitId says; the source's own auto-build is left alone.
 func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest) (TriggerBuildResult, error) {
 	origCtx := ctx
 	// The deploys.run grant comes first, as trigger's does: a narrowed key
@@ -290,6 +292,10 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
+	p := TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}
+	if p.CommitID != "" && scope != BuildDeployScopeNone && scope != BuildDeployScopeCustom {
+		return TriggerBuildResult{}, fmt.Errorf("%w: commitId requires deploy.serviceScope to be %s or %s", core.ErrBadRequest, BuildDeployScopeNone, BuildDeployScopeCustom)
+	}
 	// Validation first, in triggerFetched's own order (deleting, then
 	// validateTrigger), as Trigger's: a suspended carrier or a commit this
 	// source cannot build is refused on its own merits, never masked by the
@@ -300,7 +306,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err := core.NotFoundIfDeleting(carrier); err != nil {
 		return TriggerBuildResult{}, err
 	}
-	if err := s.validateTrigger(id, carrier, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}); err != nil {
+	if err := s.validateTrigger(id, carrier, p); err != nil {
 		return TriggerBuildResult{}, err
 	}
 	if err := s.RequireBillingMutation(ctx, carrier.Labels[core.LabelTenant]); err != nil {
@@ -311,7 +317,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
-	bv, err := s.buildForTargets(ctx, id, carrier, scope, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}, targets)
+	bv, err := s.buildForTargets(ctx, id, carrier, scope, p, targets)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
@@ -330,7 +336,9 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 // buildForTargets opens a build of carrier recorded with deploy scope, and a
 // readable deploy of each target waiting for it (awaiting_build), promoted in
 // place when the build succeeds (fanoutPlannedBuildDeploys). The build's
-// Deploys are those deploys, in targets' order. A failure after the build
+// Deploys are those deploys, in targets' order. A build of p.CommitID behind
+// the branch head then turns auto-deploy off on every target, so a push that
+// lands while it builds cannot deploy over it. A failure after the build
 // opened cancels it and the deploys planned so far (abortTriggeredBuild).
 func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1alpha1.App, scope string, p TriggerParams, targets []*appv1alpha1.App) (BuildView, error) {
 	d, err := s.triggerFetched(store.WithBuildDeployScope(ctx, scope), id, carrier, p, store.TriggerAPI)
@@ -380,11 +388,55 @@ func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1
 				Deploy:      view(target, planned),
 			})
 		}
+		if p.CommitID != "" && !s.buildsBranchHead(ctx, carrier, p.CommitID, d.CommitID) {
+			for _, target := range targets {
+				if err := s.disableAutoDeployForCommitBuild(ctx, target); err != nil {
+					s.abortTriggeredBuild(ctx, id, d, aw, created)
+					return BuildView{}, err
+				}
+			}
+		}
 	}
 	bv := buildView(carrier, core.AppPublicID(carrier), d)
 	bv.Deploys = refs
 	bv.QueuedServices = queued
 	return bv, nil
+}
+
+// buildsBranchHead reports whether a build of ref (the caller's commitId)
+// builds carrier's branch head. commit is ref's full SHA when the build
+// already resolved it ("" when it waits, or the resolver could not say). When
+// either SHA stays unknown, only a ref naming the branch itself is its head:
+// any other commit the caller chose turns auto-deploy off, as Render's
+// "If commitId is not the current HEAD of the build source's branch" does.
+func (s *Service) buildsBranchHead(ctx context.Context, carrier *appv1alpha1.App, ref, commit string) bool {
+	branch := cmp.Or(carrier.Spec.Branch, appv1alpha1.DefaultBranch)
+	head, err := s.lookupCommit(ctx, carrier, "")
+	if err != nil || head.Hash == "" {
+		return ref == branch
+	}
+	if commit == "" {
+		resolved, err := s.lookupCommit(ctx, carrier, ref)
+		if err != nil || resolved.Hash == "" {
+			return ref == branch
+		}
+		commit = resolved.Hash
+	}
+	return commit == head.Hash
+}
+
+// disableAutoDeployForCommitBuild turns auto-deploy off on a service a build
+// of a commit behind the branch head deploys, recorded as Render's
+// auto_deploy_disabled {reason: manual_deploy}, under the service's trigger
+// lock as a waiting specific-commit deploy does (disableAutoDeployWhenWaiting).
+func (s *Service) disableAutoDeployForCommitBuild(ctx context.Context, target *appv1alpha1.App) error {
+	a := target.DeepCopy()
+	return s.withTriggerLock(ctx, appStoreID(a), func() error {
+		if err := core.RereadApp(ctx, s.Client, a); err != nil {
+			return err
+		}
+		return s.patchAutoDeployOff(ctx, a, core.AutoDeployReasonManualDeploy)
+	})
 }
 
 // abortTriggeredBuild rolls back a trigger-build-source-build that failed
@@ -1012,12 +1064,13 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/build-sources/{buildSourceId}/builds", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		var body struct {
 			ClearCache string            `json:"clearCache"`
+			CommitID   string            `json:"commitId"`
 			Deploy     *BuildDeployScope `json:"deploy"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
-		return s.TriggerBuild(r.Context(), r.PathValue("buildSourceId"), BuildRequest{ClearCache: body.ClearCache, Deploy: body.Deploy})
+		return s.TriggerBuild(r.Context(), r.PathValue("buildSourceId"), BuildRequest{ClearCache: body.ClearCache, Deploy: body.Deploy, CommitID: body.CommitID})
 	}))
 	mux.HandleFunc("POST /v1/build-sources/{buildSourceId}/services", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[LinkServicesRequest](r)
@@ -1196,7 +1249,8 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				"clearCache":    gqlutil.Arg(graphql.String),
 				"deploy":        gqlutil.Arg(buildDeployScopeInputGQLType),
 				// Render's dashboard sends Build a specific commit's choice
-				// as buildArtifactSourceV2's input.commitId (w2/m862).
+				// as buildArtifactSourceV2's input.commitId (w2/m862), with
+				// REST's and MCP's rules (w41/m2).
 				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -1264,6 +1318,9 @@ type triggerBuildArgs struct {
 	// Deploy selects which linked services the build deploys to (Render's
 	// deploy.serviceScope: autodeploy_only, none, or custom with serviceIds).
 	Deploy *BuildDeployScope `json:"deploy,omitempty" jsonschema:"optional deploy scope: {serviceScope: autodeploy_only|none|custom, serviceIds?: [...]}; omitted defaults to autodeploy_only"`
+	// CommitID is Render's commitId: a commit to build instead of the
+	// branch head.
+	CommitID string `json:"commitId,omitempty" jsonschema:"optional SHA (or Git ref) of a commit in the build source's repository to build instead of the branch head; requires deploy.serviceScope none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys"`
 }
 
 type listBuildsArgs struct {
@@ -1285,7 +1342,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_build_source_build",
 		Title:       "Trigger build source build",
-		Description: "Build a git build source's branch head, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; returns deploys, skippedServices and queuedServices (services whose deploy waits behind one in progress). bex extension over Render's MCP.",
+		Description: "Build a git build source's branch head, or the commit commitId names, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; commitId requires none or custom, and a commit that is not the branch head turns auto-deploy off on each service the build deploys. Returns deploys, skippedServices and queuedServices (services whose deploy waits behind one in progress). bex extension over Render's MCP.",
 		InputSchema: mcputil.InputSchema[triggerBuildArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
@@ -1294,7 +1351,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, TriggerBuildResult{}, err
 		}
-		b, err := s.TriggerBuild(ctx, in.BuildSourceID, BuildRequest{ClearCache: clearCache, Deploy: in.Deploy})
+		b, err := s.TriggerBuild(ctx, in.BuildSourceID, BuildRequest{ClearCache: clearCache, Deploy: in.Deploy, CommitID: in.CommitID})
 		return nil, b, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

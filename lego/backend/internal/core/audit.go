@@ -927,8 +927,9 @@ const (
 
 // Render's AutoDeployDisabled reasons (w3/m317): a settings change, a
 // dashboard rollback, or a deploy of a specific commit through the dashboard
-// or a deploy hook's ref (w4/m431). Render's API and CLI triggers keep
-// auto-deploy on, so they write none of these.
+// or a deploy hook's ref (w4/m431), or a build source's build of a commit
+// behind its branch head, on every surface (w41/m2). Render's API and CLI
+// service deploys keep auto-deploy on, so they write none of these.
 const (
 	AutoDeployReasonSettingChange = "setting_change"
 	AutoDeployReasonRollback      = "rollback"

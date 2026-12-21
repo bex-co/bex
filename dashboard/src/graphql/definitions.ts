@@ -353,6 +353,7 @@ export { SendWorkspaceTwoFactorRemindersDocument, type SendWorkspaceTwoFactorRem
 export { ServerActionsDocument, type ServerActionsQueryVariables, type ServerActionsQuery } from "./documents/ServerActionsDocument";
 export { ServerDocument, type ServerQueryVariables, type ServerQuery } from "./documents/ServerDocument";
 export { ServerVerifiedDomainsDocument, type ServerVerifiedDomainsQueryVariables, type ServerVerifiedDomainsQuery } from "./documents/ServerVerifiedDomainsDocument";
+export { ServiceAutoDeployDocument, type ServiceAutoDeployQueryVariables, type ServiceAutoDeployQuery } from "./documents/ServiceAutoDeployDocument";
 export { ServiceEventReasonFieldsFragmentDoc, type ServiceEventReasonFieldsFragment } from "./documents/ServiceEventReasonFieldsFragmentDoc";
 export { ServiceEventsDocument, type ServiceEventsQueryVariables, type ServiceEventsQuery } from "./documents/ServiceEventsDocument";
 export { ServiceEventUserFieldsFragmentDoc, type ServiceEventUserFieldsFragment } from "./documents/ServiceEventUserFieldsFragmentDoc";

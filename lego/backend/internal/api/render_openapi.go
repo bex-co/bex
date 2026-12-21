@@ -52,7 +52,7 @@ const (
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
 // fetched on 2026-12-21 (round-15 drift, w41/m1: still 279 operations;
-// trigger-build-source-build's commitId, owned by w41/m2, the environment
+// trigger-build-source-build's commitId, served since w41/m2, the environment
 // plan check, three sandbox plans, five errorCode values and Workflows'
 // scheduleWithCursor; round-14 drift on 2026-12-14, w2/m1156: 275 -> 279
 // operations, the four sandbox ports operations, six errorCode values, corrected success

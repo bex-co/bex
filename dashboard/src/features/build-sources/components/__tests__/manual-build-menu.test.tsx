@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { Observable } from "rxjs";
 import { codedGraphQLError } from "@/test/mocks/apollo";
-import type { LinkedServicesQuery } from "@/graphql/definitions";
+import { apolloCacheConfig } from "@/common/apollo/cache";
+import {
+  ServerDocument,
+  ServiceAutoDeployDocument,
+  type LinkedServicesQuery,
+} from "@/graphql/definitions";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { ManualBuildDialog } from "../manual-build-menu";
 
@@ -22,6 +29,9 @@ const api = vi.hoisted(() => ({
   mutate: vi.fn(),
   navigate: vi.fn(),
   refetchQueries: vi.fn(async (_options: { include: unknown[] }) => []),
+  query: vi.fn(
+    async (_options: ApolloClient.QueryOptions): Promise<unknown> => ({}),
+  ),
 }));
 
 vi.mock("@apollo/client/react", () => ({
@@ -47,7 +57,10 @@ vi.mock("@apollo/client/react", () => ({
     throw new Error(`unexpected query ${name}`);
   },
   useMutation: () => [api.mutate],
-  useApolloClient: () => ({ refetchQueries: api.refetchQueries }),
+  useApolloClient: () => ({
+    refetchQueries: api.refetchQueries,
+    query: api.query,
+  }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => api.navigate,
@@ -296,5 +309,120 @@ describe("Clear build cache & build", () => {
       },
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+});
+
+// Render's commitId: a build of a commit behind the branch head turns
+// auto-deploy off on each service it deploys (w41/m2). The server decides
+// whether the commit is the head, so the dialog reads the chosen services'
+// auto-deploy again once the build starts.
+describe("auto-deploy after Build a specific commit", () => {
+  function autoDeployReads() {
+    return api.query.mock.calls
+      .map(([options]) => options)
+      .filter((options) => options.query === ServiceAutoDeployDocument);
+  }
+
+  it("reads each chosen service's auto-deploy again, so its Settings show it off", async () => {
+    const user = userEvent.setup();
+    const cache = new InMemoryCache(apolloCacheConfig);
+    cache.writeQuery({
+      query: ServerDocument,
+      variables: { id: "srv-api" },
+      data: {
+        server: {
+          __typename: "Service",
+          id: "srv-api",
+          autoDeploy: true,
+          autoDeployTrigger: "commit",
+          autoDeployDisabledReason: null,
+        },
+      } as never,
+    });
+    const asked: unknown[] = [];
+    const client = new ApolloClient({
+      cache,
+      link: new ApolloLink(
+        (operation) =>
+          new Observable((observer) => {
+            asked.push(operation.variables.id);
+            observer.next({
+              data: {
+                server: {
+                  __typename: "Service",
+                  id: operation.variables.id,
+                  autoDeploy: false,
+                  autoDeployTrigger: "off",
+                  autoDeployDisabledReason: "manual_deploy",
+                },
+              },
+            });
+            observer.complete();
+          }),
+      ),
+    });
+    api.query.mockImplementation((options) => client.query(options));
+    api.mutate.mockResolvedValue(started([["srv-api", "dep-api"]]));
+    renderDialog("commit");
+
+    await user.click(screen.getByRole("radio", { name: /5cbf2d3/ }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to api" }));
+    await user.click(
+      screen.getByRole("button", { name: "Build and deploy to 1 service" }),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+    expect(autoDeployReads()).toEqual([
+      expect.objectContaining({
+        variables: { id: "srv-api" },
+        fetchPolicy: "network-only",
+      }),
+    ]);
+    expect(asked).toEqual(["srv-api"]);
+    // The Settings tab's own read of the service now holds it off.
+    expect(
+      cache.readQuery({
+        query: ServerDocument,
+        variables: { id: "srv-api" },
+        returnPartialData: true,
+      })?.server,
+    ).toMatchObject({
+      id: "srv-api",
+      autoDeploy: false,
+      autoDeployTrigger: "off",
+      autoDeployDisabledReason: "manual_deploy",
+    });
+  });
+
+  it("leaves auto-deploy alone after a build of the latest commit", async () => {
+    const user = userEvent.setup();
+    api.mutate.mockResolvedValue(started([["srv-api", "dep-api"]]));
+    renderDialog("clearCache");
+
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to api" }));
+    await user.click(
+      screen.getByRole("button", { name: "Build and deploy to 1 service" }),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(autoDeployReads()).toEqual([]);
+  });
+
+  it("reads nothing again when the build is refused", async () => {
+    const user = userEvent.setup();
+    api.mutate.mockRejectedValue(
+      codedGraphQLError("BAD_REQUEST"),
+    );
+    renderDialog("commit");
+
+    await user.click(screen.getByRole("radio", { name: /5cbf2d3/ }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to api" }));
+    await user.click(
+      screen.getByRole("button", { name: "Build and deploy to 1 service" }),
+    );
+    await waitFor(() => expect(api.mutate).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(autoDeployReads()).toEqual([]);
   });
 });

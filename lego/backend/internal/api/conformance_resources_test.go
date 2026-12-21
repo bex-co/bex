@@ -1004,9 +1004,10 @@ func TestRenderConformanceBuildSources(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds", "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds/"+build.ID, "", http.StatusOK)
 
-	// Render's commitId (pinned 2026-12-21) is w41/m2's to serve. Until then a
-	// body naming it is refused 400 and builds nothing: never accepted with the
-	// branch head built in its place.
+	// Render's commitId (pinned 2026-12-21, w41/m2) passes the request
+	// validator and builds that commit when deploy.serviceScope is none or
+	// custom. Omitted or autodeploy_only, it is refused 400 naming both fields,
+	// and nothing is built.
 	buildCount := func() int {
 		var builds []json.RawMessage
 		if err := json.Unmarshal(conformDo(t, h, http.MethodGet, "/v1/build-sources/"+bs.ID+"/builds", "", http.StatusOK).Body.Bytes(), &builds); err != nil {
@@ -1015,12 +1016,30 @@ func TestRenderConformanceBuildSources(t *testing.T) {
 		return len(builds)
 	}
 	before := buildCount()
-	w = conformDo(t, h, http.MethodPost, "/v1/build-sources/"+bs.ID+"/builds", `{"clearCache":"do_not_clear","commitId":"abc1234","deploy":{"serviceScope":"none"}}`, http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), `commitId`) {
-		t.Fatalf("trigger-build-source-build with commitId = %s, want a refusal naming commitId", w.Body.String())
+	for _, body := range []string{
+		`{"commitId":"abc1234"}`,
+		`{"clearCache":"do_not_clear","commitId":"abc1234","deploy":{"serviceScope":"autodeploy_only"}}`,
+	} {
+		w = conformDo(t, h, http.MethodPost, "/v1/build-sources/"+bs.ID+"/builds", body, http.StatusBadRequest)
+		if !strings.Contains(w.Body.String(), "commitId requires deploy.serviceScope to be none or custom") {
+			t.Fatalf("trigger-build-source-build %s = %s, want the commitId scope refusal", body, w.Body.String())
+		}
 	}
 	if after := buildCount(); after != before {
-		t.Fatalf("a refused commitId build left %d builds, want %d", after, before)
+		t.Fatalf("refused commitId builds left %d builds, want %d", after, before)
+	}
+	w = conformDo(t, h, http.MethodPost, "/v1/build-sources/"+bs.ID+"/builds", `{"clearCache":"do_not_clear","commitId":"abc1234","deploy":{"serviceScope":"none"}}`, http.StatusCreated)
+	var commitBuild struct {
+		Deploys  []json.RawMessage `json:"deploys"`
+		BuildRun struct {
+			ID string `json:"id"`
+		} `json:"buildRun"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &commitBuild); err != nil || commitBuild.BuildRun.ID == "" || len(commitBuild.Deploys) != 0 {
+		t.Fatalf("trigger-build-source-build with commitId and scope none = %s, want a build deploying nothing", w.Body.String())
+	}
+	if after := buildCount(); after != before+1 {
+		t.Fatalf("a commitId build left %d builds, want %d", after, before+1)
 	}
 
 	// Build source env-vars: replace-all (200), list (200), upsert-one (200), get-one (200), delete-one (204).
