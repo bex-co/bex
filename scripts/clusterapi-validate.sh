@@ -1292,13 +1292,15 @@ fi
 echo "==> the unreachable-node toleration matches bex-api's hold, and the node grace period is never lowered"
 HOLD_SOURCE="${HOLD_SOURCE_FILE:-lego/backend/internal/store/reconciler.go}"
 kcp_cluster_config='select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration'
-unreachable_toleration="$(yq -N "$kcp_cluster_config | .apiServer.extraArgs.\"default-unreachable-toleration-seconds\" // \"\"" "$OVERLAY")"
+# yq applies `// ""` to every document of the overlay and prints a blank line
+# for each one that is not the KubeadmControlPlane, so the reads drop them.
+unreachable_toleration="$(yq -N "$kcp_cluster_config | .apiServer.extraArgs.\"default-unreachable-toleration-seconds\" // \"\"" "$OVERLAY" | sed '/^$/d')"
 unreachable_hold="$(grep -oE '^var nodeUnreachableHold = [0-9]+ \* time\.Second' "$HOLD_SOURCE" | grep -oE '[0-9]+' | head -1 || true)"
 if [ -z "$unreachable_hold" ] || [ "$unreachable_toleration" != "$unreachable_hold" ]; then
   echo "FAIL: the API server's default-unreachable-toleration-seconds is '$unreachable_toleration' but bex-api holds an unreachable node's instances for '${unreachable_hold:-?}' s ($HOLD_SOURCE nodeUnreachableHold); keep them equal (w9/m1192)" >&2
   fail=1
 fi
-node_grace="$(yq -N "$kcp_cluster_config | .controllerManager.extraArgs.\"node-monitor-grace-period\" // \"\"" "$OVERLAY")"
+node_grace="$(yq -N "$kcp_cluster_config | .controllerManager.extraArgs.\"node-monitor-grace-period\" // \"\"" "$OVERLAY" | sed '/^$/d')"
 if [ -n "$node_grace" ]; then
   if [[ "$node_grace" =~ ^(([0-9]+)m)?(([0-9]+)s)?$ ]] && [ -n "${BASH_REMATCH[0]}" ]; then
     grace_seconds=$(( ${BASH_REMATCH[2]:-0} * 60 + ${BASH_REMATCH[4]:-0} ))
