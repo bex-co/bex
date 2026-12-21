@@ -181,6 +181,10 @@ func TestACreateAnswersCreatingAtOnceAndSettlesOnceItRuns(t *testing.T) {
 	if !slices.Equal(f.egress.recorded(), []string{"apply " + store.SandboxNamespace(f.ws) + " " + sb.ID}) {
 		t.Fatalf("policy calls = %v, want the allow-list applied before the answer", f.egress.recorded())
 	}
+	// The policy hands a group sandbox's 443 to the credential broker.
+	if got := f.egress.group(sb.ID); got != g.ID {
+		t.Fatalf("policy group = %q, want %s", got, g.ID)
+	}
 	reads := func(when string) {
 		t.Helper()
 		if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusCreating ||

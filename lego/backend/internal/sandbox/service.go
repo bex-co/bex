@@ -146,10 +146,11 @@ type SessionEgress interface {
 }
 
 // SandboxEgress is the network-mechanism seam for a Render allow-list sandbox
-// (sessionegress.SandboxManager): Apply runs before the sandbox exists, Rules
+// (sessionegress.SandboxManager): Apply runs before the sandbox exists (a
+// sandbox in a group also has its 443 handed to the credential broker), Rules
 // reads the list back for reads, Delete runs after terminate.
 type SandboxEgress interface {
-	Apply(ctx context.Context, namespace, sandboxID string, domains []string) error
+	Apply(ctx context.Context, namespace, sandboxID, groupID string, domains []string) error
 	Rules(ctx context.Context, namespace, sandboxID string) ([]string, error)
 	Delete(ctx context.Context, namespace, sandboxID string) error
 }

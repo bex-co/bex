@@ -528,8 +528,8 @@ type fakeBrokerEgress struct {
 	err   error
 }
 
-func (f fakeBrokerEgress) Apply(context.Context, string, string, []string) error { return nil }
-func (f fakeBrokerEgress) Delete(context.Context, string, string) error          { return nil }
+func (f fakeBrokerEgress) Apply(context.Context, string, string, string, []string) error { return nil }
+func (f fakeBrokerEgress) Delete(context.Context, string, string) error                  { return nil }
 func (f fakeBrokerEgress) Rules(context.Context, string, string) ([]string, error) {
 	return f.rules, f.err
 }

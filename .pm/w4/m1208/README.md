@@ -1,6 +1,6 @@
 # w4 · m1208 — A brokered credential reaches a matching request on port 443 whatever the client does with proxy variables, as Render's egress gateway does
 
-**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** todo (t001, t002 done; unblocked 2026-12-21: production's pin carries them)
+**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** todo (t001–t005 done; the redirect is listed, and t006's production walk waits for the pin that carries it)
 
 ## Tasks (in order)
 
@@ -8,9 +8,9 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Prove on kind, with production's Cilium, that a policy `listener` hands a sandbox's TCP 443 to the broker, and pick the shape — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | The broker takes a transparently redirected connection: identity, the SNI as its host, and no SNI — **DONE** | 1h | t001 |
-| [t003](t003.md) | Cluster and policies: Envoy config on, the broker listener, and the 443 redirect for every group sandbox | 1h15m | t001, t002 |
-| [t004](t004.md) | A kind check in CI that fails without the redirect | 1h | t003 |
-| [t005](t005.md) | The sandbox's proxy variables, the ADRs, the ledger row and the bex-sandboxes skill | 45m | t003 |
+| [t003](done/t003.md) | Cluster and policies: Envoy config on, the broker listener, and the 443 redirect for every group sandbox — **DONE** | 1h15m | t001, t002 |
+| [t004](done/t004.md) | A kind check in CI that fails without the redirect — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | The sandbox's proxy variables, the ADRs, the ledger row and the bex-sandboxes skill — **DONE** | 45m | t003 |
 | [t006](t006.md) | Live: on production a proxy-ignoring client gets the credential | 45m | t004, t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
@@ -79,6 +79,8 @@ The peer was the worker's `CiliumInternalIP`, placed through the API server's Ci
 
 The broker's `:8087`, the gateway's port and policies, `list` on CiliumNodes and `envoyConfig.enabled` in `app-cluster.yml` change nothing a sandbox sees, and they ship first. `deploy/gitops/base/sandbox-credential-broker.yaml` (the Envoy config and the `allow-all` redirect) stays out of `kustomization.yaml` until production runs that broker and its Cilium reads Envoy configs. Listing it sooner would send every group sandbox's HTTPS to a listener or a port that does not exist yet. The `allow-list` listener in `sessionegress` and the `bex-api-sandbox-egress` grammar for it ship with that listing: bex-api's image is pinned after Argo applies the Envoy config, so the order holds.
 
+_Listed 2026-12-21,_ once `app-cluster.yml`'s roll check passed on production for `437e60a32c` (the operator and every agent rolled, `enable-envoy-config: true`, both Envoy config CRDs present; § The Cilium roll below). The proxy variables stay until t006's walk (t005, ADR122 D6 item 8 Proxy variables).
+
 ## Source + Goal linkage
 
 - **Source:** promoted from [w4/852](../done/852.md) on 2026-12-20 by `/loopx w4`. The note was filed by the Render ledger owner check (`scripts/render-ledger-owners.py`) on 2026-12-14: ADR122's open divergence 1 had no live owner.
@@ -103,5 +105,5 @@ The broker's `:8087`, the gateway's port and policies, `list` on CiliumNodes and
 
 - **What production showed.** `app-cluster.yml` run 50755900157, the roll check's first run (`5a43d15918`): `cilium`, `cilium-envoy` and `cilium-operator` were rolled out (19 of 19 agents and Envoys Ready and up to date), and `cilium-config` read `enable-envoy-config: true`, but neither `ciliumclusterwideenvoyconfigs.cilium.io` nor `ciliumenvoyconfigs.cilium.io` existed, so the step failed.
 - **Why.** The pinned chart (Cilium 1.20.5, `helm template` with `app-cluster.yml`'s flags) renders the same `cilium` DaemonSet and `cilium-operator` Deployment with `envoyConfig.enabled` off and on: only `cilium-config` and two RBAC objects change, because `rollOutCiliumPods` and `operator.rollOutPods` default to false. So `c1a744c0a6`'s upgrade restarted nothing. The operator, which registers the Envoy config CRDs when it starts with Envoy configs on, never restarted, and every agent still runs the config it started with. "Up to date" only said the templates had not changed.
+- **The hazard, reproduced on kind (2026-12-21).** Cilium 1.20.5 installed without Envoy configs, then upgraded with `envoyConfig.enabled=true` as `c1a744c0a6` did: `cilium-config` read `true`, no Envoy config CRD existed, and the agents kept their start time. An agent deleted then, as a new node, a reboot or a crash starts one, was still not Ready 150 s later, logging `Still waiting for Cilium Operator to register CRDs` for `ciliumclusterwideenvoyconfigs.cilium.io` and `ciliumenvoyconfigs.cilium.io`. So from `c1a744c0a6`'s run (02:03Z) until the fix's run, any agent production starts on a new or restarted node waits for those CRDs and its node takes no Pod networking. Upgrading the same cluster with the two flags below rolled the operator, which registered both CRDs, and then both agents, which came up Ready.
 - **The fix.** `app-cluster.yml` installs with `--set rollOutCiliumPods=true --set operator.rollOutPods=true`: `cilium-config`'s checksum goes on both templates, so this upgrade rolls the operator and every agent once, and any later flag that changes only the ConfigMap rolls them too. The roll check, now 45 minutes a resource, watches it and requires both CRDs; `gitops-validate.sh` pins the two flags. `sandbox-credential-broker.yaml` is listed only after that check passes.
-

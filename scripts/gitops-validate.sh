@@ -2564,7 +2564,7 @@ if [ -f "$EGRESS" ]; then
   # CiliumClusterwideEnvoyConfig listener a policy redirects a group sandbox's
   # TCP 443 to; Cilium reads such configs only with envoyConfig.enabled, in
   # production and in the kind matrices that mirror its flags.
-  for cilium_install in .github/workflows/app-cluster.yml scripts/verify-egress-gateway.sh scripts/verify-egress-meter.sh; do
+  for cilium_install in .github/workflows/app-cluster.yml scripts/verify-egress-gateway.sh scripts/verify-egress-meter.sh scripts/verify-sandbox-transparent-broker.sh; do
     grep -qF -- '--set envoyConfig.enabled=true' "$cilium_install" \
       || { echo "FAIL: $cilium_install must install Cilium with envoyConfig.enabled=true (the sandbox credential broker's transparent listener, w4/m1208)" >&2; fail=1; }
   done
@@ -2849,6 +2849,58 @@ if [ -f "$EGRESS" ]; then
     fail=1
   fi
 
+  # The transparent entry's redirect (w4/m1208, ADR122 D6 item 8): only an
+  # allow-all group sandbox, never deny-all or an agent session, has exactly
+  # its world TCP 443 handed to the broker's listener, over allow-all's own
+  # CIDR set; the listener tunnels to :8087 from the node's Cilium address with
+  # the Pod's address and original destination, which the broker requires.
+  BROKER="deploy/gitops/base/sandbox-credential-broker.yaml"
+  echo "==> $BROKER redirects only an allow-all group sandbox's TCP 443 to the broker (w4/m1208)"
+  grep -qE '^  - sandbox-credential-broker\.yaml( |$)' deploy/gitops/base/kustomization.yaml \
+    || { echo "FAIL: deploy/gitops/base/kustomization.yaml must list sandbox-credential-broker.yaml" >&2; fail=1; }
+  redirect_shape="$(yq -N \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-redirect") |
+      [.spec.endpointSelector.matchLabels."app.bex.co/regime",
+       .spec.endpointSelector.matchLabels."bex.co/egress",
+       (.spec.endpointSelector.matchLabels | length | tostring),
+       ((.spec.endpointSelector.matchExpressions // []) | map(.key + ":" + .operator) | sort | join(",")),
+       (.spec.egress | length | tostring),
+       (.spec.egress[0] | keys | sort | join(",")),
+       (.spec.egress[0].toPorts | length | tostring),
+       (.spec.egress[0].toPorts[0] | keys | sort | join(",")),
+       (.spec.egress[0].toPorts[0].ports | map(.protocol + "/" + .port) | join(",")),
+       .spec.egress[0].toPorts[0].listener.envoyConfig.kind,
+       .spec.egress[0].toPorts[0].listener.envoyConfig.name,
+       .spec.egress[0].toPorts[0].listener.name,
+       (.spec | keys | sort | join(","))] | join("|")' \
+    "$BROKER" | tr -d '\n')"
+  [ "$redirect_shape" = "sandbox|allow-all|2|bex.co/agent-session:DoesNotExist,bex.co/sandbox-group:Exists|1|toCIDRSet,toPorts|1|listener,ports|TCP/443|CiliumClusterwideEnvoyConfig|sandbox-credential-broker|sandbox-https|egress,endpointSelector" ] \
+    || { echo "FAIL: sandbox-credential-broker-redirect shape drifted: '$redirect_shape'" >&2; fail=1; }
+  redirect_cidrs="$(yq -N -o=json -I=0 \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-redirect") |
+      .spec.egress[0].toCIDRSet' "$BROKER")"
+  allow_all_cidrs="$(yq -N -o=json -I=0 \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-egress-allow-all") |
+      .spec.egress[1].toCIDRSet' "$EGRESS")"
+  [ -n "$redirect_cidrs" ] && [ "$redirect_cidrs" = "$allow_all_cidrs" ] \
+    || { echo "FAIL: sandbox-credential-broker-redirect's toCIDRSet must equal sandbox-egress-allow-all's" >&2; fail=1; }
+  envoy_shape="$(yq -N \
+    'select(.kind == "CiliumClusterwideEnvoyConfig" and .metadata.name == "sandbox-credential-broker") |
+      [.metadata.annotations."cec.cilium.io/use-original-source-address",
+       (.spec.backendServices | map(.namespace + "/" + .name + ":" + (.number | join(","))) | join(",")),
+       (.spec.resources | map(.name) | join(",")),
+       (.spec.resources[0].filter_chains[0].filters[0].typed_config.cluster),
+       (.spec.resources[0].filter_chains[0].filters[0].typed_config.tunneling_config.hostname),
+       (.spec.resources[0].filter_chains[0].filters[0].typed_config.tunneling_config.headers_to_add | map(.header.key + "=" + .header.value) | join(","))] | join("|")' \
+    "$BROKER" | tr -d '\n')"
+  [ "$envoy_shape" = "false|bex-system/bex-ssh-gateway:8087|sandbox-https,bex-system/bex-ssh-gateway:8087|bex-system/bex-ssh-gateway:8087|%REQUESTED_SERVER_NAME%:443|X-Bex-Sandbox-Addr=%DOWNSTREAM_REMOTE_ADDRESS%,X-Bex-Original-Dst=%DOWNSTREAM_LOCAL_ADDRESS%" ] \
+    || { echo "FAIL: the sandbox-credential-broker Envoy config drifted (original source off, :8087, the SNI as the CONNECT host, both headers): '$envoy_shape'" >&2; fail=1; }
+  # An allow-list sandbox's own policy names the same listener (sessionegress).
+  for listener_ref in 'brokerEnvoyConfig   = "sandbox-credential-broker"' 'brokerHTTPSListener = "sandbox-https"'; do
+    grep -qF -- "$listener_ref" lego/backend/internal/sessionegress/sandbox.go \
+      || { echo "FAIL: lego/backend/internal/sessionegress/sandbox.go must name the broker listener of $BROKER: $listener_ref" >&2; fail=1; }
+  done
+
   # Sandbox Broker CA private key custody (w2/m535 t001): cert-manager issues
   # bex-sandbox-broker-ca in bex-system and ONLY bex-ssh-gateway mounts it;
   # bex-api, operator, and sandbox templates must never reference that Secret,
@@ -2912,12 +2964,13 @@ if [ -f "$EGRESS" ]; then
   fi
 
   local_cilium="$(kubectl kustomize deploy/gitops/overlays/local | yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and
+    'select(.kind == "CiliumClusterwideEnvoyConfig" or .kind == "CiliumClusterwideNetworkPolicy" and
       (.metadata.name == "sandbox-egress-default-deny" or
        .metadata.name == "sandbox-egress-legacy-allowlist" or
        .metadata.name == "sandbox-egress-allow-all" or
        .metadata.name == "sandbox-credential-broker-egress" or
        .metadata.name == "sandbox-credential-broker-gateway-ingress" or
+       .metadata.name == "sandbox-credential-broker-redirect" or
        .metadata.name == "opensandbox-server-ingress" or
        .metadata.name == "sandbox-exec-gateway-ingress" or
        .metadata.name == "agent-credential-gateway-ingress" or
@@ -3286,6 +3339,9 @@ for required_guard in \
   "annotations['bex.co/model-endpoint']" \
   "!has(rule.toCIDR) && !has(rule.toCIDRSet) && !has(rule.toEntities)" \
   "rule.toPorts[0].ports[0].port == '443'" \
+  "(!has(rule.toPorts[0].listener) ||" \
+  "rule.toPorts[0].listener.?envoyConfig.?name.orValue('') == 'sandbox-credential-broker' &&" \
+  "!has(rule.toPorts[0].listener.priority)))" \
   "rule.toPorts[0].ports[0].port == '8082'" \
   "rule.toPorts[0].ports[0].port == '8084'" \
   "annotations['bex.co/egress-posture'].orValue('') == 'full'" \

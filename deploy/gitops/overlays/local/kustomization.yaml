@@ -80,6 +80,18 @@ patches:
       apiVersion: cilium.io/v2
       kind: CiliumClusterwideNetworkPolicy
       metadata:
+        name: sandbox-credential-broker-redirect
+      $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumClusterwideEnvoyConfig
+      metadata:
+        name: sandbox-credential-broker
+      $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumClusterwideNetworkPolicy
+      metadata:
         name: opensandbox-server-ingress
       $patch: delete
   - patch: |-

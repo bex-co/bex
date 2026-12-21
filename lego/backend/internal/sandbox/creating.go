@@ -117,7 +117,7 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 		return nil, err
 	}
 	if allowList {
-		if err := s.SandboxEgress.Apply(ctx, store.SandboxNamespace(ws), publicID, ruleDomains(policy.Rules)); err != nil {
+		if err := s.SandboxEgress.Apply(ctx, store.SandboxNamespace(ws), publicID, groupID, ruleDomains(policy.Rules)); err != nil {
 			s.dropHolds(ctx, ws, Sandbox{ID: publicID, Name: p.name})
 			return nil, err
 		}

@@ -42,10 +42,11 @@ type fakeSandboxEgress struct {
 	mu       sync.Mutex
 	ops      []string
 	rules    map[string][]string
+	groups   map[string]string
 	applyErr error
 }
 
-func (f *fakeSandboxEgress) Apply(_ context.Context, namespace, id string, domains []string) error {
+func (f *fakeSandboxEgress) Apply(_ context.Context, namespace, id, groupID string, domains []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ops = append(f.ops, "apply "+namespace+" "+id)
@@ -53,10 +54,18 @@ func (f *fakeSandboxEgress) Apply(_ context.Context, namespace, id string, domai
 		return f.applyErr
 	}
 	if f.rules == nil {
-		f.rules = map[string][]string{}
+		f.rules, f.groups = map[string][]string{}, map[string]string{}
 	}
 	f.rules[id] = slices.Clone(domains)
+	f.groups[id] = groupID
 	return nil
+}
+
+// group is the group the sandbox's policy was applied for.
+func (f *fakeSandboxEgress) group(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.groups[id]
 }
 
 func (f *fakeSandboxEgress) Rules(_ context.Context, _, id string) ([]string, error) {
@@ -221,9 +230,9 @@ type orderedEgress struct {
 	order *[]string
 }
 
-func (o *orderedEgress) Apply(ctx context.Context, namespace, id string, domains []string) error {
+func (o *orderedEgress) Apply(ctx context.Context, namespace, id, groupID string, domains []string) error {
 	*o.order = append(*o.order, "apply")
-	return o.fakeSandboxEgress.Apply(ctx, namespace, id, domains)
+	return o.fakeSandboxEgress.Apply(ctx, namespace, id, groupID, domains)
 }
 
 func TestCreateAllowListFailureRemovesItsPolicy(t *testing.T) {
