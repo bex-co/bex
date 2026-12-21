@@ -122,7 +122,7 @@ func caSecret(name string, ca *testCA) *corev1.Secret {
 // one not scheduled yet).
 func instancePod(name, cluster, role, ip string) *corev1.Pod {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{
-		core.PodLabelCNPGCluster: cluster, cnpgInstanceRoleLabel: role,
+		core.PodLabelCNPGCluster: cluster, core.PodLabelCNPGInstanceRole: role,
 	}}}
 	if ip != "" {
 		pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: ip}
@@ -157,15 +157,15 @@ func TestStandbySlotSweepReachesOnlyAnHAPublishersStandby(t *testing.T) {
 	asleep.Spec.Suspended = true
 	objs := []client.Object{pub, plain, single, asleep,
 		replicationSecret(t, pub.Name, ca), caSecret(pub.Name+"-ca", ca),
-		instancePod("dpg-ha-pub-1", pub.Name, "primary", "10.0.0.1"),
-		instancePod("dpg-ha-pub-2", pub.Name, cnpgReplicaInstanceRole, "10.0.0.2"),
-		instancePod("dpg-ha-pub-3", pub.Name, cnpgReplicaInstanceRole, ""),
-		instancePod("dpg-ha-pub-ro-r1-1", appv1alpha1.ReadReplicaClusterName(pub.Name, "r1"), cnpgReplicaInstanceRole, "10.0.0.9"),
+		instancePod("dpg-ha-pub-1", pub.Name, core.CNPGPrimaryRole, "10.0.0.1"),
+		instancePod("dpg-ha-pub-2", pub.Name, core.CNPGReplicaRole, "10.0.0.2"),
+		instancePod("dpg-ha-pub-3", pub.Name, core.CNPGReplicaRole, ""),
+		instancePod("dpg-ha-pub-ro-r1-1", appv1alpha1.ReadReplicaClusterName(pub.Name, "r1"), core.CNPGReplicaRole, "10.0.0.9"),
 	}
 	for i, d := range []*appv1alpha1.Database{plain, single, asleep} {
 		ip := fmt.Sprintf("10.0.1.%d", i+1)
 		objs = append(objs, replicationSecret(t, d.Name, ca), caSecret(d.Name+"-ca", ca),
-			instancePod(d.Name+"-2", d.Name, cnpgReplicaInstanceRole, ip))
+			instancePod(d.Name+"-2", d.Name, core.CNPGReplicaRole, ip))
 	}
 	svc, _ := newService(objs...)
 	var reached []*pgx.ConnConfig
@@ -241,7 +241,7 @@ func TestStandbySlotSweepVerifiesTheServerAgainstTheDatabasesCAs(t *testing.T) {
 		t.Fatal("dialed a standby it cannot verify")
 		return nil, nil
 	}}
-	if err := bare.Client.Create(context.Background(), instancePod("dpg-ha-pub-2", d.Name, cnpgReplicaInstanceRole, "10.0.0.2")); err != nil {
+	if err := bare.Client.Create(context.Background(), instancePod("dpg-ha-pub-2", d.Name, core.CNPGReplicaRole, "10.0.0.2")); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.SweepOnce(context.Background()); err == nil {
@@ -256,7 +256,7 @@ func TestStandbySlotSweepReportsEachFailingStandby(t *testing.T) {
 	var objs []client.Object
 	for i, name := range []string{"dpg-a", "dpg-b"} {
 		objs = append(objs, haPublisher(name), replicationSecret(t, name, ca), caSecret(name+"-ca", ca),
-			instancePod(name+"-2", name, cnpgReplicaInstanceRole, fmt.Sprintf("10.0.0.%d", i+2)))
+			instancePod(name+"-2", name, core.CNPGReplicaRole, fmt.Sprintf("10.0.0.%d", i+2)))
 	}
 	svc, _ := newService(objs...)
 	var reached []string

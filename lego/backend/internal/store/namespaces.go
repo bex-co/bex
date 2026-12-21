@@ -282,9 +282,10 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 		}
 	}
 	allows := allowNetworkPolicies(name, regime, isolated)
+	standby := standbyPath(name, regime)
 	boundaries := environmentIsolationPolicies(name, isolated)
 	desiredPolicies := map[string]bool{defaultDenyNetworkPolicyName: true}
-	for _, np := range slices.Concat(allows, boundaries) {
+	for _, np := range slices.Concat(standby, allows, boundaries) {
 		desiredPolicies[np.Name] = true
 	}
 	// Reconciliation must remove policies that belonged to an older regime
@@ -302,7 +303,7 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
-	if err := r.applyIsolationOrdered(ctx, snap, name, boundaries, allows); err != nil {
+	if err := r.applyIsolationOrdered(ctx, snap, name, standby, boundaries, allows); err != nil {
 		return err
 	}
 	if err := r.pruneManagedNetworkPolicies(ctx, snap, name, func(np *networkingv1.NetworkPolicy) bool {
@@ -325,7 +326,8 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 // EnsureEnvironmentIsolation synchronously converges only the policies an
 // environment's network isolation consists of — allow-same-namespace
 // (sameNamespaceNetworkPolicy) and the isolate-<env> boundaries in the
-// workspace's hosting namespace. An isolation
+// workspace's hosting namespace, and the HA standby's own path (standbyPath)
+// they must not get ahead of. An isolation
 // toggle (and an isolated environment's create or delete) changes nothing
 // else, so it no longer pays for EnsureWorkspace's quotas, LimitRange, other
 // allows and RoleBindings inside the request (w4/648); the periodic resync
@@ -348,16 +350,19 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	allows := []*networkingv1.NetworkPolicy{sameNamespaceNetworkPolicy(name, isolated)}
-	if err := r.applyIsolationOrdered(ctx, snap, name, environmentIsolationPolicies(name, isolated), allows); err != nil {
+	if err := r.applyIsolationOrdered(ctx, snap, name, standbyPath(name, RegimeHosting), environmentIsolationPolicies(name, isolated), allows); err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	return nil
 }
 
-// applyIsolationOrdered applies the environment boundaries, then the allows,
-// then prunes the boundaries no longer desired. An isolated environment's
-// boundary lands before allow-same-namespace narrows to exclude it, and a
-// lifted boundary goes only after allow-same-namespace widened to readmit its
+// applyIsolationOrdered applies the HA standby's own path, then the
+// environment boundaries, then the allows, then prunes the boundaries no
+// longer desired. Every private network leaves the standby out (w6/287), so
+// its path to its primary lands before any of them does: an upgraded
+// namespace's standby keeps replicating. An isolated environment's boundary
+// lands before allow-same-namespace narrows to exclude it, and a lifted
+// boundary goes only after allow-same-namespace widened to readmit its
 // pods, so the environment's own pods keep a path to each other through
 // either toggle (w4/m342). A per-region boundary w4/m712 wrote
 // (isolate-<env>-<region>) goes only after isolate-<env> admits its pods, and
@@ -365,12 +370,12 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 // every pair it did: it still excludes only the environments isolated when it
 // was written, so on an isolation toggle it would keep admitting a newly
 // isolated environment's pods of its region (w10/m1020).
-func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, snap *managedSnapshot, namespace string, boundaries, allows []*networkingv1.NetworkPolicy) error {
+func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, snap *managedSnapshot, namespace string, standby, boundaries, allows []*networkingv1.NetworkPolicy) error {
 	desired := make(map[string]bool, len(boundaries))
 	for _, np := range boundaries {
 		desired[np.Name] = true
 	}
-	for _, np := range slices.Concat(boundaries, allows) {
+	for _, np := range slices.Concat(standby, boundaries, allows) {
 		if err := r.apply(ctx, snap, np); err != nil {
 			return fmt.Errorf("networkpolicy %s: %w", np.Name, err)
 		}
@@ -1136,9 +1141,10 @@ func isRegionAllow(np *networkingv1.NetworkPolicy) bool {
 // or not the environment is isolated, so an isolation toggle rewrites this
 // selector and never a pod (w4/m342); NotIn admits a pod without
 // environment-id, and makes a stale network-isolation pod label harmless.
-// With nothing isolated the selector is empty (every pod), since NotIn with
-// no values is invalid. Each isolated environment's own pods reach each other
-// through environmentIsolationPolicies instead.
+// With nothing isolated there is no environment clause (every pod but the HA
+// standbys), since NotIn with no values is invalid. Each isolated
+// environment's own pods reach each other through
+// environmentIsolationPolicies instead.
 func sameNamespaceNetworkPolicy(namespace string, isolated []string) *networkingv1.NetworkPolicy {
 	var members metav1.LabelSelector
 	if len(isolated) > 0 {
@@ -1150,8 +1156,19 @@ func sameNamespaceNetworkPolicy(namespace string, isolated []string) *networking
 }
 
 // privateNetworkPolicy selects members and lets them reach, and be reached
-// by, each other only.
+// by, each other only. No private network holds an HA Postgres's standby:
+// Render's "you can't connect to a HA database's standby instance"
+// (w6/287). CNPG labels it replica and moves the label at each failover, so
+// the new primary joins its network and the old one leaves it. A new
+// instance carries no role for the seconds until CNPG labels it, and an old
+// primary CNPG marks unhealthy mid-failover stays a member until it rejoins
+// as the standby. A read replica's one instance is its replica cluster's
+// designated primary, labeled primary, so it stays reachable.
+// postgresReplicationNetworkPolicy is the standby's one path to its primary.
 func privateNetworkPolicy(meta metav1.ObjectMeta, members metav1.LabelSelector) *networkingv1.NetworkPolicy {
+	members.MatchExpressions = append(members.MatchExpressions, metav1.LabelSelectorRequirement{
+		Key: core.PodLabelCNPGInstanceRole, Operator: metav1.LabelSelectorOpNotIn, Values: []string{core.CNPGReplicaRole},
+	})
 	peers := []networkingv1.NetworkPolicyPeer{{PodSelector: members.DeepCopy()}}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: meta,
@@ -1160,6 +1177,60 @@ func privateNetworkPolicy(meta metav1.ObjectMeta, members metav1.LabelSelector) 
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: peers}},
 			Egress:      []networkingv1.NetworkPolicyEgressRule{{To: peers}},
+		},
+	}
+}
+
+// standbyPath is a hosting namespace's postgresReplicationNetworkPolicy, which
+// applyIsolationOrdered writes before any private network.
+func standbyPath(namespace, regime string) []*networkingv1.NetworkPolicy {
+	if regime != RegimeHosting {
+		return nil
+	}
+	return []*networkingv1.NetworkPolicy{postgresReplicationNetworkPolicy(namespace)}
+}
+
+// postgresReplicationNetworkPolicy, allow-postgres-replication, is all an HA
+// standby exchanges with its primary inside the namespace, which no private
+// network admits it to (privateNetworkPolicy): the standby streams WAL from
+// the primary, and rewinds from it after a failover, on PostgreSQL's port,
+// and the primary's liveness probe dials each instance's CNPG status port.
+// That probe is CNPG's isolation check: a primary that reaches neither the
+// API server nor its standby fails the probe and is restarted.
+// Platform traffic to the standby (the CNPG operator, metrics, bex-api's
+// slot sweep) comes in through allow-datastore-control-ingress, and its WAL
+// archive and backups leave through allow-internet-egress.
+//
+// Kubernetes cannot select "the same cluster as mine", so the peers are any
+// instance of the namespace in the other role. Neither is a workspace's own
+// code, and neither direction carries a client connection to a standby: a
+// primary reaches a standby only on the status port.
+func postgresReplicationNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
+	role := func(r string) *metav1.LabelSelector {
+		return &metav1.LabelSelector{MatchLabels: map[string]string{core.PodLabelCNPGInstanceRole: r}}
+	}
+	tcp := corev1.ProtocolTCP
+	port := func(p int32) []networkingv1.NetworkPolicyPort {
+		n := intstr.FromInt32(p)
+		return []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &n}}
+	}
+	const postgresPort, cnpgStatusPort = 5432, 8000
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: npMeta(namespace, "allow-postgres-replication"),
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+				Key: core.PodLabelCNPGInstanceRole, Operator: metav1.LabelSelectorOpIn,
+				Values: []string{core.CNPGPrimaryRole, core.CNPGReplicaRole},
+			}}},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				{From: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGReplicaRole)}}, Ports: port(postgresPort)},
+				{From: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGPrimaryRole)}}, Ports: port(cnpgStatusPort)},
+			},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				{To: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGPrimaryRole)}}, Ports: port(postgresPort)},
+				{To: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGReplicaRole)}}, Ports: port(cnpgStatusPort)},
+			},
 		},
 	}
 }

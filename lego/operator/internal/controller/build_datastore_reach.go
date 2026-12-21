@@ -352,14 +352,22 @@ func buildServiceTargets(app *appv1alpha1.App, services []string) metav1.LabelSe
 // every datastore pod of it carries (w4/m342). Like the runtime's, its reach
 // spans every region: a region partitions nothing since w10/m1020, so a
 // build's migrations dial its workspace's internal DATABASE_URL whatever
-// region the App and the database name.
+// region the App and the database name. Like the runtime's, it never reaches
+// an HA Postgres's standby (w6/287): Render's "you can't connect to a HA
+// database's standby instance".
 func buildReachTargets(app *appv1alpha1.App) metav1.LabelSelector {
+	notStandby := metav1.LabelSelectorRequirement{
+		Key: cnpgInstanceRoleLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{cnpgReplicaRole},
+	}
 	if env := app.Labels[labelNetworkIsolation]; env != "" {
-		return metav1.LabelSelector{MatchLabels: map[string]string{labelEnvironment: env}}
+		return metav1.LabelSelector{
+			MatchLabels:      map[string]string{labelEnvironment: env},
+			MatchExpressions: []metav1.LabelSelectorRequirement{notStandby},
+		}
 	}
 	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
 		Key: labelNetworkIsolation, Operator: metav1.LabelSelectorOpDoesNotExist,
-	}}}
+	}, notStandby}}
 }
 
 // buildEgressPolicyName is the bex-build half: this App's build pods may leave

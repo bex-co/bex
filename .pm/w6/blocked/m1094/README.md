@@ -48,7 +48,7 @@
 - **2026-12-14 (`/loopx w6`), shipped in `eff22b44c7`:** t001, t003 and t004.
   - An HA Cluster carries CNPG's `failoverDelay: 25`, and the primary Cluster disables CNPG's `-ro` and `-r` Services. On dev-6 the operator's existing HA Database adopted both with no Pod restarted, and its pooler and read replica still served.
   - A manual failover still promotes in 3–4 s.
-  - The standby's Pod IP is still reachable through `allow-same-namespace`, filed as [w6/287](../../287.md).
+  - The standby's Pod IP is still reachable through `allow-same-namespace`, filed as [w6/287](../../done/287.md).
 - **t002 measured, not met for two causes.** The table is in [ADR009 § Failover](../../../../docs/ADR009-postgresql-management.md#automatic-failover-waits-25-seconds-and-no-service-reaches-the-standby-w6m1094).
   - A PostgreSQL crash that keeps the primary down fails over in 29.8–34.0 s, and a crash the kubelet restarts within 25 s causes no failover. Both meet the definition of done.
   - A node that hangs (`docker pause`) failed over in 116.9–119.9 s, and one that loses its network in 93.1–121.1 s. Without the delay they took 95.0 and 92.8 s.

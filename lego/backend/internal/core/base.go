@@ -67,6 +67,13 @@ const (
 	// instance discovery.
 	PodLabelCNPGCluster   = "cnpg.io/cluster"
 	CNPGPostgresContainer = "postgres"
+	// PodLabelCNPGInstanceRole is the role CNPG keeps on each instance pod
+	// and moves at every failover: CNPGPrimaryRole on the primary, which a
+	// read replica's one instance also is (its replica cluster's designated
+	// primary), and CNPGReplicaRole on an HA standby.
+	PodLabelCNPGInstanceRole = "cnpg.io/instanceRole"
+	CNPGPrimaryRole          = "primary"
+	CNPGReplicaRole          = "replica"
 	// PodLabelKeyValue + ValkeyContainer identify Valkey pods for a managed Key
 	// Value store. The KeyValue reconciler stamps app.bex.co/keyvalue=<name> on
 	// every StatefulSet pod template; the main Valkey server container is always

@@ -189,18 +189,24 @@ func admits(t *testing.T, np *networkingv1.NetworkPolicy, from, to map[string]st
 		return false
 	}
 	for _, rule := range np.Spec.Ingress {
-		for _, peer := range rule.From {
-			if peer.PodSelector != nil && selects(t, *peer.PodSelector, from) {
-				return true
-			}
+		if podPeer(t, rule.From, from) {
+			return true
 		}
 	}
 	return false
 }
 
-// reachable is the effective same-namespace answer for pods from → to: some
-// allow must admit the ingress and (with the same peer shape) the egress.
+// reachable is the effective same-namespace answer for pods from → to on an
+// ordinary port, one no policy names.
 func (h *isolationHarness) reachable(t *testing.T, from, to map[string]string) bool {
+	t.Helper()
+	return h.reachableOn(t, from, to, 3000)
+}
+
+// reachableOn is the effective same-namespace answer for pods from → to on
+// TCP port: some allow must admit the ingress and some the egress, each by a
+// pod peer and a rule that names no port or this one.
+func (h *isolationHarness) reachableOn(t *testing.T, from, to map[string]string, port int) bool {
 	t.Helper()
 	var list networkingv1.NetworkPolicyList
 	if err := h.cl.List(context.Background(), &list, client.InNamespace(WorkspaceNamespace(h.tenant.ID))); err != nil {
@@ -209,18 +215,54 @@ func (h *isolationHarness) reachable(t *testing.T, from, to map[string]string) b
 	ingress, egress := false, false
 	for i := range list.Items {
 		np := &list.Items[i]
-		ingress = ingress || admits(t, np, from, to)
+		if selects(t, np.Spec.PodSelector, to) {
+			for _, rule := range np.Spec.Ingress {
+				ingress = ingress || onPort(rule.Ports, port) && podPeer(t, rule.From, from)
+			}
+		}
 		if selects(t, np.Spec.PodSelector, from) {
 			for _, rule := range np.Spec.Egress {
-				for _, peer := range rule.To {
-					if peer.PodSelector != nil && selects(t, *peer.PodSelector, to) {
-						egress = true
-					}
-				}
+				egress = egress || onPort(rule.Ports, port) && podPeer(t, rule.To, to)
 			}
 		}
 	}
 	return ingress && egress
+}
+
+// podPeer reports whether a pod peer of peers selects a pod carrying labels.
+func podPeer(t *testing.T, peers []networkingv1.NetworkPolicyPeer, labels map[string]string) bool {
+	t.Helper()
+	for _, peer := range peers {
+		if peer.PodSelector != nil && peer.NamespaceSelector == nil && selects(t, *peer.PodSelector, labels) {
+			return true
+		}
+	}
+	return false
+}
+
+// onPort reports whether a rule's ports admit TCP port: no ports admit every
+// one.
+func onPort(ports []networkingv1.NetworkPolicyPort, port int) bool {
+	if len(ports) == 0 {
+		return true
+	}
+	for _, p := range ports {
+		if p.Port != nil && p.Port.IntValue() == port && (p.Protocol == nil || *p.Protocol == corev1.ProtocolTCP) {
+			return true
+		}
+	}
+	return false
+}
+
+// environmentClause is the environment requirement of a private network's
+// selector, or nil when it has none.
+func environmentClause(sel metav1.LabelSelector) *metav1.LabelSelectorRequirement {
+	for i, req := range sel.MatchExpressions {
+		if req.Key == core.LabelEnvironment {
+			return &sel.MatchExpressions[i]
+		}
+	}
+	return nil
 }
 
 func TestSameNamespaceAllowWithNothingIsolatedSelectsEveryPod(t *testing.T) {
@@ -241,8 +283,8 @@ func TestSameNamespaceAllowWithNothingIsolatedSelectsEveryPod(t *testing.T) {
 			}
 		}
 	}
-	if len(np.Spec.PodSelector.MatchExpressions) != 0 {
-		t.Errorf("an empty isolated list must not emit a NotIn requirement (NotIn with no values is invalid): %+v", np.Spec.PodSelector)
+	if environmentClause(np.Spec.PodSelector) != nil {
+		t.Errorf("an empty isolated list must not emit an environment requirement (NotIn with no values is invalid): %+v", np.Spec.PodSelector)
 	}
 }
 
@@ -304,8 +346,8 @@ func testIsolationToggleRewritesPoliciesOnly(t *testing.T, h *isolationHarness) 
 	if widen < 0 || deleteBoundary < 0 || widen > deleteBoundary {
 		t.Errorf("turning off must widen allow-same-namespace before deleting the boundary, writes: %v", h.writes)
 	}
-	if got := h.policy(t, "allow-same-namespace"); len(got.Spec.PodSelector.MatchExpressions) != 0 {
-		t.Errorf("with nothing isolated allow-same-namespace must select every pod: %+v", got.Spec.PodSelector)
+	if got := h.policy(t, "allow-same-namespace"); environmentClause(got.Spec.PodSelector) != nil {
+		t.Errorf("with nothing isolated allow-same-namespace must select every environment: %+v", got.Spec.PodSelector)
 	}
 }
 
@@ -348,15 +390,15 @@ func testDeletedIsolatedEnvironmentLeavesTheBoundaryList(t *testing.T, h *isolat
 	h.setIsolation("evm-a", true)
 	h.setIsolation("evm-b", true)
 	h.ensure(t)
-	got := h.policy(t, "allow-same-namespace").Spec.PodSelector.MatchExpressions
-	if len(got) != 1 || got[0].Key != core.LabelEnvironment || !slices.Equal(got[0].Values, []string{"evm-a", "evm-b"}) || got[0].Operator != metav1.LabelSelectorOpNotIn {
+	got := environmentClause(h.policy(t, "allow-same-namespace").Spec.PodSelector)
+	if got == nil || !slices.Equal(got.Values, []string{"evm-a", "evm-b"}) || got.Operator != metav1.LabelSelectorOpNotIn {
 		t.Fatalf("allow-same-namespace must exclude both isolated environments, got %+v", got)
 	}
 
 	h.st.environments = h.st.environments[1:] // evm-a deleted
 	h.ensure(t)
-	got = h.policy(t, "allow-same-namespace").Spec.PodSelector.MatchExpressions
-	if len(got) != 1 || !slices.Equal(got[0].Values, []string{"evm-b"}) {
+	got = environmentClause(h.policy(t, "allow-same-namespace").Spec.PodSelector)
+	if got == nil || !slices.Equal(got.Values, []string{"evm-b"}) {
 		t.Fatalf("a deleted environment must leave the NotIn list, got %+v", got)
 	}
 	if h.policy(t, "isolate-evm-a") != nil || h.policy(t, "isolate-evm-b") == nil {
@@ -384,7 +426,7 @@ func testEnvironmentReadFailureFailsTheConverge(t *testing.T, h *isolationHarnes
 	if err := h.converge(context.Background(), h.tenant.ID); err == nil {
 		t.Fatal("a failed environment read must fail the converge")
 	}
-	if got := h.policy(t, "allow-same-namespace").Spec.PodSelector.MatchExpressions; len(got) == 0 {
+	if environmentClause(h.policy(t, "allow-same-namespace").Spec.PodSelector) == nil {
 		t.Error("a failed read must not widen allow-same-namespace over an isolated environment")
 	}
 }

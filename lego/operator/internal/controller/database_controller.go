@@ -2266,11 +2266,14 @@ func pendingReadiness(st databaseReadinessState) (reason, message string, requeu
 	return string(appv1alpha1.DBPhaseProvisioning), "waiting for CloudNativePG", 10 * time.Second
 }
 
-// CloudNativePG's labels on the instance Pods of a Cluster.
+// CloudNativePG's labels on the instance Pods of a Cluster. The instance
+// role is replica on an HA standby, and moves at each failover.
 const (
-	cnpgClusterLabel    = "cnpg.io/cluster"
-	cnpgPodRoleLabel    = "cnpg.io/podRole"
-	cnpgPodRoleInstance = "instance"
+	cnpgClusterLabel      = "cnpg.io/cluster"
+	cnpgPodRoleLabel      = "cnpg.io/podRole"
+	cnpgPodRoleInstance   = "instance"
+	cnpgInstanceRoleLabel = "cnpg.io/instanceRole"
+	cnpgReplicaRole       = "replica"
 )
 
 // restartRolloutBound caps how long a requested restart holds the Database

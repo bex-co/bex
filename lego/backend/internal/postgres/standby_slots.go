@@ -74,11 +74,9 @@ import (
 // about two of them.
 const standbySlotSweepInterval = 30 * time.Second
 
-// CloudNativePG's names: the label that marks an instance's role, the
-// replication role, and the Secret holding its client certificate.
+// CloudNativePG's names: the replication role, and the Secret holding its
+// client certificate.
 const (
-	cnpgInstanceRoleLabel     = "cnpg.io/instanceRole"
-	cnpgReplicaInstanceRole   = "replica"
 	cnpgStreamingReplicaUser  = "streaming_replica"
 	cnpgReplicationCertSuffix = "-replication"
 )
@@ -150,7 +148,7 @@ func standbySynchronizesSlots(d *appv1alpha1.Database) bool {
 func (w *StandbySlotSweeper) sweepDatabase(ctx context.Context, d *appv1alpha1.Database) error {
 	var pods corev1.PodList
 	if err := w.Service.Client.List(ctx, &pods, client.InNamespace(d.Namespace), client.MatchingLabels{
-		core.PodLabelCNPGCluster: d.Name, cnpgInstanceRoleLabel: cnpgReplicaInstanceRole,
+		core.PodLabelCNPGCluster: d.Name, core.PodLabelCNPGInstanceRole: core.CNPGReplicaRole,
 	}); err != nil {
 		return fmt.Errorf("list standbys: %w", err)
 	}

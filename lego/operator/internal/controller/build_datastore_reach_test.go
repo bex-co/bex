@@ -343,6 +343,14 @@ func TestBuildDatastoreReachIsOwnWorkspaceOnly(t *testing.T) {
 	kvA := endpoint{ns: wsA, labels: map[string]string{labelKeyValueInternalProxy: "red-one", labelWorkspace: wsA}}
 	pgB := endpoint{ns: wsB, labels: map[string]string{"app.bex.co/component": "database", labelWorkspace: wsB}}
 	prodPgA := endpoint{ns: wsA, labels: map[string]string{"app.bex.co/component": "database", labelWorkspace: wsA, labelEnvironment: "evm-prod", labelNetworkIsolation: "evm-prod"}}
+	// An HA Postgres's primary and standby, as CNPG labels them (w6/287).
+	withRole := func(pg endpoint, role string) endpoint {
+		set := maps.Clone(pg.labels)
+		set[cnpgInstanceRoleLabel] = role
+		return endpoint{ns: pg.ns, labels: set}
+	}
+	haPrimaryA, standbyA := withRole(pgA, "primary"), withRole(pgA, cnpgReplicaRole)
+	prodStandbyA := withRole(prodPgA, cnpgReplicaRole)
 	platform := endpoint{ns: "bex-system", labels: map[string]string{"control-plane": "controller-manager"}}
 	strangerBuild := endpoint{ns: reachBuildNs, labels: map[string]string{
 		appv1alpha1.LabelBuild: "mysite", execution.LabelAppUID: "uid-forged", execution.LabelComponent: "build", labelWorkspace: wsA}}
@@ -363,6 +371,9 @@ func TestBuildDatastoreReachIsOwnWorkspaceOnly(t *testing.T) {
 		{"A build → B Postgres (cross-workspace)", buildPod(appA), pgB, pgPort, false},
 		{"B build → A Postgres (cross-workspace)", buildPod(appB), pgA, pgPort, false},
 		{"A build → A Postgres on a non-datastore port", buildPod(appA), pgA, 8000, false},
+		{"A build → A HA Postgres's primary", buildPod(appA), haPrimaryA, pgPort, true},
+		{"A build → A HA Postgres's standby", buildPod(appA), standbyA, pgPort, false},
+		{"isolated build → its environment's HA standby", buildPod(isolated), prodStandbyA, pgPort, false},
 		{"A build → A isolated environment's Postgres", buildPod(appA), prodPgA, pgPort, false},
 		{"isolated build → its environment's Postgres", buildPod(isolated), prodPgA, pgPort, true},
 		{"isolated build → the workspace's ordinary Postgres", buildPod(isolated), pgA, pgPort, false},
