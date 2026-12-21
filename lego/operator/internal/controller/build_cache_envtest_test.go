@@ -77,9 +77,12 @@ var _ = Describe("build cache dispatch", func() {
 		Expect(k8sClient.Create(ctx, app)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, app) })
 
+		// bex's own image runs an S3 store's cache-save; without one, such a
+		// build runs uncached.
 		r := &AppReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 			Registry: "zot.test:5000", BuildCache: o.cache, BuildCacheStore: o.store,
+			BackupHelperImage: "ghcr.io/bex-co/bex:test",
 		}
 		nn := types.NamespacedName{Name: name, Namespace: ns}
 		// Several passes: the build is only dispatched once the App has settled
