@@ -1010,6 +1010,30 @@ func (s *Service) listImagesFetched(ctx context.Context, group store.SandboxGrou
 	return page, next, nil
 }
 
+// validateCreateImage is the pure part of a create's image selection: the
+// deployment can keep images at all, the create names its image by buildId
+// or by buildName but not both, and a named buildId is well-formed. Create
+// judges it with its other pure validation, before the payment and billing
+// gates; the lookup in createImage (resolving the group, reading the build)
+// runs only after those gates pass, so a refused create answers the gate
+// refusal and ensures no default group on its way there.
+func (s *Service) validateCreateImage(buildID, buildName string) error {
+	if buildID == "" && buildName == "" {
+		return nil
+	}
+	if err := s.requireImages(); err != nil {
+		return err
+	}
+	if buildID != "" && buildName != "" {
+		return core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
+			map[string]any{"fields": []string{"buildId", "buildName"}})
+	}
+	if buildID != "" {
+		return validateBuildID(buildID)
+	}
+	return nil
+}
+
 // createImage resolves a create's buildId or buildName, in the group the
 // sandbox is created in, to the stored image the sandbox starts from and the
 // image config's saved WorkingDir (nil for pre-migration builds). A name is
@@ -1018,12 +1042,8 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	if buildID == "" && buildName == "" {
 		return "", nil, nil
 	}
-	if err := s.requireImages(); err != nil {
+	if err := s.validateCreateImage(buildID, buildName); err != nil {
 		return "", nil, err
-	}
-	if buildID != "" && buildName != "" {
-		return "", nil, core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
-			map[string]any{"fields": []string{"buildId", "buildName"}})
 	}
 	group, err := s.resolveGroup(ctx, workspace, groupID)
 	if err != nil {
@@ -1031,9 +1051,6 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	}
 	var b store.SandboxBuild
 	if buildID != "" {
-		if err := validateBuildID(buildID); err != nil {
-			return "", nil, err
-		}
 		b, err = s.Images.Store.SandboxBuild(ctx, workspace, group.ID, buildID)
 		if errors.Is(err, store.ErrNotFound) {
 			return "", nil, buildNotFound(buildID)
