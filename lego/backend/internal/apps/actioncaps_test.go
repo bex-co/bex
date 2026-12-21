@@ -807,6 +807,30 @@ func TestActionCapabilities_ResumeNamesAllowanceSuspension(t *testing.T) {
 		}
 	})
 
+	// Both allowances spent this month: every surface names the same first
+	// cause — Render's banner order (billingSuspension: Monthly Quota
+	// Exceeded first), so the banner, this projection and the verb's refusal
+	// agree on what blocks the resume.
+	t.Run("bandwidth and free hours this month", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{}, suspended(map[string]string{
+			core.AnnotBandwidthSuspended: month,
+			core.AnnotFreeHoursSuspended: month,
+		}, ""))
+		asNonAdmin(svc)
+		svc.Payment = &rejectingPaymentGate{}
+		v, err := svc.Get(ctx, "web")
+		if err != nil || v.BillingSuspension != BillingSuspensionBandwidth {
+			t.Fatalf("view = %+v err=%v, want billingSuspension %s", v, err, BillingSuspensionBandwidth)
+		}
+		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondBandwidthExhausted {
+			t.Fatalf("resume = %+v, want allowed/bandwidth_exhausted", got)
+		}
+		var coded *core.CodedError
+		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != BandwidthErrorCode {
+			t.Fatalf("Resume = %v, want %s as the projection says", err, BandwidthErrorCode)
+		}
+	})
+
 	t.Run("bandwidth with a payment method", func(t *testing.T) {
 		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotBandwidthSuspended: month}, ""))
 		asNonAdmin(svc)

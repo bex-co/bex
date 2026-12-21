@@ -125,22 +125,23 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	suspendPre, resumePre := core.LifecyclePreconditions(a.Spec.Suspended, a.UserSuspended(), isProtected, resume, billing)
 	if resume.Allowed() && resumePre == "" {
 		// The billing holds Resume enforces after dunning, in the same
-		// order: a service the monthly Free instance hours, the included
-		// bandwidth or its high egress suspended reports why, so the button
-		// is disabled with the reason instead of failing after the click.
-		// So does a Free web service the meter says would spend hours that
-		// are already gone (w5/m929), and a meter that cannot be read
-		// reads unavailable, as Resume refuses then too.
-		if ferr := s.requireFreeHoursAvailable(ctx, a); ferr != nil {
-			resumePre = core.PrecondFreeHoursExhausted
-			if !errors.Is(ferr, core.ErrBadRequest) {
-				resumePre = core.PrecondUnavailable
-			}
-		} else if berr := s.requireBandwidthAvailable(ctx, a); berr != nil {
+		// order Resume refuses them (billingSuspension's: Monthly Quota
+		// Exceeded first): a service the included bandwidth, the monthly
+		// Free instance hours or its high egress suspended reports why, so
+		// the button is disabled with the reason instead of failing after
+		// the click. So does a Free web service the meter says would spend
+		// hours that are already gone (w5/m929), and a meter that cannot be
+		// read reads unavailable, as Resume refuses then too.
+		if berr := s.requireBandwidthAvailable(ctx, a); berr != nil {
 			if errors.Is(berr, core.ErrBillingUnavailable) {
 				resumePre = core.PrecondUnavailable
 			} else {
 				resumePre = core.PrecondBandwidthExhausted
+			}
+		} else if ferr := s.requireFreeHoursAvailable(ctx, a); ferr != nil {
+			resumePre = core.PrecondFreeHoursExhausted
+			if !errors.Is(ferr, core.ErrBadRequest) {
+				resumePre = core.PrecondUnavailable
 			}
 		} else if s.requireHighEgressLifted(a) != nil {
 			resumePre = core.PrecondHighEgress
