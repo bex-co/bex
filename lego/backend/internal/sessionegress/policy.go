@@ -602,7 +602,7 @@ func (m *Manager) allowlistRules(modelHost string, extra []string) []any {
 
 	egressRules := []any{
 		dnsRule(matchNames(dnsNames)),
-		fqdnRule(matchNames(domains), domains),
+		fqdnRule(matchNames(domains), domains, nil),
 		gatewayRule(credentialGatewayPort),
 	}
 	if m.Config.ModelProxyPort != 0 && modelHost != "" {
@@ -636,17 +636,23 @@ func dnsRule(selectors []any) map[string]any {
 
 // fqdnRule admits TCP 443 to the selected names' learned addresses only with a
 // matching TLS SNI, so a literal-IP connection cannot ride an approved answer.
-func fqdnRule(selectors []any, domains []string) map[string]any {
+// A non-nil listener also redirects the admitted connection to that Envoy
+// listener.
+func fqdnRule(selectors []any, domains []string, listener map[string]any) map[string]any {
 	servers := make([]any, 0, len(domains))
 	for _, domain := range domains {
 		servers = append(servers, domain)
 	}
+	port := map[string]any{
+		"ports":       []any{map[string]any{"port": "443", "protocol": "TCP"}},
+		"serverNames": servers,
+	}
+	if listener != nil {
+		port["listener"] = listener
+	}
 	return map[string]any{
 		"toFQDNs": selectors,
-		"toPorts": []any{map[string]any{
-			"ports":       []any{map[string]any{"port": "443", "protocol": "TCP"}},
-			"serverNames": servers,
-		}},
+		"toPorts": []any{port},
 	}
 }
 

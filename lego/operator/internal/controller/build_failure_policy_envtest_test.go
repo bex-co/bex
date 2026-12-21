@@ -110,6 +110,8 @@ var _ = Describe("build Job failure policy", func() {
 				Workspace:  "tea-policy",
 				BuildCache: true,
 				CacheStore: store,
+				// An S3 store's cache-save runs from bex's own image.
+				CacheSaveImage: "ghcr.io/bex-co/bex:test",
 			}, "zot.bex-registry.svc:5000/policy-cache:gen-1")
 			Expect(k8sClient.Create(ctx, job)).To(Succeed(),
 				"the API server rejected a cached build Job (%s); every cached build would stop dispatching", name)

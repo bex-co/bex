@@ -42,6 +42,9 @@ import (
 // is the narrowest shape bex-api writes: filtered DNS for, and TLS 443 with a
 // matching SNI to, exactly the listed hostnames — never a CIDR or entity rule
 // (the bex-api-sandbox-egress admission policy enforces the same grammar).
+// A sandbox in a group also has that 443 handed to the credential broker's
+// listener, as sandbox-credential-broker-redirect does for allow-all (ADR122
+// D6 item 8).
 const (
 	// SandboxIDLabel is the sandbox's public id (`sbx-…`), persisted by
 	// OpenSandbox as a Pod label; the allow-list policy selects on it.
@@ -64,6 +67,12 @@ const (
 	CodeSandboxPolicyInvalid = "SANDBOX_NETWORK_POLICY_INVALID"
 
 	sandboxManagedByValue = "bex-sandbox-egress"
+
+	// The CiliumClusterwideEnvoyConfig and its listener in
+	// deploy/gitops/base/sandbox-credential-broker.yaml that tunnel a group
+	// sandbox's TCP 443 to the broker's transparent entry.
+	brokerEnvoyConfig   = "sandbox-credential-broker"
+	brokerHTTPSListener = "sandbox-https"
 )
 
 // sandboxDomain is one lowercase DNS hostname, optionally with a single
@@ -128,14 +137,15 @@ type SandboxManager struct {
 	Client client.Client
 }
 
-// Apply installs the allow-list policy for one sandbox. It runs before the
-// sandbox is created, so the Pod is never selected by a looser rule; until the
-// object exists the structural sandbox default-deny drops everything.
-func (m *SandboxManager) Apply(ctx context.Context, namespace, sandboxID string, domains []string) error {
+// Apply installs the allow-list policy for one sandbox, in group groupID
+// ("" for none). It runs before the sandbox is created, so the Pod is never
+// selected by a looser rule; until the object exists the structural sandbox
+// default-deny drops everything.
+func (m *SandboxManager) Apply(ctx context.Context, namespace, sandboxID, groupID string, domains []string) error {
 	if m == nil || m.Client == nil {
 		return errNoPolicyClient
 	}
-	desired, err := RenderSandboxPolicy(namespace, sandboxID, domains)
+	desired, err := RenderSandboxPolicy(namespace, sandboxID, groupID, domains)
 	if err != nil {
 		return err
 	}
@@ -219,14 +229,24 @@ func (m *SandboxManager) get(ctx context.Context, namespace, sandboxID string) (
 
 // RenderSandboxPolicy returns the exact allow-list CiliumNetworkPolicy for one
 // sandbox, without a Kubernetes client (the isolation matrix renders its
-// fixture with it, as it does the session policy).
-func RenderSandboxPolicy(namespace, sandboxID string, domains []string) (*unstructured.Unstructured, error) {
+// fixture with it, as it does the session policy). For a sandbox in a group
+// the 443 rule keeps its serverNames and adds the broker's listener: Cilium
+// still refuses an unlisted SNI before the connection reaches the broker, and
+// a listed one reaches it whether or not the client honors HTTPS_PROXY.
+func RenderSandboxPolicy(namespace, sandboxID, groupID string, domains []string) (*unstructured.Unstructured, error) {
 	if len(validation.IsValidLabelValue(sandboxID)) != 0 || sandboxID == "" {
 		return nil, fmt.Errorf("sandbox egress: invalid sandbox id %q", sandboxID)
 	}
 	domains, err := SandboxAllowList(domains)
 	if err != nil {
 		return nil, err
+	}
+	var listener map[string]any
+	if groupID != "" {
+		listener = map[string]any{
+			"envoyConfig": map[string]any{"kind": "CiliumClusterwideEnvoyConfig", "name": brokerEnvoyConfig},
+			"name":        brokerHTTPSListener,
+		}
 	}
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cilium.io/v2",
@@ -241,7 +261,7 @@ func RenderSandboxPolicy(namespace, sandboxID string, domains []string) (*unstru
 		},
 		"spec": map[string]any{
 			"endpointSelector": map[string]any{"matchLabels": map[string]any{SandboxIDLabel: sandboxID}},
-			"egress":           []any{dnsRule(domainSelectors(domains)), fqdnRule(domainSelectors(domains), domains)},
+			"egress":           []any{dnsRule(domainSelectors(domains)), fqdnRule(domainSelectors(domains), domains, listener)},
 		},
 	}}
 	obj.SetGroupVersionKind(ciliumPolicyGVK)

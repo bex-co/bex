@@ -21,10 +21,16 @@ limitations under the License.
 // itself also needs the control-plane database, which the matrix replaces with
 // a lookup stand-in (scripts/fixtures/sandbox-broker-matrix lookup) and a
 // fixed list of sandbox namespaces.
+//
+// `sandbox-broker-matrix allow-list-policy <namespace> <sandbox-id> <group-id>
+// <domain>...` prints the allow-list CiliumNetworkPolicy bex-api writes for
+// that sandbox (sessionegress.RenderSandboxPolicy) as JSON, so the matrix
+// applies bex-api's own shape through its admission policy.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log"
 	"net/http"
@@ -38,11 +44,25 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "allow-list-policy" {
+		if len(os.Args) < 6 {
+			log.Fatal("usage: sandbox-broker-matrix allow-list-policy <namespace> <sandbox-id> <group-id> <domain>...")
+		}
+		policy, err := sessionegress.RenderSandboxPolicy(os.Args[2], os.Args[3], os.Args[4], os.Args[5:])
+		if err != nil {
+			log.Fatalf("sandbox-broker-matrix: %v", err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(policy.Object); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	proxyAddr := flag.String("proxy-addr", ":8086", "the proxy entry")
 	transparentAddr := flag.String("transparent-addr", ":8087", "the transparent entry")
 	metricsAddr := flag.String("metrics-addr", ":9090", "Prometheus metrics")

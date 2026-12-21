@@ -101,8 +101,11 @@ func TestInteractiveCommandLogsInBeforeItsTUI(t *testing.T) {
 			}
 		}
 	}()
-	exited := make(chan error, 1)
-	go func() { exited <- command.Wait() }()
+	exited := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(exited)
+	}()
 
 	// The TUI takes the alternate screen once the login is done; the workspace
 	// list it then draws comes from /v1/owners.

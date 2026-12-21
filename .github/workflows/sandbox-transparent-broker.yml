@@ -1,0 +1,80 @@
+name: Sandbox transparent credential broker (kind)
+
+# scripts/verify-sandbox-transparent-broker.sh (w4/m1208/t004, ADR122 D6 item
+# 8): on kind with production's Cilium flags, a group sandbox's client that
+# ignores HTTPS_PROXY gets its credential through the policy listener and the
+# broker's transparent entry; allow-list and deny-all keep their bounds; and
+# with the redirect removed the same request gets no credential. It builds the
+# broker from the tree and runs no production credential.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/verify-sandbox-transparent-broker.sh"
+      - "scripts/fixtures/sandbox-broker-matrix/**"
+      - "lego/backend/cmd/sandbox-broker-matrix/**"
+      - "lego/backend/internal/sshgateway/**"
+      - "lego/backend/internal/sessionegress/**"
+      - "lego/backend/internal/sandbox/broker*.go"
+      - "lego/backend/internal/sandbox/credentials*.go"
+      - "lego/backend/internal/sandbox/models.go"
+      - "lego/backend/go.mod"
+      - "lego/backend/go.sum"
+      - "deploy/gitops/base/sandbox-credential-broker.yaml"
+      - "deploy/gitops/base/tenant-node-egress.yaml"
+      - "deploy/gitops/base/bex-api-namespace-admission.yaml"
+      - ".github/workflows/sandbox-transparent-broker.yml"
+  pull_request:
+    paths:
+      - "scripts/verify-sandbox-transparent-broker.sh"
+      - "scripts/fixtures/sandbox-broker-matrix/**"
+      - "lego/backend/cmd/sandbox-broker-matrix/**"
+      - "lego/backend/internal/sshgateway/**"
+      - "lego/backend/internal/sessionegress/**"
+      - "lego/backend/internal/sandbox/broker*.go"
+      - "lego/backend/internal/sandbox/credentials*.go"
+      - "lego/backend/internal/sandbox/models.go"
+      - "lego/backend/go.mod"
+      - "lego/backend/go.sum"
+      - "deploy/gitops/base/sandbox-credential-broker.yaml"
+      - "deploy/gitops/base/tenant-node-egress.yaml"
+      - "deploy/gitops/base/bex-api-namespace-admission.yaml"
+      - ".github/workflows/sandbox-transparent-broker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-transparent-broker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  transparent-broker-matrix:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: lego/backend/go.mod
+          cache-dependency-path: lego/backend/go.sum
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v3.19.0
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v1.36.1
+      - name: Install kind
+        run: go install sigs.k8s.io/kind@v0.33.0
+      - name: Run the transparent broker matrix
+        run: bash scripts/verify-sandbox-transparent-broker.sh

@@ -1,0 +1,594 @@
+#!/usr/bin/env bash
+# Copyright 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The sandbox credential broker's transparent entry on kind with production's
+# Cilium (ADR122 D6 item 8, w4/m1208/t004). A sandbox client that ignores
+# HTTPS_PROXY gets its group's credential, as Render's egress gateway
+# "automatically injects the credential into any matching request":
+#
+#   1. the cluster: three nodes with kube-proxy, Cilium 1.20.5 with
+#      .github/workflows/app-cluster.yml's flags (cluster-pool IPAM, WireGuard
+#      with node encryption, legacy host routing, the L7 proxy, Envoy configs);
+#      the repository's own sandbox policies, Envoy config and redirect; the
+#      broker's two entries (lego/backend/cmd/sandbox-broker-matrix) with a
+#      stand-in for bex-api's lookup; bex-api's own allow-list policy for one
+#      sandbox, created as bex-api through its admission policy;
+#   2. an allow-all group sandbox: `curl --noproxy '*'` and Python's
+#      http.client get the group's header and query credentials on the
+#      credentialed host, over the Broker CA; a host with no credential and a
+#      connection with no SNI pass through with the destination's own
+#      certificate; the sandbox cannot open the transparent entry itself;
+#   3. an allow-list sandbox naming only the credentialed host gets the
+#      credential and reaches neither another host nor an address without SNI;
+#      a deny-all sandbox reaches nothing;
+#   4. the broker counted the requests on its transparent entry;
+#   5. with the redirect removed, step 2's request reaches the destination
+#      directly with no credential: the check fails without the redirect.
+#
+# The control-plane node plays the internet on 8.8.8.8 (the credentialed host)
+# and 8.8.4.4 (a host with no credential) with an HTTPS echo, and CoreDNS
+# answers both names. No third-party service is used. WITHOUT_REDIRECT=1 leaves
+# the 443 listener rule out (the redirect policy, and the allow-list policy's
+# listener), so step 2 fails. KEEP_CLUSTER=1 keeps the cluster, REUSE_CLUSTER=1
+# reuses it.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+CLUSTER_NAME=${CLUSTER_NAME:-bex-sbx-broker}
+CONTEXT="kind-${CLUSTER_NAME}"
+KEEP_CLUSTER=${KEEP_CLUSTER:-0}
+REUSE_CLUSTER=${REUSE_CLUSTER:-0}
+WITHOUT_REDIRECT=${WITHOUT_REDIRECT:-0}
+BROKER_IMAGE="bex/sandbox-broker-matrix:m1208"
+FIXTURE_IMAGE="bex/sandbox-broker-fixture:m1208"
+CLIENT_IMAGE="bex/sandbox-broker-client:m1208"
+CP="${CLUSTER_NAME}-control-plane"
+SANDBOX_NODE="${CLUSTER_NAME}-worker"
+BROKER_NODE="${CLUSTER_NAME}-worker2"
+# Ids in bex's grammar: the Pod resolver requires <workspace>-sandbox, and
+# bex-api-sandbox-egress requires canonical workspace and sandbox ids.
+WORKSPACE=tea-0123456789abcdefghij
+NS="${WORKSPACE}-sandbox"
+GROUP=sbg-0123456789abcdefghij
+SBX_ALL=sbx-0123456789abcdefgh01
+SBX_LIST=sbx-0123456789abcdefgh02
+SBX_DENY=sbx-0123456789abcdefgh03
+SBX_FOREIGN=sbx-0123456789abcdefgh04
+CRED_HOST=credentialed.example.com
+CRED_IP=8.8.8.8
+PLAIN_HOST=plain.example.com
+PLAIN_IP=8.8.4.4
+HEADER_NAME=X-Matrix-Token
+HEADER_SECRET=matrix-header-secret
+QUERY_NAME=matrix_token
+QUERY_SECRET=matrix-query-secret
+BROKER_CA_NAME="sandbox-broker-matrix Broker CA"
+ECHO_CA_NAME="sandbox-broker-matrix echo CA"
+BEX_API="system:serviceaccount:bex-system:bex-api"
+WORK=$(mktemp -d)
+CREATED_CLUSTER=0
+FORWARD_PID=""
+
+cleanup() {
+  [[ -z "$FORWARD_PID" ]] || kill "$FORWARD_PID" >/dev/null 2>&1 || true
+  rm -rf -- "$WORK"
+  if [[ "$CREATED_CLUSTER" == 1 && "$KEEP_CLUSTER" != 1 ]]; then
+    kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+for command in docker kind kubectl helm python3 go curl; do
+  command -v "$command" >/dev/null || {
+    printf 'required command not found: %s\n' "$command" >&2
+    exit 1
+  }
+done
+
+k() { kubectl --context "$CONTEXT" "$@"; }
+node_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+# manifest_doc <file> <kind> <name>: one document of a multi-document
+# manifest, so the matrix applies the repository's own objects, not copies.
+manifest_doc() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+path, kind, name = sys.argv[1:]
+for doc in re.split(r"(?m)^---\s*$", open(path).read()):
+    if re.search(r"(?m)^kind: " + re.escape(kind) + r"\s*$", doc) and \
+       re.search(r"(?m)^  name: " + re.escape(name) + r"\s*$", doc):
+        print("---\n" + doc.strip())
+        sys.exit(0)
+sys.exit(f"{kind}/{name} not found in {path}")
+PY
+}
+
+# in_sandbox <pod> <command...>: run a client command in a sandbox Pod.
+in_sandbox() {
+  local pod=$1
+  shift
+  k -n "$NS" exec "$pod" -- "$@"
+}
+
+# fetch <pod> <curl|python> <url>: one request from a sandbox, printed as the
+# client's JSON view (status, the certificate's issuer, the echo's body).
+fetch() {
+  in_sandbox "$1" python3 /matrix/client.py "$2" "$3"
+}
+
+# field <json> <python expression over r>: evaluate one check on a result.
+field() {
+  python3 -I -c 'import json, sys; r = json.loads(sys.argv[1]); print(eval(sys.argv[2]))' "$1" "$2"
+}
+
+# expect_until <seconds> <description> <pod> <client> <url> <python check>:
+# Cilium applies a policy within seconds, so the first request retries.
+expect_until() {
+  local seconds=$1 description=$2 pod=$3 client=$4 url=$5 check=$6 got=""
+  for _ in $(seq 1 "$seconds"); do
+    got=$(fetch "$pod" "$client" "$url" 2>&1 || true)
+    if [[ "$(field "$got" "$check" 2>/dev/null)" == True ]]; then
+      printf 'ok: %s\n' "$description"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "${description}: got ${got}"
+}
+
+# expect_refused <description> <pod> <curl args...>: the connection must fail.
+expect_refused() {
+  local description=$1 pod=$2
+  shift 2
+  if in_sandbox "$pod" curl -sS --noproxy '*' --max-time 8 -o /dev/null "$@" 2>/dev/null; then
+    fail "${description}: the request succeeded"
+  fi
+  printf 'ok: %s\n' "$description"
+}
+
+if ! kubectl config get-contexts "$CONTEXT" >/dev/null 2>&1; then
+  [[ "$REUSE_CLUSTER" != 1 ]] || fail "REUSE_CLUSTER=1 but context ${CONTEXT} does not exist"
+  # kube-proxy stays on, as on production (app-cluster.yml sets no
+  # kubeProxyReplacement).
+  kind create cluster --name "$CLUSTER_NAME" --image kindest/node:v1.36.1 --config=- <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+YAML
+  CREATED_CLUSTER=1
+fi
+
+API_IP=$(node_ip "$CP")
+helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
+helm repo update cilium >/dev/null
+# Production's flags (.github/workflows/app-cluster.yml). kind nodes have one
+# NIC, so devices is left to detection.
+helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
+  --namespace kube-system --version 1.20.5 \
+  --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
+  --set ipam.mode=cluster-pool \
+  --set 'ipam.operator.clusterPoolIPv4PodCIDRList={10.244.0.0/16}' \
+  --set encryption.enabled=true --set encryption.type=wireguard \
+  --set encryption.nodeEncryption=true \
+  --set bpf.hostLegacyRouting=true --set l7Proxy=true \
+  --set envoyConfig.enabled=true \
+  --set operator.replicas=1 --wait --timeout 10m
+k wait node --all --for=condition=Ready --timeout=5m >/dev/null
+for ds in cilium cilium-envoy; do
+  k -n kube-system rollout status "daemonset/${ds}" --timeout=5m >/dev/null
+done
+k get crd ciliumclusterwideenvoyconfigs.cilium.io >/dev/null
+
+CP_IP=$(node_ip "$CP")
+for ip in "$CRED_IP" "$PLAIN_IP"; do
+  docker exec "$CP" ip address replace "${ip}/32" dev eth0
+  for node in "$SANDBOX_NODE" "$BROKER_NODE"; do
+    docker exec "$node" ip route replace "${ip}/32" via "$CP_IP" dev eth0
+  done
+done
+
+# CoreDNS answers the two "internet" names, as a public resolver would.
+k -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$WORK/Corefile"
+python3 -I - "$WORK/Corefile" "$CRED_IP $CRED_HOST" "$PLAIN_IP $PLAIN_HOST" <<'PY'
+import sys
+path, *entries = sys.argv[1:]
+text = open(path).read()
+if "sandbox-broker-matrix" not in text:
+    block = "    hosts {  # sandbox-broker-matrix\n" + "".join(f"       {e}\n" for e in entries) + "       fallthrough\n    }\n"
+    text = text.replace(".:53 {\n", ".:53 {\n" + block, 1)
+    open(path, "w").write(text)
+PY
+k -n kube-system create configmap coredns --from-file=Corefile="$WORK/Corefile" --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n kube-system rollout restart deployment/coredns >/dev/null
+k -n kube-system rollout status deployment/coredns --timeout=3m >/dev/null
+
+# The broker and the fixture as scratch images, built on the host; the client
+# is Python with curl.
+case $(docker info -f '{{.Architecture}}') in
+  aarch64 | arm64) GOARCH=arm64 ;;
+  x86_64 | amd64) GOARCH=amd64 ;;
+  *) fail "unsupported Docker architecture" ;;
+esac
+scratch_image() {
+  local tag=$1 dir=$2 package=$3 binary=$4 build
+  build=$(mktemp -d)
+  (cd "$dir" && GOOS=linux GOARCH=$GOARCH CGO_ENABLED=0 GOWORK=off go build -trimpath -o "$build/$binary" "$package")
+  printf 'FROM scratch\nCOPY %s /%s\nENTRYPOINT ["/%s"]\n' "$binary" "$binary" "$binary" >"$build/Dockerfile"
+  docker build -q -t "$tag" "$build" >/dev/null
+  rm -rf -- "$build"
+}
+scratch_image "$BROKER_IMAGE" "$ROOT/lego/backend" ./cmd/sandbox-broker-matrix sandbox-broker-matrix
+scratch_image "$FIXTURE_IMAGE" "$ROOT/scripts/fixtures/sandbox-broker-matrix" ./main.go sandbox-broker-fixture
+mkdir -p "$WORK/client"
+printf 'FROM python:3.13-alpine\nRUN apk add --no-cache curl\n' >"$WORK/client/Dockerfile"
+docker build -q -t "$CLIENT_IMAGE" "$WORK/client" >/dev/null
+kind load docker-image --name "$CLUSTER_NAME" "$BROKER_IMAGE" "$FIXTURE_IMAGE" "$CLIENT_IMAGE" >/dev/null
+
+(cd "$ROOT/scripts/fixtures/sandbox-broker-matrix" && GOWORK=off go build -o "$WORK/fixture" ./main.go)
+mkdir -p "$WORK/echo" "$WORK/broker"
+"$WORK/fixture" gen-cert "$WORK/echo" "$ECHO_CA_NAME" "$CRED_HOST" "$PLAIN_HOST" "$CRED_IP" "$PLAIN_IP"
+"$WORK/fixture" gen-cert "$WORK/broker" "$BROKER_CA_NAME" broker.invalid
+cat "$WORK/broker/ca.crt" "$WORK/echo/ca.crt" >"$WORK/bundle.pem"
+
+# bex-api's lookup answer for each sandbox: its networkPolicy and the group's
+# two credentials, earliest-created first (ADR122 D5). Each request matches
+# one of them by its path.
+python3 -I - "$WORK/lookup.json" <<PY
+import json, sys
+credentials = [
+    {"id": "crd-header", "domain": "${CRED_HOST}", "methods": [], "paths": ["/anything/h/**"],
+     "injection": {"type": "header", "name": "${HEADER_NAME}"}, "value": "${HEADER_SECRET}",
+     "versionId": 1, "createdAt": "2026-12-01T00:00:00Z"},
+    {"id": "crd-query", "domain": "${CRED_HOST}", "methods": [], "paths": ["/anything/q/**"],
+     "injection": {"type": "query", "name": "${QUERY_NAME}"}, "value": "${QUERY_SECRET}",
+     "versionId": 1, "createdAt": "2026-12-02T00:00:00Z"},
+]
+def answer(sandbox, policy):
+    return {"workspaceId": "${WORKSPACE}", "sandboxId": sandbox, "sandboxGroupId": "${GROUP}",
+            "networkPolicy": policy, "credentials": credentials, "versionStamp": "matrix"}
+json.dump({
+    "${SBX_ALL}": answer("${SBX_ALL}", {"default": "allow-all"}),
+    "${SBX_LIST}": answer("${SBX_LIST}", {"default": "allow-list", "rules": [{"domain": "${CRED_HOST}", "protocol": "https"}]}),
+    "${SBX_DENY}": answer("${SBX_DENY}", {"default": "deny-all"}),
+}, open(sys.argv[1], "w"))
+PY
+
+# The client a sandbox runs: one HTTPS request by curl --noproxy '*' or by
+# Python's http.client (which reads no proxy variables), printed as JSON with
+# the certificate's issuer and the echo's view of the request.
+cat >"$WORK/client.py" <<'PY'
+import http.client, json, ssl, subprocess, sys, urllib.parse
+client, url = sys.argv[1], sys.argv[2]
+parts = urllib.parse.urlsplit(url)
+path = parts.path + ("?" + parts.query if parts.query else "")
+out = {"status": None, "issuer": None, "body": None}
+if client == "curl":
+    run = subprocess.run(["curl", "-sS", "--noproxy", "*", "--cacert", "/ca/bundle.pem", "--max-time", "8",
+                          "-w", "\n%{http_code}", url], capture_output=True, text=True)
+    if run.returncode == 0:
+        body, _, code = run.stdout.rpartition("\n")
+        out["status"], out["body"] = int(code), json.loads(body)
+    else:
+        out["error"] = run.stderr.strip()
+else:
+    context = ssl.create_default_context(cafile="/ca/bundle.pem")
+    conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=8, context=context)
+    try:
+        conn.connect()
+        cert = conn.sock.getpeercert()
+        out["issuer"] = dict(item[0] for item in cert["issuer"]).get("commonName")
+        conn.request("GET", path)
+        response = conn.getresponse()
+        out["status"], out["body"] = response.status, json.loads(response.read())
+    except Exception as err:  # the check reads the failure
+        out["error"] = repr(err)
+print(json.dumps(out))
+PY
+
+# WITHOUT_REDIRECT=1 on a reused cluster: no redirect left from an earlier run.
+if [[ "$WITHOUT_REDIRECT" == 1 ]]; then
+  k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect --ignore-not-found >/dev/null
+fi
+
+redirect_docs() {
+  manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideEnvoyConfig sandbox-credential-broker
+  if [[ "$WITHOUT_REDIRECT" != 1 ]]; then
+    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect
+  fi
+}
+
+k delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
+{
+  for name in sandbox-egress-default-deny sandbox-egress-allow-all sandbox-credential-broker-egress sandbox-credential-broker-gateway-ingress; do
+    manifest_doc "$ROOT/deploy/gitops/base/tenant-node-egress.yaml" CiliumClusterwideNetworkPolicy "$name"
+  done
+  redirect_docs
+  manifest_doc "$ROOT/deploy/gitops/base/bex-api-namespace-admission.yaml" ValidatingAdmissionPolicy bex-api-sandbox-egress
+  manifest_doc "$ROOT/deploy/gitops/base/bex-api-namespace-admission.yaml" ValidatingAdmissionPolicyBinding bex-api-sandbox-egress
+  cat <<YAML
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: bex-system}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NS}
+  labels:
+    app.kubernetes.io/managed-by: bex-controlplane
+    app.kubernetes.io/part-of: bex
+    app.bex.co/regime: sandbox
+    app.bex.co/workspace: ${WORKSPACE}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: bex-ssh-gateway, namespace: bex-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: sandbox-broker-matrix}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list]}
+  - {apiGroups: [""], resources: [nodes], verbs: [list]}
+  - {apiGroups: [cilium.io], resources: [ciliumnodes], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: sandbox-broker-matrix}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sandbox-broker-matrix}
+subjects: [{kind: ServiceAccount, name: bex-ssh-gateway, namespace: bex-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-broker-matrix-bex-api, namespace: ${NS}}
+rules:
+  - {apiGroups: [cilium.io], resources: [ciliumnetworkpolicies], verbs: [create, get, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-broker-matrix-bex-api, namespace: ${NS}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-broker-matrix-bex-api}
+subjects: [{kind: ServiceAccount, name: bex-api, namespace: bex-system}]
+YAML
+} | k apply -f - >/dev/null
+
+k -n bex-system delete pod -l sandbox-broker-matrix --ignore-not-found --wait=true >/dev/null
+k -n default delete pod -l sandbox-broker-matrix --ignore-not-found --wait=true >/dev/null
+k -n bex-system delete secret broker-ca --ignore-not-found >/dev/null
+k -n bex-system create secret generic broker-ca --from-file=ca.crt="$WORK/broker/ca.crt" --from-file=ca.key="$WORK/broker/ca.key" >/dev/null
+k -n bex-system create configmap echo-ca --from-file=ca.crt="$WORK/echo/ca.crt" --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n bex-system create configmap broker-lookup --from-file=lookup.json="$WORK/lookup.json" --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n default delete secret echo-tls --ignore-not-found >/dev/null
+k -n default create secret tls echo-tls --cert="$WORK/echo/tls.crt" --key="$WORK/echo/tls.key" >/dev/null
+k -n "$NS" create configmap matrix-ca --from-file=bundle.pem="$WORK/bundle.pem" >/dev/null
+k -n "$NS" create configmap matrix-client --from-file=client.py="$WORK/client.py" >/dev/null
+
+sandbox_pod() {
+  cat <<YAML
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  namespace: ${NS}
+  labels:
+    sandbox-broker-matrix: client
+    app.bex.co/regime: sandbox
+    bex.co/egress: $3
+    bex.co/sandbox-group: ${GROUP}
+    bex.co/sandbox-id: $2
+    bex.co/workspace: ${WORKSPACE}
+spec:
+  nodeName: ${SANDBOX_NODE}
+  terminationGracePeriodSeconds: 0
+  # As the BatchSandbox template sets it: musl takes the DNS filter's refusal
+  # of a search-list candidate as the answer (ADR042, w8-routine/m152).
+  dnsConfig:
+    options: [{name: ndots, value: "1"}]
+  containers:
+    - name: client
+      image: ${CLIENT_IMAGE}
+      imagePullPolicy: IfNotPresent
+      command: [sleep, infinity]
+      volumeMounts:
+        - {name: ca, mountPath: /ca}
+        - {name: client, mountPath: /matrix}
+  volumes:
+    - {name: ca, configMap: {name: matrix-ca}}
+    - {name: client, configMap: {name: matrix-client}}
+YAML
+}
+
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: echo
+  namespace: default
+  labels: {sandbox-broker-matrix: echo}
+spec:
+  hostNetwork: true
+  nodeName: ${CP}
+  tolerations: [{operator: Exists}]
+  containers:
+    - name: echo
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: [https-echo, ":443", /tls/tls.crt, /tls/tls.key]
+      volumeMounts: [{name: tls, mountPath: /tls}]
+  volumes: [{name: tls, secret: {secretName: echo-tls}}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lookup
+  namespace: bex-system
+  labels: {sandbox-broker-matrix: lookup}
+spec:
+  containers:
+    - name: lookup
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: [lookup, ":8091", /lookup/lookup.json]
+      volumeMounts: [{name: lookup, mountPath: /lookup}]
+  volumes: [{name: lookup, configMap: {name: broker-lookup}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sandbox-broker-lookup, namespace: bex-system}
+spec:
+  selector: {sandbox-broker-matrix: lookup}
+  ports: [{name: lookup, port: 8091}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broker
+  namespace: bex-system
+  labels: {sandbox-broker-matrix: broker, app.kubernetes.io/name: bex-ssh-gateway}
+spec:
+  serviceAccountName: bex-ssh-gateway
+  nodeName: ${BROKER_NODE}
+  containers:
+    - name: broker
+      image: ${BROKER_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args:
+        - -ca-cert=/broker-ca/ca.crt
+        - -ca-key=/broker-ca/ca.key
+        - -lookup-url=http://sandbox-broker-lookup.bex-system.svc:8091/internal/sandbox-broker/lookup
+        - -namespaces=${NS}
+      env:
+        - {name: MATRIX_LOOKUP_SECRET, value: matrix}
+        # The broker's own connection to the credentialed host trusts the echo.
+        - {name: SSL_CERT_FILE, value: /echo-ca/ca.crt}
+      volumeMounts:
+        - {name: broker-ca, mountPath: /broker-ca}
+        - {name: echo-ca, mountPath: /echo-ca}
+  volumes:
+    - {name: broker-ca, secret: {secretName: broker-ca}}
+    - {name: echo-ca, configMap: {name: echo-ca}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: bex-ssh-gateway, namespace: bex-system}
+spec:
+  selector: {app.kubernetes.io/name: bex-ssh-gateway}
+  ports:
+    - {name: sbx-proxy, port: 8086}
+    - {name: sbx-transparent, port: 8087}
+    - {name: metrics, port: 9090}
+YAML
+
+# bex-api's own allow-list policy (sessionegress.RenderSandboxPolicy), created
+# as bex-api so bex-api-sandbox-egress admits exactly its shape. A listener
+# other than the broker's is refused; the admission policy may take a few
+# seconds to load, so that refusal is awaited first.
+render_allow_list() {
+  (cd "$ROOT/lego/backend" && go run ./cmd/sandbox-broker-matrix allow-list-policy "$NS" "$1" "$2" "$CRED_HOST")
+}
+render_allow_list "$SBX_FOREIGN" "$GROUP" \
+  | python3 -I -c 'import json, sys; p = json.load(sys.stdin); p["spec"]["egress"][1]["toPorts"][0]["listener"]["name"] = "other"; print(json.dumps(p))' \
+    >"$WORK/foreign.json"
+refused=""
+for _ in $(seq 1 30); do
+  if ! out=$(k --as="$BEX_API" create -f "$WORK/foreign.json" 2>&1); then
+    if grep -q "handed to no listener but the credential broker's" <<<"$out"; then
+      refused=1
+      break
+    fi
+  else
+    k -n "$NS" delete -f "$WORK/foreign.json" --ignore-not-found >/dev/null
+  fi
+  sleep 1
+done
+[[ -n "$refused" ]] || fail "bex-api-sandbox-egress admitted an allow-list policy with another listener: ${out}"
+printf 'ok: bex-api-sandbox-egress refuses a listener other than the broker'"'"'s\n'
+list_group=$GROUP
+[[ "$WITHOUT_REDIRECT" != 1 ]] || list_group=""
+render_allow_list "$SBX_LIST" "$list_group" >"$WORK/allow-list.json"
+k --as="$BEX_API" create -f "$WORK/allow-list.json" >/dev/null \
+  || fail "bex-api-sandbox-egress refused bex-api's own allow-list policy"
+printf 'ok: bex-api-sandbox-egress admits bex-api'"'"'s allow-list policy for a group sandbox\n'
+
+{
+  sandbox_pod sbx-all "$SBX_ALL" allow-all
+  sandbox_pod sbx-list "$SBX_LIST" allow-list
+  sandbox_pod sbx-deny "$SBX_DENY" deny-all
+} | k apply -f - >/dev/null
+k -n "$NS" wait pod -l sandbox-broker-matrix=client --for=condition=Ready --timeout=3m >/dev/null
+k -n bex-system wait pod -l sandbox-broker-matrix --for=condition=Ready --timeout=3m >/dev/null
+k -n default wait pod/echo --for=condition=Ready --timeout=3m >/dev/null
+
+INJECTED_HEADER="r['body']['headers'].get('${HEADER_NAME}') == ['${HEADER_SECRET}']"
+NO_HEADER="r['status'] == 200 and '${HEADER_NAME}' not in r['body']['headers']"
+BROKER_ISSUER="r['issuer'] == '${BROKER_CA_NAME}'"
+ECHO_ISSUER="r['issuer'] == '${ECHO_CA_NAME}'"
+
+# Step 2: an allow-all group sandbox, no proxy variables anywhere.
+expect_until 60 "step 2: curl --noproxy '*' gets the header credential" \
+  sbx-all curl "https://${CRED_HOST}/anything/h/1?x=1" "$INJECTED_HEADER"
+expect_until 10 "step 2: curl --noproxy '*' gets the query credential beside its own query" \
+  sbx-all curl "https://${CRED_HOST}/anything/q/1?x=1" \
+  "'x=1' in r['body']['uri'] and '${QUERY_NAME}=${QUERY_SECRET}' in r['body']['uri']"
+expect_until 10 "step 2: Python http.client gets the header credential over the Broker CA" \
+  sbx-all python "https://${CRED_HOST}/anything/h/1?x=1" "$INJECTED_HEADER and $BROKER_ISSUER"
+expect_until 10 "step 2: a host with no credential passes through with its own certificate" \
+  sbx-all python "https://${PLAIN_HOST}/anything/h/1" "$NO_HEADER and $ECHO_ISSUER"
+in_sandbox sbx-all curl -sS --noproxy '*' -k --max-time 8 -o /dev/null "https://${PLAIN_IP}/" \
+  || fail "step 2: a connection with no SNI did not pass through"
+printf 'ok: step 2: a connection with no SNI passes through\n'
+GATEWAY_IP=$(k -n bex-system get service bex-ssh-gateway -o jsonpath='{.spec.clusterIP}')
+expect_refused "step 2: the sandbox cannot open the transparent entry itself" sbx-all "http://${GATEWAY_IP}:8087/"
+
+# Step 3: allow-list and deny-all keep their bounds.
+expect_until 30 "step 3: an allow-list sandbox gets the credential on its listed host" \
+  sbx-list python "https://${CRED_HOST}/anything/h/1" "$INJECTED_HEADER and $BROKER_ISSUER"
+expect_refused "step 3: an allow-list sandbox cannot reach an unlisted host" sbx-list --cacert /ca/bundle.pem "https://${PLAIN_HOST}/"
+expect_refused "step 3: an allow-list sandbox cannot connect without SNI" sbx-list -k "https://${CRED_IP}/"
+expect_refused "step 3: a deny-all sandbox reaches nothing" sbx-deny --cacert /ca/bundle.pem "https://${CRED_HOST}/anything/h/1"
+
+# Step 4: the requests came through the transparent entry. The gateway's
+# ingress policy admits no scrape from the API server, so the metrics are read
+# through a port-forward.
+k -n bex-system port-forward pod/broker 19090:9090 >"$WORK/forward.log" 2>&1 &
+FORWARD_PID=$!
+metrics=""
+for _ in $(seq 1 30); do
+  metrics=$(curl -fsS --max-time 5 http://127.0.0.1:19090/metrics 2>/dev/null) && break
+  sleep 1
+done
+kill "$FORWARD_PID" >/dev/null 2>&1 || true
+FORWARD_PID=""
+transparent=$(awk '/^bex_ssh_gateway_sandbox_broker_requests_total\{/ && /entry="transparent"/ { sum += $NF } END { print sum + 0 }' <<<"$metrics")
+[[ "$transparent" -ge 5 ]] || fail "step 4: the broker counted ${transparent} transparent requests, want at least 5"
+printf 'ok: step 4: the broker counted %s requests on its transparent entry\n' "$transparent"
+
+# Step 5: without the redirect, step 2's request goes straight to the host and
+# gets no credential, so step 2 fails without it.
+k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect >/dev/null
+expect_until 60 "step 5: without the redirect the same request gets no credential" \
+  sbx-all python "https://${CRED_HOST}/anything/h/1?x=1" "$NO_HEADER and $ECHO_ISSUER"
+printf 'PASS: a group sandbox'"'"'s client that ignores HTTPS_PROXY gets its credential through the transparent entry\n'

@@ -7,7 +7,7 @@ Native credential brokering is **generally available** across all workspaces via
 ## Why brokered credentials instead of `env`
 
 - **Guest code can read every `env` variable** (and `env` secrets can also leak into files or snapshots). Passing an API token in `env` is **not** credential brokering.
-- With a brokered credential, bex's outbound gateway injects the secret into matching outbound HTTPS requests from sandboxes in that sandbox group. Guest code never sees the secret, and the bex API never returns stored secret values. bex's broker reaches clients that honor the sandbox's `HTTPS_PROXY` (`curl`, `wget`, Python, Node and Go do); a client that ignores it or pins certificates gets no credential.
+- With a brokered credential, bex's outbound gateway injects the secret into matching outbound HTTPS requests from sandboxes in that sandbox group. Guest code never sees the secret, and the bex API never returns stored secret values.
 - Never pass `BEX_API_KEY` into a sandbox; keep it in the caller.
 - **Protocol scope:** Brokered credentials apply only to **outbound HTTP/HTTPS requests**, not arbitrary TCP wire protocols such as direct Postgres connections.
 - **Egress interaction:** If a sandbox uses an `allow-list` egress policy, the credential's `domain` must also be permitted by the sandbox's [egress policy](networking-and-security.md#egress-policies).

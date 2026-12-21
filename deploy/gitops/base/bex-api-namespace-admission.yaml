@@ -368,7 +368,10 @@ spec:
 # CoreDNS filtered to the listed names, and TLS 443 to those names with a
 # matching SNI. No CIDR/entity/service rule, no other port, no gateway hop, no
 # deny or ingress section. Names are lowercase DNS hostnames, optionally with
-# one leading `*.` label, and never a cluster-local or reserved suffix.
+# one leading `*.` label, and never a cluster-local or reserved suffix. The 443
+# rule may hand the admitted connection to one listener only: the sandbox
+# credential broker's (deploy/gitops/base/sandbox-credential-broker.yaml), for a
+# sandbox in a group (w4/m1208, ADR122 D6 item 8).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -453,13 +456,18 @@ spec:
           rule.toPorts[0].ports.size() == 1 &&
           rule.toPorts[0].ports[0].port == '443' && rule.toPorts[0].ports[0].protocol == 'TCP' &&
           !has(rule.toPorts[0].rules) &&
+          (!has(rule.toPorts[0].listener) ||
+            (rule.toPorts[0].listener.?name.orValue('') == 'sandbox-https' &&
+             rule.toPorts[0].listener.?envoyConfig.?kind.orValue('') == 'CiliumClusterwideEnvoyConfig' &&
+             rule.toPorts[0].listener.?envoyConfig.?name.orValue('') == 'sandbox-credential-broker' &&
+             !has(rule.toPorts[0].listener.priority))) &&
           has(rule.toPorts[0].serverNames) && rule.toPorts[0].serverNames.size() == rule.toFQDNs.size() &&
           rule.toPorts[0].serverNames.all(name, rule.toFQDNs.exists(fqdn,
             fqdn.?matchName.orValue('') == name || fqdn.?matchPattern.orValue('') == name)) &&
           rule.toFQDNs.all(fqdn, rule.toPorts[0].serverNames.exists(name,
             fqdn.?matchName.orValue('') == name || fqdn.?matchPattern.orValue('') == name)))
       reason: Forbidden
-      message: sandbox allow-list egress must use lowercase public DNS names (optionally one leading *. label) with matching TLS SNI on TCP 443
+      message: sandbox allow-list egress must use lowercase public DNS names (optionally one leading *. label) with matching TLS SNI on TCP 443, handed to no listener but the credential broker's
     - expression: >-
         request.operation == 'DELETE' ||
         variables.dnsRules.all(rule,

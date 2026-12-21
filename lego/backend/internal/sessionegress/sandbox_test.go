@@ -83,7 +83,7 @@ func TestSandboxAllowListRefusesEachInvalidFormByName(t *testing.T) {
 // The rendered object is the narrowest shape: filtered DNS for exactly the
 // listed names and TLS 443 with matching SNI, selecting one sandbox's Pod.
 func TestRenderSandboxPolicyIsExactDNSAndTLSForOneSandbox(t *testing.T) {
-	obj, err := RenderSandboxPolicy("tea-a-sandbox", "sbx-abc", []string{"registry.npmjs.org", "*.example.com"})
+	obj, err := RenderSandboxPolicy("tea-a-sandbox", "sbx-abc", "", []string{"registry.npmjs.org", "*.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,15 +133,49 @@ func TestRenderSandboxPolicyIsExactDNSAndTLSForOneSandbox(t *testing.T) {
 	}
 }
 
+// A sandbox in a group keeps the exact SNI check and has the admitted 443
+// handed to the credential broker's listener (ADR122 D6 item 8), so a client
+// that ignores HTTPS_PROXY still gets its group's credential. A sandbox in no
+// group keeps the plain rule (the exact string above).
+func TestRenderSandboxPolicyHandsAGroupSandboxsTLSToTheBroker(t *testing.T) {
+	obj, err := RenderSandboxPolicy("tea-a-sandbox", "sbx-abc", "sbg-one", []string{"registry.npmjs.org", "*.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	egress, _, _ := unstructured.NestedSlice(obj.Object, "spec", "egress")
+	if len(egress) != 2 {
+		t.Fatalf("egress rules = %d, want DNS + TLS", len(egress))
+	}
+	tls, _ := json.Marshal(egress[1])
+	want := `{"toFQDNs":[{"matchPattern":"*.example.com"},{"matchName":"registry.npmjs.org"}],` +
+		`"toPorts":[{"listener":{"envoyConfig":{"kind":"CiliumClusterwideEnvoyConfig","name":"sandbox-credential-broker"},"name":"sandbox-https"},` +
+		`"ports":[{"port":"443","protocol":"TCP"}],"serverNames":["*.example.com","registry.npmjs.org"]}]}`
+	if string(tls) != want {
+		t.Fatalf("TLS rule = %s\nwant %s", tls, want)
+	}
+	if dns, _ := json.Marshal(egress[0]); strings.Contains(string(dns), "listener") {
+		t.Fatalf("DNS rule carries a listener: %s", dns)
+	}
+
+	m := &SandboxManager{Client: fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()}
+	ctx := context.Background()
+	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-abc", "sbg-one", []string{"registry.npmjs.org", "*.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := m.Rules(ctx, "tea-a-sandbox", "sbx-abc"); err != nil || !slices.Equal(rules, []string{"*.example.com", "registry.npmjs.org"}) {
+		t.Fatalf("rules = %v, %v; want the listed names read back", rules, err)
+	}
+}
+
 func TestSandboxManagerAppliesReadsAndDeletesOnlyItsOwnPolicy(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()
 	m := &SandboxManager{Client: cl}
 	ctx := context.Background()
-	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-one", []string{"registry.npmjs.org", "*.example.com"}); err != nil {
+	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-one", "", []string{"registry.npmjs.org", "*.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	// Re-applying the same sandbox updates its own policy in place.
-	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-one", []string{"example.com"}); err != nil {
+	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-one", "", []string{"example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	rules, err := m.Rules(ctx, "tea-a-sandbox", "sbx-one")
@@ -160,7 +194,7 @@ func TestSandboxManagerAppliesReadsAndDeletesOnlyItsOwnPolicy(t *testing.T) {
 	if err := cl.Create(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-two", []string{"example.com"}); err == nil {
+	if err := m.Apply(ctx, "tea-a-sandbox", "sbx-two", "", []string{"example.com"}); err == nil {
 		t.Fatal("Apply adopted a policy it does not own")
 	}
 	if err := m.Delete(ctx, "tea-a-sandbox", "sbx-two"); err == nil {
@@ -182,7 +216,7 @@ func TestSandboxManagerAppliesReadsAndDeletesOnlyItsOwnPolicy(t *testing.T) {
 
 func TestSandboxManagerWithoutClientFailsClosed(t *testing.T) {
 	var m *SandboxManager
-	if err := m.Apply(context.Background(), "ns", "sbx-x", []string{"example.com"}); err == nil {
+	if err := m.Apply(context.Background(), "ns", "sbx-x", "", []string{"example.com"}); err == nil {
 		t.Fatal("nil manager applied a policy")
 	}
 }

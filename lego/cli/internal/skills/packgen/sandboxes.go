@@ -22,8 +22,7 @@ package packgen
 // SDKs and CLI). These patches correct, after the rewrite, what differs: the
 // SDKs call Render unless constructed with bex's API, bex captures filesystem
 // snapshots only until w2/m322, a suspension keeps files (`/tmp` included
-// since w4/m819, ADR104 D4) but not memory (ADR104 D5), bex's credential
-// broker reaches clients that honor `HTTPS_PROXY` (ADR122), and bex refuses
+// since w4/m819, ADR104 D4) but not memory (ADR104 D5), and bex refuses
 // a shared-filesystem mount (notoffered.go in lego/backend/internal/sandbox)
 // until w6/m888 serves it. Exposed public ports are served since w22/m939, so
 // the skill teaches them as Render's does, less the CLI floors (w9/154). The
@@ -158,8 +157,6 @@ var (
 		r("and bex CLI `2\\.42\\.0` \\(`>=2\\.36\\.0`\\),", "and the bex CLI,"),
 		r(" \\(CLI `2\\.36\\.0\\+`\\)", ""),
 		r("(?m)^### bex CLI \\(`>=2\\.36\\.0`\\)$", "### bex CLI"),
-		r(`Guest code never sees the secret, and the bex API never returns stored secret values\.`,
-			"${0} bex's broker reaches clients that honor the sandbox's `HTTPS_PROXY` (`curl`, `wget`, Python, Node and Go do); a client that ignores it or pins certificates gets no credential."),
 		cliSourceLink,
 	}
 	sandboxesNetworking = []rule{
