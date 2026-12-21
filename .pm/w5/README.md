@@ -23,6 +23,7 @@ User selection 2026-12-14: `/pmx those fixes to w5`, filing all six verified ite
 - [ ] **225** — [Lower `scripts/ops/wait-capi-rollout.sh`'s 5-minute `SERVER_CREATE_RETRY_SECONDS` default to avoid 1-hour `app-cluster.yml` timeouts](225.md) (~45m) ← recap fix-by-the-way item 4
 - [ ] **226** — [Deflake `TestGraphQLBatchSharesOneBudgetInsideTheWriteDeadline` and `TestTunnelledDownloadOutlastsTheIdleTimeout`](226.md) (~30m) ← recap fix-by-the-way item 5
 - [ ] **227** — [Add `scripts/prettier-md.sh` with `~/.local/toolchains` lookup and update skills and `ship-gates.sh`](227.md) (~30m) ← recap fix-by-the-way item 6
+- [ ] **228** — [Wait for all three lines in `TestDatadogLinesCarryTheirPodsDeployThroughTheForwarder`](228.md) (~20m) ← w5/m1056's landing, 2026-12-20
 
 ## Approved queue — 2026-12-12 (brainstorm round 20)
 
