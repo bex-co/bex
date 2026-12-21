@@ -4,6 +4,7 @@ import {
   ALLOW_ALL_PAIR_ENTRIES,
   checkInboundAddress,
   inboundRangesAllowedByEveryLevel,
+  isAllowAllRule,
   type IPAllowListEntryDraft,
 } from "@/common/lib/ip-allow-list";
 
@@ -86,6 +87,26 @@ describe("inboundRangesAllowedByEveryLevel", () => {
         rules("255.255.255.255/32"),
       ]),
     ).toEqual(["255.255.255.255/32"]);
+  });
+});
+
+// A list is a union at enforcement, so an IPv4 allow-all entry admits every
+// client beside narrower entries too; bex-api's RestrictsServiceInbound
+// draws the same line.
+describe("isAllowAllRule", () => {
+  it("reads an allow-all entry beside narrower rules as open", () => {
+    expect(isAllowAllRule(rules("0.0.0.0/0"))).toBe(true);
+    expect(isAllowAllRule(rules("203.0.113.0/24", "0.0.0.0/0"))).toBe(true);
+    expect(isAllowAllRule(rules("0.0.0.0/0", "::/0", "203.0.113.0/24"))).toBe(
+      true,
+    );
+  });
+
+  it("reads no IPv4 allow-all entry as restricting", () => {
+    expect(isAllowAllRule([])).toBe(false);
+    expect(isAllowAllRule(rules("203.0.113.0/24"))).toBe(false);
+    expect(isAllowAllRule(rules("::/0"))).toBe(false);
+    expect(isAllowAllRule(rules("::/0", "203.0.113.0/24"))).toBe(false);
   });
 });
 

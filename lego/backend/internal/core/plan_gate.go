@@ -643,14 +643,19 @@ func InboundIPRulesPlan(plan string) bool {
 	return PlanAllows(plan, FeatureInboundIPRules)
 }
 
-// RestrictsInbound reports whether entries restrict who may connect: anything
-// beyond the allow-all pair. An empty list restricts most of all: it denies
-// every source, on an environment (w4/m28) and on a service (w8/m157) alike.
+// RestrictsInbound reports whether entries restrict who may connect. A list
+// is a union at enforcement — a source matching any entry is admitted — so
+// one allow-all entry admits every source of its family whatever narrower
+// entries accompany it, and adding an entry never restricts more. An empty
+// list restricts most of all: it denies every source, on an environment
+// (w4/m28) and on a service (w8/m157) alike. This is EnvironmentACLBearing's
+// allow-list leg (cidr.go) and the dashboard's aclBearing mirror reading the
+// same list the same way.
 func RestrictsInbound(entries []IPAllowListEntry) bool {
 	if len(entries) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(entries, func(e IPAllowListEntry) bool { return !admitsEverySource(e) })
+	return !slices.ContainsFunc(entries, admitsEverySource)
 }
 
 // RestrictsServiceInbound is RestrictsInbound for a web service or static

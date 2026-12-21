@@ -275,3 +275,43 @@ func TestServiceAllowListInputsAndRestriction(t *testing.T) {
 		}
 	}
 }
+
+// An allow list is a union at enforcement (a source matching any entry is
+// admitted), so one allow-all entry admits every source of its family
+// whatever narrower entries accompany it: adding an entry can only admit
+// more, never restrict more. RestrictsInbound must agree with
+// EnvironmentACLBearing's allow-list leg (and the dashboard's mirror of it)
+// on every list, mixed ones included.
+func TestRestrictsInboundAllowAllEntryAdmitsEverySource(t *testing.T) {
+	allowAll4 := IPAllowListEntry{CIDRBlock: "0.0.0.0/0"}
+	allowAll6 := IPAllowListEntry{CIDRBlock: "::/0"}
+	office := IPAllowListEntry{CIDRBlock: "203.0.113.0/24", Description: "office"}
+	other := IPAllowListEntry{CIDRBlock: "198.51.100.0/24"}
+	for _, tc := range []struct {
+		name       string
+		entries    []IPAllowListEntry
+		restricts  bool // RestrictsInbound
+		serviceRes bool // RestrictsServiceInbound (IPv4-only reachability)
+	}{
+		{"omitted", nil, true, true},
+		{"empty deny-all", []IPAllowListEntry{}, true, true},
+		{"allow-all v4", []IPAllowListEntry{allowAll4}, false, false},
+		{"allow-all v6", []IPAllowListEntry{allowAll6}, false, true},
+		{"allow-all pair", []IPAllowListEntry{allowAll4, allowAll6}, false, false},
+		{"narrow only", []IPAllowListEntry{office}, true, true},
+		{"two narrow", []IPAllowListEntry{office, other}, true, true},
+		{"allow-all v4 beside narrow", []IPAllowListEntry{office, allowAll4}, false, false},
+		{"allow-all v6 beside narrow", []IPAllowListEntry{other, allowAll6}, false, true},
+		{"allow-all pair beside narrow", []IPAllowListEntry{allowAll4, office, allowAll6}, false, false},
+	} {
+		if got := RestrictsInbound(tc.entries); got != tc.restricts {
+			t.Errorf("%s: RestrictsInbound(%v) = %v, want %v", tc.name, tc.entries, got, tc.restricts)
+		}
+		if got := RestrictsServiceInbound(tc.entries); got != tc.serviceRes {
+			t.Errorf("%s: RestrictsServiceInbound(%v) = %v, want %v", tc.name, tc.entries, got, tc.serviceRes)
+		}
+		if got := EnvironmentACLBearing("", false, tc.entries); got != tc.restricts {
+			t.Errorf("%s: EnvironmentACLBearing allow-list leg = %v, want %v (agreeing with RestrictsInbound)", tc.name, got, tc.restricts)
+		}
+	}
+}

@@ -7,7 +7,7 @@ export function ipAllowListEntryKey(entries: IPAllowListEntryDraft[]) {
   return JSON.stringify(entries);
 }
 
-const ALLOW_ALL_CIDRS = ["0.0.0.0/0", "::/0"];
+
 
 /**
  * A list as GraphQL reads it (`description` nullable) in the editor's draft
@@ -50,16 +50,14 @@ export const ALLOW_ALL_ENTRIES: IPAllowListEntryDraft[] = [
 ];
 
 /**
- * Whether a service's `entries` restrict nothing: every rule an all-addresses
- * range (`0.0.0.0/0` or `::/0`), whatever its description, and one of them
- * `0.0.0.0/0`. A service is reached over IPv4 only, so `::/0` alone blocks
- * every client. bex-api's `core.RestrictsServiceInbound` draws the same line.
+ * Whether a service's `entries` restrict nothing: an IPv4 all-addresses rule
+ * (`0.0.0.0/0`), whatever its description. A list is a union at enforcement,
+ * so that one entry admits every client beside narrower rules too. A service
+ * is reached over IPv4 only, so `::/0` alone blocks every client. bex-api's
+ * `core.RestrictsServiceInbound` draws the same line.
  */
 export function isAllowAllRule(entries: IPAllowListEntryDraft[]) {
-  return (
-    entries.some((entry) => entry.cidrBlock.trim() === "0.0.0.0/0") &&
-    entries.every((entry) => ALLOW_ALL_CIDRS.includes(entry.cidrBlock.trim()))
-  );
+  return entries.some((entry) => entry.cidrBlock.trim() === "0.0.0.0/0");
 }
 
 /**
