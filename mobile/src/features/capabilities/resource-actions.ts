@@ -81,6 +81,11 @@ const KNOWN_REASONS = new Set([
   "missing_oauth_scope",
   "insufficient_permission",
   "authz_unavailable",
+  // A restricted verb (suspend, resume, restart; w4/m594's rows) on a member
+  // of a protected environment, refused because the caller is not a workspace
+  // Admin (w4/m578): an affirmative denial, not an authz failure. Mirrors the
+  // dashboard's set and core.ReasonProtectedEnvironmentAdmin.
+  "protected_environment_admin_required",
   // The verb applies to the primary Postgres only and the row addressed a
   // read replica's derived id (its verb refuses POSTGRES_REPLICA_PRIMARY_ONLY).
   "primary_only",

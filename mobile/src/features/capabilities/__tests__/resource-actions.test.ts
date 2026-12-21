@@ -82,6 +82,24 @@ describe("resource-action policy (w6/m141/t001)", () => {
     expect(decisionReady(decide(state, "suspend"))).toBe(false);
   });
 
+  it("keeps the protected-environment admin reason instead of collapsing it", () => {
+    // core.ReasonProtectedEnvironmentAdmin: a restricted verb on a member of
+    // a protected environment, refused because the caller is not a workspace
+    // Admin (w4/m578). It is an affirmative denial, not an authz failure:
+    // collapsing it to authz_unavailable would misstate the refusal.
+    const state = snapshot([
+      {
+        action: "suspend",
+        outcome: "denied",
+        reason: "protected_environment_admin_required",
+      },
+    ]);
+    const decision = decide(state, "suspend");
+    expect(decision?.outcome).toBe("denied");
+    expect(decision?.reason).toBe("protected_environment_admin_required");
+    expect(decisionDenied(decision)).toBe(true);
+  });
+
   it("distinguishes an affirmative denial from a block", () => {
     const state = snapshot([
       { action: "resume", outcome: "denied" },
