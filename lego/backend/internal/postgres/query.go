@@ -253,7 +253,15 @@ func dialURI(db *appv1alpha1.Database, uri string) string {
 	if err != nil || u.Hostname() != appv1alpha1.DatabasePrivateHost(db.Name) {
 		return uri
 	}
-	host := u.Hostname() + "." + db.Namespace + ".svc"
+	return withHost(uri, u.Hostname()+"."+db.Namespace+".svc")
+}
+
+// withHost is uri dialing host instead, on the same port.
+func withHost(uri, host string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return uri
+	}
 	if port := u.Port(); port != "" {
 		host = net.JoinHostPort(host, port)
 	}

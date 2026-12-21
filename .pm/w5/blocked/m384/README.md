@@ -1,6 +1,6 @@
 # w5 · m384 — Round-24 hosting hardening: approve binds the plan it approves, a Grafana session ends soon after ops removal, a retired Postgres login's sessions end
 
-**Worker:** worker5 **Goal:** three defense-in-depth gaps from round 24's hosting hunt close: a Blueprint approval applies only the plan its caller saw, a removed ops member loses obs.bex.co within the hour, and retiring a Postgres login (or restoring past its retirement) ends what it could still do. **Status:** todo (t001, t002, t004–t006 done and shipped; t003 part done, its session termination now decided (C); t002's deployment check still due)
+**Worker:** worker5 **Goal:** three defense-in-depth gaps from round 24's hosting hunt close: a Blueprint approval applies only the plan its caller saw, a removed ops member loses obs.bex.co within the hour, and retiring a Postgres login (or restoring past its retirement) ends what it could still do. **Status:** blocked (t001–t006 done and shipped; t007 waits on t002's deployment check on production, which needs production access)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Blueprint approve binds the plan its caller saw (an optional sync id on REST, GraphQL and MCP; MCP passes it) — **DONE** | 45m | — |
 | [t002](done/t002.md) | obs.bex.co: shorter Grafana sessions and an explicit insecure-email-lookup off; amend ADR088 §4 — **DONE** | 20m | — |
-| [t003](t003.md) | A retired Postgres login's open sessions are terminated, and a point-in-time restore re-retires logins retired after its target | 1h30m | — |
+| [t003](done/t003.md) | A retired Postgres login's open sessions are terminated, and a point-in-time restore re-retires logins retired after its target — **DONE** | 1h30m | — |
 | [t004](done/t004.md) | Render parity — **DONE** | 15m | t001, t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
@@ -25,7 +25,7 @@ Total: **7 tasks, about 3h40m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w5/190](../done/190.md), from security review round 24 ([ADR107](../../../docs/ADR107-security-review-round24.md), hosting hardening notes). Promoted by `/loopx w5` on 2026-11-13: three parts, together over an hour, and the Postgres part needs a privileged SQL path that does not exist yet.
+- **Source:** inbox note [w5/190](../../done/190.md), from security review round 24 ([ADR107](../../../../docs/ADR107-security-review-round24.md), hosting hardening notes). Promoted by `/loopx w5` on 2026-11-13: three parts, together over an hour, and the Postgres part needs a privileged SQL path that does not exist yet.
 - **Evidence:** `apps/blueprint_onboarding.go` `ApproveBlueprint` approves `LatestBlueprintPlan` with no binding; `deploy/gitops/overlays/prod/values/grafana.values.yaml` sets 24h/8h session lifetimes (ADR088 §4); the operator retires a login declaratively (`database_controller.go` `managedRoles`: NOLOGIN, NULL password), which does not end its open sessions, and `postgres/recovery.go` restores to a point that may precede a retirement.
 - **Goal linkage:** Blueprints (ADR049), platform observability (ADR088), managed Postgres (ADR009); the security-review lineage (ADR107).
 - **Expected outcome:** each of the three gaps is closed with a test.
@@ -52,3 +52,10 @@ Total: **7 tasks, about 3h40m**.
 - **Gates cleared:** the `w5/m370` inotify gate that held the restored-owner password check is closed (`w5/m370` is in `done/`).
 - **Sequence:** start after `w5/m1056` lands. It reworks `recovery.go`'s retired logins and `deleteUser`/`retireOwner` in `access.go`, the code this task calls from. `w6/285` (b) points here: retiring a non-owner credential as `NOLOGIN` instead of dropping it is not decided by this record.
 - **Next steps:** 1) the function and its operator install, with an envtest or real-Postgres test that a retired role's open session ends and that the function refuses a login role and the owner; 2) call it from `deleteUser`/`retireOwner` once the `NOLOGIN` projection is observed; 3) on a cluster, check whether setting the recovery bootstrap's `owner` and `secret` makes CNPG reset a restored owner's password, and record the result; 4) after the deploy that carries t002, the DoD 2 check that Grafana's break-glass login and basic auth are not reachable from the internet; then t007.
+
+## Progress 2026-12-20 (`/loopx w5`): t003 done, parked on production access
+
+- **t003 is done, without option C's function.** C assumed that no role bex runs could end a retired login's sessions. That has been false since w5/m1056 (`008db6b51d`), whose `managedRoles` makes the default credential a member of every retired login and of a retired owner. PostgreSQL lets a role terminate the backends of a role whose privileges it has. So a credential delete, once the primary and each read replica report the login retired, ends its sessions from bex-api's existing default-credential connection. Nothing new is installed or granted: no `SECURITY DEFINER` function, no `pg_signal_backend` (A), no operator `pods/exec` (B). This is narrower than C, the reason C was chosen. Details and tests are in [t003](done/t003.md#done-2026-12-20).
+- **The restored owner's password** (§ Findings, "Still open in t003"; unblock next step 3) was settled on 2026-11-21 by [w34-routine/007](../../../w34-routine/done/007.md). The recovery bootstrap names the owner, CNPG resets its password to the copy's generated `<id>-app` Secret, and the source's password was refused on a production copy.
+- **DoD 1, 3 and 4 hold.** DoD 2's values and ADR088 §4 shipped in `622f89a2a3`, and production already carries `622f89a2a3` (the newest deploy pin, `9d6e17e042`, is `b30b6c89aab8`, which contains it). Its deployment check cannot run: the `.env` `HCLOUD_TOKEN` gets 401, so `bash scripts/ops/fetch-app-kubeconfig.sh` fails, as for w5/m988.
+- **Next, once production access works:** from outside the cluster, confirm that Grafana's break-glass local login (`/login` with a username and password) and basic auth (an `Authorization: Basic` request to `/api/...`) are not reachable at obs.bex.co. Record the result in t002, then close with t007. Optionally, also check in `bex-canary` that deleting a credential ends a session opened with it.

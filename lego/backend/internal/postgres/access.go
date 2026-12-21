@@ -389,9 +389,10 @@ func checkPostgresUserAvailable(d *appv1alpha1.Database, role string) error {
 // DeleteUser removes a managed login role from the Database's spec.users and
 // records it in spec.deletedUsers so the operator retires the PostgreSQL role
 // (NOLOGIN, NULL password) rather than dropping it (codex #8, w4/m179). It also
-// deletes the password Secret. Success is accepted revocation intent: the operator applies it on the
-// next reconcile. Without the tombstone the operator would simply stop listing
-// the role, leaving it valid in Postgres after the API reports deletion.
+// deletes the password Secret, and ends the login's open sessions once the
+// operator has retired it, waiting a bounded while (endRetiredSessions).
+// Without the tombstone the operator would simply stop listing the role,
+// leaving it valid in Postgres after the API reports deletion.
 // authorizeCredentialDelete runs the shared export-class, deferred-audit,
 // uncached create, and protected-environment Admin guards for DeleteUser and
 // DeleteCredential so the two revocation paths cannot drift (w36/m839).
@@ -478,6 +479,7 @@ func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role 
 		}
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsDeleted)
+	s.endRetiredSessions(ctx, d, role)
 	return nil
 }
 
@@ -528,6 +530,7 @@ func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owne
 		return err
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsDeleted)
+	s.endRetiredSessions(ctx, d, owner)
 	return nil
 }
 

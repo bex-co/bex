@@ -71,6 +71,57 @@ func TestManagedRolesRotateTheDefaultCredential(t *testing.T) {
 	}
 }
 
+// w5/m384 t003: a credential delete ends the retired login's open sessions
+// from bex-api's connection, which is the default credential's, with no
+// privilege of its own. PostgreSQL lets a role terminate the backends of a
+// role whose privileges it has, so the projection must keep the default a
+// member, directly or through another role, of every login it retires.
+func TestTheDefaultCredentialHasTheRetiredLoginsPrivileges(t *testing.T) {
+	plan, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-256mb"})
+	for _, tc := range []struct {
+		name    string
+		def     string
+		users   []appv1alpha1.DatabaseUser
+		deleted []string
+	}{
+		{name: "never rotated", def: "d_user",
+			users:   []appv1alpha1.DatabaseUser{{Name: "reporting", SecretName: "s1"}},
+			deleted: []string{"old_reader", "other"}},
+		{name: "rotated once, owner retired", def: "cred1",
+			users:   []appv1alpha1.DatabaseUser{{Name: "cred1", SecretName: "s1", OwnerPrivileges: true}, {Name: "reporting", SecretName: "s2"}},
+			deleted: []string{"d_user", "old_reader"}},
+		{name: "rotated twice, the first default retired", def: "cred2",
+			users:   []appv1alpha1.DatabaseUser{{Name: "cred2", SecretName: "s2", OwnerPrivileges: true}},
+			deleted: []string{"cred1", "d_user", "old_reader"}},
+		{name: "rotated twice, the owner kept", def: "cred2",
+			users:   []appv1alpha1.DatabaseUser{{Name: "cred1", SecretName: "s1", OwnerPrivileges: true}, {Name: "cred2", SecretName: "s2", OwnerPrivileges: true}},
+			deleted: []string{"old_reader"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			roles := managedRoleIndex(t, cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, dbname: "d", owner: "d_user",
+				users: tc.users, deletedUsers: tc.deleted}))
+			held := map[string]bool{}
+			for next := []string{tc.def}; len(next) > 0; next = next[1:] {
+				groups, _ := roles[next[0]]["inRoles"].([]any)
+				for _, g := range groups {
+					if name := g.(string); !held[name] {
+						held[name] = true
+						next = append(next, name)
+					}
+				}
+			}
+			for _, retired := range tc.deleted {
+				if !isRetiredRole(roles[retired]) {
+					t.Errorf("%s = %v, want it retired", retired, roles[retired])
+				}
+				if !held[retired] {
+					t.Errorf("the default %s does not hold %s's privileges (it holds %v), so it cannot end its sessions", tc.def, retired, held)
+				}
+			}
+		})
+	}
+}
+
 func TestDefaultConnectionDataSwapsTheCredentialEverywhere(t *testing.T) {
 	source := map[string][]byte{
 		"username":      []byte("d_user"),
