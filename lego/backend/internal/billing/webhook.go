@@ -22,6 +22,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	stripe "github.com/stripe/stripe-go/v86"
@@ -64,10 +65,13 @@ func (h *StripeWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "webhook body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	// Stripe does not retry a 4xx, so every rejection below is permanent event
-	// loss. Each one therefore logs: a silent reject is indistinguishable from
-	// "nothing happened", and the only writer of payment_method_bound_at arrives
-	// through this handler. Never log the body or the signature header.
+	// Stripe retries every non-2xx answer, a 4xx included: in live mode for up
+	// to three days with backoff, in a sandbox three times over a few hours.
+	// A rejection below that no retry can fix is therefore an event lost once
+	// the retries run out, so each one logs: a silent reject is
+	// indistinguishable from "nothing happened", and the only writer of
+	// payment_method_bound_at arrives through this handler. Never log the body
+	// or the signature header.
 	// IgnoreAPIVersionMismatch because the SDK's default ConstructEvent folds a
 	// version mismatch into the same error as a forged signature — which would
 	// both mislabel the failure in the log and reject a perfectly authentic
@@ -81,15 +85,27 @@ func (h *StripeWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid Stripe signature", http.StatusBadRequest)
 		return
 	}
-	// An unexpected API version is recorded but NOT rejected. Every handler below
-	// re-reads its objects from Stripe by id and never trusts this payload's
-	// shape (see verifiedCheckout), so a differently-versioned payload is
-	// harmless — whereas rejecting one would drop the event permanently and
-	// invisibly the moment the endpoint's pinned version drifts from the SDK's.
+	// An API version other than the SDK's is recorded but never rejected:
+	// rejecting only makes Stripe send the same payload again until it gives
+	// up. Versions read `<date>.<release>`, and Stripe makes breaking changes
+	// only in a new release; a later date within one release only adds. So a
+	// version in the SDK's release is skew (the endpoint was pinned before a
+	// same-release SDK bump): counted, and left to BillingWebhookVersionSkew's
+	// reminder. Another release is drift and pages through BillingWebhookDrift,
+	// because the handlers do not all re-read their objects: checkout
+	// completion does (verifiedCheckout), but the lifecycle (lifecycle.go),
+	// trust (trust.go) and customer.updated (portal_audit.go) handlers decode
+	// this payload, relying on long-standing fields.
 	if event.APIVersion != stripe.APIVersion {
-		h.Metrics.Operation("webhook_version", "error")
-		log.Printf("billing: Stripe webhook event=%s type=%s carries API version %q, expected %q — dispatching anyway",
-			event.ID, event.Type, event.APIVersion, stripe.APIVersion)
+		if apiRelease(event.APIVersion) == stripe.APIMajorVersion {
+			h.Metrics.Operation("webhook_version", "skew")
+			log.Printf("billing: Stripe webhook event=%s type=%s carries API version %q, the SDK's is %q (same release); dispatching",
+				event.ID, event.Type, event.APIVersion, stripe.APIVersion)
+		} else {
+			h.Metrics.Operation("webhook_version", "error")
+			log.Printf("billing: Stripe webhook event=%s type=%s carries API version %q from another release than the SDK's %q — dispatching anyway",
+				event.ID, event.Type, event.APIVersion, stripe.APIVersion)
+		}
 	}
 	if event.Livemode != h.ExpectedLivemode {
 		h.Metrics.Operation("webhook_mode", "error")
@@ -139,4 +155,13 @@ func (h *StripeWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Metrics.WebhookSucceeded(time.Now())
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// apiRelease is a Stripe API version's release name, the part stripe-go's own
+// ConstructEvent compares with stripe.APIMajorVersion: "dahlia" for
+// "2026-08-26.dahlia". A version from before Stripe named releases (a bare
+// date) has none and returns "".
+func apiRelease(version string) string {
+	_, release, _ := strings.Cut(version, ".")
+	return release
 }

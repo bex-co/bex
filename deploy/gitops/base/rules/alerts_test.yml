@@ -328,8 +328,8 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, job: bex-api, instance: prod }
             exp_annotations:
-              summary: "Stripe billing webhook API version or mode drifted"
-              description: "Webhook intake rejected a signed Stripe event for its pinned API version or test/live mode. Verify the endpoint's API version and mode in the Stripe dashboard; never weaken verification. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+              summary: "Stripe billing webhook sends another API release than the SDK's"
+              description: "A signed Stripe event carried an API version from another release than stripe-go's stripe.APIVersion (the release is the name after the date, such as dahlia). bex dispatched it anyway, but the lifecycle, trust and customer.updated handlers decode the payload, which a new release may have reshaped. Rotate the endpoint to the SDK's version, or pin stripe-go back to the endpoint's release; never weaken verification. Runbook: docs/runbooks/stripe-billing-setup.md#rotate-the-live-webhook-endpoints-api-version"
       - eval_time: 20m
         alertname: BillingProvisioningFailure
         exp_alerts:
@@ -2822,7 +2822,99 @@ tests:
           - exp_labels: { severity: critical, job: bex-api, instance: prod }
             exp_annotations:
               summary: "bex rejected or failed a Stripe webhook delivery"
-              description: "checkout.session.completed is the only writer of payment_method_bound_at, which alone decides whether a workspace may create anything — so a dropped delivery locks a real customer out with no trace. A signature or livemode rejection is a permanent loss (Stripe never retries a 4xx); a handler error returns 503 and Stripe retries for up to three days, and persistent failure gets the endpoint disabled. Check the bex-api log for the matching 'billing: ...' line, which names the event id. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+              description: "checkout.session.completed is the only writer of payment_method_bound_at, which alone decides whether a workspace may create anything — so a dropped delivery locks a real customer out with no trace. A livemode mismatch answers 400 and a handler error 503; Stripe retries either for up to three days in live mode and disables an endpoint that keeps failing, so a fault that outlasts the retries loses the event. A Checkout Session another product on the shared Stripe account created is acknowledged, not counted here. Check the bex-api log for the matching 'billing: ...' line, which names the event id. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  # w9/m1193: each webhook fault pages through exactly one alert. A later date
+  # in the SDK's own API release is skew and pages nothing; another release is
+  # Drift; a livemode mismatch is Rejected; a single bad signature is nothing.
+  - name: same-release version skew pages nothing
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x60"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_version",result="skew"}'
+        values: "0+1x60"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_version",result="error"}'
+        values: "0x60"
+    alert_rule_test:
+      - { eval_time: 30m, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - { eval_time: 30m, alertname: BillingWebhookRejected, exp_alerts: [] }
+      - { eval_time: 30m, alertname: BillingWebhookVersionSkew, exp_alerts: [] }
+
+  - name: a version from another API release pages Drift only
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_version",result="error"}'
+        values: "0x10 1x20"
+    alert_rule_test:
+      - { eval_time: 5m, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - eval_time: 20m
+        alertname: BillingWebhookDrift
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe billing webhook sends another API release than the SDK's"
+              description: "A signed Stripe event carried an API version from another release than stripe-go's stripe.APIVersion (the release is the name after the date, such as dahlia). bex dispatched it anyway, but the lifecycle, trust and customer.updated handlers decode the payload, which a new release may have reshaped. Rotate the endpoint to the SDK's version, or pin stripe-go back to the endpoint's release; never weaken verification. Runbook: docs/runbooks/stripe-billing-setup.md#rotate-the-live-webhook-endpoints-api-version"
+      - { eval_time: 20m, alertname: BillingWebhookRejected, exp_alerts: [] }
+
+  - name: a livemode mismatch pages Rejected only
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_mode",result="error"}'
+        values: "0x10 1x20"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - eval_time: 20m
+        alertname: BillingWebhookRejected
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "bex rejected or failed a Stripe webhook delivery"
+              description: "checkout.session.completed is the only writer of payment_method_bound_at, which alone decides whether a workspace may create anything — so a dropped delivery locks a real customer out with no trace. A livemode mismatch answers 400 and a handler error 503; Stripe retries either for up to three days in live mode and disables an endpoint that keeps failing, so a fault that outlasts the retries loses the event. A Checkout Session another product on the shared Stripe account created is acknowledged, not counted here. Check the bex-api log for the matching 'billing: ...' line, which names the event id. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: one bad webhook signature pages nothing
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_signature",result="error"}'
+        values: "0x10 1x20"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingWebhookRejected, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - {
+          eval_time: 20m,
+          alertname: BillingWebhookSignatureRejects,
+          exp_alerts: [],
+        }
+
+  # The skew warning is the daily digest's reminder that the endpoint is
+  # pinned behind the SDK. It needs 24 hours of skew and survives a quiet day
+  # (deliveries can be 45h apart): skewed deliveries arrive in the first hour
+  # here and none after, and it still fires at 25h. The series run at 1m like
+  # the rest of the file, so the `bex_billing_enabled` sample never goes stale.
+  - name: same-release skew warns after 24 hours, through a quiet day
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x1520"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_version",result="skew"}'
+        values: "0+1x60 60x1460"
+    alert_rule_test:
+      - { eval_time: 23h, alertname: BillingWebhookVersionSkew, exp_alerts: [] }
+      - eval_time: 25h
+        alertname: BillingWebhookVersionSkew
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Stripe billing webhook is pinned to an older date in the SDK's API release"
+              description: "For 24 hours Stripe has delivered events at an API version older than stripe-go's stripe.APIVersion, in the same release. bex dispatches them normally, and Stripe makes no breaking change within a release, so nothing is lost; rotate the endpoint to the SDK's version when convenient. Runbook: docs/runbooks/stripe-billing-setup.md#rotate-the-live-webhook-endpoints-api-version"
+      - { eval_time: 25h, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - { eval_time: 25h, alertname: BillingWebhookRejected, exp_alerts: [] }
 
   # w21/084 — a Stripe delivery lands on ONE bex-api replica, and each replica
   # is its own scrape target. The counter is per process, so the alert stays per
@@ -2849,7 +2941,7 @@ tests:
           - exp_labels: { severity: critical, job: bex-api, instance: "10.244.2.7:8091" }
             exp_annotations:
               summary: "bex rejected or failed a Stripe webhook delivery"
-              description: "checkout.session.completed is the only writer of payment_method_bound_at, which alone decides whether a workspace may create anything — so a dropped delivery locks a real customer out with no trace. A signature or livemode rejection is a permanent loss (Stripe never retries a 4xx); a handler error returns 503 and Stripe retries for up to three days, and persistent failure gets the endpoint disabled. Check the bex-api log for the matching 'billing: ...' line, which names the event id. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+              description: "checkout.session.completed is the only writer of payment_method_bound_at, which alone decides whether a workspace may create anything — so a dropped delivery locks a real customer out with no trace. A livemode mismatch answers 400 and a handler error 503; Stripe retries either for up to three days in live mode and disables an endpoint that keeps failing, so a fault that outlasts the retries loses the event. A Checkout Session another product on the shared Stripe account created is acknowledged, not counted here. Check the bex-api log for the matching 'billing: ...' line, which names the event id. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
 
   # increase() over a series whose first sample already reads 1 is 0: nothing
   # before it to subtract. A counter created lazily by its first failure is

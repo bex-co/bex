@@ -85,9 +85,12 @@ PORTAL_METADATA_KEY = "bex_billing_portal"
 # higher, Hobby's is the owner's account email), changed only through bex so
 # its plan gate holds, and bex writes it to the Customer itself.
 PORTAL_CUSTOMER_UPDATES = ("address", "name", "tax_id")
-# The webhook receiver pins stripe-go v86's API version and consumes exactly
+# The live endpoint's API version, which the receiver consumes with exactly
 # these events (docs/runbooks/stripe-billing-setup.md §3); a drifted endpoint
 # silently breaks intake, so provisioning refuses drift instead of patching.
+# It must be in stripe-go's API release (stripe.APIVersion), which
+# TestWebhookEndpointVersionSharesTheSDKRelease checks along with the
+# runbook's copy; moving it to another version is a rotation (§5).
 WEBHOOK_API_VERSION = "2026-06-24.dahlia"
 # Where a newly created endpoint's one-time signing secret lands (mode-0600,
 # *.env so gitignored); module-level so tests can point it at a temp dir.
@@ -463,45 +466,26 @@ def enabled_event_args():
     return args
 
 
-def ensure_webhook_endpoint(webhook_url, live, add_missing_events=False):
-    """Create or verify the billing webhook endpoint (w4/m81 t004).
+def webhook_receiver(webhook_url):
+    """The receiving URL without its query: every endpoint that delivers to
+    one bex-api route, whatever query parameter tells it apart (§5 rotation)."""
+    return urlsplit(webhook_url)._replace(query="", fragment="").geturl()
 
-    Idempotent by URL within the run's mode; an existing endpoint must match
-    the pinned API version and the exact event set or the run fails.
-    add_missing_events (w2/070) is the one repair: when the endpoint's events
-    are a strict subset of WEBHOOK_EVENTS at the pinned version, it appends the
-    missing ones to that endpoint only, never removing an event. On
-    creation the one-time signing secret is written to a mode-0600 file for
-    stripe-billing-secret.sh — never echoed or passed on argv.
-    """
-    if not webhook_url:
-        return None, "skipped"
+
+def receiver_endpoints(webhook_url):
+    """The enabled endpoints that deliver to webhook_url's receiver."""
     parsed = urlsplit(webhook_url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise RuntimeError("--webhook-url must be an absolute HTTPS URL")
-    endpoints = list_all("webhook_endpoints")
-    matching = [e for e in endpoints
-                if e.get("url") == webhook_url and e.get("status") != "disabled"]
-    if len(matching) > 1:
-        raise RuntimeError(f"multiple enabled webhook endpoints already target {webhook_url}")
-    if matching:
-        endpoint = matching[0]
-        drift = []
-        if endpoint.get("api_version") != WEBHOOK_API_VERSION:
-            drift.append(f"api_version={endpoint.get('api_version')!r} want {WEBHOOK_API_VERSION!r}")
-        have_events = sorted(endpoint.get("enabled_events") or [])
-        missing = sorted(set(WEBHOOK_EVENTS) - set(have_events))
-        if add_missing_events and not drift and set(have_events) < set(WEBHOOK_EVENTS):
-            stripe("webhook_endpoints", "update", endpoint["id"], *enabled_event_args())
-            return endpoint["id"], f"updated (added {', '.join(missing)})"
-        if have_events != sorted(WEBHOOK_EVENTS):
-            drift.append(f"enabled_events={have_events} want {sorted(WEBHOOK_EVENTS)}")
-        if drift:
-            raise RuntimeError(
-                f"webhook endpoint {endpoint['id']} for {webhook_url} drifted: "
-                + "; ".join(drift)
-                + "; repair or delete it in Stripe before enabling billing")
-        return endpoint["id"], "exists"
+    receiver = webhook_receiver(webhook_url)
+    return [e for e in list_all("webhook_endpoints")
+            if webhook_receiver(e.get("url") or "") == receiver and e.get("status") != "disabled"]
+
+
+def create_webhook_endpoint(webhook_url, live):
+    """Create the endpoint at WEBHOOK_API_VERSION with exactly WEBHOOK_EVENTS
+    and write its one-time signing secret to a mode-0600 file for
+    stripe-billing-secret.sh — never echoed or passed on argv."""
     args = ["webhook_endpoints", "create",
             "-d", f"url={webhook_url}",
             "-d", f"api_version={WEBHOOK_API_VERSION}",
@@ -522,8 +506,76 @@ def ensure_webhook_endpoint(webhook_url, live, add_missing_events=False):
     return endpoint["id"], f"created (signing secret written to {secret_path}, mode 0600)"
 
 
+def ensure_webhook_endpoint(webhook_url, live, add_missing_events=False):
+    """Create or verify the billing webhook endpoint (w4/m81 t004).
+
+    Idempotent by receiver within the run's mode: an enabled endpoint that
+    delivers to the same URL, whatever its query parameter (a rotated one
+    carries ?version=), must match the pinned API version and the exact event
+    set or the run fails, and two of them (a rotation left half done) fail it
+    too. add_missing_events (w2/070) is the one repair: when the endpoint's
+    events are a strict subset of WEBHOOK_EVENTS at the pinned version, it
+    appends the missing ones to that endpoint only, never removing an event.
+    """
+    if not webhook_url:
+        return None, "skipped"
+    matching = receiver_endpoints(webhook_url)
+    if len(matching) > 1:
+        raise RuntimeError(
+            f"{len(matching)} enabled webhook endpoints deliver to {webhook_receiver(webhook_url)} "
+            f"({', '.join(e['id'] for e in matching)}); bex-api holds one signing secret, so "
+            "finish the rotation in docs/runbooks/stripe-billing-setup.md §5 first")
+    if matching:
+        endpoint = matching[0]
+        drift = []
+        if endpoint.get("api_version") != WEBHOOK_API_VERSION:
+            drift.append(f"api_version={endpoint.get('api_version')!r} want {WEBHOOK_API_VERSION!r}")
+        have_events = sorted(endpoint.get("enabled_events") or [])
+        missing = sorted(set(WEBHOOK_EVENTS) - set(have_events))
+        if add_missing_events and not drift and set(have_events) < set(WEBHOOK_EVENTS):
+            stripe("webhook_endpoints", "update", endpoint["id"], *enabled_event_args())
+            return endpoint["id"], f"updated (added {', '.join(missing)})"
+        if have_events != sorted(WEBHOOK_EVENTS):
+            drift.append(f"enabled_events={have_events} want {sorted(WEBHOOK_EVENTS)}")
+        if drift:
+            raise RuntimeError(
+                f"webhook endpoint {endpoint['id']} for {webhook_url} drifted: "
+                + "; ".join(drift)
+                + "; repair or delete it in Stripe before enabling billing")
+        return endpoint["id"], "exists"
+    return create_webhook_endpoint(webhook_url, live)
+
+
+def rotate_webhook_endpoint(webhook_url, live):
+    """Create the replacement endpoint of a rotation (runbook §5).
+
+    An endpoint's api_version cannot be changed in place, so the replacement
+    is a second endpoint at WEBHOOK_API_VERSION delivering to the same
+    receiver, told apart by ?version=<WEBHOOK_API_VERSION>, beside exactly one
+    enabled endpoint at another version. Its signing secret goes to the same
+    mode-0600 file as a creation's. Disabling and deleting the old endpoint is
+    left to the operator, after the new one is proven.
+    """
+    if not webhook_url:
+        raise RuntimeError("--rotate-webhook needs --webhook-url")
+    current = receiver_endpoints(webhook_url)
+    receiver = webhook_receiver(webhook_url)
+    if len(current) != 1:
+        raise RuntimeError(
+            f"a rotation starts from exactly one enabled endpoint delivering to {receiver}; "
+            f"found {len(current)} ({', '.join(e['id'] for e in current) or 'none'})")
+    old = current[0]
+    if old.get("api_version") == WEBHOOK_API_VERSION:
+        raise RuntimeError(
+            f"webhook endpoint {old['id']} is already at {WEBHOOK_API_VERSION}; nothing to rotate")
+    new_url = f"{receiver}?version={WEBHOOK_API_VERSION}"
+    endpoint_id, status = create_webhook_endpoint(new_url, live)
+    return endpoint_id, f"{status} at {new_url}, beside {old['id']} ({old.get('api_version')})"
+
+
 def main(live=False, tax_code=None, tax_behavior=None, dashboard_url=None, webhook_url=None,
-         add_missing_webhook_events=False, portal_only=False, check_portal=False):
+         add_missing_webhook_events=False, portal_only=False, check_portal=False,
+         rotate_webhook=False):
     global STRIPE_GLOBAL_ARGS
     STRIPE_GLOBAL_ARGS = ["--live"] if live else []
     if check_portal:
@@ -540,6 +592,11 @@ def main(live=False, tax_code=None, tax_behavior=None, dashboard_url=None, webho
             raise RuntimeError("--portal-only needs --dashboard-url")
         portal_id, portal_status = ensure_portal_configuration(dashboard_url)
         print(f"portal configuration: {portal_status} ({portal_id})")
+        return
+    if rotate_webhook:
+        # The rotation's first step alone: one new endpoint, nothing else.
+        webhook_id, webhook_status = rotate_webhook_endpoint(webhook_url, live)
+        print(f"webhook endpoint: {webhook_status} ({webhook_id})")
         return
     if add_missing_webhook_events:
         # The endpoint repair alone: no catalog, portal or tax work runs, so the
@@ -631,6 +688,13 @@ if __name__ == "__main__":
              "(never removes one; refuses any other drift); skips every other setup step",
     )
     parser.add_argument(
+        "--rotate-webhook",
+        action="store_true",
+        help="with --webhook-url: ONLY create a second endpoint at WEBHOOK_API_VERSION "
+             "beside the one enabled endpoint at another version, its URL told apart by "
+             "?version=; skips every other setup step (runbook §5)",
+    )
+    parser.add_argument(
         "--portal-only",
         action="store_true",
         help="with --dashboard-url: ONLY create or update bex's tagged Customer Portal "
@@ -647,7 +711,8 @@ if __name__ == "__main__":
         main(live=args.live, tax_code=args.tax_code, tax_behavior=args.tax_behavior,
              dashboard_url=args.dashboard_url, webhook_url=args.webhook_url,
              add_missing_webhook_events=args.add_missing_webhook_events,
-             portal_only=args.portal_only, check_portal=args.check_portal)
+             portal_only=args.portal_only, check_portal=args.check_portal,
+             rotate_webhook=args.rotate_webhook)
     except RuntimeError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)

@@ -352,6 +352,92 @@ class StripeBillingSetupTest(TestCase):
                         "https://api.bex.co/v1/webhooks/stripe", live=False
                     )
 
+    def test_webhook_endpoint_matches_its_receiver_whatever_the_query(self):
+        # w9/m1193: a rotated endpoint carries ?version=; the plain URL finds
+        # it, and two enabled endpoints on one receiver (a rotation left half
+        # done) fail the run, since bex-api verifies one signing secret.
+        rotated = {
+            "id": "we_rotated",
+            "url": f"https://api.bex.co/v1/webhooks/stripe?version={SETUP.WEBHOOK_API_VERSION}",
+            "status": "enabled",
+            "api_version": SETUP.WEBHOOK_API_VERSION,
+            "enabled_events": list(SETUP.WEBHOOK_EVENTS),
+        }
+        other_receiver = {**rotated, "id": "we_other", "url": "https://shop.example.com/v1/webhooks/stripe"}
+        disabled_old = {**rotated, "id": "we_old", "url": "https://api.bex.co/v1/webhooks/stripe",
+                        "status": "disabled", "api_version": "2020-08-27"}
+        with mock.patch.object(SETUP, "list_all", return_value=[other_receiver, disabled_old, rotated]), \
+                mock.patch.object(SETUP, "stripe") as stripe:
+            self.assertEqual(
+                ("we_rotated", "exists"),
+                SETUP.ensure_webhook_endpoint("https://api.bex.co/v1/webhooks/stripe", live=True),
+            )
+            stripe.assert_not_called()
+        old = {**disabled_old, "status": "enabled"}
+        with mock.patch.object(SETUP, "list_all", return_value=[old, rotated]), \
+                mock.patch.object(SETUP, "stripe") as stripe:
+            with self.assertRaisesRegex(RuntimeError, "2 enabled webhook endpoints deliver to .*rotation"):
+                SETUP.ensure_webhook_endpoint("https://api.bex.co/v1/webhooks/stripe", live=True)
+            stripe.assert_not_called()
+
+    def test_rotate_webhook_creates_the_replacement_beside_the_old_endpoint(self):
+        # w9/m1193: an endpoint's api_version cannot be changed in place, so a
+        # rotation adds a second endpoint at WEBHOOK_API_VERSION on the same
+        # receiver, told apart by ?version=, and leaves the old one alone.
+        import tempfile
+
+        url = "https://api.bex.co/v1/webhooks/stripe"
+        old = {
+            "id": "we_old",
+            "url": url,
+            "status": "enabled",
+            "api_version": "2026-01-28.dahlia",
+            "enabled_events": list(SETUP.WEBHOOK_EVENTS),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(SETUP, "WEBHOOK_SECRET_DIR", Path(tmp)), \
+                    mock.patch.object(SETUP, "list_all", return_value=[old]), \
+                    mock.patch.object(SETUP, "stripe", return_value={"id": "we_new", "secret": "whsec_fixture"}) as stripe:
+                endpoint_id, status = SETUP.rotate_webhook_endpoint(url, live=True)
+            self.assertEqual("we_new", endpoint_id)
+            self.assertIn("beside we_old", status)
+            self.assertNotIn("whsec_fixture", status)
+            stripe.assert_called_once()
+            args = stripe.call_args.args
+            self.assertEqual(("webhook_endpoints", "create"), args[:2])
+            self.assertIn(f"url={url}?version={SETUP.WEBHOOK_API_VERSION}", args)
+            self.assertIn(f"api_version={SETUP.WEBHOOK_API_VERSION}", args)
+            self.assertEqual(
+                "BEX_STRIPE_WEBHOOK_SECRET=whsec_fixture\n",
+                (Path(tmp) / "stripe-webhook-secret-live.env").read_text(),
+            )
+
+        # Nothing to rotate, nothing to rotate from, or a rotation already
+        # under way: each refuses before any write.
+        for endpoints, reason in (
+            ([{**old, "api_version": SETUP.WEBHOOK_API_VERSION}], "nothing to rotate"),
+            ([], "found 0"),
+            ([old, {**old, "id": "we_new", "url": f"{url}?version={SETUP.WEBHOOK_API_VERSION}"}], "found 2"),
+        ):
+            with mock.patch.object(SETUP, "list_all", return_value=endpoints), \
+                    mock.patch.object(SETUP, "stripe") as stripe:
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    SETUP.rotate_webhook_endpoint(url, live=True)
+                stripe.assert_not_called()
+
+    def test_rotate_webhook_mode_touches_only_the_endpoint(self):
+        with mock.patch.object(SETUP, "rotate_webhook_endpoint", return_value=("we_new", "created")) as rotate, \
+                mock.patch.object(SETUP, "ensure_webhook_endpoint") as ensure, \
+                mock.patch.object(SETUP, "parse_pricing") as pricing, \
+                mock.patch.object(SETUP, "stripe") as stripe:
+            SETUP.main(live=True, webhook_url="https://api.bex.co/v1/webhooks/stripe", rotate_webhook=True)
+            rotate.assert_called_once_with("https://api.bex.co/v1/webhooks/stripe", True)
+            ensure.assert_not_called()
+            pricing.assert_not_called()
+            stripe.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, "needs --webhook-url"):
+            SETUP.main(rotate_webhook=True)
+
     def test_webhook_endpoint_add_missing_events_only_appends(self):
         # w2/070: the repair appends what the endpoint lacks and keeps the rest.
         url = "https://api.bex.co/v1/webhooks/stripe"

@@ -235,6 +235,42 @@ func TestWebhookSetupScriptSubscribesToHandledEvents(t *testing.T) {
 	}
 }
 
+// The live endpoint's API version is recorded twice: WEBHOOK_API_VERSION in
+// scripts/stripe-billing-setup.py, which provisioning creates and verifies, and
+// the runbook's §3. Both must name one version, in stripe-go's API release. A
+// stripe-go bump that moves stripe.APIVersion to another release fails here
+// until the endpoint is rotated to it (runbook §5) and both records follow; a
+// bump within the release passes, its events counted as skew (w9/m1193).
+func TestWebhookEndpointVersionSharesTheSDKRelease(t *testing.T) {
+	script, err := os.ReadFile("../../../../scripts/stripe-billing-setup.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^WEBHOOK_API_VERSION = "([^"]+)"$`).FindSubmatch(script)
+	if m == nil {
+		t.Fatal("WEBHOOK_API_VERSION not found in scripts/stripe-billing-setup.py")
+	}
+	recorded := string(m[1])
+	runbook, err := os.ReadFile("../../../../docs/runbooks/stripe-billing-setup.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := regexp.MustCompile("(?:endpoint's API version is `|--api-version )([0-9]{4}-[0-9]{2}-[0-9]{2}[^`\\s]*)").FindAllSubmatch(runbook, -1)
+	if len(copies) < 2 {
+		t.Fatalf("docs/runbooks/stripe-billing-setup.md records the endpoint version %d times, want its §3 sentence and command", len(copies))
+	}
+	for _, c := range copies {
+		if string(c[1]) != recorded {
+			t.Errorf("docs/runbooks/stripe-billing-setup.md records endpoint version %q, scripts/stripe-billing-setup.py %q", c[1], recorded)
+		}
+	}
+	if apiRelease(recorded) != stripe.APIMajorVersion {
+		t.Errorf("the live endpoint is recorded at %q, but stripe-go's API version is %q, another release: its events would page BillingWebhookDrift. "+
+			"Rotate the endpoint to %q (docs/runbooks/stripe-billing-setup.md §5) and record that version in WEBHOOK_API_VERSION and the runbook, or keep stripe-go in the %q release",
+			recorded, stripe.APIVersion, stripe.APIVersion, apiRelease(recorded))
+	}
+}
+
 type fakePaidInvoices map[string][]store.BillingTrustPayment
 
 func (f fakePaidInvoices) PaidInvoices(_ context.Context, customerID string) ([]store.BillingTrustPayment, error) {

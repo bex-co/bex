@@ -131,7 +131,7 @@ Activation check: after the next boundary creates the cycle drafts, `bex_billing
 
 ## 3. Create and custody the webhook
 
-The receiver uses stripe-go v86.1.1's API version `2026-06-24.dahlia`. A registered endpoint belongs to exactly one deployment: the one that serves its URL publicly **and** runs a key of the same mode. Stripe issues a distinct signing secret per endpoint per mode, so an endpoint registered in one mode can never be verified by a deployment holding the other mode's secret — it fails at `webhook.ConstructEvent` with a 400 on every delivery until Stripe disables it. Register one only when such a deployment exists; a local test cluster does not need one (see the `stripe listen` form below). Create it with exactly the events consumed by payment onboarding and the m52 lifecycle:
+The live endpoint's API version is `2026-06-24.dahlia`. It is in the `dahlia` release of the receiver's stripe-go, whose own `stripe.APIVersion` may be a later date in that release: events at the endpoint's version then count as skew, not drift (§5). `WEBHOOK_API_VERSION` in `scripts/stripe-billing-setup.py` records the same version, and `TestWebhookEndpointVersionSharesTheSDKRelease` fails when the two records disagree or stripe-go leaves their release. A registered endpoint belongs to exactly one deployment: the one that serves its URL publicly **and** runs a key of the same mode. Stripe issues a distinct signing secret per endpoint per mode, so an endpoint registered in one mode can never be verified by a deployment holding the other mode's secret — it fails at `webhook.ConstructEvent` with a 400 on every delivery until Stripe disables it. Register one only when such a deployment exists; a local test cluster does not need one (see the `stripe listen` form below). Create it with exactly the events consumed by payment onboarding and the m52 lifecycle:
 
 ```bash
 stripe webhook_endpoints create \
@@ -169,7 +169,7 @@ stripe listen \
   --forward-to localhost:8090/v1/webhooks/stripe
 ```
 
-An invalid/missing `Stripe-Signature`, incompatible API version, or mode mismatch must return 400. A compatible, correctly signed event returns 204 only after its normalized ledger/state transaction commits. With `BEX_STRIPE_WEBHOOK_SECRET` unset, the public route is not mounted. `checkout.session.completed` retrieves and verifies authoritative objects before binding defaults; lifecycle events require the immutable bex Subscription metadata.
+An invalid or missing `Stripe-Signature`, or a mode mismatch, returns 400. Stripe retries every non-2xx answer, a 400 included: in live mode for up to three days, in a sandbox three times over a few hours. An API version other than stripe-go's is dispatched, never rejected: a different date in the same release counts `bex_billing_operations_total{operation="webhook_version",result="skew"}`, and another release counts `result="error"` and pages `BillingWebhookDrift`. A correctly signed event returns 204 only after its normalized ledger/state transaction commits. The account is shared with other products, so a `checkout.session.completed` for a session without bex's `bex_workspace` metadata is another product's: it is answered 204 and counted as `{operation="webhook_checkout",result="foreign"}`. With `BEX_STRIPE_WEBHOOK_SECRET` unset, the public route is not mounted. `checkout.session.completed` retrieves and verifies authoritative objects before binding defaults; lifecycle events require the immutable bex Subscription metadata.
 
 ## 4. Verify test-mode behavior
 
@@ -288,7 +288,7 @@ The reject queue is larger than 6 hours ago, so bex is still sending meter event
 3. Retry the class oldest first with `repair-all` before each row is 34 days old. Acknowledge, with the reason, every row past that horizon and every row Stripe refuses for falling outside the customer's subscription.
 4. Usage replayed after the customer's invoice for that period is finalized reaches only Stripe's meter summary: Stripe adds a late event to no finalized invoice (its default grace is one hour after the period ends). Correcting a finalized invoice is a separate, manual decision.
 
-Prometheus scrapes each Ready bex-api pod's cluster-internal `:8091/metrics` (one target per replica, with a `pod` label; [ADR010](../ADR010-observability.md#bex-api-replicas-w21084)); the public product listener does not expose process metrics. The tested alerts are `BillingExportBacklog`, `BillingPermanentReject`, `BillingPermanentRejectGrowing` (a queue larger than 6 hours ago — pages), `BillingExportAmbiguity`, `BillingLocalStampFailure`, `BillingProviderDuplicate`, `BillingInvoiceReadDegraded`, `BillingWebhookDrift` (a signed event with the wrong pinned API version or test/live mode — pages), `BillingWebhookSignatureRejects` (a burst of >5 signature failures in 15 minutes — a warning; a trickle is unsigned scanner/replay POSTs to the public endpoint and is ignored), and `BillingProvisioningFailure`. Disabled billing (`bex_billing_enabled=0`) suppresses all ten.
+Prometheus scrapes each Ready bex-api pod's cluster-internal `:8091/metrics` (one target per replica, with a `pod` label; [ADR010](../ADR010-observability.md#bex-api-replicas-w21084)); the public product listener does not expose process metrics. The tested alerts are `BillingExportBacklog`, `BillingPermanentReject`, `BillingPermanentRejectGrowing` (a queue larger than 6 hours ago — pages), `BillingExportAmbiguity`, `BillingLocalStampFailure`, `BillingProviderDuplicate`, `BillingInvoiceReadDegraded`, `BillingWebhookRejected` (a livemode mismatch or a handler failure — pages), `BillingWebhookDrift` (a signed event from another API release than stripe-go's — pages), `BillingWebhookVersionSkew` (24 hours of events at another date in stripe-go's release — a warning, the reminder to [rotate](#rotate-the-live-webhook-endpoints-api-version) when convenient), `BillingWebhookSignatureRejects` (a burst of >5 signature failures in 15 minutes — a warning; a trickle is unsigned scanner/replay POSTs to the public endpoint and is ignored), and `BillingProvisioningFailure`. Each webhook fault pages through one alert only. Disabled billing (`bex_billing_enabled=0`) suppresses all twelve.
 
 For the recurring production-hosted test, provision isolated paid/excluded/comp workspaces with explicit owner/24-hour expiry metadata, seed four bounded dimensions, and clean exactly those ids:
 
@@ -336,9 +336,33 @@ Use add → deploy → verify → revoke, never in-place guessing:
 2. Put the replacement in the out-of-band/keychain custody source, run `DRY_RUN=1 scripts/stripe-billing-secret.sh`, apply it, and wait for both bex-api replicas plus `/healthz` and `/metrics`.
 3. Run the read-only reconciliation, create/resolve one disposable Customer/Subscription, and verify no duplicate object or event quantity.
 4. Revoke the old restricted key only after the replacement passes. Record key ids/fingerprints and timestamps, never values.
-5. For webhook rotation, create a second test endpoint with the exact sixteen events/API version, deploy its one-time signing secret, prove a new test event reaches `pending_webhooks=0`, then disable/delete the old endpoint. Do not revoke the only working secret first.
+5. For webhook rotation, follow [Rotate the live webhook endpoint's API version](#rotate-the-live-webhook-endpoints-api-version) without `--live`, and prove a new test event reaches `pending_webhooks=0` before disabling the old endpoint. Do not revoke the only working secret first.
 
 To disable, remove the out-of-band `bex-stripe` Secret and roll bex-api. Confirm `bex_billing_enabled=0`, estimate-only surfaces, continuing `usage_hourly` writes, zero provider traffic, and no alerts. Disabling emission does **not** pause or cancel existing Subscriptions. Restore the Secret, reconcile backlog before resuming, and confirm the unique Customer/Subscription counts and meter-summary quantities did not increase twice.
+
+### Rotate the live webhook endpoint's API version
+
+Rotate when stripe-go moves to another API release: `TestWebhookEndpointVersionSharesTheSDKRelease` fails that bump, and once it deploys `BillingWebhookDrift` pages for every event the old endpoint sends. A rotation within one release is optional; it clears `BillingWebhookVersionSkew`.
+
+An endpoint's `api_version` cannot be changed in place: Stripe's update call accepts only `url`, `enabled_events`, `disabled`, `description` and `metadata`, and the Dashboard creates endpoints only at the latest version. The replacement is therefore a second endpoint, created through the API, on the same URL with a query parameter (`?version=<api version>`) that tells the two apart. bex-api ignores the query and verifies one signing secret. While both endpoints are enabled, one of them fails every delivery with a 400, and Stripe retries that delivery (live: for up to three days). Both endpoints receive the same event ids, so each event is processed through whichever endpoint bex-api holds the secret for, at most twice; every handler is idempotent on the event or object id. Nothing is lost as long as the old endpoint stays until the new one is proven. Stripe's own guide has the receiver hold both secrets and route by the query parameter. The order below reaches the same result with one secret.
+
+Run it in a staffed window with a second operator present, test mode first (drop `--live`):
+
+1. **Read the new release.** For a release change, compare its breaking changes in Stripe's changelog with the payload fields the lifecycle (`lifecycle.go`), trust (`trust.go`) and `customer.updated` (`portal_audit.go`) handlers decode. Checkout completion re-reads its session from Stripe.
+2. **Record the version.** Set `WEBHOOK_API_VERSION` in `scripts/stripe-billing-setup.py` and both copies in §3 to stripe-go's `stripe.APIVersion` (`go run ./internal/billing/cmd/webhookcontract version` in `lego/backend`), in the change that bumps stripe-go or on its own, and ship it. Rotate right after it deploys.
+3. **Create the replacement** beside the old endpoint:
+
+   ```bash
+   python3 scripts/stripe-billing-setup.py --live --rotate-webhook \
+     --webhook-url https://api.bex.co/v1/webhooks/stripe
+   ```
+
+   It creates `https://api.bex.co/v1/webhooks/stripe?version=<WEBHOOK_API_VERSION>` at that version with exactly the sixteen §3 events, and writes its signing secret to `infra/local/stripe-webhook-secret-live.env` (mode 0600), never to the terminal. It refuses unless exactly one other enabled endpoint delivers to that URL and that one is at another version. Until step 4 the new endpoint's deliveries fail signature verification and wait for Stripe's retries, while the old endpoint still delivers every event.
+
+4. **Deploy the new secret** as `BEX_STRIPE_WEBHOOK_SECRET` through `bash scripts/stripe-billing-secret.sh` (`DRY_RUN=1` first; it rolls bex-api), then delete the secret file. From here the old endpoint's deliveries fail and wait for retries, and the new one's succeed, Stripe's retries of its step-3 failures included.
+5. **Confirm the new endpoint.** In Workbench → Webhooks, its Event deliveries since the roll succeed. On bex-api, `bex_billing_webhook_last_success_timestamp_seconds` advances, and `webhook_handler` and `webhook_version` errors do not increase. To back out, deploy the old secret again and disable the new endpoint: the old endpoint's retries then deliver what it failed.
+6. **Disable, then delete the old endpoint** (`stripe webhook_endpoints update <old we_ id> -d disabled=true --live`, then `stripe webhook_endpoints delete <old we_ id> --live`). Stripe drops a disabled endpoint's pending retries; the new endpoint received the same events.
+7. **Verify.** `BEX_STRIPE_SECRET_KEY=… bash scripts/stripe-webhook-drift.sh` exits 0 and names the `?version=` URL; it and `stripe-billing-setup.py --webhook-url` find an endpoint by its URL without the query, and both refuse two enabled endpoints on one URL. `BillingWebhookVersionSkew` clears within 72 hours.
 
 ## 6. Activate live mode
 

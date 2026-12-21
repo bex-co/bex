@@ -262,6 +262,11 @@ func (c *StripeClient) CompleteCheckoutSession(ctx context.Context, eventSession
 	if errors.Is(err, errSupersededCheckout) {
 		return nil
 	}
+	if errors.Is(err, errForeignCheckout) {
+		c.metrics.Operation("webhook_checkout", "foreign")
+		log.Printf("billing: checkout.session.completed for %s carries no %s metadata, so another product on the Stripe account created it; acknowledged", eventSession.ID, workspaceMetadataKey)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -344,13 +349,23 @@ type verifiedCheckout struct {
 // retrying could never succeed, and the workspace keeps the winner's card.
 var errSupersededCheckout = errors.New("checkout superseded by another workspace Customer")
 
+// errForeignCheckout reports a session without bex's workspace metadata. The
+// Stripe account is shared with other products, whose Checkout Sessions
+// (payment and subscription mode among them) reach this endpoint too; bex
+// stamps the metadata on every session it creates. The event is acknowledged,
+// as the lifecycle, trust and customer.updated handlers acknowledge objects
+// that are not bex's: failing it would only make Stripe retry it for three
+// days.
+var errForeignCheckout = errors.New("checkout session was not created by bex")
+
 // verifiedCheckout re-reads the event's session from Stripe and proves the
 // workspace owns the Customer it names; the event's own metadata is never
-// trusted on its own. Only bex creates sessions (with its secret key), so the
-// re-read session's metadata is authoritative. A Customer the session itself
-// created (customer_creation=always) and that no workspace has claimed is
-// adopted here; the Subscription is then ensured, so it never exists before a
-// card does.
+// trusted on its own. The re-read session's metadata is authoritative: only a
+// holder of the account's secret key sets it, and bex stamps every session it
+// creates; a session without it is another product's (errForeignCheckout).
+// A Customer the session itself created (customer_creation=always) and that
+// no workspace has claimed is adopted here; the Subscription is then ensured,
+// so it never exists before a card does.
 func (c *StripeClient) verifiedCheckout(ctx context.Context, eventSession *stripe.CheckoutSession) (verifiedCheckout, error) {
 	if eventSession == nil || eventSession.ID == "" {
 		return verifiedCheckout{}, &inputError{message: "checkout session is missing"}
@@ -361,11 +376,14 @@ func (c *StripeClient) verifiedCheckout(ctx context.Context, eventSession *strip
 	if err != nil {
 		return verifiedCheckout{}, fmt.Errorf("stripe: retrieve Checkout Session %s: %w", eventSession.ID, err)
 	}
+	workspaceID := session.Metadata[workspaceMetadataKey]
+	if c.expectedLivemode(session.Livemode) && workspaceID == "" {
+		return verifiedCheckout{}, errForeignCheckout
+	}
 	if !c.expectedLivemode(session.Livemode) || session.Mode != stripe.CheckoutSessionModeSetup || session.Status != stripe.CheckoutSessionStatusComplete {
 		return verifiedCheckout{}, &inputError{message: "checkout session is not a completed setup session in the billing environment"}
 	}
-	workspaceID := session.Metadata[workspaceMetadataKey]
-	if workspaceID == "" || session.Customer == nil || session.Customer.ID == "" || session.SetupIntent == nil {
+	if session.Customer == nil || session.Customer.ID == "" || session.SetupIntent == nil {
 		return verifiedCheckout{}, &inputError{message: "checkout session ownership metadata is incomplete"}
 	}
 	createdBySession := session.CustomerCreation == stripe.CheckoutSessionCustomerCreationAlways

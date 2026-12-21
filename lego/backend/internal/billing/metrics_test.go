@@ -73,9 +73,9 @@ func TestBillingMetricsAreBoundedAndSecretSafe(t *testing.T) {
 const alertingRulesPath = "../../../../deploy/gitops/base/rules/alerting_rules.yml"
 
 // TestAlertedBillingOperationsStartAtZero pins the two halves of one contract:
-// every operation an alert reads with result="error" is exported at 0 from the
-// first scrape (so increase() counts the first failure on a new pod), and the
-// list of those operations is the one the rules file actually names.
+// every operation/result an alert reads is exported at 0 from the first scrape
+// (so increase() counts the first failure on a new pod), and the list of those
+// series is the one the rules file actually names.
 func TestAlertedBillingOperationsStartAtZero(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	NewMetrics(registry)
@@ -83,7 +83,8 @@ func TestAlertedBillingOperationsStartAtZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := map[string]float64{}
+	type series struct{ operation, result string }
+	starts := map[series]float64{}
 	for _, family := range families {
 		if family.GetName() != "bex_billing_operations_total" {
 			continue
@@ -93,17 +94,19 @@ func TestAlertedBillingOperationsStartAtZero(t *testing.T) {
 			for _, label := range metric.Label {
 				labels[label.GetName()] = label.GetValue()
 			}
-			if labels["result"] == "error" {
-				starts[labels["operation"]] = metric.GetCounter().GetValue()
-			}
+			starts[series{labels["operation"], labels["result"]}] = metric.GetCounter().GetValue()
 		}
 	}
-	for _, operation := range alertedErrorOperations {
-		value, ok := starts[operation]
-		if !ok {
-			t.Errorf("operation %q is not exported before its first failure", operation)
-		} else if value != 0 {
-			t.Errorf("operation %q starts at %v, want 0", operation, value)
+	registered := map[series]bool{}
+	for result, operations := range alertedOperations {
+		for _, operation := range operations {
+			registered[series{operation, result}] = true
+			value, ok := starts[series{operation, result}]
+			if !ok {
+				t.Errorf("operation %q result %q is not exported before its first count", operation, result)
+			} else if value != 0 {
+				t.Errorf("operation %q result %q starts at %v, want 0", operation, result, value)
+			}
 		}
 	}
 
@@ -113,13 +116,12 @@ func TestAlertedBillingOperationsStartAtZero(t *testing.T) {
 	}
 	selector := regexp.MustCompile(`bex_billing_operations_total\{([^}]*)\}`)
 	operationMatcher := regexp.MustCompile(`operation=~?"([^"]*)"`)
-	registered := map[string]bool{}
-	for _, operation := range alertedErrorOperations {
-		registered[operation] = true
-	}
+	resultMatcher := regexp.MustCompile(`result="([^"]*)"`)
 	var seen int
 	for _, match := range selector.FindAllStringSubmatch(string(rules), -1) {
-		if !strings.Contains(match[1], `result="error"`) {
+		result := resultMatcher.FindStringSubmatch(match[1])
+		if result == nil {
+			t.Errorf("an alert reads bex_billing_operations_total{%s} without naming one result", match[1])
 			continue
 		}
 		op := operationMatcher.FindStringSubmatch(match[1])
@@ -129,12 +131,12 @@ func TestAlertedBillingOperationsStartAtZero(t *testing.T) {
 		}
 		for _, operation := range strings.Split(op[1], "|") {
 			seen++
-			if !registered[operation] {
-				t.Errorf("alerting_rules.yml reads operation %q with result=\"error\" but billing.NewMetrics does not register it at 0; add it to alertedErrorOperations", operation)
+			if !registered[series{operation, result[1]}] {
+				t.Errorf("alerting_rules.yml reads operation %q with result=%q but billing.NewMetrics does not register it at 0; add it to alertedOperations", operation, result[1])
 			}
 		}
 	}
 	if seen == 0 {
-		t.Fatal("found no bex_billing_operations_total error selector in alerting_rules.yml; the rule pack moved or its shape changed")
+		t.Fatal("found no bex_billing_operations_total selector in alerting_rules.yml; the rule pack moved or its shape changed")
 	}
 }

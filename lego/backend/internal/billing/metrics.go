@@ -52,18 +52,21 @@ type Metrics struct {
 	marginMin             time.Duration
 }
 
-// alertedErrorOperations are the operations whose result="error" series an
-// alert reads through increase() (deploy/gitops/base/rules/alerting_rules.yml).
+// alertedOperations are, by result, the operations whose series an alert
+// reads through increase() (deploy/gitops/base/rules/alerting_rules.yml).
 // A CounterVec child exists only once it is first used, so without this its
 // first sample on a pod would already read 1, and increase() over a series that
 // starts at 1 is 0: the first failure after every deploy would be a failure the
 // alert never sees. Each is registered at 0 when the process starts instead,
 // the way objectgw's counters are. TestAlertedBillingOperationsStartAtZero
 // reads the rules file and fails when an alert names an operation missing here.
-var alertedErrorOperations = []string{
-	"webhook_signature", "webhook_mode", "webhook_handler", "webhook_version",
-	"local_stamp", "duplicate_customer", "duplicate_subscription",
-	"invoice_read", "provisioning",
+var alertedOperations = map[string][]string{
+	"error": {
+		"webhook_signature", "webhook_mode", "webhook_handler", "webhook_version",
+		"local_stamp", "duplicate_customer", "duplicate_subscription",
+		"invoice_read", "provisioning",
+	},
+	"skew": {"webhook_version"},
 }
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
@@ -117,8 +120,10 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	registerer.MustRegister(m.enabled, m.operations, m.pendingRows, m.oldestPendingAge, m.rejectedRows, m.ambiguousRows, m.lastWebhook,
 		m.agentModelRevenue, m.agentModelWrittenOff)
 	m.enabled.Set(0)
-	for _, operation := range alertedErrorOperations {
-		m.operations.WithLabelValues(operation, "error")
+	for result, operations := range alertedOperations {
+		for _, operation := range operations {
+			m.operations.WithLabelValues(operation, result)
+		}
 	}
 	return m
 }

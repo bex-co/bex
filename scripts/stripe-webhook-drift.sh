@@ -7,14 +7,19 @@
 #
 #   1. enabled_events losing a type bex handles — those events simply never
 #      arrive. Nothing errors, nothing retries, nothing logs.
-#   2. api_version drifting from the SDK's — historically that made the receiver
-#      reject every delivery with a 400, and Stripe never retries a 4xx. The
-#      receiver no longer rejects on version (it logs and dispatches), so this is
-#      now a warning rather than a failure, but a drift still wants a human.
+#   2. api_version leaving stripe-go's API release. The receiver dispatches any
+#      version, but the lifecycle, trust and customer.updated handlers decode
+#      the payload, which a new release may reshape, so another release is
+#      drift (it pages BillingWebhookDrift). A different date within the
+#      SDK's release is skew: a note, and an optional rotation (runbook §5).
 #
-# The bex endpoint is identified by URL. The Stripe account is shared with other
-# products (beancount, blockeden, cuckoo, tianpan); this script MUST NOT read
-# their configuration into its output or modify them. It performs no writes.
+# The bex endpoint is identified by its receiver: the URL without its query, so
+# an endpoint a rotation created (`?version=<api version>`, runbook §5) is
+# found too. Two enabled ones mean a rotation left half done: bex-api holds
+# one signing secret, so one of them fails every delivery. The Stripe account
+# is shared with other products (beancount, blockeden, cuckoo, tianpan); this
+# script MUST NOT read their configuration into its output or modify them. It
+# performs no writes.
 #
 # Note on scope: filtering by event type cannot isolate products on a shared
 # account — Stripe endpoints are account-wide and the noisy types (invoice.*,
@@ -27,8 +32,9 @@
 # Optional:
 #   BEX_WEBHOOK_URL         default https://api.bex.co/v1/webhooks/stripe
 #
-# Exit 0 when the endpoint matches; 1 on drift; 2 when the script was not given
-# what it needs (missing tool or key, endpoint absent) — an operator to-do.
+# Exit 0 when the endpoint matches (same-release skew included); 1 on drift; 2
+# when the script was not given what it needs (missing tool or key, endpoint
+# absent) — an operator to-do.
 
 set -euo pipefail
 
@@ -57,9 +63,17 @@ if [ "$(echo "$endpoints" | jq -r 'has("error")')" = "true" ]; then
   unusable "Stripe rejected the endpoint list: $(echo "$endpoints" | jq -r '.error.message')"
 fi
 
-# Select ONLY bex's endpoint. Every other product's configuration stays unread.
-endpoint="$(echo "$endpoints" | jq --arg url "$WEBHOOK_URL" '.data[] | select(.url==$url)')"
-[ -n "$endpoint" ] || unusable "no Stripe webhook endpoint is configured for $WEBHOOK_URL"
+# Select ONLY bex's endpoints. Every other product's configuration stays unread.
+receiver="${WEBHOOK_URL%%\?*}"
+bex_endpoints="$(echo "$endpoints" | jq -c --arg receiver "$receiver" '[.data[] | select((.url | split("?")[0]) == $receiver)]')"
+[ "$(echo "$bex_endpoints" | jq length)" -gt 0 ] || unusable "no Stripe webhook endpoint is configured for $receiver"
+enabled_count="$(echo "$bex_endpoints" | jq '[.[] | select(.status == "enabled")] | length')"
+if [ "$enabled_count" -gt 1 ]; then
+  echo "DRIFT: $enabled_count enabled endpoints deliver to $receiver ($(echo "$bex_endpoints" | jq -r '[.[] | select(.status == "enabled") | .url] | join(", ")')); bex-api holds one signing secret, so finish the rotation in docs/runbooks/stripe-billing-setup.md §5" >&2
+  fail "the Stripe webhook endpoints for $receiver are mid-rotation"
+fi
+# The enabled endpoint, else the one Stripe disabled (reported below).
+endpoint="$(echo "$bex_endpoints" | jq '(map(select(.status == "enabled")) + .)[0]')"
 
 status="$(echo "$endpoint" | jq -r '.status')"
 version="$(echo "$endpoint" | jq -r '.api_version // "account default"')"
@@ -86,15 +100,20 @@ if [ -n "$extra" ]; then
   problems=1
 fi
 
+# Versions read <date>.<release>; Stripe makes breaking changes only in a new
+# release, and stripe-go's own check compares only the release.
+release() { case "$1" in *.*) echo "${1#*.}" ;; *) echo "" ;; esac; }
 if [ "$version" != "$expected_version" ]; then
-  # Not fatal: the receiver logs and dispatches a mismatched version, and every
-  # handler re-reads its objects from Stripe by id rather than trusting the
-  # delivered payload. Still worth a human's attention.
-  echo "WARNING: endpoint api_version is '$version', SDK expects '$expected_version'" >&2
+  if [ -n "$(release "$version")" ] && [ "$(release "$version")" = "$(release "$expected_version")" ]; then
+    echo "NOTE: endpoint api_version is '$version', the SDK's is '$expected_version' — the same release, so this is skew: events dispatch normally, and rotating is optional (runbook §5)" >&2
+  else
+    echo "DRIFT: endpoint api_version '$version' is not in the SDK's release ('$expected_version'); rotate the endpoint (runbook §5) or pin stripe-go back" >&2
+    problems=1
+  fi
 fi
 
 if [ "$problems" -ne 0 ]; then
-  fail "the Stripe webhook endpoint for $WEBHOOK_URL has drifted from the code"
+  fail "the Stripe webhook endpoint for $receiver has drifted from the code"
 fi
 
-echo "OK: $WEBHOOK_URL is enabled and subscribes to exactly the $(echo "$expected_events" | wc -l | tr -d ' ') events bex handles (api_version $version)"
+echo "OK: $(echo "$endpoint" | jq -r .url) is enabled and subscribes to exactly the $(echo "$expected_events" | wc -l | tr -d ' ') events bex handles (api_version $version)"

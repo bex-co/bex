@@ -45,6 +45,8 @@ on:
       - "lego/Dockerfile"
       - "scripts/stripe-billing-*.sh"
       - "scripts/stripe-billing-setup.py"
+      # The endpoint-version test reads its §3 copies (w9/m1193).
+      - "docs/runbooks/stripe-billing-setup.md"
       - "scripts/stripe_billing_*.py"
       - "scripts/test_stripe_billing_*.py"
       - "scripts/lib/stripe-billing.sh"
@@ -120,6 +122,8 @@ on:
       - "lego/Dockerfile"
       - "scripts/stripe-billing-*.sh"
       - "scripts/stripe-billing-setup.py"
+      # The endpoint-version test reads its §3 copies (w9/m1193).
+      - "docs/runbooks/stripe-billing-setup.md"
       - "scripts/stripe_billing_*.py"
       - "scripts/test_stripe_billing_*.py"
       - "scripts/lib/stripe-billing.sh"

@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	stripe "github.com/stripe/stripe-go/v86"
 	"github.com/stripe/stripe-go/v86/webhook"
 
@@ -1008,28 +1010,70 @@ func TestStripeWebhookRejectsIncompatibleMode(t *testing.T) {
 	}
 }
 
-// A mismatched API version must NOT be rejected. Stripe never retries a 4xx, so
-// rejecting would silently and permanently drop every event the moment the
-// endpoint's pinned version drifts from the SDK's — including the
-// checkout.session.completed that is the sole writer of payment_method_bound_at.
-// Dispatching is safe because the handlers re-read every object from Stripe by
-// id and never trust the delivered payload's shape.
-func TestStripeWebhookDispatchesDespiteApiVersionMismatch(t *testing.T) {
-	secret := "whsec_test"
-	payload := []byte(`{"id":"evt_old_version","object":"event","api_version":"2020-08-27","created":1785196800,"livemode":false,"type":"invoice.payment_failed","data":{"object":{"id":"in_1","object":"invoice","livemode":false,"customer":"cus_1","parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_1","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"}}}}}}`)
-	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: secret, Timestamp: time.Now()})
-	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/stripe", strings.NewReader(string(payload)))
-	req.Header.Set("Stripe-Signature", signed.Header)
-	w := httptest.NewRecorder()
+// An API version other than the SDK's is never rejected: a rejection only
+// makes Stripe resend the same payload until it gives up, and the
+// checkout.session.completed that is the sole writer of payment_method_bound_at
+// would go with it. The version is judged by release, as stripe-go's own check
+// does: a later or earlier date in the SDK's release is skew and counts
+// result="skew", which pages nothing; another release, or a bare date from
+// before Stripe named releases, counts result="error", which pages
+// BillingWebhookDrift.
+func TestStripeWebhookJudgesTheAPIVersionByRelease(t *testing.T) {
+	sameRelease := "2026-06-24." + stripe.APIMajorVersion
+	if sameRelease == stripe.APIVersion {
+		sameRelease = "2026-01-28." + stripe.APIMajorVersion
+	}
+	for _, tc := range []struct {
+		name, version string
+		skew, errors  float64
+	}{
+		{"the SDK's version", stripe.APIVersion, 0, 0},
+		{"another date in the SDK's release", sameRelease, 1, 0},
+		{"another release", "2025-03-31.basil", 0, 1},
+		{"a version from before named releases", "2020-08-27", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret := "whsec_test"
+			payload := []byte(fmt.Sprintf(`{"id":"evt_version","object":"event","api_version":%q,"created":1785196800,"livemode":false,"type":"invoice.payment_failed","data":{"object":{"id":"in_1","object":"invoice","livemode":false,"customer":"cus_1","parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_1","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"}}}}}}`, tc.version))
+			signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: secret, Timestamp: time.Now()})
+			req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/stripe", strings.NewReader(string(payload)))
+			req.Header.Set("Stripe-Signature", signed.Header)
+			w := httptest.NewRecorder()
 
-	var got string
-	(&StripeWebhook{Secret: secret, ExpectedLivemode: false, OnLifecycle: func(_ context.Context, event *stripe.Event) error {
-		got = event.ID
-		return nil
-	}}).ServeHTTP(w, req)
+			metrics := NewMetrics(prometheus.NewRegistry())
+			var got string
+			(&StripeWebhook{Secret: secret, ExpectedLivemode: false, Metrics: metrics, OnLifecycle: func(_ context.Context, event *stripe.Event) error {
+				got = event.ID
+				return nil
+			}}).ServeHTTP(w, req)
 
-	if w.Code != http.StatusNoContent || got != "evt_old_version" {
-		t.Fatalf("version mismatch status=%d dispatched=%q, want 204 and a dispatch", w.Code, got)
+			if w.Code != http.StatusNoContent || got != "evt_version" {
+				t.Fatalf("version %q: status=%d dispatched=%q, want 204 and a dispatch", tc.version, w.Code, got)
+			}
+			if skew := testutil.ToFloat64(metrics.operations.WithLabelValues("webhook_version", "skew")); skew != tc.skew {
+				t.Errorf("version %q: webhook_version skew = %v, want %v", tc.version, skew, tc.skew)
+			}
+			if errs := testutil.ToFloat64(metrics.operations.WithLabelValues("webhook_version", "error")); errs != tc.errors {
+				t.Errorf("version %q: webhook_version error = %v, want %v", tc.version, errs, tc.errors)
+			}
+		})
+	}
+}
+
+func TestAPIReleaseIsTheNameAfterTheDate(t *testing.T) {
+	for version, want := range map[string]string{
+		"2026-08-26.dahlia": "dahlia",
+		"2026-11-18.endive": "endive",
+		// Versions from before Stripe named releases carry none.
+		"2020-08-27": "",
+		"":           "",
+	} {
+		if got := apiRelease(version); got != want {
+			t.Errorf("apiRelease(%q) = %q, want %q", version, got, want)
+		}
+	}
+	if apiRelease(stripe.APIVersion) != stripe.APIMajorVersion {
+		t.Fatalf("stripe.APIVersion %q is not in stripe.APIMajorVersion %q", stripe.APIVersion, stripe.APIMajorVersion)
 	}
 }
 
@@ -1323,6 +1367,66 @@ func TestStripeCompleteCheckoutSessionRejectsAuthoritativeOpenSession(t *testing
 	}
 	if len(stub.hits) != 1 {
 		t.Fatalf("open Checkout caused additional Stripe calls: %v", stub.hits)
+	}
+}
+
+// The Stripe account is shared with other products, so their Checkout
+// Sessions reach bex's endpoint too (four live payment sessions failed 6–7
+// times each between 2026-11-30 and 2026-12-15, paging BillingWebhookRejected
+// every time). One without bex's workspace metadata is acknowledged with a 2xx
+// and counted, after one read and no write; failing it only made Stripe retry
+// it for three days.
+func TestStripeWebhookAcknowledgesAnotherProductsCheckoutSession(t *testing.T) {
+	c, stub := newStripeTest(t, func(method, path string) (int, string) {
+		if method == http.MethodGet && path == "/v1/checkout/sessions/cs_test_shop" {
+			return 200, `{"id":"cs_test_shop","object":"checkout.session","mode":"payment","status":"complete","livemode":false,"customer":"cus_shopper","payment_intent":"pi_1","metadata":{"order":"1042"}}`
+		}
+		return 500, `{"error":{"type":"api_error","message":"must not touch"}}`
+	})
+	metrics := NewMetrics(prometheus.NewRegistry())
+	c.metrics = metrics
+	secret := "whsec_test"
+	payload := []byte(fmt.Sprintf(`{"id":"evt_shop","object":"event","api_version":%q,"livemode":false,"type":"checkout.session.completed","data":{"object":{"id":"cs_test_shop","object":"checkout.session","livemode":false}}}`, stripe.APIVersion))
+	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: secret, Timestamp: time.Now()})
+	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/stripe", strings.NewReader(string(payload)))
+	req.Header.Set("Stripe-Signature", signed.Header)
+	w := httptest.NewRecorder()
+	(&StripeWebhook{Secret: secret, OnCheckoutCompleted: c.CompleteCheckoutSession, Metrics: metrics}).ServeHTTP(w, req)
+
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("another product's session: status=%d body=%s, want 204", w.Code, w.Body.String())
+	}
+	if got := testutil.ToFloat64(metrics.operations.WithLabelValues("webhook_checkout", "foreign")); got != 1 {
+		t.Errorf("webhook_checkout foreign = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.operations.WithLabelValues("webhook_handler", "error")); got != 0 {
+		t.Errorf("webhook_handler error = %v, want 0", got)
+	}
+	if len(stub.hits) != 1 {
+		t.Fatalf("another product's session caused Stripe calls beyond the re-read: %v", stub.hits)
+	}
+}
+
+// Only a session in the billing environment can be another product's: one the
+// re-read shows in the other mode still fails as before, metadata or not.
+func TestStripeCompleteCheckoutSessionRejectsASessionFromTheOtherMode(t *testing.T) {
+	c, stub := newStripeTest(t, func(method, path string) (int, string) {
+		if method == http.MethodGet && path == "/v1/checkout/sessions/cs_live_shop" {
+			return 200, `{"id":"cs_live_shop","object":"checkout.session","mode":"payment","status":"complete","livemode":true,"metadata":{}}`
+		}
+		return 500, `{"error":{"type":"api_error","message":"must not touch"}}`
+	})
+	metrics := NewMetrics(prometheus.NewRegistry())
+	c.metrics = metrics
+	err := c.CompleteCheckoutSession(context.Background(), &stripe.CheckoutSession{ID: "cs_live_shop"})
+	if err == nil || !IsInputError(err) || !strings.Contains(err.Error(), "not a completed setup session in the billing environment") {
+		t.Fatalf("other-mode session error = %v, want the billing-environment input error", err)
+	}
+	if got := testutil.ToFloat64(metrics.operations.WithLabelValues("webhook_checkout", "foreign")); got != 0 {
+		t.Errorf("webhook_checkout foreign = %v, want 0 for a session in the other mode", got)
+	}
+	if len(stub.hits) != 1 {
+		t.Fatalf("other-mode session caused additional Stripe calls: %v", stub.hits)
 	}
 }
 
