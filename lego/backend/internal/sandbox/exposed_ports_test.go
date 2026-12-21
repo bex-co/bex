@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/graphql-go/graphql"
 )
 
 // w22/m939: Render's sandbox ports API on the Service and its three surfaces.
@@ -538,6 +540,18 @@ func TestPortRefusalsCarryRendersCodes(t *testing.T) {
 			t.Errorf("%s %s of a missing sandbox = %d %s, want 404 sandbox_ingress_not_found", route.method, route.path, rec.Code, rec.Body)
 		}
 	}
+	// Another member's sandbox, which the caller may not see: "isn't visible
+	// to the caller" is the same 404.
+	hidden := "sbx-d4mvfo6vpot3h9ff2bbb"
+	f.os.add("os-other", "Running", f.now.Add(-time.Minute), "900", map[string]string{metadataPublicID: hidden, metadataOwner: "id-b"})
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/ports"}, {http.MethodGet, "/ports/8080"}, {http.MethodPut, "/ports/8080"}, {http.MethodDelete, "/ports/8080"},
+	} {
+		rec := f.do(route.method, "/v1/sandboxes/"+hidden+route.path+"?ownerId=tea-a")
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != "sandbox_ingress_not_found" {
+			t.Errorf("%s %s of another member's sandbox = %d %s, want 404 sandbox_ingress_not_found", route.method, route.path, rec.Code, rec.Body)
+		}
+	}
 	// A terminated one: "has terminated" is the same 404.
 	if rec := f.do(http.MethodPost, "/v1/sandboxes/"+portsTestSbx+"/terminate?ownerId=tea-a"); rec.Code != http.StatusNoContent {
 		t.Fatalf("terminate = %d %s", rec.Code, rec.Body)
@@ -551,11 +565,16 @@ func TestPortRefusalsCarryRendersCodes(t *testing.T) {
 		}
 	}
 
-	// GraphQL and MCP carry the same codes.
-	gql := newGQLDriver(t, f.svc)
+	// GraphQL, in code and errorCode, and MCP carry the same codes.
 	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
-	if got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": missing}); got.Code != "sandbox_ingress_not_found" {
-		t.Errorf("GraphQL expose on a missing sandbox = %+v", got)
+	if code, errorCode := gqlErrorCodes(t, f.svc, `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": missing}); code != "sandbox_ingress_not_found" || errorCode != code {
+		t.Errorf("GraphQL expose on a missing sandbox = code %q, errorCode %q", code, errorCode)
+	}
+	if code, errorCode := gqlErrorCodes(t, f.svc, `mutation($id: String!) { hideSandboxPort(id: $id, port: 8080, ownerId: "tea-a") }`, map[string]any{"id": hidden}); code != "sandbox_ingress_not_found" || errorCode != code {
+		t.Errorf("GraphQL hide on another member's sandbox = code %q, errorCode %q", code, errorCode)
+	}
+	if code, errorCode := gqlErrorCodes(t, f.svc, `mutation($id: String!) { hideSandboxPort(id: $id, port: 65536, ownerId: "tea-a") }`, map[string]any{"id": missing}); code != "invalid_port" || errorCode != code {
+		t.Errorf("GraphQL hide of port 65536 = code %q, errorCode %q", code, errorCode)
 	}
 	if got := mcpd.call("list_sandbox_ports", map[string]any{"id": missing}); got.Code != "sandbox_ingress_not_found" {
 		t.Errorf("MCP list on a missing sandbox = %+v", got)
@@ -573,12 +592,67 @@ func TestPortRefusalsCarryRendersCodes(t *testing.T) {
 			t.Errorf("%s with the store down = %d %s, want 503 port_routing_unavailable", method, rec.Code, rec.Body)
 		}
 	}
-	gql = newGQLDriver(t, g.svc)
-	if got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": portsTestSbx}); got.Code != "port_routing_unavailable" {
-		t.Errorf("GraphQL expose with the store down = %+v", got)
+	if code, errorCode := gqlErrorCodes(t, g.svc, `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { url } }`, map[string]any{"id": portsTestSbx}); code != "port_routing_unavailable" || errorCode != code {
+		t.Errorf("GraphQL expose with the store down = code %q, errorCode %q", code, errorCode)
 	}
 	mcpd = mcpDriver{t: t, client: mcpClient(t, g.svc)}
 	if got := mcpd.call("hide_sandbox_port", map[string]any{"id": portsTestSbx, "port": 8080}); got.Code != "port_routing_unavailable" {
 		t.Errorf("MCP hide with the store down = %+v", got)
+	}
+}
+
+// gqlErrorCodes runs a GraphQL operation that must be refused and returns its
+// extensions' code and errorCode, the one Render's dashboard reads.
+func gqlErrorCodes(t *testing.T, svc *Service, query string, vars map[string]any) (code, errorCode string) {
+	t.Helper()
+	res := graphql.Do(graphql.Params{Schema: newGQLDriver(t, svc).schema, RequestString: query, VariableValues: vars, Context: callerCtx()})
+	if len(res.Errors) == 0 {
+		t.Fatalf("%s answered %v, want a refusal", query, res.Data)
+	}
+	code, _ = res.Errors[0].Extensions["code"].(string)
+	errorCode, _ = res.Errors[0].Extensions["errorCode"].(string)
+	return code, errorCode
+}
+
+// w6/298: a create's exposedPorts that Render's sandboxPorts schema refuses
+// (more than 10, a protocol other than tcp, a port outside 1-65535, a repeat)
+// is 400 invalid_port on REST, GraphQL (code and errorCode) and MCP alike, and
+// starts nothing. More than 10 is this 400, not the expose's 409.
+func TestCreatePortRefusalsAreInvalidPortOnEverySurface(t *testing.T) {
+	f := newExposedPortsFixture(t, "")
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	eleven := make([]any, 0, MaxExposedPorts+1)
+	for port := range MaxExposedPorts + 1 {
+		eleven = append(eleven, map[string]any{"protocol": "tcp", "port": 3000 + port})
+	}
+	tcp := func(port int) map[string]any { return map[string]any{"protocol": "tcp", "port": port} }
+	for name, ports := range map[string][]any{
+		"eleven ports": eleven,
+		"udp":          {map[string]any{"protocol": "udp", "port": 8080}},
+		"port 0":       {tcp(0)},
+		"port 65536":   {tcp(65536)},
+		"a port twice": {tcp(8080), tcp(8080)},
+	} {
+		body, err := json.Marshal(map[string]any{"exposedPorts": ports})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		f.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", bytes.NewReader(body)).WithContext(callerCtx()))
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest || code != CodeSandboxPortInvalid {
+			t.Errorf("REST create with %s = %d %s, want 400 %s", name, rec.Code, rec.Body, CodeSandboxPortInvalid)
+		}
+		code, errorCode := gqlErrorCodes(t, f.svc, `mutation($p: [SandboxPortInput!]) { createSandbox(exposedPorts: $p) { id } }`, map[string]any{"p": ports})
+		if code != CodeSandboxPortInvalid || errorCode != CodeSandboxPortInvalid {
+			t.Errorf("GraphQL create with %s = code %q, errorCode %q, want %s", name, code, errorCode, CodeSandboxPortInvalid)
+		}
+		if got := mcpd.call("spawn_sandbox", map[string]any{"exposedPorts": ports}); got.Code != CodeSandboxPortInvalid {
+			t.Errorf("MCP spawn with %s = %+v, want %s", name, got, CodeSandboxPortInvalid)
+		}
+	}
+	f.os.mu.Lock()
+	defer f.os.mu.Unlock()
+	if len(f.os.boxes) != 0 {
+		t.Errorf("the refused creates started %d sandboxes", len(f.os.boxes))
 	}
 }

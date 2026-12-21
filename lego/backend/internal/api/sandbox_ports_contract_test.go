@@ -455,3 +455,45 @@ func TestSDKPortsCallsAreServed(t *testing.T) {
 		t.Errorf("an expose of port 0 = %d %s, want 400 invalid_port", invalid.Code, invalid.Body)
 	}
 }
+
+// w6/298: a create whose exposedPorts breaks Render's sandboxPorts schema is
+// Render's 400 invalid_port ("exposed_ports lists more than 10 ports, or an
+// entry has a protocol other than tcp, a missing port or one outside 1-65535,
+// or a port that another entry repeats"). The Render request gate refuses the
+// list before the Service, so it answers with the Service's words, not a bare
+// 400 without a code, and nothing is created. More than 10 is this 400, not
+// the expose's 409 port_limit_exceeded.
+func TestCreateSandboxRefusesMalformedExposedPortsWithInvalidPort(t *testing.T) {
+	handler := portsServer(t)
+	eleven := make([]string, 0, sandbox.MaxExposedPorts+1)
+	for port := range sandbox.MaxExposedPorts + 1 {
+		eleven = append(eleven, fmt.Sprintf(`{"protocol":"tcp","port":%d}`, 3000+port))
+	}
+	for _, tc := range []struct{ name, ports, message string }{
+		{"eleven ports", "[" + strings.Join(eleven, ",") + "]", "at most 10 ports; 11 were given"},
+		{"udp", `[{"protocol":"udp","port":8080}]`, `protocol "udp" is not supported`},
+		{"a missing port", `[{"protocol":"tcp"}]`, "port 0 is outside the supported range"},
+		{"port 0", `[{"protocol":"tcp","port":0}]`, "port 0 is outside the supported range"},
+		{"port 65536", `[{"protocol":"tcp","port":65536}]`, "port 65536 is outside the supported range"},
+		{"a port twice", `[{"protocol":"tcp","port":8080},{"protocol":"tcp","port":8080}]`, "port 8080 is listed more than once"},
+		{"a missing protocol", `[{"port":8080}]`, "exposedPorts must list at most 10 entries"},
+		{"a port that is no integer", `[{"protocol":"tcp","port":"8080"}]`, "exposedPorts must list at most 10 entries"},
+	} {
+		rec := do(t, handler, http.MethodPost, "/v1/sandboxes", testToken, `{"ownerId":"tea-bex","exposedPorts":`+tc.ports+`}`)
+		var body struct{ Code, Message string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusBadRequest ||
+			body.Code != sandbox.CodeSandboxPortInvalid || !strings.Contains(body.Message, tc.message) {
+			t.Errorf("create with %s = %d %s, want 400 %s saying %q", tc.name, rec.Code, rec.Body, sandbox.CodeSandboxPortInvalid, tc.message)
+		}
+	}
+	listed := do(t, handler, http.MethodGet, "/v1/sandboxes?ownerId=tea-bex", testToken, "")
+	if listed.Code != http.StatusOK || strings.Contains(listed.Body.String(), `"id":"sbx-`) {
+		t.Errorf("after the refused creates the list = %d %s, want no sandbox", listed.Code, listed.Body)
+	}
+	if ok := do(t, handler, http.MethodPost, "/v1/sandboxes", testToken, `{"ownerId":"tea-bex","exposedPorts":[{"protocol":"tcp","port":8080}]}`); ok.Code != http.StatusCreated {
+		t.Errorf("a create with one tcp port = %d %s, want 201", ok.Code, ok.Body)
+	}
+	if listed := do(t, handler, http.MethodGet, "/v1/sandboxes?ownerId=tea-bex", testToken, ""); !strings.Contains(listed.Body.String(), `"id":"sbx-`) {
+		t.Errorf("after a create the list = %d %s, want the sandbox", listed.Code, listed.Body)
+	}
+}

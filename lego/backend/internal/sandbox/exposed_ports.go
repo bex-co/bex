@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -140,6 +141,26 @@ func validatePort(port int) error {
 // InvalidPortError is portOutOfRange for the REST schema gate, which refuses a
 // path's port outside 1-65535 before the verbs run.
 func InvalidPortError(port any) error { return portOutOfRange(port) }
+
+// InvalidExposedPortsError is a create's invalid_port for the REST schema
+// gate, which refuses an exposedPorts that breaks Render's sandboxPorts schema
+// before the Service reads it (w6/298). Render answers every such list with
+// invalid_port. A list that decodes gets the Service's own refusal, so REST
+// words it as GraphQL and MCP do; one the Service would take (an entry with
+// no protocol, which Render's schema requires) or that does not decode is
+// refused with the schema's rule.
+func InvalidExposedPortsError(value any) error {
+	var req []PortRequest
+	if raw, err := json.Marshal(value); err == nil && json.Unmarshal(raw, &req) == nil {
+		if _, err := createPorts(req); err != nil {
+			return err
+		}
+	}
+	return core.NewBadRequestError(CodeSandboxPortInvalid,
+		fmt.Sprintf("exposedPorts must list at most %d entries of {\"protocol\": %q, \"port\": %d-%d}, each port once",
+			MaxExposedPorts, PortProtocolTCP, sandboxhost.MinPort, sandboxhost.MaxPort),
+		map[string]any{"field": "exposedPorts", "limit": MaxExposedPorts})
+}
 
 // portOutOfRange is the 400 for a port path or field that is not a port from
 // MinPort to MaxPort, quoting what the caller sent: a number, or a path

@@ -1351,8 +1351,8 @@ type renderOperationRefusal struct {
 // renderOperationRefusals are per-operation overrides for field names whose
 // meaning differs by operation: the Service's own refusal, so REST answers
 // what GraphQL and MCP do (w8/312). The gate refuses create-sandbox's
-// over-long name, the list routes' unknown status and a snapshot capture's
-// malformed fields before the Service, a Key Value's maxmemoryPolicy or
+// over-long name and malformed exposedPorts, the list routes' unknown status
+// and a snapshot capture's malformed fields before the Service, a Key Value's maxmemoryPolicy or
 // persistenceMode outside the enum, a Postgres or Key Value plan outside it,
 // which the Service answers with the plans to choose from (w32/121), and a
 // deploy's deployMode or clearCache outside theirs (w37/m978).
@@ -1360,6 +1360,8 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-sandbox": {
 		"name":         {constraint: "maxLength", refuse: func(string, any) error { return sandbox.InvalidSandboxNameError() }},
 		"snapshotName": {refuse: func(string, any) error { return sandbox.InvalidSnapshotNameError("snapshotName") }},
+		// Render's invalid_port for every exposedPorts its schema refuses (w6/298).
+		"exposedPorts": {refuse: func(_ string, value any) error { return sandbox.InvalidExposedPortsError(value) }},
 	},
 	"list-sandbox-groups": {"limit": {refuse: refuseInvalidLimit}},
 	"list-sandbox-builds": {
