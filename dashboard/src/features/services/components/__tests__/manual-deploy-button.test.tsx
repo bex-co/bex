@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
 import type { ServiceView } from "@/features/services/types";
@@ -622,8 +622,10 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
   };
   const SHA = "f3284af44e2f00fbfe2b2f10f04ae5243e1e2bdf";
 
-  async function openCommitDialog(service: ServiceView) {
-    const user = userEvent.setup();
+  async function openCommitDialog(
+    service: ServiceView,
+    user = userEvent.setup(),
+  ) {
     render(<ManualDeployButton service={service} pending={false} />);
     await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
     await user.click(screen.getByText("Deploy a specific commit"));
@@ -714,69 +716,110 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
     expect(lookedUp).toEqual([]);
   });
 
-  it.each([
-    ["a short SHA", "f3284af", "f3284af"],
-    ["a full SHA", SHA, SHA],
-    [
-      "a commit URL",
-      `https://github.com/bex-co/bex/commit/${SHA}?diff=split`,
-      SHA,
-    ],
-  ])(
-    "looks %s up when no listed commit has it, and deploys what it finds",
-    async (_kind, typed, ref) => {
-      trigger.mockResolvedValue("dep-pin-2");
-      lookupAnswers = { [ref]: { commit: commitFixture(SHA, "Found it") } };
-      const user = await openCommitDialog(svc(repo));
-      await user.type(screen.getByLabelText("Commit SHA"), typed);
-      const found = await screen.findByRole("radio", { name: /Found it/ });
-      expect(lookedUp).toEqual([ref]);
-      await user.click(found);
-      await user.click(screen.getByRole("button", { name: "Deploy commit" }));
-      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
-        commitId: SHA,
-        disableAutoDeploy: true,
+  // A SHA, URL or ref is looked up once typing rests for use-commit-picker's
+  // LOOKUP_DEBOUNCE_MS. These tests freeze the clock and move it themselves,
+  // so a CPU stall mid-typing cannot settle a prefix ("f3284a") into a lookup
+  // of its own, and the lookup is pinned to the moment typing has rested.
+  describe("once typing rests", () => {
+    const LOOKUP_DEBOUNCE_MS = 500;
+    let user: ReturnType<typeof userEvent.setup>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Testing Library settles each user action, and each findBy*, on a 0 ms
+      // timer it advances only on a clock it takes for Jest's.
+      vi.stubGlobal("jest", { advanceTimersByTime: vi.advanceTimersByTime });
+      user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    function rest(ms: number) {
+      act(() => {
+        vi.advanceTimersByTime(ms);
       });
-    },
-  );
+    }
 
-  it("shows Render's sentence for each search that finds nothing", async () => {
-    const user = await openCommitDialog(svc(repo));
-    const search = screen.getByLabelText("Commit SHA");
+    /** Types text, and checks ref is looked up only once typing has rested. */
+    async function typeUntilLookedUp(
+      search: HTMLElement,
+      text: string,
+      ref: string,
+    ) {
+      const before = [...lookedUp];
+      await user.type(search, text);
+      rest(LOOKUP_DEBOUNCE_MS - 1);
+      expect(lookedUp).toEqual(before);
+      rest(1);
+      expect(lookedUp).toEqual([...before, ref]);
+    }
 
-    await user.type(search, "no such words");
-    expect(await screen.findByTestId("commit-picker-status")).toHaveTextContent(
-      "No recent commit on main matches “no such words”. Search a SHA to find an older commit.",
+    it.each([
+      ["a short SHA", "f3284af", "f3284af"],
+      ["a full SHA", SHA, SHA],
+      [
+        "a commit URL",
+        `https://github.com/bex-co/bex/commit/${SHA}?diff=split`,
+        SHA,
+      ],
+    ])(
+      "looks %s up when no listed commit has it, and deploys what it finds",
+      async (_kind, typed, ref) => {
+        trigger.mockResolvedValue("dep-pin-2");
+        lookupAnswers = { [ref]: { commit: commitFixture(SHA, "Found it") } };
+        await openCommitDialog(svc(repo), user);
+        await typeUntilLookedUp(
+          screen.getByLabelText("Commit SHA"),
+          typed,
+          ref,
+        );
+        await user.click(screen.getByRole("radio", { name: /Found it/ }));
+        await user.click(screen.getByRole("button", { name: "Deploy commit" }));
+        expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
+          commitId: SHA,
+          disableAutoDeploy: true,
+        });
+      },
     );
-    await user.click(screen.getByRole("button", { name: "Reset search" }));
-    expect(search).toHaveValue("");
-    expect(search).toHaveFocus();
 
-    await user.type(search, "deadbee");
-    expect(
-      await screen.findByText(/No commit matches/, undefined, {
-        timeout: 2000,
-      }),
-    ).toHaveTextContent("No commit matches deadbee.");
-    await user.clear(search);
+    it("shows Render's sentence for each search that finds nothing", async () => {
+      await openCommitDialog(svc(repo), user);
+      const search = screen.getByLabelText("Commit SHA");
 
-    await user.type(search, "https://github.com/bex-co/bex/pull/12");
-    expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
-      "That link isn't a commit. Paste a commit URL.",
-    );
-    await user.clear(search);
+      await user.type(search, "no such words");
+      expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
+        "No recent commit on main matches “no such words”. Search a SHA to find an older commit.",
+      );
+      await user.click(screen.getByRole("button", { name: "Reset search" }));
+      expect(search).toHaveValue("");
+      expect(search).toHaveFocus();
 
-    lookupAnswers = { cafe123: { commit: null, error: new Error("down") } };
-    await user.type(search, "cafe123");
-    expect(
-      await screen.findByText(/Couldn't look up/, undefined, { timeout: 2000 }),
-    ).toHaveTextContent("Couldn't look up cafe123.");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(lookupRefetch).toHaveBeenCalledOnce();
-    expect(
-      screen.getByRole("button", { name: "Deploy commit" }),
-    ).toBeDisabled();
-    expect(trigger).not.toHaveBeenCalled();
+      await typeUntilLookedUp(search, "deadbee", "deadbee");
+      expect(screen.getByText(/No commit matches/)).toHaveTextContent(
+        "No commit matches deadbee.",
+      );
+      await user.clear(search);
+
+      await user.type(search, "https://github.com/bex-co/bex/pull/12");
+      expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
+        "That link isn't a commit. Paste a commit URL.",
+      );
+      await user.clear(search);
+
+      lookupAnswers = { cafe123: { commit: null, error: new Error("down") } };
+      await typeUntilLookedUp(search, "cafe123", "cafe123");
+      expect(screen.getByText(/Couldn't look up/)).toHaveTextContent(
+        "Couldn't look up cafe123.",
+      );
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(lookupRefetch).toHaveBeenCalledOnce();
+      expect(
+        screen.getByRole("button", { name: "Deploy commit" }),
+      ).toBeDisabled();
+      expect(trigger).not.toHaveBeenCalled();
+    });
   });
 
   it("offers Retry when the latest commits cannot load, and says when the branch has none", async () => {

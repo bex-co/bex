@@ -43,7 +43,7 @@
 ## Inbox
 
 - [x] **012** — **DONE 2026-12-21** — [Deflake `TestAppTailDropsAnInstancesExcessAsHistoryDoes` by reusing `sinceStream` and requiring non-nil `read` in `settledTail`](done/012.md) (~20m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 6), independently verified & reproduced 3/5 under `-race` at `c6e56ff350`
-- [ ] **013** — [Deflake debounced commit-lookup tests in `manual-deploy-button.test.tsx` with frozen fake timers](013.md) (~25m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 7), independently verified at `c6e56ff350`
+- [x] **013** — **DONE 2026-12-21** — [Deflake debounced commit-lookup tests in `manual-deploy-button.test.tsx` with frozen fake timers](done/013.md) (~25m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 7), independently verified at `c6e56ff350`
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
