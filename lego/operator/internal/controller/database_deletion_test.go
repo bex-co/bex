@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +386,109 @@ func TestDatabaseDeletionDoesNotStampStalledInWindow(t *testing.T) {
 	}
 	if cond := meta.FindStatusCondition(current.Status.Conditions, conditionDeletionStalled); cond != nil {
 		t.Fatalf("healthy in-progress deletion stamped DeletionStalled: %+v", cond)
+	}
+}
+
+// TestDatabaseDeletionPurgesWhatADowngradeLeftBehind is w5/222: on Render a
+// deleted database's backups and exports go with it. A downgrade to Free turns
+// BackupsEnabled off but leaves the archive (pinned by status.backupServerName)
+// and the logical exports in the store, so deleting the database still runs
+// the purge, logical exports included, and the workspace's backup credential
+// the purge runs with is deleted only after it. A database that never had
+// backups or exports starts no purge.
+func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
+	const tenant, source, secretName = "tea-00000000000000000222", "default", "bex-db-backup-s3"
+	for _, tc := range []struct {
+		name      string
+		status    appv1alpha1.DatabaseStatus
+		wantPurge bool
+	}{
+		{name: "downgraded to Free", status: appv1alpha1.DatabaseStatus{BackupServerName: tenant + "-dpg-gone-pg17"}, wantPurge: true},
+		{name: "exports only", status: appv1alpha1.DatabaseStatus{Exports: []appv1alpha1.DatabaseExportStatus{
+			{ID: "exp-c185th5c2rvvnhbfiltg", Phase: appv1alpha1.DatabaseExportAvailable},
+		}}, wantPurge: true},
+		{name: "never backed up"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			_ = clientgoscheme.AddToScheme(scheme)
+			_ = appv1alpha1.AddToScheme(scheme)
+			scheme.AddKnownTypeWithName(cnpgClusterGVK, &unstructured.Unstructured{})
+			scheme.AddKnownTypeWithName(barmanCloudObjectStoreGVK, &unstructured.Unstructured{})
+			now := metav1.Now()
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "dpg-gone", Namespace: tenant, UID: "uid-dpg-gone", Labels: map[string]string{labelWorkspace: tenant},
+					Finalizers: []string{dbFinalizer}, DeletionTimestamp: &now,
+				},
+				Spec:   appv1alpha1.DatabaseSpec{Plan: "free"},
+				Status: tc.status,
+			}
+			credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant,
+				Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount}}}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, credential).
+				WithStatusSubresource(&appv1alpha1.Database{}, &batchv1.Job{}).Build()
+			r := &DatabaseReconciler{Client: cl, Scheme: scheme, BackupSourceNamespace: source, Backup: BackupStore{
+				DestinationPath: "s3://backups/postgres", EndpointURL: "https://s3.example", S3Secret: secretName,
+			}}
+			nn := client.ObjectKeyFromObject(db)
+			req := reconcile.Request{NamespacedName: nn}
+			desired := r.dbBackupPurgeJob(db)
+			credentialPresent := func() bool {
+				t.Helper()
+				err := cl.Get(ctx, client.ObjectKeyFromObject(credential), &corev1.Secret{})
+				if err != nil && !apierrors.IsNotFound(err) {
+					t.Fatal(err)
+				}
+				return err == nil
+			}
+
+			if _, err := r.Reconcile(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+			var job batchv1.Job
+			jobErr := cl.Get(ctx, client.ObjectKeyFromObject(desired), &job)
+			if !tc.wantPurge {
+				if !apierrors.IsNotFound(jobErr) {
+					t.Fatalf("a database with nothing in the store started a purge Job: %v", jobErr)
+				}
+				if err := cl.Get(ctx, nn, &appv1alpha1.Database{}); !apierrors.IsNotFound(err) {
+					t.Fatalf("a database with nothing to purge was not released: %v", err)
+				}
+				return
+			}
+			if jobErr != nil {
+				t.Fatalf("no purge Job for a database whose archive outlived its backups: %v", jobErr)
+			}
+			prefixes := strings.Fields(purgeJobEnv(&job)["PREFIXES"])
+			for _, want := range []string{tenant + "-dpg-gone", tenant + "-dpg-gone-pg17", "logical-exports/" + tenant + "-dpg-gone"} {
+				if !slices.Contains(prefixes, want) {
+					t.Errorf("purge PREFIXES %v miss %q: it would stay in the store", prefixes, want)
+				}
+			}
+			if !credentialPresent() {
+				t.Fatal("the backup credential was deleted before the purge that needs it ran")
+			}
+			if err := cl.Get(ctx, nn, &appv1alpha1.Database{}); err != nil {
+				t.Fatalf("the Database was released before its purge completed: %v", err)
+			}
+
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			if err := cl.Status().Update(ctx, &job); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if _, err := r.Reconcile(ctx, req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cl.Get(ctx, nn, &appv1alpha1.Database{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("the Database survived its completed purge: %v", err)
+			}
+			if credentialPresent() {
+				t.Fatal("the workspace's last Database is gone and its backup credential stayed")
+			}
+		})
 	}
 }

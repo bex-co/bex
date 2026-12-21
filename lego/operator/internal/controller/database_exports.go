@@ -42,6 +42,9 @@ const (
 	maxConcurrentExportsPerDB = 3
 	// exportWorkVolumeSize bounds the disk-backed work volume each pg_dump Job uses.
 	exportWorkVolumeSize = 20 * (1 << 30) // 20 GiB
+	// logicalExportsPrefix is where every logical export lives below the backup
+	// destination, one prefix per database archive base (logicalExportObjectKey).
+	logicalExportsPrefix = "logical-exports"
 )
 
 // cnpgExportImages pins every Postgres major a tenant may request for the
@@ -329,7 +332,7 @@ func exportFilename(created time.Time) string {
 }
 
 func logicalExportObjectKey(destination string, db *appv1alpha1.Database, exportID, filename string) string {
-	return strings.TrimRight(destination, "/") + "/logical-exports/" +
+	return strings.TrimRight(destination, "/") + "/" + logicalExportsPrefix + "/" +
 		databaseArchiveBase(db.Namespace, db.Name) + "/" + exportID + "/" + filename
 }
 

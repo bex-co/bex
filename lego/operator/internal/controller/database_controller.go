@@ -402,12 +402,14 @@ func databaseBackupServerNames(db *appv1alpha1.Database) (current, target string
 // databaseArchivePrefixes lists every archive prefix a Database may own, so the
 // delete-time purge clears its own history and nothing else's: the generation it
 // is archiving into right now (the status pin, which is authoritative even when
-// it predates the current derivation) plus every per-major generation of its
-// archive base. Order is stable and the result is deduplicated.
+// it predates the current derivation), every per-major generation of its
+// archive base, and its logical exports (logicalExportObjectKey): on Render a
+// deleted database's backups and exports go with it (w5/222). Order is stable
+// and the result is deduplicated.
 func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 	base := databaseArchiveBase(db.Namespace, db.Name)
-	prefixes := make([]string, 0, len(dbArchiveMajors)+2)
-	seen := make(map[string]bool, len(dbArchiveMajors)+2)
+	prefixes := make([]string, 0, len(dbArchiveMajors)+3)
+	seen := make(map[string]bool, len(dbArchiveMajors)+3)
 	add := func(p string) {
 		if p == "" || seen[p] {
 			return
@@ -420,7 +422,18 @@ func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 		add(versionedBackupServerName(base, major))
 	}
 	add(db.Status.BackupServerName)
+	if base != "" { // an empty base would name every database's exports
+		add(logicalExportsPrefix + "/" + base)
+	}
 	return prefixes
+}
+
+// databaseHasArchive reports whether the backup store may hold anything of
+// this Database's. A downgrade to Free turns BackupsEnabled off but leaves the
+// archive it wrote, and the status pin and export records with it, so those
+// count too; a database that never had backups or exports has nothing to purge.
+func databaseHasArchive(db *appv1alpha1.Database) bool {
+	return db.Status.BackupsEnabled || db.Status.BackupServerName != "" || len(db.Status.Exports) > 0
 }
 
 // barmanCloudPlugin builds the CNPG-I reference used for both a Cluster's WAL
@@ -2993,8 +3006,9 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 				return ctrl.Result{}, err
 			}
 		}
-		// Cluster is gone: run and observe the persisted barman S3 purge Job.
-		if db.Status.BackupsEnabled && r.Backup.configured() {
+		// Cluster is gone: run and observe the persisted S3 purge Job, before
+		// deleteLastTenantBackupStore removes the credential it runs with.
+		if databaseHasArchive(db) && r.Backup.configured() {
 			job := r.dbBackupPurgeJob(db)
 			done, err := reconcileCleanupJob(ctx, r.Client, db, job, annotDBBackupPurgeComplete)
 			if err != nil {
@@ -3103,8 +3117,9 @@ func (r *DatabaseReconciler) dbDeletionPending(ctx context.Context, db *appv1alp
 }
 
 // dbBackupPurgeJob constructs the durable terminal Job that recursively deletes
-// the database's own barman object-store prefixes — its archive base, every
-// per-major generation of it, and the generation it is currently archiving into.
+// the database's own object-store prefixes (databaseArchivePrefixes): its
+// barman archive base, every per-major generation of it, the generation it is
+// currently archiving into, and its logical exports.
 func (r *DatabaseReconciler) dbBackupPurgeJob(db *appv1alpha1.Database) *batchv1.Job {
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)

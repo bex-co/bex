@@ -122,7 +122,7 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 	if slices.Contains(prefixes, "dpg-orders") {
 		t.Error("purge set contains the bare name — it would erase another workspace's live archive")
 	}
-	for _, want := range []string{"tea-ws1-dpg-orders", "tea-ws1-dpg-orders-pg17", "tea-ws1-dpg-orders-pg18"} {
+	for _, want := range []string{"tea-ws1-dpg-orders", "tea-ws1-dpg-orders-pg17", "tea-ws1-dpg-orders-pg18", "logical-exports/tea-ws1-dpg-orders"} {
 		if !slices.Contains(prefixes, want) {
 			t.Errorf("purge set missing %q: %v — a generation would be left behind", want, prefixes)
 		}
@@ -146,9 +146,21 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 	got := strings.Fields(purgeJobEnv(r.dbBackupPurgeJob(legacy))["PREFIXES"])
 	// One generation per major a database can ever have archived on, 19 among
 	// them since w3/m748.
-	want := []string{"dpg-orders", "dpg-orders-pg13", "dpg-orders-pg14", "dpg-orders-pg15", "dpg-orders-pg16", "dpg-orders-pg17", "dpg-orders-pg18", "dpg-orders-pg19"}
+	// Its logical exports go too (w5/222).
+	want := []string{"dpg-orders", "dpg-orders-pg13", "dpg-orders-pg14", "dpg-orders-pg15", "dpg-orders-pg16", "dpg-orders-pg17", "dpg-orders-pg18", "dpg-orders-pg19", "logical-exports/dpg-orders"}
 	if !slices.Equal(got, want) {
-		t.Errorf("legacy purge set = %v, want %v — legacy behaviour must be unchanged", got, want)
+		t.Errorf("legacy purge set = %v, want %v", got, want)
+	}
+
+	// Every logical export the database wrote lies below a prefix the purge
+	// deletes, so the two cannot drift apart.
+	for _, db := range []*appv1alpha1.Database{tenant, legacy} {
+		key := logicalExportObjectKey(r.Backup.DestinationPath, db, "exp-c185th5c2rvvnhbfiltg", "2026-07-14T11_00Z.dir.tar.gz")
+		if !slices.ContainsFunc(databaseArchivePrefixes(db), func(p string) bool {
+			return strings.HasPrefix(key, r.Backup.DestinationPath+"/"+p+"/")
+		}) {
+			t.Errorf("export %s of %s/%s is below no purge prefix %v", key, db.Namespace, db.Name, databaseArchivePrefixes(db))
+		}
 	}
 }
 
