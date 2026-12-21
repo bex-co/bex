@@ -366,6 +366,18 @@ func (s *Service) planOnOpenBuild(ctx context.Context, id string, open store.Dep
 	if err != nil {
 		return nil, err
 	}
+	// Validation first, in buildLinked's own order (deleting, then
+	// validateTrigger with the empty params a linked build triggers), as
+	// this verb needs what buildLinked needs except the permission to
+	// build: a suspended carrier is refused on its own merits and plans
+	// nothing, never masked by the billing refusal a valid plan meets
+	// below. Both checks are pure reads of the fetched carrier.
+	if err := core.NotFoundIfDeleting(carrier); err != nil {
+		return nil, err
+	}
+	if err := s.validateTrigger(id, carrier, TriggerParams{}); err != nil {
+		return nil, err
+	}
 	if err := s.RequireBillingMutation(bctx, carrier.Labels[core.LabelTenant]); err != nil {
 		return nil, err
 	}
