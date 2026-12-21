@@ -1,20 +1,20 @@
 # w6 · m1157 — A Postgres's Datadog agent reports the plan's CPUs and memory, and PostgreSQL's own use of them
 
-**Worker:** worker6 **Goal:** the agent beside a Postgres sends `system.cpu.num_cores` and `system.mem.total` "as chosen by your database compute plan" ([Render's Datadog page](https://render.com/docs/datadog)), and `system.mem.used`, `system.mem.free`, `system.cpu.user` and `system.cpu.system` describe PostgreSQL's container within that plan. Today they describe the node: a 256 MB database reads as a 32 GB, 24-CPU host. **Status:** todo
+**Worker:** worker6 **Goal:** the agent beside a Postgres sends `system.cpu.num_cores` and `system.mem.total` "as chosen by your database compute plan" ([Render's Datadog page](https://render.com/docs/datadog)), and `system.mem.used`, `system.mem.free`, `system.cpu.user` and `system.cpu.system` describe PostgreSQL's container within that plan. Today they describe the node: a 256 MB database reads as a 32 GB, 24-CPU host. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Verify on dev-6 the four things the design rests on | 45m | — |
-| [t002](t002.md) | An agent Pod shares its process namespace with a uid-26 reader, and the agent runs under its own uid and reads a `/proc` the reader writes | 1h30m | t001 |
-| [t003](t003.md) | The reader writes the plan's `meminfo`, `cpuinfo` and `stat` from PostgreSQL's cgroup | 1h15m | t001 |
-| [t004](t004.md) | Walk it on dev-6 against a recording intake | 1h | t002, t003 |
-| [t005](t005.md) | ADR009 and ADR018 drop "Still apart" and record the mechanism | 20m | t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t001](done/t001.md) | Verify on dev-6 the four things the design rests on — **DONE** | 45m | — |
+| [t002](done/t002.md) | An agent Pod shares its process namespace with a uid-26 reader, and the agent runs under its own uid and reads a `/proc` the reader writes — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | The reader writes the plan's `meminfo`, `cpuinfo` and `stat` from PostgreSQL's cgroup — **DONE** | 1h15m | t001 |
+| [t004](done/t004.md) | Walk it on dev-6 against a recording intake — **DONE** | 1h | t002, t003 |
+| [t005](done/t005.md) | ADR009 and ADR018 drop "Still apart" and record the mechanism — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -32,7 +32,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w6/289](../done/289.md) by `/loopx w6` on 2026-12-21, from w6/m1097 t005 (2026-12-14). That note asked for about an hour to choose an approach, and a promotion if the fix took longer. The choice is below, and it spans the webhook, a reader, the Database controller, a dev-6 walk and two ADRs.
+- **Source:** promoted from [w6/289](../289.md) by `/loopx w6` on 2026-12-21, from w6/m1097 t005 (2026-12-14). That note asked for about an hour to choose an approach, and a promotion if the fix took longer. The choice is below, and it spans the webhook, a reader, the Database controller, a dev-6 walk and two ADRs.
 - **Where the six series come from** (Datadog Agent `7.86.1`, gopsutil `v4.26.9`, read 2026-12-21):
   - `system.cpu.num_cores` is the number of `processor` entries in `$HOST_PROC/cpuinfo`. gopsutil's `cpu.InfoWithContext` gives each entry `Cores: 1`, and the check's `reportCPUInfo` (`pkg/collector/corechecks/system/cpu/cpu/cpu.go`) adds them up. So it can only be a whole number.
   - `system.cpu.user` and `system.cpu.system` are deltas of the aggregate `cpu` line of `$HOST_PROC/stat`, divided by the delta of that line's total (`reportCPUMetricsPercent`). The core count cancels out of the ratio.
@@ -56,13 +56,22 @@
     - its root filesystem is read-only, and its requests equal its limits, so the Pod keeps its QoS class;
     - it writes into an emptyDir, which the agent mounts read-only as its `HOST_PROC`.
   - The Database controller adds the plan's RAM and CPU to the Datadog annotations of the Cluster's `inheritedMetadata`, and read replicas copy them (`readReplicaClusterSpec`). The RAM is `tiers.PostgresTier.Memory`, not `ContainerMemory`: a `basic-256mb` runs in a 512 Mi container since w6/m1156, while its plan sells 256 MB.
-  - A running Datadog database keeps today's Pod until a restart it takes anyway (a key change, a plan change, the restart verb), because the webhook acts only at Pod creation. bex schedules no restart for it: it schedules no maintenance at all ([ADR018 § Maintenance runs](../../../docs/ADR018/platform-events-integrations.md), a signed-off divergence).
+  - A running Datadog database keeps today's Pod until a restart it takes anyway (a key change, a plan change, the restart verb), because the webhook acts only at Pod creation. bex schedules no restart for it: it schedules no maintenance at all ([ADR018 § Maintenance runs](../../../../docs/ADR018/platform-events-integrations.md), a signed-off divergence).
 - **Choices the user will meet** (report each in the result's `decisions:`, and record them in ADR009 in t005):
   - `system.mem.total` is the plan's RAM, and `system.mem.used` is PostgreSQL's container memory, page cache included as a host's `MemTotal − MemFree` includes it, capped at the plan's RAM. `system.mem.free` is the rest.
   - `system.cpu.num_cores` is the plan's CPU rounded up to whole CPUs: 1 for the 0.1 and 0.5 CPU plans. The agent can count only whole processors, and `nproc` and lxcfs round a quota the same way.
   - `system.cpu.user` and `system.cpu.system` are shares of the plan's CPU, so a database using all of its 0.1 CPU reads 100 %.
   - Variants a worker may file instead of waiting on them: a fractional `num_cores`, which would need a check of bex's own; and the agent reading at uid 26 itself, which drops the extra container.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). It closes the unsigned divergence in the "Postgres CRUD + connection-info" row of [ADR018](../../../docs/ADR018/managed-postgres.md) and the "Still apart from Render" paragraph of [ADR009 § Datadog monitoring](../../../docs/ADR009-postgresql-management.md#datadog-monitoring-w6m1097).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). It closes the unsigned divergence in the "Postgres CRUD + connection-info" row of [ADR018](../../../../docs/ADR018/managed-postgres.md) and the "Still apart from Render" paragraph of [ADR009 § Datadog monitoring](../../../../docs/ADR009-postgresql-management.md#datadog-monitoring-w6m1097).
 - **Expected outcome:** a customer's Datadog dashboard for a bex Postgres shows the plan they bought and how full PostgreSQL keeps it, as Render's does. Today a 256 MB database reads as a 32 GB, 24-CPU host whose memory is never used.
 - **Why now:** Datadog monitoring is on production since w6/m1097 (2026-12-15). Every customer who adds a key today reads node figures that give no alerting signal.
 - **Render parity:** included (t006). No REST, GraphQL, MCP or dashboard field changes, but the Datadog series are tenant-facing output, and t006 checks them against Render's table.
+
+## t001 readings (dev-6, 2026-12-21)
+
+Taken with a throwaway build of this milestone's webhook on dev-6's shared cluster (CloudNativePG 1.30.1, the agent 7.86.1), in a disposable workspace (disposable). Every database, Pod and object it created was deleted, and the API answered 404 for each database.
+
+1. **CloudNativePG under a shared process namespace holds.** A `basic-256mb` and an HA `1c-2g` restarted through `POST /v1/postgres/{id}/restart` (new Pods, replicas first, healthy in about 20 s). A switchover through `POST /v1/postgres/{id}/failover` promoted the standby in 15 s, and the old primary rejoined as a replica after CloudNativePG's usual container restart ("Old primary shutdown complete"). After a `SIGKILL` of the postmaster, the container restarted in the same Pod, two `postgres` zombies were reaped by the pause process within 7 s, and none was left. No Pod was rolled: their uids stayed. The instance manager is not PID 1 there, so its orphan reaper stays off and the pause process reaps; pause runs as uid 26.
+2. **The agent at uid 65532 keeps its integrations and loses PostgreSQL's processes.** The Postgres, Disk and Network integrations reported as before, the disk usage series tagged with the data volume's claim. The agent was refused `/proc/<postgres pid>/root/`, its `environ`, its cgroup files and `kill -0`. It still reads every process's world-readable `cmdline`, such as PostgreSQL's process titles.
+3. **`HOST_PROC`, not file mounts, with `HOST_PROC_MOUNTINFO=/proc/self/mountinfo`.** The three series followed the files, and the disk check found the data mount. One premise broke: with the reader's links in the emptyDir's own root, which is sticky and world-writable, the kernel's `protected_symlinks` refused the agent's uid every link (`/bex/proc/vmstat: Permission denied`), and `system.swap.*` and the disk IO series went missing. Change to t002: the volume mounts at `/bex`, and the reader writes `/bex/proc`, a directory of its own it creates, which the agent follows.
+4. **What PostgreSQL's container gains.** A uid-26 process there could newly read the reader's environment (the plan's figures and the Service variables) and filesystem (the same PostgreSQL image and `/bex`), and the pause process's (nothing). It reads nothing of the agent's, whose environment holds the key. dev-6's Pods have no `plugin-barman-cloud` sidecar. On production's, if it runs as uid 26, its environment and a running barman-cloud process's object-store credentials become readable, but plugin v0.13.0's own Role (`internal/cnpgi/operator/specs/role.go`) already grants the Cluster's service account `get` on those credentials' Secret, and PostgreSQL's container mounts that account's token. Recorded in ADR009.

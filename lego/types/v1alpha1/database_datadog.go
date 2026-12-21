@@ -111,4 +111,11 @@ const (
 	// AnnotationDatadogAgentSecret names the agent's Secret
 	// (DatadogAgentSecretName): a read replica's is its primary's.
 	AnnotationDatadogAgentSecret = "app.bex.co/datadog-agent-secret"
+	// AnnotationDatadogPlanMemory is the plan's RAM as Render sells it
+	// (tiers.PostgresTier.Memory, not the container's), a quantity: the
+	// agent's system.mem.total (w6/m1157).
+	AnnotationDatadogPlanMemory = "app.bex.co/datadog-plan-memory"
+	// AnnotationDatadogPlanCPU is the plan's CPU, a quantity: what the
+	// agent's system.cpu.* are shares of (w6/m1157).
+	AnnotationDatadogPlanCPU = "app.bex.co/datadog-plan-cpu"
 )

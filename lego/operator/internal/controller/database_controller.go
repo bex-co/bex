@@ -1556,7 +1556,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		inherited := map[string]any{"labels": inheritedLabels}
 		if db.Spec.Datadog != nil {
 			annotations := map[string]any{}
-			datadogInheritedMetadata(db, db.Name, inheritedLabels, annotations)
+			datadogInheritedMetadata(db, db.Name, params.plan, inheritedLabels, annotations)
 			inherited["annotations"] = annotations
 		}
 		spec["inheritedMetadata"] = inherited

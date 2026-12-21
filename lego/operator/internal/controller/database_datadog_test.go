@@ -22,6 +22,9 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -55,5 +58,45 @@ func TestDatadogRoleIsNeverAnOwnCredential(t *testing.T) {
 	owned := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Users: []appv1alpha1.DatabaseUser{{Name: "datadog"}}}}
 	if !appv1alpha1.OwnsDatadogRole(owned) {
 		t.Fatal("a user named datadog is not seen as the database's own")
+	}
+}
+
+// TestDatadogPlanAnnotationsRollNoPod pins w6/m1157 t002: the Pods inherit
+// the plan's RAM (not its container's) and CPU, and a running Datadog
+// database whose Cluster gains them is not rolled for it: CNPG carries the
+// annotations onto its Pods in place, and the reader joins at the next
+// restart the database takes anyway.
+func TestDatadogPlanAnnotationsRollNoPod(t *testing.T) {
+	plan := tiers.PostgresTier{ID: "basic-256mb", CPU: "100m", Memory: "256Mi", ContainerMemory: "512Mi"}
+	db := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Datadog: &appv1alpha1.DatabaseDatadog{Site: "US1", APIKeySecretName: "k"}}}
+	db.Name = "dpg-x"
+	labels, annotations := map[string]any{}, map[string]any{}
+	datadogInheritedMetadata(db, db.Name, plan, labels, annotations)
+	if annotations[appv1alpha1.AnnotationDatadogPlanMemory] != "256Mi" || annotations[appv1alpha1.AnnotationDatadogPlanCPU] != "100m" {
+		t.Fatalf("annotations = %v, want the plan's 256Mi and 100m", annotations)
+	}
+
+	resources := map[string]any{
+		"requests": map[string]any{"cpu": "100m", "memory": "512Mi"},
+		"limits":   map[string]any{"cpu": "100m", "memory": "512Mi"},
+	}
+	before := maps.Clone(annotations)
+	delete(before, appv1alpha1.AnnotationDatadogPlanMemory)
+	delete(before, appv1alpha1.AnnotationDatadogPlanCPU)
+	live := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
+		"instances": int64(1), "resources": resources,
+		"inheritedMetadata": map[string]any{"labels": labels, "annotations": before},
+	}}}
+	live.SetResourceVersion("7")
+	desired := map[string]any{"instances": int64(1), "resources": resources,
+		"inheritedMetadata": map[string]any{"labels": labels, "annotations": annotations}}
+	if clusterPodsRoll(live, desired, false, "") {
+		t.Fatal("adding the plan's annotations rolls a running database")
+	}
+
+	none := map[string]any{}
+	datadogInheritedMetadata(&appv1alpha1.Database{}, "dpg-y", plan, labels, none)
+	if len(none) != 0 {
+		t.Fatalf("a database without Datadog is marked %v", none)
 	}
 }

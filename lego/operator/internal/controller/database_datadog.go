@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -148,8 +149,12 @@ func clusterManagesDatadogRole(cluster *unstructured.Unstructured) bool {
 
 // datadogInheritedMetadata adds what the Pod webhook reads to the labels and
 // annotations every instance Pod of db inherits. tagID is the database-id the
-// Pods' metrics carry: the Database's own, or a read replica's id.
-func datadogInheritedMetadata(db *appv1alpha1.Database, tagID string, labels, annotations map[string]any) {
+// Pods' metrics carry: the Database's own, or a read replica's id. The plan's
+// RAM and CPU are what the agent's system.mem.total and system.cpu.* describe
+// (w6/m1157): the RAM Render sells, not the container's (ServerMemory). CNPG
+// carries a changed annotation onto the running Pods in place, so adding
+// them rolls no Pod; the webhook reads them when it creates the next one.
+func datadogInheritedMetadata(db *appv1alpha1.Database, tagID string, plan tiers.PostgresTier, labels, annotations map[string]any) {
 	if db.Spec.Datadog == nil {
 		return
 	}
@@ -158,4 +163,6 @@ func datadogInheritedMetadata(db *appv1alpha1.Database, tagID string, labels, an
 	annotations[appv1alpha1.AnnotationDatadogAPIKeySecret] = db.Spec.Datadog.APIKeySecretName
 	annotations[appv1alpha1.AnnotationDatadogAgentSecret] = appv1alpha1.DatadogAgentSecretName(db.Name)
 	annotations[appv1alpha1.AnnotationDatadogDatabaseID] = tagID
+	annotations[appv1alpha1.AnnotationDatadogPlanMemory] = plan.Memory
+	annotations[appv1alpha1.AnnotationDatadogPlanCPU] = plan.CPU
 }

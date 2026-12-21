@@ -188,3 +188,139 @@ func checkAgentVolumes(t *testing.T, got *corev1.Pod, agent corev1.Container) {
 		}
 	}
 }
+
+// plannedPod is instancePod as the Database controller marks it since
+// w6/m1157, with its plan's RAM and CPU, and CloudNativePG's PostgreSQL
+// image.
+func plannedPod() *corev1.Pod {
+	pod := instancePod()
+	pod.Annotations[appv1alpha1.AnnotationDatadogPlanMemory] = "256Mi"
+	pod.Annotations[appv1alpha1.AnnotationDatadogPlanCPU] = "100m"
+	pod.Spec.Containers[0].Image = "ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie"
+	return pod
+}
+
+// TestDatadogAgentReadsThePlanFromAReader pins w6/m1157 t002: a Pod marked
+// with the plan shares its process namespace with a reader at PostgreSQL's
+// uid, which runs the Pod's PostgreSQL image and writes the plan's figures
+// into a directory the agent reads as its HOST_PROC, under a uid of its own.
+func TestDatadogAgentReadsThePlanFromAReader(t *testing.T) {
+	pod := plannedPod()
+	got := patched(t, pod, admitDatadogPod(t, pod))
+	if got.Spec.ShareProcessNamespace == nil || !*got.Spec.ShareProcessNamespace {
+		t.Fatal("the Pod does not share its process namespace")
+	}
+	if len(got.Spec.Containers) != 3 || got.Spec.Containers[1].Name != DatadogProcContainer || got.Spec.Containers[2].Name != DatadogAgentContainer {
+		t.Fatalf("containers = %v, want postgres, the reader, then the agent", containerNames(got))
+	}
+	reader, agent := got.Spec.Containers[1], got.Spec.Containers[2]
+	checkAgentContainer(t, agent)
+	checkReaderContainer(t, reader, pod.Spec.Containers[0].Image)
+	checkAgentReadsTheReader(t, agent)
+	if m := procMount(t, reader); m.MountPath != datadogProcMount || m.ReadOnly {
+		t.Errorf("reader mount = %+v, want %s writable", m, datadogProcMount)
+	}
+	if len(reader.VolumeMounts) != 1 || len(agent.VolumeMounts) != 5 {
+		t.Errorf("mounts: reader %+v, agent %+v; want nothing else, and no service account token", reader.VolumeMounts, agent.VolumeMounts)
+	}
+	for _, v := range got.Spec.Volumes {
+		if v.Name == datadogProcVolume && (v.EmptyDir == nil || v.EmptyDir.Medium != corev1.StorageMediumMemory) {
+			t.Errorf("%s volume = %+v, want an emptyDir in memory", datadogProcVolume, v)
+		}
+	}
+
+	// Admitted again (a reinvocation), the Pod gets no second reader.
+	if resp := admitDatadogPod(t, got); len(resp.Patches) != 0 {
+		t.Fatalf("second admission patched %d times", len(resp.Patches))
+	}
+}
+
+// checkReaderContainer checks the reader's image, command, plan, security
+// and resources.
+func checkReaderContainer(t *testing.T, reader corev1.Container, postgresImage string) {
+	t.Helper()
+	if reader.Image != postgresImage || reader.Command[2] != datadogProcReader {
+		t.Errorf("reader = %s %q, want the PostgreSQL image running the reader", reader.Image, reader.Command)
+	}
+	for name, want := range map[string]string{"DATADOG_PLAN_MEMORY": "268435456", "DATADOG_PLAN_CPU": "100", "DATADOG_PROC_DIR": datadogProcPath} {
+		if e, ok := envValue(reader, name); !ok || e.Value != want {
+			t.Errorf("reader %s = %+v, want %q", name, e, want)
+		}
+	}
+	sc := reader.SecurityContext
+	if sc == nil || *sc.RunAsUser != 26 || *sc.RunAsGroup != 26 || !*sc.ReadOnlyRootFilesystem || !*sc.RunAsNonRoot || *sc.AllowPrivilegeEscalation ||
+		len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" || len(sc.Capabilities.Add) != 0 {
+		t.Errorf("reader securityContext = %+v, want PostgreSQL's uid and gid and nothing more", sc)
+	}
+	req, lim := reader.Resources.Requests, reader.Resources.Limits
+	if req.Cpu().IsZero() || req.Memory().IsZero() || req.Cpu().Cmp(*lim.Cpu()) != 0 || req.Memory().Cmp(*lim.Memory()) != 0 || lim.StorageEphemeral().IsZero() {
+		t.Errorf("reader resources = %+v, want equal CPU and memory requests and limits and an ephemeral-storage limit", reader.Resources)
+	}
+}
+
+// checkAgentReadsTheReader checks that the agent runs under a uid of its
+// own and reads the reader's directory, read-only, as its HOST_PROC.
+func checkAgentReadsTheReader(t *testing.T, agent corev1.Container) {
+	t.Helper()
+	if agent.SecurityContext.RunAsUser == nil || *agent.SecurityContext.RunAsUser == 26 {
+		t.Errorf("agent runAsUser = %v, want a uid other than PostgreSQL's", agent.SecurityContext.RunAsUser)
+	}
+	for name, want := range map[string]string{"HOST_PROC": datadogProcPath, "HOST_PROC_MOUNTINFO": "/proc/self/mountinfo"} {
+		if e, ok := envValue(agent, name); !ok || e.Value != want {
+			t.Errorf("agent %s = %+v, want %q", name, e, want)
+		}
+	}
+	if m := procMount(t, agent); m.MountPath != datadogProcMount || !m.ReadOnly {
+		t.Errorf("agent mount = %+v, want %s read-only", m, datadogProcMount)
+	}
+}
+
+func procMount(t *testing.T, c corev1.Container) corev1.VolumeMount {
+	t.Helper()
+	for _, m := range c.VolumeMounts {
+		if m.Name == datadogProcVolume {
+			return m
+		}
+	}
+	t.Fatalf("%s does not mount %s", c.Name, datadogProcVolume)
+	return corev1.VolumeMount{}
+}
+
+// TestDatadogAgentWithoutThePlanReadsTheNode: a Pod marked before the
+// controller added the plan, or with a plan it cannot read, or with no
+// PostgreSQL container to take the image of, gets the agent as before: no
+// reader, no shared process namespace, and the Pod's own uid.
+func TestDatadogAgentWithoutThePlanReadsTheNode(t *testing.T) {
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"no plan": func(p *corev1.Pod) {
+			delete(p.Annotations, appv1alpha1.AnnotationDatadogPlanMemory)
+			delete(p.Annotations, appv1alpha1.AnnotationDatadogPlanCPU)
+		},
+		"no plan CPU":    func(p *corev1.Pod) { delete(p.Annotations, appv1alpha1.AnnotationDatadogPlanCPU) },
+		"no plan memory": func(p *corev1.Pod) { delete(p.Annotations, appv1alpha1.AnnotationDatadogPlanMemory) },
+		"zero CPU":       func(p *corev1.Pod) { p.Annotations[appv1alpha1.AnnotationDatadogPlanCPU] = "0" },
+		"bad memory":     func(p *corev1.Pod) { p.Annotations[appv1alpha1.AnnotationDatadogPlanMemory] = "a lot" },
+		"no postgres":    func(p *corev1.Pod) { p.Spec.Containers[0].Name = "server" },
+	} {
+		pod := plannedPod()
+		mutate(pod)
+		got := patched(t, pod, admitDatadogPod(t, pod))
+		if got.Spec.ShareProcessNamespace != nil || len(got.Spec.Containers) != 2 || got.Spec.Containers[1].Name != DatadogAgentContainer {
+			t.Errorf("%s: shareProcessNamespace=%v containers=%v, want the agent alone", name, got.Spec.ShareProcessNamespace, containerNames(got))
+			continue
+		}
+		agent := got.Spec.Containers[1]
+		if _, ok := envValue(agent, "HOST_PROC"); ok || agent.SecurityContext.RunAsUser != nil {
+			t.Errorf("%s: agent HOST_PROC or runAsUser set without a reader", name)
+		}
+		checkAgentVolumes(t, got, agent)
+	}
+}
+
+func containerNames(pod *corev1.Pod) []string {
+	names := make([]string, 0, len(pod.Spec.Containers))
+	for _, c := range pod.Spec.Containers {
+		names = append(names, c.Name)
+	}
+	return names
+}

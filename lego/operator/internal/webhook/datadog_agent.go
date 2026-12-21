@@ -141,9 +141,12 @@ var datadogAgentResources = corev1.ResourceRequirements{
 // w6/m1097). The Database controller marks the Pods through the Cluster's
 // inheritedMetadata (LabelDatadogAgent and the Datadog annotations); a Pod
 // without the mark, one already carrying the agent, or one whose mark is
-// incomplete is admitted as it is. CloudNativePG compares a Pod with the spec
-// it generated (its cnpg.io/podSpec annotation), not with the live Pod, so
-// the added container never makes it roll the Pod.
+// incomplete is admitted as it is. A Pod marked with the plan's RAM and CPU
+// also gets the reader the agent's CPU and memory checks read the plan from,
+// in a process namespace the Pod shares (datadog_proc.go, w6/m1157).
+// CloudNativePG compares a Pod with the spec it generated (its
+// cnpg.io/podSpec annotation), not with the live Pod, so the added
+// containers never make it roll the Pod.
 type DatadogAgentInjector struct{}
 
 // Handle implements admission.Handler.
@@ -188,7 +191,7 @@ func AddDatadogAgent(pod *corev1.Pod) bool {
 	for _, check := range appv1alpha1.DatadogAgentCheckFiles {
 		items = append(items, corev1.KeyToPath{Key: check, Path: check})
 	}
-	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
+	agent := corev1.Container{
 		Name:    DatadogAgentContainer,
 		Image:   DatadogAgentImage,
 		Command: []string{"/bin/sh", "-c", datadogAgentSupervisor},
@@ -212,7 +215,11 @@ func AddDatadogAgent(pod *corev1.Pod) bool {
 			{Name: datadogRunVolume, MountPath: datadogRunPath},
 			{Name: datadogTmpVolume, MountPath: "/tmp"},
 		},
-	})
+	}
+	// With the plan's figures, the reader beside the agent writes the /proc
+	// it reads (datadog_proc.go); without them, the agent reads the node's.
+	addDatadogProc(pod, &agent)
+	pod.Spec.Containers = append(pod.Spec.Containers, agent)
 	pod.Spec.Volumes = append(pod.Spec.Volumes,
 		corev1.Volume{Name: datadogConfVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: agentSecret, Items: items, Optional: new(true)}}},
 		corev1.Volume{Name: datadogRunVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},

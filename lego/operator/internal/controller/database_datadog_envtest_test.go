@@ -103,12 +103,18 @@ var _ = Describe("Database Datadog monitoring", func() {
 			appv1alpha1.AnnotationDatadogAPIKeySecret: name + "-datadog-0011223344556677",
 			appv1alpha1.AnnotationDatadogAgentSecret:  agentKey.Name,
 			appv1alpha1.AnnotationDatadogDatabaseID:   name,
+			// The plan's RAM as Render sells it, not its 512Mi container
+			// (w6/m1157).
+			appv1alpha1.AnnotationDatadogPlanMemory: "256Mi",
+			appv1alpha1.AnnotationDatadogPlanCPU:    "100m",
 		}))
 		primarySpec, _, _ := unstructured.NestedMap(cluster.Object, "spec")
 		replica := readReplicaClusterSpec(db, "reporting", primarySpec, nil)
 		replicaAnnotations, _, _ := unstructured.NestedStringMap(replica, "inheritedMetadata", "annotations")
 		Expect(replicaAnnotations).To(HaveKeyWithValue(appv1alpha1.AnnotationDatadogDatabaseID, appv1alpha1.ReadReplicaID(name, "reporting")))
 		Expect(replicaAnnotations).To(HaveKeyWithValue(appv1alpha1.AnnotationDatadogAgentSecret, agentKey.Name))
+		Expect(replicaAnnotations).To(HaveKeyWithValue(appv1alpha1.AnnotationDatadogPlanMemory, "256Mi"))
+		Expect(replicaAnnotations).To(HaveKeyWithValue(appv1alpha1.AnnotationDatadogPlanCPU, "100m"))
 
 		By("moving to EU1, the Pods' mark follows and the password stays")
 		Expect(k8sClient.Get(ctx, key, db)).To(Succeed())
