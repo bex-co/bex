@@ -171,19 +171,34 @@ describe("LogSearchBox Add a filter (w4/m887)", () => {
     expect(search()).toHaveValue("timeout color:");
   });
 
-  it("links Syntax tips to bex's logging docs, the menu staying open while Tab reaches it", async () => {
+  it("links Syntax tips to bex's logging docs", async () => {
     const user = userEvent.setup();
     render(<Box />);
     await user.click(search());
-    await user.tab();
     const tips = screen.getByRole("link", { name: "Syntax tips" });
-    expect(tips).toHaveFocus();
     expect(tips).toHaveAttribute(
       "href",
       "https://bex.co/docs/platform/logging",
     );
     expect(tips).toHaveAttribute("target", "_blank");
+  });
+
+  // Render's box (`log-filters-*.js`, read 2026-12-20, w4/856) closes its
+  // menu on Tab and lets the focus move on, past Syntax tips.
+  it("closes on Tab, the focus moving past the menu", async () => {
+    const user = userEvent.setup();
+    render(<Box />);
+    await user.click(search());
+    await user.keyboard("{ArrowDown}");
+    expect(menu()).toBeInTheDocument();
     await user.tab();
+    expect(menu()).toBeNull();
+    expect(screen.queryByRole("link", { name: "Syntax tips" })).toBeNull();
+    expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(search()).toHaveFocus();
+    expect(menu()).toBeInTheDocument();
+    await user.tab({ shift: true });
     expect(menu()).toBeNull();
   });
 

@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InstantTooltip } from "@/common/components/instant-tooltip";
@@ -45,8 +46,11 @@ describe("InstantTooltip", () => {
     ]);
   });
 
-  it("copies each row's value as Render writes it", async () => {
+  // Render's copy button (`CopyableText`, read 2026-12-20, w4/856) confirms
+  // in its own tooltip, "Copied! " and a check mark, with no toast.
+  it("copies each row's value as Render writes it, confirming on the button", async () => {
     const user = userEvent.setup();
+    const toasted = vi.spyOn(toast, "success");
     render(
       <InstantTooltip value="2026-07-16T00:01:30.042Z">
         Deployed
@@ -59,12 +63,15 @@ describe("InstantTooltip", () => {
     expect(await navigator.clipboard.readText()).toBe(
       "2026-07-16T00:01:30.042+00:00",
     );
-    expect(within(tooltip).getByRole("tooltip")).toHaveTextContent("Copied!");
+    const copied = within(tooltip).getByRole("tooltip");
+    expect(copied).toHaveTextContent(/^Copied!$/);
+    expect(copied.querySelector("svg")).not.toBeNull();
     await user.click(
       within(tooltip).getByRole("button", { name: "Copy Timestamp" }),
     );
     expect(await navigator.clipboard.readText()).toBe("1784160090042");
     expect(within(tooltip).getByRole("tooltip")).toHaveTextContent("Copied!");
+    expect(toasted).not.toHaveBeenCalled();
   });
 
   it("adds From previous and From start, each copied, only when given", async () => {

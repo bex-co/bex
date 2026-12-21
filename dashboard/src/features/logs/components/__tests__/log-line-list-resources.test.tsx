@@ -1,5 +1,5 @@
 import type { AnchorHTMLAttributes, ReactNode, Ref } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LogLineList } from "../log-line-list";
@@ -222,6 +222,54 @@ describe("LogLineList resource labels (w3/m505)", () => {
     expect(link).toHaveFocus();
   });
 
+  // Render's LogLineFieldLabel tooltip is `position: "auto"`: floating-ui's
+  // `autoPlacement`, the side with the most room (w4/856).
+  describe("on a phone, the label low on the screen", () => {
+    let restore: () => void;
+    beforeEach(() => {
+      restore = phoneLayout();
+    });
+    afterEach(() => restore());
+
+    const labelTooltip = async () => {
+      const link = screen.getByRole("link", { name: "[storefront]" });
+      const id = await waitFor(() => {
+        expect(link).toHaveAttribute("aria-describedby");
+        return link.getAttribute("aria-describedby")!;
+      });
+      return document.getElementById(id)!;
+    };
+
+    it("opens the tooltip above, where the room is", async () => {
+      const user = userEvent.setup();
+      render(
+        <LogLineList
+          resourceLabels={resourceLabels(RESOURCES)}
+          lines={[line({ resource: "srv-web", message: "web line" })]}
+        />,
+      );
+      await user.hover(screen.getByRole("link", { name: "[storefront]" }));
+      const tooltip = await labelTooltip();
+      await waitFor(() => expect(tooltip).toHaveAttribute("data-side", "top"));
+    });
+
+    it("opens it below the time card the keyboard's line opens above", async () => {
+      render(
+        <LogLineList
+          resourceLabels={resourceLabels(RESOURCES)}
+          lines={[line({ resource: "srv-web", message: "web line" })]}
+        />,
+      );
+      act(() => screen.getByRole("link", { name: "[storefront]" }).focus());
+      const card = await screen.findByText("Timestamp:");
+      expect(card.closest("[data-side]")).toHaveAttribute("data-side", "top");
+      const tooltip = await labelTooltip();
+      await waitFor(() =>
+        expect(tooltip).toHaveAttribute("data-side", "bottom"),
+      );
+    });
+  });
+
   it("names a resource without a name by its id", () => {
     const labels = resourceLabels([
       { id: "srv-1", name: "", type: "web_service", environmentId: null },
@@ -229,3 +277,50 @@ describe("LogLineList resource labels (w3/m505)", () => {
     expect(labels.get("srv-1")?.name).toBe("srv-1");
   });
 });
+
+// jsdom lays nothing out. A 390 x 800 screen with the label and its line's
+// time 600 px down, the label's tooltip 300 x 28 and the time card 300 x 120;
+// everything else keeps the virtual list's geometry.
+function phoneLayout(): () => void {
+  const root = document.documentElement;
+  Object.defineProperties(root, {
+    clientWidth: { configurable: true, value: 390 },
+    clientHeight: { configurable: true, value: 800 },
+  });
+  const rect = (left: number, width: number) =>
+    DOMRect.fromRect({ x: left, y: 600, width, height: 20 });
+  const spies = [
+    vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches("a[href='/services/srv-web']")) return rect(150, 100);
+        if (this.matches("time")) return rect(60, 80);
+        return DOMRect.fromRect();
+      }),
+    tooltipSize("offsetWidth", { card: 300, label: 300 }),
+    tooltipSize("offsetHeight", { card: 120, label: 28 }),
+  ];
+  return () => {
+    spies.forEach((spy) => spy.mockRestore());
+    const own = root as unknown as Record<string, unknown>;
+    delete own.clientWidth;
+    delete own.clientHeight;
+  };
+}
+
+function tooltipSize(
+  prop: "offsetWidth" | "offsetHeight",
+  size: { card: number; label: number },
+) {
+  const base = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    prop,
+  )!.get!;
+  return vi
+    .spyOn(HTMLElement.prototype, prop, "get")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.slot !== "tooltip-content") return base.call(this);
+      // The time card lists its rows in a `dl`.
+      return this.querySelector("dl") ? size.card : size.label;
+    });
+}

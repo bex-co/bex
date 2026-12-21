@@ -59,7 +59,8 @@ interface LogSearchBoxProps {
  * typed or picked from "Common filter values", and Enter sets it. A chip's
  * ✕, or Backspace in an empty box or an empty chip, removes it. Each chip is
  * the structured filter the explorer already keeps (and its URL carries), so
- * a filter set anywhere else shows here too. Esc leaves the box.
+ * a filter set anywhere else shows here too. Esc leaves the box, and Tab
+ * closes the menu as the focus moves on.
  */
 export function LogSearchBox({
   onCommit,
@@ -208,7 +209,10 @@ export function LogSearchBox({
       event.preventDefault();
       closeMenu();
       textRef.current?.blur();
-    } else if (event.key !== "Tab") {
+    } else if (event.key === "Tab") {
+      // Render's box closes its menu and lets the focus move on, past it.
+      closeMenu();
+    } else {
       setMenuOpen(true);
     }
   };

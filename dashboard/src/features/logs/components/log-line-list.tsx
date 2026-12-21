@@ -52,6 +52,11 @@ import {
   type LogOrder,
 } from "../lib/log-rows";
 import { type LogResourceLabel } from "../lib/resource-labels";
+import {
+  sideWithMostRoom,
+  timeCardBox,
+  type TooltipSide,
+} from "../lib/tooltip-side";
 import { LOG_TYPE_REQUEST, type LogLine } from "../types";
 import {
   HeldLinesButton,
@@ -1355,8 +1360,9 @@ function LineTime({
 // w4/822): `name (id)`, or the id alone for a resource with no name, which
 // tells apart two resources of one name. Like the time card, the tooltip
 // mounts only then; mounting it remounts the label, so a label the keyboard
-// focused takes its focus back. It opens below, clear of the time card the
-// focused line opens above.
+// focused takes its focus back. It opens on the side with the most room, as
+// Render's does, but never over the line's time card, which the keyboard's
+// line opens too (w4/856).
 function ResourceTag({
   id,
   label,
@@ -1372,6 +1378,13 @@ function ResourceTag({
   useLayoutEffect(() => {
     if (armed === "focus") trigger.current?.focus({ preventScroll: true });
   }, [armed]);
+  // Placed each time it opens, once it can be measured.
+  const [side, setSide] = useState<TooltipSide>("bottom");
+  const placeTooltip = useCallback((tooltip: HTMLDivElement | null) => {
+    if (tooltip && trigger.current) {
+      setSide(labelTooltipSide(trigger.current, tooltip));
+    }
+  }, []);
   const name = label?.name ?? id;
   // Render's LogLineFieldLabel (w4/831): at most 12rem, a long name ending
   // in an ellipsis (its tooltip reads it whole), and out of a text
@@ -1420,11 +1433,46 @@ function ResourceTag({
   return (
     <Tooltip defaultOpen>
       <TooltipTrigger asChild>{tag}</TooltipTrigger>
-      <TooltipContent side="bottom" className="font-mono">
+      <TooltipContent ref={placeTooltip} side={side} className="font-mono">
         {name === id ? id : `${name} (${id})`}
       </TooltipContent>
     </Tooltip>
   );
+}
+
+/**
+ * The side a line's resource tooltip opens on: Render's, kept off the line's
+ * time card while that is open, which Radix names in its time's
+ * `aria-describedby`.
+ */
+function labelTooltipSide(
+  label: HTMLElement,
+  tooltip: HTMLElement,
+): TooltipSide {
+  const viewport = {
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  };
+  const time = label
+    .closest("[data-index]")
+    ?.querySelector("time[aria-describedby]");
+  const card = time
+    ? document.getElementById(time.getAttribute("aria-describedby") ?? "")
+    : null;
+  const avoid =
+    time && card
+      ? timeCardBox(time.getBoundingClientRect(), sizeOf(card), viewport)
+      : null;
+  return sideWithMostRoom(
+    label.getBoundingClientRect(),
+    sizeOf(tooltip),
+    viewport,
+    avoid,
+  );
+}
+
+function sizeOf(element: HTMLElement) {
+  return { width: element.offsetWidth, height: element.offsetHeight };
 }
 
 const LOG_LINK_CLASS =
