@@ -16,7 +16,7 @@ import {
   emailVerificationRequired,
   sessionTraitEmail,
 } from "@/features/onboarding/lib/email-verification";
-import { AuthWidgetSkeleton } from "@/common/components/route-skeletons";
+import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { trackEvent } from "@/common/lib/telemetry";

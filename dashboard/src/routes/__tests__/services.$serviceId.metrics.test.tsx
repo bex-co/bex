@@ -11,7 +11,8 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { formatTimeWindow } from "@/common/lib/format";
-import { Route, ServiceMetricsPage } from "../services.$serviceId.metrics";
+import { Route } from "../services.$serviceId.metrics";
+import { ServiceMetricsPage } from "@/features/services/components/service-metrics-page";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
   type ServiceMetricsSearch,

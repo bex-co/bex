@@ -99,17 +99,19 @@ vi.mock(
     return {
       ...actual,
       useEnvGroups: (...a: unknown[]) => mockUseEnvGroups(...a),
-      useRevealEnvGroupVar: () => mockRevealGroupVar,
-      useRevealEnvGroupSecretFile: () => mockRevealGroupFile,
-      useEnvGroupMutations: () => ({
-        deleteGroup: mockDeleteGroup,
-        linkGroup: mockLinkGroup,
-        unlinkGroup: mockUnlinkGroup,
-        busy: false,
-      }),
     };
   },
 );
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
+  useRevealEnvGroupVar: () => mockRevealGroupVar,
+  useRevealEnvGroupSecretFile: () => mockRevealGroupFile,
+  useEnvGroupMutations: () => ({
+    deleteGroup: mockDeleteGroup,
+    linkGroup: mockLinkGroup,
+    unlinkGroup: mockUnlinkGroup,
+    busy: false,
+  }),
+}));
 
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
 import { ServiceEnvironmentSkeleton } from "@/common/components/route-skeletons";

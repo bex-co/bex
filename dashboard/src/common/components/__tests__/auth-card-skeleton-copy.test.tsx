@@ -19,10 +19,10 @@ import { KRATOS_PUBLIC_URL, useOryConfig } from "@/common/lib/ory/config";
 import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { oryRegistrationFormOverrides } from "@/common/lib/ory/registration-form-overrides";
 import {
-  AuthWidgetSkeleton,
   LoginWidgetSkeleton,
   RegistrationWidgetSkeleton,
 } from "@/common/components/route-skeletons";
+import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 
 /**
  * w7/092: the login, sign-up, forgot-password and verification skeletons

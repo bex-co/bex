@@ -1,0 +1,5 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+
+export type MissingServiceContextFragment = { __typename: 'Service', id: string | null, name: string | null, type: string | null, projectId: string | null, environmentId: string | null };
+
+export const MissingServiceContextFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MissingServiceContext"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Service"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"type"}},{"kind":"Field","name":{"kind":"Name","value":"projectId"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]} as unknown as DocumentNode<MissingServiceContextFragment, unknown>;

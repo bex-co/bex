@@ -10,7 +10,7 @@ import {
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
-import { NewWebhookPage } from "../webhooks_.new";
+import { NewWebhookPage } from "@/features/webhooks/pages/new-webhook-page";
 import {
   WebhookMutationError,
   toWebhookMutationError,

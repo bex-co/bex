@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { oryThemeStyle } from "@/common/lib/ory/theme-styles";
+import { oryThemeLink } from "@/common/lib/ory/theme-styles";
 import { requireAuth } from "@/common/lib/auth/auth";
 import SettingsPage from "@/features/auth/pages/settings-page";
 import { AccountSettingsPageSkeleton } from "@/common/components/route-skeletons";
@@ -18,6 +18,6 @@ export const Route = createFileRoute("/auth/reset-password")({
   beforeLoad: requireAuth(),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.resetPasswordTitle", match),
-    styles: [oryThemeStyle],
+    links: [oryThemeLink],
   }),
 });

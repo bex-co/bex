@@ -17,7 +17,7 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
-import type { LinkChoice } from "@/features/env-groups/hooks/use-env-groups";
+import type { LinkChoice } from "@/features/env-groups/hooks/use-env-group-mutations";
 import {
   LINK_CHOICE_FACE_CLASS,
   LINK_CHOICE_FACE_SIZE_CLASS,

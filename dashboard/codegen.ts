@@ -1,6 +1,9 @@
 import type { CodegenConfig } from "@graphql-codegen/cli";
+import type { Types } from "@graphql-codegen/plugin-helpers";
+import * as addPlugin from "@graphql-codegen/add";
 import { config as dotenvConfig } from "dotenv";
-import { dirname, resolve } from "node:path";
+import { buildASTSchema } from "graphql";
+import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CODEGEN_DIR = dirname(fileURLToPath(import.meta.url));
@@ -70,15 +73,211 @@ const operationsConfig = {
   namespacedImportName: "Types",
 };
 
-const ORGANIZATIONS_DOCUMENTS = "src/features/organizations/**/*.graphql";
-const SANDBOX_GROUPS_DOCUMENTS = "src/features/sandbox-groups/**/*.graphql";
-const AGENT_SESSIONS_DOCUMENTS = "src/features/agent-sessions/**/*.graphql";
+function pluginText(output: Types.PluginOutput): {
+  prepend: string;
+  content: string;
+} {
+  if (typeof output === "string") {
+    return { prepend: "", content: output };
+  }
+  return {
+    prepend: (output.prepend ?? []).join("\n"),
+    content: output.content,
+  };
+}
+
+/**
+ * Splits GraphQL operation & fragment `TypedDocumentNode` ASTs into one tiny ES
+ * module per document under `src/graphql/documents/<DocName>.ts`, with
+ * `src/graphql/definitions.ts` as a pure named re-export index (w36/m1146 t005).
+ *
+ * Why per-document modules instead of one monolithic `definitions.ts` (or even
+ * per-`.graphql`-file outputs): Rollup assigns every ES module to a single
+ * chunk, so any module sharing even one loader/provider query pins every other
+ * operation in that module into the client entry chunk. Per-document modules
+ * let Rollup assign each operation AST to its own lazy route chunk (cutting
+ * entry-chunk `OperationDefinition`s from 454 to < 60) while keeping every file
+ * tiny (well below the 1 MiB artifact guard) and preserving the stable
+ * `@/graphql/definitions` import path across the codebase.
+ */
+const splitDocumentsPreset: Types.OutputPreset = {
+  async buildGeneratesSection(options) {
+    const schema = options.schemaAst ?? buildASTSchema(options.schema);
+    const opsPlugin = options.pluginMap["typescript-operations"];
+    const docPlugin = options.pluginMap["typed-document-node"];
+    if (!opsPlugin || !docPlugin) {
+      throw new Error(
+        "splitDocumentsPreset requires typescript-operations and typed-document-node plugins",
+      );
+    }
+
+    const baseDir = options.baseOutputDir.replace(/\/+$/, "");
+    const pluginInfo = { outputFile: posix.join(baseDir, "definitions.ts") };
+    const opsOut = pluginText(
+      await opsPlugin.plugin(
+        schema,
+        options.documents,
+        options.config,
+        pluginInfo,
+      ),
+    );
+    const docOut = pluginText(
+      await docPlugin.plugin(
+        schema,
+        options.documents,
+        options.config,
+        pluginInfo,
+      ),
+    );
+
+    // Extract helper type declarations emitted by typescript-operations
+    // (`Exact`, `InputMaybe`, `Incremental`, etc.) while dropping its relative
+    // `./schema-types` import line (each document file imports `../schema-types`
+    // only when its own types reference `Types.`).
+    const helperLines: string[] = [];
+    const exactLines: string[] = [];
+    for (const line of opsOut.prepend.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("import ")) continue;
+      if (trimmed.startsWith("export type Incremental")) {
+        helperLines.push(line);
+      } else if (!trimmed.startsWith("/**")) {
+        exactLines.push(line);
+      }
+    }
+    const exactHelper = exactLines.join("\n").trim();
+
+    // Parse every top-level `export type <Name> = ...;` block emitted by
+    // typescript-operations.
+    const typeDecls = new Map<string, string>();
+    for (const rawBlock of opsOut.content.split(/(?=^export type )/m)) {
+      const block = rawBlock.trim();
+      if (!block) continue;
+      const nameMatch = /^export type (\w+)\b/.exec(block);
+      if (!nameMatch) {
+        throw new Error(
+          `splitDocumentsPreset: unexpected typescript-operations block: ${block.slice(0, 120)}`,
+        );
+      }
+      typeDecls.set(nameMatch[1]!, block);
+    }
+
+    // Parse every `export const <DocName> = ... as unknown as DocumentNode<Res, Vars>;`
+    // emitted by typed-document-node. Fail closed if any non-empty line is missed.
+    const docRegex =
+      /^export const (\w+) = .+ as unknown as DocumentNode<(\w+),\s*(\w+)>;$/;
+    const docs: Array<{
+      name: string;
+      resType: string;
+      varsType: string;
+      statement: string;
+    }> = [];
+    for (const rawLine of docOut.content.split("\n")) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const match = docRegex.exec(line);
+      if (!match) {
+        throw new Error(
+          `splitDocumentsPreset: unexpected typed-document-node line: ${line.slice(0, 120)}`,
+        );
+      }
+      docs.push({
+        name: match[1]!,
+        resType: match[2]!,
+        varsType: match[3]!,
+        statement: line,
+      });
+    }
+    docs.sort((a, b) => a.name.localeCompare(b.name));
+
+    const claimedTypes = new Set<string>();
+    const sections: Types.GenerateOptions[] = [];
+    const barrelLines: string[] = [
+      'export * from "./schema-types";',
+      ...helperLines,
+    ];
+
+    const addSection = (filename: string, content: string) => {
+      sections.push({
+        filename,
+        pluginMap: { add: addPlugin },
+        plugins: [{ add: { content } }],
+        config: {},
+        schema: options.schema,
+        schemaAst: schema,
+        documents: [],
+      });
+    };
+
+    for (const doc of docs) {
+      const localTypes: string[] = [];
+      const exportedTypeNames: string[] = [];
+      if (doc.varsType !== "unknown") {
+        const decl = typeDecls.get(doc.varsType);
+        if (!decl) {
+          throw new Error(
+            `splitDocumentsPreset: missing variables type ${doc.varsType} for ${doc.name}`,
+          );
+        }
+        claimedTypes.add(doc.varsType);
+        localTypes.push(decl);
+        exportedTypeNames.push(doc.varsType);
+      }
+      const resDecl = typeDecls.get(doc.resType);
+      if (!resDecl) {
+        throw new Error(
+          `splitDocumentsPreset: missing result type ${doc.resType} for ${doc.name}`,
+        );
+      }
+      claimedTypes.add(doc.resType);
+      localTypes.push(resDecl);
+      exportedTypeNames.push(doc.resType);
+
+      const typesBody = localTypes.join("\n\n");
+      const fileLines: string[] = [];
+      if (/\bTypes\./.test(typesBody)) {
+        fileLines.push('import type * as Types from "../schema-types";');
+      }
+      fileLines.push(
+        'import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";',
+      );
+      if (exactHelper && /\bExact</.test(typesBody)) {
+        fileLines.push(exactHelper);
+      }
+      fileLines.push("", typesBody, "", doc.statement);
+
+      addSection(
+        posix.join(baseDir, "documents", `${doc.name}.ts`),
+        fileLines.join("\n"),
+      );
+
+      const reExports = [
+        doc.name,
+        ...exportedTypeNames.map((t) => `type ${t}`),
+      ].join(", ");
+      barrelLines.push(
+        `export { ${reExports} } from "./documents/${doc.name}";`,
+      );
+    }
+
+    const unclaimed = [...typeDecls.keys()].filter(
+      (name) => !claimedTypes.has(name),
+    );
+    if (unclaimed.length > 0) {
+      throw new Error(
+        `splitDocumentsPreset: unclaimed operation types: ${unclaimed.join(", ")}`,
+      );
+    }
+
+    addSection(posix.join(baseDir, "definitions.ts"), barrelLines.join("\n"));
+
+    return sections;
+  },
+};
 
 const config: CodegenConfig = {
   overwrite: true,
   schema: resolveCodegenSchema(),
-  // Each operations output names its own documents (below): a top-level list
-  // would add every document to every output.
   // Don't exit with non-zero status when there are no documents
   ignoreNoDocuments: true,
   generates: {
@@ -88,50 +287,9 @@ const config: CodegenConfig = {
       plugins: ["typescript"],
       config: typeConfig,
     },
-    // GraphQL Codegen v6's operations plugin owns its utility/input types. Keep
-    // it separate from the full schema output, then re-export the schema types
-    // so existing dashboard imports continue to have one stable entry point.
-    // A feature's documents can be generated into a file of their own, which
-    // definitions.ts re-exports, so that no generated file reaches the 1 MiB
-    // blob limit (scripts/repo-artifact-guard.sh, w1/m657): the organizations
-    // documents (and their OrganizationFields fragment) are the first, the
-    // sandbox groups' (w1/m658) the second, the agent sessions' (w2/091) the
-    // third. Split only documents whose fragments no other feature spreads.
-    "./src/graphql/definitions.ts": {
-      documents: [
-        "src/**/*.graphql",
-        `!${ORGANIZATIONS_DOCUMENTS}`,
-        `!${SANDBOX_GROUPS_DOCUMENTS}`,
-        `!${AGENT_SESSIONS_DOCUMENTS}`,
-      ],
-      plugins: [
-        {
-          add: {
-            content: [
-              'export * from "./schema-types";',
-              'export * from "./definitions-organizations";',
-              'export * from "./definitions-sandbox-groups";',
-              'export * from "./definitions-agent-sessions";',
-            ].join("\n"),
-          },
-        },
-        "typescript-operations",
-        "typed-document-node",
-      ],
-      config: operationsConfig,
-    },
-    "./src/graphql/definitions-organizations.ts": {
-      documents: [ORGANIZATIONS_DOCUMENTS],
-      plugins: ["typescript-operations", "typed-document-node"],
-      config: operationsConfig,
-    },
-    "./src/graphql/definitions-sandbox-groups.ts": {
-      documents: [SANDBOX_GROUPS_DOCUMENTS],
-      plugins: ["typescript-operations", "typed-document-node"],
-      config: operationsConfig,
-    },
-    "./src/graphql/definitions-agent-sessions.ts": {
-      documents: [AGENT_SESSIONS_DOCUMENTS],
+    "./src/graphql/": {
+      documents: ["src/**/*.graphql"],
+      preset: splitDocumentsPreset,
       plugins: ["typescript-operations", "typed-document-node"],
       config: operationsConfig,
     },

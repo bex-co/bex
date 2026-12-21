@@ -1,4 +1,5 @@
 import { PageScroll } from "@/common/components/page-frame";
+import type { ApolloClient } from "@apollo/client";
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
@@ -24,7 +25,6 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useAgentSession } from "@/features/agent-sessions/hooks/use-agent-session";
 import { useAgentSessionTree } from "@/features/agent-sessions/hooks/use-agent-session-tree";
-import { warmAgentSessionCapabilities } from "@/features/agent-sessions/hooks/use-agent-session-capabilities";
 import { AgentsPanel } from "@/features/agent-sessions/components/agents-panel";
 import {
   descendantsOf,
@@ -47,7 +47,23 @@ import {
   type AgentSessionPhase,
 } from "@/features/agent-sessions/types";
 import { conversationChunk } from "@/features/agent-sessions/lib/client-chunks";
-import { AgentSessionDocument } from "@/graphql/definitions";
+
+/**
+ * Warms a workspace's agent capabilities from the loader. The warmer and the
+ * session's document load on demand, so neither sits in the client entry
+ * chunk the route's loader belongs to (w36/m1146); a chunk that fails to load
+ * leaves the read to the page's own query, as a failed read does.
+ */
+function warmCapabilities(
+  client: Pick<ApolloClient, "query">,
+  ownerId: string,
+): Promise<void> {
+  return import("@/features/agent-sessions/hooks/use-agent-session-capabilities")
+    .then(({ warmAgentSessionCapabilities }) =>
+      warmAgentSessionCapabilities(client, ownerId),
+    )
+    .catch(() => undefined);
+}
 
 interface AgentSessionDetailSearch {
   fromArchived?: AgentSessionArchivedFilter;
@@ -101,10 +117,12 @@ export const Route = createFileRoute("/agents_/$agentSessionId")({
     // warms its own owner's once the session names it.
     const selected = context.workspaceId;
     const warming = selected
-      ? [warmAgentSessionCapabilities(context.client, selected)]
+      ? [warmCapabilities(context.client, selected)]
       : [];
     const result = await loadRouteResource(
       async () => {
+        const { AgentSessionDocument } =
+          await import("@/graphql/documents/AgentSessionDocument");
         const answer = await context.client.query({
           query: AgentSessionDocument,
           variables: { id: params.agentSessionId },
@@ -121,7 +139,7 @@ export const Route = createFileRoute("/agents_/$agentSessionId")({
           : null,
     );
     if (ownerId && ownerId !== selected) {
-      warming.push(warmAgentSessionCapabilities(context.client, ownerId));
+      warming.push(warmCapabilities(context.client, ownerId));
     }
     await Promise.all(warming);
     // A refused read (an unknown or foreign id answers FORBIDDEN) leaves a null

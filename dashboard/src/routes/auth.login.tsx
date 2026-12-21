@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { oryThemeStyle } from "@/common/lib/ory/theme-styles";
+import { oryThemeLink } from "@/common/lib/ory/theme-styles";
 import { loadSsoProviders } from "@/common/lib/ory/sso-providers";
 import LoginPage from "@/features/auth/pages/login-page";
 import { LoginRouteSkeleton } from "@/common/components/route-skeletons";
@@ -48,6 +48,6 @@ export const Route = createFileRoute("/auth/login")({
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.loginSubtitle", match),
-    styles: [oryThemeStyle],
+    links: [oryThemeLink],
   }),
 });

@@ -11,7 +11,7 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { print, type DocumentNode } from "graphql";
-import { ServiceSettingsPage } from "../services.$serviceId.settings";
+import { ServiceSettingsPage } from "@/features/services/components/service-settings-page";
 import { ServiceSettingsSkeleton } from "@/common/components/route-skeletons";
 import type { ServiceView } from "@/features/services/types";
 import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log-streams";

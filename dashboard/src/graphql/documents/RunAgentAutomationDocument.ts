@@ -1,0 +1,11 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
+
+export type RunAgentAutomationMutationVariables = Exact<{
+  ownerId?: string | null | undefined;
+  id: string;
+}>;
+
+export type RunAgentAutomationMutation = { runAgentAutomation: { __typename: 'AgentAutomationRun', automationId: string, fireAt: string | null, outcome: string, sessionId: string | null, missedTicks: number, error: string | null, createdAt: string | null, settledAt: string | null } };
+
+export const RunAgentAutomationDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RunAgentAutomation"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"ownerId"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"runAgentAutomation"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"ownerId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"ownerId"}}},{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"automationId"}},{"kind":"Field","name":{"kind":"Name","value":"fireAt"}},{"kind":"Field","name":{"kind":"Name","value":"outcome"}},{"kind":"Field","name":{"kind":"Name","value":"sessionId"}},{"kind":"Field","name":{"kind":"Name","value":"missedTicks"}},{"kind":"Field","name":{"kind":"Name","value":"error"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"settledAt"}}]}}]}}]} as unknown as DocumentNode<RunAgentAutomationMutation, RunAgentAutomationMutationVariables>;

@@ -1,0 +1,11 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
+
+export type CancelCronJobRunMutationVariables = Exact<{
+  serviceId: string;
+  runId: string;
+}>;
+
+export type CancelCronJobRunMutation = { cancelCronJobRun: { __typename: 'CronRun', id: string | null, status: string | null, startedAt: string | null, finishedAt: string | null, triggeredBy: string | null, canceledBy: string | null } | null };
+
+export const CancelCronJobRunDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"CancelCronJobRun"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"serviceId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"runId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"cancelCronJobRun"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"serviceId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"serviceId"}}},{"kind":"Argument","name":{"kind":"Name","value":"runId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"runId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"startedAt"}},{"kind":"Field","name":{"kind":"Name","value":"finishedAt"}},{"kind":"Field","name":{"kind":"Name","value":"triggeredBy"}},{"kind":"Field","name":{"kind":"Name","value":"canceledBy"}}]}}]}}]} as unknown as DocumentNode<CancelCronJobRunMutation, CancelCronJobRunMutationVariables>;

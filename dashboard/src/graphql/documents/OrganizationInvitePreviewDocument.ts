@@ -1,0 +1,10 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
+
+export type OrganizationInvitePreviewQueryVariables = Exact<{
+  token: string;
+}>;
+
+export type OrganizationInvitePreviewQuery = { organizationInvitePreview: { __typename: 'OrganizationInvitePreview', inviteId: string, organizationId: string, organizationName: string, role: string, inviterEmail: string | null, inviterName: string | null, alreadyMember: boolean } | null };
+
+export const OrganizationInvitePreviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"OrganizationInvitePreview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"token"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"organizationInvitePreview"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"token"},"value":{"kind":"Variable","name":{"kind":"Name","value":"token"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"inviteId"}},{"kind":"Field","name":{"kind":"Name","value":"organizationId"}},{"kind":"Field","name":{"kind":"Name","value":"organizationName"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"inviterEmail"}},{"kind":"Field","name":{"kind":"Name","value":"inviterName"}},{"kind":"Field","name":{"kind":"Name","value":"alreadyMember"}}]}}]}}]} as unknown as DocumentNode<OrganizationInvitePreviewQuery, OrganizationInvitePreviewQueryVariables>;

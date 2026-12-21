@@ -1,8 +1,4 @@
-import {
-  OrganizationDocument,
-  OrganizationInvitesDocument,
-  OrganizationMembersDocument,
-} from "@/graphql/definitions";
+import { OrganizationDocument } from "@/graphql/definitions";
 import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import { isNotFoundError } from "@/common/lib/graphql-error";
 import { prefetchInParallel } from "@/common/lib/prefetch";
@@ -77,24 +73,28 @@ export function loadOrganizationRoute(
     );
     // A Guest is refused the list (FORBIDDEN), which the cache does not keep.
     if (role !== "GUEST") {
-      reads.push(() =>
-        client.query({
+      reads.push(async () => {
+        const { OrganizationMembersDocument } =
+          await import("@/graphql/documents/OrganizationMembersDocument");
+        return client.query({
           query: OrganizationMembersDocument,
           variables,
           fetchPolicy,
           errorPolicy: "all",
-        }),
-      );
+        });
+      });
     }
     if (role === "OWNER") {
-      reads.push(() =>
-        client.query({
+      reads.push(async () => {
+        const { OrganizationInvitesDocument } =
+          await import("@/graphql/documents/OrganizationInvitesDocument");
+        return client.query({
           query: OrganizationInvitesDocument,
           variables,
           fetchPolicy,
           errorPolicy: "all",
-        }),
-      );
+        });
+      });
     }
   }
   return prefetchInParallel(reads);

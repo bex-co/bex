@@ -6,11 +6,6 @@ import {
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
-import {
-  LogStreamEligibilityDocument,
-  OtelIntegrationDocument,
-  LogStreamSettingsDocument,
-} from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame } from "@/common/components/page-frame";
 import { LogStreamsPanel } from "@/features/observability/components/log-streams-panel";
@@ -35,26 +30,35 @@ export const Route = createFileRoute("/observability")({
     const fetchPolicy = titleLoaderFetchPolicy(cause);
     return prefetchInParallel([
       () =>
-        context.client.query({
-          query: LogStreamSettingsDocument,
-          variables: { ownerId },
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/LogStreamSettingsDocument").then(
+          ({ LogStreamSettingsDocument }) =>
+            context.client.query({
+              query: LogStreamSettingsDocument,
+              variables: { ownerId },
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
       () =>
-        context.client.query({
-          query: LogStreamEligibilityDocument,
-          variables: { ownerId },
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/LogStreamEligibilityDocument").then(
+          ({ LogStreamEligibilityDocument }) =>
+            context.client.query({
+              query: LogStreamEligibilityDocument,
+              variables: { ownerId },
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
       () =>
-        context.client.query({
-          query: OtelIntegrationDocument,
-          variables: { ownerId },
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/OtelIntegrationDocument").then(
+          ({ OtelIntegrationDocument }) =>
+            context.client.query({
+              query: OtelIntegrationDocument,
+              variables: { ownerId },
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
     ]);
   },
   head: ({ match }) => translatedTitleHead("observability.pageTitle", match),

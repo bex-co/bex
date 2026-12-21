@@ -1,49 +1,101 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 
 /**
- * Route files should not export their page components (w5/m67).
+ * Route files must export only `Route` (and optional type-only exports).
  *
- * TanStack's code-splitter (the `tanstackRouter` plugin, loudest in `yarn
- * vitest run`) warns that a route module's non-`Route` export "will not be
- * code-split", because the named export must stay in the route's critical
- * chunk. The fix is to keep the component route-file-local (unexported) or
- * move it into a feature module (`src/features/<area>/pages|components/`) and
- * import it — so the route file exports only `Route`.
+ * TanStack Router's code-splitter keeps every non-`Route` value export inside
+ * the route's reference file, which `routeTree.gen.ts` imports eagerly into
+ * the client entry chunk. Moving exported components and helpers into
+ * `src/features/<area>/` lets TanStack emit a lazy `?tsr-split=component` chunk
+ * and keeps ~200+ KiB gzip of page code (including `@tanstack/react-virtual`
+ * and `react-hook-form`) out of the initial bundle (w36/m1146 t002).
  *
- * The production build already lazy-splits every route regardless (the export
- * costs a vitest-time warning, not a bundle byte — see w5/m67's corrected
- * premise), so this is a hygiene guard, not a perf gate: it stops the count of
- * exported route components from *growing*. The `ALLOWLIST` below is the set
- * that existed when the guard was added; every entry is benign and relocating
- * them into feature modules is deferred (`.pm/w5/043.md`). A NEW route module
- * that exports a component fails this test — define it locally (no `export`)
- * or put it in a feature module instead. Removing/relocating an allowlisted
- * export is fine (it just stops matching); do not add to the allowlist.
+ * Define route-local helpers without `export`, or place shared components and
+ * helpers in `src/features/` or `src/common/`.
  */
 const ROUTES_DIR = join(import.meta.dirname, "..");
 
-// `${routeFile} ${ExportedComponentName}` for every route-file component export
-// that predates this guard. Do not extend it — new entries mean a regression.
-const ALLOWLIST = new Set<string>([
-  "env-groups_.$groupId.tsx EnvGroupDetailPage",
-  "env-groups.tsx EnvGroupsPage",
-  "services.$serviceId.env.tsx ServiceEnvPage",
-  "services.$serviceId.events.tsx ServiceEventsPage",
-  "services.$serviceId.headers.tsx ServiceHeadersPage",
-  "services.$serviceId.logs.tsx ServiceLogsPage",
-  "services.$serviceId.metrics.tsx ServiceMetricsPage",
-  "services.$serviceId.redirects.tsx ServiceRedirectsPage",
-  "services.$serviceId.settings.tsx ServiceSettingsPage",
-  "webhooks_.new.tsx NewWebhookPage",
-]);
+function hasExportModifier(node: ts.Node): boolean {
+  if (!ts.canHaveModifiers(node)) return false;
+  return (
+    ts
+      .getModifiers(node)
+      ?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword) ?? false
+  );
+}
 
-// `export function Foo()` / `export const Foo =` where `Foo` is a PascalCase
-// component-shaped name — the shape the code-splitter warns about. `Route`
-// (the one legitimate route export) is excluded by construction.
-const COMPONENT_EXPORT =
-  /^export (?:function|const) ([A-Z][A-Za-z0-9]*(?:Page|Detail|Pane|View|Component))\b/gm;
+/**
+ * Returns every non-`Route` runtime value export in a route module's source.
+ * Type-only exports (`export type`, `export interface`, `export { type Foo }`)
+ * emit zero runtime JS and are allowed.
+ */
+function findNonRouteValueExports(
+  src: string,
+  fileName = "route.tsx",
+): string[] {
+  const sf = ts.createSourceFile(
+    fileName,
+    src,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX,
+  );
+  const found: string[] = [];
+
+  for (const stmt of sf.statements) {
+    if (ts.isExportAssignment(stmt)) {
+      found.push("default");
+      continue;
+    }
+
+    if (ts.isExportDeclaration(stmt)) {
+      if (stmt.isTypeOnly) continue;
+      if (!stmt.exportClause) {
+        found.push("*");
+      } else if (ts.isNamespaceExport(stmt.exportClause)) {
+        found.push(`* as ${stmt.exportClause.name.text}`);
+      } else if (ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          if (el.isTypeOnly) continue;
+          if (el.name.text !== "Route") found.push(el.name.text);
+        }
+      }
+      continue;
+    }
+
+    if (!hasExportModifier(stmt)) continue;
+
+    if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
+      continue;
+    }
+
+    if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) {
+      const name = stmt.name?.text ?? "default";
+      if (name !== "Route") found.push(name);
+      continue;
+    }
+
+    if (ts.isEnumDeclaration(stmt)) {
+      if (stmt.name.text !== "Route") found.push(stmt.name.text);
+      continue;
+    }
+
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) {
+          if (decl.name.text !== "Route") found.push(decl.name.text);
+        } else {
+          found.push(decl.name.getText(sf));
+        }
+      }
+    }
+  }
+
+  return found;
+}
 
 function routeFiles(): string[] {
   return readdirSync(ROUTES_DIR)
@@ -51,17 +103,39 @@ function routeFiles(): string[] {
     .sort();
 }
 
-describe("no new route-file component exports", () => {
-  it("no route module exports a component outside the allowlist", () => {
-    const offenders: string[] = [];
-    for (const file of routeFiles()) {
-      const src = readFileSync(join(ROUTES_DIR, file), "utf8");
-      for (const m of src.matchAll(COMPONENT_EXPORT)) {
-        const key = `${file} ${m[1]}`;
-        if (!ALLOWLIST.has(key)) offenders.push(key);
-      }
-    }
+describe("route files export only Route", () => {
+  it("no route module exports any non-Route value", () => {
+    const offenders = routeFiles().flatMap((file) =>
+      findNonRouteValueExports(
+        readFileSync(join(ROUTES_DIR, file), "utf8"),
+        file,
+      ).map((name) => `${file} ${name}`),
+    );
     expect(offenders).toEqual([]);
+  });
+
+  it("catches non-Route value exports regardless of suffix while allowing Route and types", () => {
+    const sample = `
+      export interface RouteSearch { q?: string }
+      export type RouteMode = "a" | "b";
+      export type { Foo } from "./foo";
+      export { type Bar } from "./bar";
+      export const Route = {};
+      export function AgentSessionsPageContent() { return null; }
+      export function ServiceDiskTab() { return null; }
+      export const routeHelper = () => 1;
+      export class HelperClass {}
+      export { something, type IgnoredType };
+      export default function Fallback() { return null; }
+    `;
+    expect(findNonRouteValueExports(sample)).toEqual([
+      "AgentSessionsPageContent",
+      "ServiceDiskTab",
+      "routeHelper",
+      "HelperClass",
+      "something",
+      "Fallback",
+    ]);
   });
 
   it("guards a non-empty set of route files", () => {

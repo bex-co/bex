@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceEventsPage } from "./services.$serviceId.events";
+import { ServiceEventsPage } from "@/features/services/components/service-events-page";
 import { parseEventsSearch } from "@/features/events/service-event-catalog";
 import { ServiceEventsSkeleton } from "@/common/components/route-skeletons";
 

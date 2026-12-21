@@ -46,13 +46,15 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
 
 import {
   useEnvGroup,
+  useEnvGroups,
+} from "@/features/env-groups/hooks/use-env-groups";
+import {
   useEnvGroupEnvironmentPatch,
   useEnvGroupMutations,
   useEnvGroupVarMutations,
-  useEnvGroups,
   useRevealEnvGroupSecretFile,
   useRevealEnvGroupVar,
-} from "@/features/env-groups/hooks/use-env-groups";
+} from "@/features/env-groups/hooks/use-env-group-mutations";
 
 beforeEach(() => {
   mockUseQuery.mockReset();

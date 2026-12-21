@@ -1,7 +1,7 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceMetricsPage } from "./services.$serviceId.metrics";
+import { ServiceMetricsPage } from "@/features/services/components/service-metrics-page";
 import {
   mergeServiceMetricsSearch,
   parseServiceMetricsSearch,

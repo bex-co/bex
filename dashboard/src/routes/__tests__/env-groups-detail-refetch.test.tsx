@@ -66,7 +66,7 @@ vi.mock("@/common/components/dashboard-layout", () => ({
   ),
 }));
 
-import { EnvGroupDetailPage } from "../env-groups_.$groupId";
+import { EnvGroupDetailPage } from "@/features/env-groups/pages/env-group-detail-page";
 
 const wireGroup = {
   __typename: "EnvGroup",

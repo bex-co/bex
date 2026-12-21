@@ -25,7 +25,7 @@ import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
-import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
+import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
 import { Input } from "@/common/components/ui/input";
 import {
@@ -54,7 +54,6 @@ import {
   edgeCachePlanState,
 } from "@/features/services/lib/edge-cache-state";
 import { formatRepoLabel } from "@/features/services/lib/repo";
-import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import {
   isCronCommandOperational,
   isNativeCronCommand,
@@ -67,7 +66,7 @@ import {
   runsBuildCommand,
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
-import { PublishDirectoryHint } from "@/features/services/components/static-site-section";
+import { PublishDirectoryHint } from "@/features/services/components/publish-directory-hint";
 import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
@@ -196,6 +195,7 @@ function EditableFieldRowSkeleton({
   valuePrefix,
   disabled = false,
   underRowText,
+  underRowPlaceholder = false,
 }: {
   label: string;
   hint?: ReactNode;
@@ -205,6 +205,7 @@ function EditableFieldRowSkeleton({
   valuePrefix?: string;
   disabled?: boolean;
   underRowText?: ReactNode;
+  underRowPlaceholder?: boolean;
 }) {
   const { t } = useTranslations();
   return (
@@ -271,6 +272,13 @@ function EditableFieldRowSkeleton({
         <p className="relative w-fit text-sm">
           <ReservedText>{underRowText}</ReservedText>
         </p>
+      ) : underRowPlaceholder ? (
+        // One text-sm line where the loaded row words its value (a cron
+        // schedule's "Runs every hour"): wording it here would pull every
+        // cronstrue locale into the eager skeletons (w36/m1146 t003).
+        <div className="flex h-5 items-center" data-skeleton-item="under-row">
+          <Skeleton className="h-3.5 w-44" />
+        </div>
       ) : null}
     </div>
   );
@@ -466,16 +474,13 @@ function CronDeployCardSkeleton({
 }: {
   service: SettingsSkeletonService;
 }) {
-  const { t, i18n } = useTranslations();
+  const { t } = useTranslations();
   const operational = isCronCommandOperational(
     service.runtime,
     service.builder,
     service.repo,
   );
   const nativeRuntime = isNativeCronCommand(service.runtime, service.builder);
-  const schedulePreview = service.schedule?.trim()
-    ? (describeCronRun(service.schedule, i18n.language) ?? undefined)
-    : undefined;
   return (
     <Card>
       <CardHeadingSkeleton
@@ -488,7 +493,7 @@ function CronDeployCardSkeleton({
           hint={t("services.cronScheduleHelp", {
             link: t("services.cronScheduleHelpLink"),
           })}
-          underRowText={schedulePreview}
+          underRowPlaceholder={Boolean(service.schedule?.trim())}
         />
         <EditableFieldRowSkeleton
           label={t(

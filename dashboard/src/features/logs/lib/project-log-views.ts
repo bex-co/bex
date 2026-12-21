@@ -2,11 +2,7 @@ import type { RouterContext } from "@/common/types/router-context";
 import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { en } from "@/i18n";
-import {
-  ProjectDocument,
-  SavedSearchesDocument,
-  SavedSearchType,
-} from "@/graphql/definitions";
+import { ProjectDocument, SavedSearchType } from "@/graphql/definitions";
 
 /** The two log view types a project's Observability group shows (w3/m505). */
 export type ProjectLogViewType =
@@ -41,13 +37,15 @@ export async function defaultSavedSearchId(
   type: SavedSearchType,
   cause: "preload" | "enter" | "stay",
 ): Promise<string | undefined> {
-  const result = await client
-    .query({
-      query: SavedSearchesDocument,
-      variables: { projectId },
-      fetchPolicy: titleLoaderFetchPolicy(cause),
-      errorPolicy: "all",
-    })
+  const result = await import("@/graphql/documents/SavedSearchesDocument")
+    .then(({ SavedSearchesDocument }) =>
+      client.query({
+        query: SavedSearchesDocument,
+        variables: { projectId },
+        fetchPolicy: titleLoaderFetchPolicy(cause),
+        errorPolicy: "all",
+      }),
+    )
     .catch(() => undefined);
   return result?.data?.savedSearches.find((view) => view.type === type)?.id;
 }

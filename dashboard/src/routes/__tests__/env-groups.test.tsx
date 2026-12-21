@@ -106,25 +106,27 @@ vi.mock(
       ...actual,
       useEnvGroups: () => listState,
       useEnvGroup: () => detailState,
-      useEnvGroupMutations: () => ({
-        createGroup,
-        renameGroup,
-        deleteGroup,
-        linkGroup,
-        unlinkGroup,
-        moveGroup,
-        cloneGroup,
-        busy: false,
-      }),
-      useRevealEnvGroupVar: () => revealEnvGroupVar,
-      useRevealEnvGroupSecretFile: () => revealEnvGroupSecretFile,
-      useEnvGroupEnvironmentPatch: () => ({
-        save: savePatch,
-        saving: false,
-      }),
     };
   },
 );
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
+  useEnvGroupMutations: () => ({
+    createGroup,
+    renameGroup,
+    deleteGroup,
+    linkGroup,
+    unlinkGroup,
+    moveGroup,
+    cloneGroup,
+    busy: false,
+  }),
+  useRevealEnvGroupVar: () => revealEnvGroupVar,
+  useRevealEnvGroupSecretFile: () => revealEnvGroupSecretFile,
+  useEnvGroupEnvironmentPatch: () => ({
+    save: savePatch,
+    saving: false,
+  }),
+}));
 
 const servicesState: {
   services: ServiceView[];
@@ -142,8 +144,9 @@ vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => servicesState,
 }));
 
-import { EnvGroupsPage, Route as EnvGroupsRoute } from "../env-groups";
-import { EnvGroupDetailPage } from "../env-groups_.$groupId";
+import { Route as EnvGroupsRoute } from "../env-groups";
+import { EnvGroupsPage } from "@/features/env-groups/pages/env-groups-page";
+import { EnvGroupDetailPage } from "@/features/env-groups/pages/env-group-detail-page";
 
 function group(overrides: Partial<EnvGroupView> = {}): EnvGroupView {
   return {

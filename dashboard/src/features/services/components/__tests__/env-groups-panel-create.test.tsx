@@ -90,6 +90,8 @@ vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
     error: undefined,
     refetch: async () => [],
   }),
+}));
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
   useEnvGroupMutations: () => ({
     createGroup,
     linkGroup: vi.fn(),

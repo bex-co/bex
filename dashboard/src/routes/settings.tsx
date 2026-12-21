@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { oryThemeStyle } from "@/common/lib/ory/theme-styles";
+import { oryThemeLink } from "@/common/lib/ory/theme-styles";
 import SettingsPage from "@/features/auth/pages/settings-page";
 import { AccountSettingsPageSkeleton } from "@/common/components/route-skeletons";
 
@@ -50,6 +50,6 @@ export const Route = createFileRoute("/settings")({
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.settingsTitle", match),
-    styles: [oryThemeStyle],
+    links: [oryThemeLink],
   }),
 });

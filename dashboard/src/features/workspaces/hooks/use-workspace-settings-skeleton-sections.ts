@@ -8,8 +8,10 @@ import {
 } from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/hooks/use-login-requirement-impact";
-import { workspaceRequires } from "@/features/workspaces/lib/login-requirements";
+import {
+  LOGIN_REQUIREMENT_ENUM,
+  workspaceRequires,
+} from "@/features/workspaces/lib/login-requirements";
 import { workspaceShape } from "@/features/workspaces/lib/selection";
 import {
   proFeaturesPlan,

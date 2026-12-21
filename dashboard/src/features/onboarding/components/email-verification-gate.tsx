@@ -16,7 +16,7 @@ import { useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { currentHref } from "@/common/lib/safe-next";
 import { useRootContext } from "@/common/hooks/use-root-context";
-import { VerificationRouteSkeleton } from "@/common/components/route-skeletons";
+import { VerificationRouteSkeleton } from "@/common/components/auth-route-skeletons";
 import {
   emailVerificationPath,
   emailVerificationRequired,

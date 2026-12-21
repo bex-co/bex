@@ -13,7 +13,7 @@ import { SettingRadioOption } from "@/features/workspaces/components/setting-rad
 import {
   OVERLAPPING_DEPLOY_POLICIES,
   type OverlappingDeployPolicy,
-} from "@/features/workspaces/hooks/use-overlapping-deploy-policy";
+} from "@/features/workspaces/lib/overlapping-deploy-policy";
 
 /** The card's static header, shared by the ready card and its skeleton. */
 export function OverlappingDeployPolicyCardHeader() {

@@ -21,7 +21,7 @@ import {
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
+import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row-preview";
 import {
   type SandboxGroupView,
   useLoadedSandboxGroup,

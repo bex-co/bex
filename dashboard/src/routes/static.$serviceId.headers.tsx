@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceHeadersPage } from "./services.$serviceId.headers";
+import { ServiceHeadersPage } from "@/features/services/components/service-headers-page";
 import { StaticEdgeRulesSkeleton } from "@/common/components/route-skeletons";
 
 /** Static-site Headers tab — the shared page under the /static base (w5/m57). */

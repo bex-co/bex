@@ -3,7 +3,7 @@ import { Recovery } from "@ory/elements-react/theme";
 import { useOryFlow } from "@/common/hooks/use-ory-flow";
 import { useOryConfig } from "@/common/lib/ory/config";
 import { oryRecoveryFormOverrides } from "@/common/lib/ory/auth-form-overrides";
-import { AuthWidgetSkeleton } from "@/common/components/route-skeletons";
+import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 

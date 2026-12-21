@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceDiskTab } from "./services.$serviceId.disk";
+import { ServiceDiskTab } from "@/features/services/components/service-disk-tab";
 import { ServiceDiskSkeleton } from "@/common/components/route-skeletons";
 
 /**

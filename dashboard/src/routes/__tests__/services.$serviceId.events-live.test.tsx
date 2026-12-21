@@ -28,7 +28,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { ServiceEventsPage } from "../services.$serviceId.events";
+import { ServiceEventsPage } from "@/features/services/components/service-events-page";
 import { ServiceBaseProvider } from "@/features/services/lib/service-base";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import type { ServiceEventsQueryVariables } from "@/graphql/definitions";

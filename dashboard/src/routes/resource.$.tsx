@@ -31,8 +31,6 @@ import {
   DatabaseDocument,
   EnvGroupDocument,
   KeyValueDocument,
-  ResourceTypeBySandboxIdDocument,
-  ResourceTypeBySandboxSnapshotIdDocument,
   SandboxGroupDocument,
   ServerDocument,
   WebhookEndpointDocument,
@@ -145,12 +143,15 @@ async function resolveResourceDestination(
     case "sbx":
       return loadRouteResource(
         () =>
-          client.query({
-            query: ResourceTypeBySandboxIdDocument,
-            variables: { id },
-            fetchPolicy: "no-cache",
-            errorPolicy: "all",
-          }),
+          import("@/graphql/documents/ResourceTypeBySandboxIdDocument").then(
+            ({ ResourceTypeBySandboxIdDocument }) =>
+              client.query({
+                query: ResourceTypeBySandboxIdDocument,
+                variables: { id },
+                fetchPolicy: "no-cache",
+                errorPolicy: "all",
+              }),
+          ),
         (data) => {
           const sandbox = data?.sandbox;
           if (!sandbox) return null;
@@ -167,12 +168,15 @@ async function resolveResourceDestination(
     case "snp":
       return loadRouteResource(
         () =>
-          client.query({
-            query: ResourceTypeBySandboxSnapshotIdDocument,
-            variables: { id },
-            fetchPolicy: "no-cache",
-            errorPolicy: "all",
-          }),
+          import("@/graphql/documents/ResourceTypeBySandboxSnapshotIdDocument").then(
+            ({ ResourceTypeBySandboxSnapshotIdDocument }) =>
+              client.query({
+                query: ResourceTypeBySandboxSnapshotIdDocument,
+                variables: { id },
+                fetchPolicy: "no-cache",
+                errorPolicy: "all",
+              }),
+          ),
         (data) => {
           const snapshot = data?.sandboxSnapshot;
           if (!snapshot) return null;

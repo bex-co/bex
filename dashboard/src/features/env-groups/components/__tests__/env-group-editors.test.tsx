@@ -57,11 +57,11 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock(
-  "@/features/env-groups/hooks/use-env-groups",
+  "@/features/env-groups/hooks/use-env-group-mutations",
   async (importOriginal) => {
     const actual =
       await importOriginal<
-        typeof import("@/features/env-groups/hooks/use-env-groups")
+        typeof import("@/features/env-groups/hooks/use-env-group-mutations")
       >();
     return {
       ...actual,

@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceLogsTab } from "./services.$serviceId.logs";
+import { ServiceLogsTab } from "@/features/services/components/service-logs-page";
 import { parseLogSearch } from "@/features/logs/lib/log-search";
 import { ServiceLogsSkeleton } from "@/common/components/route-skeletons";
 

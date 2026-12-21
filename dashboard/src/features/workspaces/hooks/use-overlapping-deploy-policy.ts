@@ -7,11 +7,7 @@ import {
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
-
-/** Render's two Overlapping Deploy Policy values. */
-export const OVERLAPPING_DEPLOY_POLICIES = ["wait", "override"] as const;
-export type OverlappingDeployPolicy =
-  (typeof OVERLAPPING_DEPLOY_POLICIES)[number];
+import type { OverlappingDeployPolicy } from "@/features/workspaces/lib/overlapping-deploy-policy";
 
 export interface UseOverlappingDeployPolicyResult {
   /** The saved policy, or null while unread or when the read failed. */

@@ -7,7 +7,7 @@ import {
   type EnvGroupEnvironmentTarget,
 } from "@/features/env-groups/components/env-group-actions";
 import type { EnvGroupView } from "@/features/env-groups/types";
-import type { EnvGroupTransferContext } from "@/features/env-groups/hooks/use-env-groups";
+import type { EnvGroupTransferContext } from "@/features/env-groups/hooks/use-env-group-mutations";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";

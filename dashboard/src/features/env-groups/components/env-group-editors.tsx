@@ -6,10 +6,12 @@ import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import {
   envVarKeys,
   secretFileNames,
+} from "@/features/env-groups/hooks/use-env-groups";
+import {
   useEnvGroupEnvironmentPatch,
   useRevealEnvGroupSecretFile,
   useRevealEnvGroupVar,
-} from "@/features/env-groups/hooks/use-env-groups";
+} from "@/features/env-groups/hooks/use-env-group-mutations";
 import type { EnvGroupView } from "@/features/env-groups/types";
 
 export function EnvGroupEditors({

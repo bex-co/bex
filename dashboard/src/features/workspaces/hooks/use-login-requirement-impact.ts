@@ -1,9 +1,7 @@
 import { useQuery } from "@apollo/client/react";
-import {
-  LoginRequirement,
-  WorkspaceLoginRequirementImpactDocument,
-} from "@/graphql/definitions";
+import { WorkspaceLoginRequirementImpactDocument } from "@/graphql/definitions";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
+import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/lib/login-requirements";
 import type { LoginRequirementMemberView } from "@/features/workspaces/types";
 
 /** An API key that would stop working; an org's list names its workspace. */
@@ -32,14 +30,6 @@ export type LoginRequirementImpactState =
       members: readonly LoginRequirementImpactMember[];
       unattributedApiKeys: readonly LoginRequirementImpactKey[];
     };
-
-/** The requirement as bex-api's `LoginRequirement` enum names it. */
-export const LOGIN_REQUIREMENT_ENUM: Readonly<
-  Record<WorkspaceLoginRequirement, LoginRequirement>
-> = {
-  twoFactor: LoginRequirement.TwoFactor,
-  googleLogin: LoginRequirement.GoogleLogin,
-};
 
 /** A read's result as the confirmation shows it. */
 export function loginRequirementImpactState(

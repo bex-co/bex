@@ -52,9 +52,11 @@ vi.mock(
       error: undefined,
       refetch,
     }),
-    useEnvGroupMutations: () => ({ createGroup, busy: false }),
   }),
 );
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
+  useEnvGroupMutations: () => ({ createGroup, busy: false }),
+}));
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: () => ({ keys: [] }),
   useRevealEnvVar: () => vi.fn(),
@@ -72,7 +74,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: (...args: unknown[]) => useServer(...args),
 }));
 
-import { ServiceEnvPage } from "@/routes/services.$serviceId.env";
+import { ServiceEnvPage } from "@/features/services/components/service-env-page";
 
 // w4/409: the detail header already gives the page its one h1 (the service
 // name); the Environment tab's own title is a section heading.

@@ -9,7 +9,7 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
-import { ServiceLogsPage } from "../services.$serviceId.logs";
+import { ServiceLogsPage } from "@/features/services/components/service-logs-page";
 import type { ServiceView } from "@/features/services/types";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import type { CachedServiceSource } from "@/features/services/hooks/use-cached-service-type";

@@ -1,7 +1,7 @@
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { useSearch } from "@tanstack/react-router";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { Region } from "@/common/components/route-skeletons";
+import { Region } from "@/common/components/skeleton-frame";
 import { CreateActionBarSkeleton } from "@/common/components/create-form";
 import {
   ReservedButton,

@@ -6,11 +6,7 @@ import {
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
-import {
-  NotificationSettingsDocument,
-  PushNotificationSettingsDocument,
-  ServicesDocument,
-} from "@/graphql/definitions";
+import { ServicesDocument } from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
@@ -38,17 +34,23 @@ export const Route = createFileRoute("/notifications")({
     const ownerId = context.workspaceId;
     return prefetchInParallel([
       () =>
-        context.client.query({
-          query: NotificationSettingsDocument,
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/NotificationSettingsDocument").then(
+          ({ NotificationSettingsDocument }) =>
+            context.client.query({
+              query: NotificationSettingsDocument,
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
       () =>
-        context.client.query({
-          query: PushNotificationSettingsDocument,
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/PushNotificationSettingsDocument").then(
+          ({ PushNotificationSettingsDocument }) =>
+            context.client.query({
+              query: PushNotificationSettingsDocument,
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
       ...(ownerId == null
         ? []
         : [

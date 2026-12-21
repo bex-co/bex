@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
-import { ServiceSettingsPage } from "./services.$serviceId.settings";
+import { ServiceSettingsPage } from "@/features/services/components/service-settings-page";
 import { ServiceSettingsSkeleton } from "@/common/components/route-skeletons";
 import { toServiceView } from "@/features/services/lib/status";
 

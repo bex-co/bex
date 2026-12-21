@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { Region } from "@/common/components/route-skeletons";
+import { Region } from "@/common/components/skeleton-frame";
 import { Card, CardContent, CardHeader } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 

@@ -6,12 +6,9 @@ import {
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
-import { WebhookEndpointsDocument } from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
-import {
-  WebhooksPageHeader,
-  WebhooksPanel,
-} from "@/features/webhooks/components/webhooks-panel";
+import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-page-header";
+import { WebhooksPanel } from "@/features/webhooks/components/webhooks-panel";
 import { PageFrame } from "@/common/components/page-frame";
 
 /**
@@ -30,12 +27,15 @@ export const Route = createFileRoute("/webhooks")({
     if (ownerId == null) return;
     return prefetchInParallel([
       () =>
-        context.client.query({
-          query: WebhookEndpointsDocument,
-          variables: { ownerId },
-          fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/WebhookEndpointsDocument").then(
+          ({ WebhookEndpointsDocument }) =>
+            context.client.query({
+              query: WebhookEndpointsDocument,
+              variables: { ownerId },
+              fetchPolicy: titleLoaderFetchPolicy(cause),
+              errorPolicy: "all",
+            }),
+        ),
     ]);
   },
   head: ({ match }) => translatedTitleHead("webhooks.title", match),

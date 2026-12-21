@@ -17,7 +17,7 @@ import {
 import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
-import appCss from "../style.css?inline";
+import appCssHref from "../style.css?url";
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage,
@@ -103,6 +103,21 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       loaderData?.language ?? "en",
     ),
     links: [
+      // appCssHref must stay the first head stylesheet: both it and Ory's theme
+      // sheet declare @layer, and layer precedence is set by declaration order.
+      // The Ory sheet itself no longer ships on every page — only the routes
+      // that render Ory flow components add it via `oryThemeLink`
+      // (common/lib/ory/theme-styles.ts), and the router emits route head links
+      // after the root's, so its `ory-elements` layer is still declared after
+      // Tailwind's `base` there (or our preflight would outrank Ory's component
+      // styles and unstyle its forms). style.css's token bridge still wins from
+      // first position because it's unlayered (see the bridge block there).
+      // Serving via `?url` keeps ~204 KiB raw of CSS out of both the JS entry
+      // chunk and every uncacheable SSR HTML response (w36/m1146 t004).
+      {
+        rel: "stylesheet",
+        href: appCssHref,
+      },
       {
         rel: "icon",
         href: "/favicon.ico",
@@ -110,21 +125,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       {
         rel: "apple-touch-icon",
         href: "/logo.png",
-      },
-    ],
-    styles: [
-      // appCss must stay the first head style: both it and Ory's theme sheet
-      // declare @layer, and layer precedence is set by declaration order. The
-      // Ory sheet itself no longer ships on every page — only the routes that
-      // render Ory flow components add it via `oryThemeStyle`
-      // (common/lib/ory/theme-styles.ts), and the router emits route head
-      // styles after the root's, so its `ory-elements` layer is still declared
-      // after Tailwind's `base` there (or our preflight would outrank Ory's
-      // component styles and unstyle its forms). style.css's token bridge
-      // still wins from first position because it's unlayered (see the bridge
-      // block there).
-      {
-        children: appCss,
       },
     ],
   }),

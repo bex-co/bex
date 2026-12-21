@@ -10,6 +10,12 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { compareEnvName } from "@/features/services/lib/env-sort";
+import {
+  ENV_LIST_PAGE_SIZE,
+  mapSecretFilePage,
+  secretFileNamesFirstPage,
+  type RawSecretFilePageItem,
+} from "@/features/services/lib/env-frame-helpers";
 import { pageIdentity } from "@/features/services/lib/page-identity";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { SecretFileName } from "@/features/services/types";
@@ -20,45 +26,10 @@ import type { SecretFileName } from "@/features/services/types";
 // there is no separate deploy step, so the toast says the service is
 // redeploying. This hook walks every page exactly like useEnvVarKeys.
 
-const PAGE_SIZE = 100;
-
-type RawPageItem = {
-  secretFile: { id: string | null; name: string | null } | null;
-  cursor: string | null;
-} | null;
-
-function mapPage(raw: Array<RawPageItem> | null | undefined) {
-  const items = (raw ?? []).filter((item): item is NonNullable<RawPageItem> =>
-    Boolean(item?.secretFile?.name),
-  );
-  const names = items
-    .map((item) => item.secretFile)
-    .filter(
-      (file): file is { id: string | null; name: string } => file?.name != null,
-    )
-    .map((file) => ({ id: file.id ?? file.name, name: file.name }));
-  return { items, names };
-}
-
 function uniqueNames(names: SecretFileName[]): SecretFileName[] {
   return [...new Map(names.map((name) => [name.id, name])).values()].sort(
     (a, b) => compareEnvName(a.name, b.name),
   );
-}
-
-/**
- * The names' first page, the read the Environment page makes: its loading
- * frame looks for the same read in Apollo's cache (w1/211).
- */
-export function secretFileNamesFirstPage(serviceId: string) {
-  return { serviceId, limit: PAGE_SIZE };
-}
-
-/** How many names a page of the list holds, as useSecretFileNames counts them. */
-export function secretFileNameCount(
-  raw: Array<RawPageItem> | null | undefined,
-) {
-  return mapPage(raw).names.length;
 }
 
 export interface UseSecretFileNamesResult {
@@ -85,7 +56,10 @@ export function useSecretFileNames(
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
-  const first = useMemo(() => mapPage(data?.secretFiles), [data?.secretFiles]);
+  const first = useMemo(
+    () => mapSecretFilePage(data?.secretFiles),
+    [data?.secretFiles],
+  );
   const firstPageID = pageIdentity(serviceId, first.items);
   const [tail, setTail] = useState<{
     pageID: string;
@@ -94,21 +68,21 @@ export function useSecretFileNames(
   }>({ pageID: "", names: [] });
 
   const fetchTail = useCallback(
-    async (items: Array<NonNullable<RawPageItem>>) => {
+    async (items: Array<NonNullable<RawSecretFilePageItem>>) => {
       const tail: SecretFileName[] = [];
       let page = items;
       let priorCursor = "";
-      while (page.length === PAGE_SIZE) {
+      while (page.length === ENV_LIST_PAGE_SIZE) {
         const cursor = page.at(-1)?.cursor ?? "";
         if (!cursor || cursor === priorCursor) break;
         priorCursor = cursor;
         const result = await client.query({
           query: SecretFileNamesDocument,
-          variables: { serviceId, cursor, limit: PAGE_SIZE },
+          variables: { serviceId, cursor, limit: ENV_LIST_PAGE_SIZE },
           fetchPolicy: "network-only",
           errorPolicy: "none",
         });
-        const mapped = mapPage(result.data?.secretFiles);
+        const mapped = mapSecretFilePage(result.data?.secretFiles);
         tail.push(...mapped.names);
         page = mapped.items;
       }
@@ -119,7 +93,7 @@ export function useSecretFileNames(
 
   useEffect(() => {
     let active = true;
-    if (first.items.length < PAGE_SIZE) return () => undefined;
+    if (first.items.length < ENV_LIST_PAGE_SIZE) return () => undefined;
     void fetchTail(first.items)
       .then((names) => {
         if (active) setTail({ pageID: firstPageID, names });
@@ -142,7 +116,7 @@ export function useSecretFileNames(
       ...secretFileNamesFirstPage(serviceId),
       cursor: undefined,
     });
-    const fresh = mapPage(res.data?.secretFiles);
+    const fresh = mapSecretFilePage(res.data?.secretFiles);
     const names = await fetchTail(fresh.items);
     setTail({ pageID: pageIdentity(serviceId, fresh.items), names });
     return uniqueNames([...fresh.names, ...names]);
@@ -150,7 +124,8 @@ export function useSecretFileNames(
 
   const currentTail = tail.pageID === firstPageID ? tail : undefined;
   const tailNames = currentTail?.names;
-  const paging = first.items.length === PAGE_SIZE && currentTail == null;
+  const paging =
+    first.items.length === ENV_LIST_PAGE_SIZE && currentTail == null;
   const names = useMemo(
     () => uniqueNames([...first.names, ...(tailNames ?? [])]),
     [first.names, tailNames],

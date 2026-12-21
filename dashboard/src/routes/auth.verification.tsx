@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { oryThemeStyle } from "@/common/lib/ory/theme-styles";
+import { oryThemeLink } from "@/common/lib/ory/theme-styles";
 import VerificationPage from "@/features/auth/pages/verification-page";
-import { VerificationRouteSkeleton } from "@/common/components/route-skeletons";
+import { VerificationRouteSkeleton } from "@/common/components/auth-route-skeletons";
 
 export const Route = createFileRoute("/auth/verification")({
   component: VerificationPage,
@@ -16,6 +16,6 @@ export const Route = createFileRoute("/auth/verification")({
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.verificationTitle", match),
-    styles: [oryThemeStyle],
+    links: [oryThemeLink],
   }),
 });

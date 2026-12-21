@@ -1,4 +1,5 @@
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
+import { LoginRequirement } from "@/graphql/schema-types";
 import type {
   WorkspaceOrganizationRef,
   WorkspaceView,
@@ -150,6 +151,14 @@ export const LOGIN_REQUIREMENTS: readonly WorkspaceLoginRequirement[] = [
   "twoFactor",
   "googleLogin",
 ];
+
+/** The requirement as bex-api's `LoginRequirement` enum names it. */
+export const LOGIN_REQUIREMENT_ENUM: Readonly<
+  Record<WorkspaceLoginRequirement, LoginRequirement>
+> = {
+  twoFactor: LoginRequirement.TwoFactor,
+  googleLogin: LoginRequirement.GoogleLogin,
+};
 
 /**
  * `organization`, a workspace's org, when its own setting requires

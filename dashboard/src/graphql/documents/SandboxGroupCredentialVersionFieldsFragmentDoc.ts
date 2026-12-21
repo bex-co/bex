@@ -1,0 +1,5 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+
+export type SandboxGroupCredentialVersionFieldsFragment = { __typename: 'SandboxGroupCredentialVersion', id: number, updatedAt: string | null, updatedBy: string, fingerprint: string, restoredFromVersionId: number | null };
+
+export const SandboxGroupCredentialVersionFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"SandboxGroupCredentialVersionFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxGroupCredentialVersion"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedBy"}},{"kind":"Field","name":{"kind":"Name","value":"fingerprint"}},{"kind":"Field","name":{"kind":"Name","value":"restoredFromVersionId"}}]}}]} as unknown as DocumentNode<SandboxGroupCredentialVersionFieldsFragment, unknown>;

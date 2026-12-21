@@ -14,7 +14,7 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 import { stubGravatar } from "@/test/gravatar";
 import { sha256Hex } from "@/common/lib/utils/sha256";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-compliance";
+import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-notice";
 import { WorkspaceLoginRequirementCard } from "@/features/workspaces/components/workspace-login-requirement-card";
 import { WorkspaceLoginRequirementCardSkeleton } from "@/features/workspaces/components/workspace-login-requirement-card-skeleton";
 import type { WorkspaceView } from "@/features/workspaces/types";

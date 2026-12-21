@@ -17,7 +17,6 @@ import { WorkspaceIPRulesCard } from "@/features/workspaces/components/workspace
 import { WorkspaceIPRulesCardSkeleton } from "@/features/workspaces/components/workspace-ip-rules-card-skeleton";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { updatePlanSearch } from "@/features/workspaces/lib/update-plan";
-import { WorkspaceIpAllowListDocument } from "@/graphql/definitions";
 
 /**
  * Render's Network Access page (`/network-access`, w3/155): reached from the
@@ -35,15 +34,19 @@ export const Route = createFileRoute("/network-access")({
     if (id == null) return;
     return prefetchInParallel([
       () =>
-        context.client.query({
-          query: WorkspaceIpAllowListDocument,
-          variables: { id },
-          fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/WorkspaceIpAllowListDocument").then(
+          ({ WorkspaceIpAllowListDocument }) =>
+            context.client.query({
+              query: WorkspaceIpAllowListDocument,
+              variables: { id },
+              fetchPolicy: titleLoaderFetchPolicy(cause),
+              errorPolicy: "all",
+            }),
+        ),
     ]);
   },
-  head: ({ match }) => translatedTitleHead("workspaces.networkAccessTitle", match),
+  head: ({ match }) =>
+    translatedTitleHead("workspaces.networkAccessTitle", match),
 });
 
 function NetworkAccessPage() {

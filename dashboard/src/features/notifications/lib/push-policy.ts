@@ -1,4 +1,4 @@
-import { isValidTimeZone } from "@/common/lib/format";
+import { isValidTimeZone } from "@/common/lib/format/language";
 import {
   PushNotificationEvent,
   PushNotificationUrgency,

@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
-import { ServiceShellTab } from "./services.$serviceId.shell";
+import { ServiceShellTab } from "@/features/services/components/service-shell-tab";
 import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import { shellAccess } from "@/features/services/lib/ssh-remedy";
 

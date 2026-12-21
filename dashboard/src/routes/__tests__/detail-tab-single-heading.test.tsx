@@ -13,8 +13,8 @@ import { ServiceComputePage } from "@/features/services/components/service-compu
 import { CronPlanPage } from "@/features/services/components/cron-plan-page";
 import { SettingsSectionSkeleton } from "@/features/services/components/service-settings-skeleton";
 import { ServiceCronPlanSkeleton } from "@/common/components/route-skeletons";
-import { ServiceRedirectsPage } from "../services.$serviceId.redirects";
-import { ServiceHeadersPage } from "../services.$serviceId.headers";
+import { ServiceRedirectsPage } from "@/features/services/components/service-redirects-page";
+import { ServiceHeadersPage } from "@/features/services/components/service-headers-page";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
 import { Route as DatabaseRecoveryRoute } from "../databases.$databaseId.recovery";
 import { Route as DatabaseAppsRoute } from "../databases.$databaseId.apps";

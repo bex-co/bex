@@ -10,7 +10,7 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { ReservedLocalDateTime } from "@/common/components/local-time";
-import { isInstant } from "@/common/lib/format";
+import { isInstant } from "@/common/lib/format/format-date-time";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import {

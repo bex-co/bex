@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ServiceLogsPage } from "@/routes/services.$serviceId.logs";
+import { ServiceLogsPage } from "@/features/services/components/service-logs-page";
 import type { LogLine } from "../../types";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 

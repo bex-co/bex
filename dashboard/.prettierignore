@@ -9,6 +9,7 @@ coverage
 
 api-gateway.graphql
 src/graphql/definitions.ts
+src/graphql/documents/
 src/components/ui
 docs/*
 src/features/ai-agent/types/agent-tool-types.ts

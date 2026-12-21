@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import { Lock, MoreHorizontal, Plus, UserPlus } from "lucide-react";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { Region } from "@/common/components/route-skeletons";
+import { Region } from "@/common/components/skeleton-frame";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Label } from "@/common/components/ui/label";

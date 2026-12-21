@@ -6,7 +6,7 @@ import {
 } from "@/graphql/definitions";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { graphQLErrorCodes } from "@/common/lib/graphql-error";
-import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/hooks/use-login-requirement-impact";
+import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/lib/login-requirements";
 import type { LoginRequirementMemberView } from "@/features/workspaces/types";
 
 /**

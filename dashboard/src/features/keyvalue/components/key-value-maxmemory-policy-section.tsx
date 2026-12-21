@@ -8,10 +8,8 @@ import {
 } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import {
-  EditableFieldRow,
-  EditableFieldRowPreview,
-} from "@/features/services/components/editable-field-row";
+import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row-preview";
 import {
   MAXMEMORY_POLICIES,
   RECOMMENDED_MAXMEMORY_POLICY,

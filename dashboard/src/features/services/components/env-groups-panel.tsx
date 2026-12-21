@@ -38,13 +38,13 @@ import {
   type RefusalKind,
 } from "@/common/lib/graphql-error";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
+import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import {
-  useEnvGroups,
   useEnvGroupMutations,
   useRevealEnvGroupSecretFile,
   useRevealEnvGroupVar,
   type LinkChoice,
-} from "@/features/env-groups/hooks/use-env-groups";
+} from "@/features/env-groups/hooks/use-env-group-mutations";
 import {
   LinkChoiceButton,
   UnlinkGroupButton,

@@ -3,10 +3,7 @@ import {
   redirect,
   type ParsedLocation,
 } from "@tanstack/react-router";
-import {
-  FailedDeployBuildsDocument,
-  ServerDocument,
-} from "@/graphql/definitions";
+import { ServerDocument } from "@/graphql/definitions";
 import type { RouterContext } from "@/common/types/router-context";
 import {
   isCronType,
@@ -142,6 +139,8 @@ async function redirectFailedBuild(
   buildId: string,
   type: string,
 ): Promise<never> {
+  const { FailedDeployBuildsDocument } =
+    await import("@/graphql/documents/FailedDeployBuildsDocument");
   const { data } = await client.query({
     query: FailedDeployBuildsDocument,
     variables: { serviceId, status: [...FAILED_DEPLOY_STATUSES], limit: 10 },

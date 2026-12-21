@@ -8,11 +8,9 @@ import { useCachedSecretFilesAccess } from "@/features/services/hooks/use-cached
 import {
   envVarKeyCount,
   envVarKeysFirstPage,
-} from "@/features/services/hooks/use-env-vars";
-import {
   secretFileNameCount,
   secretFileNamesFirstPage,
-} from "@/features/services/hooks/use-secret-files";
+} from "@/features/services/lib/env-frame-helpers";
 import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
 /**

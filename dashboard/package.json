@@ -17,7 +17,7 @@
     "lint:unused": "knip --include files,dependencies --no-progress",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "codegen": "graphql-codegen --config codegen.ts",
+    "codegen": "graphql-codegen --config codegen.ts && node scripts/prune-graphql-documents.mjs",
     "generate:email-brand": "node scripts/generate-email-brand.mjs",
     "generate:mobile-associations": "node scripts/generate-mobile-associations.mjs",
     "test": "vitest run",
@@ -99,7 +99,9 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@graphql-codegen/add": "^7.1.1",
     "@graphql-codegen/cli": "^7.4.1",
+    "@graphql-codegen/plugin-helpers": "^7.4.2",
     "@graphql-codegen/typed-document-node": "^7.0.0",
     "@graphql-codegen/typescript": "^6.1.0",
     "@graphql-codegen/typescript-operations": "^6.1.6",

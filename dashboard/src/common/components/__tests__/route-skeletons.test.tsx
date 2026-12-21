@@ -14,7 +14,6 @@ import { en } from "@/i18n";
 import { memoryStorage } from "@/test/mocks/storage";
 import {
   AccountSettingsPageSkeleton,
-  AuthWidgetSkeleton,
   BillingPageSkeleton,
   BlueprintCreatePageSkeleton,
   BlueprintResourceTableFrame,
@@ -51,6 +50,7 @@ import {
   WebhookSettingsSkeleton,
   WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
+import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { CreateSwitch, SwitchSkeleton } from "@/common/components/create-form";
@@ -2304,7 +2304,12 @@ describe("service settings structural card skeletons (w3/175)", () => {
       { type: "cron_job", ...nativeSource, schedule: "0 * * * *" },
       "deploy",
     );
-    expect(nativeCron?.textContent).toContain("every hour");
+    // The schedule's words wait for the loaded row (cronstrue stays out of the
+    // eager skeletons, w36/m1146 t003); its line is reserved meanwhile.
+    expect(nativeCron?.textContent).not.toContain("every hour");
+    expect(
+      nativeCron?.querySelectorAll('[data-skeleton-item="under-row"]'),
+    ).toHaveLength(1);
     expect(nativeCron?.textContent).toContain("Command");
     expect(nativeCron?.textContent).toContain(
       "The command to run periodically.",
@@ -2320,6 +2325,14 @@ describe("service settings structural card skeletons (w3/175)", () => {
       "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
     );
     expect(dockerCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(1);
+
+    const unscheduledCron = settingsCard(
+      { type: "cron_job", ...nativeSource, schedule: "" },
+      "deploy",
+    );
+    expect(
+      unscheduledCron?.querySelectorAll('[data-skeleton-item="under-row"]'),
+    ).toHaveLength(0);
   });
 
   it("reserves Edge Caching and Maintenance plan-dependent copy and touch controls", () => {

@@ -1,6 +1,6 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { createFileRoute } from "@tanstack/react-router";
-import { ServiceRedirectsPage } from "./services.$serviceId.redirects";
+import { ServiceRedirectsPage } from "@/features/services/components/service-redirects-page";
 import { StaticEdgeRulesSkeleton } from "@/common/components/route-skeletons";
 
 /** Static-site Redirects/Rewrites tab — shared page under the /static base (w5/m57). */

@@ -301,12 +301,62 @@ vi.mock("@/features/build-sources/hooks/use-build-source-env", () => ({
   useRevealBuildSourceEnvVar: () => revealEnvMock,
   useRevealBuildSourceSecretFile: () => revealFileMock,
 }));
+vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
+  useEnvGroups: () => ({
+    groups: envGroupsLoading.on
+      ? []
+      : (envGroupsState.groups ?? [
+          {
+            id: "evg-ws-linked",
+            name: "shared-build",
+            ownerId: "tea-1",
+            environmentId: null,
+            createdAt: null,
+            updatedAt: null,
+            revision: null,
+            availability: null,
+            serviceLinks: ["bds-git-1"],
+            envVarKeys: ["NPM_TOKEN"],
+            secretFileNames: [],
+          },
+          {
+            id: "evg-ws-avail",
+            name: "extra-build",
+            ownerId: "tea-1",
+            environmentId: null,
+            createdAt: null,
+            updatedAt: null,
+            revision: null,
+            availability: null,
+            serviceLinks: [],
+            envVarKeys: ["CACHE_KEY"],
+            secretFileNames: [],
+          },
+          {
+            id: "evg-env-scoped",
+            name: "prod-only",
+            ownerId: "tea-1",
+            environmentId: "evm-1",
+            createdAt: null,
+            updatedAt: null,
+            revision: null,
+            availability: null,
+            serviceLinks: [],
+            envVarKeys: ["SECRET"],
+            secretFileNames: [],
+          },
+        ]),
+    loading: envGroupsLoading.on,
+    error: undefined,
+    refetch: vi.fn(async () => []),
+  }),
+}));
 vi.mock(
-  "@/features/env-groups/hooks/use-env-groups",
+  "@/features/env-groups/hooks/use-env-group-mutations",
   async (importOriginal) => {
     const actual =
       await importOriginal<
-        typeof import("@/features/env-groups/hooks/use-env-groups")
+        typeof import("@/features/env-groups/hooks/use-env-group-mutations")
       >();
     const stub = {
       useEnvGroupMutations: () => ({
@@ -316,54 +366,6 @@ vi.mock(
       }),
     };
     return {
-      useEnvGroups: () => ({
-        groups: envGroupsLoading.on
-          ? []
-          : (envGroupsState.groups ?? [
-              {
-                id: "evg-ws-linked",
-                name: "shared-build",
-                ownerId: "tea-1",
-                environmentId: null,
-                createdAt: null,
-                updatedAt: null,
-                revision: null,
-                availability: null,
-                serviceLinks: ["bds-git-1"],
-                envVarKeys: ["NPM_TOKEN"],
-                secretFileNames: [],
-              },
-              {
-                id: "evg-ws-avail",
-                name: "extra-build",
-                ownerId: "tea-1",
-                environmentId: null,
-                createdAt: null,
-                updatedAt: null,
-                revision: null,
-                availability: null,
-                serviceLinks: [],
-                envVarKeys: ["CACHE_KEY"],
-                secretFileNames: [],
-              },
-              {
-                id: "evg-env-scoped",
-                name: "prod-only",
-                ownerId: "tea-1",
-                environmentId: "evm-1",
-                createdAt: null,
-                updatedAt: null,
-                revision: null,
-                availability: null,
-                serviceLinks: [],
-                envVarKeys: ["SECRET"],
-                secretFileNames: [],
-              },
-            ]),
-        loading: envGroupsLoading.on,
-        error: undefined,
-        refetch: vi.fn(async () => []),
-      }),
       useEnvGroupMutations: (
         ...args: Parameters<typeof actual.useEnvGroupMutations>
       ) =>

@@ -32,7 +32,7 @@ const createGroup = vi.hoisted(() => vi.fn());
 const refetch = vi.hoisted(() => ({
   current: undefined as undefined | (() => Promise<unknown>),
 }));
-vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
   useEnvGroupMutations: (next: () => Promise<unknown>) => {
     refetch.current = next;
     return { createGroup, busy: false };

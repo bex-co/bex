@@ -1,5 +1,5 @@
 import { Eye, Plus, ShieldCheck } from "lucide-react";
-import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
+import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import {
@@ -12,7 +12,7 @@ import {
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { MetadataListFooter } from "@/common/components/metadata-list";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
+import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row-preview";
 import { LogicalReplicationNote } from "@/features/databases/components/logical-replication-note";
 import type { en } from "@/i18n";
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentSessionsPageContent } from "../agents";
+import { AgentSessionsPageContent } from "@/features/agent-sessions/pages/agent-sessions-page";
 
 const useAgentSessions = vi.fn();
 

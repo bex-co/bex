@@ -5,7 +5,7 @@ import {
   translatedTitleHead,
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
-import { BuildSourcesDocument, ProjectsDocument } from "@/graphql/definitions";
+import { ProjectsDocument } from "@/graphql/definitions";
 import { BuildSourcesListPage } from "@/features/build-sources/components/build-sources-list-page";
 import { BuildSourcesListRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
 import { parseBuildSourcesListSearch } from "@/features/build-sources/lib/search-params";
@@ -22,12 +22,15 @@ export const Route = createFileRoute("/build-sources")({
     const fetchPolicy = titleLoaderFetchPolicy(cause);
     return prefetchInParallel([
       () =>
-        context.client.query({
-          query: BuildSourcesDocument,
-          variables: { ownerId },
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/BuildSourcesDocument").then(
+          ({ BuildSourcesDocument }) =>
+            context.client.query({
+              query: BuildSourcesDocument,
+              variables: { ownerId },
+              fetchPolicy,
+              errorPolicy: "all",
+            }),
+        ),
       () =>
         context.client.query({
           query: ProjectsDocument,

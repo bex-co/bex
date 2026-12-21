@@ -13,10 +13,8 @@ import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
-import {
-  InboundIPLevels,
-  InboundIPLevelsSkeleton,
-} from "@/common/components/inbound-ip-levels";
+import { InboundIPLevels } from "@/common/components/inbound-ip-levels";
+import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import {
   ipAllowListEntryKey,
   type IPAllowListEntryDraft,

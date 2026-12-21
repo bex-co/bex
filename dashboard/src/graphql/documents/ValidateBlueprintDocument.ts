@@ -1,0 +1,11 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
+
+export type ValidateBlueprintQueryVariables = Exact<{
+  bexYaml: string;
+  blueprintId?: string | null | undefined;
+}>;
+
+export type ValidateBlueprintQuery = { validateBlueprint: { __typename: 'BlueprintValidation', valid: boolean | null, errors: Array<string | null> | null, errorDetails: Array<{ __typename: 'BlueprintValidationError', code: string | null, line: number | null, column: number | null, path: string | null, error: string } | null> | null } | null };
+
+export const ValidateBlueprintDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"ValidateBlueprint"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"bexYaml"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"blueprintId"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"validateBlueprint"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"bexYaml"},"value":{"kind":"Variable","name":{"kind":"Name","value":"bexYaml"}}},{"kind":"Argument","name":{"kind":"Name","value":"blueprintId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"blueprintId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"valid"}},{"kind":"Field","name":{"kind":"Name","value":"errors"}},{"kind":"Field","name":{"kind":"Name","value":"errorDetails"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"line"}},{"kind":"Field","name":{"kind":"Name","value":"column"}},{"kind":"Field","name":{"kind":"Name","value":"path"}},{"kind":"Field","name":{"kind":"Name","value":"error"}}]}}]}}]}}]} as unknown as DocumentNode<ValidateBlueprintQuery, ValidateBlueprintQueryVariables>;

@@ -12,6 +12,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const OUTPUT = fileURLToPath(new URL("../.output/", import.meta.url));
 const SCHEDULE_WORDS = new URL(
@@ -195,4 +196,271 @@ test("the server words a cron schedule in every dashboard language", async () =>
       `the server words ${locale} in English`,
     );
   }
+});
+
+// The client's initial download (w36/m1146): the entry chunk and its static
+// imports stay within gzip-6 budgets, Ory's locale catalog stays behind the
+// Ory routes, and lazy-only libraries, stylesheets and most GraphQL documents
+// stay out of the entry chunk. Every page downloads the entry before it can
+// hydrate, so a page's own code belongs in its route's lazy chunk.
+const CLIENT_ENTRY_GZ6_BUDGET_BYTES = 510 * 1024;
+const CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES = 700 * 1024;
+const CLIENT_ENTRY_MAX_GRAPHQL_OPS = 60;
+const PUBLIC_DIR = `${OUTPUT}public/`;
+const ASSETS_DIR = `${PUBLIC_DIR}${ASSETS}/`;
+const APP_CSS_SIGNATURE = /--popover-foreground:/;
+const ORY_CSS_SIGNATURE = /@layer ory-elements|--ory-theme-/;
+const ORY_LOCALES_SIGNATURE = /"identities\.messages\.1010001"/;
+
+// The routes that render Ory flow components, the only ones whose chunks may
+// reach `@ory/elements-react` (ory-theme-style-scoping.test.ts lists the same).
+const ORY_ROUTE_FILES = new Set([
+  "src/routes/auth.forgot-password.tsx",
+  "src/routes/auth.login.tsx",
+  "src/routes/auth.reset-password.tsx",
+  "src/routes/auth.sign-up.tsx",
+  "src/routes/auth.verification.tsx",
+  "src/routes/settings.tsx",
+]);
+
+// The route files whose page code once sat in the entry because they exported
+// it; each must keep emitting its lazy `?tsr-split` chunk.
+const EXPECTED_SPLIT_ROUTES = [
+  "src/routes/env-groups.tsx",
+  "src/routes/env-groups_.$groupId.tsx",
+  "src/routes/webhooks_.new.tsx",
+  "src/routes/agents.tsx",
+  "src/routes/services.$serviceId.disk.tsx",
+  "src/routes/services.$serviceId.env.tsx",
+  "src/routes/services.$serviceId.events.tsx",
+  "src/routes/services.$serviceId.headers.tsx",
+  "src/routes/services.$serviceId.logs.tsx",
+  "src/routes/services.$serviceId.metrics.tsx",
+  "src/routes/services.$serviceId.redirects.tsx",
+  "src/routes/services.$serviceId.settings.tsx",
+  "src/routes/services.$serviceId.shell.tsx",
+];
+
+const assetText = new Map();
+function readAsset(relPath) {
+  let text = assetText.get(relPath);
+  if (text === undefined) {
+    text = readFileSync(`${PUBLIC_DIR}${relPath}`, "utf8");
+    assetText.set(relPath, text);
+  }
+  return text;
+}
+
+function gzip6Length(relPath) {
+  return gzipSync(readAsset(relPath), { level: 6 }).length;
+}
+
+function assetsWith(extension) {
+  return readdirSync(ASSETS_DIR)
+    .filter((name) => name.endsWith(extension))
+    .map((name) => `${ASSETS}/${name}`);
+}
+
+let clientManifest;
+function readClientManifest() {
+  if (!clientManifest) {
+    const manifest = JSON.parse(
+      readFileSync(`${PUBLIC_DIR}.vite/manifest.json`, "utf8"),
+    );
+    const entryKey = Object.keys(manifest).find((key) => manifest[key].isEntry);
+    assert.ok(entryKey, "client manifest has no isEntry chunk");
+    clientManifest = { manifest, entryKey, entry: manifest[entryKey] };
+  }
+  return clientManifest;
+}
+
+const kib = (bytes) => (bytes / 1024).toFixed(1);
+
+test("client entry and eager JS stay within gzip-6 budgets", () => {
+  const { manifest, entryKey, entry } = readClientManifest();
+
+  // The entry chunk and every chunk it statically imports (the vendor-*
+  // chunks) load before hydration.
+  const visited = new Set();
+  const eagerFiles = [];
+  (function walkStatic(key) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const rec = manifest[key];
+    if (!rec) return;
+    if (rec.file?.endsWith(".js")) eagerFiles.push(rec.file);
+    for (const imp of rec.imports ?? []) walkStatic(imp);
+  })(entryKey);
+
+  const sizes = new Map(eagerFiles.map((file) => [file, gzip6Length(file)]));
+  const entryGz = sizes.get(entry.file);
+  assert.ok(
+    entryGz <= CLIENT_ENTRY_GZ6_BUDGET_BYTES,
+    `client entry ${entry.file} is ${kib(entryGz)} KiB gz6, exceeding ${kib(CLIENT_ENTRY_GZ6_BUDGET_BYTES)} KiB`,
+  );
+  const totalGz = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+  assert.ok(
+    totalGz <= CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES,
+    `total eager client JS (${eagerFiles.join(", ")}) is ${kib(totalGz)} KiB gz6, exceeding ${kib(CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES)} KiB`,
+  );
+});
+
+test("OryLocales / @ory/elements-react is unreachable from entry and non-Ory routes", () => {
+  const { manifest, entryKey } = readClientManifest();
+
+  const oryKeys = Object.entries(manifest)
+    .filter(
+      ([, rec]) =>
+        rec.file?.endsWith(".js") &&
+        ORY_LOCALES_SIGNATURE.test(readAsset(rec.file)),
+    )
+    .map(([key]) => key);
+  assert.ok(
+    oryKeys.length > 0,
+    "expected at least one built client chunk to contain OryLocales (guard cannot be vacuous)",
+  );
+
+  // Walk importers (static and dynamic) back from every Ory-bearing chunk.
+  // The walk may only reach the entry or a route through one of the Ory
+  // routes' own chunks.
+  const importers = new Map();
+  for (const [key, rec] of Object.entries(manifest)) {
+    const dynamic = new Set(rec.dynamicImports ?? []);
+    for (const target of [...(rec.imports ?? []), ...dynamic]) {
+      if (!importers.has(target)) importers.set(target, []);
+      importers.get(target).push({ from: key, isDynamic: dynamic.has(target) });
+    }
+  }
+
+  const seen = new Set(oryKeys);
+  const queue = [...oryKeys];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const { from, isDynamic } of importers.get(current) ?? []) {
+      if (ORY_ROUTE_FILES.has(from.split("?")[0])) continue;
+      assert.notEqual(
+        from,
+        entryKey,
+        `client entry chunk ${isDynamic ? "dynamically" : "statically"} reaches Ory chunk ${current} without going through an Ory route`,
+      );
+      if (from.startsWith("src/routes/")) {
+        assert.fail(
+          `non-Ory route ${from} reaches OryLocales chunk ${current}`,
+        );
+      }
+      if (!seen.has(from)) {
+        seen.add(from);
+        queue.push(from);
+      }
+    }
+  }
+});
+
+test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL operations", () => {
+  const { manifest, entry } = readClientManifest();
+  const entryCode = readAsset(entry.file);
+  const jsFiles = assetsWith(".js");
+  const cssFiles = assetsWith(".css");
+
+  // Each signature must match some lazy chunk (so the probe matches minified
+  // output) and never the entry chunk.
+  const lazyOnlySignatures = [
+    ["cronstrue", /Every second|Every minute|At %s/],
+    ["@tanstack/react-virtual", /estimateSize|measureElement|getTotalSize/],
+    ["react-hook-form", /shouldUseNativeValidation|reValidateMode/],
+    ["cmdk", /cmdk-root|cmdk-input|cmdk-list/],
+  ];
+  for (const [label, pattern] of lazyOnlySignatures) {
+    assert.ok(
+      jsFiles.some((file) => pattern.test(readAsset(file))),
+      `expected at least one built JS chunk to match ${label} signature (non-vacuous check)`,
+    );
+    assert.doesNotMatch(
+      entryCode,
+      pattern,
+      `client entry ${entry.file} must not contain ${label}`,
+    );
+  }
+
+  // Stylesheets are emitted .css assets, never strings inside the entry.
+  for (const [label, pattern] of [
+    ["style.css", APP_CSS_SIGNATURE],
+    ["oryElementsCss", ORY_CSS_SIGNATURE],
+  ]) {
+    assert.ok(
+      cssFiles.some((file) => pattern.test(readAsset(file))),
+      `expected emitted .css asset to match ${label} signature`,
+    );
+    assert.doesNotMatch(
+      entryCode,
+      pattern,
+      `client entry ${entry.file} must not inline ${label}`,
+    );
+  }
+
+  const opCount = [...entryCode.matchAll(/kind:"OperationDefinition"/g)].length;
+  assert.ok(
+    opCount < CLIENT_ENTRY_MAX_GRAPHQL_OPS,
+    `client entry ${entry.file} contains ${opCount} GraphQL OperationDefinitions (budget: < ${CLIENT_ENTRY_MAX_GRAPHQL_OPS})`,
+  );
+
+  for (const routeFile of EXPECTED_SPLIT_ROUTES) {
+    assert.ok(
+      Object.keys(manifest).some((key) =>
+        key.startsWith(`${routeFile}?tsr-split`),
+      ),
+      `${routeFile} has no ?tsr-split chunk in client manifest`,
+    );
+  }
+});
+
+test("SSR HTML links external stylesheets with appCss before oryElementsCss and zero inline theme CSS", async () => {
+  const cssFiles = assetsWith(".css");
+  const appCssFile = cssFiles.find((file) =>
+    APP_CSS_SIGNATURE.test(readAsset(file)),
+  );
+  const oryCssFile = cssFiles.find((file) =>
+    ORY_CSS_SIGNATURE.test(readAsset(file)),
+  );
+  assert.ok(appCssFile, "missing built app stylesheet (.css)");
+  assert.ok(oryCssFile, "missing built Ory stylesheet (.css)");
+  const appHref = `href="/${appCssFile}"`;
+  const oryHref = `href="/${oryCssFile}"`;
+  const inlineCss = new RegExp(
+    `${APP_CSS_SIGNATURE.source}|${ORY_CSS_SIGNATURE.source}`,
+  );
+
+  // A non-Ory page links the app sheet only.
+  const nonOryRes = await fetch(`${origin}/auth/error`);
+  assert.equal(nonOryRes.status, 200);
+  const nonOryHtml = await nonOryRes.text();
+  assert.ok(nonOryHtml.includes(appHref), `/auth/error HTML lacks ${appHref}`);
+  assert.ok(
+    !nonOryHtml.includes(oryHref),
+    `/auth/error HTML must not link ${oryHref}`,
+  );
+  assert.doesNotMatch(
+    nonOryHtml,
+    inlineCss,
+    "/auth/error HTML must not inline appCss or oryElementsCss",
+  );
+
+  // An Ory page links the app sheet strictly ahead of Ory's: both declare
+  // @layer, and declaration order sets layer precedence.
+  const oryRes = await fetch(`${origin}/auth/login`);
+  assert.equal(oryRes.status, 200);
+  const oryHtml = await oryRes.text();
+  const appIndex = oryHtml.indexOf(appHref);
+  const oryIndex = oryHtml.indexOf(oryHref);
+  assert.ok(appIndex >= 0, `/auth/login HTML lacks ${appHref}`);
+  assert.ok(oryIndex >= 0, `/auth/login HTML lacks ${oryHref}`);
+  assert.ok(
+    appIndex < oryIndex,
+    `/auth/login HTML must link appCss (${appHref}) before oryElementsCss (${oryHref})`,
+  );
+  assert.doesNotMatch(
+    oryHtml,
+    inlineCss,
+    "/auth/login HTML must not inline appCss or oryElementsCss",
+  );
 });

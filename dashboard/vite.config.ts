@@ -417,16 +417,22 @@ export default defineConfig(({ mode }) => {
         ],
         routeRules: buildRouteRules(securityHeaders),
       }),
-      // `ANALYZE=1 yarn build` emits a gitignored treemap of the bundle; normal
-      // builds skip it (w9/m60 t005).
+      // `ANALYZE=1 yarn build` emits gitignored treemaps of the client and SSR
+      // bundles; normal builds skip it (w9/m60 t005, w36/m1146 t006). Scoping
+      // via `applyToEnvironment` keeps Nitro's final server build from
+      // overwriting the client treemap at `.output/bundle-analysis.html`.
       ...(process.env.ANALYZE
         ? [
-            visualizer({
-              filename: ".output/bundle-analysis.html",
+            ["client", ".output/bundle-analysis.html"],
+            ["ssr", ".output/bundle-analysis-server.html"],
+          ].map(([name, filename]): Plugin => ({
+            ...(visualizer({
+              filename,
               gzipSize: true,
               brotliSize: true,
-            }) as Plugin,
-          ]
+            }) as Plugin),
+            applyToEnvironment: (environment) => environment.name === name,
+          }))
         : []),
     ],
     define: {

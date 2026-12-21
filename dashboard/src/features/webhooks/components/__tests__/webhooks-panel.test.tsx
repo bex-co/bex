@@ -9,10 +9,8 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import {
-  WebhooksPageHeader,
-  WebhooksPanel,
-} from "@/features/webhooks/components/webhooks-panel";
+import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-page-header";
+import { WebhooksPanel } from "@/features/webhooks/components/webhooks-panel";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
 
 const setEnabled = vi.fn();

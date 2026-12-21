@@ -52,7 +52,7 @@ import type { EnvGroupView } from "@/features/env-groups/types";
 import type {
   EnvGroupDestination,
   EnvGroupTransferContext,
-} from "@/features/env-groups/hooks/use-env-groups";
+} from "@/features/env-groups/hooks/use-env-group-mutations";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";

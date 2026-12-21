@@ -4,11 +4,11 @@ import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useOverlappingDeployPolicy } from "@/features/workspaces/hooks/use-overlapping-deploy-policy";
 import {
   OVERLAPPING_DEPLOY_POLICIES,
-  useOverlappingDeployPolicy,
   type OverlappingDeployPolicy,
-} from "@/features/workspaces/hooks/use-overlapping-deploy-policy";
+} from "@/features/workspaces/lib/overlapping-deploy-policy";
 import {
   OverlappingDeployPolicyCardHeader,
   OverlappingDeployPolicyCardSkeleton,

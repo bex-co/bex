@@ -89,16 +89,18 @@ vi.mock(
       error: undefined,
       refetch: vi.fn().mockResolvedValue(groups),
     }),
-    useRevealEnvGroupVar: () => revealGroupVar,
-    useRevealEnvGroupSecretFile: () => revealGroupFile,
-    useEnvGroupMutations: () => ({
-      deleteGroup: vi.fn(),
-      linkGroup: vi.fn(),
-      unlinkGroup: vi.fn(),
-      busy: false,
-    }),
   }),
 );
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
+  useRevealEnvGroupVar: () => revealGroupVar,
+  useRevealEnvGroupSecretFile: () => revealGroupFile,
+  useEnvGroupMutations: () => ({
+    deleteGroup: vi.fn(),
+    linkGroup: vi.fn(),
+    unlinkGroup: vi.fn(),
+    busy: false,
+  }),
+}));
 
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
 

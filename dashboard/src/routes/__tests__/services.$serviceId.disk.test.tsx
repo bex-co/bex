@@ -39,10 +39,8 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
   }),
 }));
 
-import {
-  Route as ServiceDiskRoute,
-  ServiceDiskTab,
-} from "../services.$serviceId.disk";
+import { Route as ServiceDiskRoute } from "../services.$serviceId.disk";
+import { ServiceDiskTab } from "@/features/services/components/service-disk-tab";
 import { Route as StaticDiskRoute } from "../static.$serviceId.disk";
 
 function serverResult(

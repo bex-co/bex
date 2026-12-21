@@ -1,19 +1,8 @@
 import { useId, useState } from "react";
-import {
-  AlertTriangle,
-  Ban,
-  Building2,
-  ChevronRight,
-  CircleCheck,
-  ExternalLink,
-  Info,
-  Layers,
-} from "lucide-react";
-import { ReservedText } from "@/common/components/reserved-skeleton";
+import { AlertTriangle, Ban, CircleCheck, Info } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
-import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -32,132 +21,19 @@ import {
   type IPAllowListEntryDraft,
 } from "@/common/lib/ip-allow-list";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  AffectedByHeader,
+  INBOUND_IP_FIELD_CLASS,
+  INBOUND_IP_ROW_CLASS,
+  INBOUND_IP_SOURCE_HEAD_CLASS,
+  INBOUND_IP_STATUS_CLASS,
+  InboundIPLevelsSkeleton,
+  OwnRulesHeading,
+  type InboundIPHeading,
+} from "@/common/components/inbound-ip-levels-skeleton";
 
 /** Render's Network Access page, where the workspace's own rules are edited. */
 const WORKSPACE_IP_RULES_HREF = "/network-access";
-
-// The ready elements' classes, shared with the skeleton so the two keep one
-// geometry (a skeleton matches its ready state).
-const HEADER_CLASS = "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm";
-const LABEL_CLASS = "text-xs font-medium text-muted-foreground";
-const LINK_CLASS =
-  "inline-flex items-center gap-1 rounded-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_svg]:size-3.5 [&_svg]:shrink-0";
-const STATUS_CLASS = "flex items-center gap-2 text-sm text-muted-foreground";
-const FIELD_CLASS = "w-80 max-w-full space-y-1.5";
-const SOURCE_HEAD_CLASS = "w-1/3 whitespace-nowrap";
-const ROW_CLASS = "hover:bg-transparent";
-
-/**
- * The element of the view's own headings ("Affected by:", the own-rules
- * heading), one level under the heading of the panel it is mounted in: `h3`
- * directly under a card's `h2`, `h4` inside a panel's `h3` sub-section.
- */
-type InboundIPHeading = "h3" | "h4";
-
-/**
- * The header of an "Affected by:" section: the label, Render's breadcrumb
- * (Workspace, or Workspace › Environment, the edited level a link) and a View
- * rules link that opens where the level is edited in a new tab. With no
- * `href` it is the skeleton's: the same boxes, their ink reserved.
- */
-function AffectedByHeader({
-  level,
-  href,
-  headingId,
-  headingLevel: Heading = "h3",
-}: {
-  level: InboundIPLevel;
-  href?: string;
-  headingId?: string;
-  headingLevel?: InboundIPHeading;
-}) {
-  const { t } = useTranslations();
-  const workspace = (
-    <>
-      <Building2 aria-hidden="true" />
-      {t("common.inboundIpLevelWorkspace")}
-    </>
-  );
-  const environment = (
-    <>
-      <Layers aria-hidden="true" />
-      {t("common.inboundIpLevelEnvironment")}
-    </>
-  );
-  const viewRules = (
-    <>
-      {t("common.inboundIpViewRules")}
-      <ExternalLink aria-hidden="true" />
-    </>
-  );
-  if (!href) {
-    return (
-      <div className={HEADER_CLASS}>
-        <span className={cn(LABEL_CLASS, "relative")}>
-          <ReservedText>{t("common.inboundIpAffectedBy")}</ReservedText>
-        </span>
-        {/* Flex boxes as in the ready header, so the icons sit in line. */}
-        <span className={cn(LINK_CLASS, "relative")}>
-          <span className="invisible inline-flex items-center gap-1">
-            {workspace}
-            {level === "environment" ? (
-              <>
-                <ChevronRight aria-hidden="true" />
-                {environment}
-              </>
-            ) : null}
-          </span>
-          <SkeletonSpan />
-        </span>
-        <span className={cn(LINK_CLASS, "relative ml-auto")}>
-          <span className="invisible inline-flex items-center gap-1">
-            {viewRules}
-          </span>
-          <SkeletonSpan />
-        </span>
-      </div>
-    );
-  }
-  return (
-    <header className={HEADER_CLASS}>
-      <Heading id={headingId} className={LABEL_CLASS}>
-        {t("common.inboundIpAffectedBy")}
-      </Heading>
-      <ol className="flex min-w-0 items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0">
-        <li className="flex items-center gap-1">
-          {level === "workspace" ? (
-            <a href={href} className={LINK_CLASS}>
-              {workspace}
-            </a>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-muted-foreground">
-              {workspace}
-            </span>
-          )}
-        </li>
-        {level === "environment" ? (
-          <li className="flex items-center gap-1">
-            <ChevronRight
-              aria-hidden="true"
-              className="text-muted-foreground"
-            />
-            <a href={href} className={LINK_CLASS}>
-              {environment}
-            </a>
-          </li>
-        ) : null}
-      </ol>
-      <a
-        href={href}
-        target="_blank"
-        rel="noreferrer"
-        className={cn(LINK_CLASS, "ml-auto")}
-      >
-        {viewRules}
-      </a>
-    </header>
-  );
-}
 
 /**
  * Render's "Affected by:" section (w4/m710): one higher level of inbound IP
@@ -193,8 +69,8 @@ function InboundIPAffectedBy({
       {entries.length > 0 ? (
         <Table>
           <TableHeader>
-            <TableRow className={ROW_CLASS}>
-              <TableHead className={SOURCE_HEAD_CLASS}>
+            <TableRow className={INBOUND_IP_ROW_CLASS}>
+              <TableHead className={INBOUND_IP_SOURCE_HEAD_CLASS}>
                 {t("common.inboundIpSource")}
               </TableHead>
               <TableHead>{t("common.inboundIpDescription")}</TableHead>
@@ -202,7 +78,7 @@ function InboundIPAffectedBy({
           </TableHeader>
           <TableBody>
             {entries.map((entry) => (
-              <TableRow key={entry.cidrBlock} className={ROW_CLASS}>
+              <TableRow key={entry.cidrBlock} className={INBOUND_IP_ROW_CLASS}>
                 <TableCell className="font-mono whitespace-nowrap">
                   {entry.cidrBlock}
                 </TableCell>
@@ -277,7 +153,7 @@ function ValidateIPAddress({
               ? t("common.inboundIpRefusedEnvironment")
               : t("common.inboundIpRefusedOwn", { type: ownType });
   return (
-    <div className={FIELD_CLASS}>
+    <div className={INBOUND_IP_FIELD_CLASS}>
       <Label htmlFor={inputId}>{t("common.inboundIpValidateLabel")}</Label>
       <div className="relative">
         <Input
@@ -313,27 +189,6 @@ function ValidateIPAddress({
         {message}
       </p>
     </div>
-  );
-}
-
-/** Render's heading over the resource's own rules ("Web Service Inbound IP Rules"). */
-function OwnRulesHeading({
-  ownType,
-  reserved = false,
-  headingLevel: Heading = "h3",
-}: {
-  ownType: string;
-  reserved?: boolean;
-  headingLevel?: InboundIPHeading;
-}) {
-  const { t } = useTranslations();
-  const text = t("common.inboundIpOwnRules", { type: ownType });
-  return reserved ? (
-    <p className={cn(LABEL_CLASS, "relative w-fit")}>
-      <ReservedText>{text}</ReservedText>
-    </p>
-  ) : (
-    <Heading className={LABEL_CLASS}>{text}</Heading>
   );
 }
 
@@ -400,7 +255,7 @@ export function InboundIPLevels({
   return (
     <div className="space-y-6" data-testid="inbound-ip-levels">
       <div className="space-y-4">
-        <p role="status" aria-atomic="true" className={STATUS_CLASS}>
+        <p role="status" aria-atomic="true" className={INBOUND_IP_STATUS_CLASS}>
           <Badge variant="secondary" className="tabular-nums">
             {count.toLocaleString()}
           </Badge>{" "}
@@ -428,101 +283,6 @@ export function InboundIPLevels({
         />
       ) : null}
       <OwnRulesHeading ownType={ownType} headingLevel={headingLevel} />
-    </div>
-  );
-}
-
-/**
- * A level's section at its ready geometry for Render's seeded allow-all pair
- * (two rows), the list most workspaces and environments read.
- */
-function AffectedBySkeleton({ level }: { level: InboundIPLevel }) {
-  const { t } = useTranslations();
-  return (
-    <div className="space-y-2" data-preview="inbound-ip-affected-by">
-      <AffectedByHeader level={level} />
-      <Table>
-        <TableHeader>
-          <TableRow className={ROW_CLASS}>
-            <TableHead className={SOURCE_HEAD_CLASS}>
-              <span className="relative">
-                <ReservedText>{t("common.inboundIpSource")}</ReservedText>
-              </span>
-            </TableHead>
-            <TableHead>
-              <span className="relative">
-                <ReservedText>{t("common.inboundIpDescription")}</ReservedText>
-              </span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {[0, 1].map((row) => (
-            <TableRow key={row} className={ROW_CLASS}>
-              <TableCell>
-                <Skeleton className="h-5 w-24" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-32 max-w-full" />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-
-/**
- * `InboundIPLevels` before its levels are read, at the ready view's geometry:
- * the count line, the field (a real disabled input, so it takes the touch
- * height the ready one does) with its message line, the workspace section
- * and, in an environment, the environment's, then the own-rules heading.
- * Static copy is reserved with its own translated text, so it wraps as the
- * ready copy does in every language.
- */
-export function InboundIPLevelsSkeleton({
-  environment,
-  ownType,
-}: {
-  environment: boolean;
-  ownType: string;
-}) {
-  const { t } = useTranslations();
-  return (
-    <div
-      className="space-y-6"
-      inert
-      aria-hidden="true"
-      data-preview="inbound-ip-levels"
-    >
-      <div className="space-y-4">
-        <div className={STATUS_CLASS}>
-          <Skeleton className="h-[22px] w-6 shrink-0 rounded-md" />
-          <span className="relative">
-            <ReservedText>
-              {t("common.inboundIpAllowedRanges", { count: 1 })}
-            </ReservedText>
-          </span>
-        </div>
-        <div className={FIELD_CLASS}>
-          <Label className="relative w-fit">
-            <ReservedText>{t("common.inboundIpValidateLabel")}</ReservedText>
-          </Label>
-          <Input
-            disabled
-            aria-label={t("common.inboundIpValidateLabel")}
-            placeholder="0.0.0.0"
-            className="pr-9 font-mono"
-          />
-          <p className="relative w-fit text-xs">
-            <ReservedText>{t("common.inboundIpCheckEmpty")}</ReservedText>
-          </p>
-        </div>
-      </div>
-      <AffectedBySkeleton level="workspace" />
-      {environment ? <AffectedBySkeleton level="environment" /> : null}
-      <OwnRulesHeading ownType={ownType} reserved />
     </div>
   );
 }

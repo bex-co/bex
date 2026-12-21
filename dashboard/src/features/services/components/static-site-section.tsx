@@ -19,7 +19,6 @@ import {
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
-import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -28,6 +27,7 @@ import { publishDirectoryError } from "@/features/services/lib/publish-directory
 import { useStaticSiteMutations } from "@/features/services/hooks/use-static-site";
 import type { StaticRuleSaveResult } from "@/features/services/hooks/use-static-site";
 import { rootDirPrefix } from "@/features/services/lib/format";
+import { PublishDirectoryHint } from "@/features/services/components/publish-directory-hint";
 import {
   MAX_STATIC_HEADERS,
   MAX_STATIC_ROUTES,
@@ -258,32 +258,6 @@ export function PublishDirectoryRow({
         onSave={setPublishPath}
       />
     </div>
-  );
-}
-
-/**
- * Render's Publish Directory help, its three examples as inline code:
- * "The relative path of the directory containing built assets to publish.
- * Examples: ./build, dist and frontend/build."
- */
-export function PublishDirectoryHint() {
-  const { t } = useTranslations();
-  const example = (path: string) => (
-    <code className="bg-muted rounded px-1 py-0.5 font-mono text-xs">
-      {path}
-    </code>
-  );
-  return (
-    <>
-      {withNodes(
-        {
-          build: example("./build"),
-          dist: example("dist"),
-          frontend: example("frontend/build"),
-        },
-        (values) => t("services.publishPathHint", values),
-      )}
-    </>
   );
 }
 

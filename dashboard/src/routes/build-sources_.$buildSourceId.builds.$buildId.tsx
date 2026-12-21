@@ -6,7 +6,6 @@ import {
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
 import { routeJoinHint } from "@/common/lib/resource-read-state";
-import { BuildSourceBuildDocument } from "@/graphql/definitions";
 import { BuildDetailPage } from "@/features/build-sources/components/build-detail-page";
 import { BuildDetailRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
 
@@ -18,15 +17,18 @@ export const Route = createFileRoute(
   loader: ({ context, params, cause }) =>
     loadRouteResource(
       () =>
-        context.client.query({
-          query: BuildSourceBuildDocument,
-          variables: {
-            buildSourceId: params.buildSourceId,
-            id: params.buildId,
-          },
-          fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/BuildSourceBuildDocument").then(
+          ({ BuildSourceBuildDocument }) =>
+            context.client.query({
+              query: BuildSourceBuildDocument,
+              variables: {
+                buildSourceId: params.buildSourceId,
+                id: params.buildId,
+              },
+              fetchPolicy: titleLoaderFetchPolicy(cause),
+              errorPolicy: "all",
+            }),
+        ),
       (data) => (data?.build?.id ? { id: data.build.id } : null),
     ),
   head: childResourceStateHead("/build-sources_/$buildSourceId", {

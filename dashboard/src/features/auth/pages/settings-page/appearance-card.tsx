@@ -20,7 +20,7 @@ import {
   type LogThemeSetting,
 } from "@/common/providers/theme-provider/settings";
 import type { Theme } from "@/common/providers/theme-provider/type";
-import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row";
+import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row-preview";
 import {
   APPEARANCE_ACTIONS_CLASS,
   APPEARANCE_CARD_CLASS,

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { translatedTitleHead } from "@/common/lib/document-head";
-import { oryThemeStyle } from "@/common/lib/ory/theme-styles";
+import { oryThemeLink } from "@/common/lib/ory/theme-styles";
 import { loadSsoProviders } from "@/common/lib/ory/sso-providers";
 import RegisterPage from "@/features/auth/pages/register-page";
 import { RegistrationRouteSkeleton } from "@/common/components/route-skeletons";
@@ -24,6 +24,6 @@ export const Route = createFileRoute("/auth/sign-up")({
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.registerTitle", match),
-    styles: [oryThemeStyle],
+    links: [oryThemeLink],
   }),
 });

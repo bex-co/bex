@@ -8,8 +8,8 @@ import {
   formatDateTime,
   formatDateLong,
   formatDateTimeShapes,
-  formatDateTimeWithZone,
-} from "@/common/lib/format";
+} from "@/common/lib/format/format-date-time";
+import { formatDateTimeWithZone } from "@/common/lib/format/format-instant";
 
 interface LocalTimeProps {
   /** RFC3339/ISO instant to render in the viewer's local timezone. */

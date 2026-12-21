@@ -10,8 +10,8 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
-import { ServiceRedirectsPage } from "../services.$serviceId.redirects";
-import { ServiceHeadersPage } from "../services.$serviceId.headers";
+import { ServiceRedirectsPage } from "@/features/services/components/service-redirects-page";
+import { ServiceHeadersPage } from "@/features/services/components/service-headers-page";
 import { serverRendered } from "@/test/hydration";
 import type {
   ServiceView,

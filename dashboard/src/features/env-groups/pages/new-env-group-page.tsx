@@ -5,7 +5,7 @@ import { Button } from "@/common/components/ui/button";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EnvGroupsDocument, EnvironmentsDocument } from "@/graphql/definitions";
-import { useEnvGroupMutations } from "@/features/env-groups/hooks/use-env-groups";
+import { useEnvGroupMutations } from "@/features/env-groups/hooks/use-env-group-mutations";
 import {
   EnvGroupContentsFields,
   EnvGroupContentsInvalid,

@@ -1,7 +1,7 @@
 import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
 import { IPAllowListProxiedNotice } from "@/common/components/ip-allow-list-proxied-notice";
-import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
+import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import {
   ReservedButton,
   ReservedText,

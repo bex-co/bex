@@ -1,9 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { AlertTriangle, Plus, ShieldAlert, Webhook } from "lucide-react";
+import { AlertTriangle, ShieldAlert, Webhook } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
-import { PageHeader } from "@/common/components/page-frame";
 import { Table, TableBody } from "@/common/components/ui/table";
 import {
   PanelCenteredState,
@@ -14,6 +12,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
 import { useSetWebhookEnabled } from "@/features/webhooks/hooks/use-set-webhook-enabled";
+import { CreateWebhookButton } from "@/features/webhooks/components/webhooks-page-header";
 import { WebhookRow } from "@/features/webhooks/components/webhook-row";
 import { WebhooksTableHeader } from "@/features/webhooks/components/webhooks-table-header";
 import { Input } from "@/common/components/ui/input";
@@ -23,50 +22,6 @@ import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 import { eventLabelKey } from "@/features/webhooks/event-catalog";
 import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
-
-/**
- * The `/webhooks` page header: title, the plan-aware description and the
- * Create action (Render's create flow is a page, not a dialog, w1/m49/t003).
- */
-export function WebhooksPageHeader({
-  pending = false,
-}: {
-  /** In the route's pending frame: the same action, inert and linkless. */
-  pending?: boolean;
-}) {
-  const { t } = useTranslations();
-  const { canManage } = useCapabilities();
-  const { currentWorkspace } = useWorkspace();
-  const proPlan = proFeaturesPlan(currentWorkspace?.plan);
-  return (
-    <PageHeader
-      title={t("webhooks.title")}
-      description={proPlan ? t("webhooks.description") : t("webhooks.proOnly")}
-      actions={
-        canManage && proPlan ? <CreateWebhookButton pending={pending} /> : null
-      }
-    />
-  );
-}
-
-/** In a pending frame the router's Link cannot render, so the button is inert. */
-function CreateWebhookButton({ pending = false }: { pending?: boolean }) {
-  const { t } = useTranslations();
-  const label = (
-    <>
-      <Plus /> {t("webhooks.create")}
-    </>
-  );
-  return pending ? (
-    <Button size="sm" disabled>
-      {label}
-    </Button>
-  ) : (
-    <Button size="sm" asChild>
-      <Link to="/webhooks/new">{label}</Link>
-    </Button>
-  );
-}
 
 /**
  * Settings → Integrations → Webhooks (w3/m11): the workspace's outbound

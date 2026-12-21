@@ -1,0 +1,306 @@
+import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { useTranslations } from "@/common/hooks/use-translations";
+import { Card, CardContent } from "@/common/components/ui/card";
+import { Button } from "@/common/components/ui/button";
+import { Input } from "@/common/components/ui/input";
+import { Label } from "@/common/components/ui/label";
+import { Switch } from "@/common/components/ui/switch";
+import { PlanBillingLink } from "@/common/components/plan-billing-link";
+import { WebhookEventPickerField } from "@/features/webhooks/components/webhook-event-picker-field";
+import { useCreateWebhook } from "@/features/webhooks/hooks/use-create-webhook";
+import { useWebhookEventTypes } from "@/features/webhooks/hooks/use-webhook-event-types";
+import { useWebhookFormFeedback } from "@/features/webhooks/hooks/use-webhook-form-feedback";
+import { hasFieldErrors } from "@/features/webhooks/lib/validation";
+import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useWorkspaceFormVisibility } from "@/features/capabilities/hooks/use-workspace-form-visibility";
+import { WebhookUrlNotice } from "@/features/webhooks/components/webhook-url-notice";
+import { isUnreachableWebhookDestination } from "@/features/webhooks/lib/unreachable-destination";
+import { useWorkspace } from "@/features/workspaces/context";
+import { proFeaturesPlan } from "@/features/workspaces/types";
+
+export function NewWebhookPage() {
+  const { t } = useTranslations();
+  const navigate = useNavigate();
+  const { create, busy, error: mutationError, clearError } = useCreateWebhook();
+  const {
+    eventTypes,
+    loading: typesLoading,
+    error: typesError,
+    retry: retryTypes,
+  } = useWebhookEventTypes();
+  const { endpoints } = useWebhooks({ poll: false });
+  const { canManage, loaded, generation, allows, denied, reasonKey } =
+    useCapabilities();
+  // Webhooks start at Pro, as on Render (w8/m138); a Hobby workspace gets the
+  // plan notice instead of a form that can only be refused (w4/425).
+  const { currentWorkspace, currentWorkspaceId } = useWorkspace();
+  const proPlan = proFeaturesPlan(currentWorkspace?.plan);
+  const permissionDecided = loaded || denied("can_manage");
+  const showForm = useWorkspaceFormVisibility({
+    workspaceId: currentWorkspaceId,
+    generation,
+    loaded: permissionDecided,
+    allowed: canManage && proPlan,
+  });
+
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [enabled, setEnabled] = useState(true);
+  const {
+    errors,
+    nameRef,
+    urlRef,
+    eventsRef,
+    formErrorRef,
+    validate,
+    clearField,
+  } = useWebhookFormFeedback({
+    mutationError,
+    fallbackMessage: t("webhooks.createError"),
+    clearMutationError: clearError,
+  });
+
+  const catalogReady = !typesLoading && !typesError && eventTypes.length > 0;
+  const mutationAllowed = canManage && !busy;
+  const submitHint = !canManage
+    ? t(reasonKey("can_manage") ?? "capabilities.actionChecking")
+    : !catalogReady
+      ? t("webhooks.formUnavailableEvents")
+      : null;
+
+  async function handleSubmit() {
+    if (!proPlan || !mutationAllowed || !allows("can_manage")) return;
+    const valid = validate({
+      name,
+      url,
+      selectedEventCount: checked.size,
+      existingNames: endpoints.map((endpoint) => endpoint.name),
+    });
+    if (!valid || !catalogReady) return;
+    // Render's empty eventFilter is the durable "all current and future events"
+    // representation. Keep partial selections explicit, but compact a checked
+    // All-events picker so newly introduced event types are included automatically.
+    const eventFilter = checked.size === eventTypes.length ? [] : [...checked];
+    const endpoint = await create(
+      name.trim(),
+      url.trim(),
+      eventFilter,
+      enabled,
+    );
+    // Render lands a new webhook on its detail page with no secret step; an
+    // admin reads the signing secret in Settings (w3/m282).
+    if (endpoint)
+      void navigate({
+        to: "/webhook/$webhookId",
+        params: { webhookId: endpoint.id },
+      });
+  }
+
+  return (
+    <DashboardLayout>
+      <PageFrame
+        width="form"
+        header={
+          <PageHeader
+            leading={
+              <Button variant="ghost" size="icon" asChild>
+                <Link to="/webhooks" aria-label={t("webhooks.backToList")}>
+                  <ArrowLeft />
+                </Link>
+              </Button>
+            }
+            title={t("webhooks.newTitle")}
+            description={t("webhooks.createDescription")}
+          />
+        }
+      >
+        <Card>
+          <CardContent>
+            {!proPlan ? (
+              <p className="text-muted-foreground text-sm" role="status">
+                {t("webhooks.planGate")} <PlanBillingLink />
+              </p>
+            ) : !showForm ? (
+              permissionDecided ? (
+                <p className="text-muted-foreground text-sm" role="status">
+                  {t("webhooks.manageRequired")}
+                </p>
+              ) : null
+            ) : (
+              <form
+                className="space-y-6"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleSubmit();
+                }}
+              >
+                {hasFieldErrors(errors) ? (
+                  <p className="text-destructive text-sm" role="alert">
+                    {t("webhooks.formErrorsSummary")}
+                  </p>
+                ) : null}
+                <div className="space-y-2">
+                  <Label htmlFor="webhook-name">
+                    {t("webhooks.fieldName")}
+                  </Label>
+                  <p
+                    id="webhook-name-help"
+                    className="text-muted-foreground text-sm"
+                  >
+                    {t("webhooks.fieldNameHelp")}
+                  </p>
+                  <Input
+                    id="webhook-name"
+                    ref={nameRef}
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      clearField("name");
+                    }}
+                    placeholder={t("webhooks.fieldNamePlaceholder")}
+                    autoComplete="off"
+                    autoFocus
+                    aria-invalid={!!errors.name}
+                    aria-describedby={`webhook-name-help${errors.name ? " webhook-name-error" : ""}`}
+                  />
+                  {errors.name ? (
+                    <p
+                      id="webhook-name-error"
+                      className="text-destructive text-sm"
+                    >
+                      {errors.name}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="webhook-url">{t("webhooks.fieldUrl")}</Label>
+                  <p
+                    id="webhook-url-help"
+                    className="text-muted-foreground text-sm"
+                  >
+                    {t("webhooks.fieldUrlHelp")}
+                  </p>
+                  <Input
+                    id="webhook-url"
+                    ref={urlRef}
+                    value={url}
+                    onChange={(e) => {
+                      setUrl(e.target.value);
+                      clearField("url");
+                    }}
+                    placeholder={t("webhooks.fieldUrlPlaceholder")}
+                    autoComplete="off"
+                    inputMode="url"
+                    aria-invalid={!!errors.url}
+                    aria-describedby={`webhook-url-help${errors.url ? " webhook-url-error" : ""}${!errors.url && isUnreachableWebhookDestination(url) ? " webhook-url-notice" : ""}`}
+                  />
+                  {errors.url ? (
+                    <p
+                      id="webhook-url-error"
+                      className="text-destructive text-sm"
+                    >
+                      {errors.url}
+                    </p>
+                  ) : isUnreachableWebhookDestination(url) ? (
+                    <WebhookUrlNotice id="webhook-url-notice" />
+                  ) : null}
+                </div>
+                <div
+                  ref={eventsRef}
+                  className="space-y-2"
+                  tabIndex={-1}
+                  aria-invalid={!!errors.events}
+                >
+                  <Label id="webhook-events-label">
+                    {t("webhooks.fieldEvents")}
+                  </Label>
+                  <p
+                    id="webhook-events-help"
+                    className="text-muted-foreground text-sm"
+                  >
+                    {t("webhooks.fieldEventsHelp")}
+                  </p>
+                  <WebhookEventPickerField
+                    eventTypes={eventTypes}
+                    loading={typesLoading}
+                    error={typesError}
+                    retry={retryTypes}
+                    value={checked}
+                    onChange={(next) => {
+                      setChecked(next);
+                      clearField("events");
+                    }}
+                    disabled={busy}
+                    describedBy={`webhook-events-help${errors.events ? " webhook-events-error" : ""}`}
+                  />
+                  {errors.events ? (
+                    <p
+                      id="webhook-events-error"
+                      className="text-destructive text-sm"
+                    >
+                      {errors.events}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <Label htmlFor="webhook-create-enabled">
+                      {t("webhooks.settingsStatus")}
+                    </Label>
+                    <p className="text-muted-foreground text-sm">
+                      {t("webhooks.createEnabledHelp")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="webhook-create-enabled"
+                    checked={enabled}
+                    onCheckedChange={setEnabled}
+                    disabled={busy}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    disabled={!catalogReady || !mutationAllowed}
+                    aria-describedby={
+                      submitHint ? "webhook-create-disabled" : undefined
+                    }
+                  >
+                    {busy ? <Loader2 className="animate-spin" /> : null}
+                    {t("webhooks.createSubmit")}
+                  </Button>
+                </div>
+                {submitHint ? (
+                  <p
+                    id="webhook-create-disabled"
+                    className="text-muted-foreground text-right text-xs"
+                    role="status"
+                  >
+                    {submitHint}
+                  </p>
+                ) : null}
+                {errors.form ? (
+                  <p
+                    ref={formErrorRef}
+                    tabIndex={-1}
+                    className="text-destructive text-sm"
+                    role="alert"
+                  >
+                    {errors.form}
+                  </p>
+                ) : null}
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      </PageFrame>
+    </DashboardLayout>
+  );
+}

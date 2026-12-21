@@ -1,8 +1,5 @@
 import type { ApolloClient } from "@apollo/client";
-import {
-  SandboxDetailsDocument,
-  SandboxGroupDocument,
-} from "@/graphql/definitions";
+import { SandboxGroupDocument } from "@/graphql/definitions";
 
 /** A sandbox id as a drawer's `?sandbox=` carries it. */
 export const SANDBOX_ID = /^sbx-[0-9a-v]{20}$/;
@@ -35,6 +32,8 @@ export async function warmSandboxDetails(
     });
     const ownerId = data?.sandboxGroup?.ownerId;
     if (!ownerId) return;
+    const { SandboxDetailsDocument } =
+      await import("@/graphql/documents/SandboxDetailsDocument");
     await client.query({
       query: SandboxDetailsDocument,
       variables: { id, ownerId },

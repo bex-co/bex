@@ -12,11 +12,11 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
+import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import {
   useEnvGroupMutations,
-  useEnvGroups,
   type LinkChoice,
-} from "@/features/env-groups/hooks/use-env-groups";
+} from "@/features/env-groups/hooks/use-env-group-mutations";
 import {
   LinkChoiceButton,
   UnlinkGroupButton,

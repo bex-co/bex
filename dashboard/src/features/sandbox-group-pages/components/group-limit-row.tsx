@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Input } from "@/common/components/ui/input";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
-import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row";
+import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row-preview";
 
 /**
  * The group's concurrency limit on its Settings page, as Render's has it

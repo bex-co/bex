@@ -7,7 +7,7 @@ import {
 } from "@/common/components/ui/card";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-compliance";
+import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-notice";
 import {
   LoginRequirementRow,
   LoginMethodsNoteText,

@@ -10,6 +10,12 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { compareEnvName } from "@/features/services/lib/env-sort";
+import {
+  ENV_LIST_PAGE_SIZE,
+  envVarKeysFirstPage,
+  mapEnvVarPage,
+  type RawEnvVarPageItem,
+} from "@/features/services/lib/env-frame-helpers";
 import { pageIdentity } from "@/features/services/lib/page-identity";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { EnvVarKey } from "@/features/services/types";
@@ -19,56 +25,10 @@ import type { EnvVarKey } from "@/features/services/types";
 // service.envVar(key), "Show secret"), and every write rolls the pods — there is
 // no separate deploy step, so the toast says the service is redeploying.
 
-const PAGE_SIZE = 100;
-
-type RawEnvVar = {
-  id: string | null;
-  key: string | null;
-  // Optional on the type, not just nullable: a response cached before w4/m120
-  // has no such field at all, and "absent" is a different state from "empty"
-  // (see EnvVarKey.managedBy).
-  managedBy?: string | null;
-};
-
-type RawPageItem = {
-  envVar: RawEnvVar | null;
-  cursor: string | null;
-} | null;
-
-function mapPage(raw: Array<RawPageItem> | null | undefined) {
-  const items = (raw ?? []).filter((item): item is NonNullable<RawPageItem> =>
-    Boolean(item?.envVar?.key),
-  );
-  const keys = items
-    .map((item) => item.envVar)
-    .filter(
-      (envVar): envVar is RawEnvVar & { key: string } => envVar?.key != null,
-    )
-    .map((envVar) => ({
-      id: envVar.id ?? envVar.key,
-      key: envVar.key,
-      ...("managedBy" in envVar ? { managedBy: envVar.managedBy } : {}),
-    }));
-  return { items, keys };
-}
-
 function uniqueKeys(keys: EnvVarKey[]): EnvVarKey[] {
   return [...new Map(keys.map((key) => [key.id, key])).values()].sort((a, b) =>
     compareEnvName(a.key, b.key),
   );
-}
-
-/**
- * The keys' first page, the read the Environment page makes: its loading frame
- * looks for the same read in Apollo's cache (w1/211).
- */
-export function envVarKeysFirstPage(serviceId: string) {
-  return { serviceId, limit: PAGE_SIZE };
-}
-
-/** How many keys a page of the list holds, as useEnvVarKeys counts them. */
-export function envVarKeyCount(raw: Array<RawPageItem> | null | undefined) {
-  return mapPage(raw).keys.length;
 }
 
 export interface UseEnvVarKeysResult {
@@ -96,7 +56,7 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
-  const first = useMemo(() => mapPage(data?.envVars), [data?.envVars]);
+  const first = useMemo(() => mapEnvVarPage(data?.envVars), [data?.envVars]);
   const firstPageID = pageIdentity(serviceId, first.items);
   const [tail, setTail] = useState<{
     pageID: string;
@@ -105,21 +65,21 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
   }>({ pageID: "", keys: [] });
 
   const fetchTail = useCallback(
-    async (items: Array<NonNullable<RawPageItem>>) => {
+    async (items: Array<NonNullable<RawEnvVarPageItem>>) => {
       const tail: EnvVarKey[] = [];
       let page = items;
       let priorCursor = "";
-      while (page.length === PAGE_SIZE) {
+      while (page.length === ENV_LIST_PAGE_SIZE) {
         const cursor = page.at(-1)?.cursor ?? "";
         if (!cursor || cursor === priorCursor) break;
         priorCursor = cursor;
         const result = await client.query({
           query: EnvVarKeysDocument,
-          variables: { serviceId, cursor, limit: PAGE_SIZE },
+          variables: { serviceId, cursor, limit: ENV_LIST_PAGE_SIZE },
           fetchPolicy: "network-only",
           errorPolicy: "none",
         });
-        const mapped = mapPage(result.data?.envVars);
+        const mapped = mapEnvVarPage(result.data?.envVars);
         tail.push(...mapped.keys);
         page = mapped.items;
       }
@@ -130,7 +90,7 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
 
   useEffect(() => {
     let active = true;
-    if (first.items.length < PAGE_SIZE) return () => undefined;
+    if (first.items.length < ENV_LIST_PAGE_SIZE) return () => undefined;
     void fetchTail(first.items)
       .then((keys) => {
         if (active) setTail({ pageID: firstPageID, keys });
@@ -153,7 +113,7 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
       ...envVarKeysFirstPage(serviceId),
       cursor: undefined,
     });
-    const fresh = mapPage(res.data?.envVars);
+    const fresh = mapEnvVarPage(res.data?.envVars);
     const keys = await fetchTail(fresh.items);
     setTail({ pageID: pageIdentity(serviceId, fresh.items), keys });
     return uniqueKeys([...fresh.keys, ...keys]);
@@ -161,7 +121,8 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
 
   const currentTail = tail.pageID === firstPageID ? tail : undefined;
   const tailKeys = currentTail?.keys;
-  const paging = first.items.length === PAGE_SIZE && currentTail == null;
+  const paging =
+    first.items.length === ENV_LIST_PAGE_SIZE && currentTail == null;
   const keys = useMemo(
     () => uniqueKeys([...first.keys, ...(tailKeys ?? [])]),
     [first.keys, tailKeys],

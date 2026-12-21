@@ -9,7 +9,7 @@ import {
   createMemoryHistory,
   type AnyRouter,
 } from "@tanstack/react-router";
-import { ServiceEventsPage } from "../services.$serviceId.events";
+import { ServiceEventsPage } from "@/features/services/components/service-events-page";
 import { parseEventsSearch } from "@/features/events/service-event-catalog";
 import { formatDateTime } from "@/common/lib/format";
 import i18n, { ensureLanguage } from "@/i18n/init";

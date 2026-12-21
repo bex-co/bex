@@ -1,13 +1,9 @@
 import {
   AutoscalingConfigDocument,
-  BuildSourceBuildDocument,
   BuildSourceDocument,
-  DeployDocument,
   type DeployQuery,
   DeploysDocument,
-  RollbackComparisonDocument,
   ServerDocument,
-  WorkspaceOverlappingDeployPolicyDocument,
 } from "@/graphql/definitions";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import {
@@ -53,12 +49,15 @@ export async function prefetchDeployPage(
   const [deployResult, server] = await Promise.all([
     loadRouteResource(
       () =>
-        client.query({
-          query: DeployDocument,
-          variables: { serviceId, deployId },
-          fetchPolicy: "cache-first",
-          errorPolicy: "all",
-        }),
+        import("@/graphql/documents/DeployDocument").then(
+          ({ DeployDocument }) =>
+            client.query({
+              query: DeployDocument,
+              variables: { serviceId, deployId },
+              fetchPolicy: "cache-first",
+              errorPolicy: "all",
+            }),
+        ),
       (data) => {
         const id = data?.deploy?.id;
         if (!id) return null;
@@ -115,14 +114,16 @@ export async function prefetchDeployPage(
     );
   }
   if (reads.policy && ownerId) {
-    thunks.push(() =>
-      client.query({
+    thunks.push(async () => {
+      const { WorkspaceOverlappingDeployPolicyDocument } =
+        await import("@/graphql/documents/WorkspaceOverlappingDeployPolicyDocument");
+      return client.query({
         query: WorkspaceOverlappingDeployPolicyDocument,
         variables: { id: ownerId },
         fetchPolicy: "cache-first",
         errorPolicy: "all",
-      }),
-    );
+      });
+    });
   }
   if (reads.rebuild && buildSourceId) {
     // The Rebuild and deploy entry stands on all three, so the page mounts
@@ -135,13 +136,16 @@ export async function prefetchDeployPage(
           fetchPolicy: "cache-first",
           errorPolicy: "all",
         }),
-      () =>
-        client.query({
+      async () => {
+        const { BuildSourceBuildDocument } =
+          await import("@/graphql/documents/BuildSourceBuildDocument");
+        return client.query({
           query: BuildSourceBuildDocument,
           variables: { buildSourceId, id: readyDeploy.buildId ?? "" },
           fetchPolicy: "cache-first",
           errorPolicy: "all",
-        }),
+        });
+      },
       () =>
         client.query({
           query: BuildSourceDocument,
@@ -172,13 +176,15 @@ export async function prefetchRollbackPage(
 ): Promise<RouteResource<{ id: string }>> {
   const [deployResult] = await Promise.all([
     prefetchDeployPage(client, serviceId, deployId),
-    client
-      .query({
-        query: RollbackComparisonDocument,
-        variables: { serviceId, deployId },
-        fetchPolicy: titleLoaderFetchPolicy(cause),
-        errorPolicy: "all",
-      })
+    import("@/graphql/documents/RollbackComparisonDocument")
+      .then(({ RollbackComparisonDocument }) =>
+        client.query({
+          query: RollbackComparisonDocument,
+          variables: { serviceId, deployId },
+          fetchPolicy: titleLoaderFetchPolicy(cause),
+          errorPolicy: "all",
+        }),
+      )
       .catch(() => undefined),
   ]);
   return deployResult;

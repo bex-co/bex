@@ -8,10 +8,8 @@ import { apolloCacheConfig } from "@/common/apollo/cache";
 import { EnvVarKeysDocument, ServerDocument } from "@/graphql/definitions";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceContextValue } from "@/features/workspaces/context/context";
-import {
-  envVarKeysFirstPage,
-  useEnvVarKeys,
-} from "@/features/services/hooks/use-env-vars";
+import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
+import { envVarKeysFirstPage } from "@/features/services/lib/env-frame-helpers";
 import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
 
 vi.unmock("@/features/services/hooks/use-cached-environment-frame");

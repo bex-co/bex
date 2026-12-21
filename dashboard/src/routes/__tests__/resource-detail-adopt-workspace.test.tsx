@@ -164,11 +164,13 @@ vi.mock(
       error: undefined,
       refetch: vi.fn(),
     }),
-    useEnvGroupMutations: () => ({ busy: false }),
-    useRevealEnvGroupVar: () => vi.fn(),
-    useRevealEnvGroupSecretFile: () => vi.fn(),
   }),
 );
+vi.mock("@/features/env-groups/hooks/use-env-group-mutations", () => ({
+  useEnvGroupMutations: () => ({ busy: false }),
+  useRevealEnvGroupVar: () => vi.fn(),
+  useRevealEnvGroupSecretFile: () => vi.fn(),
+}));
 vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => {
   const scope = {
     projects: [],
@@ -284,7 +286,7 @@ vi.mock("@/features/webhooks/components/webhook-detail-header", () => ({
 
 import { Route as KeyValueRoute } from "../keyvalue.$keyValueId";
 import { Route as DatabaseRoute } from "../databases.$databaseId";
-import { EnvGroupDetailPage } from "../env-groups_.$groupId";
+import { EnvGroupDetailPage } from "@/features/env-groups/pages/env-group-detail-page";
 import { Route as BlueprintRoute } from "../blueprints.$blueprintId";
 import { Route as WebhookRoute } from "../webhook.$webhookId";
 import { Route as ProjectRoute } from "../project.$projectId";

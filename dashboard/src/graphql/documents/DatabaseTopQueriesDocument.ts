@@ -1,0 +1,10 @@
+import type { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
+type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
+
+export type DatabaseTopQueriesQueryVariables = Exact<{
+  id: string;
+}>;
+
+export type DatabaseTopQueriesQuery = { databaseTopQueries: Array<{ __typename: 'DatabaseTopQuery', query: string | null, masked: boolean | null, calls: number | null, totalTimeMs: number | null, meanTimeMs: number | null, rows: number | null, sharedHitBlks: number | null, sharedReadBlks: number | null } | null> | null };
+
+export const DatabaseTopQueriesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"DatabaseTopQueries"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"databaseTopQueries"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"query"}},{"kind":"Field","name":{"kind":"Name","value":"masked"}},{"kind":"Field","name":{"kind":"Name","value":"calls"}},{"kind":"Field","name":{"kind":"Name","value":"totalTimeMs"}},{"kind":"Field","name":{"kind":"Name","value":"meanTimeMs"}},{"kind":"Field","name":{"kind":"Name","value":"rows"}},{"kind":"Field","name":{"kind":"Name","value":"sharedHitBlks"}},{"kind":"Field","name":{"kind":"Name","value":"sharedReadBlks"}}]}}]}}]} as unknown as DocumentNode<DatabaseTopQueriesQuery, DatabaseTopQueriesQueryVariables>;
