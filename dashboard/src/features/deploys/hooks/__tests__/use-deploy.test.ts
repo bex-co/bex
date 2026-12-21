@@ -316,4 +316,32 @@ describe("useDeploy", () => {
       triggerUserAgent: null,
     });
   });
+
+  // w3-routine/251: a bex-api older than the fix answers an unset deploy time
+  // as "", which the page must read as no time at all, as it reads null.
+  it("maps an unset startedAt, finishedAt and commitCreatedAt to null", () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        deploy: deploy({
+          status: "queued",
+          startedAt: "",
+          finishedAt: "",
+          commitCreatedAt: "",
+        }),
+      },
+      loading: false,
+      error: undefined,
+      previousData: undefined,
+      startPolling,
+      stopPolling,
+    });
+
+    const { result } = renderHook(() => useDeploy("web", "dep-1"));
+
+    expect(result.current.deploy).toMatchObject({
+      startedAt: null,
+      finishedAt: null,
+      commitCreatedAt: null,
+    });
+  });
 });

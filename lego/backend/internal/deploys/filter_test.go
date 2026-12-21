@@ -263,9 +263,9 @@ func TestDeployTimestampFormattingPreservesSubsecondTransitionOrder(t *testing.T
 
 // TestUnknownStartIsMissingOnEverySurface (w4/m156): a live deploy whose start
 // was never observed keeps its established missing-value encoding on every
-// read alias — REST and MCP omit startedAt, GraphQL returns its empty string —
-// and no adapter substitutes the finish or creation time. The evidenced
-// control serializes its real start unchanged.
+// read alias — REST and MCP omit startedAt, GraphQL answers null
+// (w3-routine/251) — and no adapter substitutes the finish or creation time.
+// The evidenced control serializes its real start unchanged.
 func TestUnknownStartIsMissingOnEverySurface(t *testing.T) {
 	created := time.Date(2026, 10, 3, 3, 14, 52, 339929000, time.UTC)
 	finished := time.Date(2026, 10, 3, 3, 15, 8, 748639000, time.UTC)
@@ -311,8 +311,8 @@ func TestUnknownStartIsMissingOnEverySurface(t *testing.T) {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
 	data := res.Data.(map[string]any)
-	if u := data["unknown"].(map[string]any); u["startedAt"] != "" || u["finishedAt"] != wantFinished {
-		t.Errorf("GraphQL deploy = %v, want empty startedAt and finishedAt %s", u, wantFinished)
+	if u := data["unknown"].(map[string]any); u["startedAt"] != nil || u["finishedAt"] != wantFinished {
+		t.Errorf("GraphQL deploy = %v, want null startedAt and finishedAt %s", u, wantFinished)
 	}
 	if k := data["known"].(map[string]any); k["startedAt"] != wantStarted {
 		t.Errorf("GraphQL evidenced deploy = %v, want startedAt %s", k, wantStarted)
@@ -323,8 +323,8 @@ func TestUnknownStartIsMissingOnEverySurface(t *testing.T) {
 	}
 	for _, d := range gqlList {
 		row := d.(map[string]any)
-		if row["id"] == "dep-unknown" && row["startedAt"] != "" {
-			t.Errorf("GraphQL list unknown startedAt = %v, want empty", row["startedAt"])
+		if row["id"] == "dep-unknown" && row["startedAt"] != nil {
+			t.Errorf("GraphQL list unknown startedAt = %v, want null", row["startedAt"])
 		}
 	}
 

@@ -64,14 +64,17 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// The resolved commit this deploy ran (w9/001 + w2/m42) — flat fields,
 		// the fragment's existing style (REST nests them as Render's commit
 		// object). Empty/nil when unresolved; clients omit rather than fake.
+		// An unset time is null, as REST omits it, never "": a client hands an
+		// open deploy's finishedAt to a time argument such as
+		// serviceEvents(endTime:), which refuses "" (w3-routine/251).
 		"commitId":        gqlutil.StrField(func(d DeployView) any { return d.CommitID }),
 		"buildId":         gqlutil.StrField(func(d DeployView) any { return d.BuildID }),
 		"commitMessage":   gqlutil.StrField(func(d DeployView) any { return d.CommitMessage }),
-		"commitCreatedAt": gqlutil.StrField(func(d DeployView) any { return formatTimePtr(d.CommitAuthorAt) }),
+		"commitCreatedAt": gqlutil.OptionalStrField(func(d DeployView) any { return formatTimePtr(d.CommitAuthorAt) }),
 		"createdAt":       gqlutil.StrField(func(d DeployView) any { return formatTime(d.CreatedAt) }),
 		"updatedAt":       gqlutil.StrField(func(d DeployView) any { return formatTime(d.UpdatedAt) }),
-		"startedAt":       gqlutil.StrField(func(d DeployView) any { return formatTimePtr(d.StartedAt) }),
-		"finishedAt":      gqlutil.StrField(func(d DeployView) any { return formatTimePtr(d.FinishedAt) }),
+		"startedAt":       gqlutil.OptionalStrField(func(d DeployView) any { return formatTimePtr(d.StartedAt) }),
+		"finishedAt":      gqlutil.OptionalStrField(func(d DeployView) any { return formatTimePtr(d.FinishedAt) }),
 		// Pre-deploy step outcome (w1/m33): "running"|"succeeded"|"failed"|"canceled", empty
 		// when no pre-deploy step ran. Distinguishes a migration failure from a
 		// health-check failure (both status=update_failed).

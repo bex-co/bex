@@ -31,19 +31,22 @@ export interface UseDeployTimelineResult {
  * Reads the service-events feed inside one deploy's time window, then retains
  * only transition events whose explicit details.deployId matches this deploy.
  * ServiceEvent.id is an evt-… id and must never be treated as a deploy id.
+ *
+ * An unset bound (an open deploy's finishedAt) is left out of the request,
+ * never sent as "": serviceEvents refuses an empty bound (w3-routine/251).
  */
 export function useDeployTimeline(
   serviceId: string,
   deployId: string,
-  startTime: string | undefined,
-  endTime: string | undefined,
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
   skip = false,
 ): UseDeployTimelineResult {
   const { data, loading, error } = useQuery(DeployTimelineEventsDocument, {
     variables: {
       serviceId,
-      startTime,
-      endTime,
+      startTime: startTime || undefined,
+      endTime: endTime || undefined,
       limit: TIMELINE_LIMIT,
     },
     // Skip until the deploy's window is known — the page mounts this in parallel

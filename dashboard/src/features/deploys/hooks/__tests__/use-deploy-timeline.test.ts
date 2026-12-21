@@ -80,4 +80,38 @@ describe("useDeployTimeline", () => {
       expect.objectContaining({ pollInterval: 3000 }),
     );
   });
+
+  // w3-routine/251: an open deploy's finishedAt reached the hook as "" from an
+  // older bex-api, and serviceEvents refuses an empty bound, so every poll of
+  // an open deploy failed. An unset bound is left out of the request.
+  it.each([
+    ["empty", ""],
+    ["null", null],
+  ])(
+    "sends no endTime, and keeps polling, for an open deploy's %s finishedAt",
+    (_, finishedAt) => {
+      mockUseQuery.mockReturnValue({
+        data: { serviceEvents: [] },
+        loading: false,
+        error: undefined,
+      });
+
+      renderHook(() =>
+        useDeployTimeline("web", "dep-1", "2026-12-12T05:24:19Z", finishedAt),
+      );
+
+      const [, options] = mockUseQuery.mock.calls[0] as [
+        unknown,
+        { variables: Record<string, unknown>; pollInterval: number },
+      ];
+      expect(options.variables).toEqual({
+        serviceId: "web",
+        startTime: "2026-12-12T05:24:19Z",
+        endTime: undefined,
+        limit: 100,
+      });
+      expect(JSON.stringify(options.variables)).not.toContain("endTime");
+      expect(options.pollInterval).toBe(3000);
+    },
+  );
 });
