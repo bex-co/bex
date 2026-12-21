@@ -630,6 +630,8 @@ func main() {
 	}
 	srv.OriginMetrics = originMetrics
 	srv.CLITelemetry.Metrics = originMetrics
+	// Whether paid services carry sshAddress at all (w3-routine/252).
+	metricRegistry.MustRegister(srv.Apps.SSHAddressGauge())
 	// One CompletionMetrics registration shared by the Completer (turn duration,
 	// convergence) and the Service (provisioning latency) so the agent-session
 	// lifecycle timing lives under one set of series (w5/m81). Created above with

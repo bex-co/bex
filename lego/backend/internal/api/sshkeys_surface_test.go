@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -218,6 +219,11 @@ func TestSSHAddressIsNotAdvertisedWithoutKeyEnrollmentStore(t *testing.T) {
 	if view.SSHAddress != "" {
 		t.Fatalf("address advertised without key store: %q", view.SSHAddress)
 	}
+	// bex_api_ssh_address_advertised reads what view does, so the alert on it
+	// pages for this gate too (w3-routine/252).
+	if got := testutil.ToFloat64(withoutStore.Apps.SSHAddressGauge()); got != 0 {
+		t.Fatalf("bex_api_ssh_address_advertised without key store = %v, want 0", got)
+	}
 
 	withStore := NewServer(base, Deps{
 		SSHHost:      "ssh.bex.co",
@@ -229,6 +235,9 @@ func TestSSHAddressIsNotAdvertisedWithoutKeyEnrollmentStore(t *testing.T) {
 	}
 	if view.SSHAddress != app.Labels[core.LabelAppID]+"@ssh.bex.co" {
 		t.Fatalf("address with key store = %q", view.SSHAddress)
+	}
+	if got := testutil.ToFloat64(withStore.Apps.SSHAddressGauge()); got != 1 {
+		t.Fatalf("bex_api_ssh_address_advertised with key store = %v, want 1", got)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -258,6 +259,9 @@ func TestSSHAddressRejectsMalformedConfiguredHost(t *testing.T) {
 			if view.SSHAddress != "" {
 				t.Fatalf("malformed host advertised as %q", view.SSHAddress)
 			}
+			if got := testutil.ToFloat64(service.SSHAddressGauge()); got != 0 {
+				t.Fatalf("bex_api_ssh_address_advertised = %v for a malformed host, want 0", got)
+			}
 		})
 	}
 
@@ -267,6 +271,26 @@ func TestSSHAddressRejectsMalformedConfiguredHost(t *testing.T) {
 	view, err := service.Get(context.Background(), sshServiceID)
 	if err != nil || view.SSHAddress != sshServiceID+"@ssh.bex.co" {
 		t.Fatalf("normalized host address = %q, %v", view.SSHAddress, err)
+	}
+	if got := testutil.ToFloat64(service.SSHAddressGauge()); got != 1 {
+		t.Fatalf("bex_api_ssh_address_advertised = %v while the paid service carries an address, want 1", got)
+	}
+}
+
+// TestSSHAddressGaugeIsZeroWithoutAHost pins w3-routine/252: production ran
+// with BEX_SSH_HOST unset, so a paid, running service had no sshAddress, and
+// the gauge SSHAddressNotAdvertised reads must say so.
+func TestSSHAddressGaugeIsZeroWithoutAHost(t *testing.T) {
+	service := &Service{Base: &core.Base{Client: fakeClient(sshApp()), Namespace: "default"}}
+	view, err := service.Get(context.Background(), sshServiceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.SSHAddress != "" {
+		t.Fatalf("sshAddress = %q with no BEX_SSH_HOST", view.SSHAddress)
+	}
+	if got := testutil.ToFloat64(service.SSHAddressGauge()); got != 0 {
+		t.Fatalf("bex_api_ssh_address_advertised = %v with no BEX_SSH_HOST, want 0", got)
 	}
 }
 

@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessionticket"
@@ -2684,11 +2683,7 @@ func (s *Service) sshAddress(record store.AgentSession) string {
 // sshHost is the public SSH host editors reach sandboxes on (BEX_SSH_HOST),
 // "" when none or not a valid DNS name: then no session offers an editor.
 func (s *Service) sshHost() string {
-	host := strings.ToLower(strings.TrimSpace(s.SSHHost))
-	if !strings.Contains(host, ".") || len(validation.IsDNS1123Subdomain(host)) != 0 {
-		return ""
-	}
-	return host
+	return core.AdvertisedSSHHost(s.SSHHost)
 }
 
 // prAutoMergeOf is the view of a recorded auto-merge, nil for none.

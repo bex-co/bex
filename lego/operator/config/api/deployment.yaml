@@ -84,8 +84,8 @@ spec:
             - name: BEX_SSH_HOST # Render-compatible serviceDetails.sshAddress host
               valueFrom:
                 configMapKeyRef:
-                  # Created only after DNS/TCP/22/host-fingerprint verification;
-                  # absent means the API honestly omits sshAddress.
+                  # Declared only by config/prod/ssh-config.yaml (w3-routine/252);
+                  # absent locally, where the API honestly omits sshAddress.
                   name: bex-ssh
                   key: host
                   optional: true

@@ -6124,6 +6124,25 @@ dashboards:
                  "legendFormat": "cache hit ratio"
                 }
               ]
+            },
+            {
+             "id": 48,
+             "type": "timeseries",
+             "title": "SSH address advertised (must be 1)",
+             "description": "1 while every bex-api replica gives paid web services, private services and background workers serviceDetails.sshAddress, which the Shell tab, Connect SSH and render ssh need. 0 means BEX_SSH_HOST is missing (ConfigMap bex-system/bex-ssh, lego/operator/config/prod/ssh-config.yaml); SSHAddressNotAdvertised pages after 10 minutes (w3-routine/252). 0 is expected outside production.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 214 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min(bex_api_ssh_address_advertised)",
+                 "legendFormat": "advertised"
+                }
+              ]
             }
           ]
         }

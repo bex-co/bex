@@ -36,13 +36,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/robfig/cron/v3"
 	"golang.org/x/net/http/httpguts"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -1553,13 +1553,27 @@ func (s *Service) view(a *appv1alpha1.App) AppView {
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.ServiceDashboardRoute(v.Type), v.ID)
 	v.Region = resourcemeta.ResourceRegion(a)
 	v.DataCenter = resourcemeta.ResourceDataCenter(a)
-	host := strings.ToLower(strings.TrimSpace(s.SSHHost))
-	if strings.Contains(host, ".") && len(validation.IsDNS1123Subdomain(host)) == 0 && sshEligible(v) {
-		if ids.IsServiceID(v.ID) {
-			v.SSHAddress = v.ID + "@" + host
-		}
+	if host := core.AdvertisedSSHHost(s.SSHHost); host != "" && sshEligible(v) && ids.IsServiceID(v.ID) {
+		v.SSHAddress = v.ID + "@" + host
 	}
 	return v
+}
+
+// SSHAddressGauge is bex_api_ssh_address_advertised: 1 while view gives
+// eligible services an sshAddress, 0 while none can carry one. Production
+// lost BEX_SSH_HOST in the 2026-12-18 rebuild and every paid service's Shell
+// read unavailable while the gateway answered (w3-routine/252);
+// SSHAddressNotAdvertised pages on 0.
+func (s *Service) SSHAddressGauge() prometheus.GaugeFunc {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Namespace: "bex", Subsystem: "api", Name: "ssh_address_advertised",
+		Help: "1 while bex-api gives paid web services, private services and background workers serviceDetails.sshAddress (BEX_SSH_HOST is a DNS name and the SSH key store is wired); 0 while no service can carry one.",
+	}, func() float64 {
+		if core.AdvertisedSSHHost(s.SSHHost) == "" {
+			return 0
+		}
+		return 1
+	})
 }
 
 // pendingPublicURL derives the URL the operator will serve a public service at

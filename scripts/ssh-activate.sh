@@ -6,6 +6,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/ssh-edge.sh"
 
 # Publish BEX_SSH_HOST to bex-api only after DNS/TCP/22 presents the stable key.
+# Production declares the host in lego/operator/config/prod/ssh-config.yaml
+# (w3-routine/252), which Argo keeps: there, run --check before changing that
+# file. Without --check this script is for a cluster that does not sync it.
 mode="${1:-}"
 if [[ -n "$mode" && "$mode" != "--check" ]]; then
   echo "usage: $0 [--check]" >&2

@@ -1,0 +1,28 @@
+# The public SSH gateway host bex-api advertises (docs/ADR035-ssh.md).
+#
+# bex-api reads BEX_SSH_HOST from this ConfigMap's `host`
+# (config/api/deployment.yaml) and gives every paid, unsuspended web service,
+# private service and background worker serviceDetails.sshAddress
+# "srv-<id>@<host>", which the dashboard's Shell tab, Connect SSH and
+# `render ssh` need. Without it no service has an address and the Shell tab
+# reads "Shell access isn't available".
+#
+# PROD-ONLY, and declared in Git (w3-routine/252): scripts/ssh-activate.sh used
+# to create it by hand after its DNS, TCP/22 and host-key checks, so nothing
+# restored it after the 2026-12-18 rebuild, and every paid service lost its
+# Shell while the gateway kept answering. Argo now restores it. Production was
+# activated on 2026-07-17 (w2/m39) and its Web Shell on 2026-09-08 (w2/m90).
+# Before changing the host, run `BEX_SSH_HOST=<new host> bash
+# scripts/ssh-activate.sh --check` and change it only once that passes.
+# Local and dev-N stacks render no bex-ssh, so they advertise no address.
+#
+# bex-api reads the value only at start. The deploy workflow restarts bex-api
+# after Argo applies the pin, so a change here reaches bex-api on the next deploy.
+# SSHAddressNotAdvertised pages when bex-api runs without it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bex-ssh
+  namespace: bex-system
+data:
+  host: ssh.bex.co

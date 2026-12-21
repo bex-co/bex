@@ -1606,6 +1606,20 @@ groups:
         annotations:
           summary: "SSH gateway exec output is bypassing the drain buffer"
           description: "The process-wide drain budget (BEX_SSH_DRAIN_BUFFER_TOTAL) has been spent for 15 minutes, so exec output reaches slow clients unbuffered and a large export can lose its tail. Runbook: docs/ADR035-ssh.md#ssh-protocol-and-exec-behavior"
+      # w3-routine/252. The 2026-12-18 rebuild lost the ConfigMap BEX_SSH_HOST
+      # came from: for days no paid service had sshAddress and every
+      # Shell tab read unavailable, while ssh-edge-liveness.yml stayed green
+      # because the gateway itself answered. Any replica at 0 is enough: the
+      # requests it serves omit the address. A replica that has not exported
+      # the gauge yet produces no series, so this never fires on a missing one.
+      - alert: SSHAddressNotAdvertised
+        expr: min(bex_api_ssh_address_advertised) == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "bex-api advertises no SSH address: Shell and SSH are unavailable for every paid service"
+          description: "A bex-api replica has run for 10 minutes without BEX_SSH_HOST as a DNS name (or without its SSH key store), so no web service, private service or background worker gets serviceDetails.sshAddress, the dashboard's Shell tab reads \"Shell access isn't available\", and render ssh finds no address. The host comes from ConfigMap bex-system/bex-ssh, declared in lego/operator/config/prod/ssh-config.yaml and read at start. Check: kubectl -n bex-system get configmap bex-ssh -o jsonpath='{.data.host}' (want ssh.bex.co); kubectl -n argocd get application bex; then kubectl -n bex-system rollout restart deploy/bex-api. Runbook: docs/ADR035-ssh.md#host-key-custody-and-network-exposure"
       # Tenant capacity (w3/m174); Job pods have their own alerts.
       - alert: TenantPodUnschedulable
         expr: |
