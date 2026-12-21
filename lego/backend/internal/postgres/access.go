@@ -51,10 +51,14 @@ import (
 // saved rules (core.EffectiveAllowList, w4/m315). The internal -rw path is
 // never gated.
 func (s *Service) GetIPAllowList(ctx context.Context, name string) ([]core.IPAllowListEntry, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	// A replica shares its primary's allowlist (the replica view embeds it):
+	// resolve the replica id to the primary, authorization first, while the
+	// write (SetIPAllowList) refuses the replica id with the primary-only 400.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	return core.EffectiveAllowList(d.Spec.Public, d.Spec.IPAllowList), nil
 }
 
@@ -88,7 +92,13 @@ type CreateUserResult struct {
 // ListUsers returns the database's additional managed login roles (not the
 // owner role, which is CNPG-managed). Passwords are never surfaced.
 func (s *Service) ListUsers(ctx context.Context, name string) ([]PostgresUserView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	// A replica replicates the primary's login catalog, so a replica id
+	// lists the primary's roles; the writes refuse it with the primary-only 400.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
+	if err != nil {
+		return nil, err
+	}
+	d := target.db
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +127,18 @@ type PostgresCredentialView struct {
 // each one's open connections. The native ListUsers contract intentionally
 // keeps only additional roles for its existing editing clients.
 func (s *Service) ListCredentials(ctx context.Context, name string) ([]PostgresCredentialView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	// A replica shares the primary's credentials, so a replica id lists
+	// them; the writes refuse it with the primary-only 400. Session counts
+	// are per-node and counting dials the primary, so a replica answer
+	// withholds openConnections rather than presenting the primary's
+	// counts as the replica's.
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	views := s.credentialViews(ctx, d)
-	if openConnectionsWithheld(ctx) {
+	if target.isReplica() || openConnectionsWithheld(ctx) {
 		return views, nil
 	}
 	// Counting dials the database with its connection Secret: re-check
