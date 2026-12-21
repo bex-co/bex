@@ -22,13 +22,25 @@ export const RESOURCE_ACTION_IDS = [
 export type ResourceActionId = (typeof RESOURCE_ACTION_IDS)[number];
 
 // The bounded precondition vocabulary (core decision.go). Empty means ready.
+// Mirrors the server's full list, as the dashboard's normalizer does: the
+// projections mobile consumes emit not_suspended and the allowance gates
+// (free_hours_exhausted, bandwidth_exhausted, high_egress) on resume,
+// no_running_instance on restart, and expired on a database resume, and
+// each must reach its own blocked copy instead of collapsing to unavailable.
 export const RESOURCE_PRECONDITIONS = [
   "protected_confirmation_required",
   "suspended",
+  "not_suspended",
   "no_active_deploy",
   "no_active_run",
   "no_eligible_rollback_target",
   "billing_blocked",
+  "expired",
+  "free_hours_exhausted",
+  "bandwidth_exhausted",
+  "high_egress",
+  "paid_plan_required",
+  "no_running_instance",
   "no_successful_build",
   "unavailable",
 ] as const;
@@ -237,6 +249,8 @@ export function blockedReasonKey(
       return "resourceActions.blocked.protectedConfirmation";
     case "suspended":
       return "resourceActions.blocked.suspended";
+    case "not_suspended":
+      return "resourceActions.blocked.notSuspended";
     case "no_active_deploy":
       return "resourceActions.blocked.noActiveDeploy";
     case "no_active_run":
@@ -245,6 +259,18 @@ export function blockedReasonKey(
       return "resourceActions.blocked.noEligibleRollbackTarget";
     case "billing_blocked":
       return "resourceActions.blocked.billingBlocked";
+    case "expired":
+      return "resourceActions.blocked.expired";
+    case "free_hours_exhausted":
+      return "resourceActions.blocked.freeHoursExhausted";
+    case "bandwidth_exhausted":
+      return "resourceActions.blocked.bandwidthExhausted";
+    case "high_egress":
+      return "resourceActions.blocked.highEgress";
+    case "paid_plan_required":
+      return "resourceActions.blocked.paidPlanRequired";
+    case "no_running_instance":
+      return "resourceActions.blocked.noRunningInstance";
     case "no_successful_build":
       return "resourceActions.blocked.noSuccessfulBuild";
     case "unavailable":

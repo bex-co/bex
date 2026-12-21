@@ -329,6 +329,20 @@ export const de = {
         "Kein früheres Deployment kommt als Rollback-Ziel infrage.",
       billingBlocked:
         "Die Abrechnung braucht Aufmerksamkeit, bevor diese Aktion ausgeführt werden kann. Löse das im Dashboard.",
+      notSuspended:
+        "Diese Ressource läuft bereits, es gibt also nichts fortzusetzen.",
+      expired:
+        "Der kostenlose Plan ist abgelaufen, daher bleibt diese Ressource pausiert. Wechsle zu einem kostenpflichtigen Plan, um sie fortzusetzen.",
+      freeHoursExhausted:
+        "Dieser Workspace hat seine monatlichen kostenlosen Instanzstunden aufgebraucht, daher bleibt dieser Service pausiert. Kostenlose Services werden nächsten Monat fortgesetzt, oder wechsle zu einem kostenpflichtigen Plan, um ihn jetzt auszuführen.",
+      bandwidthExhausted:
+        "Dieser Workspace hat seine monatlich enthaltene Bandbreite aufgebraucht, daher bleibt dieser Service pausiert. Services werden nächsten Monat fortgesetzt, oder hinterlege eine Zahlungsmethode, um sie jetzt auszuführen.",
+      highEgress:
+        "Dieser kostenlose Webservice hat ungewöhnlich viel Traffic ins öffentliche Internet gesendet und bleibt daher pausiert. Upgrade seinen Compute-Plan, um ihn auszuführen.",
+      paidPlanRequired:
+        "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
+      noRunningInstance:
+        "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
       noSuccessfulBuild:
         "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
       unavailable:

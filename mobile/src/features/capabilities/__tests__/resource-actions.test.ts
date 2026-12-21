@@ -99,10 +99,17 @@ describe("resource-action policy (w6/m141/t001)", () => {
     for (const precondition of [
       "protected_confirmation_required",
       "suspended",
+      "not_suspended",
       "no_active_deploy",
       "no_active_run",
       "no_eligible_rollback_target",
       "billing_blocked",
+      "expired",
+      "free_hours_exhausted",
+      "bandwidth_exhausted",
+      "high_egress",
+      "paid_plan_required",
+      "no_running_instance",
       "no_successful_build",
       "unavailable",
       "",
@@ -139,13 +146,60 @@ describe("resource-action policy (w6/m141/t001)", () => {
     expect(presentAction(decide(state, "suspend")).kind).toBe("ready");
   });
 
+  it("keeps the specific resume and restart blocks the server projects", () => {
+    // serverActions projects not_suspended and the allowance gates
+    // (free hours, bandwidth, high egress) on resume and no_running_instance
+    // on restart; databaseActions adds expired. Each must survive
+    // normalization with its own copy key, never collapse to unavailable.
+    const cases = [
+      ["resume", "not_suspended", "resourceActions.blocked.notSuspended"],
+      ["resume", "expired", "resourceActions.blocked.expired"],
+      [
+        "resume",
+        "free_hours_exhausted",
+        "resourceActions.blocked.freeHoursExhausted",
+      ],
+      [
+        "resume",
+        "bandwidth_exhausted",
+        "resourceActions.blocked.bandwidthExhausted",
+      ],
+      ["resume", "high_egress", "resourceActions.blocked.highEgress"],
+      [
+        "restart",
+        "no_running_instance",
+        "resourceActions.blocked.noRunningInstance",
+      ],
+    ] as const;
+    for (const [action, precondition, key] of cases) {
+      const state = snapshot([{ action, outcome: "allowed", precondition }]);
+      const decision = decide(state, action as ResourceActionId);
+      expect(decision?.precondition).toBe(precondition);
+      const presentation = presentAction(decision);
+      expect(presentation.kind).toBe("blocked");
+      if (presentation.kind === "blocked") {
+        expect(blockedReasonKey(presentation.precondition)).toBe(key);
+      }
+    }
+    expect(blockedReasonKey("paid_plan_required")).toBe(
+      "resourceActions.blocked.paidPlanRequired",
+    );
+  });
+
   it("blocks every other precondition with its reason intact", () => {
     const preconditions = [
       "suspended",
+      "not_suspended",
       "no_active_deploy",
       "no_active_run",
       "no_eligible_rollback_target",
       "billing_blocked",
+      "expired",
+      "free_hours_exhausted",
+      "bandwidth_exhausted",
+      "high_egress",
+      "paid_plan_required",
+      "no_running_instance",
       "no_successful_build",
       "unavailable",
     ] as const;

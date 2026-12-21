@@ -307,6 +307,18 @@ export const zh = {
       noActiveRun: "当前没有可取消的进行中任务。",
       noEligibleRollbackTarget: "没有符合条件的历史部署可供回滚。",
       billingBlocked: "请先处理账单问题，再执行该操作（请前往网页端）。",
+      notSuspended: "该资源正在运行中，无需恢复。",
+      expired:
+        "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
+      freeHoursExhausted:
+        "此工作区已用完本月免费实例时长，因此该服务保持暂停状态。免费服务将于下月恢复，或升级到付费套餐以立即运行。",
+      bandwidthExhausted:
+        "此工作区已用完本月套餐包含的带宽，因此该服务保持暂停状态。服务将于下月恢复，或添加付款方式以立即运行。",
+      highEgress:
+        "此免费 Web 服务向公共互联网发送了异常大量的流量，因此保持暂停状态。升级其计算套餐即可运行。",
+      paidPlanRequired:
+        "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",
+      noRunningInstance: "该服务尚无正在运行的实例。请等待当前部署上线。",
       noSuccessfulBuild: "尚未检测到成功的构建。请等待首次部署上线。",
       unavailable: "服务器暂时无法确认该操作，请重试。",
       generic: "服务器当前不允许该操作，请重试。",
