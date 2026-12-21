@@ -41,13 +41,15 @@ grafana.ini:
   security:
     cookie_secure: true
   auth:
-    # Keep the login form: basic auth against the `grafana-admin` Secret is the
-    # BREAK-GLASS path for when Hydra/consent/dashboard is down — exactly the
+    # Keep the login form: the `grafana-admin` Secret's user and password on it
+    # are the BREAK-GLASS path for when Hydra/consent/dashboard is down — the
     # moment oauth_auto_login's redirect or a hidden form would lock the door
-    # (the escape hatch would be a magic /login?disableAutoLogin URL nobody
-    # remembers mid-incident). One visible OAuth button costs the happy path a
-    # single click; the form's user/password half is break-glass-only because
-    # no other local account can exist (users.allow_sign_up=false in base).
+    # (disable_login_form removes the form's sign-in, not only its fields). The
+    # form's user/password half is break-glass-only because no other local
+    # account can exist (users.allow_sign_up=false in base). On obs.bex.co the
+    # edge refuses the form's submit (charts/obs-sign-in-edge), so the internet
+    # signs in through the OAuth button only and break-glass goes through
+    # `kubectl -n monitoring port-forward svc/grafana 3000:80` (ADR088 §3).
     disable_login_form: false
     # ADR088 §4: short sessions so an ops-workspace role change or removal
     # takes effect at the next login, within an hour (w5/m384, round 24; was
@@ -56,6 +58,13 @@ grafana.ini:
     # cost: a session ends every hour (a kiosk dashboard signs in again).
     login_maximum_lifetime_duration: 1h
     login_maximum_inactive_lifetime_duration: 1h
+  auth.basic:
+    # No HTTP basic auth (w5/m384, ADR088 §3): an Authorization: Basic header
+    # never signs anyone in, from the internet or in the cluster. Nothing uses
+    # it: datasources and dashboards are file-provisioned (no sidecar reload
+    # call), the break-glass admin signs in through the form, and automation
+    # takes a service-account token.
+    enabled: false
   auth.generic_oauth:
     enabled: true
     name: bex

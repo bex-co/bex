@@ -1,0 +1,12 @@
+# obs.bex.co signs in through bex's OAuth only (docs/ADR088-platform-observability-ui.md
+# §3, w5/m384): plain manifests the prod overlay adds to the grafana
+# Application as a second source, so they sync with the Ingress they sit in
+# front of. Production-only, like the obs.bex.co Ingress itself. Checked by
+# scripts/gitops-validate.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+commonAnnotations:
+  argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+resources:
+  - edge.yaml

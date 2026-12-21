@@ -48,6 +48,7 @@ Grafana authenticates against the existing platform issuer (`https://oauth.bex.c
 - Grafana's generic-OAuth config enables PKCE S256 — the consent gate (`hydra-consent.ts` `pkceSatisfied`) refuses any authorization-code flow without it.
 - Login rides the existing Kratos-native bridge; an operator with a live dashboard session reaches Grafana with no consent screen (the trusted headless path).
 - The client secret and Grafana's break-glass local-admin password live in SealedSecrets ([ADR016](ADR016-sealed-secrets.md)); names-only in `.env.example`.
+- _Amended 2026-12-21 (w5/m384):_ obs.bex.co signs in through this OAuth client only. Grafana's HTTP basic auth is off (`auth.basic.enabled: false`), and the edge answers `403` to a submit of Grafana's own username/password form (`deploy/gitops/charts/obs-sign-in-edge`, delivered with the Grafana Application). The break-glass local admin still signs in through that form, from `kubectl -n monitoring port-forward svc/grafana 3000:80` and `http://localhost:3000/login`, because the port-forward reaches the pod without Traefik. Reading the `grafana-admin` Secret already takes the cluster access a port-forward needs. `scripts/gitops-validate.sh` keeps both settings in place.
 
 ### 4. AuthZ: the ops-workspace gate
 

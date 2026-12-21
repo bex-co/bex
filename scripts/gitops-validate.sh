@@ -1996,6 +1996,34 @@ echo "==> every bex_* series an alert reads, and every kube-state-metrics metric
 bash scripts/obs-scrape-keep-check.sh || fail=1
 bash scripts/obs-scrape-keep-check.test.sh || fail=1
 
+# w5/m384 (ADR088 §3): obs.bex.co signs in through bex's OAuth only; the
+# break-glass admin signs in through a port-forward, which skips Traefik.
+echo "==> obs.bex.co signs in through OAuth only: no basic auth, the edge refuses the local login form"
+if ! yq -e '."grafana.ini"."auth.basic".enabled == false' \
+  deploy/gitops/overlays/prod/values/grafana.values.yaml >/dev/null; then
+  echo "FAIL: production Grafana must keep HTTP basic auth off (grafana.ini auth.basic.enabled: false)" >&2
+  fail=1
+fi
+obs_edge="$(kubectl kustomize deploy/gitops/charts/obs-sign-in-edge)"
+obs_refused="$(yq -N 'select(.kind == "Middleware" and .metadata.name == "grafana-local-login-refused") |
+  [.metadata.namespace, (.spec | keys | join(",")), (.spec.ipAllowList | keys | join(",")),
+   (.spec.ipAllowList.sourceRange | join(","))] | join("|")' <<<"$obs_edge" | sed '/^$/d')"
+[ "$obs_refused" = 'monitoring|ipAllowList|sourceRange|127.0.0.1/32' ] \
+  || { echo "FAIL: grafana-local-login-refused is '$obs_refused' (want an ipAllowList of 127.0.0.1/32 alone in monitoring, which no edge client matches)" >&2; fail=1; }
+obs_routes="$(yq -N 'select(.kind == "IngressRoute") |
+  [.metadata.namespace, (.spec.entryPoints | join(",")), (.spec.tls.secretName // "-"),
+   (.spec.routes | length), .spec.routes[0].match,
+   (.spec.routes[0].middlewares | map(.name) | join(","))] | join("|")' <<<"$obs_edge" | sed '/^$/d' | sort)"
+obs_form='Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)|grafana-local-login-refused'
+want_obs_routes="monitoring|web|-|1|$obs_form
+monitoring|websecure|grafana-public-tls|1|$obs_form"
+[ "$obs_routes" = "$want_obs_routes" ] \
+  || { echo "FAIL: the obs.bex.co login-form routes are '$obs_routes' (want one refusing route on web and on websecure: '$want_obs_routes')" >&2; fail=1; }
+obs_source="$(yq -N 'select(.kind == "Application" and .metadata.name == "grafana") |
+  .spec.sources[] | select(.path == "deploy/gitops/charts/obs-sign-in-edge") | .targetRevision' "$tmp/prod-apps.yaml")"
+[ "$obs_source" = main ] \
+  || { echo "FAIL: the production grafana Application must deliver deploy/gitops/charts/obs-sign-in-edge from main (got '$obs_source')" >&2; fail=1; }
+
 echo "==> CLI analytics uses its restricted reader with encrypted, CA-unpinned TLS and bounded pooling"
 if ! yq -e '."grafana.ini".plugins.preinstall_disabled == true' \
   deploy/gitops/base/values/grafana.values.yaml >/dev/null; then

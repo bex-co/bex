@@ -1,0 +1,63 @@
+# The edge answers 403 to a submit of Grafana's own username/password form on
+# obs.bex.co, before Grafana sees it. Sign-in from the internet is the bex
+# OAuth button only (/login/generic_oauth, Hydra with PKCE), and Grafana's
+# HTTP basic auth is off (overlays/prod/values/grafana.values.yaml,
+# auth.basic), so no request from the internet carries a password to Grafana.
+#
+# The break-glass local admin (Secret monitoring/grafana-admin, for when Hydra,
+# consent or the dashboard is down) still signs in through the form, from
+# `kubectl -n monitoring port-forward svc/grafana 3000:80` and
+# http://localhost:3000/login: the port-forward reaches the pod without
+# Traefik. Reading that Secret already takes the cluster access a port-forward
+# needs.
+#
+# Grafana's router takes the form at /login and /login/, and the entrypoints'
+# sanitizePath folds //, . and .. segments before routing, so the regexp
+# matches every path that reaches the form. Traefik prefers these rules over
+# the chart Ingress's shorter Host(`obs.bex.co`) && PathPrefix(`/`) because its
+# default priority is the rule's length. Two IngressRoutes, as for Kratos's
+# submits (../kratos-submit-limits): the chart's Ingress serves both
+# entrypoints, and a route that carries tls matches only on websecure.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: grafana-local-login-refused
+spec:
+  # No edge client connects from loopback, so every request gets Traefik's
+  # 403 Forbidden. The check reads the TCP peer, not X-Forwarded-For.
+  ipAllowList:
+    sourceRange: ["127.0.0.1/32"]
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: grafana-local-login
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)
+      middlewares:
+        - name: grafana-local-login-refused
+      services:
+        # Never reached: the middleware answers first.
+        - name: grafana
+          port: 80
+  tls:
+    # cert-manager issues it for the chart's Ingress; this route only uses it.
+    secretName: grafana-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: grafana-local-login-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)
+      middlewares:
+        - name: grafana-local-login-refused
+      services:
+        - name: grafana
+          port: 80
