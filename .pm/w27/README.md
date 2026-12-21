@@ -1,0 +1,17 @@
+# w27 — project workstream (worker27)
+
+**Worker:** worker27. This is a general-purpose bex workstream. It may take work anywhere in the project; the milestones below are scheduled work and historical records, not a permanent purpose, specialty, or ownership boundary.
+
+## Milestones
+
+- [ ] **m1134** — [Month-to-date bandwidth and the Outbound Bandwidth chart read each completed hour from Prometheus once](m1134/README.md) (7 tasks, ~4h35m) ← from `/pm-brainstorm analyze performance optimizations for telemetry`, 2026-12-14, item 2, verified with bex-api's exact PromQL; one month-to-date read is 9 queries in series, about 9 s in-cluster for the busiest service. w27/m1134/t004 waits for w27/002; triaged 2026-12-20, valid
+- [ ] **m1135** — [kube-state-metrics exports only the series something reads](m1135/README.md) (7 tasks, ~3h50m) ← from the same brainstorm, item 4, verified on production; 38,021 of its 43,803 series are read by nothing; triaged 2026-12-20, valid
+
+## Inbox
+
+- [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
+- [ ] **002** — [Prometheus gets the CPU a long metrics read needs](002.md) (~30m) ← w27/m1133's first task, the one its triage kept, 2026-12-20. Before w27/m1134/t004
+
+## Closed
+
+- [x] **m1133** — [The Response Times and Requests charts read pre-aggregated series, so every plan's metrics window loads](done/m1133/README.md) (7 tasks) — **SUPERSEDED 2026-12-20 by w22/m1206**, nothing run: production's charts read these metrics from the request log in Loki, not from the Prometheus histogram the milestone would pre-aggregate
