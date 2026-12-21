@@ -49,20 +49,23 @@ func (n planNode) walk(visit func(planNode)) {
 
 // TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): statements that run
 // on every model-credential mint, every inventory poll, every build-minutes,
-// bandwidth and free-hours sweep and every outbox metrics refresh read their
-// table through an index, whichever plan Postgres picks, and never compile
-// with JIT. On bex-db the ceiling check read all of agent_model_usage_events
-// per mint, the inventory check all of product_inventory_batches per poll, and
-// the sweeps' month sums and the outbox metrics all of usage_hourly's hot
-// window (w22/104, w22/105, w22/106). A small table makes a
-// sequential scan the right choice, so the tables are seeded the way
-// production's are skewed and analyzed first: one workspace holds nearly every
-// recorded model request, inventory holds weeks of five-minute buckets, and
-// usage_hourly three months of every service's hourly rows. Nor does any of
-// them run a subplan once per row, as the bandwidth sweep's attack-window test
-// did. Both plan kinds are forced because pgx's cached statements run custom
-// plans five times per connection and then the generic plan when it looks
-// cheaper. The pool is bex-api's own (ControlPlanePoolConfig).
+// bandwidth and free-hours sweep, every outbox metrics refresh and every usage
+// summary and unmetered-hour refresh read their tables through an index,
+// whichever plan Postgres picks, and never compile with JIT. On bex-db the
+// ceiling check read all of agent_model_usage_events per mint, the inventory
+// check all of product_inventory_batches per poll, the sweeps' month sums and
+// the outbox metrics all of usage_hourly's hot window (w22/104, w22/105,
+// w22/106), and a workspace's coverage read could be planned like the
+// fleet-wide one (w22/107). A small table makes a sequential scan the right
+// choice, so the tables are seeded the way production's are skewed and
+// analyzed first: one workspace holds nearly every recorded model request,
+// inventory holds weeks of five-minute buckets, usage_hourly three months of
+// every service's hourly rows, and the coverage tables ten days of hourly
+// evidence for every stream in 200 workspaces. Nor does any of them run a
+// subplan once per row, as the bandwidth sweep's attack-window test did. Both
+// plan kinds are forced because pgx's cached statements run custom plans five
+// times per connection and then the generic plan when it looks cheaper. The
+// pool is bex-api's own (ControlPlanePoolConfig).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -102,10 +105,12 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	// Inventory and usage rows sit in 2001, behind every bucket and month
 	// another test reads.
 	inventoryFrom := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	coverageWorkspaces := "tea-plans-" + stamp + "-"
 	t.Cleanup(func() {
 		for _, id := range []string{busy.ID, quiet.ID} {
 			_, _ = s.Pool.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, id)
 		}
+		_, _ = s.Pool.Exec(ctx, `DELETE FROM tenants WHERE starts_with(id, $1)`, coverageWorkspaces)
 		_, _ = s.Pool.Exec(ctx, `DELETE FROM product_inventory_batches WHERE bucket < $1`, inventoryFrom.AddDate(1, 0, 0))
 	})
 
@@ -149,7 +154,32 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		FROM generate_series(1, 24) s, generate_series(0, 2183) h,
 		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k`,
 		inventoryFrom, busy.ID, quiet.ID, "srv-plans-"+stamp+"-")
-	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly`)
+	// Coverage streams for 200 workspaces: the busy one runs 30 services and
+	// each other three, and every service meters instance, egress and build. A
+	// fifth of the workspaces deleted a service on February 3. Each stream has
+	// a health row for every hour of the ten days to February 8 but a few
+	// never metered, and a few degraded or unavailable. They sit in 2001,
+	// behind every other test's coverage reads.
+	coverageFrom := time.Date(2001, 1, 29, 0, 0, 0, 0, time.UTC)
+	coverageServices := "srv-plans-cov-" + stamp + "-"
+	exec(`INSERT INTO tenants (id, name, plan) SELECT $1 || g, $1 || g, 'pro' FROM generate_series(1, 198) g`, coverageWorkspaces)
+	exec(`INSERT INTO usage_source_streams (workspace_id, resource_kind, service_id, kind, source, expected_from, expected_through)
+		SELECT ws.id, 'service', $5 || ws.n || '-' || s, k.kind, k.source, $1,
+		       CASE WHEN ws.n % 5 = 0 AND s = 1 THEN $1::timestamptz + interval '5 days' END
+		FROM unnest(ARRAY[$2::text, $3] || ARRAY(SELECT $4 || g FROM generate_series(1, 198) g)) WITH ORDINALITY AS ws(id, n),
+		     generate_series(1, CASE WHEN ws.n = 1 THEN 30 ELSE 3 END) s,
+		     (VALUES ('instance_seconds', 'instance'), ('egress_bytes', 'http'), ('build_seconds', 'build')) k(kind, source)`,
+		coverageFrom, busy.ID, quiet.ID, coverageWorkspaces, coverageServices)
+	exec(`INSERT INTO usage_source_health (workspace_id, resource_kind, service_id, kind, source, window_start, state)
+		SELECT stream.workspace_id, stream.resource_kind, stream.service_id, stream.kind, stream.source,
+		       stream.expected_from + h * interval '1 hour',
+		       CASE WHEN h % 53 = 0 THEN 'degraded' WHEN h % 71 = 0 THEN 'unavailable' ELSE 'healthy' END
+		FROM usage_source_streams AS stream, generate_series(0, 239) h
+		WHERE starts_with(stream.service_id, $1) AND h % 89 <> 1
+		  AND (stream.expected_through IS NULL OR stream.expected_from + h * interval '1 hour' < stream.expected_through)`,
+		coverageServices)
+	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly,
+		usage_source_streams, usage_source_health`)
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 	// The emitter's outbox metrics an hour after the last seeded window, with
 	// production's fast seal for the agent model cost meter and the payment
@@ -159,40 +189,67 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		statsNow.Format(time.RFC3339), "true", "{"+UsageKindAgentModelCostMicroUSD+"}",
 		statsNow.Add(-65*time.Minute).Format(time.RFC3339), "{}")
 
+	// A usage summary on February 8 reads its month so far, and the
+	// unmetered-hour gauge every workspace's last 49 hours.
+	coverageClosed := coverageFrom.Add(240 * time.Hour)
+	workspaceCoverage := literals(time.Date(2001, 2, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		coverageClosed.Format(time.RFC3339), quiet.ID)
+	fleetCoverage := literals(usageSettledBefore(coverageClosed).Format(time.RFC3339), coverageClosed.Format(time.RFC3339))
+
 	lastBucket := inventoryFrom.Add(12095 * productInventoryInterval)
 	for _, c := range []struct {
 		name, types, sql, args string
-		table, index, column   string
+		// Each lookup's table is read through that index by that column, and
+		// never sequentially.
+		lookups []indexLookup
+		// unsorted statements sort nothing: their caller orders what it needs.
+		unsorted bool
 	}{
 		{
 			name: "ceiling_headroom", types: "text, text", sql: agentSessionCeilingHeadroomSQL,
-			args:  literals(busy.ID, leaf.ID),
-			table: "agent_model_usage_events", index: "agent_model_usage_events_session_idx", column: "session_id",
+			args:    literals(busy.ID, leaf.ID),
+			lookups: []indexLookup{{"agent_model_usage_events", "agent_model_usage_events_session_idx", "session_id"}},
 		},
 		{
 			name: "inventory_collected", types: "text, timestamptz", sql: productInventoryCollectedSQL,
-			args:  literals("services", lastBucket.Add(-time.Hour).Format(time.RFC3339)),
-			table: "product_inventory_batches", index: "product_inventory_batches_pkey", column: "source",
+			args:    literals("services", lastBucket.Add(-time.Hour).Format(time.RFC3339)),
+			lookups: []indexLookup{{"product_inventory_batches", "product_inventory_batches_pkey", "source"}},
 		},
 		{
 			name: "build_minutes_sweep", types: "timestamptz, timestamptz", sql: buildSecondsByWorkspaceSQL,
-			args:  sweepMonth,
-			table: "usage_hourly", index: "usage_hourly_build_seconds_month_idx", column: "window_start",
+			args:    sweepMonth,
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_build_seconds_month_idx", "window_start"}},
 		},
 		{
 			name: "bandwidth_sweep", types: "timestamptz, timestamptz", sql: egressBytesByWorkspaceSQL,
-			args:  sweepMonth,
-			table: "usage_hourly", index: "usage_hourly_egress_bytes_month_idx", column: "window_start",
+			args:    sweepMonth,
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_egress_bytes_month_idx", "window_start"}},
 		},
 		{
 			name: "free_hours_sweep", types: "timestamptz, timestamptz", sql: freeInstanceSecondsByWorkspaceSQL,
-			args:  sweepMonth,
-			table: "usage_hourly", index: "usage_hourly_free_instance_month_idx", column: "window_start",
+			args:    sweepMonth,
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_free_instance_month_idx", "window_start"}},
 		},
 		{
 			name: "outbox_stats", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[]",
 			sql: billingExportStatsSQL, args: outboxStats,
-			table: "usage_hourly", index: "usage_hourly_billing_pending_idx", column: "window_start",
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
+		},
+		{
+			name: "coverage_workspace", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageStreamsSQL,
+			args: workspaceCoverage,
+			lookups: []indexLookup{
+				{"usage_source_streams", "usage_source_streams_workspace_idx", "workspace_id"},
+				{"usage_source_health", "usage_source_health_pkey", "window_start"},
+			},
+			unsorted: true,
+		},
+		{
+			// Every stream is read, so its table may be read whole.
+			name: "coverage_fleet", types: "timestamptz, timestamptz", sql: fleetUsageCoverageStreamsSQL,
+			args:     fleetCoverage,
+			lookups:  []indexLookup{{"usage_source_health", "usage_source_health_pkey", "window_start"}},
+			unsorted: true,
 		},
 	} {
 		exec(fmt.Sprintf(`PREPARE %s (%s) AS %s`, c.name, c.types, c.sql))
@@ -209,20 +266,27 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			if err := json.Unmarshal(raw, &explained); err != nil || len(explained) != 1 {
 				t.Fatalf("%s under %s: unreadable plan %s (%v)", c.name, mode, raw, err)
 			}
-			indexed := false
+			indexed := map[indexLookup]bool{}
 			explained[0].Plan.walk(func(n planNode) {
-				if n.NodeType == "Seq Scan" && n.Relation == c.table {
-					t.Errorf("%s under %s reads all of %s:\n%s", c.name, mode, c.table, raw)
+				for _, l := range c.lookups {
+					if n.NodeType == "Seq Scan" && n.Relation == l.table {
+						t.Errorf("%s under %s reads all of %s:\n%s", c.name, mode, l.table, raw)
+					}
+					if n.Index == l.index && strings.Contains(n.IndexCond, l.column) {
+						indexed[l] = true
+					}
 				}
 				if n.Parent == "SubPlan" {
 					t.Errorf("%s under %s runs a subplan once per row:\n%s", c.name, mode, raw)
 				}
-				if n.Index == c.index && strings.Contains(n.IndexCond, c.column) {
-					indexed = true
+				if c.unsorted && strings.HasSuffix(n.NodeType, "Sort") {
+					t.Errorf("%s under %s sorts its rows:\n%s", c.name, mode, raw)
 				}
 			})
-			if !indexed {
-				t.Errorf("%s under %s does not look up %s by %s:\n%s", c.name, mode, c.index, c.column, raw)
+			for _, l := range c.lookups {
+				if !indexed[l] {
+					t.Errorf("%s under %s does not look up %s by %s:\n%s", c.name, mode, l.index, l.column, raw)
+				}
 			}
 			if explained[0].JIT != nil {
 				t.Errorf("%s under %s compiles with JIT: %s", c.name, mode, explained[0].JIT)
@@ -230,6 +294,9 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		}
 	}
 }
+
+// indexLookup is a table a statement reads through index by column.
+type indexLookup struct{ table, index, column string }
 
 // literals quotes each value as an SQL string literal for EXECUTE's arguments.
 func literals(values ...string) string {

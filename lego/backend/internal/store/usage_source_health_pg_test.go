@@ -410,3 +410,83 @@ func TestUnmeteredUsageHolesPG(t *testing.T) {
 		t.Fatalf("http hole %v reported at %v, past the catch-up window", h, later)
 	}
 }
+
+// w22/107: a workspace's coverage reads only its own streams, and the
+// unmetered-hour read every workspace's. Two workspaces each have an
+// unavailable hour inside the catch-up window, b's the older, and a third has
+// none. Dated 2001, apart from the other coverage tests.
+func TestUsageCoverageReadsOneWorkspaceAndHolesEveryWorkspacePG(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the tenants' cleanups, which use it
+	st := NewPGStore(pool)
+
+	month := time.Date(2001, 5, 1, 0, 0, 0, 0, time.UTC)
+	now := month.Add(9*24*time.Hour + 30*time.Minute)
+	latest := now.Truncate(time.Hour)
+	holes := map[string]time.Time{"a": latest.Add(-20 * time.Hour), "b": latest.Add(-30 * time.Hour), "clean": {}}
+	workspaces := map[string]string{} // name → id
+	services := map[string]string{}   // service id → workspace name
+	for name, hole := range holes {
+		tenant, err := st.CreateTenant(ctx, "usage-coverage-"+name, PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, tenant.ID) })
+		workspaces[name] = tenant.ID
+		services["srv-coverage-"+tenant.ID] = name
+		var records []UsageSourceRecord
+		for w := month; w.Before(latest); w = w.Add(time.Hour) {
+			state := UsageSourceHealthy
+			if w.Equal(hole) {
+				state = UsageSourceUnavailable
+			}
+			records = append(records, UsageSourceRecord{WorkspaceID: tenant.ID, ResourceKind: ResourceKindService,
+				ServiceID: "srv-coverage-" + tenant.ID, Kind: UsageKindEgressBytes, WindowStart: w,
+				UsageSourceObservation: UsageSourceObservation{Source: UsageSourceHTTP, State: state, ExpectedFrom: month}})
+		}
+		if err := st.RecordUsageSourceHealth(ctx, records); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, hole := range holes {
+		got, err := st.CurrentUsageCoverage(ctx, workspaces[name], now)
+		if err != nil {
+			t.Fatalf("CurrentUsageCoverage(%s): %v", name, err)
+		}
+		want := UsageCoverage{Known: true, Complete: true, Through: latest, DegradedSources: []string{}}
+		if !hole.IsZero() {
+			want = UsageCoverage{Known: true, Through: hole, DegradedSources: []string{UsageSourceHTTP}}
+		}
+		if got.Known != want.Known || got.Complete != want.Complete || !got.Through.Equal(want.Through) ||
+			!slices.Equal(got.DegradedSources, want.DegradedSources) {
+			t.Errorf("workspace %s's coverage = %+v, want %+v", name, got, want)
+		}
+	}
+
+	fleet, err := st.UnmeteredUsageHoles(ctx, now)
+	if err != nil {
+		t.Fatalf("UnmeteredUsageHoles: %v", err)
+	}
+	got := map[string]time.Time{}
+	for _, hole := range fleet {
+		if name, ours := services[hole.ServiceID]; ours {
+			got[name] = hole.Window
+		}
+	}
+	want := map[string]time.Time{"a": holes["a"], "b": holes["b"]}
+	if !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Fatalf("unmetered hours by workspace = %v, want %v", got, want)
+	}
+}

@@ -565,11 +565,13 @@ func (s *PGStore) CurrentUsageCoverage(ctx context.Context, workspaceID string, 
 	return aggregateUsageCoverage(streamByKey, streamOrder, monthStart, latestClosed, sandboxTotals, RetiredUsageDebtsOf(retired)), nil
 }
 
-// usageCoverageStreams loads the coverage streams expected anywhere in
-// [from, to) with their health windows in that range: one workspace's, or with
-// workspaceID empty every workspace's. Streams come back in key order.
-func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, workspaceID string) (map[string]*usageCoverageStream, []string, error) {
-	rows, err := s.Pool.Query(ctx, `
+// fleetUsageCoverageStreamsSQL selects every workspace's coverage streams
+// expected anywhere in [$1, $2) with their health windows in that range, each
+// stream's windows read through usage_source_health's primary key. It has no
+// ORDER BY: sorting every window of every stream cost more than reading them,
+// and under a generic plan the sort spilled to disk (w22/107). A stream's
+// windows go into a map, so only the streams are sorted, in Go.
+const fleetUsageCoverageStreamsSQL = `
 		SELECT stream.resource_kind, stream.service_id, stream.kind, stream.source,
 		       stream.expected_from, stream.expected_through,
 		       health.window_start, health.state
@@ -581,18 +583,32 @@ func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, 
 		 AND health.source = stream.source
 		 AND health.window_start >= $1
 		 AND health.window_start < $2
-		WHERE ($3 = '' OR stream.workspace_id = $3)
-		  AND stream.expected_from < $2
-		  AND (stream.expected_through IS NULL OR stream.expected_through > $1)
-		ORDER BY stream.resource_kind, stream.service_id, stream.kind, stream.source,
-		         health.window_start`,
-		from, to, workspaceID)
+		WHERE stream.expected_from < $2
+		  AND (stream.expected_through IS NULL OR stream.expected_through > $1)`
+
+// workspaceUsageCoverageStreamsSQL is fleetUsageCoverageStreamsSQL for one
+// workspace ($3), whose streams it reads through
+// usage_source_streams_workspace_idx. The two are separate statements
+// (w22/107): as one, whose empty $3 meant every workspace, a pooled
+// connection's generic plan could not resolve the workspace filter, and one
+// workspace's read was planned like the fleet's.
+const workspaceUsageCoverageStreamsSQL = fleetUsageCoverageStreamsSQL + `
+		  AND stream.workspace_id = $3`
+
+// usageCoverageStreams loads the coverage streams expected anywhere in
+// [from, to) with their health windows in that range: one workspace's, or with
+// workspaceID empty every workspace's. Streams come back in key order.
+func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, workspaceID string) (map[string]*usageCoverageStream, []string, error) {
+	sql, args := fleetUsageCoverageStreamsSQL, []any{from, to}
+	if workspaceID != "" {
+		sql, args = workspaceUsageCoverageStreamsSQL, append(args, workspaceID)
+	}
+	rows, err := s.Pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	streamByKey := map[string]*usageCoverageStream{}
-	var streamOrder []string
 	for rows.Next() {
 		var resourceKind, serviceID, kind, source string
 		var expectedFrom time.Time
@@ -611,13 +627,15 @@ func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, 
 				Windows: map[time.Time]string{},
 			}
 			streamByKey[key] = stream
-			streamOrder = append(streamOrder, key)
 		}
 		if window != nil && state != nil {
 			stream.Windows[window.UTC().Truncate(time.Hour)] = *state
 		}
 	}
-	return streamByKey, streamOrder, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return streamByKey, slices.Sorted(maps.Keys(streamByKey)), nil
 }
 
 // UsageHole is one coverage stream's oldest hour still inside the catch-up
