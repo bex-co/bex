@@ -99,6 +99,12 @@ const zhGit: Record<string, TranslationEntry> = {
     message: "无法验证此连接请求。请选择“连接 GitHub 账户”重试。",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "请使用此工作区允许的登录方式重新登录 bex，然后选择“连接 GitHub 账户”重试。",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "此 GitHub 安装尚未连接到任何工作区。对于已安装该应用的账户，GitHub 无法完成安装流程。请选择“连接 GitHub 账户”，然后选择该账户。",

@@ -567,6 +567,12 @@ const ruNotifications: Record<string, TranslationEntry> = {
       "Подключить Slack могут только администраторы рабочего пространства.",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "Снова войдите в bex способом входа, который разрешён в этом рабочем пространстве, и начните заново с «Подключить Slack».",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack не завершил авторизацию.",
     description:

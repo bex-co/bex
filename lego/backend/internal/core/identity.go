@@ -151,6 +151,21 @@ func (i Identity) IsAPIKey() bool { return i.Method == MethodOAuth2 && !i.Human 
 // Subject when only that is set (a machine token's sub is its client id).
 func (i Identity) KeyClientID() string { return cmp.Or(i.ClientID, i.Subject) }
 
+// RequireBrowserSession returns the caller when ctx carries a person's own
+// signed-in Kratos browser session: MethodSession and Human, acting for no
+// other credential (no AuditSubject or AuditMethod). Anything else, an API key,
+// an OAuth token or background work acting as a member, is refused with a
+// coded 403 carrying code and message. An OAuth connect whose provider returns
+// the browser with only the session cookie starts and finishes here, so the
+// person who starts it is the one who can finish it.
+func RequireBrowserSession(ctx context.Context, code, message string) (Identity, error) {
+	id, ok := IdentityFrom(ctx)
+	if !ok || id.Subject == "" || id.Method != MethodSession || !id.Human || id.AuditSubject != "" || id.AuditMethod != "" {
+		return Identity{}, NewForbiddenError(code, message, nil)
+	}
+	return id, nil
+}
+
 type identityCtxKey struct{}
 
 // IdentityFrom returns the Identity the auth middleware attached to the request

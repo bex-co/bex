@@ -101,6 +101,12 @@ const ruGit: Record<string, TranslationEntry> = {
       "Не удалось проверить этот запрос на подключение. Нажмите «Подключить аккаунт GitHub», чтобы повторить попытку.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "Снова войдите в bex способом входа, который разрешён в этом рабочем пространстве, и нажмите «Подключить аккаунт GitHub», чтобы повторить попытку.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "Эта установка GitHub ещё не подключена к рабочему пространству. GitHub не может завершить установку для аккаунта, в котором приложение уже есть. Нажмите «Подключить аккаунт GitHub» и выберите этот аккаунт.",

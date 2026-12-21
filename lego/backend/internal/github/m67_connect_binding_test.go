@@ -56,7 +56,7 @@ func TestInstallationLoginCSRFIsRefused(t *testing.T) {
 	svc := connectService(t)
 	nonce := seedConnectTxn(t, svc, attackerWorkspce, attackerSubject)
 
-	_, err := svc.connectFromCallback(context.Background(), nonce, victimSubject, 42, "victim-oauth-code")
+	_, err := svc.connectFromCallback(sessionCtx(victimSubject), nonce, 42, "victim-oauth-code")
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("victim completing the attacker's link = %v, want ErrForbidden", err)
 	}
@@ -70,7 +70,7 @@ func TestInitiatorCompletesTheirOwnFlow(t *testing.T) {
 	svc := connectService(t)
 	nonce := seedConnectTxn(t, svc, attackerWorkspce, attackerSubject)
 
-	conn, err := svc.connectFromCallback(context.Background(), nonce, attackerSubject, 42, "oauth-code")
+	conn, err := svc.connectFromCallback(sessionCtx(attackerSubject), nonce, 42, "oauth-code")
 	if err != nil {
 		t.Fatalf("initiator completing their own flow: %v", err)
 	}
@@ -85,10 +85,10 @@ func TestConnectNonceIsSingleUse(t *testing.T) {
 	svc := connectService(t)
 	nonce := seedConnectTxn(t, svc, attackerWorkspce, attackerSubject)
 
-	if _, err := svc.connectFromCallback(context.Background(), nonce, attackerSubject, 42, "oauth-code"); err != nil {
+	if _, err := svc.connectFromCallback(sessionCtx(attackerSubject), nonce, 42, "oauth-code"); err != nil {
 		t.Fatalf("first use: %v", err)
 	}
-	_, err := svc.connectFromCallback(context.Background(), nonce, attackerSubject, 99, "oauth-code")
+	_, err := svc.connectFromCallback(sessionCtx(attackerSubject), nonce, 99, "oauth-code")
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("replayed nonce = %v, want ErrForbidden", err)
 	}
@@ -99,7 +99,7 @@ func TestConnectNonceIsSingleUse(t *testing.T) {
 func TestUnknownConnectNonceIsRefused(t *testing.T) {
 	svc := connectService(t)
 
-	_, err := svc.connectFromCallback(context.Background(), "never-minted", attackerSubject, 42, "oauth-code")
+	_, err := svc.connectFromCallback(sessionCtx(attackerSubject), "never-minted", 42, "oauth-code")
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unknown nonce = %v, want ErrForbidden", err)
 	}
@@ -112,7 +112,7 @@ func TestNonceIsConsumedEvenWhenTheAttemptIsRefused(t *testing.T) {
 	svc.Verifier = &fakeVerifier{ok: false} // the caller does not administer it
 	nonce := seedConnectTxn(t, svc, attackerWorkspce, attackerSubject)
 
-	if _, err := svc.connectFromCallback(context.Background(), nonce, attackerSubject, 42, "oauth-code"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.connectFromCallback(sessionCtx(attackerSubject), nonce, 42, "oauth-code"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("non-admin = %v, want ErrForbidden", err)
 	}
 	if _, ok := svc.Store.(*fakeStore).txns[nonce]; ok {
@@ -127,7 +127,7 @@ func TestAnonymousCallbackIsRefused(t *testing.T) {
 	svc := connectService(t)
 	nonce := seedConnectTxn(t, svc, attackerWorkspce, attackerSubject)
 
-	_, err := svc.connectFromCallback(context.Background(), nonce, "", 42, "oauth-code")
+	_, err := svc.connectFromCallback(context.Background(), nonce, 42, "oauth-code")
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("anonymous callback = %v, want ErrForbidden", err)
 	}

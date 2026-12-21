@@ -137,6 +137,16 @@ describe("ConnectGithubCard callback failures", () => {
     expect(install).not.toHaveBeenCalled();
   });
 
+  it("asks a caller whose sign-in the workspace refused to sign in again first", () => {
+    render(<ConnectGithubCard callbackError="login_required" />);
+
+    expect(
+      within(screen.getByRole("alert")).getByText(
+        "Sign in to bex again with a sign-in method this workspace allows, then select Connect GitHub account to try again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("does not reflect an unknown callback value", () => {
     render(<ConnectGithubCard callbackError="attacker-controlled-text" />);
 

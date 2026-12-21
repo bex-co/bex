@@ -84,7 +84,7 @@ func TestClaimBindsSoleUnboundAdminInstallation(t *testing.T) {
 	svc, fv := claimSvc([]Installation{{ID: 42, AccountLogin: "puncsky", AccountType: "User"}})
 	nonce := seedConnectTxn(t, svc, "tea-personal", testCallerSubject)
 
-	conn, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "oauth-code")
+	conn, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "oauth-code")
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 	t.Run("zero", func(t *testing.T) {
 		svc, _ := claimSvc(nil)
 		nonce := seedConnectTxn(t, svc, "tea-a", testCallerSubject)
-		if _, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c"); !errors.Is(err, errNoClaimableInstallation) {
+		if _, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c"); !errors.Is(err, errNoClaimableInstallation) {
 			t.Fatalf("zero candidates err = %v, want errNoClaimableInstallation", err)
 		}
 	})
@@ -121,7 +121,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 			{ID: 2, AccountLogin: "b", AccountType: "Organization"},
 		})
 		nonce := seedConnectTxn(t, svc, "tea-a", testCallerSubject)
-		_, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+		_, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 		var pending *claimSelectionRequiredError
 		if !errors.As(err, &pending) {
 			t.Fatalf("several candidates err = %v, want a pending selection", err)
@@ -146,7 +146,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 		st := svc.Store.(*fakeStore)
 		st.conns = append(st.conns, store.GitConnection{WorkspaceID: "tea-other", InstallationID: 7, AccountLogin: "octo"})
 		nonce := seedConnectTxn(t, svc, "tea-a", testCallerSubject)
-		conn, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+		conn, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 		if err != nil {
 			t.Fatalf("claiming an installation bound elsewhere = %v, want success", err)
 		}
@@ -173,7 +173,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 		st := svc.Store.(*fakeStore)
 		st.conns = append(st.conns, store.GitConnection{WorkspaceID: core.DefaultTenant, InstallationID: 42, AccountLogin: "puncsky"})
 		nonce := seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject)
-		conn, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+		conn, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 		if err != nil || conn.InstallationID != 42 {
 			t.Fatalf("re-claim of own binding = %+v, %v; want idempotent success", conn, err)
 		}
@@ -187,7 +187,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 			{ID: 2, AccountLogin: "b", AccountType: "Organization"},
 		})
 		nonce := seedConnectTxnFor(t, svc, "tea-a", testCallerSubject, 2)
-		conn, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+		conn, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 		if err != nil {
 			t.Fatalf("narrowed claim = %v, want success", err)
 		}
@@ -201,7 +201,7 @@ func TestClaimResolutionMatrix(t *testing.T) {
 	t.Run("start-time selector cannot widen", func(t *testing.T) {
 		svc, _ := claimSvc([]Installation{{ID: 1, AccountLogin: "a", AccountType: "User"}})
 		nonce := seedConnectTxnFor(t, svc, "tea-a", testCallerSubject, 999)
-		if _, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c"); !errors.Is(err, errNoClaimableInstallation) {
+		if _, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c"); !errors.Is(err, errNoClaimableInstallation) {
 			t.Fatalf("selector naming an unadministered installation = %v, want errNoClaimableInstallation", err)
 		}
 		if len(svc.Store.(*fakeStore).conns) != 0 {
@@ -222,7 +222,7 @@ func TestClaimSelectionGrantsNoNewAuthority(t *testing.T) {
 			{ID: 2, AccountLogin: "b", AccountType: "Organization"},
 		})
 		nonce := seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject)
-		_, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+		_, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 		var pending *claimSelectionRequiredError
 		if !errors.As(err, &pending) {
 			t.Fatalf("setup: want a pending selection, got %v", err)
@@ -306,21 +306,21 @@ func TestClaimProofsEnforced(t *testing.T) {
 	svc, fv := claimSvc([]Installation{{ID: 42, AccountLogin: "puncsky", AccountType: "User"}})
 
 	// Unknown nonce.
-	if _, err := svc.claimFromCallback(context.Background(), "nope", testCallerSubject, "c"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.claimFromCallback(sessionCtx(testCallerSubject), "nope", "c"); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("unknown nonce err = %v, want Forbidden", err)
 	}
 	// Anonymous caller.
 	nonce := seedConnectTxn(t, svc, "tea-a", testCallerSubject)
-	if _, err := svc.claimFromCallback(context.Background(), nonce, "", "c"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.claimFromCallback(context.Background(), nonce, "c"); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("anonymous caller err = %v, want Forbidden", err)
 	}
 	// Different subject consumes the nonce and is refused — and the consumed
 	// nonce cannot be replayed by the rightful subject either.
 	nonce = seedConnectTxn(t, svc, "tea-a", testCallerSubject)
-	if _, err := svc.claimFromCallback(context.Background(), nonce, "someone-else", "c"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.claimFromCallback(sessionCtx("someone-else"), nonce, "c"); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("subject mismatch err = %v, want Forbidden", err)
 	}
-	if _, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c"); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("replayed nonce err = %v, want Forbidden", err)
 	}
 	// No GitHub exchange happened on any refused path.

@@ -94,8 +94,12 @@ func (f *fakeStore) firstFor(workspaceID string) (store.GitConnection, bool) {
 const testCallerSubject = "identity-1"
 
 // testCallerCtx carries that identity, as the auth gate would.
-func testCallerCtx() context.Context {
-	return core.WithIdentity(context.Background(), core.Identity{Subject: testCallerSubject, Method: core.MethodSession, Human: true})
+func testCallerCtx() context.Context { return sessionCtx(testCallerSubject) }
+
+// sessionCtx carries subject's signed-in browser session, as the auth gate
+// attaches it from the Kratos cookie.
+func sessionCtx(subject string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: core.MethodSession, Human: true})
 }
 
 // seedConnectTxn records a connect attempt as StartConnect would and returns its
@@ -508,7 +512,7 @@ func TestConnectRoundTrip(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	conn, err := svc.connectFromCallback(ctx, seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), testCallerSubject, 42, "oauth-code")
+	conn, err := svc.connectFromCallback(sessionCtx(testCallerSubject), seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), 42, "oauth-code")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -560,7 +564,7 @@ func TestVerbs503WhenUnconfigured(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// Unconfigured short-circuits before any transaction lookup, so the
 			// nonce here is deliberately arbitrary (some cases have no store at all).
-			if _, err := svc.connectFromCallback(ctx, "unused-nonce", testCallerSubject, 1, "oauth-code"); !errors.Is(err, core.ErrGitHubUnavailable) {
+			if _, err := svc.connectFromCallback(sessionCtx(testCallerSubject), "unused-nonce", 1, "oauth-code"); !errors.Is(err, core.ErrGitHubUnavailable) {
 				t.Errorf("connect err = %v", err)
 			}
 			if _, err := svc.GetConnection(ctx, ""); !errors.Is(err, core.ErrGitHubUnavailable) {
@@ -583,7 +587,7 @@ func TestConnectForgedInstallationRejected(t *testing.T) {
 		Store:    newFakeStore(),
 		Verifier: &fakeVerifier{ok: true},
 	}
-	_, err := svc.connectFromCallback(context.Background(), seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), testCallerSubject, 999, "oauth-code")
+	_, err := svc.connectFromCallback(sessionCtx(testCallerSubject), seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), 999, "oauth-code")
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("forged installation err = %v, want ErrBadRequest", err)
 	}
@@ -594,7 +598,7 @@ func TestConnectForgedInstallationRejected(t *testing.T) {
 
 func TestConnectRejectsNonPositiveID(t *testing.T) {
 	svc := &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{}, Store: newFakeStore(), Verifier: &fakeVerifier{ok: true}}
-	if _, err := svc.connectFromCallback(context.Background(), seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), testCallerSubject, 0, "oauth-code"); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.connectFromCallback(sessionCtx(testCallerSubject), seedConnectTxn(t, svc, core.DefaultTenant, testCallerSubject), 0, "oauth-code"); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("id 0 err = %v, want ErrBadRequest", err)
 	}
 }
@@ -1055,7 +1059,7 @@ func (f *fakeVerifier) ClaimableInstallations(_ context.Context, code string) ([
 // connection only if the user proves they administer the installation. A failed
 // proof is refused (ErrForbidden) and persists nothing.
 func TestConnectFromCallbackEnforcesInstallationAdmin(t *testing.T) {
-	ctx := context.Background()
+	ctx := testCallerCtx()
 
 	// Verifier rejects (the user does NOT administer installation 42).
 	reject := &Service{
@@ -1064,7 +1068,7 @@ func TestConnectFromCallbackEnforcesInstallationAdmin(t *testing.T) {
 		Store:    newFakeStore(),
 		Verifier: &fakeVerifier{ok: false},
 	}
-	if _, err := reject.connectFromCallback(ctx, seedConnectTxn(t, reject, "tea-a", testCallerSubject), testCallerSubject, 42, "usercode"); !errors.Is(err, core.ErrForbidden) {
+	if _, err := reject.connectFromCallback(ctx, seedConnectTxn(t, reject, "tea-a", testCallerSubject), 42, "usercode"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unproven installation err = %v, want ErrForbidden", err)
 	}
 	if len(reject.Store.(*fakeStore).conns) != 0 {
@@ -1080,7 +1084,7 @@ func TestConnectFromCallbackEnforcesInstallationAdmin(t *testing.T) {
 		Store:    newFakeStore(),
 		Verifier: fv,
 	}
-	if _, err := accept.connectFromCallback(ctx, seedConnectTxn(t, accept, "tea-a", testCallerSubject), testCallerSubject, 42, "usercode"); err != nil {
+	if _, err := accept.connectFromCallback(ctx, seedConnectTxn(t, accept, "tea-a", testCallerSubject), 42, "usercode"); err != nil {
 		t.Fatalf("proven installation connect: %v", err)
 	}
 	if a, _ := accept.Store.(*fakeStore).firstFor("tea-a"); a.InstallationID != 42 {
@@ -1089,14 +1093,14 @@ func TestConnectFromCallbackEnforcesInstallationAdmin(t *testing.T) {
 	if fv.gotCode != "usercode" || fv.gotID != 42 {
 		t.Errorf("verifier saw code=%q id=%d, want usercode/42", fv.gotCode, fv.gotID)
 	}
-	if _, err := accept.connectFromCallback(ctx, seedConnectTxn(t, accept, "tea-a", testCallerSubject), testCallerSubject, 42, ""); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := accept.connectFromCallback(ctx, seedConnectTxn(t, accept, "tea-a", testCallerSubject), 42, ""); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("missing OAuth code err = %v, want ErrBadRequest", err)
 	}
 
 	// No verifier wired => binding fails closed even if GitHub can look up the
 	// installation. App-level visibility is not proof of the user's authority.
 	noVerify := &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{login: "octo"}, Store: newFakeStore()}
-	if _, err := noVerify.connectFromCallback(ctx, seedConnectTxn(t, noVerify, "tea-a", testCallerSubject), testCallerSubject, 42, "usercode"); !errors.Is(err, core.ErrGitHubUnavailable) {
+	if _, err := noVerify.connectFromCallback(ctx, seedConnectTxn(t, noVerify, "tea-a", testCallerSubject), 42, "usercode"); !errors.Is(err, core.ErrGitHubUnavailable) {
 		t.Fatalf("verifier-unwired callback err = %v, want ErrGitHubUnavailable", err)
 	}
 	if len(noVerify.Store.(*fakeStore).conns) != 0 {

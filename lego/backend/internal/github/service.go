@@ -222,22 +222,13 @@ func (s *Service) installURL() string {
 // browser-only GitHub connect, claim, or claim-selection verbs.
 const CodeSessionRequired = "GIT_SESSION_REQUIRED"
 
-// browserSession verifies that ctx carries a direct signed-in Kratos browser
-// session (MethodSession + Human, with no delegated AuditSubject/AuditMethod).
-// GitHub's OAuth/install callback arrives as a top-level browser GET carrying
-// only the SameSite=Lax Kratos session cookie, and consumeCallbackProofs checks
+// browserSession is core.RequireBrowserSession with GitHub's refusal. GitHub's
+// OAuth/install callback arrives as a top-level browser GET carrying only the
+// SameSite=Lax Kratos session cookie, and consumeCallbackProofs checks
 // txn.Subject == caller, so any transaction or claim selection bound to an API
 // key's Hydra client UUID (or a non-session caller) can never complete.
 func browserSession(ctx context.Context) (core.Identity, error) {
-	ident, ok := core.IdentityFrom(ctx)
-	if !ok || ident.Subject == "" || ident.Method != core.MethodSession || !ident.Human || ident.AuditSubject != "" || ident.AuditMethod != "" {
-		return core.Identity{}, core.NewForbiddenError(
-			CodeSessionRequired,
-			"connecting GitHub requires a signed-in browser session",
-			nil,
-		)
-	}
-	return ident, nil
+	return core.RequireBrowserSession(ctx, CodeSessionRequired, "connecting GitHub requires a signed-in browser session")
 }
 
 // StartConnect returns the current connection state plus the install URL the
@@ -303,11 +294,11 @@ func (s *Service) StartConnect(ctx context.Context, ownerID string) (Connection,
 // Before (3) was tied to (2) by a shared subject, proofs (1) and (3) belonged to
 // unrelated principals and were individually portable: an attacker's signed
 // install URL, completed by a victim GitHub admin, bound the victim's
-// installation to the attacker's workspace. caller is the authenticated bex
-// identity presenting the callback; it must equal the transaction's initiator.
-// GitHub authorization codes are single-use, and the nonce now is too.
-func (s *Service) connectFromCallback(ctx context.Context, nonce, caller string, installationID int64, code string) (Connection, error) {
-	txn, err := s.consumeCallbackProofs(ctx, nonce, caller, code)
+// installation to the attacker's workspace. The caller is the signed-in browser
+// session ctx carries; it must equal the transaction's initiator. GitHub
+// authorization codes are single-use, and the nonce now is too.
+func (s *Service) connectFromCallback(ctx context.Context, nonce string, installationID int64, code string) (Connection, error) {
+	txn, err := s.consumeCallbackProofs(ctx, nonce, code)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -327,26 +318,30 @@ func (s *Service) connectFromCallback(ctx context.Context, nonce, caller string,
 //
 //  1. configured + verifier guards (fail closed);
 //  2. code and caller presence — the callback is a top-level GET navigation, so
-//     the Lax-scoped bex session cookie does travel with it; no session means we
-//     cannot know who is completing the flow and must refuse;
+//     the Lax-scoped bex session cookie does travel with it; no signed-in
+//     browser session means we cannot know who is completing the flow and must
+//     refuse (an API key or OAuth token cannot finish a browser flow);
 //  3. atomic nonce consumption FIRST — single-use whatever happens next, so a
 //     failed or probed callback cannot be retried against a different target;
 //  4. initiator == caller (w1/m67 F3);
-//  5. fresh can_manage on the transaction's workspace — the callback can arrive
-//     minutes after StartConnect/StartClaim, and a demotion inside that window
-//     must not still bind (codex round-15 #3). Authz nil still allows (local/dev).
+//  5. fresh can_manage on the transaction's workspace, decided for the caller
+//     itself — the callback can arrive minutes after StartConnect/StartClaim,
+//     and a demotion or a change to the workspace's login requirements inside
+//     that window must not still bind (codex round-15 #3). Authz nil still
+//     allows (local/dev).
 //
 // The caller keeps only its installation-resolution tail (verify the browser-
 // supplied id for install; resolve server-side for claim).
-func (s *Service) consumeCallbackProofs(ctx context.Context, nonce, caller, code string) (store.GitHubConnectTransaction, error) {
+func (s *Service) consumeCallbackProofs(ctx context.Context, nonce, code string) (store.GitHubConnectTransaction, error) {
 	if !s.configured() || s.Verifier == nil {
 		return store.GitHubConnectTransaction{}, core.ErrGitHubUnavailable
 	}
 	if strings.TrimSpace(code) == "" {
 		return store.GitHubConnectTransaction{}, fmt.Errorf("%w: GitHub user authorization code is required", core.ErrBadRequest)
 	}
-	if caller == "" {
-		return store.GitHubConnectTransaction{}, fmt.Errorf("%w: sign in to bex before completing the GitHub connection", core.ErrForbidden)
+	caller, err := core.RequireBrowserSession(ctx, CodeSessionRequired, "sign in to bex before completing the GitHub connection")
+	if err != nil {
+		return store.GitHubConnectTransaction{}, err
 	}
 	txn, err := s.Store.ConsumeGitHubConnectTransaction(ctx, nonce)
 	if err != nil {
@@ -355,11 +350,10 @@ func (s *Service) consumeCallbackProofs(ctx context.Context, nonce, caller, code
 		}
 		return store.GitHubConnectTransaction{}, err
 	}
-	if txn.Subject != caller {
+	if txn.Subject != caller.Subject {
 		return store.GitHubConnectTransaction{}, fmt.Errorf("%w: this GitHub connect link was started by a different bex user", core.ErrForbidden)
 	}
-	freshCtx := core.WithIdentity(ctx, core.Identity{Subject: txn.Subject, Method: "session"})
-	if err := s.AuthorizeFreshOn(freshCtx, core.RelCanManage, core.WorkspaceObject(txn.TenantID)); err != nil {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(txn.TenantID)); err != nil {
 		return store.GitHubConnectTransaction{}, err
 	}
 	return txn, nil
@@ -493,8 +487,8 @@ func (s *Service) StartClaim(ctx context.Context, ownerID string, opts ClaimOpti
 // single-use selection (errClaimSelectionRequired) rather than discarded.
 //
 // In chooser mode every proved set goes to the chooser (see ClaimOptions).
-func (s *Service) claimFromCallback(ctx context.Context, nonce, caller, code string) (Connection, error) {
-	txn, err := s.consumeCallbackProofs(ctx, nonce, caller, code)
+func (s *Service) claimFromCallback(ctx context.Context, nonce, code string) (Connection, error) {
+	txn, err := s.consumeCallbackProofs(ctx, nonce, code)
 	if err != nil {
 		return Connection{}, err
 	}

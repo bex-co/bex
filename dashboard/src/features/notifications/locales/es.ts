@@ -563,6 +563,12 @@ const esNotifications: Record<string, TranslationEntry> = {
       "Solo los administradores del espacio de trabajo pueden conectar Slack.",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "Vuelve a iniciar sesión en bex con un método de inicio de sesión que este espacio de trabajo permita y empieza de nuevo con Conectar Slack.",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack no completó la autorización.",
     description:

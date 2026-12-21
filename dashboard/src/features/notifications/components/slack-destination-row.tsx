@@ -18,6 +18,9 @@ function resultMessageKey(code: string) {
       return "notifications.slackErrorRestart";
     case "not_admin":
       return "notifications.slackErrorNotAdmin";
+    // The browser's sign-in is missing or no longer one the workspace allows.
+    case "login_required":
+      return "notifications.slackErrorLoginRequired";
     case "slack_error":
       return "notifications.slackErrorDeclined";
     default:

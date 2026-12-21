@@ -101,6 +101,12 @@ const koGit: Record<string, TranslationEntry> = {
       "이 연결 요청을 확인할 수 없습니다. GitHub 계정 연결을 선택하여 다시 시도하세요.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "이 워크스페이스에서 허용하는 로그인 방법으로 bex에 다시 로그인한 다음 GitHub 계정 연결을 선택하여 다시 시도하세요.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "이 GitHub 설치는 아직 워크스페이스에 연결되지 않았습니다. 이미 앱이 설치된 계정에서는 GitHub가 설치 과정을 완료할 수 없습니다. GitHub 계정 연결을 선택한 다음 해당 계정을 고르세요.",

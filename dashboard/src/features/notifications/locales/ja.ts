@@ -544,6 +544,12 @@ const jaNotifications: Record<string, TranslationEntry> = {
     message: "Slack を接続できるのはワークスペース管理者のみです。",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "このワークスペースで許可されているログイン方法で bex に再度ログインしてから、「Slack を接続」からやり直してください。",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack が認可を完了しませんでした。",
     description:

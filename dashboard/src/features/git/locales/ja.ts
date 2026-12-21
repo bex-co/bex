@@ -101,6 +101,12 @@ const jaGit: Record<string, TranslationEntry> = {
       "この接続リクエストを確認できませんでした。「GitHub アカウントを接続」を選択して、もう一度お試しください。",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "このワークスペースで許可されているログイン方法で bex に再度ログインしてから、「GitHub アカウントを接続」を選択して、もう一度お試しください。",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "この GitHub のインストールは、まだワークスペースに接続されていません。すでにアプリがあるアカウントでは、GitHub はインストールフローを完了できません。「GitHub アカウントを接続」を選択し、そのアカウントを選んでください。",

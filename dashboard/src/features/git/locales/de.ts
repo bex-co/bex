@@ -101,6 +101,12 @@ const deGit: Record<string, TranslationEntry> = {
       "Diese Verbindungsanfrage konnte nicht verifiziert werden. Wähle „GitHub-Account verbinden“, um es erneut zu versuchen.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "Melde dich erneut bei bex mit einer Anmeldemethode an, die dieser Workspace zulässt, und wähle dann „GitHub-Account verbinden“, um es erneut zu versuchen.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "Diese GitHub-Installation ist noch mit keinem Workspace verbunden. GitHub kann den Installationsablauf für einen Account, der die App bereits hat, nicht abschließen. Wähle „GitHub-Account verbinden“ und dann diesen Account.",

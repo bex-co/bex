@@ -54,10 +54,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //   - core.KeyAnyGrant: any key may call it, since it names the caller, its
 //     workspace or the platform's catalogs;
 //   - core.KeyNoGrant: no catalog permission covers it (API, SSH, and
-//     deploy-hook credentials, workspace invites, browser-only GitHub
-//     connect/claim flows, the account, organizations, push devices, the
-//     caller's own memberships), so only a key with All reaches it, and then
-//     only past its own gates (I4, I5).
+//     deploy-hook credentials, workspace invites, the browser-only GitHub
+//     connect/claim and Slack connect flows, the account, organizations, push
+//     devices, the caller's own memberships), so only a key with All reaches
+//     it, and then only past its own gates (I4, I5).
 //
 // A field that names a person by email inside an operation whose entry reads
 // something else answers null, not a refusal, for a key without View
@@ -571,7 +571,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.updateKeyValuePlan":                                        {core.KeyKeyValueManage},
 	"GQL Mutation.updateNotificationSettings":                                {core.KeyWorkspaceNotificationsManage},
 	"GQL Mutation.updateOwnerNotificationSettings":                           {core.KeyWorkspaceNotificationsManage},
-	"GQL Mutation.slackAuth":                                                 {core.KeyWorkspaceNotificationsManage},
+	"GQL Mutation.slackAuth":                                                 {core.KeyNoGrant},
 	"GQL Mutation.removeSlackAuth":                                           {core.KeyWorkspaceNotificationsManage},
 	"GQL Mutation.updatePushNotificationSettings":                            {core.KeyNoGrant},
 	"GQL Mutation.updateRegistryCredential":                                  {core.KeyWorkspaceRegistryManage},
@@ -1357,9 +1357,9 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PATCH /v1/notification-settings":                                             {core.KeyWorkspaceNotificationsManage},
 	"REST PATCH /v1/notification-settings/overrides/services/{id}":                     {core.KeyServicesManage},
 	"REST PATCH /v1/notification-settings/owners/{ownerId}":                            {core.KeyWorkspaceNotificationsManage},
-	"REST POST /v1/notification-settings/owners/{ownerId}/slack":                       {core.KeyWorkspaceNotificationsManage},
+	"REST POST /v1/notification-settings/owners/{ownerId}/slack":                       {core.KeyNoGrant},
 	"REST DELETE /v1/notification-settings/owners/{ownerId}/slack":                     {core.KeyWorkspaceNotificationsManage},
-	"REST GET /v1/notification-settings/slack/callback":                                {core.KeyWorkspaceNotificationsManage},
+	"REST GET /v1/notification-settings/slack/callback":                                {core.KeyNoGrant},
 	"REST PATCH /v1/notification-settings/push":                                        {core.KeyNoGrant},
 	"REST PATCH /v1/owners/{ownerId}/members/{userId}":                                 {core.KeyWorkspaceMembersManage},
 	"REST PATCH /v1/postgres/{id}":                                                     {core.KeyPostgresManage},

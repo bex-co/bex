@@ -556,6 +556,12 @@ const deNotifications: Record<string, TranslationEntry> = {
     message: "Nur Workspace-Admins können Slack verbinden.",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "Melde dich erneut bei bex mit einer Anmeldemethode an, die dieser Workspace zulässt, und starte dann erneut mit „Slack verbinden“.",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack hat die Autorisierung nicht abgeschlossen.",
     description:

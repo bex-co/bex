@@ -101,6 +101,12 @@ const enGit: Record<string, TranslationEntry> = {
       "This connection request couldn't be verified. Select Connect GitHub account to try again.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "Sign in to bex again with a sign-in method this workspace allows, then select Connect GitHub account to try again.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "This GitHub installation isn't connected to a workspace yet. GitHub can't finish the install flow for an account that already has the app. Select Connect GitHub account and choose that account.",

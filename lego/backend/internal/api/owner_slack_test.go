@@ -22,11 +22,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -79,7 +81,8 @@ func (s *slackStore) ConsumeSlackConnectTransaction(_ context.Context, n string)
 
 // TestSlackDestinationOnEverySurface (w6/m1034): Connect Slack through the
 // callback shows up as slackEnabled on REST, GraphQL and MCP, none of them
-// carries the webhook URL, and every surface's disconnect undoes it.
+// carries the webhook URL, and every surface's disconnect undoes it. Only a
+// browser session connects; a bearer still reads and disconnects.
 func TestSlackDestinationOnEverySurface(t *testing.T) {
 	const webhook = "https://hooks.slack.com/services/T1/B1/topsecrettoken"
 	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,10 +93,27 @@ func TestSlackDestinationOnEverySurface(t *testing.T) {
 	st := &slackStore{ownerPolicyStore: &ownerPolicyStore{rows: map[string]store.NotificationOwnerPolicy{}},
 		conn: map[string]store.NotificationSlackConnection{}, txns: map[string]store.SlackConnectTransaction{}}
 	kv := newMemSecretStore()
-	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
-	h, srv := serverWith(t, base, Deps{NotificationsStore: st, Secrets: kv, SlackApp: notifications.SlackApp{
+	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli", "identity-1": "tea-cli"}}
+	srv := NewServer(base, Deps{NotificationsStore: st, Secrets: kv, SlackApp: notifications.SlackApp{
 		ClientID: "cid", ClientSecret: "shh", CallbackURL: "https://api.test" + notifications.SlackCallbackPath, OAuthBaseURL: slack.URL,
 	}})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.KratosURL = fakeKratos(t).URL // the dashboard's session: identity-1
+	h := buildHandler(t, srv)
+	const session = "ory_kratos_session=live"
+	callback := func(state, cookie, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, notifications.SlackCallbackPath+"?code=c&state="+url.QueryEscape(state), nil)
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
 	cs := mcpSessionAs(t, srv, "client-1")
 	path := "/v1/notification-settings/owners/tea-cli"
 
@@ -113,13 +133,30 @@ func TestSlackDestinationOnEverySurface(t *testing.T) {
 		t.Fatalf("before connecting: %v %v %v", rest, g, m)
 	}
 
-	// Connect: GraphQL starts it, Slack's redirect finishes it.
-	data := gql(t, h, `mutation { slackAuth(ownerId: "tea-cli") { authorizeUrl } }`)
-	u, err := url.Parse(data["slackAuth"].(map[string]any)["authorizeUrl"].(string))
-	if err != nil || !strings.HasPrefix(u.String(), slack.URL+"/oauth/v2/authorize") {
-		t.Fatalf("slackAuth = %v", data)
+	// A bearer cannot start a connect on either surface.
+	body, _ := json.Marshal(map[string]string{"query": `mutation { slackAuth(ownerId: "tea-cli") { authorizeUrl } }`})
+	if w := do(t, h, http.MethodPost, "/graphql", testToken, string(body)); !strings.Contains(w.Body.String(), notifications.CodeSlackSessionRequired) {
+		t.Fatalf("bearer slackAuth = %d %s", w.Code, w.Body)
 	}
-	w := do(t, h, http.MethodGet, notifications.SlackCallbackPath+"?code=c&state="+url.QueryEscape(u.Query().Get("state")), testToken, "")
+	if w := do(t, h, http.MethodPost, path+"/slack", testToken, ""); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), notifications.CodeSlackSessionRequired) {
+		t.Fatalf("bearer REST connect = %d %s", w.Code, w.Body)
+	}
+	if len(st.txns) != 0 {
+		t.Fatalf("a bearer recorded %d connect attempts", len(st.txns))
+	}
+
+	// Connect: the dashboard's session starts it on GraphQL, Slack's redirect
+	// back to that browser finishes it.
+	code, data, raw := gqlSession(t, h, session, `mutation { slackAuth(ownerId: "tea-cli") { authorizeUrl } }`)
+	authorize, _ := data["slackAuth"].(map[string]any)["authorizeUrl"].(string)
+	u, err := url.Parse(authorize)
+	if code != http.StatusOK || err != nil || !strings.HasPrefix(u.String(), slack.URL+"/oauth/v2/authorize") {
+		t.Fatalf("slackAuth = %d %s", code, raw)
+	}
+	if w := callback(u.Query().Get("state"), "", testToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "login_required") {
+		t.Fatalf("bearer callback = %d %s", w.Code, w.Body)
+	}
+	w := callback(u.Query().Get("state"), session, "")
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "hooks.slack.com") {
 		t.Fatalf("callback = %d %s", w.Code, w.Body)
 	}
@@ -136,7 +173,7 @@ func TestSlackDestinationOnEverySurface(t *testing.T) {
 		t.Fatalf("OpenBao holds %q", got)
 	}
 	// The same state cannot be replayed.
-	w = do(t, h, http.MethodGet, notifications.SlackCallbackPath+"?code=c&state="+url.QueryEscape(u.Query().Get("state")), testToken, "")
+	w = callback(u.Query().Get("state"), session, "")
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "expired_state") {
 		t.Fatalf("replay = %d %s", w.Code, w.Body)
 	}
@@ -165,4 +202,122 @@ func TestSlackDestinationOnEverySurface(t *testing.T) {
 			t.Fatalf("%s disconnect left the OpenBao entry", surface)
 		}
 	}
+}
+
+// TestSlackConnectIsBrowserOnlyAndCallbacksAreWrites holds Connect Slack to
+// GitHub's connect rules (TestGitHubBrowserCeremonyKeyGrantsAndSessionEnforcement):
+// no scoped key's grant covers starting or finishing it, an All key is refused
+// by the verb with nothing recorded, keys still disconnect, and both OAuth
+// callbacks are writes, which a bex.read token does not reach.
+func TestSlackConnectIsBrowserOnlyAndCallbacksAreWrites(t *testing.T) {
+	for _, op := range []string{
+		"GQL Mutation.slackAuth",
+		"REST POST /v1/notification-settings/owners/{ownerId}/slack",
+		"REST GET /v1/notification-settings/slack/callback",
+	} {
+		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyNoGrant}) {
+			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyNoGrant)
+		}
+	}
+	for _, op := range []string{
+		"GQL Mutation.removeSlackAuth",
+		"REST DELETE /v1/notification-settings/owners/{ownerId}/slack",
+		"MCP disconnect_slack_notifications",
+	} {
+		if got := keyPermissionOps[op]; !slices.Equal(got, []core.KeyAction{core.KeyWorkspaceNotificationsManage}) {
+			t.Errorf("keyPermissionOps[%q] = %v, want [%s]", op, got, core.KeyWorkspaceNotificationsManage)
+		}
+	}
+	callbacks := []string{"REST GET /v1/git/callback", "REST GET /v1/notification-settings/slack/callback"}
+	for _, op := range callbacks {
+		if classifiedOps[op] != core.OpClassWrite || scopeClassOverrides[op] != core.OpClassWrite {
+			t.Errorf("%s is classified %q (override %q), want %q", op, classifiedOps[op], scopeClassOverrides[op], core.OpClassWrite)
+		}
+	}
+
+	const ws = "tea-a"
+	st := &slackStore{ownerPolicyStore: &ownerPolicyStore{rows: map[string]store.NotificationOwnerPolicy{}},
+		conn: map[string]store.NotificationSlackConnection{}, txns: map[string]store.SlackConnectTransaction{}}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	sink := &lockedAuditSink{}
+	base := &core.Base{
+		Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}, Audit: sink,
+		Workspace:   coretest.Workspaces{ws},
+		KeyCreators: coretest.KeyCreators{"key-workspaces-rw": "human-admin", "key-all": "human-admin"},
+		KeyGrants:   grants,
+	}
+	srv := NewServer(base, Deps{NotificationsStore: st, Secrets: newMemSecretStore(), SlackApp: notifications.SlackApp{
+		ClientID: "cid", ClientSecret: "shh", CallbackURL: "https://api.test" + notifications.SlackCallbackPath,
+	}})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	restMux := srv.restHandler()
+	restHandler := withHeldAuditRows(srv.withScopeClassREST(restMux, restMux))
+	rest := func(id core.Identity, method, path string) (int, map[string]any) {
+		req := httptest.NewRequest(method, path, nil).WithContext(core.WithIdentity(context.Background(), id))
+		rec := httptest.NewRecorder()
+		restHandler.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	start := "/v1/notification-settings/owners/" + ws + "/slack"
+	callback := notifications.SlackCallbackPath + "?code=c&state=s"
+	slackAuth := `mutation { slackAuth(ownerId: "` + ws + `") { authorizeUrl } }`
+
+	scoped := keyOf("key-workspaces-rw")
+	grants.set(scoped.Subject, grantOf("workspaces:read_write"))
+	all := keyOf("key-all")
+	grants.set(all.Subject, core.AllKeyGrant())
+
+	t.Run("a workspaces:read_write key holds no permission that connects", func(t *testing.T) {
+		for _, c := range []struct{ method, path string }{{http.MethodPost, start}, {http.MethodGet, callback}} {
+			status, body := rest(scoped, c.method, c.path)
+			if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), []string{string(core.KeyNoGrant)}) {
+				t.Errorf("REST %s %s = %d %v, want 403 %s requiring %s", c.method, c.path, status, body, core.KeyPermissionDeniedCode, core.KeyNoGrant)
+			}
+		}
+		if code := graphqlCode(graphqlDo(t, srv, scoped, slackAuth)); code != core.KeyPermissionDeniedCode {
+			t.Errorf("GraphQL slackAuth code = %q, want %q", code, core.KeyPermissionDeniedCode)
+		}
+		// Disconnecting stays a workspace-settings write any such key may make.
+		if status, body := rest(scoped, http.MethodDelete, start); status != http.StatusOK {
+			t.Errorf("REST disconnect = %d %v", status, body)
+		}
+		if out := graphqlDo(t, srv, scoped, `mutation { removeSlackAuth(ownerId: "`+ws+`") }`); out["errors"] != nil {
+			t.Errorf("GraphQL removeSlackAuth errors = %v", out["errors"])
+		}
+		sink.take()
+	})
+
+	t.Run("an All key is refused by the verb and records nothing", func(t *testing.T) {
+		if status, body := rest(all, http.MethodPost, start); status != http.StatusForbidden || body["code"] != notifications.CodeSlackSessionRequired {
+			t.Errorf("All key REST connect = %d %v, want 403 %s", status, body, notifications.CodeSlackSessionRequired)
+		}
+		if code := graphqlCode(graphqlDo(t, srv, all, slackAuth)); code != notifications.CodeSlackSessionRequired {
+			t.Errorf("All key GraphQL slackAuth code = %q, want %q", code, notifications.CodeSlackSessionRequired)
+		}
+		if len(st.txns) != 0 {
+			t.Errorf("All key recorded %d connect attempts, want 0", len(st.txns))
+		}
+		if allowed := allowedVerbs(sink.take()); len(allowed) != 0 {
+			t.Errorf("refused All key left allowed audit rows: %v", allowed)
+		}
+	})
+
+	t.Run("a bex.read token reaches neither callback", func(t *testing.T) {
+		readOnly := core.Identity{Subject: "human-admin", ClientID: "third-party-app", Method: core.MethodOAuth2, Human: true, CanonicalScopes: core.ScopeRead}
+		ctx := core.WithIdentity(context.Background(), readOnly)
+		for _, op := range callbacks {
+			if err := srv.requireScopeClass(ctx, op); !core.IsInsufficientScope(err) {
+				t.Errorf("bex.read on %s = %v, want insufficient scope", op, err)
+			}
+		}
+		if status, body := rest(readOnly, http.MethodGet, callback); status != http.StatusForbidden || body["code"] != core.InsufficientScopeCode {
+			t.Errorf("bex.read Slack callback = %d %v, want 403 %s", status, body, core.InsufficientScopeCode)
+		}
+	})
 }

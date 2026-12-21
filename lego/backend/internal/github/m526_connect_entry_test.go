@@ -303,7 +303,7 @@ func TestChooserSelectionUnrecordedIsNotAmbiguous(t *testing.T) {
 	fake.txns[nonce] = txn
 	svc.Store = &failingSelectionStore{fakeStore: fake}
 
-	_, err := svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+	_, err := svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 	if err == nil || errors.Is(err, errAmbiguousClaim) || errors.Is(err, errNoClaimableInstallation) {
 		t.Fatalf("unrecorded chooser selection err = %v, want a plain failure", err)
 	}
@@ -345,7 +345,7 @@ func TestGraphQLClaimGitChooserAndConnected(t *testing.T) {
 		}
 		nonce = n
 	}
-	_, err = svc.claimFromCallback(context.Background(), nonce, testCallerSubject, "c")
+	_, err = svc.claimFromCallback(sessionCtx(testCallerSubject), nonce, "c")
 	var sel *claimSelectionRequiredError
 	if !errors.As(err, &sel) {
 		t.Fatalf("callback err = %v, want a pending selection", err)

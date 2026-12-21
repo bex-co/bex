@@ -543,6 +543,12 @@ const koNotifications: Record<string, TranslationEntry> = {
     message: "워크스페이스 관리자만 Slack을 연결할 수 있습니다.",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "이 워크스페이스에서 허용하는 로그인 방법으로 bex에 다시 로그인한 다음 Slack 연결로 다시 시작하세요.",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack이 승인을 완료하지 않았습니다.",
     description:

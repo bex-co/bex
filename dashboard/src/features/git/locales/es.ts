@@ -101,6 +101,12 @@ const esGit: Record<string, TranslationEntry> = {
       "No se pudo verificar esta solicitud de conexión. Selecciona Conectar cuenta de GitHub para intentarlo de nuevo.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "Vuelve a iniciar sesión en bex con un método de inicio de sesión que este espacio de trabajo permita y selecciona Conectar cuenta de GitHub para intentarlo de nuevo.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "Esta instalación de GitHub aún no está conectada a un espacio de trabajo. GitHub no puede completar el flujo de instalación para una cuenta que ya tiene la app. Selecciona Conectar cuenta de GitHub y elige esa cuenta.",

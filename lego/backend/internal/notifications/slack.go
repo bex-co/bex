@@ -217,19 +217,26 @@ type slackState struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
-// StartSlackConnect is Connect Slack: Admin only. It records the attempt and
-// returns Slack's authorize URL carrying the signed state.
+// CodeSlackSessionRequired is the coded 403 of a Slack connect started or
+// finished by anything but a signed-in browser session (an API key, an OAuth
+// token): Slack returns the browser to the callback with only the session
+// cookie, so only the person who started the connect can finish it.
+const CodeSlackSessionRequired = "SLACK_SESSION_REQUIRED"
+
+// StartSlackConnect is Connect Slack: Admin only, in a signed-in browser
+// session. It records the attempt and returns Slack's authorize URL carrying
+// the signed state.
 func (s *Service) StartSlackConnect(ctx context.Context, ownerID string) (SlackAuthorization, error) {
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbSlackStart, core.RelCanManage, ownerID)
 	if err != nil {
 		return SlackAuthorization{}, err
 	}
+	identity, err := core.RequireBrowserSession(ctx, CodeSlackSessionRequired, "connecting Slack requires a signed-in browser session")
+	if err != nil {
+		return SlackAuthorization{}, err
+	}
 	if !s.slackConfigured() {
 		return SlackAuthorization{}, slackUnavailable()
-	}
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok || identity.Subject == "" {
-		return SlackAuthorization{}, fmt.Errorf("%w: sign in to bex to connect Slack", core.ErrForbidden)
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -337,11 +344,13 @@ func checkSlackWebhook(raw string) error {
 	return nil
 }
 
-// connectSlackFromCallback finishes a connect. caller is the signed-in subject
-// presented on the callback. The attempt is consumed first, so a replay finds
-// nothing; the caller must be who started it and still an Admin. A webhook not
-// under https://hooks.slack.com/ stores nothing. The URL is never in an error.
-func (s *Service) connectSlackFromCallback(ctx context.Context, stateToken, code, caller string) error {
+// connectSlackFromCallback finishes a connect. The caller is the signed-in
+// browser session ctx carries. The attempt is consumed first, so a replay
+// finds nothing; the caller must be who started it, and is decided again as
+// it is now: still an Admin and meeting the workspace's login requirements. A
+// webhook not under https://hooks.slack.com/ stores nothing. The URL is never
+// in an error.
+func (s *Service) connectSlackFromCallback(ctx context.Context, stateToken, code string) error {
 	if !s.slackConfigured() {
 		return slackUnavailable()
 	}
@@ -349,8 +358,9 @@ func (s *Service) connectSlackFromCallback(ctx context.Context, stateToken, code
 	if err != nil {
 		return err
 	}
-	if caller == "" {
-		return fmt.Errorf("%w: sign in to bex before completing the Slack connection", core.ErrForbidden)
+	caller, err := core.RequireBrowserSession(ctx, CodeSlackSessionRequired, "sign in to bex before completing the Slack connection")
+	if err != nil {
+		return err
 	}
 	txn, err := s.SlackStore.ConsumeSlackConnectTransaction(ctx, nonce)
 	if errors.Is(err, store.ErrNotFound) {
@@ -359,11 +369,10 @@ func (s *Service) connectSlackFromCallback(ctx context.Context, stateToken, code
 	if err != nil {
 		return err
 	}
-	if txn.Subject != caller {
+	if txn.Subject != caller.Subject {
 		return errSlackWrongUser
 	}
-	fresh := core.WithIdentity(ctx, core.Identity{Subject: txn.Subject, Method: "session"})
-	if err := s.AuthorizeFreshOn(fresh, core.RelCanManage, core.WorkspaceObject(txn.TenantID)); err != nil {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(txn.TenantID)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(code) == "" {
@@ -391,7 +400,12 @@ func (s *Service) connectSlackFromCallback(ctx context.Context, stateToken, code
 
 // slackCallbackCode maps a callback refusal to the fixed code the page shows.
 func slackCallbackCode(err error) string {
+	var coded *core.CodedError
 	switch {
+	// Signing in again, with a method the workspace allows, is the remedy for
+	// both: matched before the generic forbidden below.
+	case errors.As(err, &coded) && coded.Code == CodeSlackSessionRequired, core.IsLoginRefusal(err):
+		return "login_required"
 	case errors.Is(err, errSlackStateInvalid):
 		return "invalid_state"
 	case errors.Is(err, errSlackStateExpired):
@@ -459,11 +473,7 @@ func (s *Service) RegisterSlackREST(mux *http.ServeMux) {
 		if q.Get("error") != "" {
 			err = errSlackExchange
 		} else {
-			caller := ""
-			if id, ok := core.IdentityFrom(r.Context()); ok {
-				caller = id.Subject
-			}
-			err = s.connectSlackFromCallback(r.Context(), q.Get("state"), q.Get("code"), caller)
+			err = s.connectSlackFromCallback(r.Context(), q.Get("state"), q.Get("code"))
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		code := ""

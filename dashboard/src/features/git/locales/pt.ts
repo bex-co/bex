@@ -101,6 +101,12 @@ const ptGit: Record<string, TranslationEntry> = {
       "Não foi possível verificar esta solicitação de conexão. Selecione Conectar conta do GitHub para tentar novamente.",
     description: "Callback error shown when signed state is invalid",
   },
+  "git.callbackErrorLoginRequired": {
+    message:
+      "Entre novamente no bex com um método de login que este workspace permite e selecione Conectar conta do GitHub para tentar novamente.",
+    description:
+      "Callback error shown when the browser's bex sign-in is missing or no longer one the workspace allows",
+  },
   "git.callbackErrorMissing": {
     message:
       "Esta instalação do GitHub ainda não está conectada a um workspace. O GitHub não consegue concluir o fluxo de instalação para uma conta que já tem o app. Selecione Conectar conta do GitHub e escolha essa conta.",

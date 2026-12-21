@@ -67,6 +67,10 @@ function callbackErrorMessage(t: (k: string) => string, code: string): string {
       return t("git.callbackErrorMissing");
     case "invalid_state":
       return t("git.callbackErrorInvalid");
+    // The browser's bex sign-in is missing or no longer one the workspace
+    // allows: signing in again comes before connecting again.
+    case "login_required":
+      return t("git.callbackErrorLoginRequired");
     case "no_claimable_installation":
       return t("git.callbackErrorNoClaimable");
     case "ambiguous_installation":

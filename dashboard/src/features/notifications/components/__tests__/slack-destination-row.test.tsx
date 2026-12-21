@@ -141,6 +141,7 @@ describe("SlackDestinationRow", () => {
   it.each([
     ["expired_state", /expired, was already used/],
     ["not_admin", /Only workspace admins/],
+    ["login_required", /sign-in method this workspace allows/],
     ["slack_error", /did not complete the authorization/],
     ["bad_webhook", /could not be connected/],
   ])("explains the callback refusal %s", (code, message) => {

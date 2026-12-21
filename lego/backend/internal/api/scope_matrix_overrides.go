@@ -236,6 +236,11 @@ var scopeClassOverrides = map[string]string{
 	"MCP join_workspace":                        core.OpClassMint,
 	"MCP join_workspace_as_admin":               core.OpClassMint,
 
+	// An OAuth connect's callback is a GET only because the provider sends the
+	// browser back with one; it stores a connection, so it is a write.
+	"REST GET /v1/git/callback":                         core.OpClassWrite,
+	"REST GET /v1/notification-settings/slack/callback": core.OpClassWrite,
+
 	// Pure environment ACL mutations arm/disarm protected-environment Admin
 	// guards, network isolation, and inbound IP allow-lists (w31/276).
 	"REST PATCH /v1/environments/{id}/acl": core.OpClassMint,

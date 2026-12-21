@@ -504,6 +504,12 @@ const zhNotifications: Record<string, TranslationEntry> = {
     message: "只有工作区管理员可以连接 Slack。",
     description: "Workspace notification policy: Slack callback by a non-admin",
   },
+  "notifications.slackErrorLoginRequired": {
+    message:
+      "请使用此工作区允许的登录方式重新登录 bex，然后从“连接 Slack”重新开始。",
+    description:
+      "Workspace notification policy: Slack callback refused because the browser's sign-in is missing or no longer one the workspace allows",
+  },
   "notifications.slackErrorDeclined": {
     message: "Slack 未完成授权。",
     description:

@@ -151,17 +151,12 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 
-		// The authenticated bex browser session, when the browser presented one.
 		// The gate lets this exact route through anonymously (GitHub has no bex
 		// credential to offer), but the session cookie IS Lax-scoped, so a
 		// signed-in user's browser session arrives on this top-level navigation
-		// — and w1/m67 F3 requires it to match whoever started the flow. Non-
-		// session callers (API keys, OAuth bearers) are refused as unauthenticated
-		// before any nonce is spent.
-		caller := ""
-		if identity, err := browserSession(r.Context()); err == nil {
-			caller = identity.Subject
-		}
+		// — and w1/m67 F3 requires it to match whoever started the flow. The
+		// proofs read that caller from the request; anyone else (no session, an
+		// API key, an OAuth bearer) is refused before any nonce is spent.
 		raw := r.URL.Query().Get("installation_id")
 		if raw == "" {
 			// No installation id at all ⇒ the ADR078 §3a claim flow: GitHub's OAuth
@@ -169,7 +164,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			// resolved server-side from the authorizing user's admin set. A PRESENT
 			// but malformed id stays invalid_installation below — only true absence
 			// selects the claim branch.
-			if _, err := s.claimFromCallback(r.Context(), nonce, caller, r.URL.Query().Get("code")); err != nil {
+			if _, err := s.claimFromCallback(r.Context(), nonce, r.URL.Query().Get("code")); err != nil {
 				// Ambiguity is no longer a dead end (ADR078 §3a): the callback proved
 				// several installations, so it hands the human the choice instead of
 				// discarding the work. Not a failure — a deferred success.
@@ -194,7 +189,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 				s.writeCallbackFailure(w, r, "invalid_installation", core.ErrBadRequest)
 				return
 			}
-			if _, err := s.connectFromCallback(r.Context(), nonce, caller, id, r.URL.Query().Get("code")); err != nil {
+			if _, err := s.connectFromCallback(r.Context(), nonce, id, r.URL.Query().Get("code")); err != nil {
 				s.writeCallbackFailure(w, r, callbackConnectErrorCode(err), err)
 				return
 			}
@@ -315,7 +310,13 @@ func callbackStateErrorCode(err error, installationID string) string {
 }
 
 func callbackConnectErrorCode(err error) string {
+	var coded *core.CodedError
 	switch {
+	// Finishing needs the starter's own browser session, held to the
+	// workspace's login requirements as it stands now: signing in again (with
+	// a method the workspace allows) is the remedy, not another connect.
+	case errors.As(err, &coded) && coded.Code == CodeSessionRequired, core.IsLoginRefusal(err):
+		return "login_required"
 	// The claim sentinels wrap ErrBadRequest for their HTTP class, so they must
 	// be matched before the generic case.
 	case errors.Is(err, errNoClaimableInstallation):
