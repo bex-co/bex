@@ -17,8 +17,9 @@ import { commandPromptPrefix } from "@/features/services/lib/format";
 
 /**
  * Which command the Deploy card edits: a native build's Start Command, a
- * Dockerfile build's Docker Command, or an Existing Image's Docker Command,
- * which overrides the image's own CMD.
+ * Dockerfile build's Docker Command, or an Existing Image's Docker Command.
+ * A Docker Command replaces the image's ENTRYPOINT and CMD alike, so both
+ * kinds carry Render's hint saying so (w3-routine/253).
  */
 type DeployCommandKind = "start" | "docker" | "image";
 
@@ -36,7 +37,7 @@ const COMMAND_COPY = {
   },
   docker: {
     label: "services.dockerCommandLabel",
-    hint: "services.dockerCommandHint",
+    hint: "services.deployCommandHint",
     placeholder: "services.dockerCommandPlaceholder",
     edit: "services.dockerCommandEdit",
     confirmTitle: "services.dockerCommandConfirmTitle",
@@ -47,7 +48,7 @@ const COMMAND_COPY = {
   },
   image: {
     label: "services.dockerCommandLabel",
-    hint: "services.imageCommandHint",
+    hint: "services.deployCommandHint",
     placeholder: "services.imageCommandPlaceholder",
     edit: "services.dockerCommandEdit",
     confirmTitle: "services.dockerCommandConfirmTitle",

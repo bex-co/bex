@@ -3206,7 +3206,8 @@ const enServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "The command to run periodically.",
@@ -3492,11 +3493,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "The command that starts this service after a successful build.",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message:
-      "Overrides the CMD in the Dockerfile. Leave blank to use the image's default command.",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "the default command",
@@ -5057,11 +5053,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Use the image's default command",
     description:
       "Create-wizard and settings placeholder for an Existing Image service's optional Docker Command",
-  },
-  "services.imageCommandHint": {
-    message:
-      "Overrides the image's default command (its CMD). Leave blank to use the default.",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.createRuntimeNode": {
     message: "Node",

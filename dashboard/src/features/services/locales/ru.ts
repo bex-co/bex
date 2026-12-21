@@ -3253,7 +3253,8 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "Необязательно: переопределите инструкции CMD и ENTRYPOINT в Dockerfile другой командой запуска сервиса.",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "Команда для периодического запуска.",
@@ -3540,11 +3541,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "Команда, которая запускает этот сервис после успешной сборки.",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message:
-      "Переопределяет CMD в Dockerfile. Оставьте пустым, чтобы использовать команду образа по умолчанию.",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "команда по умолчанию",
@@ -5128,11 +5124,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Использовать команду образа по умолчанию",
     description:
       "Create-wizard and settings placeholder for an Existing Image service's optional Docker Command",
-  },
-  "services.imageCommandHint": {
-    message:
-      "Переопределяет команду образа по умолчанию (его CMD). Оставьте пустым, чтобы использовать её.",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.createRuntimeNode": {
     message: "Node",

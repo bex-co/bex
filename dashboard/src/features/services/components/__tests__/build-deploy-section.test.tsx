@@ -1376,7 +1376,7 @@ describe("BuildDeploySection", () => {
     },
   );
 
-  it("shows no prompt on the Docker Command (a container CMD, not a rootDir shell command)", () => {
+  it("shows no prompt on the Docker Command (the container's argv, not a rootDir shell command)", () => {
     render(
       <BuildDeploySection
         serviceId="app"
@@ -1392,6 +1392,32 @@ describe("BuildDeploySection", () => {
     expect(screen.getByText("Docker Command")).toBeInTheDocument();
     expect(screen.queryByText("backend/ $")).not.toBeInTheDocument();
   });
+
+  // w3-routine/253: the hint said the command overrides only the image's CMD,
+  // so a user wrote ENTRYPOINT arguments (`--port 8080`) and the deploy ran
+  // `--port` as the program. The command replaces ENTRYPOINT and CMD alike
+  // (deployment_projection.go appContainer), and Render's hint says so.
+  it.each(["docker", "image"] as const)(
+    "the Docker Command hint (%s) says it overrides CMD and ENTRYPOINT",
+    (commandKind) => {
+      render(
+        <DeployCard
+          serviceId="app"
+          commandKind={commandKind}
+          command={null}
+          preDeployCommand={null}
+          showPreDeployCommand={false}
+          showCommand
+        />,
+      );
+      expect(screen.getByText("Docker Command")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
 });
 
 // w4/281: the Auto-Deploy row kept its own useState copy of the saved value, so

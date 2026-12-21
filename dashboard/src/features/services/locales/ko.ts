@@ -3186,7 +3186,8 @@ const koServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "선택 사항: Dockerfile의 CMD 및 ENTRYPOINT 명령을 다른 명령으로 덮어써 서비스를 시작합니다.",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "주기적으로 실행할 명령입니다.",
@@ -3473,11 +3474,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "빌드가 성공한 후 이 서비스를 시작하는 명령입니다.",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message:
-      "Dockerfile의 CMD를 재정의합니다. 비워 두면 이미지의 기본 명령을 사용합니다.",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "기본 명령",
@@ -5045,11 +5041,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "이미지의 기본 명령 사용",
     description:
       "Create-wizard and settings placeholder for an Existing Image service's optional Docker Command",
-  },
-  "services.imageCommandHint": {
-    message:
-      "이미지의 기본 명령(CMD)을 재정의합니다. 비워 두면 기본값을 사용합니다.",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.createRuntimeNode": {
     message: "Node",

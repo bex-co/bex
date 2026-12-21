@@ -3247,7 +3247,8 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "Opcional: substitua as instruções CMD e ENTRYPOINT do seu Dockerfile por outro comando para iniciar o serviço.",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "O comando a ser executado periodicamente.",
@@ -3535,11 +3536,6 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "O comando que inicia este serviço após um build bem-sucedido.",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message:
-      "Substitui o CMD do Dockerfile. Deixe em branco para usar o comando padrão da imagem.",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "o comando padrão",
@@ -5131,11 +5127,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Usar o comando padrão da imagem",
     description:
       "Create-wizard and settings placeholder for an Existing Image service's optional Docker Command",
-  },
-  "services.imageCommandHint": {
-    message:
-      "Substitui o comando padrão da imagem (seu CMD). Deixe em branco para usar o padrão.",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.createRuntimeNode": {
     message: "Node",

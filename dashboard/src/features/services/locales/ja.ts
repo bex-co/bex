@@ -3205,7 +3205,8 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "任意：Dockerfile の CMD および ENTRYPOINT 命令を別のコマンドで上書きしてサービスを起動します。",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "定期的に実行するコマンド。",
@@ -3493,11 +3494,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "ビルドが成功した後にこのサービスを開始するコマンドです。",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message:
-      "Dockerfile の CMD を上書きします。空欄にすると、イメージのデフォルトのコマンドを使用します。",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "デフォルトのコマンド",
@@ -5075,11 +5071,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "イメージのデフォルトコマンドを使用",
     description:
       "Create-wizard and settings placeholder for an Existing Image service's optional Docker Command",
-  },
-  "services.imageCommandHint": {
-    message:
-      "イメージのデフォルトコマンド（CMD）を上書きします。空欄の場合はデフォルトを使用します。",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.createRuntimeNode": {
     message: "Node",

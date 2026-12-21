@@ -127,11 +127,11 @@ const DEPLOY_COMMAND_COPY = {
   },
   docker: {
     label: "services.dockerCommandLabel",
-    hint: "services.dockerCommandHint",
+    hint: "services.deployCommandHint",
   },
   image: {
     label: "services.dockerCommandLabel",
-    hint: "services.imageCommandHint",
+    hint: "services.deployCommandHint",
   },
 } as const;
 

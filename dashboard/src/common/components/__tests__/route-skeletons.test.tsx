@@ -2289,6 +2289,12 @@ describe("service settings structural card skeletons (w3/175)", () => {
     const dockerDeploy = settingsCard({ ...web, ...dockerSource }, "deploy");
     expect(nativeDeploy?.textContent).toContain("Start Command");
     expect(dockerDeploy?.textContent).toContain("Docker Command");
+    // The loaded rows' Render hint, so the frame's height matches (w3-routine/253).
+    for (const card of [dockerDeploy, paidImage]) {
+      expect(card?.textContent).toContain(
+        "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
+      );
+    }
     // Native Start Command is required (only Pre-Deploy carries Optional);
     // Docker Command carries Optional too.
     expect(nativeDeploy?.querySelectorAll('[data-slot="badge"]')).toHaveLength(

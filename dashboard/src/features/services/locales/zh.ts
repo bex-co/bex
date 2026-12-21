@@ -3122,7 +3122,8 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.deployCommandHint": {
     message:
       "可选：用其他命令覆盖 Dockerfile 中的 CMD 和 ENTRYPOINT 指令来启动服务。",
-    description: "Cron job Deploy section: command field help text",
+    description:
+      "Settings Deploy section: Docker Command help text (Docker build, image, cron job)",
   },
   "services.deployCommandNativeHint": {
     message: "定期运行的命令。",
@@ -3404,10 +3405,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.startCommandHint": {
     message: "成功构建后用于启动此服务的命令。",
     description: "Build & Deploy: native start-command help text",
-  },
-  "services.dockerCommandHint": {
-    message: "覆盖 Dockerfile 中的 CMD。留空则使用镜像的默认命令。",
-    description: "Build & Deploy: Docker Command help text",
   },
   "services.startCommandConfirmEmpty": {
     message: "默认命令",
@@ -4930,10 +4927,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.createFieldDockerCommandPlaceholder": {
     message: "使用 Dockerfile CMD",
     description: "Create-wizard optional Docker Command placeholder",
-  },
-  "services.imageCommandHint": {
-    message: "覆盖镜像的默认命令（其 CMD）。留空则使用默认命令。",
-    description: "Existing Image service Settings: Docker Command help text",
   },
   "services.imageCommandPlaceholder": {
     message: "使用镜像的默认命令",
