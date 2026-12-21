@@ -3645,9 +3645,6 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 		idx.refVarTotal += len(se.refVars)
 		if req.Type == appv1alpha1.TypeWebService || req.Type == appv1alpha1.TypePrivateService {
 			idx.addressableServices[req.Name] = true
-			if tier, err := resolveTierForType(effectiveType(req.Type), req.Plan); err == nil && !core.PaidPlan(tier) {
-				idx.freeServices[req.Name] = true
-			}
 		}
 	}
 
@@ -3762,9 +3759,6 @@ type stackIndex struct {
 	// fromService reference to them has no DNS name to resolve). Their ports are
 	// read at apply, from the applied App (w6/m148).
 	addressableServices map[string]bool
-	// freeServices: the addressable services declared on the free plan, which
-	// cannot receive private network traffic (w8/m130).
-	freeServices map[string]bool
 	// serviceKnownEnv: name -> the statically-known env of that service (its
 	// linked in-file groups' literals under its own literals and sync:false
 	// seeds, knownServiceEnv), the resolvable target set for a
@@ -3807,7 +3801,6 @@ func newStackIndex(serviceCount, databaseCount int) *stackIndex {
 		databaseNames:       make(map[string]bool, databaseCount),
 		databasePoolers:     make(map[string]bool, databaseCount),
 		addressableServices: make(map[string]bool, serviceCount),
-		freeServices:        make(map[string]bool, serviceCount),
 		serviceKnownEnv:     make(map[string]map[string]knownValue, serviceCount),
 		serviceGenerated:    make(map[string]map[string]bool, serviceCount),
 		servicePrompts:      make(map[string]map[string]bool, serviceCount),
@@ -3872,7 +3865,10 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	// site has no port to resolve (it would become "0"/"<slug>:0", w8/081).
 	// A static site's host is the exception: its public hostname (w8/303).
 	// An undeclared target gets the same checks against the existing
-	// workspace App (hostReferenceProblems).
+	// workspace App (hostReferenceProblems). The plan does not matter: a free
+	// web service's host and hostport resolve like a paid one's, as Render
+	// syncs them (render-examples/preview-environment, w8-routine/473), though
+	// the address receives no private traffic (ADR022).
 	//
 	// They name the sibling's slug (minted at create, w4/m19) and its serving
 	// port (known only once it exists, and for an image-port private service
@@ -3885,10 +3881,6 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 				return serviceRefStaticPort(svc.req.Name, r.Key, ref.Property, ref.Name)
 			}
 			return serviceRefUnaddressable(svc.req.Name, r.Key, ref.Property, ref.Name)
-		}
-		freePrivateRef := declaredService && ref.Name != svc.req.Name && idx.freeServices[ref.Name] && refersToPrivateAddress(ref.Property)
-		if freePrivateRef {
-			return serviceRefFreePlan(svc.req.Name, r.Key, ref.Property, ref.Name)
 		}
 		svc.hostRefs = append(svc.hostRefs, hostRef{
 			key: r.Key, target: ref.Name, property: ref.Property,
@@ -4265,20 +4257,6 @@ func takesStaticHost(targetType, property string) bool {
 // has no port, and only its host (its public hostname) can be referenced.
 func serviceRefStaticPort(service, key, property, target string) error {
 	return fmt.Errorf("%w: service %q: envVars[%q] fromService %s references static site %q, which has no network address or port (only its host, its public hostname, can be referenced)", core.ErrBadRequest, service, key, property, target)
-}
-
-// refersToPrivateAddress reports whether a fromService property names the
-// target's private network address (host, hostport), as opposed to its port
-// alone or a copied platform variable.
-func refersToPrivateAddress(property string) bool {
-	return property == serviceRefPropertyHost || property == serviceRefPropertyHostPort
-}
-
-// serviceRefFreePlan refuses a private-address reference to a free service:
-// Render's Free plan does not support receiving private network traffic, so the
-// address would never answer (w8/m130).
-func serviceRefFreePlan(service, key, property, target string) error {
-	return fmt.Errorf("%w: service %q: envVars[%q] fromService %s references %q: %s", core.ErrBadRequest, service, key, property, target, core.FreePrivateTrafficMessage)
 }
 
 // knownValue is one plainly-known source value and where it comes from: the

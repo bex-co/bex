@@ -35,13 +35,13 @@ import (
 
 // w36/m951: what Blueprint validation refuses, every apply refuses before its
 // first write. Each refusal below comes from a workspace that changed after
-// the file was written (a quota, a group's environment, a service's plan, a
-// repository's Checks permission): validate reports it located, and a direct
-// deploy, a one-step create, a sync and the approval of a plan made before the
-// change each refuse it leaving the workspace's projects, environments, env
-// groups, services, build sources, Postgres and Key Value as they were. Each
-// was refused only by its own write, after the file's earlier resources were
-// written (w34-routine/300, 299, 419, 282).
+// the file was written (a quota, a group's environment, a repository's Checks
+// permission): validate reports it located, and a direct deploy, a one-step
+// create, a sync and the approval of a plan made before the change each refuse
+// it leaving the workspace's projects, environments, env groups, services,
+// build sources, Postgres and Key Value as they were. Each was refused only by
+// its own write, after the file's earlier resources were written
+// (w34-routine/300, 299, 282).
 
 // refusedApplyFixture is the workspace each case starts from: a project and
 // environment a group can move into, and a paid web service a file can
@@ -198,28 +198,6 @@ func refusedApplyCases() []refusedApplyCase {
 				w.groups.environments["cfg"] = storageEnvID(t, w.st, "ops", "prod")
 			},
 			refusal: "ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH", path: "services[1].envVars[0]",
-		},
-		{
-			name: "a host reference to an existing Free web service the file declares without plan",
-			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: nginx:1}}
-  - name: api
-    type: web
-    runtime: image
-    image: {url: nginx:1}
-    plan: starter
-    envVars:
-      - key: UPSTREAM
-        fromService: {type: web, name: legacy, property: host}
-`,
-			change: func(t *testing.T, w refusedApplyWorkspace) {
-				t.Helper()
-				legacy := getTenantApp(t, w.svc.Client, "tea-a", "legacy")
-				legacy.Spec.Tier = "free"
-				if err := w.svc.Client.Update(context.Background(), legacy); err != nil {
-					t.Fatal(err)
-				}
-			},
-			refusal: core.FreePrivateTrafficMessage, path: "services[2].envVars[0]",
 		},
 		{
 			name: "checksPass on a repository without the Checks permission",

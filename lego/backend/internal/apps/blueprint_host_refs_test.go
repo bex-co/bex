@@ -733,73 +733,69 @@ func validationSurfaces(t *testing.T, svc *Service) func(*testing.T, string) (su
 	}
 }
 
-// TestBlueprintRefusesPrivateAddressOfFreeServices (w8/m130): Render's Free
-// plan does not support receiving private network traffic, so a host or
-// hostport reference to a free web service — declared in the manifest or
-// already in the workspace — is refused with the one shared sentence in every
-// workspace, while the same reference to a paid target, a port-only reference
-// and a service's reference to itself stay valid.
-func TestBlueprintRefusesPrivateAddressOfFreeServices(t *testing.T) {
+// TestBlueprintResolvesPrivateAddressOfFreeServices (w8-routine/473): Render's
+// Blueprint spec names no plan rule for a fromService reference, and Render
+// syncs a free web service's host into a sibling (render-examples/
+// preview-environment's static site reads its free backend's host). So a host
+// or hostport reference to a free web service, declared in the file, declared
+// without plan while it already exists on Free, or only in the workspace,
+// compiles and resolves at apply to the target's slug (and port) as a paid
+// target's does, from a static site as from a web service. The target stays
+// free: the address receives no private traffic, which the platform policy
+// enforces (ADR022), not the compiler.
+func TestBlueprintResolvesPrivateAddressOfFreeServices(t *testing.T) {
 	free := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "ex-free", Namespace: "default", Labels: map[string]string{core.LabelTenant: connOwner, core.LabelServiceName: "ex-free"}},
 		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Tier: "free", Image: "nginx:1.27", Port: 3000, Subdomain: "ex-free-slug"},
 	}
-	paid := free.DeepCopy()
-	paid.Name, paid.Labels[core.LabelServiceName], paid.Spec.Tier = "ex-paid", "ex-paid", "starter"
-	const refused = "free web services can't receive private network traffic"
-	manifest := func(property, plan, target string, declared bool) string {
-		doc := fmt.Sprintf(`services:
-  - {type: web, name: consumer, runtime: image, image: {url: nginx:1.27}, plan: starter, envVars: [{key: UPSTREAM, fromService: {type: web, name: %s, property: %s}}]}
-`, target, property)
-		if declared && plan == "" {
-			doc += fmt.Sprintf("  - {type: web, name: %s, runtime: image, image: {url: nginx:1.27}}\n", target)
-		} else if declared {
-			doc += fmt.Sprintf("  - {type: web, name: %s, runtime: image, image: {url: nginx:1.27}, plan: %s}\n", target, plan)
-		}
-		return doc
+	consumers := map[string]string{
+		"static site":      "{type: web, name: consumer, runtime: static, repo: https://github.com/render-examples/express-hello-world, buildCommand: echo ok, staticPublishPath: ., envVars: [{key: UPSTREAM, fromService: {type: web, name: %s, property: %s}}]}",
+		"paid web service": "{type: web, name: consumer, runtime: image, image: {url: nginx:1.27}, plan: starter, envVars: [{key: UPSTREAM, fromService: {type: web, name: %s, property: %s}}]}",
 	}
 	for _, tc := range []struct {
-		name     string
-		property string
-		plan     string
-		target   string
-		declared bool
-		refused  bool
+		name, consumer, property, target string
+		// entry is the target's plan field in the file ("-" leaves the
+		// target undeclared).
+		entry string
+		// port follows the target's slug in the value (hostport).
+		port string
 	}{
-		{"declared free host", "host", "free", "dec", true, true},
-		{"declared free hostport", "hostport", "free", "dec", true, true},
-		{"declared free port only", "port", "free", "dec", true, false},
-		{"declared starter host", "host", "starter", "dec", true, false},
-		{"existing free host", "host", "", "ex-free", false, true},
-		{"existing paid host", "host", "", "ex-paid", false, false},
+		{"declared free host from a static site", "static site", "host", "dec", "plan: free", ""},
+		{"declared free hostport from a static site", "static site", "hostport", "dec", "plan: free", ":3000"},
+		{"declared free host from a web service", "paid web service", "host", "dec", "plan: free", ""},
+		{"declared free hostport from a web service", "paid web service", "hostport", "dec", "plan: free", ":3000"},
+		{"existing free host from a static site", "static site", "host", "ex-free", "-", ""},
+		{"existing free host", "paid web service", "host", "ex-free", "-", ""},
+		{"existing free hostport", "paid web service", "hostport", "ex-free", "-", ":3000"},
 		// Render keeps an existing service's plan when its entry leaves plan
-		// out, so a re-declared Free web service still receives no private
-		// traffic (w34-routine/419).
-		{"existing free re-declared without plan host", "host", "", "ex-free", true, true},
-		{"existing free re-declared without plan hostport", "hostport", "", "ex-free", true, true},
-		{"existing free re-declared without plan port only", "port", "", "ex-free", true, false},
-		{"existing free re-declared on starter host", "host", "starter", "ex-free", true, false},
-		{"existing paid re-declared without plan host", "host", "", "ex-paid", true, false},
-		{"new declared without plan host", "host", "", "dec", true, false},
+		// out, so the target stays Free and the reference still resolves.
+		{"existing free re-declared without plan host", "paid web service", "host", "ex-free", "", ""},
+		{"existing free re-declared without plan hostport", "paid web service", "hostport", "ex-free", "", ":3000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := workspaceValidator(t, free.DeepCopy(), paid.DeepCopy())
-			doc := manifest(tc.property, tc.plan, tc.target, tc.declared)
+			svc := workspaceValidator(t, free.DeepCopy())
+			doc := "services:\n  - " + fmt.Sprintf(consumers[tc.consumer], tc.target, tc.property) + "\n"
+			if tc.entry != "-" {
+				doc += fmt.Sprintf("  - {type: web, name: %s, runtime: image, image: {url: nginx:1.27}, envVars: [{key: PORT, value: '3000'}], %s}\n", tc.target, tc.entry)
+			}
 			v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, doc, "")
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || !v.Valid {
+				t.Fatalf("validation = %+v, %v; want valid", v.Errors, err)
 			}
-			if !tc.refused {
-				if !v.Valid {
-					t.Fatalf("errors = %+v, want valid", v.Errors)
-				}
-				return
+			if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: doc}); err != nil {
+				t.Fatalf("DeployStack: %v", err)
 			}
-			if v.Valid || len(v.Errors) != 1 || !strings.Contains(v.Errors[0].Error, refused) || !strings.Contains(v.Errors[0].Error, `envVars["UPSTREAM"]`) {
-				t.Fatalf("validation = %+v, want one free-plan refusal at the envVars entry", v)
+			// The existing target keeps its App; a declared one is created.
+			target := getApp(t, svc.Client, "ex-free")
+			if tc.target == "dec" {
+				target = getTenantApp(t, svc.Client, connOwner, "dec")
 			}
-			if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: doc}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), refused) {
-				t.Fatalf("DeployStack = %v, want the same 400", err)
+			if target.Spec.Tier != "free" {
+				t.Fatalf("target tier = %q after apply, want free", target.Spec.Tier)
+			}
+			want := target.Spec.PlatformSubdomain(target.Name) + tc.port
+			if got := findEnv(t, getTenantApp(t, svc.Client, connOwner, "consumer").Spec.Env, "UPSTREAM").Value; got != want {
+				t.Fatalf("UPSTREAM = %q, want the target's slug %q", got, want)
 			}
 		})
 	}

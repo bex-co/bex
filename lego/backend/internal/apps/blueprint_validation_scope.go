@@ -176,22 +176,26 @@ func (st parsedStack) referencesServices() bool {
 }
 
 // hasWorkspaceHostRefs reports a host reference the workspace judges
-// (hostReferenceProblems): one to a service the file does not declare, or a
-// private address of a declared sibling whose entry leaves plan out, which an
-// existing sibling answers with the plan it keeps.
+// (hostReferenceProblems): one to a service the file does not declare.
 func (st parsedStack) hasWorkspaceHostRefs() bool {
-	declared := make(map[string]parsedService, len(st.services))
-	for _, svc := range st.services {
-		declared[svc.req.Name] = svc
-	}
+	declared := st.declaredServiceNames()
 	for _, svc := range st.services {
 		for _, ref := range svc.hostRefs {
-			if target, ok := declared[ref.target]; !ok || keptPlanHostRef(svc.req.Name, ref, target) {
+			if !declared[ref.target] {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// declaredServiceNames is the set of the file's service names.
+func (st parsedStack) declaredServiceNames() map[string]bool {
+	declared := make(map[string]bool, len(st.services))
+	for _, svc := range st.services {
+		declared[svc.req.Name] = true
+	}
+	return declared
 }
 
 func (st parsedStack) referencesDatabases() bool {
