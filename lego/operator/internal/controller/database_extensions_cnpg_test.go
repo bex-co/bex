@@ -313,17 +313,18 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 }
 
 // beforeRendersLocale runs start as the operator before w8-routine/m983, which
-// named no locale, so CloudNativePG's webhook admits the cluster with C.
+// named no locale (nor data checksums, w6/294), so CloudNativePG's webhook
+// admits the cluster with C.
 func beforeRendersLocale(start func()) {
-	saved := renderInitdbLocale
-	renderInitdbLocale = nil
-	defer func() { renderInitdbLocale = saved }()
+	saved := renderInitdb
+	renderInitdb = nil
+	defer func() { renderInitdb = saved }()
 	start()
 }
 
 // verifyKeptC: the moved database is still C, and its Cluster still records
 // the C it was admitted with, though the operator now gives a new cluster
-// en_US.UTF8 (keepInitdbLocale).
+// en_US.UTF8 (keepInitdb).
 func (m *operandMove) verifyKeptC() {
 	t := m.t
 	if out := m.run("SELECT datcollate || '/' || datctype FROM pg_database WHERE datname = current_database()"); out != "C/C" {
@@ -355,7 +356,7 @@ func (m *operandMove) project() (*unstructured.Unstructured, bool) {
 	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
 	spec := cnpgClusterSpec(clusterParams{name: cluster.GetName(), plan: plan, storageGB: 1, version: m.major, dbname: m.dbname, owner: m.owner, namespace: m.ns})
 	delete(spec["storage"].(map[string]any), "storageClass")
-	keepInitdbLocale(cluster, spec)
+	keepInitdb(cluster, spec)
 	held, err := (&DatabaseReconciler{Client: m.cl}).holdConnectionPreload(m.ctx, cluster, spec)
 	if err != nil {
 		t.Fatal(err)

@@ -75,7 +75,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `max_replication_slots` | 10 | default | 10 | 32 | [w6/295](../../.pm/w6/295.md) |
 | `superuser_reserved_connections` | 3 | default | — | 3 | — |
 | `reserved_connections` | 0 | default | — | 0 | — |
-| `data_checksums` | on | (initdb) | on | off on 13–17 | [w6/294](../../.pm/w6/294.md) |
+| `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/295.md), for databases made before |
 | `pg_stat_statements.track` | top | default | — | all | [w6/314](../../.pm/w6/314.md) |
 
 ## What the settings show

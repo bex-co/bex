@@ -784,7 +784,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 			// without a manual CREATE EXTENSION after provisioning.
 			"postInitSQL": []any{"CREATE EXTENSION IF NOT EXISTS pg_stat_statements"},
 		}
-		maps.Copy(initdb, renderInitdbLocale)
+		maps.Copy(initdb, renderInitdb)
 		spec["bootstrap"] = map[string]any{"initdb": initdb}
 	}
 	// Always load pg_stat_statements so the insights endpoints have it available.
@@ -1513,7 +1513,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		}
 		keepRecoveryApplication(cluster, spec)
 		if !params.creating {
-			keepInitdbLocale(cluster, spec)
+			keepInitdb(cluster, spec)
 		}
 		if !params.creating && params.version == "" && params.runningVersion == "" {
 			if configuration, err := unobservedOperandPostgresql(cluster); err != nil {
@@ -1595,29 +1595,37 @@ func keepRecoveryApplication(live *unstructured.Unstructured, spec map[string]an
 	}
 }
 
-// renderInitdbLocale is the collation and character type initdb gives a new
-// cluster: Render's, en_US.UTF8 for every database, template0 and template1
-// included (docs/render-artifacts/postgres-locale.md, w8-routine/m983).
-// CloudNativePG's webhook defaults both keys to C when they are absent. libc
-// stays the provider, and lc_messages, lc_monetary, lc_numeric and lc_time
-// stay C, from initdb's environment.
-var renderInitdbLocale = map[string]any{"localeCollate": "en_US.UTF8", "localeCType": "en_US.UTF8"}
+// renderInitdb is what initdb fixes for a new cluster's lifetime, as on
+// Render:
+//   - The collation and character type: en_US.UTF8 for every database,
+//     template0 and template1 included (docs/render-artifacts/postgres-locale.md,
+//     w8-routine/m983). CloudNativePG's webhook defaults both keys to C when
+//     they are absent. libc stays the provider, and lc_messages, lc_monetary,
+//     lc_numeric and lc_time stay C, from initdb's environment.
+//   - Data checksums, which Render's reference database runs with
+//     (docs/render-artifacts/postgres-wal-settings.md, w6/294). CloudNativePG
+//     passes --data-checksums to a 13-17 initdb and nothing to an 18 or later
+//     one, where initdb turns them on by default. An in-place major upgrade
+//     keeps the source's state (CloudNativePG's upgrade Job reads it from
+//     pg_control), so the choice is made once, here.
+var renderInitdb = map[string]any{"localeCollate": "en_US.UTF8", "localeCType": "en_US.UTF8", "dataChecksums": true}
 
-// keepInitdbLocale keeps the collation and character type a live Cluster was
-// initialized with, which initdb fixes for the cluster's lifetime: a Cluster
-// made before renderInitdbLocale keeps the C its webhook recorded, and one
-// admitted without either key never gains it. CloudNativePG reads bootstrap
-// only when it creates the cluster, so this keeps the record true. A restore
-// or a read replica has no initdb: it copies its source's data directory, and
-// with it the source's locale.
-func keepInitdbLocale(live *unstructured.Unstructured, spec map[string]any) {
+// keepInitdb keeps what a live Cluster was initialized with, which initdb
+// fixes for the cluster's lifetime: a Cluster made before renderInitdb keeps
+// the C its webhook recorded, and one admitted without a key never gains it,
+// so a database made without data checksums keeps a Cluster that says so.
+// CloudNativePG reads bootstrap only when it creates the cluster, so this
+// keeps the record true and leaves an existing Cluster's spec as it is. A
+// restore or a read replica has no initdb: it copies its source's data
+// directory, and with it the source's locale and checksums.
+func keepInitdb(live *unstructured.Unstructured, spec map[string]any) {
 	bootstrap, _ := spec["bootstrap"].(map[string]any)
 	initdb, _ := bootstrap["initdb"].(map[string]any)
 	if initdb == nil {
 		return
 	}
-	for key := range renderInitdbLocale {
-		if accepted, found, _ := unstructured.NestedString(live.Object, "spec", "bootstrap", "initdb", key); found {
+	for key := range renderInitdb {
+		if accepted, found, _ := unstructured.NestedFieldCopy(live.Object, "spec", "bootstrap", "initdb", key); found {
 			initdb[key] = accepted
 		} else {
 			delete(initdb, key)
