@@ -1,6 +1,6 @@
 # w5 · m1055 — Addressable Postgres read replicas (`includeReplicas`, replica ID endpoints, `primaryPostgresID`) and Dashboard replica connection strings
 
-**Worker:** worker5 **Goal:** Expose Postgres read replicas as addressable `role: "replica"` resources across REST, GraphQL, and MCP (`includeReplicas`, `GET`/`connection-info`/`restart` by replica ID) and surface direct replica connection strings in the Dashboard. **Status:** blocked (t001–t007 implemented and verified but not shipped: 18 green `bash scripts/ship-gates.sh origin/main` runs on 2026-12-12/13 were each followed by a rebase race on `origin/main`; the verified 34-file code + ADR018 change is in git stash `loopx/w5/m1055` (`1df6e1a558`) in `/home/tp/projects/bex-w5`)
+**Worker:** worker5 **Goal:** Expose Postgres read replicas as addressable `role: "replica"` resources across REST, GraphQL, and MCP (`includeReplicas`, `GET`/`connection-info`/`restart` by replica ID) and surface direct replica connection strings in the Dashboard. **Status:** todo (t001–t007 implemented and verified on 2026-12-13 but not on `main`: the change is in git stash `loopx/w5/m1055` (`1df6e1a558`) in `/home/tp/projects/bex-w5`, and it conflicts with `main` in 10 files)
 
 ## Tasks (in order)
 
@@ -25,7 +25,7 @@
 ## Source + Goal linkage
 
 - **Source:** w5 brainstorm round 20, item 1, verified 2026-12-12 at `origin/main@dcfaac9296` against pinned `lego/backend/internal/api/openapi/render-public-api-1.json` (`list-postgres` `includeReplicasParam` `default: true`, `databaseRole: ["primary", "replica"]`, `postgres.primaryPostgresID`), [Render Read Replicas](https://render.com/docs/postgresql-read-replicas), [Render List Postgres](https://api-docs.render.com/reference/list-postgres), `lego/backend/internal/api/list_query_contract_test.go:40`, `lego/backend/internal/postgres/{service,rest,mcp}.go`, and `dashboard/src/features/databases/hooks/use-connection-info.ts:33`.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres ([ADR009](../../../../docs/ADR009-postgresql-management.md)); closes the unsigned `includeReplicas` divergence in [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md#ha--failover--read-replicas).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres ([ADR009](../../../docs/ADR009-postgresql-management.md)); closes the unsigned `includeReplicas` divergence in [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md#ha--failover--read-replicas).
 - **Expected outcome:** Render API, CLI, SDK, and Terraform clients that follow `readReplicas[].id` into `GET`, `connection-info`, and `restart` work instead of receiving `404`, and Dashboard users can reveal and copy direct replica URLs.
 - **Why now:** `w6/m871` already made `<primary>-ro-<name>` addressable on `/v1/metrics/*`, leaving CRUD/connection-info/restart as an unsigned OpenAPI divergence and Dashboard reveal silently dropping already-queried GraphQL replica strings.
 - **Render parity included (`t005`):** Changes REST, GraphQL, MCP, and Dashboard customer-facing Postgres surfaces.
@@ -43,3 +43,16 @@
   1. `git pull --rebase origin main && git stash apply 1df6e1a558`
   2. Mark `t001`–`t008` done, move `.pm/w5/blocked/m1055/` to `.pm/w5/done/m1055/`, check `- [x] **m1055**` in `.pm/w5/README.md`, and run `python3 scripts/pm-board-validate.py` + `bash scripts/docs-links-validate.sh`.
   3. Commit, run `bash scripts/ship-gates.sh origin/main`, and push to `origin/main`.
+
+## Unblock 2026-12-20
+
+- **Affected:** `w5/m1055` (t001–t008).
+- **Source:** verified evidence at `origin/main@4aa0685ef9`, recorded through `/pm` before `/loopx w5`.
+- **Finding:** The gate was one pre-push gate run during which `origin/main` stayed quiet. It no longer has to be met. Since 2026-12-14 `scripts/ship-gates.sh` reuses a passing run's verdicts after a rebase: gate 2 compares the last passing backend tree with HEAD package by package (w35/m1118, `46f3c17265`), and gates 3, 5, 14 and 15 hash their complete input sets. Since `1bc50a282f` (2026-12-20) every suite runs at once, and the dashboard runs only the tests a push can reach. A rebase onto unrelated commits re-runs only the packages they touched, so a concurrent commit now has to land within minutes to force another rebase, not within 11–34 minutes. No ruling on pushing a rebased change was needed.
+- **Still to do:** the stash was made on `a1c31c6e1a` (2026-12-13). A three-way merge of it onto `4aa0685ef9` (`git merge-tree`) conflicts in 10 files: `dashboard/src/features/databases/components/__tests__/connection-info-panel.test.tsx`, `dashboard/src/features/databases/components/connection-info-panel.tsx`, `dashboard/src/features/databases/hooks/use-connection-info.ts`, `docs/ADR018/managed-postgres.md`, `lego/backend/internal/api/mcp_workspace.go`, `lego/backend/internal/api/testdata/schema.graphql`, `lego/backend/internal/postgres/lifecycle.go`, `lego/backend/internal/postgres/service.go`, `lego/operator/internal/controller/database_replicas.go`, `lego/operator/internal/controller/database_replicas_test.go`. Land this before `w5/m1058`, which changes `database_replicas.go` too. `w6/301` waits for it.
+- **Next steps:**
+  1. `git stash apply 1df6e1a558` on an up-to-date `main`. It is a three-way merge and also restores the stash's new files. Name it by hash: the `stash@{n}` indices move.
+  2. Resolve each conflict against the commits that landed since (`git log a1c31c6e1a..origin/main -- <file>`), keeping their behaviour and this milestone's.
+  3. Re-run the milestone's own tests and the module suites the resume steps above name. Then close the tasks and move the milestone to `done/` as those steps say, run `bash scripts/ship-gates.sh origin/main`, and land.
+  4. Once the landing is on `main`, drop the stash: `git stash drop stash@{n}`, with `n` taken from `git stash list` for `loopx/w5/m1055`.
+- **Acceptance:** the milestone's definition of done holds on `main`, and `git stash list` no longer lists `loopx/w5/m1055`.

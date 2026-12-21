@@ -1,6 +1,6 @@
 # w5 · m1056 — PITR recovery and credential rotation preserve owner table access, retire non-owner logins safely, and refresh Dashboard credentials
 
-**Worker:** worker5 **Goal:** Make Postgres PITR recovery work seamlessly after credential rotation (no broken table permissions or invisible ghost logins), harden `deleteUser` against rotation/Secret/logical-replication races, and refresh Dashboard credentials and capability gates after rotation. **Status:** blocked (t001–t007 implemented and verified but not shipped: 20 green `bash scripts/ship-gates.sh origin/main` runs on 2026-12-13 were each followed by a rebase race on `origin/main`; the verified 26-file code + ADR009/ADR018 change is in git stash `loopx/w5/m1056` (`4c9aed30c7`) in `/home/tp/projects/bex-w5`)
+**Worker:** worker5 **Goal:** Make Postgres PITR recovery work seamlessly after credential rotation (no broken table permissions or invisible ghost logins), harden `deleteUser` against rotation/Secret/logical-replication races, and refresh Dashboard credentials and capability gates after rotation. **Status:** todo (t001–t007 implemented and verified on 2026-12-13 but not on `main`: the change is in git stash `loopx/w5/m1056` (`4c9aed30c7`) in `/home/tp/projects/bex-w5`, and it conflicts with `main` in 9 files)
 
 ## Tasks (in order)
 
@@ -25,7 +25,7 @@
 ## Source + Goal linkage
 
 - **Source:** w5 brainstorm round 20, item 2, verified 2026-12-12 at `origin/main@dcfaac9296` against `lego/backend/internal/postgres/recovery.go:609-729`, `lego/operator/internal/controller/database_controller.go:524-583, 669-680`, `lego/backend/internal/postgres/access.go:428-510`, `lego/backend/internal/postgres/logical_replication.go:628-636`, `dashboard/src/features/databases/hooks/use-access-control.ts:119-138`, `dashboard/src/features/databases/pages/database-info-page.tsx:57-60`, and `dashboard/src/features/databases/components/access-control-panel.tsx:218-275`. Distinct from `w5/blocked/m384` t003, which concerns terminating live sessions of already-retired logins.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres recovery & credential security ([ADR009](../../../../docs/ADR009-postgresql-management.md)); closes behavioral defects under [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md#backups--pitr--recovery) (**Backups · PITR / recovery** and **Access control · users · pooler**).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres recovery & credential security ([ADR009](../../../docs/ADR009-postgresql-management.md)); closes behavioral defects under [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md#backups--pitr--recovery) (**Backups · PITR / recovery** and **Access control · users · pooler**).
 - **Expected outcome:** Customers can rotate credentials ([Render Credential Rotation](https://render.com/docs/postgresql-credentials)) and perform PITR recovery ([Render Backups & Recovery](https://render.com/docs/postgresql-backups)) without broken table permissions, invisible ghost logins, stranded rotations, wedged logical-replication teardown, or copying stale credentials from the Dashboard.
 - **Why now:** Credential rotation (`w5/m265`, `w8-routine/440`–`441`) and PITR (`w7/m453`, `w6/m731`–`m732`) shipped separately; their intersection breaks owner table access and leaks active non-owner logins on every recovered rotated database.
 - **Render parity included (`t005`):** Changes REST, GraphQL, MCP, Operator, and Dashboard credential and recovery behavior.
@@ -43,3 +43,16 @@
   1. `git pull --rebase origin main && git stash apply 4c9aed30c7`
   2. Mark `t001`–`t008` done (move into `done/`), move `.pm/w5/blocked/m1056/` to `.pm/w5/done/m1056/`, check `- [x] **m1056**` in `.pm/w5/README.md`, and run `python3 scripts/pm-board-validate.py` + `bash scripts/docs-links-validate.sh`.
   3. Commit, run `bash scripts/ship-gates.sh origin/main`, and push to `origin/main`.
+
+## Unblock 2026-12-20
+
+- **Affected:** `w5/m1056` (t001–t008).
+- **Source:** verified evidence at `origin/main@4aa0685ef9`, recorded through `/pm` before `/loopx w5`.
+- **Finding:** The gate was one pre-push gate run during which `origin/main` stayed quiet. It no longer has to be met. Since 2026-12-14 `scripts/ship-gates.sh` reuses a passing run's verdicts after a rebase: gate 2 compares the last passing backend tree with HEAD package by package (w35/m1118, `46f3c17265`), and gates 3, 5, 14 and 15 hash their complete input sets. Since `1bc50a282f` (2026-12-20) every suite runs at once, and the dashboard runs only the tests a push can reach. A rebase onto unrelated commits re-runs only the packages they touched, so a concurrent commit now has to land within minutes to force another rebase, not within 11–34 minutes. No ruling on pushing a rebased change was needed.
+- **Still to do:** the stash was made on `3ff0f9d63f` (2026-12-13). A three-way merge of it onto `4aa0685ef9` (`git merge-tree`) conflicts in 9 files: `dashboard/src/features/databases/components/__tests__/admin-only-controls.test.tsx`, `dashboard/src/features/databases/components/access-control-panel.tsx`, `dashboard/src/features/databases/hooks/use-access-control.ts`, `dashboard/src/features/databases/pages/database-info-page.tsx`, `docs/ADR009-postgresql-management.md`, `docs/ADR018/managed-postgres.md`, `lego/backend/internal/api/postgres_recovery_credentials_test.go`, `lego/backend/internal/postgres/recovery.go`, `lego/operator/internal/controller/database_controller.go`. It shares `access.go`, `recovery.go` and ADR018 with `w5/m1055`. Land one, then rebase the other onto it. `w5/m384` t003 starts after this lands.
+- **Next steps:**
+  1. `git stash apply 4c9aed30c7` on an up-to-date `main`. It is a three-way merge and also restores the stash's new files. Name it by hash: the `stash@{n}` indices move.
+  2. Resolve each conflict against the commits that landed since (`git log 3ff0f9d63f..origin/main -- <file>`), keeping their behaviour and this milestone's.
+  3. Re-run the milestone's own tests and the module suites the resume steps above name. Then close the tasks and move the milestone to `done/` as those steps say, run `bash scripts/ship-gates.sh origin/main`, and land.
+  4. Once the landing is on `main`, drop the stash: `git stash drop stash@{n}`, with `n` taken from `git stash list` for `loopx/w5/m1056`.
+- **Acceptance:** the milestone's definition of done holds on `main`, and `git stash list` no longer lists `loopx/w5/m1056`.

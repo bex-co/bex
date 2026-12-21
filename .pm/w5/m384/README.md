@@ -1,6 +1,6 @@
 # w5 · m384 — Round-24 hosting hardening: approve binds the plan it approves, a Grafana session ends soon after ops removal, a retired Postgres login's sessions end
 
-**Worker:** worker5 **Goal:** three defense-in-depth gaps from round 24's hosting hunt close: a Blueprint approval applies only the plan its caller saw, a removed ops member loses obs.bex.co within the hour, and retiring a Postgres login (or restoring past its retirement) ends what it could still do. **Status:** blocked (t001, t002, t004–t006 done and shipped; t003 part done; t003's session termination waits on a privileged-path decision, and t002's deployment check on the deploy)
+**Worker:** worker5 **Goal:** three defense-in-depth gaps from round 24's hosting hunt close: a Blueprint approval applies only the plan its caller saw, a removed ops member loses obs.bex.co within the hour, and retiring a Postgres login (or restoring past its retirement) ends what it could still do. **Status:** todo (t001, t002, t004–t006 done and shipped; t003 part done, its session termination now decided (C); t002's deployment check still due)
 
 ## Tasks (in order)
 
@@ -25,7 +25,7 @@ Total: **7 tasks, about 3h40m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w5/190](../../done/190.md), from security review round 24 ([ADR107](../../../../docs/ADR107-security-review-round24.md), hosting hardening notes). Promoted by `/loopx w5` on 2026-11-13: three parts, together over an hour, and the Postgres part needs a privileged SQL path that does not exist yet.
+- **Source:** inbox note [w5/190](../done/190.md), from security review round 24 ([ADR107](../../../docs/ADR107-security-review-round24.md), hosting hardening notes). Promoted by `/loopx w5` on 2026-11-13: three parts, together over an hour, and the Postgres part needs a privileged SQL path that does not exist yet.
 - **Evidence:** `apps/blueprint_onboarding.go` `ApproveBlueprint` approves `LatestBlueprintPlan` with no binding; `deploy/gitops/overlays/prod/values/grafana.values.yaml` sets 24h/8h session lifetimes (ADR088 §4); the operator retires a login declaratively (`database_controller.go` `managedRoles`: NOLOGIN, NULL password), which does not end its open sessions, and `postgres/recovery.go` restores to a point that may precede a retirement.
 - **Goal linkage:** Blueprints (ADR049), platform observability (ADR088), managed Postgres (ADR009); the security-review lineage (ADR107).
 - **Expected outcome:** each of the three gaps is closed with a test.
@@ -43,3 +43,12 @@ Total: **7 tasks, about 3h40m**.
 - **Still open in t003:** a restored owner keeps its backup-time password, since the operator's recovery bootstrap sets neither `owner` nor `secret`. Check on a cluster whether setting them makes CNPG reset the owner's password after recovery (blocked locally by the w5/m370 inotify gate).
 - **t002's deployment check:** after the next production deploy, confirm the Grafana break-glass login and basic auth are not reachable from the internet.
 
+## Unblock 2026-12-20
+
+- **Affected:** `w5/m384/t003` (and the DoD 2 deployment check left in t002).
+- **Source:** the user's standing instruction that agents take the open decisions on bex and continue, applied to the recommendation in § Findings above. The choice was put to the user on 2026-12-20 before `/loopx w5` and drew no objection. It is not recorded as the user's own pick.
+- **Decision: option C.** A superuser-owned `SECURITY DEFINER` function, installed by the operator in each managed database, ends the backends of bex-retired (`NOLOGIN`) roles only. bex-api calls it through its existing owner connection once a role is retired. It is the narrowest standing power of the three. A gives the tenant's owner `pg_signal_backend` over every non-superuser backend, replication connections included. B gives the operator a standing `pods/exec`. Render documents only the result: "The user and its credentials are removed immediately" ([postgresql-credentials](https://render.com/docs/postgresql-credentials)), so a retired login keeps no open session.
+- **Shape of the function:** `SECURITY DEFINER` with `SET search_path = pg_catalog`. It takes a role name, refuses one with `rolcanlogin`, a superuser, the database owner and CNPG's `streaming_replica`, and calls `pg_terminate_backend` on that role's `pg_stat_activity` rows only. `EXECUTE` is revoked from `PUBLIC` and granted to the owner alone. The operator installs it in every managed database, existing clusters included, and replaces it when its version comment differs. Finding the install path is part of t003, because the operator has no superuser connection today (§ Findings). For new and recovered clusters, look at CNPG's post-init SQL hooks. For existing clusters, use the narrowest path that works, and record which one was chosen and why. If no path reaches existing clusters, fall back to B, as § Findings recommends; never to A.
+- **Gates cleared:** the `w5/m370` inotify gate that held the restored-owner password check is closed (`w5/m370` is in `done/`).
+- **Sequence:** start after `w5/m1056` lands. It reworks `recovery.go`'s retired logins and `deleteUser`/`retireOwner` in `access.go`, the code this task calls from. `w6/285` (b) points here: retiring a non-owner credential as `NOLOGIN` instead of dropping it is not decided by this record.
+- **Next steps:** 1) the function and its operator install, with an envtest or real-Postgres test that a retired role's open session ends and that the function refuses a login role and the owner; 2) call it from `deleteUser`/`retireOwner` once the `NOLOGIN` projection is observed; 3) on a cluster, check whether setting the recovery bootstrap's `owner` and `secret` makes CNPG reset a restored owner's password, and record the result; 4) after the deploy that carries t002, the DoD 2 check that Grafana's break-glass login and basic auth are not reachable from the internet; then t007.
