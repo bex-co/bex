@@ -177,6 +177,15 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	if persisted.Spec.Recovery == nil || persisted.Spec.Recovery.SourceDatabase != db.Name || persisted.Spec.Recovery.TargetTime != "2026-09-10T00:00:00Z" {
 		t.Fatalf("wrong recovery intent: %+v", persisted.Spec.Recovery)
 	}
+	// w5/m1056: recovering a rotated source preserves the active default with a
+	// freshly minted password Secret while keeping databaseUser as the
+	// create-time owner and retiring the owner + prior deleted logins.
+	if persisted.Spec.DatabaseUser != owner || persisted.Spec.DefaultUser != "rotated" ||
+		len(persisted.Spec.Users) != 1 || persisted.Spec.Users[0].Name != "rotated" || !persisted.Spec.Users[0].OwnerPrivileges ||
+		!strings.HasPrefix(persisted.Spec.Users[0].SecretName, recovered.ID+"-user-") ||
+		!slices.Contains(persisted.Spec.DeletedUsers, owner) || !slices.Contains(persisted.Spec.DeletedUsers, "reader") {
+		t.Fatalf("recovered rotated spec = %+v", persisted.Spec)
+	}
 	// Render's Datadog recovery fields are judged: an unknown site and a key
 	// no Datadog key looks like are named 400s that never echo the key
 	// (w2/130, w6/m1097).

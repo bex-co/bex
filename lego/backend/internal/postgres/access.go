@@ -27,7 +27,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -332,14 +334,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	// generation id.
 	secretName := postgresUserSecretName(name, pw)
 	createdAt := metav1.NewTime(s.Now())
-	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: d.Namespace},
-		Type:       corev1.SecretTypeBasicAuth, // CNPG passwordSecret expects username/password
-		Data: map[string][]byte{
-			"username": []byte(role),
-			"password": []byte(pw),
-		},
-	}
+	sec := newPostgresUserSecret(d.Namespace, secretName, role, pw)
 	// Collected with the Database, as Render leaves no credential of a deleted
 	// database behind (w34/004); this also reaches a Secret whose CR patch
 	// below lost and whose cleanup failed.
@@ -426,7 +421,17 @@ func (s *Service) DeleteUser(ctx context.Context, name, role string) error {
 	return s.deleteUser(ctx, d, role)
 }
 
+// PostgresCredentialInUseCode is the 409 conflict code returned when a caller
+// attempts to delete a credential that is still referenced by active logical
+// replication (w5/m1056).
+const PostgresCredentialInUseCode = "POSTGRES_CREDENTIAL_IN_USE"
+
+// secretCleanupTimeout bounds best-effort Secret rollback/cleanup/ownerRef
+// calls that must survive a canceled request context after a CR write commits.
+const secretCleanupTimeout = 5 * time.Second
+
 func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role string) error {
+	var secretName string
 	err := s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
@@ -441,23 +446,36 @@ func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role 
 		if role == cur.Spec.DefaultUser {
 			return false, errDefaultCredential(role)
 		}
-		secretName := cur.Spec.Users[idx].SecretName
-		// Delete the credential first so a transient Secret deletion failure leaves
-		// spec.users intact and the whole revocation can be retried. If the later CR
-		// patch fails, retrying tolerates the already-absent Secret and completes the
-		// tombstone write.
-		if secretName != "" {
-			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: cur.Namespace}}
-			if err := s.Client.Delete(ctx, sec); err != nil && !apierrors.IsNotFound(err) {
-				return false, err
-			}
+		if err := checkCredentialNotInUseByLogicalReplication(cur, role); err != nil {
+			return false, err
 		}
+		// Consumers still read the previous default credential until the
+		// operator has written the new default's connection Secret onto
+		// status.secretName; retiring an owner-privileged or currently-served
+		// login now would strand them (w5/m1056).
+		if credentialBlockedByInFlightRotation(cur, cur.Spec.Users[idx]) {
+			return false, errRotationInProgress()
+		}
+		secretName = cur.Spec.Users[idx].SecretName
 		cur.Spec.Users = append(cur.Spec.Users[:idx], cur.Spec.Users[idx+1:]...)
-		cur.Spec.DeletedUsers = append(cur.Spec.DeletedUsers, role)
+		cur.Spec.DeletedUsers = core.AddString(cur.Spec.DeletedUsers, role)
 		return true, nil
 	})
 	if err != nil {
 		return err
+	}
+	// Delete the user's password Secret only AFTER the CR tombstone commits so
+	// a conflict/retry failure never leaves spec.users pointing at a deleted
+	// Secret (w5/m1056). Best-effort under WithoutCancel: the tombstone already
+	// instructs CNPG to retire the login (NOLOGIN, NULL password), and the
+	// Secret's ownerRef guarantees cleanup on Database deletion.
+	if secretName != "" {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretCleanupTimeout)
+		defer cancel()
+		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: d.Namespace}}
+		if delErr := client.IgnoreNotFound(s.Client.Delete(cleanupCtx, sec)); delErr != nil {
+			slog.WarnContext(ctx, "delete retired postgres user Secret after tombstone commit", "database", d.Name, "secret", secretName, "err", delErr)
+		}
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsDeleted)
 	return nil
@@ -495,10 +513,13 @@ func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owne
 		if owner == cur.Spec.DefaultCredential(cur.Name) {
 			return false, errDefaultCredential(owner)
 		}
+		if err := checkCredentialNotInUseByLogicalReplication(cur, owner); err != nil {
+			return false, err
+		}
 		// Consumers still read the owner until the operator has written the new
 		// default's connection Secret; retiring it now would strand them.
 		if cur.CurrentConnectionSecretName() != cur.ConnectionSecretName() {
-			return false, fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
+			return false, errRotationInProgress()
 		}
 		cur.Spec.DeletedUsers = append(cur.Spec.DeletedUsers, owner)
 		return true, nil
@@ -514,9 +535,57 @@ func errDefaultCredential(role string) error {
 	return fmt.Errorf("%w: user %q is the database's default credential; add a new credential before deleting it", core.ErrBadRequest, role)
 }
 
+func errRotationInProgress() error {
+	return fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
+}
+
+func credentialBlockedByInFlightRotation(cur *appv1alpha1.Database, u appv1alpha1.DatabaseUser) bool {
+	current := cur.CurrentConnectionSecretName()
+	if current == cur.ConnectionSecretName() {
+		return false
+	}
+	if u.OwnerPrivileges {
+		return true
+	}
+	return u.SecretName != "" && appv1alpha1.CredentialConnectionSecretName(cur.Name, u.SecretName) == current
+}
+
+func checkCredentialNotInUseByLogicalReplication(cur *appv1alpha1.Database, role string) error {
+	lr := cur.Spec.LogicalReplication
+	if lr == nil {
+		return nil
+	}
+	var usages []string
+	if lr.PublisherRole == role {
+		usages = append(usages, "publisher")
+	}
+	if lr.SubscriberRole == role {
+		usages = append(usages, "subscriber")
+	}
+	if len(usages) == 0 {
+		return nil
+	}
+	return core.NewConflictError(
+		PostgresCredentialInUseCode,
+		fmt.Sprintf("user %q is currently configured as the logical replication %s role; disable or switch logical replication before deleting it", role, strings.Join(usages, " and ")),
+		map[string]any{"role": role, "usages": usages},
+	)
+}
+
 func postgresUserSecretName(databaseName, password string) string {
 	digest := sha256.Sum256([]byte(password))
 	return fmt.Sprintf("%s-user-%x", databaseName, digest[:16])
+}
+
+func newPostgresUserSecret(namespace, secretName, role, password string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
+		Type:       corev1.SecretTypeBasicAuth, // CNPG passwordSecret expects username/password
+		Data: map[string][]byte{
+			"username": []byte(role),
+			"password": []byte(password),
+		},
+	}
 }
 
 func removePostgresUserTombstone(tombstones []string, role string) []string {

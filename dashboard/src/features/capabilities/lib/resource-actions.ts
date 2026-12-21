@@ -20,6 +20,7 @@ export const RESOURCE_ACTION_IDS = [
   // values, their changes and its delete. A service, a Postgres and a Key
   // Value report delete too (w4/724).
   "view_connection_info",
+  "manage_credentials",
   "update_ip_allow_list",
   "view_env_vars",
   "update_env_vars",

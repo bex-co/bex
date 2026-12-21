@@ -139,4 +139,40 @@ describe("useAccessControl createCredential", () => {
       await i18n.changeLanguage("en");
     }
   });
+
+  // w5/m1056: a raced protected-environment refusal on credential mutations
+  // reads Render's localized "This action is limited to admins." copy.
+  it("words a protected-environment refusal as admin-only in the user's language", async () => {
+    createCredentialMut.mockRejectedValue(
+      new CombinedGraphQLErrors({
+        data: null,
+        errors: [
+          {
+            message: "only workspace Admins can manage credentials",
+            extensions: { code: "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED" },
+          },
+        ],
+      }),
+    );
+    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    await act(async () => {
+      expect(await result.current.createCredential("rotated")).toBe(false);
+    });
+    expect(toastError).toHaveBeenLastCalledWith(
+      "This action is limited to admins.",
+    );
+
+    await i18n.changeLanguage("zh");
+    try {
+      const zh = renderHook(() => useAccessControl("dpg-1"));
+      await act(async () => {
+        expect(await zh.result.current.deleteCredential("old_cred")).toBe(
+          false,
+        );
+      });
+      expect(toastError).toHaveBeenLastCalledWith("此操作仅限管理员执行。");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
 });

@@ -529,37 +529,42 @@ func managedRoles(owner string, users []appv1alpha1.DatabaseUser, deletedUsers [
 	if owner == "" && len(users) == 0 && len(deletedUsers) == 0 {
 		return nil
 	}
-	roles := make([]any, 0, len(users)+len(deletedUsers)+1)
+	// Order matters for CloudNativePG role convergence (w5/m1056):
+	//   1. Retired non-owner logins first (login:false, disablePassword:true, no
+	//      inRoles) — creates roles absent at an earlier PITR targetTime and
+	//      revokes any memberships they held in the backup before another role
+	//      joins them, avoiding circular-membership errors.
+	//   2. Create-time owner second — inherits pg_monitor plus retired non-owner
+	//      logins when owner is the sole active default credential (no active
+	//      owner-privileged user), or pg_monitor alone once rotated/retired.
+	//   3. Active additional users last — each owner-privileged credential joins
+	//      owner, every retired non-owner login, and every earlier owner-privileged
+	//      credential, so every dependency already exists and the graph is strictly
+	//      acyclic at any PITR targetTime.
+	hasOwnerPrivUser := slices.ContainsFunc(users, func(u appv1alpha1.DatabaseUser) bool { return u.OwnerPrivileges })
+	retired, ownerRetired := retiredNonOwnerRoles(owner, users, deletedUsers)
+
+	roles := make([]any, 0, len(users)+len(retired)+1)
+	for _, name := range retired {
+		roles = append(roles, map[string]any{
+			"name": name, cnpgEnsure: cnpgPresent, "login": false, "disablePassword": true,
+		})
+	}
 	present := make(map[string]struct{}, len(users)+1)
 	if owner != "" {
 		present[owner] = struct{}{}
-		role := map[string]any{
-			"name":     owner,
-			cnpgEnsure: cnpgPresent,
-			"login":    true,
-			"createdb": true,
-			"inRoles":  []any{insightsMonitorRole},
-		}
-		// A tombstoned owner is Render's "deleted" original user: retired like
-		// any other login, but kept, with everything it owns.
-		if slices.Contains(deletedUsers, owner) {
-			role["login"], role["disablePassword"] = false, true
-			delete(role, "createdb")
-		}
-		roles = append(roles, role)
+		roles = append(roles, ownerManagedRole(owner, ownerRetired, hasOwnerPrivUser, retired))
 	}
 	// A credential with owner privileges also joins every earlier one and every
 	// retired login: whichever credential ran a migration owns its tables, and
 	// the next default must keep reaching them after that one is deleted.
 	// Joining only earlier credentials keeps the membership graph acyclic.
-	inherited := []any{}
+	inherited := make([]any, 0, 1+len(retired)+len(users))
 	if owner != "" {
 		inherited = append(inherited, owner)
 	}
-	for _, name := range deletedUsers {
-		if name != owner && !slices.ContainsFunc(users, func(u appv1alpha1.DatabaseUser) bool { return u.Name == name }) {
-			inherited = append(inherited, name)
-		}
+	for _, name := range retired {
+		inherited = append(inherited, name)
 	}
 	for _, u := range users {
 		if _, dup := present[u.Name]; dup {
@@ -574,23 +579,64 @@ func managedRoles(owner string, users []appv1alpha1.DatabaseUser, deletedUsers [
 			role["createdb"] = true
 			if len(inherited) > 0 {
 				role["inRoles"] = slices.Clone(inherited)
-				inherited = append(inherited, u.Name)
 			}
+			inherited = append(inherited, u.Name)
 		}
 		roles = append(roles, role)
 	}
-	// Tombstones retire the login. An active role wins over stale same-name
-	// tombstones left by older API versions, avoiding contradictory managed-role
-	// entries during recreation.
+	return roles
+}
+
+// retiredNonOwnerRoles is deletedUsers without the owner, blanks and
+// duplicates, and whether the owner itself is retired. An active role wins over
+// a stale same-name tombstone left by older API versions, avoiding
+// contradictory managed-role entries during recreation.
+func retiredNonOwnerRoles(owner string, users []appv1alpha1.DatabaseUser, deletedUsers []string) (retired []string, ownerRetired bool) {
+	skip := make(map[string]struct{}, len(users)+len(deletedUsers))
+	for _, u := range users {
+		skip[u.Name] = struct{}{}
+	}
 	for _, name := range deletedUsers {
-		if _, active := present[name]; active {
+		if name == "" {
 			continue
 		}
-		roles = append(roles, map[string]any{
-			"name": name, cnpgEnsure: cnpgPresent, "login": false, "disablePassword": true,
-		})
+		if name == owner {
+			ownerRetired = true
+			continue
+		}
+		if _, ok := skip[name]; ok {
+			continue
+		}
+		skip[name] = struct{}{}
+		retired = append(retired, name)
 	}
-	return roles
+	return retired, ownerRetired
+}
+
+// ownerManagedRole is the create-time owner's role. While it is still the
+// only default credential it joins the retired logins, so it keeps reaching
+// the tables they own.
+func ownerManagedRole(owner string, ownerRetired, hasOwnerPrivUser bool, retired []string) map[string]any {
+	inRoles := []any{insightsMonitorRole}
+	if !ownerRetired && !hasOwnerPrivUser {
+		for _, name := range retired {
+			inRoles = append(inRoles, name)
+		}
+	}
+	role := map[string]any{
+		"name":     owner,
+		cnpgEnsure: cnpgPresent,
+		"login":    true,
+		"createdb": true,
+		"inRoles":  inRoles,
+	}
+	// A tombstoned owner is Render's "deleted" original user: retired like
+	// any other login, but kept, with everything it owns.
+	if ownerRetired {
+		role["login"], role["disablePassword"] = false, true
+		delete(role, "createdb")
+	}
+	return role
 }
 
 // conditionReservedRolesIgnored records which reserved roles managedRoles left
@@ -1588,7 +1634,15 @@ func unobservedOperandPostgresql(cluster *unstructured.Unstructured) (map[string
 func (r *DatabaseReconciler) stampConnectionStatus(db *appv1alpha1.Database, host string, storageGB int32, backups databaseBackupIntent, connectionSecret string) {
 	db.Status.Host = host
 	db.Status.Port = pgPort
-	db.Status.SecretName = cmp.Or(connectionSecret, db.Status.SecretName, appv1alpha1.ApplicationSecretName(db.Name))
+	// When a brand-new database specifies a non-owner defaultUser (e.g. PITR
+	// recovery of a rotated source, w5/m1056), keep status.secretName empty
+	// rather than pointing consumers at the retired owner's "-app" Secret until
+	// CNPG reconciles defaultUser and its own connection Secret is written.
+	if connectionSecret != "" {
+		db.Status.SecretName = connectionSecret
+	} else if db.Status.SecretName == "" && (db.Status.Provisioned || db.Spec.DefaultUser == "") {
+		db.Status.SecretName = appv1alpha1.ApplicationSecretName(db.Name)
+	}
 	db.Status.AllocatedStorageGB = storageGB
 	db.Status.ObservedStorageGB = db.Spec.StorageGB
 	db.Status.ObservedGeneration = db.Generation
@@ -2141,11 +2195,33 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		db.Status.CurrentVersion = observed
 		db.Status.CurrentMinorVersion = clusterDataMinor(cluster, observed)
 	}
+	return r.settleDatabaseHealth(ctx, db, databaseReadinessState{
+		restarting:     restarting,
+		healthy:        healthy,
+		primaryHealthy: primaryHealthy,
+	}, poolerSecretPending, exportRequeue)
+}
+
+// settleDatabaseHealth settles a Database past its upgrade and restore
+// phases: Ready once nothing else holds it, otherwise the reason it waits.
+func (r *DatabaseReconciler) settleDatabaseHealth(
+	ctx context.Context,
+	db *appv1alpha1.Database,
+	st databaseReadinessState,
+	poolerSecretPending bool,
+	exportRequeue time.Duration,
+) (ctrl.Result, error) {
 	extensionsHeld, extensionsFailure := firstReadyHeldForExtensions(db)
-	if primaryHealthy && extensionsFailure != "" {
+	if st.primaryHealthy && extensionsFailure != "" {
 		return r.failFirstReady(ctx, db, extensionsFailure, exportRequeue)
 	}
-	if healthy && !extensionsHeld {
+	// Before a database with a non-owner defaultUser (such as a recovery of a
+	// rotated source, w5/m1056) first reports Ready/available, wait until CNPG
+	// reconciles that role and status.secretName names its connection Secret.
+	// Established databases (Status.Provisioned == true) stay Ready on the
+	// previous working credential during live rotations.
+	st.defaultCredentialHeld = !db.Status.Provisioned && db.Spec.DefaultUser != "" && db.Status.SecretName != db.ConnectionSecretName()
+	if st.healthy && !extensionsHeld && !st.defaultCredentialHeld {
 		if poolerSecretPending {
 			// CNPG creates source credentials after accepting its bootstrap
 			// spec. Hold off Ready until the derived pooler Secret exists;
@@ -2156,26 +2232,37 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		return r.settleDatabaseReady(ctx, db, exportRequeue)
 	}
 
-	reason, message, requeue := pendingReadiness(restarting, healthy, primaryHealthy)
+	reason, message, requeue := pendingReadiness(st)
 	if poolerSecretPending {
 		requeue = soonerRequeue(requeue, settleRequeue)
 	}
 	return r.settleDatabaseProvisioning(ctx, db, reason, message, soonerRequeue(requeue, exportRequeue))
 }
 
+type databaseReadinessState struct {
+	restarting            bool
+	healthy               bool
+	primaryHealthy        bool
+	defaultCredentialHeld bool
+}
+
 // pendingReadiness is the Ready condition's reason and message, and the
 // requeue, of a Database not Ready yet.
-func pendingReadiness(restarting, healthy, primaryHealthy bool) (reason, message string, requeue time.Duration) {
+func pendingReadiness(st databaseReadinessState) (reason, message string, requeue time.Duration) {
 	switch {
-	case restarting:
+	case st.restarting:
 		// Nothing watches the CNPG Pods for this reconciler, so poll the
 		// rollout closely: Ready returns within seconds of the last instance.
 		return "Restarting", "waiting for CloudNativePG to restart every instance", 3 * time.Second
-	case healthy:
+	case st.healthy && st.defaultCredentialHeld:
+		// Waiting for CNPG to reconcile spec.defaultUser into PostgreSQL and
+		// write its connection Secret before the database first reports Ready.
+		return string(appv1alpha1.DBPhaseProvisioning), "waiting for CloudNativePG to reconcile the default credential", defaultCredentialRequeue
+	case st.healthy:
 		// Only the managed extensions hold a healthy cluster here; the
 		// watched child reconciles as soon as CNPG reports.
 		return reasonInitializingExtensions, "waiting for CloudNativePG to install vector in the application database", 10 * time.Second
-	case primaryHealthy:
+	case st.primaryHealthy:
 		// The replica clusters are owned, so each one's readiness requeues
 		// this Database as CNPG reports it.
 		return string(appv1alpha1.DBPhaseProvisioning), "waiting for CloudNativePG to start every read replica", 10 * time.Second

@@ -15,10 +15,7 @@ import {
   skipPollWhenHidden,
 } from "@/common/lib/polling";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  hasGraphQLErrorCode,
-  mutationErrorMessage,
-} from "@/common/lib/graphql-error";
+import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 
 /**
@@ -117,7 +114,7 @@ export function useAccessControl(id: string) {
         toast.error(
           hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
             ? t("databases.fieldPhysicalNameReserved", { name })
-            : mutationErrorMessage(e, t("databases.accessCredentialError")),
+            : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t),
         );
         return false;
       }
@@ -137,9 +134,10 @@ export function useAccessControl(id: string) {
         return true;
       } catch (err) {
         toast.error(
-          mutationErrorMessage(
+          adminOnlyErrorMessage(
             err,
             t("databases.accessCredentialDeleteError", { name }),
+            t,
           ),
         );
         return false;

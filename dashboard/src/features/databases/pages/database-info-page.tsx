@@ -55,13 +55,14 @@ export function DatabaseInfoPage() {
         />
       </section>
       <section id="connection" className="scroll-mt-6">
-        {/* A revealed snapshot belongs to one publication and pooling state:
-            when a confirmed access change flips `public`, or a pool toggle
-            retires or mints the pooled URLs, remount so the old URLs are no
-            longer copyable and a fresh Reveal is required (w4/222, w2/m307).
-            Renames and status polls keep it. */}
+        {/* A revealed snapshot belongs to one publication, pooling and
+            default-credential state: when a confirmed access change flips
+            `public`, a pool toggle retires or mints the pooled URLs, or a
+            credential rotation changes `defaultUser`, remount so the old URLs
+            are no longer copyable and a fresh Reveal is required (w4/222,
+            w2/m307, w5/m1056). Renames and status polls keep it. */}
         <ConnectionInfoPanel
-          key={`${database.id}:${database.public}:${database.poolerEnabled}`}
+          key={`${database.id}:${database.public}:${database.poolerEnabled}:${database.defaultUser ?? ""}`}
           id={database.id}
           poolerEnabled={database.poolerEnabled}
         />
@@ -69,7 +70,10 @@ export function DatabaseInfoPage() {
       <section id="access-control" className="scroll-mt-6">
         <DeferredMount hashId={ACCESS_CONTROL_HASHES} minHeight={240}>
           <Suspense fallback={<CardSkeleton rows={3} />}>
-            <AccessControlPanel database={database} />
+            <AccessControlPanel
+              database={database}
+              onChanged={() => void refetch()}
+            />
           </Suspense>
         </DeferredMount>
       </section>

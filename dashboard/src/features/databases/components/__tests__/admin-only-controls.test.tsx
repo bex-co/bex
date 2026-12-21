@@ -15,6 +15,8 @@ import {
 
 const reveal = vi.fn();
 const saveAllowList = vi.fn();
+const createCredential = vi.fn();
+const deleteCredential = vi.fn();
 const conn = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 
 vi.mock("@/features/databases/hooks/use-connection-info", () => ({
@@ -30,15 +32,18 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
   useAccessControl: () => ({
     allowList: [{ cidrBlock: "203.0.113.0/24", description: "office" }],
     allowListPending: false,
-    credentials: [{ username: "app", default: true }],
+    credentials: [
+      { username: "orders_user", default: false },
+      { username: "app", default: true },
+    ],
     credentialsPending: false,
     loading: false,
     savingAllowList: false,
     creatingCredential: false,
     deletingCredential: false,
     saveAllowList,
-    createCredential: vi.fn(),
-    deleteCredential: vi.fn(),
+    createCredential,
+    deleteCredential,
   }),
 }));
 
@@ -47,6 +52,8 @@ const DATABASE = { id: "dpg-orders", databaseUser: "orders_user" };
 beforeEach(() => {
   reveal.mockReset();
   saveAllowList.mockReset();
+  createCredential.mockReset().mockResolvedValue(true);
+  deleteCredential.mockReset().mockResolvedValue(true);
   conn.error = undefined;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   adminOnlyAs("admin");
@@ -105,10 +112,10 @@ describe("a protected Postgres's admin-only controls", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(ADMIN_ONLY_REASON);
   });
 
-  it("disables the IP rules for a Developer, keeping the rules listed", async () => {
+  it("disables the IP rules and credentials for a Developer, keeping the rules listed", async () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} />);
+    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: "New CIDR block" }),
@@ -119,13 +126,32 @@ describe("a protected Postgres's admin-only controls", () => {
     const remove = screen.getByRole("button", { name: /remove 203.0.113.0/i });
     expect(remove).toBeDisabled();
     await user.click(remove);
+    // w5/m1056: credentials add/delete are also Admin-only in a protected env.
+    const credInput = screen.getByRole("textbox", {
+      name: "New credential username",
+    });
+    const addCred = screen.getByRole("button", {
+      name: "New default credential",
+    });
+    const deleteOldCred = screen.getByRole("button", {
+      name: "Delete orders_user",
+    });
+    expect(credInput).toBeDisabled();
+    expect(addCred).toBeDisabled();
+    expect(await tooltipOf(user, addCred)).toBe(ADMIN_ONLY_REASON);
+    expect(deleteOldCred).toBeDisabled();
+    expect(await tooltipOf(user, deleteOldCred)).toBe(ADMIN_ONLY_REASON);
+    await user.click(addCred);
+    await user.click(deleteOldCred);
     expect(saveAllowList).not.toHaveBeenCalled();
+    expect(createCredential).not.toHaveBeenCalled();
+    expect(deleteCredential).not.toHaveBeenCalled();
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeInTheDocument();
   });
 
-  it("keeps the IP rules for an Admin", async () => {
+  it("keeps the IP rules and credentials management for an Admin", async () => {
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} />);
+    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
     await user.type(
       screen.getByRole("textbox", { name: "New CIDR block" }),
       "198.51.100.0/24",
@@ -133,5 +159,18 @@ describe("a protected Postgres's admin-only controls", () => {
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(screen.getByRole("button", { name: "Save allowlist" }));
     expect(saveAllowList).toHaveBeenCalledTimes(1);
+    const addCred = screen.getByRole("button", {
+      name: "New default credential",
+    });
+    expect(addCred).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Delete orders_user" }),
+    ).toBeEnabled();
+    await user.type(
+      screen.getByRole("textbox", { name: "New credential username" }),
+      "admin_rot",
+    );
+    await user.click(addCred);
+    expect(createCredential).toHaveBeenCalledWith("admin_rot");
   });
 });

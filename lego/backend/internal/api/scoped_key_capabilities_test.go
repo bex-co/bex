@@ -356,25 +356,35 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 	t.Run("databaseActions", func(t *testing.T) {
 		allDB := map[string]bool{
 			core.ActionRestart: true, core.ActionSuspend: true, core.ActionResume: true,
-			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
+			core.ActionViewConnectionInfo: true, core.ActionManageCredentials: true, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
+		}
+		manageAndReadCredsDB := map[string]bool{
+			core.ActionRestart: true, core.ActionSuspend: true, core.ActionResume: true,
+			core.ActionViewConnectionInfo: true, core.ActionManageCredentials: false, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
 		}
 		noneDB := map[string]bool{
 			core.ActionRestart: false, core.ActionSuspend: false, core.ActionResume: false,
-			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
+			core.ActionViewConnectionInfo: false, core.ActionManageCredentials: false, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
 		}
 		manageOnlyDB := map[string]bool{
 			core.ActionRestart: true, core.ActionSuspend: true, core.ActionResume: true,
-			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
+			core.ActionViewConnectionInfo: false, core.ActionManageCredentials: false, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
 		}
 		credsOnlyDB := map[string]bool{
 			core.ActionRestart: false, core.ActionSuspend: false, core.ActionResume: false,
-			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
+			core.ActionViewConnectionInfo: true, core.ActionManageCredentials: false, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
+		}
+		credsManageOnlyDB := map[string]bool{
+			core.ActionRestart: false, core.ActionSuspend: false, core.ActionResume: false,
+			core.ActionViewConnectionInfo: false, core.ActionManageCredentials: true, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
 		}
 		roKey := newScopedKey("k-ro2-pg", "deploys:read", "postgres:read", "key_value:read", "env_groups:read")
 		assertOutcomes(t, "postgres:read", queryActions(t, roKey, "databaseActions", "id", db.Name), noneDB)
 		assertOutcomes(t, "postgres:read_write", queryActions(t, newScopedKey("k-pg-rw", "postgres:read_write"), "databaseActions", "id", db.Name), manageOnlyDB)
 		assertOutcomes(t, "postgres:read+creds:read", queryActions(t, newScopedKey("k-pg-creds", "postgres:read", "postgres_credentials:read"), "databaseActions", "id", db.Name), credsOnlyDB)
-		assertOutcomes(t, "postgres:read_write+creds:read", queryActions(t, newScopedKey("k-pg-all", "postgres:read_write", "postgres_credentials:read"), "databaseActions", "id", db.Name), allDB)
+		assertOutcomes(t, "postgres:read+creds:write", queryActions(t, newScopedKey("k-pg-creds-w", "postgres:read", "postgres_credentials:write"), "databaseActions", "id", db.Name), credsManageOnlyDB)
+		assertOutcomes(t, "postgres:read_write+creds:read", queryActions(t, newScopedKey("k-pg-all-ro-creds", "postgres:read_write", "postgres_credentials:read"), "databaseActions", "id", db.Name), manageAndReadCredsDB)
+		assertOutcomes(t, "postgres:read_write+creds:read_write", queryActions(t, newScopedKey("k-pg-all", "postgres:read_write", "postgres_credentials:read_write"), "databaseActions", "id", db.Name), allDB)
 		assertOutcomes(t, "All key", queryActions(t, allKey, "databaseActions", "id", db.Name), allDB)
 		assertOutcomes(t, "human", queryActions(t, human, "databaseActions", "id", db.Name), allDB)
 	})

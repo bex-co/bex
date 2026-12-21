@@ -188,7 +188,7 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 				for _, row := range result.Data[field] {
 					switch row.Action {
 					case core.ActionSuspend, core.ActionResume, core.ActionShell,
-						core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete,
+						core.ActionToggleMaintenanceMode, core.ActionManageCredentials, core.ActionUpdateIPAllowList, core.ActionDelete,
 						core.ActionAddDisk, core.ActionDeleteDisk, core.ActionRestoreDiskSnapshot:
 						seen++
 						if tc.wantReason == "" {
@@ -205,7 +205,9 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 					}
 				}
 				want := 4 // suspend, resume, update_ip_allow_list and delete
-				if field == "serverActions" {
+				if field == "databaseActions" {
+					want = 5 // plus manage_credentials (w5/m1056)
+				} else if field == "serverActions" {
 					want = 9 // plus shell, maintenance toggle, add_disk, delete_disk, restore_disk_snapshot
 				}
 				if seen != want {

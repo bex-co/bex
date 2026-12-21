@@ -27,11 +27,15 @@ import {
   generatedCredentialUsername,
   isReservedPostgresRole,
 } from "@/features/databases/lib/identifiers";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 export interface AccessControlPanelProps {
   database: Pick<DatabaseDetailView, "id" | "databaseUser">;
+  /** Called after a credential rotation, to re-read the page (w5/m1056). */
+  onChanged: () => void;
 }
 
 /**
@@ -41,10 +45,14 @@ export interface AccessControlPanelProps {
  * panel shape. The Connection Pool switch is General's and the pooled URLs
  * are Connections', as on Render (w6/m1096).
  */
-export function AccessControlPanel({ database }: AccessControlPanelProps) {
+export function AccessControlPanel({
+  database,
+  onChanged,
+}: AccessControlPanelProps) {
   const { t } = useTranslations();
   const access = useAccessControl(database.id);
-  // In a protected environment only an Admin changes the IP rules (w4/m594).
+  // In a protected environment only an Admin changes the IP rules or
+  // manages credentials (w4/m594, w5/m1056).
   const adminOnly = useAdminOnlyActions("database", database.id);
 
   return (
@@ -64,6 +72,8 @@ export function AccessControlPanel({ database }: AccessControlPanelProps) {
         <CredentialsSection
           access={access}
           databaseUser={database.databaseUser}
+          onChanged={onChanged}
+          disabledReason={adminOnly("manage_credentials")}
         />
       </CardContent>
     </Card>
@@ -140,11 +150,20 @@ function AllowListSection({
 function CredentialsSection({
   access,
   databaseUser,
+  onChanged,
+  disabledReason,
 }: {
   access: Access;
   databaseUser: string | null;
+  onChanged: () => void;
+  /** Why credentials may not be added or deleted now (w5/m1056). */
+  disabledReason: string | undefined;
 }) {
   const { t } = useTranslations();
+  const { denied: createDenied, reason: createReason } =
+    useCapabilityGate("canCreate");
+  const manageReason = createReason ?? disabledReason;
+  const manageDisabled = createDenied || disabledReason != null;
   const reservedId = useId();
   const [name, setName] = useState("");
   // Retiring a login breaks every client on it at once, so Delete asks first,
@@ -159,10 +178,14 @@ function CredentialsSection({
 
   // The username is optional, as on Render: left blank, one is generated
   // from the owner role, and the new row and the toast name it (w6/197).
+  // Re-reading the page updates General's User row and remounts Connections
+  // on the new defaultUser, so its old URLs (pooled ones too) need a fresh
+  // Reveal (w5/m1056).
   async function create() {
     const username = name.trim() || generatedCredentialUsername(databaseUser);
     if (await access.createCredential(username)) {
       setName("");
+      onChanged();
     }
   }
 
@@ -190,25 +213,27 @@ function CredentialsSection({
                 </Badge>
               ) : null}
             </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("databases.accessCredentialDelete", {
-                name: c.username,
-              })}
-              title={
-                c.default
-                  ? t("databases.accessCredentialDefaultLocked")
-                  : undefined
-              }
-              disabled={c.default}
-              onClick={() => {
-                setDoomed(c.username);
-                setConfirming(true);
-              }}
-            >
-              <Trash2 />
-            </Button>
+            <PermissionTooltip reason={c.default ? undefined : manageReason}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("databases.accessCredentialDelete", {
+                  name: c.username,
+                })}
+                title={
+                  c.default
+                    ? t("databases.accessCredentialDefaultLocked")
+                    : undefined
+                }
+                disabled={c.default || manageDisabled}
+                onClick={() => {
+                  setDoomed(c.username);
+                  setConfirming(true);
+                }}
+              >
+                <Trash2 />
+              </Button>
+            </PermissionTooltip>
           </li>
         ))}
       </ul>
@@ -222,21 +247,24 @@ function CredentialsSection({
           aria-label={t("databases.accessCredentialName")}
           aria-invalid={reserved}
           aria-describedby={reserved ? reservedId : undefined}
+          disabled={manageDisabled}
           className="max-w-xs"
         />
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void create()}
-          disabled={reserved || access.creatingCredential}
-        >
-          {access.creatingCredential ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <Plus />
-          )}
-          {t("databases.accessCredentialAdd")}
-        </Button>
+        <PermissionTooltip reason={manageReason}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void create()}
+            disabled={manageDisabled || reserved || access.creatingCredential}
+          >
+            {access.creatingCredential ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <Plus />
+            )}
+            {t("databases.accessCredentialAdd")}
+          </Button>
+        </PermissionTooltip>
       </div>
       {reserved ? (
         <p id={reservedId} role="alert" className="text-sm text-destructive">

@@ -1,19 +1,19 @@
 # w5 · m1056 — PITR recovery and credential rotation preserve owner table access, retire non-owner logins safely, and refresh Dashboard credentials
 
-**Worker:** worker5 **Goal:** Make Postgres PITR recovery work seamlessly after credential rotation (no broken table permissions or invisible ghost logins), harden `deleteUser` against rotation/Secret/logical-replication races, and refresh Dashboard credentials and capability gates after rotation. **Status:** todo (t001–t007 implemented and verified on 2026-12-13 but not on `main`: the change is in git stash `loopx/w5/m1056` (`4c9aed30c7`) in `/home/tp/projects/bex-w5`, and it conflicts with `main` in 9 files)
+**Worker:** worker5 **Goal:** Make Postgres PITR recovery work seamlessly after credential rotation (no broken table permissions or invisible ghost logins), harden `deleteUser` against rotation/Secret/logical-replication races, and refresh Dashboard credentials and capability gates after rotation. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Fix `Recover` / `recoveredRetirements` and operator `managedRoles` so recovered DBs preserve acyclic table ownership access after rotation and retire all non-default source logins (`NOLOGIN`, zero ghost logins) | 1h30m | — |
-| [t002](t002.md) | Harden `deleteUser` and `retireOwner` (`access.go`): enforce in-flight rotation guard (`409`), delete password Secrets only after optimistic CR tombstone commit, and refuse retiring active logical-replication roles (`409`) | 1h15m | — |
-| [t003](t003.md) | Refresh Dashboard metadata, ConnectionInfo, and pooled strings after credential rotation and wire `useCapabilityGate("canCreate")` + `adminOnly("manage_credentials")` on `CredentialsSection` across all 8 locales | 1h | — |
-| [t004](t004.md) | Add real-Postgres/CNPG recovery tests (rotated-user table access, `pg_dump`, ghost-login rejection), backend `deleteUser` concurrency/logical-rep tests, and Dashboard credential-rotation/capability tests | 45m | t001, t002, t003 |
-| [t005](t005.md) | Render parity | 25m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
-| [t008](t008.md) | Closeout | 15m | t006, t007 |
+| [t001](done/t001.md) | Fix `Recover` / `recoveredRetirements` and operator `managedRoles` so recovered DBs preserve acyclic table ownership access after rotation and retire all non-default source logins (`NOLOGIN`, zero ghost logins) — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Harden `deleteUser` and `retireOwner` (`access.go`): enforce in-flight rotation guard (`409`), delete password Secrets only after optimistic CR tombstone commit, and refuse retiring active logical-replication roles (`409`) — **DONE** | 1h15m | — |
+| [t003](done/t003.md) | Refresh Dashboard metadata, ConnectionInfo, and pooled strings after credential rotation and wire `useCapabilityGate("canCreate")` + `adminOnly("manage_credentials")` on `CredentialsSection` across all 8 locales — **DONE** | 1h | — |
+| [t004](done/t004.md) | Add real-Postgres/CNPG recovery tests (rotated-user table access, `pg_dump`, ghost-login rejection), backend `deleteUser` concurrency/logical-rep tests, and Dashboard credential-rotation/capability tests — **DONE** | 45m | t001, t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t006, t007 |
 
 ## Definition of done
 
@@ -25,7 +25,7 @@
 ## Source + Goal linkage
 
 - **Source:** w5 brainstorm round 20, item 2, verified 2026-12-12 at `origin/main@dcfaac9296` against `lego/backend/internal/postgres/recovery.go:609-729`, `lego/operator/internal/controller/database_controller.go:524-583, 669-680`, `lego/backend/internal/postgres/access.go:428-510`, `lego/backend/internal/postgres/logical_replication.go:628-636`, `dashboard/src/features/databases/hooks/use-access-control.ts:119-138`, `dashboard/src/features/databases/pages/database-info-page.tsx:57-60`, and `dashboard/src/features/databases/components/access-control-panel.tsx:218-275`. Distinct from `w5/blocked/m384` t003, which concerns terminating live sessions of already-retired logins.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres recovery & credential security ([ADR009](../../../docs/ADR009-postgresql-management.md)); closes behavioral defects under [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md#backups--pitr--recovery) (**Backups · PITR / recovery** and **Access control · users · pooler**).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres recovery & credential security ([ADR009](../../../../docs/ADR009-postgresql-management.md)); closes behavioral defects under [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md#backups--pitr--recovery) (**Backups · PITR / recovery** and **Access control · users · pooler**).
 - **Expected outcome:** Customers can rotate credentials ([Render Credential Rotation](https://render.com/docs/postgresql-credentials)) and perform PITR recovery ([Render Backups & Recovery](https://render.com/docs/postgresql-backups)) without broken table permissions, invisible ghost logins, stranded rotations, wedged logical-replication teardown, or copying stale credentials from the Dashboard.
 - **Why now:** Credential rotation (`w5/m265`, `w8-routine/440`–`441`) and PITR (`w7/m453`, `w6/m731`–`m732`) shipped separately; their intersection breaks owner table access and leaks active non-owner logins on every recovered rotated database.
 - **Render parity included (`t005`):** Changes REST, GraphQL, MCP, Operator, and Dashboard credential and recovery behavior.
@@ -56,3 +56,14 @@
   3. Re-run the milestone's own tests and the module suites the resume steps above name. Then close the tasks and move the milestone to `done/` as those steps say, run `bash scripts/ship-gates.sh origin/main`, and land.
   4. Once the landing is on `main`, drop the stash: `git stash drop stash@{n}`, with `n` taken from `git stash list` for `loopx/w5/m1056`.
 - **Acceptance:** the milestone's definition of done holds on `main`, and `git stash list` no longer lists `loopx/w5/m1056`.
+
+## Landing 2026-12-20
+
+- **Triage (`/loopx w5`): work.** On `origin/main@7d67734d27` none of the stash's code had landed (`recoveredRetirements` still copied only `spec.deletedUsers` and logical-replication roles; no `credentialBlockedByInFlightRotation`, `retiredNonOwnerRoles` or `manage_credentials`).
+- **Conflicts resolved** against what landed since 2026-12-13:
+  - `recovery.go` (w6/m1097 Datadog on recovery): the recovered default credential is set on the copy before `refuseDatadogRoleConflict`, so a rotated default named `datadog` refuses monitoring as the source does, and its Secret is created only after every gate. The Secret gets its owner reference before the Datadog key is written, so `rollbackCreate` collects it. New test: `TestRecoverRotatedDatadogDefaultRefusesMonitoringWithoutASecret` (it fails with the check moved back ahead of the credential).
+  - `database_controller.go` (pooler-Secret readiness hold): the default-credential hold and the pooler hold both apply before first `Ready`.
+  - Dashboard (w6/m1096 moved the pooled URLs into Connections and the pool switch into General): the Access control pooled reveal and its `resetPooled` are gone upstream, so the stash's pooled-state changes were dropped. `ConnectionInfoPanel` is keyed on `id:public:poolerEnabled:defaultUser`, so a rotation also hides revealed pooled URLs. `AccessControlPanel` takes `onChanged` again, which the Info page wires to `refetch`.
+  - ADR009 and ADR018 keep upstream's text and carry this milestone's records, reworded for the General and Connections cards.
+- **`/simplify`:** `managedRoles` helpers lost their conditional nil maps. `retiredNonOwnerRoles` uses one skip set for active users and duplicates, and `ownerManagedRole` builds its `inRoles` in one pass. The two first-Ready holds pushed `reconcileDatabaseReadiness` over gocyclo's 30, so its tail (extensions, default credential, pooler Secret, then Ready or the pending reason) is `settleDatabaseHealth`.
+- **Verified:** `lego/backend` `go test` of `internal/api`, `internal/core` and `internal/postgres` with `BEX_TEST_REQUIRE_DEPS=1` against `scripts/backend-test-deps.sh` (including `TestRecoveredRotatedRolesRealPostgresIntegration` on PostgreSQL 17 TLS), `make lint` and the operator controller suite (`go test ./internal/controller/` on envtest 1.37), and the dashboard's `yarn lint` plus the databases, capabilities and allowlist consumer tests. Mutation checks: the page test fails without `defaultUser` in the key, and the Datadog test fails without the reorder. Full suites ran through `bash scripts/ship-gates.sh origin/main` before the push.

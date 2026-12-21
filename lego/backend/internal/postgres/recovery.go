@@ -25,7 +25,9 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -33,15 +35,18 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/types/credpw"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -609,6 +614,11 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if version == "" {
 		version = srcVersion
 	}
+	owner := src.Spec.EffectiveDatabaseUser(src.Name)
+	recoveredDefault := src.Spec.DefaultUser
+	if recoveredDefault == owner {
+		recoveredDefault = ""
+	}
 	sourceBackupServerName := effectiveBackupServerName(src)
 	newDB := &appv1alpha1.Database{
 		// A recovered database belongs to the same workspace as its source, so it
@@ -617,7 +627,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 		Spec: appv1alpha1.DatabaseSpec{
 			Name:         req.Name,
 			DatabaseName: src.Spec.EffectiveDatabaseName(src.Name),
-			DatabaseUser: src.Spec.EffectiveDatabaseUser(src.Name),
+			DatabaseUser: owner,
 			Plan:         plan,
 			Version:      version,
 			// The restore must fit: the archive holds as much data as the
@@ -632,6 +642,30 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 				TargetTime:             req.TargetTime,
 			},
 		},
+	}
+	// When the source underwent credential rotation (spec.defaultUser != ""),
+	// carry that default role onto the recovered copy with a freshly minted
+	// password Secret (never reusing the source's Secret or password) while
+	// keeping spec.databaseUser as the create-time owner for CNPG
+	// bootstrap.recovery (w5/m1056). The operator projects defaultUser above
+	// [owner, retired...] so tables created by the owner and any rotated
+	// credential stay reachable with an acyclic membership graph at any
+	// targetTime, while retiring owner and every other non-default login.
+	// The Secret is written only once every gate below has passed.
+	var recoveredSecret *corev1.Secret
+	if recoveredDefault != "" {
+		pw, err := credpw.Generate()
+		if err != nil {
+			return PostgresView{}, err
+		}
+		secretName := postgresUserSecretName(newDB.Name, pw)
+		newDB.Spec.DefaultUser = recoveredDefault
+		newDB.Spec.Users = []appv1alpha1.DatabaseUser{{
+			Name:            recoveredDefault,
+			SecretName:      secretName,
+			OwnerPrivileges: true,
+		}}
+		recoveredSecret = newPostgresUserSecret(newDB.Namespace, secretName, recoveredDefault, pw)
 	}
 	if err := refuseDatadogRoleConflict(newDB, datadog); err != nil {
 		return PostgresView{}, err
@@ -664,7 +698,15 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err := s.RequirePlanBilling(ctx, tenantID, plan); err != nil {
 		return PostgresView{}, err
 	}
-	resourcemeta.Touch(newDB, s.Now())
+	now := s.Now()
+	resourcemeta.Touch(newDB, now)
+	if recoveredSecret != nil {
+		createdAt := metav1.NewTime(now)
+		newDB.Spec.Users[0].CreatedAt = &createdAt
+		if err := s.Client.Create(ctx, recoveredSecret); err != nil {
+			return PostgresView{}, err
+		}
+	}
 	// A recovery onto the free plan is a free create, held to the one-free
 	// rule (w4/m241) as CreatePostgres is: checked under the tenant lock with
 	// the write, and rolled back if a create that held no lock landed beside
@@ -673,7 +715,24 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, free, func() error {
 		return CreateResource(ctx, s.Base, tenantID, newDB)
 	}); err != nil {
+		if recoveredSecret != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretCleanupTimeout)
+			defer cancel()
+			if cleanupErr := client.IgnoreNotFound(s.Client.Delete(cleanupCtx, recoveredSecret)); cleanupErr != nil {
+				return PostgresView{}, errors.Join(err, fmt.Errorf("clean up unreferenced recovery credential Secret: %w", cleanupErr))
+			}
+		}
 		return PostgresView{}, err
+	}
+	if recoveredSecret != nil {
+		patchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretCleanupTimeout)
+		defer cancel()
+		orig := recoveredSecret.DeepCopy()
+		if err := controllerutil.SetOwnerReference(newDB, recoveredSecret, s.Client.Scheme()); err != nil {
+			slog.WarnContext(ctx, "set ownerReference on recovered postgres credential Secret", "database", newDB.Name, "secret", recoveredSecret.Name, "err", err)
+		} else if err := s.Client.Patch(patchCtx, recoveredSecret, client.MergeFrom(orig)); err != nil {
+			slog.WarnContext(ctx, "patch ownerReference on recovered postgres credential Secret", "database", newDB.Name, "secret", recoveredSecret.Name, "err", err)
+		}
 	}
 	// As on create: the key's Secret is owned by the new database.
 	if err := s.writeDatadogAPIKey(ctx, newDB, datadog); err != nil {
@@ -733,29 +792,45 @@ func recoveryPlanBelowSourceError(plan, sourcePlan string, allowed []string) err
 		map[string]any{"field": "plan", "plan": plan, "sourcePlan": sourcePlan, "minimumPlan": lowest})
 }
 
-// recoveredRetirements are the logins a recovered copy retires. A login
-// retired after the restore target comes back from the backup with its old
-// password; carrying the source's retirements puts them in the restored
-// Cluster's managed roles, which CNPG applies once the restored primary
-// starts (w5/m384, round 24). So do the source's logical-replication
-// credentials (w34/m543): the copy is a new database, not enabled, but the
-// backup restores the publisher role's REPLICATION and the subscriber role's
-// pg_create_subscription, which only its managed roles take away. Not the
-// owner: it is the restored instance's default credential, since the
-// source's added users are not carried, and CNPG already strips both from it
-// because the copy's spec enables nothing. spec.logicalReplication itself is
-// never carried.
+// recoveredRetirements are the logins a recovered copy retires (w5/m384,
+// w34/m543, w5/m1056). A login retired after the restore target — or any
+// non-default user still in src.Spec.Users — comes back from the backup with
+// its old password as an active LOGIN role unless the copy retires it in
+// spec.deletedUsers (which CNPG applies as NOLOGIN + NULL password once the
+// restored primary starts). Logical-replication roles are retired the same way
+// so REPLICATION and pg_create_subscription never survive on the copy.
+//
+// When src rotated off its create-time owner (src.Spec.DefaultUser != ""), the
+// recovered copy provisions that default credential as its sole active login
+// and retires the create-time owner alongside every other non-default login so
+// zero unexposed or ghost logins survive. Otherwise the create-time owner
+// remains the copy's default credential (and CNPG strips any
+// logical-replication privileges from it because the copy enables none).
 func recoveredRetirements(src *appv1alpha1.Database) []string {
-	retired := slices.Clone(src.Spec.DeletedUsers)
-	if lr := src.Spec.LogicalReplication; lr != nil {
-		retired = append(retired, lr.PublisherRole, lr.SubscriberRole)
-	}
 	owner := src.Spec.EffectiveDatabaseUser(src.Name)
+	keep := src.Spec.DefaultCredential(src.Name)
+	seen := make(map[string]struct{}, len(src.Spec.DeletedUsers)+len(src.Spec.Users)+3)
 	var out []string
-	for _, u := range retired {
-		if u != "" && u != owner && !slices.Contains(out, u) {
-			out = append(out, u)
+	add := func(u string) {
+		if u == "" || u == keep {
+			return
 		}
+		if _, dup := seen[u]; dup {
+			return
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	for _, u := range src.Spec.DeletedUsers {
+		add(u)
+	}
+	add(owner)
+	for _, u := range src.Spec.Users {
+		add(u.Name)
+	}
+	if lr := src.Spec.LogicalReplication; lr != nil {
+		add(lr.PublisherRole)
+		add(lr.SubscriberRole)
 	}
 	return out
 }

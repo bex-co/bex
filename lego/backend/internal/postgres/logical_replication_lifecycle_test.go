@@ -35,26 +35,28 @@ import (
 // logical_slots_pg_test.go.
 
 // A copy recovered from an enabled database starts not enabled (DoD 5):
-// no spec.logicalReplication, the source's publisher and subscriber
-// credentials retired (the backup restores their REPLICATION and
-// pg_create_subscription), the owner left as the copy's login, and none of
-// the settings the operator owns while a database publishes or is recovered.
+// no spec.logicalReplication, the source's publisher, subscriber, and every
+// other non-default login retired (the backup restores their LOGIN,
+// REPLICATION, and pg_create_subscription — w34/m543, w5/m1056), the owner
+// left as the copy's login when spec.defaultUser is empty, and none of the
+// settings the operator owns while a database publishes or is recovered.
 func TestRecoveredCopyIsNotEnabled(t *testing.T) {
+	wantAllNonOwner := []string{"leaked_login", "cdc_reader", "app_rotated"}
 	for _, tc := range []struct {
 		name string
 		lr   *appv1alpha1.DatabaseLogicalReplication
 		want []string
 	}{
-		{name: "never enabled", want: []string{"leaked_login"}},
+		{name: "never enabled", want: wantAllNonOwner},
 		{name: "a dedicated reader and a subscriber credential",
 			lr:   &appv1alpha1.DatabaseLogicalReplication{PublisherRole: "cdc_reader", Schemas: []string{"public"}, AllTables: true, SubscriberRole: "app_rotated"},
-			want: []string{"leaked_login", "cdc_reader", "app_rotated"}},
+			want: wantAllNonOwner},
 		{name: "the owner publishes and subscribes",
 			lr:   &appv1alpha1.DatabaseLogicalReplication{PublisherRole: "orders_owner", Schemas: []string{"public"}, SubscriberRole: "orders_owner"},
-			want: []string{"leaked_login"}},
+			want: wantAllNonOwner},
 		{name: "a retired login is named once",
 			lr:   &appv1alpha1.DatabaseLogicalReplication{PublisherRole: "leaked_login", Schemas: []string{"public"}},
-			want: []string{"leaked_login"}},
+			want: wantAllNonOwner},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, cl := newServicePostgresResources()

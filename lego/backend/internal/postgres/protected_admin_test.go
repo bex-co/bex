@@ -235,6 +235,10 @@ func TestActionCapabilities_CredentialsAndIPRulesAgreeWithTheVerbs(t *testing.T)
 			_, err := s.PostgresConnectionInfo(ctx, "dpg-orders")
 			return err
 		},
+		core.ActionManageCredentials: func(s *Service, ctx context.Context) error {
+			_, err := s.CreateCredential(ctx, "dpg-orders", "rotated_cap")
+			return err
+		},
 		core.ActionUpdateIPAllowList: func(s *Service, ctx context.Context) error {
 			_, err := s.SetIPAllowList(ctx, "dpg-orders", slices.Clone(newRules))
 			return err

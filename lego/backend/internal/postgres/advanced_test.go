@@ -825,7 +825,12 @@ func TestConcurrentCreateUserReturnsOnlyReferencedCredential(t *testing.T) {
 	}
 }
 
-func TestDeleteUserSecretFailureLeavesRevocationRetryable(t *testing.T) {
+// w5/m1056: DeleteUser deletes the password Secret only AFTER the CR tombstone
+// patch commits. A post-commit Secret delete failure does not roll back or fail
+// the already-committed revocation (CNPG retires the role immediately from the
+// tombstone, and ownerRef + operator deleteUserSecrets guarantee cleanup on
+// Database deletion).
+func TestDeleteUserPostCommitSecretFailurePreservesCommittedTombstone(t *testing.T) {
 	scheme := postgresResourceScheme()
 	secretName := "delete-retry-db-user-generation"
 	db := &appv1alpha1.Database{
@@ -836,12 +841,12 @@ func TestDeleteUserSecretFailureLeavesRevocationRetryable(t *testing.T) {
 		},
 	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "default"}}
-	failDelete := true
+	deleteCalls := 0
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, secret).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				if failDelete && obj.GetName() == secretName {
-					failDelete = false
+				if obj.GetName() == secretName {
+					deleteCalls++
 					return errors.New("transient Secret delete failure")
 				}
 				return c.Delete(ctx, obj, opts...)
@@ -850,19 +855,13 @@ func TestDeleteUserSecretFailureLeavesRevocationRetryable(t *testing.T) {
 	svc := &Service{Base: &core.Base{Client: cl, Namespace: "default"}}
 	ctx := context.Background()
 
-	if err := svc.DeleteUser(ctx, db.Name, "reporting"); err == nil {
-		t.Fatal("DeleteUser succeeded despite Secret deletion failure")
+	if err := svc.DeleteUser(ctx, db.Name, "reporting"); err != nil {
+		t.Fatalf("DeleteUser failed after committing tombstone: %v", err)
+	}
+	if deleteCalls != 1 {
+		t.Fatalf("Secret delete attempts = %d, want 1", deleteCalls)
 	}
 	var current appv1alpha1.Database
-	if err := cl.Get(ctx, client.ObjectKeyFromObject(db), &current); err != nil {
-		t.Fatal(err)
-	}
-	if len(current.Spec.Users) != 1 || len(current.Spec.DeletedUsers) != 0 {
-		t.Fatalf("failed delete changed Database: users=%v tombstones=%v", current.Spec.Users, current.Spec.DeletedUsers)
-	}
-	if err := svc.DeleteUser(ctx, db.Name, "reporting"); err != nil {
-		t.Fatalf("DeleteUser retry: %v", err)
-	}
 	if err := cl.Get(ctx, client.ObjectKeyFromObject(db), &current); err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +870,11 @@ func TestDeleteUserSecretFailureLeavesRevocationRetryable(t *testing.T) {
 	}
 }
 
-func TestDeleteUserPatchFailureRemainsRetryable(t *testing.T) {
+// w5/m1056: if the CR tombstone patch fails, DeleteUser must NOT have deleted
+// the user's password Secret yet, so spec.users never points at a missing
+// Secret; retrying once the patch succeeds commits the tombstone and then
+// deletes the Secret.
+func TestDeleteUserPatchFailurePreservesSecretUntilCommit(t *testing.T) {
 	scheme := postgresResourceScheme()
 	secretName := "patch-retry-db-user-generation"
 	db := &appv1alpha1.Database{
@@ -899,11 +902,14 @@ func TestDeleteUserPatchFailureRemainsRetryable(t *testing.T) {
 	if err := svc.DeleteUser(ctx, db.Name, "reporting"); err == nil {
 		t.Fatal("DeleteUser succeeded despite Database patch failure")
 	}
-	if err := cl.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("credential survived the first revocation attempt: %v", err)
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{}); err != nil {
+		t.Fatalf("password Secret was deleted before CR tombstone committed: %v", err)
 	}
 	if err := svc.DeleteUser(ctx, db.Name, "reporting"); err != nil {
-		t.Fatalf("DeleteUser retry after missing Secret: %v", err)
+		t.Fatalf("DeleteUser retry after patch recovery: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("password Secret survived after CR tombstone committed: %v", err)
 	}
 }
 

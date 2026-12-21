@@ -287,6 +287,13 @@ func (s *Service) databaseSecret(ctx context.Context, db *appv1alpha1.Database) 
 // core.ErrNotFound before CNPG has generated it. Unauthorized: the caller has
 // already authorized a sensitive read of db.
 func ConnectionSecret(ctx context.Context, c client.Reader, db *appv1alpha1.Database) (*corev1.Secret, error) {
+	// A recovered rotated database retires its create-time owner and serves a
+	// newly minted spec.defaultUser instead (w5/m1056). Before the operator
+	// projects that credential's Secret onto status.secretName, do not fall back
+	// to the retired "<id>-app" owner Secret.
+	if db.Spec.Recovery != nil && !db.Status.Provisioned && db.Spec.DefaultUser != "" && db.Status.SecretName == "" {
+		return nil, core.ErrNotFound
+	}
 	var sec corev1.Secret
 	// The connection Secret is created by CNPG beside its Cluster, so it lives
 	// in the Database CR's own namespace (ADR043 D8), not the shared one.

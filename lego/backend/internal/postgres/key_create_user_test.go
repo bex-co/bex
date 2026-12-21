@@ -262,6 +262,15 @@ func TestCredentialMutationsEnforceExportClass(t *testing.T) {
 	if _, err := svc.CreateCredential(ctxAs("dev-1"), "key-db", "rot_human"); err != nil {
 		t.Fatalf("human CreateCredential: %v", err)
 	}
+	// Simulate operator cutover to rot_human before retiring the previous
+	// owner-privileged default credential (w5/m1056).
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "key-db"}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Status.SecretName = db.ConnectionSecretName()
+	if err := cl.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.DeleteCredential(keyCallerCtx("key-dev"), "key-db", "rot_key"); err != nil {
 		t.Fatalf("attributed key DeleteCredential: %v", err)
 	}

@@ -76,6 +76,7 @@ const datastoreConsumers = [
           id: "dpg-source",
           databaseUser: "source_user",
         }}
+        onChanged={() => {}}
       />
     ),
   },

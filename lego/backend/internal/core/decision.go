@@ -170,6 +170,7 @@ const (
 	// their changes and its delete. Delete is also a service's, a Postgres's
 	// and a Key Value's row (w4/724).
 	ActionViewConnectionInfo = "view_connection_info"
+	ActionManageCredentials  = "manage_credentials"
 	ActionUpdateIPAllowList  = "update_ip_allow_list"
 	ActionViewEnvVars        = "view_env_vars"
 	ActionUpdateEnvVars      = "update_env_vars"

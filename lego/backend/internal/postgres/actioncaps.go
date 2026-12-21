@@ -96,7 +96,10 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	}
 	credentialsBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyPostgresCredentials)
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
-	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyPostgresManage)
+	createBase := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
+	manageCredentialsBase := keyGrant(createBase, core.KeyPostgresCredentialsManage)
+	manageCredentials, _ := core.RestrictedDecision(core.VerbManageCredentials, manageCredentialsBase, protected, admin)
+	create := keyGrant(createBase, core.KeyPostgresManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
 	// SetIPAllowList runs the update ladder, whose first read-only check is
 	// RefuseRecoveryFailed (checkUpdateFields) — ahead of the patch's own
@@ -111,6 +114,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
+		core.DecideAction(core.ActionManageCredentials, manageCredentials, ""),
 		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil

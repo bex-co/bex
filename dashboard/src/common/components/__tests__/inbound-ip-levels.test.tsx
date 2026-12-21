@@ -385,6 +385,7 @@ const postgresPanel = () => (
       id: "dpg-1",
       databaseUser: "db_user",
     }}
+    onChanged={() => {}}
   />
 );
 

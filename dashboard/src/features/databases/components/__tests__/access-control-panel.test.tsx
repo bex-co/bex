@@ -41,15 +41,20 @@ beforeEach(() => {
   credentialsPending = false;
 });
 
-function renderPanel(
-  overrides: Partial<AccessControlPanelProps["database"]> = {},
-) {
+function renderPanel({
+  onChanged = vi.fn(),
+  ...overrides
+}: Partial<AccessControlPanelProps["database"]> & {
+  onChanged?: () => void;
+} = {}) {
   const database = {
     id: "dpg-source",
     databaseUser: "shop_user",
     ...overrides,
   };
-  return render(<AccessControlPanel database={database} />);
+  return render(
+    <AccessControlPanel database={database} onChanged={onChanged} />,
+  );
 }
 
 // w5/m265: Render's Credentials section — a new credential becomes the
@@ -131,10 +136,11 @@ describe("AccessControlPanel credentials", () => {
     );
   });
 
-  it("creates a new default credential and clears the input, showing no password", async () => {
+  it("creates a new default credential, clears the input, and refreshes the page", async () => {
     createCredential.mockResolvedValue(true);
+    const onChanged = vi.fn();
     const user = userEvent.setup();
-    renderPanel();
+    renderPanel({ onChanged });
 
     const name = screen.getByRole("textbox", {
       name: "New credential username",
@@ -146,6 +152,7 @@ describe("AccessControlPanel credentials", () => {
 
     expect(createCredential).toHaveBeenCalledWith("rotated");
     expect(name).toHaveValue("");
+    expect(onChanged).toHaveBeenCalledOnce();
     // Render echoes no password; it is read through the connection info.
     expect(
       screen.queryByRole("button", { name: /copy/i }),
@@ -194,10 +201,11 @@ describe("AccessControlPanel credentials", () => {
     expect(createCredential.mock.calls[0][0]).toMatch(/^user_[0-9a-f]{6}$/);
   });
 
-  it("keeps the username recoverable on failure", async () => {
+  it("keeps the username recoverable and skips refresh on failure", async () => {
     createCredential.mockResolvedValue(false);
+    const onChanged = vi.fn();
     const user = userEvent.setup();
-    renderPanel();
+    renderPanel({ onChanged });
 
     const name = screen.getByRole("textbox", {
       name: "New credential username",
@@ -207,6 +215,44 @@ describe("AccessControlPanel credentials", () => {
       screen.getByRole("button", { name: "New default credential" }),
     );
     expect(name).toHaveValue("analytics");
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  // w5/m1056: a Viewer (canCreate: false) sees Add and non-default Delete
+  // controls disabled with a localized permission tooltip and sends nothing.
+  it("disables Add and non-default Delete credential controls for a Viewer with a tooltip", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false }),
+    );
+    credentials = [
+      { username: "dpg_x_user", default: false },
+      { username: "rotated", default: true },
+    ];
+    const user = userEvent.setup();
+    renderPanel();
+
+    const input = screen.getByRole("textbox", {
+      name: "New credential username",
+    });
+    const add = screen.getByRole("button", { name: "New default credential" });
+    const delOld = screen.getByRole("button", { name: "Delete dpg_x_user" });
+    expect(input).toBeDisabled();
+    expect(add).toBeDisabled();
+    expect(delOld).toBeDisabled();
+
+    await user.hover(add.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your role can’t make this change. Ask a workspace admin.",
+    );
+    await user.unhover(add.parentElement!);
+    await user.hover(delOld.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your role can’t make this change. Ask a workspace admin.",
+    );
+    await user.click(add);
+    await user.click(delOld);
+    expect(createCredential).not.toHaveBeenCalled();
+    expect(deleteCredential).not.toHaveBeenCalled();
   });
 
   // w4/m170: adding "postgres" wedged the database; say so before the click.

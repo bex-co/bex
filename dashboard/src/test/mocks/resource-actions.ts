@@ -13,6 +13,7 @@ const ACTIONS = [
   "cron_run_now",
   "cron_cancel_run",
   "toggle_maintenance_mode",
+  "manage_credentials",
   "update_ip_allow_list",
   "add_disk",
   "update_disk",
