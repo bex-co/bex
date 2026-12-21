@@ -1,13 +1,13 @@
 # w4 · m1208 — A brokered credential reaches a matching request on port 443 whatever the client does with proxy variables, as Render's egress gateway does
 
-**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** todo
+**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Prove on kind, with production's Cilium, that a policy `listener` hands a sandbox's TCP 443 to the broker, and pick the shape | 1h30m | — |
-| [t002](t002.md) | The broker takes a transparently redirected connection: identity, the SNI as its host, and no SNI | 1h | t001 |
+| [t001](done/t001.md) | Prove on kind, with production's Cilium, that a policy `listener` hands a sandbox's TCP 443 to the broker, and pick the shape — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | The broker takes a transparently redirected connection: identity, the SNI as its host, and no SNI — **DONE** | 1h | t001 |
 | [t003](t003.md) | Cluster and policies: Envoy config on, the broker listener, and the 443 redirect for every group sandbox | 1h15m | t001, t002 |
 | [t004](t004.md) | A kind check in CI that fails without the redirect | 1h | t003 |
 | [t005](t005.md) | The sandbox's proxy variables, the ADRs, the ledger row and the bex-sandboxes skill | 45m | t003 |
@@ -49,6 +49,35 @@ Total: **10 tasks, ~7h30m**.
 - **The fallback if the listener cannot do it.** A node-local transparent proxy (a DaemonSet on the sandbox pool) takes the connection with `TPROXY` on host netfilter, where `bpf.hostLegacyRouting=true` keeps Pod egress (the egress meter relies on that). It then forwards to the broker with a PROXY v2 header carrying the Pod address (`lego/types/proxyproto`). The broker trusts that header only from the DaemonSet's identity.
 - **Scope, as on Render.** Only port 443 matches, as Render's page says. Render asks a sandbox that was running before its group's first credential to suspend and resume, while bex applies a credential to running sandboxes at once (the ledger row). Redirecting every group sandbox's 443 keeps bex's behavior, and leaves out any per-group switch that a credential would have to flip.
 - **Load.** Every group sandbox's 443 traffic would then cross the broker. Today it carries only proxy clients, which most tools are (`curl`, `pip`, `npm`, `git`), under caps of 256 connections and 32 per Pod (`broker.go:45-46`) on two gateway replicas (`lego/operator/config/ssh/deployment.yaml:10`). t002 sizes the caps for passthrough, which is a plain copy.
+
+## What t001 found (2026-12-21, kind, Cilium 1.20.5 with production's flags plus `envoyConfig.enabled=true`)
+
+The cluster: three kind nodes with kube-proxy on, as on production (`kube-proxy-replacement=false`), and Cilium installed with `app-cluster.yml`'s flags (cluster-pool IPAM, WireGuard with node encryption, `bpf.hostLegacyRouting=true`, `l7Proxy=true`) plus `envoyConfig.enabled=true`. The control-plane node played the internet on `8.8.8.8` and `8.8.4.4` with an HTTPS echo, and CoreDNS answered two test names with them. A stand-in broker logged each CONNECT. Both are modes of `scripts/fixtures/sandbox-broker-matrix/main.go` (`https-echo`, `connect-log`). The policies were production's own from `deploy/gitops/base/tenant-node-egress.yaml`, and the shape below is `deploy/gitops/base/sandbox-credential-broker.yaml`.
+
+- **The listener takes the connection.** A `toPorts[].listener` rule on world TCP 443 hands an `allow-all` group sandbox's `curl --noproxy '*'` to the `CiliumClusterwideEnvoyConfig` listener. The policy verdict is `action redirect`, so for TCP 443 the rule wins over `sandbox-egress-allow-all`'s port-less CIDR allow. TCP 8443 still leaves directly. The listener's `tcp_proxy` `tunneling_config` sends `CONNECT credentialed.example.com:443` with `%DOWNSTREAM_REMOTE_ADDRESS%` (the Pod's address and port) and `%DOWNSTREAM_LOCAL_ADDRESS%` (`8.8.8.8:443`) as headers. Python's `http.client` goes the same way.
+- **Identity.** With Cilium's default for an Envoy config (original source address), the upstream SYN leaves as the Pod's address and port, and the gateway's SYN-ACK is handed to the sandbox's endpoint, which resets it: no proxy conntrack entry claims a reply from a destination that is not the original one (`cilium-dbg monitor`: `-> endpoint … SYN, ACK`, then `RST`). With `cec.cilium.io/use-original-source-address: "false"`, the upstream leaves from the sandbox node's Cilium internal address (`cilium_host`, the CiliumNode's `CiliumInternalIP`). That holds with the broker on another node and on the same node. Cilium still marks the connection with the sandbox's security identity: the gateway's ingress verdict names the sandbox's identity, so `sandbox-credential-broker-gateway-ingress` decides it as for a direct client, and its `host`/`remote-node` deny does not fire. The Pod's address therefore arrives only in the header, and t002's trust rule is that the TCP peer must be the internal address of the node running the Pod the header names.
+- **A port of its own.** On `:8087`, the connection is dropped at the gateway's ingress until that policy admits 8087 for the same sandbox selector. It is never checked against the sandbox's own egress policy, so no sandbox policy needs to admit 8087, and a sandbox that dials 8087 itself is refused by its egress policy.
+- **No SNI.** `curl --noproxy '*' -k https://8.8.8.8/` arrives as `CONNECT -:443` (Envoy writes an empty operator as `-`), with the original destination in the header.
+- **`allow-list` merges.** The per-sandbox policy's 443 rule takes `listener` beside `serverNames`: Cilium's validation allows it, the parser becomes `crd`, and Cilium still checks the SNI on the custom listener. A listed name reaches the broker. A learned address with no SNI or with another name is reset before the broker. An address no listed name resolved to is dropped, so `toFQDNs` stays the L3 bound. With `listener` alone the SNI check is gone (every name reaches the broker), so the shape keeps both.
+- **Nothing else changes.** The broker's own connection out is not redirected (it is not a sandbox), so nothing loops. A `deny-all` sandbox still resolves and reaches nothing, and an `allow-all` sandbox without `bex.co/sandbox-group` still leaves directly.
+- **gVisor** did not run in kind. The redirect happens at the Pod's veth, outside the guest, so t006 on production's gVisor pool is the gVisor proof.
+
+Reproduce: create the cluster and Cilium as `scripts/verify-egress-gateway.sh` does (kube-proxy on, the flags above), run `sandbox-broker-fixture https-echo` with host networking on the control-plane node holding `8.8.8.8/32`, and run `sandbox-broker-fixture connect-log :8087` as a Pod labelled `app.kubernetes.io/name: bex-ssh-gateway` under the `bex-ssh-gateway` ServiceAccount in `bex-system`, behind a Service exposing 8087. Then apply the four sandbox policies from `tenant-node-egress.yaml` and `sandbox-credential-broker.yaml`, label client Pods as sandboxes (`app.bex.co/regime: sandbox`, `bex.co/egress`, `bex.co/sandbox-group`, `bex.co/sandbox-id`), and `curl --noproxy '*'` from them. t004 turns this into `scripts/verify-sandbox-transparent-broker.sh`.
+
+**The real broker on the same cluster (2026-12-21, after t002).** `lego/backend/cmd/sandbox-broker-matrix` runs the broker's two entries with the same Pod resolver, node lists and lookup client as bex-ssh-gateway. A stand-in serves the lookup (`sandbox-broker-fixture lookup`), since ssh-gateway itself needs the control-plane database. With the repository's `sandbox-credential-broker.yaml` and `sandbox-credential-broker-gateway-ingress` applied, from an `allow-all` group sandbox in `tea-matrix-sandbox`:
+
+- `curl --noproxy '*'` and Python's `http.client` both reached the echo with the `header` credential injected.
+- The uncredentialed host showed the echo's own issuer.
+- `-k https://8.8.8.8/` passed through.
+- The sandbox's own connection to `:8087` timed out at its egress policy.
+- The proxy entry still injected.
+- The metric read `entry="transparent"` twice injected and twice passthrough, and `entry="proxy"` once injected.
+
+The peer was the worker's `CiliumInternalIP`, placed through the API server's CiliumNode list. **For t004 and t006:** a request receives one credential, the earliest-created that matches (ADR122 D5), so a `header` and a `query` credential on one host both show only on requests that each matches alone (give them different `paths`, for example `/anything/h/**` and `/anything/q/**`). The definition of done's "shows both injected" means one request each.
+
+## Rollout order (t002–t003)
+
+The broker's `:8087`, the gateway's port and policies, `list` on CiliumNodes and `envoyConfig.enabled` in `app-cluster.yml` change nothing a sandbox sees, and they ship first. `deploy/gitops/base/sandbox-credential-broker.yaml` (the Envoy config and the `allow-all` redirect) stays out of `kustomization.yaml` until production runs that broker and its Cilium reads Envoy configs. Listing it sooner would send every group sandbox's HTTPS to a listener or a port that does not exist yet. The `allow-list` listener in `sessionegress` and the `bex-api-sandbox-egress` grammar for it ship with that listing: bex-api's image is pinned after Argo applies the Envoy config, so the order holds.
 
 ## Source + Goal linkage
 

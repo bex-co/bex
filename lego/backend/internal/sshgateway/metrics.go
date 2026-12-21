@@ -175,8 +175,8 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"direction"}),
 		sandboxBrokerRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sandbox_broker_requests_total",
-			Help: "Sandbox credential broker requests (w2/m534) by closed outcome: injected, passthrough, denied, or error. Zero host, path, secret, or sandbox labels.",
-		}, []string{"outcome"}),
+			Help: "Sandbox credential broker requests (w2/m534) by entry (proxy: a client that honors HTTPS_PROXY; transparent: a TCP 443 connection Cilium's Envoy redirected, w4/m1208) and closed outcome: injected, passthrough, denied, or error. Zero host, path, secret, or sandbox labels.",
+		}, []string{"entry", "outcome"}),
 		sandboxBrokerOverlaps: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sandbox_broker_overlaps_total",
 			Help: "Sandbox credential broker requests where multiple enabled credentials matched and the earliest-created one was injected.",
@@ -418,10 +418,11 @@ func (m *Metrics) EgressProxyBytes(direction string, n int64) {
 }
 
 // SandboxBrokerRequest records one sandbox credential broker outcome
-// ("injected", "passthrough", "denied", or "error"). Closed labels only.
-func (m *Metrics) SandboxBrokerRequest(outcome string) {
+// ("injected", "passthrough", "denied", or "error") on its entry ("proxy" or
+// "transparent"). Closed labels only.
+func (m *Metrics) SandboxBrokerRequest(entry, outcome string) {
 	if m != nil {
-		m.sandboxBrokerRequests.WithLabelValues(outcome).Inc()
+		m.sandboxBrokerRequests.WithLabelValues(entry, outcome).Inc()
 	}
 }
 

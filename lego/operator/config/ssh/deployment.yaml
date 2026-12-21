@@ -238,6 +238,19 @@ spec:
               value: "256"
             - name: BEX_SANDBOX_BROKER_MAX_CONNS_PER_POD
               value: "32"
+            # The broker's transparent entry (w4/m1208, ADR122 D6): a group
+            # sandbox's TCP 443 connections, which Cilium's Envoy takes from
+            # the datapath whatever the client does with HTTPS_PROXY and
+            # tunnels here as CONNECT <SNI>:443. Only Envoy reaches :8087, from
+            # the node's Cilium internal address and with the sandbox's own
+            # identity; no sandbox policy admits the port. Every group
+            # sandbox's HTTPS crosses it, hence caps above the proxy's.
+            - name: BEX_SANDBOX_BROKER_TRANSPARENT_ADDR
+              value: ":8087"
+            - name: BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS
+              value: "1024"
+            - name: BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_POD
+              value: "128"
             # Agent-session conversation transport (ADR047 D9, w3/m43). A
             # browser-facing plain-HTTP SSE listener Traefik terminates TLS onto:
             # the edge path-routes api.bex.co/v1/agent-sessions/{id}/stream here
@@ -283,6 +296,9 @@ spec:
               protocol: TCP
             - name: sandbox-broker
               containerPort: 8086
+              protocol: TCP
+            - name: sbx-transparent
+              containerPort: 8087
               protocol: TCP
           # /readyz fails from SIGTERM on, so a terminating pod is no Service
           # endpoint at all while it still accepts for BEX_SSH_ACCEPT_WINDOW;

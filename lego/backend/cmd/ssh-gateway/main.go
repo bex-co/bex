@@ -640,6 +640,15 @@ func main() {
 				server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
 				server.IdleTimeout = 2 * time.Minute
 			}))
+		// The broker's transparent entry (w4/m1208, ADR122 D6): the TCP 443
+		// connections Cilium's Envoy takes from group sandboxes, whatever
+		// their clients do with HTTPS_PROXY. Only Envoy reaches it, with the
+		// sandbox's identity; no sandbox policy admits the port itself.
+		drainers = append(drainers, startAuxListener("sandbox credential broker transparent", "sandbox credential broker (transparent)", env.Or("BEX_SANDBOX_BROKER_TRANSPARENT_ADDR", ":8087"), sandboxBroker.TransparentHandler(), sessionCtx, stop, metrics,
+			func(server *http.Server) {
+				server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
+				server.IdleTimeout = 2 * time.Minute
+			}))
 	}
 	// Agent-session conversation listener (ADR047 D9, w3/m43). Browser-facing via
 	// the platform edge, which path-routes api.bex.co/v1/agent-sessions/{id}/stream
@@ -817,6 +826,14 @@ func auxListenerCaps(name string) (global, perSource int) {
 	case "sandbox credential broker":
 		global = intEnv("BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS", 512)
 		perSource = intEnv("BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS_PER_SOURCE", 64)
+	case "sandbox credential broker transparent":
+		// Held for a tunnel's whole life, so the cap sits above the broker's
+		// own transparent limiter. Every connection comes from a node's Cilium
+		// proxy, one source for all of that node's sandboxes, so the source
+		// cap equals the global one and the per-Pod cap is the broker's.
+		global = intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_PREAUTH_CONNS",
+			intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", sandboxbroker.DefaultTransparentMaxConns)+64)
+		perSource = global
 	}
 	return global, perSource
 }
@@ -1174,6 +1191,15 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		Limits: sshgateway.NewSessionLimiter(
 			intEnv("BEX_SANDBOX_BROKER_MAX_CONNS", 256),
 			intEnv("BEX_SANDBOX_BROKER_MAX_CONNS_PER_POD", 32),
+		),
+		// The transparent entry (w4/m1208): a connection's peer must be the
+		// Cilium internal address of the node running the Pod it names
+		// (cluster-wide list on CiliumNodes in bex-ssh-apps-rbac.yaml). It
+		// carries every group sandbox's TCP 443, so it has caps of its own.
+		Interceptors: &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
+		TransparentLimits: sshgateway.NewSessionLimiter(
+			intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", sandboxbroker.DefaultTransparentMaxConns),
+			intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_POD", sandboxbroker.DefaultTransparentMaxConnsPerPod),
 		),
 		DenyPrefixes: prefixesEnv("BEX_SANDBOX_BROKER_DENY_CIDRS"),
 		// Neither the passthrough tunnel nor a terminated (credentialed)

@@ -33,6 +33,11 @@
 #      gateway's Pod to its own node's public address stays on that host, so
 #      without the list a sandbox could reach the node's host-network services
 #      through the broker. Node addresses, labels and taints are not secrets.
+#      Beside it, `list` on CiliumNodes (w4/m1208): the broker's transparent
+#      entry (:8087) takes a sandbox Pod's address from Cilium's Envoy only
+#      when the connection comes from the Cilium internal address of the node
+#      that runs the Pod, which only a CiliumNode records. A CiliumNode holds
+#      that node's addresses, Pod CIDRs and health endpoint, no secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -93,6 +98,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["nodes"]
+    verbs: ["list"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnodes"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

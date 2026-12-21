@@ -57,6 +57,9 @@ type SandboxPod struct {
 	SandboxID string
 	GroupID   string
 	Labels    map[string]string
+	// NodeName is the node the Pod runs on. The transparent entry accepts a
+	// connection for the Pod only from that node's Cilium proxy (ADR122 D6).
+	NodeName string
 }
 
 // PodResolver resolves a TCP source IP to a verified /v1/sandboxes Pod.
@@ -162,6 +165,7 @@ func (r *KubeSandboxPodResolver) ResolveSandboxPod(ctx context.Context, sourceIP
 		if err == nil && isLivePodAtIP(pod, sourceIP) {
 			verified, authErr := AuthorizeSandboxPod(pod.Namespace, pod.Name, string(pod.UID), pod.Labels)
 			if authErr == nil {
+				verified.NodeName = pod.Spec.NodeName
 				return verified, nil
 			}
 			// Pod at that IP is live but not a valid /v1/sandboxes pod (e.g.
@@ -240,6 +244,7 @@ func (r *KubeSandboxPodResolver) scanNamespaces(ctx context.Context, namespaces 
 					continue
 				}
 				verified, authErr := AuthorizeSandboxPod(namespace, p.Name, string(p.UID), p.Labels)
+				verified.NodeName = p.Spec.NodeName
 				mu.Lock()
 				if authErr != nil {
 					denied = true

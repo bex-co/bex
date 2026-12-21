@@ -164,8 +164,9 @@ fi
 API_IP=$(node_ip "$CP")
 helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
 helm repo update cilium >/dev/null
-# ADR125 D9: production's flags (app-cluster.yml) plus the four the egress
-# gateway needs. kind nodes have one NIC, so devices is left to detection.
+# ADR125 D9: production's flags (app-cluster.yml, envoyConfig included since
+# w4/m1208) plus the four the egress gateway needs. kind nodes have one NIC, so
+# devices is left to detection.
 helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
   --namespace kube-system --version 1.20.5 \
   --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
@@ -175,6 +176,7 @@ helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
   --set encryption.nodeEncryption=true \
   --set bpf.hostLegacyRouting=true --set bpf.masquerade=true \
   --set egressGateway.enabled=true --set l7Proxy=true \
+  --set envoyConfig.enabled=true \
   --set operator.replicas=1 --wait --timeout 10m
 k wait node --all --for=condition=Ready --timeout=5m
 k -n kube-system rollout status daemonset/cilium --timeout=5m

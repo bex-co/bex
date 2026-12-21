@@ -333,6 +333,10 @@ jobs:
       # bpf.hostLegacyRouting keeps pod egress on the host netfilter path after
       # Cilium policy. The outbound meter attaches at POST_ROUTING there so denied
       # traffic is excluded while the original pod source address is still visible.
+      # envoyConfig.enabled lets the agents read CiliumClusterwideEnvoyConfig: a
+      # policy redirects a group sandbox's TCP 443 to such a listener in
+      # cilium-envoy, which tunnels it to the credential broker, so a client that
+      # ignores HTTPS_PROXY still gets its brokered credential (w4/m1208, ADR122 D6).
       - name: install Cilium (CNI)
         run: |
           # devices/direct-routing-device pinned to the CAPH private interface
@@ -367,6 +371,7 @@ jobs:
             --set encryption.nodeEncryption=true \
             --set bpf.hostLegacyRouting=true \
             --set l7Proxy=true \
+            --set envoyConfig.enabled=true \
             --set devices=enp7s0 \
             --set extraConfig.direct-routing-device=enp7s0 \
             --set 'operator.nodeSelector.node-role\.kubernetes\.io/control-plane='

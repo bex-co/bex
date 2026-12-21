@@ -37,6 +37,10 @@ spec:
     # w2/m534-m535) flow in the opposite direction: sandbox-regime Pods call
     # the gateway, which verifies direct source Pod IP + immutable labels
     # (narrowed further by Cilium ingress policies in tenant-node-egress.yaml).
+    # The broker's transparent entry (:8087, w4/m1208) is reached by Cilium's
+    # Envoy on a group sandbox's behalf, with the sandbox's own identity, so
+    # the same selector admits it; the gateway binds the connection to the Pod
+    # only when it comes from the node's Cilium internal address.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -49,4 +53,6 @@ spec:
         - port: 8085
           protocol: TCP
         - port: 8086
+          protocol: TCP
+        - port: 8087
           protocol: TCP

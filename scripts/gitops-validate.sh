@@ -1188,12 +1188,14 @@ fi
 # List (core.AuthorizeApp / appNamespaceByName) — the same pattern and
 # justification as bex-api. The gateway's only other cluster-wide grant is
 # list on Nodes: the sandbox credential broker refuses every node address on
-# every port (w8-routine/449). Nothing else: no Secrets (checked above), no
+# every port (w8-routine/449), and list on CiliumNodes: its transparent entry
+# binds a connection to a Pod only from the Cilium internal address of the
+# Pod's node (w4/m1208). Nothing else: no Secrets (checked above), no
 # pods, no pods/exec — the sensitive verbs stay namespaced via the per-tenant
 # bex-tenant-ssh-gateway binding and must never widen to cluster scope.
 ssh_cluster_role_rules="$(yq -N '. | select(.kind == "ClusterRole") | .rules[] | [.apiGroups | join(","), .resources | join(","), .verbs | sort | join(",")] | join("|")' "$SSH_RBAC" | sed '/^$/d')"
-if [ "$ssh_cluster_role_rules" != $'app.bex.co|apps|get,list,watch\n|nodes|list' ]; then
-  echo "FAIL: SSH gateway ClusterRoles may grant only read-only Apps (get,list,watch) and list on Nodes; got '$ssh_cluster_role_rules'" >&2
+if [ "$ssh_cluster_role_rules" != $'app.bex.co|apps|get,list,watch\n|nodes|list\ncilium.io|ciliumnodes|list' ]; then
+  echo "FAIL: SSH gateway ClusterRoles may grant only read-only Apps (get,list,watch), list on Nodes and list on CiliumNodes; got '$ssh_cluster_role_rules'" >&2
   fail=1
 fi
 # bex-api reads the sandbox storage meter's Zot credentials (w22/m321): exactly
@@ -1240,11 +1242,13 @@ fi
 # Traefik reaches 2222 (native SSH) + 8080 (Browser Web Shell); monitoring
 # scrapes 9090; sandbox-regime namespaces reach only ADR047/ADR062's source-Pod-
 # bound Git/model credential listeners on 8082/8084, the full-tier egress proxy
-# on 8085 (w10/m19), and the sandbox credential broker on 8086 (w2/m535).
+# on 8085 (w10/m19), and the sandbox credential broker on 8086 (w2/m535) and
+# its transparent entry on 8087, which Cilium's Envoy reaches with a group
+# sandbox's own identity (w4/m1208).
 # Enumerate every port per rule so a stray added port can't slip past a
 # ports[0]-only check.
 ssh_ingress="$(yq -N '.spec.ingress[] | [(.from[0].namespaceSelector.matchLabels."kubernetes.io/metadata.name" // .from[0].namespaceSelector.matchLabels."app.bex.co/regime"), (.ports | map(.port | tostring) | join(","))] | join(":")' lego/operator/config/ssh/networkpolicy.yaml)"
-if [ "$ssh_ingress" != $'traefik:2222,8080\nmonitoring:9090\nsandbox:8082,8084,8085,8086' ]; then
+if [ "$ssh_ingress" != $'traefik:2222,8080\nmonitoring:9090\nsandbox:8082,8084,8085,8086,8087' ]; then
   echo "FAIL: SSH gateway ingress must remain Traefik SSH+shell + monitoring metrics + sandbox Git/model credential + egress-proxy + sandbox-broker hops only" >&2
   fail=1
 fi
@@ -2514,6 +2518,14 @@ if [ -f "$EGRESS" ]; then
   echo "==> sandbox Cilium DNS/FQDN/SNI and lifecycle-server egress boundaries"
   grep -qF -- '--set l7Proxy=true' .github/workflows/app-cluster.yml \
     || { echo "FAIL: sandbox TLS SNI policy requires Cilium l7Proxy=true at cluster bootstrap" >&2; fail=1; }
+  # The credential broker's transparent entry (w4/m1208, ADR122 D6) is a
+  # CiliumClusterwideEnvoyConfig listener a policy redirects a group sandbox's
+  # TCP 443 to; Cilium reads such configs only with envoyConfig.enabled, in
+  # production and in the kind matrices that mirror its flags.
+  for cilium_install in .github/workflows/app-cluster.yml scripts/verify-egress-gateway.sh scripts/verify-egress-meter.sh; do
+    grep -qF -- '--set envoyConfig.enabled=true' "$cilium_install" \
+      || { echo "FAIL: $cilium_install must install Cilium with envoyConfig.enabled=true (the sandbox credential broker's transparent listener, w4/m1208)" >&2; fail=1; }
+  done
   sandbox_selector="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-egress-default-deny") |
       .spec.endpointSelector.matchLabels."app.bex.co/regime"' "$EGRESS" | tr -d '\n')"
@@ -2767,7 +2779,7 @@ if [ -f "$EGRESS" ]; then
        (.spec.ingress[0].fromEndpoints[0].matchExpressions[] | select(.key == "bex.co/sandbox-group") | .operator),
        (.spec.ingress[0].toPorts[0].ports | map(.protocol + ":" + .port) | join(","))] | join("|")' \
     "$EGRESS" | tr -d '\n')"
-  [ "$broker_gateway_ingress" = "bex-system|bex-ssh-gateway|bex-ssh-gateway|5|sandbox|In:allow-all,allow-list|DoesNotExist|Exists|TCP:8086" ] \
+  [ "$broker_gateway_ingress" = "bex-system|bex-ssh-gateway|bex-ssh-gateway|5|sandbox|In:allow-all,allow-list|DoesNotExist|Exists|TCP:8086,TCP:8087" ] \
     || { echo "FAIL: sandbox-credential-broker-gateway-ingress drifted: '$broker_gateway_ingress'" >&2; fail=1; }
   broker_gateway_deny_keys="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-gateway-ingress") |
@@ -2777,8 +2789,15 @@ if [ -f "$EGRESS" ]; then
   broker_gateway_deny_ports="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-gateway-ingress") |
       .spec.ingressDeny[].toPorts[].ports[].port' "$EGRESS" | sort -u | paste -sd, -)"
-  [ "$broker_gateway_deny_ports" = "8086" ] \
+  [ "$broker_gateway_deny_ports" = "8086,8087" ] \
     || { echo "FAIL: sandbox-credential-broker-gateway-ingress deny ports drifted: '$broker_gateway_deny_ports'" >&2; fail=1; }
+  # The transparent entry (8087, w4/m1208) is reached only by Cilium's Envoy on
+  # a group sandbox's behalf. No egress rule admits it, so a sandbox cannot
+  # open it from its own address (the broker refuses that peer too, ADR122 D6).
+  if yq -N '.spec.egress[]?.toPorts[]?.ports[]?.port' "$EGRESS" | grep -qx '8087'; then
+    echo "FAIL: an egress rule in $EGRESS admits the broker's transparent entry 8087; only Cilium's Envoy may reach it" >&2
+    fail=1
+  fi
 
   # Sandbox Broker CA private key custody (w2/m535 t001): cert-manager issues
   # bex-sandbox-broker-ca in bex-system and ONLY bex-ssh-gateway mounts it;
@@ -2806,11 +2825,17 @@ if [ -f "$EGRESS" ]; then
       - <<<"$broker_render" | tr -d '\n')"
     [ "$broker_svc_port" = "8086:sandbox-broker:TCP" ] \
       || { echo "FAIL: $cfg_dir bex-ssh-gateway Service sandbox-broker port drifted: '$broker_svc_port'" >&2; fail=1; }
+    broker_transparent_port="$(yq -N \
+      'select(.kind == "Service" and .metadata.name == "bex-ssh-gateway") |
+        .spec.ports[] | select(.name == "sbx-transparent") | (.port | tostring) + ":" + .targetPort + ":" + .protocol' \
+      - <<<"$broker_render" | tr -d '\n')"
+    [ "$broker_transparent_port" = "8087:sbx-transparent:TCP" ] \
+      || { echo "FAIL: $cfg_dir bex-ssh-gateway Service sbx-transparent port drifted: '$broker_transparent_port' (w4/m1208)" >&2; fail=1; }
     if yq -e \
       'select(.kind == "Ingress" or .kind == "IngressRoute" or .kind == "IngressRouteTCP") |
-        .. | select(. == 8086 or . == "8086" or . == "sandbox-broker")' \
+        .. | select(. == 8086 or . == "8086" or . == "sandbox-broker" or . == 8087 or . == "8087" or . == "sbx-transparent")' \
       - <<<"$broker_render" >/dev/null 2>&1; then
-      echo "FAIL: $cfg_dir exposes sandbox-broker port 8086 on an external Ingress/IngressRoute" >&2
+      echo "FAIL: $cfg_dir exposes sandbox-broker port 8086 or its transparent entry 8087 on an external Ingress/IngressRoute" >&2
       fail=1
     fi
   done

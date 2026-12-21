@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
 )
 
 // w22/m623 at the process's wiring: one subject's sandbox exec streams and
@@ -137,5 +138,27 @@ func TestSandboxExecListenerCapCoversStreamPools(t *testing.T) {
 	global, perSource = auxListenerCaps("sandbox-exec")
 	if global != 750 || perSource != 750 {
 		t.Fatalf("explicit BEX_SANDBOX_EXEC_MAX_PREAUTH_CONNS caps = (%d, %d), want (750, 750)", global, perSource)
+	}
+}
+
+// w4/m1208: every connection to the broker's transparent entry comes from a
+// node's Cilium proxy, one source for all of that node's sandboxes. The
+// listener's source cap is therefore its global cap, which sits above the
+// broker's own transparent limiter so a sandbox meets the broker's per-Pod
+// 429, never a node-wide shed at the proxy's 64 a source.
+func TestSandboxBrokerTransparentListenerCaps(t *testing.T) {
+	for _, name := range []string{"BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", "BEX_SANDBOX_BROKER_TRANSPARENT_MAX_PREAUTH_CONNS"} {
+		t.Setenv(name, "")
+	}
+	global, perSource := auxListenerCaps("sandbox credential broker transparent")
+	if want := sandboxbroker.DefaultTransparentMaxConns + 64; global != want || perSource != want {
+		t.Fatalf("default transparent caps = (%d, %d), want (%d, %d)", global, perSource, want, want)
+	}
+	if _, proxySource := auxListenerCaps("sandbox credential broker"); perSource <= proxySource {
+		t.Fatalf("transparent source cap %d is not above the proxy's %d", perSource, proxySource)
+	}
+	t.Setenv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", "2000")
+	if global, perSource = auxListenerCaps("sandbox credential broker transparent"); global != 2064 || perSource != 2064 {
+		t.Fatalf("raised transparent caps = (%d, %d), want (2064, 2064)", global, perSource)
 	}
 }

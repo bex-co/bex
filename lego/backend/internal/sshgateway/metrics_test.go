@@ -37,7 +37,7 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 	metrics.Reauthorization("accepted")
 	metrics.TwoFactorRefusal("not_enrolled")
 	metrics.GitProxyUpstreamFailure("refused")
-	metrics.SandboxBrokerRequest("injected")
+	metrics.SandboxBrokerRequest("transparent", "injected")
 	metrics.SandboxBrokerOverlap()
 	metrics.SandboxBrokerLookupDuration(10 * time.Millisecond)
 	metrics.SandboxBrokerCache(true)
@@ -77,7 +77,7 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		for _, metric := range family.Metric {
 			for _, label := range metric.Label {
 				if label.GetName() != "result" && label.GetName() != "scope" && label.GetName() != "cause" && label.GetName() != "outcome" && label.GetName() != "pool" && label.GetName() != "transport" &&
-					label.GetName() != "kind" && label.GetName() != "direction" {
+					label.GetName() != "kind" && label.GetName() != "direction" && label.GetName() != "entry" {
 					t.Fatalf("metric %s has privacy-unsafe/unbounded label %q", family.GetName(), label.GetName())
 				}
 			}

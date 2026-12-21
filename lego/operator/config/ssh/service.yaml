@@ -60,3 +60,11 @@ spec:
       port: 8086
       targetPort: sandbox-broker
       protocol: TCP
+    # The broker's transparent entry (w4/m1208, ADR122 D6). Cluster-internal
+    # only, no edge route: Cilium's Envoy reaches it for a group sandbox's
+    # redirected TCP 443 (deploy/gitops/base/sandbox-credential-broker.yaml
+    # names this port).
+    - name: sbx-transparent
+      port: 8087
+      targetPort: sbx-transparent
+      protocol: TCP

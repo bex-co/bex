@@ -171,7 +171,8 @@ YAML
     --set kubeProxyReplacement=true --set ipam.mode=kubernetes \
     --set routingMode=tunnel --set tunnelProtocol=vxlan \
     --set encryption.enabled=true --set encryption.type=wireguard \
-    --set bpf.hostLegacyRouting=true --set operator.replicas=1 --wait --timeout 10m
+    --set bpf.hostLegacyRouting=true --set envoyConfig.enabled=true \
+    --set operator.replicas=1 --wait --timeout 10m
   kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m
 fi
 

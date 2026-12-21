@@ -771,7 +771,11 @@ spec:
 # /v1/sandboxes Pods carrying bex.co/sandbox-group (never deny-all sandboxes,
 # agent-session Pods, tenant Apps, platform Pods, or external/host peers).
 # Explicit ingressDeny complements override every broader Kubernetes
-# NetworkPolicy allow on TCP 8086.
+# NetworkPolicy allow on TCP 8086 and 8087. TCP 8087 is the broker's
+# transparent entry (w4/m1208, ADR122 D6): Cilium's Envoy opens it for a group
+# sandbox's redirected TCP 443 and carries that sandbox's own identity, so the
+# same selectors decide it; a host or remote-node peer never reaches it, and
+# no sandbox's egress policy admits 8087 itself.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -792,6 +796,8 @@ spec:
         - ports:
             - port: "8086"
               protocol: TCP
+            - port: "8087"
+              protocol: TCP
     - fromEndpoints:
         - matchExpressions:
             - key: bex.co/egress
@@ -801,6 +807,8 @@ spec:
         - ports:
             - port: "8086"
               protocol: TCP
+            - port: "8087"
+              protocol: TCP
     - fromEndpoints:
         - matchExpressions:
             - key: bex.co/agent-session
@@ -808,6 +816,8 @@ spec:
       toPorts:
         - ports:
             - port: "8086"
+              protocol: TCP
+            - port: "8087"
               protocol: TCP
     - fromEndpoints:
         - matchExpressions:
@@ -817,6 +827,8 @@ spec:
         - ports:
             - port: "8086"
               protocol: TCP
+            - port: "8087"
+              protocol: TCP
     - fromEntities:
         - world
         - host
@@ -824,6 +836,8 @@ spec:
       toPorts:
         - ports:
             - port: "8086"
+              protocol: TCP
+            - port: "8087"
               protocol: TCP
   ingress:
     - fromEndpoints:
@@ -840,6 +854,8 @@ spec:
       toPorts:
         - ports:
             - port: "8086"
+              protocol: TCP
+            - port: "8087"
               protocol: TCP
 ---
 # A lifecycle-server compromise must not turn its control-plane bearer into an

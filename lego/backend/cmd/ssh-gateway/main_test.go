@@ -376,6 +376,11 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	if broker == nil || !broker.Enabled() || addr != ":8086" {
 		t.Fatalf("valid config = (enabled=%v, addr=%q), want (true, \":8086\")", broker != nil && broker.Enabled(), addr)
 	}
+	// The transparent entry (w4/m1208) places its peers by CiliumNode and
+	// has caps of its own, above the proxy's 32 a Pod.
+	if broker.Interceptors == nil || broker.TransparentLimits == nil {
+		t.Fatalf("valid config left the transparent entry unwired: interceptors=%v limits=%v", broker.Interceptors, broker.TransparentLimits)
+	}
 
 	// 4. Public-only CA endpoint serves ONLY the CERTIFICATE PEM (never the key)
 	// when enabled, and 404 when disabled.

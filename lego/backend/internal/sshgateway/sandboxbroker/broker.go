@@ -42,12 +42,16 @@ import (
 )
 
 const (
-	defaultMaxConns               = 256
-	defaultMaxConnsPerPod         = 32
-	defaultIdleTimeout            = 5 * time.Minute
-	defaultDialTimeout            = 10 * time.Second
-	defaultTLSHandshakeTimeout    = 10 * time.Second
-	defaultMaxResponseHeaderBytes = 1 << 20
+	defaultMaxConns       = 256
+	defaultMaxConnsPerPod = 32
+	// The transparent entry carries every TCP 443 connection of every group
+	// sandbox, where the proxy carries only proxy clients' (ADR122 D6).
+	DefaultTransparentMaxConns       = 1024
+	DefaultTransparentMaxConnsPerPod = 128
+	defaultIdleTimeout               = 5 * time.Minute
+	defaultDialTimeout               = 10 * time.Second
+	defaultTLSHandshakeTimeout       = 10 * time.Second
+	defaultMaxResponseHeaderBytes    = 1 << 20
 
 	outcomeInjected    = "injected"
 	outcomePassthrough = "passthrough"
@@ -94,6 +98,14 @@ type Broker struct {
 	Metrics *sshgateway.Metrics
 	Limits  *sshgateway.SessionLimiter
 
+	// Interceptors names the node a transparent connection's peer is the
+	// Cilium proxy of; nil leaves the transparent entry unavailable.
+	Interceptors Interceptors
+	// TransparentLimits caps the transparent entry's connections, globally
+	// and per sandbox Pod, apart from Limits: every connection a group
+	// sandbox makes on TCP 443 crosses it, not only a proxy client's.
+	TransparentLimits *sshgateway.SessionLimiter
+
 	// Resolver and Dial are seams; nil uses net.DefaultResolver and net.Dialer.
 	// The proxy resolves once and dials the verified public IP directly.
 	Resolver Resolver
@@ -118,6 +130,9 @@ type Broker struct {
 
 	limitsOnce sync.Once
 	limits     *sshgateway.SessionLimiter
+
+	transparentLimitsOnce sync.Once
+	transparentLimits     *sshgateway.SessionLimiter
 }
 
 // Enabled reports whether all required broker dependencies are wired.
@@ -128,33 +143,43 @@ func (b *Broker) Enabled() bool {
 // Handler serves the broker listener (CONNECT + GET /healthz).
 func (b *Broker) Handler() http.Handler { return http.HandlerFunc(b.serve) }
 
-func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && !r.URL.IsAbs() && r.URL.Path == "/healthz" {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if !b.Enabled() {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
-		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	// HTTPS CONNECT only: plain HTTP requests are never injected or relayed.
-	if r.Method != http.MethodConnect {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		http.Error(w, "bex sandbox broker: HTTPS CONNECT required", http.StatusMethodNotAllowed)
-		return
-	}
+// TransparentHandler serves the transparent entry (CONNECT + GET /healthz):
+// the sandbox connections Cilium's Envoy took from TCP 443 (w4/m1208).
+func (b *Broker) TransparentHandler() http.Handler { return http.HandlerFunc(b.serveTransparent) }
 
+// The entry a connection arrived through, the label that tells them apart in
+// the requests metric.
+const (
+	entryProxy       = "proxy"
+	entryTransparent = "transparent"
+)
+
+// The headers Cilium's Envoy adds to the CONNECT it opens for a redirected
+// sandbox connection (deploy/gitops/base/sandbox-credential-broker.yaml): the
+// sandbox Pod's own address, and the address the sandbox connected to.
+const (
+	HeaderSandboxAddr = "X-Bex-Sandbox-Addr"
+	HeaderOriginalDst = "X-Bex-Original-Dst"
+)
+
+// noSNIHost is what Envoy writes for the %REQUESTED_SERVER_NAME% of a
+// connection whose ClientHello names no server (or that is not TLS).
+const noSNIHost = "-"
+
+func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
+	if !b.connectRequest(w, r, entryProxy) {
+		return
+	}
 	sourceIP, err := sshgateway.RemoteIP(r.RemoteAddr)
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	limiter := b.limiter()
 	if ok, scope := limiter.Acquire(sourceIP); !ok {
 		b.Metrics.LimitRejected("sandbox_broker_" + scope)
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "too many concurrent broker connections", http.StatusTooManyRequests)
 		return
 	}
@@ -163,24 +188,136 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	// Authenticate strictly by direct source Pod IP + immutable labels.
 	pod, err := b.Pods.ResolveSandboxPod(r.Context(), sourceIP)
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
 	rawHost, rawPort, err := net.SplitHostPort(r.Host)
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "bex sandbox broker: CONNECT requires host:port", http.StatusBadRequest)
 		return
 	}
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port <= 0 || port > 65535 {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "bex sandbox broker: destination port not allowed", http.StatusForbidden)
 		return
 	}
+	b.forward(w, r, entryProxy, pod, rawHost, port, netip.AddrPort{})
+}
 
+// serveTransparent serves a sandbox connection to a public address on TCP 443
+// that Cilium's Envoy on the sandbox's node took from the datapath, whatever
+// the client did with proxy variables (ADR122 D6, w4/m1208). Envoy tunnels it
+// here as CONNECT <SNI>:443 and names the sandbox Pod's address and the
+// original destination in headers. Its TCP peer is that node's Cilium internal
+// address, never the Pod's, so the Pod's address is taken from the header only
+// when the peer is the internal address of the node that runs the Pod. Cilium
+// carries the sandbox's identity on Envoy's connection, so the gateway's
+// ingress policy admits it exactly as it admits the sandbox itself, and a
+// sandbox's own policy never admits this port.
+func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
+	if !b.connectRequest(w, r, entryTransparent) {
+		return
+	}
+	deny := func(status int, msg string) {
+		b.Metrics.SandboxBrokerRequest(entryTransparent, outcomeDenied)
+		http.Error(w, msg, status)
+	}
+	if b.Interceptors == nil {
+		b.Metrics.SandboxBrokerRequest(entryTransparent, outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	peerIP, err := sshgateway.RemoteIP(r.RemoteAddr)
+	if err != nil {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	peer, err := netip.ParseAddr(peerIP)
+	if err != nil {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	node, ok, err := b.Interceptors.NodeForAddr(r.Context(), peer)
+	if err != nil {
+		b.logf("sandbox broker: node internal addresses unavailable: %s", scrubErrorCause(err))
+		b.Metrics.SandboxBrokerRequest(entryTransparent, outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !ok {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	sandboxAddr, err := netip.ParseAddrPort(r.Header.Get(HeaderSandboxAddr))
+	if err != nil {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	originalDst, err := netip.ParseAddrPort(r.Header.Get(HeaderOriginalDst))
+	if err != nil || originalDst.Port() != 443 {
+		deny(http.StatusForbidden, "bex sandbox broker: destination port not allowed")
+		return
+	}
+	originalDst = netip.AddrPortFrom(originalDst.Addr().Unmap(), originalDst.Port())
+	rawHost, rawPort, err := net.SplitHostPort(r.Host)
+	if err != nil || rawPort != "443" {
+		deny(http.StatusBadRequest, "bex sandbox broker: CONNECT requires host:443")
+		return
+	}
+	sourceIP := sandboxAddr.Addr().Unmap().String()
+	limiter := b.transparentLimiter()
+	if ok, scope := limiter.Acquire(sourceIP); !ok {
+		b.Metrics.LimitRejected("sandbox_broker_transparent_" + scope)
+		deny(http.StatusTooManyRequests, "too many concurrent broker connections")
+		return
+	}
+	defer limiter.Release(sourceIP)
+
+	pod, err := b.Pods.ResolveSandboxPod(r.Context(), sourceIP)
+	if err != nil || pod.NodeName != node {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	// A connection with no SNI, or one that names no usable host, is a
+	// connection to the address itself, as a literal-IP CONNECT is.
+	if rawHost == noSNIHost || NormalizeHost(rawHost) == "" {
+		rawHost = originalDst.Addr().String()
+	}
+	b.forward(w, r, entryTransparent, pod, rawHost, 443, originalDst)
+}
+
+// connectRequest answers what every entry answers alike: the health check, an
+// unwired broker, and anything but CONNECT. It reports whether the request is
+// a CONNECT to serve.
+func (b *Broker) connectRequest(w http.ResponseWriter, r *http.Request, entry string) bool {
+	if r.Method == http.MethodGet && !r.URL.IsAbs() && r.URL.Path == "/healthz" {
+		w.WriteHeader(http.StatusOK)
+		return false
+	}
+	if !b.Enabled() {
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
+		return false
+	}
+	// HTTPS CONNECT only: plain HTTP requests are never injected or relayed.
+	if r.Method != http.MethodConnect {
+		b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
+		http.Error(w, "bex sandbox broker: HTTPS CONNECT required", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+// forward serves a CONNECT from a verified sandbox Pod to rawHost:port with
+// the sandbox's networkPolicy, the SSRF floor and the group's credentials. A
+// proxy client's host is resolved here, once; a transparent connection is
+// dialed at originalDst, the address the sandbox chose, after the same floor,
+// and rawHost (its SNI) is the host the policy and the credentials match.
+func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, pod SandboxPod, rawHost string, port int, originalDst netip.AddrPort) {
 	lookupReq := sandbox.BrokerLookupRequest{
 		WorkspaceID:    pod.Workspace,
 		SandboxID:      pod.SandboxID,
@@ -191,12 +328,12 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	lookup, err := b.API.Lookup(r.Context(), lookupReq)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrBrokerForbidden) {
-			b.Metrics.SandboxBrokerRequest(outcomeDenied)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		b.logf("sandbox broker: lookup unavailable (sandbox=%s): %s", pod.SandboxID, scrubErrorCause(err))
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -205,7 +342,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	normHost := NormalizeHost(rawHost)
 	_, isLiteral := netip.ParseAddr(strings.Trim(normHost, "[]"))
 	if !b.policyAllowsConnect(lookup.NetworkPolicy, normHost, port, isLiteral == nil) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 		http.Error(w, "bex sandbox broker: destination denied by sandbox networkPolicy", http.StatusForbidden)
 		return
 	}
@@ -215,22 +352,35 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	nodes, err := b.Nodes.NodePrefixes(r.Context())
 	if err != nil {
 		b.logf("sandbox broker: node addresses unavailable (sandbox=%s): %s", pod.SandboxID, scrubErrorCause(err))
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	guard := SSRFGuard{Resolver: b.Resolver, DenyPrefixes: append(slices.Clip(b.DenyPrefixes), nodes...)}
-	checkedAddr, canonicalHost, literalIP, err := guard.ResolveAndCheck(r.Context(), rawHost, port)
+	var (
+		checkedAddr   netip.AddrPort
+		canonicalHost string
+		literalIP     bool
+	)
+	if originalDst.IsValid() {
+		checkedAddr, _, _, err = guard.ResolveAndCheck(r.Context(), originalDst.Addr().String(), int(originalDst.Port()))
+		literalIP = isLiteral == nil
+		if !literalIP {
+			canonicalHost = normHost
+		}
+	} else {
+		checkedAddr, canonicalHost, literalIP, err = guard.ResolveAndCheck(r.Context(), rawHost, port)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidTarget):
-			b.Metrics.SandboxBrokerRequest(outcomeDenied)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 			http.Error(w, "bex sandbox broker: invalid destination", http.StatusBadRequest)
 		case errors.Is(err, ErrSSRFBlocked):
-			b.Metrics.SandboxBrokerRequest(outcomeDenied)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 			http.Error(w, "bex sandbox broker: destination blocked by security policy", http.StatusForbidden)
 		default:
-			b.Metrics.SandboxBrokerRequest(outcomeError)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 			http.Error(w, "bex sandbox broker: could not resolve destination", http.StatusBadGateway)
 		}
 		return
@@ -240,10 +390,10 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	// that currently has an enabled group credential. Everything else passes
 	// through raw TCP/TLS untouched.
 	if port == 443 && !literalIP && HasCredentialForHost(lookup.Credentials, canonicalHost) {
-		b.serveMITM(w, r, lookupReq, canonicalHost, checkedAddr)
+		b.serveMITM(w, r, entry, lookupReq, canonicalHost, checkedAddr)
 		return
 	}
-	b.servePassthrough(w, r, checkedAddr)
+	b.servePassthrough(w, r, entry, checkedAddr)
 }
 
 // policyAllowsConnect is the sandbox's networkPolicy for a CONNECT, its port
@@ -264,10 +414,10 @@ func (b *Broker) policyAllowsConnect(policy sandbox.NetworkPolicy, host string, 
 	}
 }
 
-func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, addr netip.AddrPort) {
+func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, addr netip.AddrPort) {
 	upstream, err := b.dial(r.Context(), addr)
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker: upstream connection failed", http.StatusBadGateway)
 		return
 	}
@@ -275,7 +425,7 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, addr n
 
 	client, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
 		return
 	}
@@ -284,16 +434,16 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, addr n
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	b.Metrics.SandboxBrokerRequest(outcomePassthrough)
+	b.Metrics.SandboxBrokerRequest(entry, outcomePassthrough)
 	// No lifetime of its own, as over direct egress (w8-routine/444): when
 	// the sandbox ends, its side stops reading and the tunnel goes idle.
 	sshgateway.Splice(client, buffered.Reader, upstream, upstream, b.idleTimeout())
 }
 
-func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
+func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
 	client, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
 		return
 	}
@@ -331,16 +481,16 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 	_ = tlsConn.SetDeadline(time.Now().Add(defaultTLSHandshakeTimeout))
 	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
 		if sniMismatch {
-			b.Metrics.SandboxBrokerRequest(outcomeDenied)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 		} else {
-			b.Metrics.SandboxBrokerRequest(outcomeError)
+			b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		}
 		return
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
 
 	h2 := tlsConn.ConnectionState().NegotiatedProtocol == "h2"
-	m := &mitmConn{b: b, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
+	m := &mitmConn{b: b, entry: entry, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
 	defer m.transport.CloseIdleConnections()
 	if h2 {
 		m.serveH2(r.Context(), tlsConn)
@@ -354,7 +504,7 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 		inReq, err := http.ReadRequest(br)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				b.Metrics.SandboxBrokerRequest(outcomeError)
+				b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 				writeSimpleError(tlsConn, http.StatusBadRequest, "bex sandbox broker: malformed HTTP request")
 			}
 			return
@@ -402,6 +552,7 @@ func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPor
 // host and the upstream transport its requests share.
 type mitmConn struct {
 	b           *Broker
+	entry       string
 	lookupReq   sandbox.BrokerLookupRequest
 	connectHost string
 	transport   *http.Transport
@@ -433,7 +584,7 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	}
 	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
 	if refusal != nil {
-		b.Metrics.SandboxBrokerRequest(refusal.outcome)
+		b.Metrics.SandboxBrokerRequest(m.entry, refusal.outcome)
 		writeSimpleError(tlsConn, refusal.status, refusal.msg)
 		return false
 	}
@@ -443,7 +594,7 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	resp, err := m.transport.RoundTrip(outReq)
 	if err != nil {
 		m.logRoundTripFailure(err)
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 		writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: upstream request failed")
 		return false
 	}
@@ -469,10 +620,10 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	writeErr := resp.Write(idleWriter{conn: tlsConn, idle: b.idleTimeout()})
 	_ = tlsConn.SetWriteDeadline(time.Time{})
 	if writeErr != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 		return false
 	}
-	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
+	b.Metrics.SandboxBrokerRequest(m.entry, injectionOutcome(injected))
 	return !closeAfter
 }
 
@@ -604,18 +755,18 @@ func (m *mitmConn) relayUpgrade(tlsConn net.Conn, br *bufio.Reader, outReq *http
 	got := resp.Header.Get("Upgrade")
 	upstream, ok := resp.Body.(io.ReadWriteCloser)
 	if want == "" || !strings.EqualFold(want, got) || !ok {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 		writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: upstream switched to an unrequested protocol")
 		return
 	}
 	defer upstream.Close()
 
 	if _, err := io.WriteString(idleWriter{conn: tlsConn, idle: b.idleTimeout()}, sshgateway.SwitchingProtocolsHead(resp.Header)); err != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 		return
 	}
 	_ = tlsConn.SetWriteDeadline(time.Time{})
-	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
+	b.Metrics.SandboxBrokerRequest(m.entry, injectionOutcome(injected))
 	pipeUpgraded(tlsConn, br, upstream, b.idleTimeout())
 }
 
@@ -672,14 +823,14 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 	// which cancels inReq's context (w8-routine/445).
 	outReq, injected, refusal := m.upstreamRequest(inReq.Context(), inReq)
 	if refusal != nil {
-		b.Metrics.SandboxBrokerRequest(refusal.outcome)
+		b.Metrics.SandboxBrokerRequest(m.entry, refusal.outcome)
 		http.Error(w, refusal.msg, refusal.status)
 		return
 	}
 	resp, err := m.transport.RoundTrip(outReq)
 	if err != nil {
 		m.logRoundTripFailure(err)
-		b.Metrics.SandboxBrokerRequest(outcomeError)
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 		http.Error(w, "bex sandbox broker: upstream request failed", http.StatusBadGateway)
 		return
 	}
@@ -694,7 +845,7 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				b.Metrics.SandboxBrokerRequest(outcomeError)
+				b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 				return
 			}
 			_ = rc.Flush()
@@ -705,14 +856,14 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 		if readErr != nil {
 			// Abort the stream rather than end it cleanly: a cut body must not
 			// read as complete (no trailers, no END_STREAM).
-			b.Metrics.SandboxBrokerRequest(outcomeError)
+			b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
 			panic(http.ErrAbortHandler)
 		}
 	}
 	for k, vv := range resp.Trailer {
 		w.Header()[http.TrailerPrefix+k] = vv
 	}
-	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
+	b.Metrics.SandboxBrokerRequest(m.entry, injectionOutcome(injected))
 }
 
 // oneConnListener hands one already-terminated connection to http.Server.Serve
@@ -994,6 +1145,16 @@ func (b *Broker) limiter() *sshgateway.SessionLimiter {
 		b.limits = sshgateway.NewSessionLimiter(defaultMaxConns, defaultMaxConnsPerPod)
 	})
 	return b.limits
+}
+
+func (b *Broker) transparentLimiter() *sshgateway.SessionLimiter {
+	if b.TransparentLimits != nil {
+		return b.TransparentLimits
+	}
+	b.transparentLimitsOnce.Do(func() {
+		b.transparentLimits = sshgateway.NewSessionLimiter(DefaultTransparentMaxConns, DefaultTransparentMaxConnsPerPod)
+	})
+	return b.transparentLimits
 }
 
 func (b *Broker) idleTimeout() time.Duration {
