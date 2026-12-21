@@ -218,12 +218,12 @@ const zhMetrics: Record<string, TranslationEntry> = {
   "metrics.eventMaintenanceModeEnabled": {
     message: "维护模式已启用",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
   },
   "metrics.eventMaintenanceModeDisabled": {
     message: "维护模式已停用",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
   },
   "metrics.eventInitialDeployHookSucceeded": {
     message: "首次部署钩子成功",

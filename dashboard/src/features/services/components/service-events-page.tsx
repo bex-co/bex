@@ -103,6 +103,7 @@ import {
   CATALOG_TYPES,
   eventTypesHiddenBy,
   eventTypesQueryFor,
+  maintenanceModeTitleKey,
   SERVICE_EVENT_TYPES,
   serviceEventLabelKey,
 } from "@/features/events/service-event-catalog";
@@ -665,9 +666,19 @@ function EventRow({
   const firstTitle = trigger?.firstBuild
     ? FIRST_TRIGGER_TITLES[type]
     : undefined;
+  // A Maintenance Mode toggle says which way it went, as the Metrics timeline
+  // does (w3-routine/254); the filter keeps Render's "Config Changed".
+  const maintenanceTitle =
+    type === "maintenance_mode_enabled"
+      ? maintenanceModeTitleKey(details?.maintenanceEnabled)
+      : null;
   const title =
     namedTitle ??
-    t(firstTitle ?? (serviceEventLabelKey(type) as Parameters<typeof t>[0]));
+    t(
+      firstTitle ??
+        maintenanceTitle ??
+        (serviceEventLabelKey(type) as Parameters<typeof t>[0]),
+    );
   // The Deploys list's own duration (w4/601), so one deploy reads the same on
   // both tabs.
   const deployDuration = formatDeployDuration(startedAt, finishedAt);

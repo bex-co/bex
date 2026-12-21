@@ -218,12 +218,12 @@ const koMetrics: Record<string, TranslationEntry> = {
   "metrics.eventMaintenanceModeEnabled": {
     message: "유지 보수 모드 활성화됨",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
   },
   "metrics.eventMaintenanceModeDisabled": {
     message: "유지 보수 모드 비활성화됨",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
   },
   "metrics.eventInitialDeployHookSucceeded": {
     message: "초기 배포 훅 성공",

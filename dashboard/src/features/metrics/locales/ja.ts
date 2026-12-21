@@ -218,12 +218,12 @@ const jaMetrics: Record<string, TranslationEntry> = {
   "metrics.eventMaintenanceModeEnabled": {
     message: "メンテナンスモードを有効化",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
   },
   "metrics.eventMaintenanceModeDisabled": {
     message: "メンテナンスモードを無効化",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
   },
   "metrics.eventInitialDeployHookSucceeded": {
     message: "初回デプロイフックが成功",

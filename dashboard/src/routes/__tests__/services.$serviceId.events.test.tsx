@@ -949,6 +949,50 @@ describe("ServiceEventsPage — env-group link titles (w4/563)", () => {
   });
 });
 
+// w3-routine/254: a Maintenance Mode toggle says which way it went, in the
+// Metrics timeline's words; a toggle recorded before its `enabled` was kept
+// (w3-routine/m317) keeps the catalog title.
+describe("ServiceEventsPage — Maintenance Mode titles (w3-routine/254)", () => {
+  it("titles a toggle enabled or disabled by its maintenanceEnabled, in en and zh", async () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          row("evt-maint-off", "maintenance_mode_enabled", 9, {
+            maintenanceEnabled: false,
+          }),
+          row("evt-maint-on", "maintenance_mode_enabled", 8, {
+            maintenanceEnabled: true,
+          }),
+          row("evt-maint-legacy", "maintenance_mode_enabled", 7, {
+            maintenanceEnabled: null,
+          }),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+
+    renderEvents("app");
+
+    expect(
+      await screen.findByText("Maintenance mode disabled"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Maintenance mode enabled")).toBeInTheDocument();
+    expect(
+      screen.getByText("Maintenance mode config changed"),
+    ).toBeInTheDocument();
+
+    await act(() => i18n.changeLanguage("zh"));
+    try {
+      expect(await screen.findByText("维护模式已停用")).toBeInTheDocument();
+      expect(screen.getByText("维护模式已启用")).toBeInTheDocument();
+      expect(screen.getByText("维护模式配置已更改")).toBeInTheDocument();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
+  });
+});
+
 // w4/m337: a rename names both names, and a custom-domain row its hostname;
 // rows recorded before either keep their bare titles.
 describe("ServiceEventsPage — rename and custom-domain details (w4/m337)", () => {

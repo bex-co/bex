@@ -243,12 +243,12 @@ const enMetrics: Record<string, TranslationEntry> = {
   "metrics.eventMaintenanceModeEnabled": {
     message: "Maintenance mode enabled",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
   },
   "metrics.eventMaintenanceModeDisabled": {
     message: "Maintenance mode disabled",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
   },
   "metrics.eventInitialDeployHookSucceeded": {
     message: "Initial deploy hook succeeded",

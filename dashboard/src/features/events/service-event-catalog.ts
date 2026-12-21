@@ -220,6 +220,18 @@ export function serviceEventLabelKey(type: string): string {
   return LABEL_KEYS[type] ?? "services.eventsTypeServiceChanged";
 }
 
+/**
+ * A Maintenance Mode toggle's title by which way it went, Render's dynamic
+ * title (`P`, w37/033), shared by the Events row and the Metrics timeline
+ * (w3-routine/254). Null for a toggle recorded before its `enabled` was kept
+ * (w3-routine/m317): that row keeps the catalog title.
+ */
+export function maintenanceModeTitleKey(enabled: boolean | null | undefined) {
+  if (enabled === true) return "metrics.eventMaintenanceModeEnabled" as const;
+  if (enabled === false) return "metrics.eventMaintenanceModeDisabled" as const;
+  return null;
+}
+
 // The feed row shares one title across each of these clusters on purpose (the
 // row's detail line names the field), but a filter checkbox has no detail
 // line: eight "Build and deploy settings changed" options cannot be told apart

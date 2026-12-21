@@ -293,12 +293,12 @@ const ruMetrics: Record<string, TranslationEntry> = {
   "metrics.eventMaintenanceModeEnabled": {
     message: "Режим обслуживания включён",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
   },
   "metrics.eventMaintenanceModeDisabled": {
     message: "Режим обслуживания отключён",
     description:
-      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
   },
   "metrics.eventInitialDeployHookSucceeded": {
     message: "Хук первого деплоя выполнен успешно",

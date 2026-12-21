@@ -7,6 +7,7 @@ import { shortImageDigest } from "@/features/deploys/lib/deploy-presentation";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 import {
+  maintenanceModeTitleKey,
   serviceEventHasExplicitLabel,
   serviceEventLabelKey,
 } from "@/features/events/service-event-catalog";
@@ -347,21 +348,18 @@ function describeEvent(
             typeLabelKey: serviceEventLabelKey(type),
           };
     }
-    case "maintenance_mode_enabled":
-      if (event.details?.maintenanceEnabled === true) {
-        return { kind: "info", labelKey: "metrics.eventMaintenanceModeEnabled" };
-      }
-      if (event.details?.maintenanceEnabled === false) {
-        return {
-          kind: "info",
-          labelKey: "metrics.eventMaintenanceModeDisabled",
-        };
-      }
-      return {
-        kind: "info",
-        labelKey: "metrics.eventsChanged",
-        typeLabelKey: serviceEventLabelKey(type),
-      };
+    case "maintenance_mode_enabled": {
+      const labelKey = maintenanceModeTitleKey(
+        event.details?.maintenanceEnabled,
+      );
+      return labelKey
+        ? { kind: "info", labelKey }
+        : {
+            kind: "info",
+            labelKey: "metrics.eventsChanged",
+            typeLabelKey: serviceEventLabelKey(type),
+          };
+    }
     case "edge_cache_enabled":
       return {
         kind: "success",
