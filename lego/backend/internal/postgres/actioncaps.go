@@ -39,14 +39,24 @@ import (
 // say so before the click. Delete reads the same way with DeletePostgres's own
 // permission (can_create), so a Developer on a protected database sees Delete
 // disabled before typing its phrase (w4/724).
+// A read replica's derived id ("<primary>-ro-<name>") resolves to its
+// primary, as GetPostgres and the other replica-addressed reads do
+// (w5/m1055): restart and view_connection_info keep the primary's rows —
+// their verbs resolve a replica id — while suspend, resume,
+// manage_credentials, update_ip_allow_list and delete read denied with
+// core.ReasonPrimaryOnly, exactly the POSTGRES_REPLICA_PRIMARY_ONLY their
+// verbs refuse a replica id with. A permission denial still reads as the
+// permission denial: the primary-only reason only replaces an allowed
+// decision, as the verbs authorize before they refuse the replica.
 // Read-only; the verbs re-run their own guards at dispatch. Failover is
 // deliberately absent: it is not a mobile-scope action (ADR087), and an absent
 // action reads as "not offered here", never as permitted.
 func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.ActionDecision, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
+	d := target.db
 	if err := s.RequireResourceInActingWorkspace(ctx, d.Labels); err != nil {
 		return nil, err
 	}
@@ -109,6 +119,18 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		accessPre = core.PrecondRecoveryFailed
 	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
+	// A replica id: the primary-only verbs above refuse it at dispatch, so
+	// an allowed decision here would offer what the verb then 400s.
+	primaryOnly := func(decision core.Decision) core.Decision {
+		if target.isReplica() && decision.Allowed() {
+			return core.Decision{Outcome: core.DecisionDenied, Reason: core.ReasonPrimaryOnly}
+		}
+		return decision
+	}
+	suspend, resume = primaryOnly(suspend), primaryOnly(resume)
+	manageCredentials = primaryOnly(manageCredentials)
+	accessControl = primaryOnly(accessControl)
+	remove = primaryOnly(remove)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionRestart, operate, restartPre),
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),

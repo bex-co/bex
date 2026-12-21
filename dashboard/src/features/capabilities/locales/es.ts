@@ -65,6 +65,12 @@ const esCapabilities: Record<string, TranslationEntry> = {
     description:
       "Tooltip on an action refused to a non-admin in a protected environment: Suspend or Resume, per resource and in bulk (Render's copy, w4/m578); a datastore's connection-info reveal and IP rules, and an environment group's variables, secret files, links and Delete (w4/m594)",
   },
+  "capabilities.actionPrimaryOnly": {
+    message:
+      "Esta acción se aplica a la base de datos principal, no a una réplica de lectura.",
+    description:
+      "Tooltip on a read replica row's Suspend, Resume, Delete, credentials or IP-rules action: the verb applies to the primary Postgres only (primary_only, POSTGRES_REPLICA_PRIMARY_ONLY)",
+  },
   "capabilities.actionUnavailable": {
     message:
       "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",

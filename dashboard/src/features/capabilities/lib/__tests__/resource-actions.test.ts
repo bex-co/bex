@@ -326,6 +326,20 @@ describe("projectionReason", () => {
   });
 });
 
+describe("primary_only (a read replica's primary-only verbs)", () => {
+  // A replica row's Suspend, Resume, Delete, credentials and IP rules are
+  // denied for the replica id whatever the caller's role: the copy names
+  // the primary, never "ask a workspace admin", which no admin could act on.
+  it("reads as the primary-only copy, not the role copy", () => {
+    expect(
+      gateAction(
+        { outcome: "denied", reason: "primary_only", precondition: "" },
+        "ready",
+      ),
+    ).toEqual({ kind: "denied", reasonKey: "capabilities.actionPrimaryOnly" });
+  });
+});
+
 describe("protected_environment_admin_required (w4/m578)", () => {
   it("is a known reason, kept rather than read as generic", () => {
     const state = snapshot([

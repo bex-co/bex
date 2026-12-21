@@ -65,6 +65,12 @@ const ptCapabilities: Record<string, TranslationEntry> = {
     description:
       "Tooltip on an action refused to a non-admin in a protected environment: Suspend or Resume, per resource and in bulk (Render's copy, w4/m578); a datastore's connection-info reveal and IP rules, and an environment group's variables, secret files, links and Delete (w4/m594)",
   },
+  "capabilities.actionPrimaryOnly": {
+    message:
+      "Esta ação se aplica ao banco de dados principal, não a uma réplica de leitura.",
+    description:
+      "Tooltip on a read replica row's Suspend, Resume, Delete, credentials or IP-rules action: the verb applies to the primary Postgres only (primary_only, POSTGRES_REPLICA_PRIMARY_ONLY)",
+  },
   "capabilities.actionUnavailable": {
     message:
       "O servidor não conseguiu confirmar esta ação no momento. Tente novamente.",

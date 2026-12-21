@@ -111,6 +111,9 @@ const KNOWN_REASONS = new Set([
   // the caller is not a workspace Admin (w4/m578): Render's "This action is
   // limited to admins."
   "protected_environment_admin_required",
+  // The verb applies to the primary Postgres only and the row addressed a
+  // read replica's derived id (its verb refuses POSTGRES_REPLICA_PRIMARY_ONLY).
+  "primary_only",
 ]);
 
 /** Normalize one projection response. Unknown ids drop; unknown outcomes /
@@ -215,7 +218,9 @@ export function gateAction(
       reasonKey:
         decision.reason === "protected_environment_admin_required"
           ? "capabilities.actionAdminOnly"
-          : "capabilities.actionDenied",
+          : decision.reason === "primary_only"
+            ? "capabilities.actionPrimaryOnly"
+            : "capabilities.actionDenied",
     };
   }
   if (decision.outcome !== "allowed") {
