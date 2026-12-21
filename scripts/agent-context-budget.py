@@ -76,7 +76,11 @@ class Tree:
             input="".join(f"{self.rev}:{p}\n" for p in paths).encode(),
             check=True, capture_output=True,
         ).stdout.decode().splitlines()
-        return dict(zip(paths, (int(size) for size in out), strict=True))
+        sizes = [int(size) for size in out]
+        # zip(strict=True) needs Python 3.10; ship-gates runs on a host's python3 (3.9 on macOS).
+        if len(sizes) != len(paths):
+            raise RuntimeError(f"git cat-file returned {len(sizes)} sizes for {len(paths)} paths")
+        return dict(zip(paths, sizes))
 
     def paths(self):
         if self._paths is not None:

@@ -171,5 +171,40 @@ class ManifestFlagGuardTest(unittest.TestCase):
         self.assertIn("adds --pprof-bind-address", stderr.getvalue())
 
 
+class WithoutPyYAMLTest(unittest.TestCase):
+    """A host without PyYAML: only a push that changes a manifest is refused."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.cwd)
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "test@example.invalid"),
+                     ("config", "user.name", "test"), ("config", "commit.gpgsign", "false")):
+            subprocess.run(["git", *args], check=True)
+        self.base = self.commit(MANAGER, "args: [--leader-elect]\n")
+        saved, guard.yaml = guard.yaml, None
+        self.addCleanup(setattr, guard, "yaml", saved)
+
+    def commit(self, path, text):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text)
+        subprocess.run(["git", "add", "-A"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", path], check=True)
+        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_a_push_without_manifests_passes(self):
+        head = self.commit("README.md", "docs\n")
+        self.assertEqual(guard.main(["guard", self.base, head]), 0)
+
+    def test_a_push_that_changes_a_manifest_is_refused(self):
+        head = self.commit(MANAGER, "args: [--leader-elect, --brand-new]\n")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(guard.main(["guard", self.base, head]), 1)
+        self.assertIn("needs PyYAML", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

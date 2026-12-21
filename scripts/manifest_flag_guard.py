@@ -18,8 +18,10 @@ which an older binary ignores.
     python3 -B scripts/manifest_flag_guard.py <base> [<head>]
 
 Exits 0 when nothing is added or every added flag is defined, 1 naming each
-undefined flag, and 0 with a warning when PyYAML or a pin commit is missing, so
-the guard never blocks on its own prerequisites.
+undefined flag, and 0 with a warning when no pin commit is found. Without
+PyYAML it exits 0 when the push changes no manifest under lego/operator/config,
+and 1 when it does: skipping there let every push from a host without PyYAML
+through unchecked.
 """
 
 from __future__ import annotations
@@ -139,18 +141,24 @@ def defined_at(commit: str, name: str) -> bool:
     return any(definition.search(line) for line in result.stdout.splitlines())
 
 
-def check(base: str, head: str = "HEAD") -> tuple[str | None, list[tuple[str, str]]]:
-    """The pinned commit and each (manifest, flag) the push adds that it does not define.
-
-    The push is <head>'s own commits since its merge base with <base>, so a
-    checkout behind <base> is not charged with <base>'s newer manifests (w7/108).
-    """
+def changed_manifests(base: str, head: str) -> tuple[str, list[str]]:
+    """The merge base of <base> and <head>, and the manifests <head>'s own commits change."""
     fork = git("merge-base", base, head).strip()
     changed = [
         path
         for path in git("diff", "--name-only", f"{fork}..{head}", "--", MANIFEST_ROOT).splitlines()
         if path.endswith((".yaml", ".yml"))
     ]
+    return fork, changed
+
+
+def check(base: str, head: str = "HEAD") -> tuple[str | None, list[tuple[str, str]]]:
+    """The pinned commit and each (manifest, flag) the push adds that it does not define.
+
+    The push is <head>'s own commits since its merge base with <base>, so a
+    checkout behind <base> is not charged with <base>'s newer manifests (w7/108).
+    """
+    fork, changed = changed_manifests(base, head)
     added = {(path, name) for path in changed for name in manifest_flags(show(head, path)) - manifest_flags(show(fork, path))}
     if not added:
         return None, []
@@ -166,8 +174,16 @@ def main(argv: list[str]) -> int:
         print(f"usage: {argv[0]} <base> [<head>]", file=sys.stderr)
         return 2
     if yaml is None:
-        print("manifest-flag-guard: warning: PyYAML is unavailable; skipped", file=sys.stderr)
-        return 0
+        _, changed = changed_manifests(argv[1], argv[2] if len(argv) == 3 else "HEAD")
+        if not changed:
+            return 0
+        print(
+            f"manifest-flag-guard: the push changes {len(changed)} manifest(s) under {MANIFEST_ROOT}, and checking "
+            "their flags needs PyYAML, which this python3 lacks. Install it (`python3 -m pip install --user PyYAML`) "
+            "and run the gate again.",
+            file=sys.stderr,
+        )
+        return 1
     pin, undefined = check(*argv[1:])
     for path, name in undefined:
         print(f"manifest-flag-guard: {path} adds --{name}, which the pinned image ({pin}) does not define", file=sys.stderr)
