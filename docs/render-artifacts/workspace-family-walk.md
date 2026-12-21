@@ -21,7 +21,7 @@ What this catches: missing pages, dashboard-unconsumed capabilities, dead-ends, 
 
 ## Historical exclusions (2026-07-30; supersessions noted)
 
-- **Slack notification delivery** — off-roadmap (DO_NOT_DO; compose via an outbound webhook → Slack bridge). Both Notifications and the service override stay email-only.
+- **Slack notification delivery exclusion is superseded.** The user reopened it on 2026-12-12: connecting Slack as the workspace's Notification Destination is `w6/m1034`, and posting each event Render sends to Slack is `w6/m1035`. Until they ship, Notifications and the service override stay email-only.
 - **External log/metric drain exclusion is superseded.** The user reopened it on 2026-12-10; `/observability` is built ([observability-page.md](observability-page.md), `w6/m1004`).
 - **Member avatars / `name` trait** — Kratos schema records only email + UUID, and member mutations stay subject-keyed (documented ADR024 divergence). Avatars shipped in w1/m648 ([avatars.md](avatars.md)): each member's upload, Gravatar or monogram.
 - **Billing management UI** (invoice editing/refunds/subscription editing) — Render exposes no public billing-management API either; bex's flows are Stripe-hosted (checkout/Portal), API-first.

@@ -334,9 +334,9 @@ var planDispositions = map[string]planDisposition{
 	"pricing: Service metrics":              same("ADR018 Core metrics"),
 	"pricing: Notifications":                same("ADR018 Notifications"),
 	"pricing: Log retention":                numbered("retention", "core.logRetention (w9/m389)", leadingNumber, logRetentionDays),
-	"pricing: Log streams":                  nonGoal("DO_NOT_DO: external log/metric drains; ADR018 Log streams"),
+	"pricing: Log streams":                  same("ADR129 D8: every plan sets the workspace's default stream; ADR018 Log streams"),
 	"pricing: HTTP request logs":            gate(core.FeatureRequestLogs),
-	"pricing: OpenTelemetry metrics stream": nonGoal("DO_NOT_DO: external log/metric drains; ADR018 Metric streams"),
+	"pricing: OpenTelemetry metrics stream": gate(core.FeatureMetricsStream),
 	// Platform Access & Security
 	"pricing: Team seats":                 numbered("limit", "store.LimitsFor MaxMembers", leadingNumber, func(p string) int64 { return unlimitedAtZero(store.LimitsFor(p).MaxMembers) }),
 	"pricing: Workspaces":                 {kind: "limit", ref: "core.OrganizationPlan (ADR115, w7/m464); per user, store.LimitsFor MaxWorkspacesPerUser", check: checkWorkspaces},
@@ -373,8 +373,8 @@ var planDispositions = map[string]planDisposition{
 	"features: Expanded inbound IP rules":     minimumGate(core.FeatureInboundIPRules),
 	"features: HTTP request logs":             minimumGate(core.FeatureRequestLogs),
 	"features: Response latency metrics":      minimumGate(core.FeatureLatencyMetrics),
-	"features: Metrics streaming":             nonGoal("DO_NOT_DO: external log/metric drains"),
-	"features: Log stream overrides":          nonGoal("DO_NOT_DO: external log/metric drains"),
+	"features: Metrics streaming":             minimumGate(core.FeatureMetricsStream),
+	"features: Log stream overrides":          {kind: "gate", ref: "core.planFeatures log stream drop overrides, log stream overrides to another destination (ADR129 D8)", check: checkLogStreamOverrides},
 	"features: Webhooks": {kind: "gate", ref: "core.planFeatures webhooks, core.WebhookDestinationLimit", check: func(t reporter, row planRow) {
 		t.Helper()
 		minimumGate(core.FeatureWebhooks).check(t, row)
@@ -451,6 +451,17 @@ func checkCustomDomains(t reporter, row planRow) {
 			t.Errorf("%s on %s: bex charges $%.4f a domain-month, want Render's $%.2f × 0.70 = $%.4f", row.key, renderPlans[i], got, render, want)
 		}
 	}
+}
+
+// checkLogStreamOverrides holds "Log stream overrides: Pro" to the override
+// bex allows from Pro, leaving one resource out of the stream, and the one it
+// allows from Scale, sending it elsewhere: "Forwarding to a different
+// destination requires a Scale workspace or higher"
+// (render.com/docs/log-streams, read 2026-12-10; ADR129 D8).
+func checkLogStreamOverrides(t reporter, row planRow) {
+	t.Helper()
+	minimumGate(core.FeatureLogStreamDrop).check(t, row)
+	minimumGate(core.FeatureLogStreamRedirect).check(t, planRow{key: row.key + " to another destination", values: []string{store.PlanScale}})
 }
 
 // organizationPlans are the plans whose workspaces sit in a Render

@@ -177,6 +177,8 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Gate (`core.planFeatures`) | Webhooks (features by plan) | core.planFeatures webhooks, core.WebhookDestinationLimit |
 | Gate (`core.planFeatures`) | Org-level audit logs (features by plan) | core.planFeatures organizations: an org exists on Scale and higher, and its audit log is its Owners' (ADR115 D7) |
 | Gate (`core.planFeatures`) | Enforce 2FA & Google login (pricing) | core.planFeatures 2FA enforcement (w7/070) and Google login enforcement (w7/m465), both Pro and higher |
+| Gate (`core.planFeatures`) | OpenTelemetry metrics stream (pricing), Metrics streaming (features by plan) | core.planFeatures a metrics stream, Pro and higher (ADR129 D10; w6/m1003 and w6/m1006, walked on production; ADR018 Metric streams) |
+| Gate (`core.planFeatures`) | Log stream overrides (features by plan) | core.planFeatures log stream drop overrides (Pro and higher) and log stream overrides to another destination (Scale and higher), ADR129 D8 (w6/m1002, awaiting its production walk) |
 | Limit | Maximum services (pricing), Unlimited services (features by plan) | store.LimitsFor MaxServices |
 | Limit | Instant rollbacks (pricing) | ADR060, core.KeptBuilds |
 | Limit | Environments (pricing), Unlimited projects and environments (features by plan) | core.MaxEnvironmentsPerProject |
@@ -195,15 +197,13 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Retention window | Increased retention of historical service metrics and logs (features by plan) | core.logRetention, core.metricsRetention |
 | Retention window | Point-in-time recovery window (pricing) | core.pitrRetention (w7/m453) |
 | Same on every plan | Static Sites (pricing), Standard services (pricing), Web services (pricing), Private services (pricing), Background workers (pricing), Persistent disks (pricing), Postgres databases (pricing), Expandable storage (pricing), Read-only replicas (pricing), High availability (pricing), Key-value (Redis-compatible) (pricing), Cron jobs (pricing), Sandboxes (pricing), Maximum session length (pricing), Snapshot storage (pricing), Service scaling (pricing), Vertical scaling (pricing), Automatic private networking (pricing), Global regions (pricing), Zero-config CDN (pricing), Edge caching for web services (pricing), Automatic TLS (pricing), Wildcard domains (pricing), WebSockets (pricing), Service discovery (pricing), Automatic DDoS mitigation (pricing), Firewall (pricing), HTTPS only (pricing), Automatic builds (pricing), Native runtimes (pricing), Docker builds (pricing), Environment variables & secret files (pricing), Monorepo support (pricing), Deploy orchestration (pricing), Auto-deploys (pricing), Zero-downtime deploys (pricing), Deploy hooks (pricing), Pre-deploy command (pricing), Projects (pricing), Protected environments (pricing), Infrastructure as code (pricing), SSH access (pricing), Health checks (pricing), Service metrics (pricing), Notifications (pricing), 2FA & Google login (pricing) | per row in `plan_table_test.go` |
+| Same on every plan | Log streams (pricing) | ADR129 D8: every plan sets the workspace's default stream (w6/m1002, awaiting its production walk; ADR018 Log streams) |
 | Non-goal | Workflows (pricing) | DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks |
 | Non-goal | Parallel compute (pricing), New compute per minute (pricing), Run state retention (pricing), Increased per-minute task provisioning for Render Workflows (features by plan) | DO_NOT_DO: Workflows & tasks |
 | Non-goal | Dedicated IPs (pricing) | DO_NOT_DO: dedicated outbound IPs; ADR018 Dedicated outbound IPs |
 | Non-goal | Previews (pricing), Single-service previews (pricing), Full-stack preview environments (pricing), Preview environments (features by plan) | DO_NOT_DO: PR preview environments |
-| Open gap | Log streams (pricing) | ADR018 Log streams, w6/m1002 (every plan, as Render's pricing table has it) |
-| Open gap | OpenTelemetry metrics stream (pricing) | ADR018 Metric streams, w6/m1003 (Pro and higher; shipped for service metrics, awaiting its production walk; datastores follow in w6/m1006) |
 | Non-goal | SAML SSO (pricing), SCIM (pricing) | DO_NOT_DO: SSO/SAML · SCIM; ADR018 SSO / SAML · SCIM |
 | Non-goal | Dedicated outbound IPs (features by plan) | DO_NOT_DO: dedicated outbound IPs |
-| Open gap | Metrics streaming (features by plan), Log stream overrides (features by plan) | ADR129; w6/m1003 (metrics streaming), w6/m1002 (overrides: `drop` on Pro and higher, `send` elsewhere on Scale and higher) |
 | Non-goal | SAML SSO and SCIM (features by plan) | DO_NOT_DO: SSO/SAML · SCIM |
 | Open gap | Performance build pipeline (pricing), Performance build pipeline (features by plan) | ADR018 Performance pipeline tier, w6/m310 |
 | Open gap | OIDC authentication (pricing), OIDC (features by plan) | ADR018 Managed OIDC for AI providers, w2/m476–m480 |
