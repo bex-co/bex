@@ -1,6 +1,6 @@
 # w22 · m1089 — bex-api stops being CPU-throttled: a limit sized to its bursts, pprof on loopback, and the replica that spends 2.4× the CPU explained
 
-**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** blocked (t001, t002, t003, t005, t006 done; t004's table written 2026-12-15, its seven-day alert check waits)
+**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** blocked (t001, t002, t003, t005, t006 done; t004's table written 2026-12-15; its seven days have passed, and the alert check waits for production read access, lost in the 2026-12-18 rebuild)
 
 ## Tasks (in order)
 
@@ -108,3 +108,17 @@ Per pair, busier pod first:
 - **Gate now:** date gate 2026-12-20T23:00Z, seven days after the rollout. Then:
   1. t004 step 3: read `ALERTS{alertname="BexPlatformContainerCPUThrottled",pod=~"bex-api-.*"}` from 2026-12-13T23:47Z, after the old-spec pod's alert ended, to the gate. Record point 2 with its date. Re-read points 3 and 4 over the seven days with the method above, and say which misses the 24-hour table explains.
   2. t007: close the milestone against this record. The misses above have their causes named, and m1129 and m1130 own their fixes.
+
+## Gate cleared, production unreadable, parked again (2026-12-21)
+
+- **Affected:** w22/m1089 t004 step 3, then t007.
+- **Source:** verified evidence, `/loopx w22` dispatch at 2026-12-21T04:18Z. Both parts of the parked gate hold. The newest production pin, `b30b6c89aab8` (`9d6e17e042`, 2026-12-21T00:03Z), carries `a0c8b6849a` (`git merge-base --is-ancestor a0c8b6849a b30b6c89aab8`), and 2026-12-20T23:00Z has passed.
+- **New gate: this checkout cannot read production.** `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56 at its Hetzner server listing. The Hetzner API answers `.env`'s `HCLOUD_TOKEN` with 401 `the token you have provided is invalid`, and `~/.kube/config` holds no context. Prometheus and Alertmanager are reachable only inside the cluster, Alertmanager's only receivers are email, and `api.bex.co/metrics` answers 404. It is the same gate as w10/m1179, m1181, m1182 and m1183 and w6/305: the 2026-12-18 incident rebuild (`24bac13c94`) rotated the credentials.
+- **The rebuild may have cost point 2 part of its window.** The rebuild replaced the cluster on 2026-12-18. If it started Prometheus on a new volume, the rebuilt Prometheus holds nothing from 2026-12-13T23:47Z to the rebuild. This run could not check that. The pre-rebuild days are kept for at most 10 days (`retention: 10d` and `retentionSize: 7GB` in `deploy/gitops/base/prometheus.yaml`), so 2026-12-13T23:47Z ages out around 2026-12-23T23:47Z even if the volume survived. The rebuilt cluster runs the same limit: `lego/operator/config/api/deployment.yaml` still sets `limits.cpu: "1"` and `requests.cpu: 100m`, and Argo applies it from `main`. The rebuild's operator image, built from `8332ebf9be91`, also carries `a0c8b6849a`.
+- **Decision:** none. The milestone's scope and definition of done are unchanged. Step 3 below reads a later seven days only if Prometheus lost the first ones, and the record must then say so.
+- **Remaining gate (the user's, `/unblock w22`):** the production read credentials issued after the rebuild. Put a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env` (mode 0600). If the rebuild replaced the `bex` SSH key or the control-plane host key, install that key and pin it as well (`~/.ssh/bex_cp_host_ed25519.pub` or a verified `BEX_SSH_KNOWN_HOSTS_FILE`).
+- **Next, once `fetch-app-kubeconfig.sh` works:**
+  1. Read the earliest sample the Prometheus holds (`prometheus_tsdb_lowest_timestamp_seconds`), and the start time and `limits.cpu` of every bex-api pod since the rebuild.
+  2. t004 step 3: read `ALERTS{alertname="BexPlatformContainerCPUThrottled",pod=~"bex-api-.*"}` from 2026-12-13T23:47Z, or from the earliest sample held, to the read. Re-read points 3 and 4 over the same span with the method above. Record point 2 with the dates it covers.
+  3. If Prometheus no longer holds the days before the rebuild, say so in the record, and count point 2 over the seven days from the rebuilt cluster's first bex-api pod with `limits.cpu: 1`, under the same limit and the same rule. If those seven days have not passed yet, park again until they have.
+  4. t007: close the milestone against this record. The misses in the 24-hour table have their causes named, and m1129 and m1130 own their fixes.
