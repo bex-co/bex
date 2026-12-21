@@ -63,6 +63,24 @@ def as_json(status, message):
     return status, {"Content-Type": "application/json"}, json.dumps(message)
 
 
+ISSUED = "mcp-session-0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+def in_session(route):
+    """bex-api's /mcp since w37/m990: initialize answers a new Mcp-Session-Id,
+    and any other request without that id answers 404 Invalid session ID."""
+
+    def answer(handler, body):
+        if json.loads(body).get("method") == "initialize":
+            status, headers, payload = as_json(200, {"jsonrpc": "2.0", "id": json.loads(body)["id"], "result": {}})
+            return status, {**headers, "Mcp-Session-Id": ISSUED}, payload
+        if handler.headers.get("Mcp-Session-Id") != ISSUED:
+            return 404, {"Content-Type": "text/plain; charset=utf-8"}, "Invalid session ID\n"
+        return route(handler, body)
+
+    return answer
+
+
 class LoopbackTest(unittest.TestCase):
     """A loopback stand-in for bex-api, a key file and a session jar."""
 
@@ -128,12 +146,14 @@ class QAMCPTest(LoopbackTest):
                 page = {"tools": [{"name": "list_services"}]}
             return as_json(200, {"jsonrpc": "2.0", "id": request["id"], "result": page})
 
-        self.server.routes[("POST", "/mcp")] = tools
+        self.server.routes[("POST", "/mcp")] = in_session(tools)
         result = self.run_helper("tools-list")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tools/list: 3 tools over 2 page(s)", result.stdout)
         self.assertIn("duplicate names: list_services", result.stdout)
-        self.assertEqual(len(self.server.requests), 2)
+        # One initialize, then both pages in the session it opened.
+        self.assertEqual([json.loads(r["body"])["method"] for r in self.server.requests], ["initialize", "tools/list", "tools/list"])
+        self.assertEqual([r["headers"].get("mcp-session-id") for r in self.server.requests], [None, ISSUED, ISSUED])
 
     def test_anonymous_sends_no_credential_and_shows_the_challenge(self):
         self.server.routes[("POST", "/mcp")] = lambda h, b: (
@@ -147,23 +167,51 @@ class QAMCPTest(LoopbackTest):
         self.assertIn("-> 401", result.stdout)
         self.assertIn("www-authenticate: Bearer resource_metadata=", result.stdout)
         self.assertIn("tools/list: no result", result.stdout)
+        # The refused initialize opened no session, so nothing else was sent.
+        self.assertEqual(len(self.server.requests), 1)
+        self.assertIn("initialize answered no Mcp-Session-Id", result.stdout)
 
     def test_call_redacts_any_bex_key_in_the_answer(self):
-        self.server.routes[("POST", "/mcp")] = lambda h, b: as_json(
+        self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: as_json(
             200, {"jsonrpc": "2.0", "id": json.loads(b)["id"], "result": {"content": [{"type": "text", "text": "leaked " + OTHER_KEY}]}}
-        )
+        ))
         result = self.run_helper("call", "list_services", '{"limit": 1}')
         self.assertEqual(result.returncode, 0, result.stderr)
-        params = json.loads(self.server.requests[0]["body"])["params"]
+        params = json.loads(self.server.requests[1]["body"])["params"]
         self.assertEqual(params, {"name": "list_services", "arguments": {"limit": 1}})
         self.assertIn("leaked [REDACTED]", result.stdout)
+        self.assertIn(f"session {ISSUED} (initialize -> 200", result.stdout)
 
     def test_notification_has_no_id(self):
-        self.server.routes[("POST", "/mcp")] = lambda h, b: (202, {}, "")
+        self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: (202, {}, ""))
         result = self.run_helper("notify", "notifications/initialized")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("id", json.loads(self.server.requests[0]["body"]))
+        self.assertNotIn("id", json.loads(self.server.requests[1]["body"]))
+        self.assertEqual(self.server.requests[1]["headers"]["mcp-session-id"], ISSUED)
         self.assertIn("-> 202", result.stdout)
+
+    def test_session_flag_shares_a_session_without_initializing(self):
+        self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: as_json(200, {"jsonrpc": "2.0", "id": json.loads(b).get("id"), "result": {}}))
+        for command in (["call", "get_selected_workspace"], ["raw", "--body", "{}"]):
+            result = self.run_helper("--session", ISSUED, *command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("-> 200", result.stdout)
+        self.assertEqual([r["headers"].get("mcp-session-id") for r in self.server.requests], [ISSUED, ISSUED])
+        self.assertEqual(json.loads(self.server.requests[0]["body"])["method"], "tools/call")
+
+    def test_no_session_sends_none_and_shows_the_404(self):
+        self.server.routes[("POST", "/mcp")] = in_session(lambda h, b: as_json(200, {}))
+        for command in (["--no-session", "call", "list_workspaces"], ["raw", "--body", "{}"]):
+            result = self.run_helper(*command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("-> 404", result.stdout)
+            self.assertIn("Invalid session ID", result.stdout)
+        self.assertEqual(len(self.server.requests), 2)
+        self.assertTrue(all("mcp-session-id" not in r["headers"] for r in self.server.requests))
+
+        both = self.run_helper("--session", ISSUED, "--no-session", "call", "list_workspaces")
+        self.assertEqual(both.returncode, 2)
+        self.assertEqual(len(self.server.requests), 2)
 
     def test_a_key_file_others_can_read_is_refused_before_any_request(self):
         os.chmod(self.key_file, 0o644)

@@ -83,7 +83,8 @@ type OriginMetrics struct {
 	// keyFailures counts API keys refused as bearers (auth_apikey.go).
 	keyFailures *prometheus.CounterVec
 	// mcpSessionless counts the streamable-HTTP MCP POSTs that carry no
-	// session (mcp_transport.go): who would meet mcp-go's 404 (w37/m990).
+	// session and answer mcp-go's 404 (mcp_session.go): who meets it
+	// (w37/m990).
 	mcpSessionless *prometheus.CounterVec
 }
 
@@ -207,13 +208,13 @@ func NewOriginMetrics(reg prometheus.Registerer) *OriginMetrics {
 			Help: "API keys sent as Authorization: Bearer and not accepted, by reason (malformed/refused/cached/inactive/limited).",
 		}, []string{"reason"}),
 		// A POST other than initialize with no Mcp-Session-Id, in a protocol
-		// that has sessions: what Render's server answers 404 "Invalid
-		// session ID" and bex still serves (w37/m990). endpoint is the mount,
+		// that has sessions, answered 404 "Invalid session ID" as Render's
+		// server answers it (w37/m990). endpoint is the mount,
 		// method and client the closed classes below, so no User-Agent,
 		// tool, workspace or subject is ever a label.
 		mcpSessionless: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "api", Name: "mcp_sessionless_requests_total",
-			Help: "Streamable-HTTP MCP POSTs other than initialize that carried no Mcp-Session-Id (protocols before 2026-07-28), by endpoint, JSON-RPC method class and User-Agent class.",
+			Help: "Streamable-HTTP MCP POSTs other than initialize that carried no Mcp-Session-Id (protocols before 2026-07-28) and answered 404 Invalid session ID, by endpoint, JSON-RPC method class and User-Agent class.",
 		}, []string{"endpoint", "method", "client"}),
 	}
 	reg.MustRegister(m.duration, m.requests, m.inFlight, m.graphql, m.mcpTools, m.telemetry, m.cliRequests, m.keyFailures, m.mcpSessionless)
@@ -347,7 +348,7 @@ func (m *OriginMetrics) observeMCPTool(tool, outcome string, d time.Duration) {
 }
 
 // observeSessionlessMCP counts one sessionless POST of a JSON-RPC method to
-// endpoint, sent by userAgent.
+// endpoint, sent by userAgent and refused for want of a session.
 func (m *OriginMetrics) observeSessionlessMCP(endpoint, method, userAgent string) {
 	if m == nil {
 		return

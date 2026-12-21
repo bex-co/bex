@@ -45,7 +45,8 @@ func mcpSessionAs(t *testing.T, srv *Server, subject string) *mcp.ClientSession 
 }
 
 // mcpSessionIdentity connects a client as id over an in-memory transport,
-// sessionless, as an HTTP client that sends no Mcp-Session-Id is.
+// sessionless: the tools see no session to select for. Over HTTP such a
+// request answers 404 before any tool runs (w37/m990).
 func mcpSessionIdentity(t *testing.T, srv *Server, id core.Identity) *mcp.ClientSession {
 	t.Helper()
 	return mcpConnect(t, srv, core.WithIdentity(context.Background(), id))

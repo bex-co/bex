@@ -81,6 +81,8 @@
 # Usage: scripts/auth-oauth21-e2e.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/lib/mcp-session.sh
+source scripts/lib/mcp-session.sh
 
 NET=bexoauth-e2e
 # bex's patched Hydra build (deploy/hydra, w4/m743): production's image.
@@ -640,6 +642,7 @@ assert {'bex.read', 'bex.write', 'bex.sensitive', 'bex.cloud_agents'} <= set(t.g
 " || { echo "error: $2: the token is not bound to $RESOURCE with every bex.* capability" >&2; return 1; }
   status="$(curl -s -o "$TMP/agent-mcp.out" -w '%{http_code}' -H "Authorization: Bearer $1" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -H "Mcp-Session-Id: $(bex_mcp_session curl -H "Authorization: Bearer $1" "$RESOURCE")" \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}' "$RESOURCE")"
   [ "$status" = "200" ] && ! grep -q '"isError":true' "$TMP/agent-mcp.out" ||
     { echo "error: $2: /mcp list_workspaces answered $status: $(head -c 300 "$TMP/agent-mcp.out")" >&2; return 1; }
@@ -755,6 +758,7 @@ surfaces() {
   rest="$(with_bearer rest "$1" "$API/v1/api-keys?allMembers=true")"
   gql="$(with_bearer gql "$1" -H 'Content-Type: application/json' -d '{"query":"{ apiKeys(allMembers: true) { id } }"}' "$API/graphql")"
   mcp="$(with_bearer mcp "$1" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -H "Mcp-Session-Id: $(bex_mcp_session curl -H "Authorization: Bearer $1" "$API/mcp")" \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_api_keys","arguments":{"allMembers":true}}}' "$API/mcp")"
   echo "REST=$rest GraphQL=$gql MCP=$mcp"
 }

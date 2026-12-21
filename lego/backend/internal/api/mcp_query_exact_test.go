@@ -75,6 +75,7 @@ func TestComposedMCPQueryKeepsExactNumbers(t *testing.T) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(mcpSessionHeader, newMCPSessionID())
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

@@ -394,6 +394,7 @@ func TestGraphQLAndMCPSandboxRequestsLeaveTheGeneralBudget(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer token-a")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set(mcpSessionHeader, newMCPSessionID())
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), box) {
@@ -434,6 +435,7 @@ func TestSandboxMCPAndGraphQLReportRenderClassRateLimitHeaders(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer token-a")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set(mcpSessionHeader, newMCPSessionID())
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		return rec

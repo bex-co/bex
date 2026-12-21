@@ -16,6 +16,8 @@
 #   BEX_VERIFY_REQUIRE_PAYMENT_READY=1  fail unless Checkout completion has
 #                                       bound a default payment method
 set -euo pipefail
+# shellcheck source=scripts/lib/mcp-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/mcp-session.sh"
 
 api_url="${BEX_VERIFY_API_URL:-https://api.bex.co}"
 dashboard_url="${BEX_VERIFY_DASHBOARD_URL:-https://dashboard.bex.co}"
@@ -71,8 +73,9 @@ gql="$(post_json "$api_url/graphql" "$gql_query")" \
 gql_norm="$(printf '%s' "$gql" | jq -c '.data.workspaceBillingReadiness' | normalize_readiness)" \
   || fail "GraphQL readiness response is malformed"
 
+mcp_session="$(bex_mcp_session api_curl "$api_url/mcp")" || fail "MCP initialize opened no session"
 mcp_request="$(jq -cn --arg workspace "$workspace_id" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_billing_readiness",arguments:{workspaceId:$workspace}}}')"
-mcp="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -X POST -d "$mcp_request" "$api_url/mcp")" \
+mcp="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_request" "$api_url/mcp")" \
   || fail "MCP readiness request failed"
 if printf '%s' "$mcp" | grep -q '^data: '; then
   mcp="$(printf '%s\n' "$mcp" | sed -n 's/^data: //p' | tail -1)"
@@ -102,7 +105,7 @@ portal_url="$(printf '%s' "$portal" | jq -er '.data.createBillingPortalSession.u
   || fail "GraphQL Portal response has no URL"
 
 mcp_portal_request="$(jq -cn --arg workspace "$workspace_id" --arg returnUrl "$dashboard_url/usage" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"create_billing_portal_session",arguments:{workspaceId:$workspace,returnUrl:$returnUrl}}}')"
-mcp_portal="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -X POST -d "$mcp_portal_request" "$api_url/mcp")" \
+mcp_portal="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_portal_request" "$api_url/mcp")" \
   || fail "MCP Portal Session creation failed"
 if printf '%s' "$mcp_portal" | grep -q '^data: '; then
   mcp_portal="$(printf '%s\n' "$mcp_portal" | sed -n 's/^data: //p' | tail -1)"

@@ -114,6 +114,7 @@ func TestUpdateServiceBehindAnUnadoptedDeployAnswersAtOnceOnRESTAndMCP(t *testin
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set(mcpSessionHeader, newMCPSessionID())
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"isError":true`) {
@@ -196,6 +197,7 @@ func TestAFreePlanSavedBehindAnUnadoptedRollbackLeavesTheRollbackOnItsPlan(t *te
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set(mcpSessionHeader, newMCPSessionID())
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"isError":true`) {

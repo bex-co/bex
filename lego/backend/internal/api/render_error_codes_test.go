@@ -545,6 +545,7 @@ func TestBuildSourceLinksAcrossRegionsOnEverySurface(t *testing.T) {
 	mcpReq.Header.Set("Authorization", "Bearer "+testToken)
 	mcpReq.Header.Set("Content-Type", "application/json")
 	mcpReq.Header.Set("Accept", "application/json, text/event-stream")
+	mcpReq.Header.Set(mcpSessionHeader, newMCPSessionID())
 	mcpRec := httptest.NewRecorder()
 	h.ServeHTTP(mcpRec, mcpReq)
 	if strings.Contains(mcpRec.Body.String(), `"isError":true`) || strings.Contains(mcpRec.Body.String(), "build_source_region_mismatch") || !strings.Contains(mcpRec.Body.String(), oregonGit) {

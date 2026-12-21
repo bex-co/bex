@@ -519,6 +519,7 @@ func mcpHTTPCall(t *testing.T, h http.Handler, token, call string) *httptest.Res
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set(mcpSessionHeader, newMCPSessionID())
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
 	return rec

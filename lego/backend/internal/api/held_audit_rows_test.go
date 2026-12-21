@@ -484,7 +484,7 @@ func (f *heldRowsFixture) call(t *testing.T, surface, method, path, body string)
 		return len(out.Errors) > 0
 	}
 	rec := f.serve(http.MethodPost, "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, path, body),
-		map[string]string{"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"})
+		map[string]string{"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18", mcpSessionHeader: newMCPSessionID()})
 	var res struct {
 		Result *mcp.CallToolResult `json:"result"`
 		Error  any                 `json:"error"`

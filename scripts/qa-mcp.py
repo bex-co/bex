@@ -36,6 +36,13 @@ MCP (POST URL, default https://api.bex.co/mcp; the bearer is FILE's key)
   notify METHOD [JSON-PARAMS]
   raw [--method M] [--accept A] [--content-type T] [--body TEXT] [--no-protocol-header]
 
+  A request other than initialize carries an Mcp-Session-Id, as a client of
+  Render's server must, or it answers 404 "Invalid session ID" (w37/m990).
+  --session ID sends that one, so several commands share a session and its
+  selected workspace. Without it each command first opens its own: it sends
+  initialize and prints the id answered. --no-session sends none, to see
+  that 404. raw sends only --session's id, never opening one.
+
 Controls with the same bearer, on the URL's origin
   rest METHOD PATH [JSON-BODY]        graphql QUERY [JSON-VARIABLES]
   get-url URL                         an unauthenticated GET (discovery documents)
@@ -284,18 +291,48 @@ def json_arg(text, what):
         raise UsageError(f"{what} is not JSON: {err}") from None
 
 
-def mcp_post(args, payload, protocol=True):
+def mcp_post(args, payload):
     headers = {
         "Accept": "application/json, text/event-stream",
         "Content-Type": "application/json",
         "User-Agent": "bex-qa-mcp/1",
+        "MCP-Protocol-Version": args.protocol_version,
         **bearer_headers(args),
     }
-    if protocol:
-        headers["MCP-Protocol-Version"] = args.protocol_version
+    if payload.get("method") != "initialize":
+        if not args.session and not args.no_session:
+            args.session = open_session(args, headers)
+            if not args.session:
+                return []
+        if args.session:
+            headers["Mcp-Session-Id"] = args.session
     body = json.dumps(payload)
     status, response_headers, text, elapsed = send("POST", args.url, headers, body, args.timeout)
     return show("POST", args.url, status, response_headers, text, elapsed)
+
+
+def initialize_payload(args):
+    return rpc_payload(
+        "initialize",
+        {
+            "protocolVersion": args.protocol_version,
+            "capabilities": {},
+            "clientInfo": {"name": "bex-qa-mcp", "version": "1"},
+        },
+    )
+
+
+def open_session(args, headers):
+    """Initialize and return the Mcp-Session-Id answered; "" (after printing
+    the answer) when there is none, so the command sends nothing more."""
+    status, response_headers, text, elapsed = send("POST", args.url, headers, json.dumps(initialize_payload(args)), args.timeout)
+    session = response_headers.get("mcp-session-id") or ""
+    if status == 200 and session:
+        out(f"session {session} (initialize -> {status} in {elapsed * 1000:.0f} ms)")
+        return session
+    out("initialize answered no Mcp-Session-Id; nothing else was sent:")
+    show("POST", args.url, status, response_headers, text, elapsed)
+    return ""
 
 
 def rpc_payload(method, params, notification=False):
@@ -308,17 +345,7 @@ def rpc_payload(method, params, notification=False):
 
 
 def cmd_initialize(args):
-    mcp_post(
-        args,
-        rpc_payload(
-            "initialize",
-            {
-                "protocolVersion": args.protocol_version,
-                "capabilities": {},
-                "clientInfo": {"name": "bex-qa-mcp", "version": "1"},
-            },
-        ),
-    )
+    mcp_post(args, initialize_payload(args))
 
 
 def list_all(args, method, field):
@@ -366,6 +393,8 @@ def cmd_raw(args):
         headers["Content-Type"] = args.content_type
     if not args.no_protocol_header:
         headers["MCP-Protocol-Version"] = args.protocol_version
+    if args.session:
+        headers["Mcp-Session-Id"] = args.session
     body = args.body if args.method not in ("GET", "HEAD") else None
     status, response_headers, text, elapsed = send(args.method, args.url, headers, body, args.timeout)
     show(args.method, args.url, status, response_headers, text, elapsed)
@@ -529,6 +558,9 @@ def parser():
     top.add_argument("--key-env", metavar="NAME", help="environment variable holding the bearer key")
     top.add_argument("--anonymous", action="store_true", help="send no credential")
     top.add_argument("--protocol-version", default=DEFAULT_PROTOCOL)
+    session = top.add_mutually_exclusive_group()
+    session.add_argument("--session", metavar="ID", help="send this Mcp-Session-Id instead of opening a session")
+    session.add_argument("--no-session", action="store_true", help="send no Mcp-Session-Id (to see the 404 that meets)")
     top.add_argument("--timeout", type=float, default=60.0, help="seconds per request (default %(default)s)")
     sub = top.add_subparsers(dest="command", required=True)
 

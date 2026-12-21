@@ -75,7 +75,7 @@ func TestEverySurfaceRecordsWhereTheCallerActedFrom(t *testing.T) {
 		{"REST with a key", http.MethodPost, "/v1/services/web/suspend", "", edge(bearer), ""},
 		{"GraphQL from the dashboard", http.MethodPost, "/graphql", `{"query":"mutation { suspendService(id:\"web\") { id } }"}`, edge(session), "identity-1"},
 		{"MCP with a key", http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"suspend_service","arguments":{"serviceId":"web"}}}`,
-			edge(map[string]string{"Authorization": "Bearer " + testToken, "Accept": "application/json, text/event-stream"}), ""},
+			edge(map[string]string{"Authorization": "Bearer " + testToken, "Accept": "application/json, text/event-stream", mcpSessionHeader: newMCPSessionID()}), ""},
 	}
 	for _, s := range surfaces {
 		t.Run(s.name, func(t *testing.T) {

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERIFY = ROOT / "scripts" / "stripe-billing-verify.sh"
 TOKEN = "disposable-session-token-must-not-leak"
 WORKSPACE = "tea-stripe-verify"
+SESSION_ID = "mcp-session-6f1d2c3b-4a5e-4f60-8b7c-1d2e3f4a5b6c"
 
 
 def readiness(*, payment_ready: bool = False) -> dict[str, object]:
@@ -97,6 +98,19 @@ class BillingHandler(BaseHTTPRequestHandler):
                 )
                 return
         if self.path == "/mcp":
+            # bex-api since w37/m990: initialize opens a session, and a call
+            # without its id answers 404 Invalid session ID.
+            if body.get("method") == "initialize":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", SESSION_ID)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            if self.headers.get("Mcp-Session-Id") != SESSION_ID:
+                self.send_json({"error": "Invalid session ID"}, 404)
+                return
             name = body.get("params", {}).get("name")
             if name == "get_billing_readiness":
                 self.send_json(

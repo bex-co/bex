@@ -1,15 +1,15 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** blocked (t002 and t003 done in `6784c34514`; t001's counter shipped there and counts until 2026-12-19, then t004)
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t001–t004 done; t002 and t003 in `6784c34514`, t001's count and t004 on 2026-12-21; next t005)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Count the sessionless MCP POSTs bex-api serves](t001.md) | 45m | — |
+| t001 | [Count the sessionless MCP POSTs bex-api serves](done/t001.md) — **DONE** | 45m | — |
 | t002 | [`DELETE` answers 200 and the standalone `GET` opens an event stream, as mcp-go's do](done/t002.md) — **DONE** | 1h | — |
 | t003 | [A selected workspace is held to what Render's tools check, and a stale one answers the tool's own error](done/t003.md) — **DONE** | 1h | — |
-| t004 | [A POST other than `initialize` with no `Mcp-Session-Id` answers mcp-go's 404](t004.md) | 1h30m | t001 |
+| t004 | [A POST other than `initialize` with no `Mcp-Session-Id` answers mcp-go's 404](done/t004.md) — **DONE** | 1h30m | t001 |
 | t005 | [Live check on production as the QA user](t005.md) | 45m | t002, t003, t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |
 | t007 | [Simplify](t007.md) | 20m | t006 |
@@ -49,3 +49,28 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 - 2026-12-11, `6784c34514`: t002 and t003 are done (each task's `## Outcome`), and t001's counter, `bex_api_mcp_sessionless_requests_total`, shipped (t001 steps 1–3). Parked until production's pin carries `6784c34514` and 2026-12-19 has passed: the count needs seven days on production, and a pin lands within about a day of a push.
 - Next, when the gate clears: t001 step 4 (the Prometheus query in t001's `## Progress`), written here under `## Evidence` by client and method, then t004. If the count shows customer clients that would break, t004 still ships (parity first) unless the user has signed off a divergence in ADR018, and the count goes in the result's `decisions:`. Then t005–t009.
 - For t006: `OPTIONS /mcp` stays the API-wide CORS 204, where Render's server answers 404 (t002's outcome; ADR018 § MCP session selection, differences left).
+- 2026-12-21: the gate cleared and t004 shipped (decision record below; t004's `## Outcome`). For t006: the POST refusals that come before the session keep the go-sdk's words where mcp-go has its own (a Content-Type 415, the protocol-version sentence, a session's unreadable body or 2025-03-26 batch, the `Accept` check, a client's non-empty JSON-RPC response); they are listed under ADR018 § MCP session selection's differences left, for t006 to file as one note.
+
+### 2026-12-21: the gate cleared; t004 ships on the days production still holds
+
+- **Affected:** t001, t004, t005.
+- **Source:** verified evidence. Production pin `96819d121ef8` (`6397ec5ead`, 2026-12-21T20:25Z) carries `6784c34514` (`git merge-base --is-ancestor 6784c34514 96819d121ef8`), as every pin from `e1dcd4c3be0e` (`609df743a8`, 2026-12-11T21:08Z) on did, and 2026-12-19 has passed. `bash scripts/ops/fetch-app-kubeconfig.sh` exited 0 from this checkout, once a `kubectl` v1.35.12 (dl.k8s.io, checksum verified) was on `PATH`; the kubeconfig stayed outside the repository and the one port-forward was stopped.
+- **Finding:** the seven days t001 waited for are not on production. The 2026-12-18 rebuild started `prometheus-server` on a new volume, which holds nothing before 2026-12-18T07:57:57Z (the same finding as w22/m1089's record of 2026-12-21), and the counter's first sample there is 2026-12-18T09:13:51Z. The read covers 3 days 13 hours 42 minutes (§ Evidence): 28 POSTs without a session, all `bex-qa-mcp` `tools/call` on `/mcp`, and no other client.
+- **Chosen:** read those days and ship t004 now rather than wait for 2026-12-25T09:13Z. Seven days could change only what the result reports, not what ships: t004 ships whatever the count shows unless the user signs off a divergence (§ Source + Goal linkage, ADR008 Render parity first), and the user has signed off none in ADR018. The counter stays and now counts the 404s, so t005 reads it again through 2026-12-25T09:13Z, seven days from the rebuilt cluster's first bex-api pods, and the record still covers seven days and names any client that met the 404 after the switch. t001's last acceptance criterion is amended to say so; no other scope changes.
+- **Remaining gate:** none that needs a person. t005 waits for a production pin that carries t004's commit and for 2026-12-25T09:13Z.
+- **Next:** t005's walk, with the counter's seven days (t005 step 4), then t006–t009.
+
+## Evidence
+
+### t001: POSTs without a session on production, 2026-12-18T09:13Z to 2026-12-21T22:56Z
+
+- **Window:** production pin `96819d121ef8`. Prometheus holds the counter from 2026-12-18T09:13:51Z, the rebuilt cluster's first bex-api pods; its first week on production, from 2026-12-11T21:08Z, went with the old volume. 61 bex-api pods exported it since, each with all 96 series. The read ended 2026-12-21T22:56:10Z.
+- **Query:** `sum by (endpoint, method, client) (increase(bex_api_mcp_sessionless_requests_total[4d]))` at the read, which covers the whole window. The sum of each pod's `max_over_time` over the same range gives the same totals.
+
+| endpoint | method | client | POSTs without a session |
+| --- | --- | --- | --- |
+| `/mcp` | `tools/call` | `bex-qa-mcp` | 28 |
+| `/mcp`, `/mcp/cloud-agents` | every other method class | every other client class | 0 |
+
+- The 28 came in three bursts from `scripts/qa-mcp.py` (User-Agent `bex-qa-mcp/1`, the `/qa-find-bugs-mcp` driver): 2 at 2026-12-20T22Z, 23 at 04–05Z on 2026-12-21 and 3 at 15Z. Over the window bex-api answered 292 MCP POSTs (`bex_api_http_request_duration_seconds_count{surface="mcp",method="POST"}`), so the other 264 were an `initialize`, carried a session, or were a shape the counter leaves out (a batch, a client's response, an unreadable body). No `curl` POST came: `stripe-billing-verify.sh` did not run.
+- **Reproduce:** after `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`, `kubectl -n monitoring port-forward svc/prometheus-server 19390:80`, then the query above, and `prometheus_tsdb_lowest_timestamp_seconds` for the earliest sample.

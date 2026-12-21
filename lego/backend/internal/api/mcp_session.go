@@ -17,10 +17,14 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,30 +80,96 @@ func mcpSessionFrom(ctx context.Context) string {
 	return id
 }
 
-// mcpHTTPSession places a streamable-HTTP POST in its MCP session, as
-// mcp-go's handler does: an initialize gets a new id in the Mcp-Session-Id
-// response header, and a later request carries it back, to any replica. A
-// request with no id is served as before, sessionless. An id that is not in
-// mcp-go's format answers its 404 "Invalid session ID", which tells the client
-// to initialize again. A request in the sessionless protocol, which bex does
-// not speak (mcpProtocolVersions), is left for the SDK to refuse. It reports false when it has answered the request.
-func mcpHTTPSession(w http.ResponseWriter, r *http.Request, initialize bool) (*http.Request, bool) {
-	if r.Header.Get("Mcp-Protocol-Version") >= mcpSessionlessProtocol {
-		return r, true
-	}
-	if initialize {
-		w.Header().Set(mcpSessionHeader, newMCPSessionID())
+// session places a streamable-HTTP POST in its MCP session at the point in
+// mark3labs/mcp-go v1.4.0's handlePost where Render's server does
+// (server/streamable_http.go:555), after what handlePost answers first
+// (w37/m990):
+//
+//   - a Content-Type other than application/json, which the go-sdk refuses
+//     on the same test;
+//   - a body mcp-go cannot read as one JSON-RPC message, a batch among them:
+//     with no session id in mcp-go's format it answers mcp-go's parse error,
+//     so no batch is served without a session; in a session the go-sdk
+//     answers it as before;
+//   - a request in the 2026-07-28 protocol, by its header or its body's
+//     _meta, which has no sessions and which the go-sdk refuses, since bex
+//     does not speak it (mcpProtocolVersions);
+//   - a protocol version neither SDK knows, on anything but an initialize,
+//     which the go-sdk refuses;
+//   - a client's JSON-RPC response, which the go-sdk acknowledges with 202.
+//
+// Then an initialize gets a new id in the Mcp-Session-Id response header, and
+// every other request and notification must carry one in mcp-go's format, to
+// any replica, or answers mcp-go's 404 "Invalid session ID", which tells the
+// client to initialize. A missing id is counted
+// (bex_api_mcp_sessionless_requests_total), so production says who meets
+// that answer. It reports false when it has answered the request.
+func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, bool) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		return r, true
 	}
 	id := r.Header.Get(mcpSessionHeader)
-	if id == "" {
-		return r, true
+	var message struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 	}
-	if !validMCPSessionID(id) {
+	if json.Unmarshal(body, &message) != nil {
+		if !validMCPSessionID(id) {
+			writeMCPParseError(w)
+			return r, false
+		}
+		return r.WithContext(withMCPSession(r.Context(), id)), true
+	}
+	initialize := message.Method == "initialize"
+	version := r.Header.Get("Mcp-Protocol-Version")
+	switch {
+	case version >= mcpSessionlessProtocol || mcpBodyProtocolVersion(body) >= mcpSessionlessProtocol:
+		return r, true
+	case !initialize && version != "" && !slices.Contains(mcpKnownProtocolVersions, version):
+		return r, true
+	case message.Method == "" && message.ID != nil:
+		return r, true
+	case initialize:
+		w.Header().Set(mcpSessionHeader, newMCPSessionID())
+		return r, true
+	case !validMCPSessionID(id):
+		if id == "" {
+			at.metrics.observeSessionlessMCP(at.path, message.Method, r.Header.Get("User-Agent"))
+		}
 		http.Error(w, "Invalid session ID", http.StatusNotFound)
 		return r, false
 	}
 	return r.WithContext(withMCPSession(r.Context(), id)), true
+}
+
+// mcpMetaProtocolVersion is the _meta key a 2026-07-28 message names its
+// protocol version under, in the body as well as the header.
+const mcpMetaProtocolVersion = "io.modelcontextprotocol/protocolVersion"
+
+// mcpBodyProtocolVersion is the protocol version a message's params._meta
+// names, "" when it names none, as mcp-go's detectRequestEra reads it.
+func mcpBodyProtocolVersion(body []byte) string {
+	if !bytes.Contains(body, []byte("protocolVersion")) {
+		return ""
+	}
+	var message struct {
+		Params struct {
+			Meta map[string]any `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &message) != nil {
+		return ""
+	}
+	version, _ := message.Params.Meta[mcpMetaProtocolVersion].(string)
+	return version
+}
+
+// writeMCPParseError is mcp-go's answer to a POST body it cannot read as one
+// JSON-RPC message (writeJSONRPCError with PARSE_ERROR, server/jsonrpc_error.go).
+func writeMCPParseError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}`+"\n")
 }
 
 // MCPSessionStore holds each MCP session's selected workspace, per caller.

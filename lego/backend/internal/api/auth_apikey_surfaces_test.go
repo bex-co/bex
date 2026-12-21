@@ -158,7 +158,7 @@ func request(h http.Handler, method, path, body string, headers map[string]strin
 // service list, the same list over GraphQL, and an MCP tools/call.
 func surfaceCalls(h http.Handler, bearer string) map[string]*httptest.ResponseRecorder {
 	auth := map[string]string{"Authorization": "Bearer " + bearer, "Content-Type": "application/json"}
-	mcp := map[string]string{"Authorization": "Bearer " + bearer, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	mcp := map[string]string{"Authorization": "Bearer " + bearer, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", mcpSessionHeader: newMCPSessionID()}
 	return map[string]*httptest.ResponseRecorder{
 		"REST":    request(h, http.MethodGet, "/v1/services", "", auth),
 		"GraphQL": request(h, http.MethodPost, "/graphql", `{"query":"{ services { name } }"}`, auth),

@@ -76,15 +76,11 @@ func mcpStreamableHandler(srv *mcp.Server, at mcpEndpoint) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		initialize, asksForProgress := peekMCPMessages(body)
-		r, ok := mcpHTTPSession(w, r, initialize)
+		r, ok := at.session(w, r, body)
 		if !ok {
 			return
 		}
-		if !initialize && mcpSessionFrom(r.Context()) == "" && r.Header.Get("Mcp-Protocol-Version") < mcpSessionlessProtocol {
-			at.countSessionless(r, body)
-		}
-		if asksForProgress {
+		if mcpAsksForProgress(body) {
 			stream.ServeHTTP(w, r)
 			return
 		}
@@ -155,39 +151,18 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 // five mcp-go v1.4.0 knows too (mcp/version.go ValidProtocolVersions).
 var mcpKnownProtocolVersions = mcp.SupportedProtocolVersions()
 
-// countSessionless counts a POST other than initialize that carries no
-// Mcp-Session-Id, in a protocol that has sessions: a request or notification
-// that Render's server answers 404 "Invalid session ID" and bex still
-// serves, so the count says who would meet that answer (w37/m990). A batch,
-// a client's response and a body that does not parse are not counted: mcp-go
-// answers each before its session check.
-func (at mcpEndpoint) countSessionless(r *http.Request, body []byte) {
-	if at.metrics == nil {
-		return
-	}
-	var message struct {
-		Method string `json:"method"`
-	}
-	if json.Unmarshal(body, &message) != nil || message.Method == "" {
-		return
-	}
-	at.metrics.observeSessionlessMCP(at.path, message.Method, r.Header.Get("User-Agent"))
-}
-
 type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
-// peekMCPMessages reports whether a POSTed JSON-RPC message, or any message of
-// a batch, is an initialize request, and whether any carries
-// params._meta.progressToken. A body that does not parse is neither: the SDK
-// refuses it either way.
-func peekMCPMessages(body []byte) (initialize, asksForProgress bool) {
-	if !bytes.Contains(body, []byte(`"progressToken"`)) && !bytes.Contains(body, []byte(`"initialize"`)) {
-		return false, false
+// mcpAsksForProgress reports whether a POSTed JSON-RPC message, or any message
+// of a batch, carries params._meta.progressToken. A body that does not parse
+// does not: the SDK refuses it either way.
+func mcpAsksForProgress(body []byte) bool {
+	if !bytes.Contains(body, []byte(`"progressToken"`)) {
+		return false
 	}
 	type message struct {
-		Method string `json:"method"`
 		Params struct {
 			Meta struct {
 				ProgressToken json.RawMessage `json:"progressToken"`
@@ -197,21 +172,21 @@ func peekMCPMessages(body []byte) (initialize, asksForProgress bool) {
 	var batch []message
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '[' {
 		if json.Unmarshal(trimmed, &batch) != nil {
-			return false, false
+			return false
 		}
 	} else {
 		var m message
 		if json.Unmarshal(body, &m) != nil {
-			return false, false
+			return false
 		}
 		batch = []message{m}
 	}
 	for _, m := range batch {
-		token := bytes.TrimSpace(m.Params.Meta.ProgressToken)
-		initialize = initialize || m.Method == "initialize"
-		asksForProgress = asksForProgress || len(token) > 0 && !bytes.Equal(token, []byte("null"))
+		if token := bytes.TrimSpace(m.Params.Meta.ProgressToken); len(token) > 0 && !bytes.Equal(token, []byte("null")) {
+			return true
+		}
 	}
-	return initialize, asksForProgress
+	return false
 }
 
 // mcpJSONResponseWriter drops the SDK's no-transform from a JSON answer. The

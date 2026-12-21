@@ -237,7 +237,7 @@ func TestOrganizationAuditLogKeyPG(t *testing.T) {
 	if users.Code != http.StatusForbidden {
 		t.Errorf("GET /v1/users with the key = %d, want 403", users.Code)
 	}
-	mcpBearer := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	mcpBearer := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", mcpSessionHeader: newMCPSessionID()}
 	for surface, w := range map[string]*httptest.ResponseRecorder{
 		"REST GET /v1/users":  users,
 		"GraphQL workspaces":  request(h, http.MethodPost, "/graphql", `{"query":"{ workspaces { id } }"}`, bearer),

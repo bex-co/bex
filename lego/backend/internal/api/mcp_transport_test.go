@@ -37,14 +37,21 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
+// postMCP POSTs body to h in an MCP session of its own, as a client does
+// after initialize; header overrides any header, and an empty Mcp-Session-Id
+// sends none.
 func postMCP(t *testing.T, h http.Handler, body string, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	req.Header.Set(mcpSessionHeader, newMCPSessionID())
 	for k, v := range header {
 		req.Header.Set(k, v)
+		if v == "" {
+			req.Header.Del(k)
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -249,7 +256,7 @@ func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
 	}
 }
 
-func TestPeekMCPMessagesProgress(t *testing.T) {
+func TestMCPAsksForProgress(t *testing.T) {
 	for body, want := range map[string]bool{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:                                 true,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:                                   true,
@@ -261,23 +268,8 @@ func TestPeekMCPMessagesProgress(t *testing.T) {
 		`{"jsonrpc":`: false,
 		``:            false,
 	} {
-		if _, got := peekMCPMessages([]byte(body)); got != want {
-			t.Errorf("peekMCPMessages(%s) asks for progress = %v, want %v", body, got, want)
-		}
-	}
-}
-
-func TestPeekMCPMessagesInitialize(t *testing.T) {
-	for body, want := range map[string]bool{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`:                true,
-		`[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":1,"method":"initialize"}]`: true,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                                                  false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"initialize"}}`:                           false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"note":"initialize"}}}`:  false,
-		`{"jsonrpc":"2.0","id":1,"method":"initialize"`:                                                           false,
-	} {
-		if got, _ := peekMCPMessages([]byte(body)); got != want {
-			t.Errorf("peekMCPMessages(%s) initialize = %v, want %v", body, got, want)
+		if got := mcpAsksForProgress([]byte(body)); got != want {
+			t.Errorf("mcpAsksForProgress(%s) = %v, want %v", body, got, want)
 		}
 	}
 }

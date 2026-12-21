@@ -13,6 +13,8 @@
 #   BEX_VERIFY_RECOVERED_APP  App expected to be billing-owned then resumed
 #   BEX_VERIFY_PRESERVED_APP  pre-suspended App that must remain unowned/suspended
 set -euo pipefail
+# shellcheck source=scripts/lib/mcp-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/mcp-session.sh"
 
 api_url="${BEX_VERIFY_API_URL:-https://api.bex.co}"
 workspace_id="${BEX_VERIFY_WORKSPACE_ID:-}"
@@ -50,8 +52,9 @@ gql_response="$(api_curl -H 'Content-Type: application/json' -X POST -d "$gql_bo
 [ "$(printf '%s' "$gql_response" | jq -r .data.workspaceBillingReadiness.mode)" = test ] || fail "GraphQL provider mode is not test"
 gql="$(printf '%s' "$gql_response" | jq -c .data.workspaceBillingReadiness.lifecycle | normalize)"
 
+mcp_session="$(bex_mcp_session api_curl "$api_url/mcp")" || fail "MCP initialize opened no session"
 mcp_body="$(jq -cn --arg workspace "$workspace_id" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_billing_readiness",arguments:{workspaceId:$workspace}}}')"
-mcp_response="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -X POST -d "$mcp_body" "$api_url/mcp")" || fail "MCP readiness failed"
+mcp_response="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_body" "$api_url/mcp")" || fail "MCP readiness failed"
 if printf '%s' "$mcp_response" | grep -q '^data: '; then
   mcp_response="$(printf '%s\n' "$mcp_response" | sed -n 's/^data: //p' | tail -1)"
 fi

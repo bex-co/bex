@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=scripts/lib/mcp-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/mcp-session.sh"
 
 # Durable-logs acceptance for the unmodified Render CLI (render-oss/cli) against
 # a Loki-backed bex (docs/ADR010-observability.md; docs/cli-compatibility-checklist.md
@@ -344,9 +346,10 @@ jq -e '(.errors // [] | length) == 0 and (.data.logLabelValues | index("403") !=
 mcp_payload="$(jq -n --arg resource "$service_id" --arg path "$blocked_path" --arg workspace "$workspace_id" '{
   jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"list_logs",arguments:{
     workspaceId:$workspace,resource:[$resource],type:["request"],statusCode:["403"],path:[$path],limit:100}}}')"
+mcp_session="$(bex_mcp_session api_curl -f "$api/mcp")" || fail "MCP initialize opened no session"
 blocked_mcp="$(api_curl -fsS -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' \
-  -X POST -d "$mcp_payload" "$api/mcp")"
+  -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_payload" "$api/mcp")"
 if grep -q '^data: ' <<<"$blocked_mcp"; then
   blocked_mcp="$(sed -n 's/^data: //p' <<<"$blocked_mcp" | tail -1)"
 fi
