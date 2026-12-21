@@ -103,12 +103,16 @@ func TestLineCapKeepsTheCapEachMinuteAndEveryLineOfANeighbor(t *testing.T) {
 	}
 }
 
-// settledTail runs a tail of q on svc until the lines it emits stop growing,
-// then closes it and returns them. A scripted pod log is read once and ends.
-// A non-nil read reports whether every pod's log has been read to its end: a
-// follow replaying its warm-up emits nothing for a while.
+// settledTail runs a tail of q on svc until every pod's log has been read to
+// its end and the lines it emits stop growing, then closes it and returns
+// them. read reports the first, as sinceStream's does: a follow replaying its
+// warm-up, or dropping an instance's excess, emits nothing for a while, so
+// an emitted count that holds still does not alone mean the tail is done.
 func settledTail(t *testing.T, svc *Service, q LogQuery, read func() bool) []LogEntry {
 	t.Helper()
+	if read == nil {
+		t.Fatal("settledTail needs read: a tail can emit nothing for a while before its pods' logs end")
+	}
 	var mu sync.Mutex
 	var got []LogEntry
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,7 +134,7 @@ func settledTail(t *testing.T, svc *Service, q LogQuery, read func() bool) []Log
 		mu.Lock()
 		n := len(got)
 		mu.Unlock()
-		if n == last && n > 0 && (read == nil || read()) {
+		if n == last && n > 0 && read() {
 			settled++
 		} else {
 			last, settled = n, 0
@@ -159,22 +163,15 @@ func byPod(entries []LogEntry) map[string][]LogEntry {
 // 20,000 lines a minute passes the cap each minute and its neighbor everything,
 // and a text filter selects among the capped lines, as a history read does.
 func TestAppTailDropsAnInstancesExcessAsHistoryDoes(t *testing.T) {
-	stream := func(lines []LogEntry) string {
-		var b strings.Builder
-		for _, e := range lines {
-			fmt.Fprintf(&b, "%s %s\n", e.Timestamp, e.Message)
-		}
-		return b.String()
-	}
 	tail := func(q LogQuery) map[string][]LogEntry {
-		logs := newScriptedStream(map[string][]string{
-			"web-1": {stream(floodLines("web-1", 40000, 2*time.Minute))},
-			"web-2": {stream(floodLines("web-2", 120, 2*time.Minute))},
+		stream, read := sinceStream(map[string][]LogEntry{
+			"web-1": floodLines("web-1", 40000, 2*time.Minute),
+			"web-2": floodLines("web-2", 120, 2*time.Minute),
 		})
-		svc := tailService(logs.follow, sampleApp("web"),
+		svc := tailService(stream, sampleApp("web"),
 			appPodIn("web", "web-1", corev1.PodRunning, containerRunning, 0),
 			appPodIn("web", "web-2", corev1.PodRunning, containerRunning, 0))
-		got := byPod(settledTail(t, svc, q, nil))
+		got := byPod(settledTail(t, svc, q, read))
 		if q.Search == nil {
 			for minute, n := range perMinute(t, got["web-1"]) {
 				if n != appLineLimit {
@@ -206,16 +203,19 @@ func TestAppTailDropsAnInstancesExcessAsHistoryDoes(t *testing.T) {
 }
 
 // sinceStream serves each pod's lines from since on, as the kubelet's
-// SinceTime does. read reports whether every pod's log has been read to its
-// end.
+// SinceTime does, and all of them for a zero since. read reports whether
+// every pod's log has been read to its end.
 func sinceStream(lines map[string][]LogEntry) (stream PodLogStream, read func() bool) {
 	var ended atomic.Int32
 	stream = func(_ context.Context, _, pod, _ string, since time.Time) (io.ReadCloser, error) {
 		var b strings.Builder
 		for _, e := range lines[pod] {
-			if at, _ := time.Parse(time.RFC3339Nano, e.Timestamp); !at.Before(since) {
-				fmt.Fprintf(&b, "%s %s\n", e.Timestamp, e.Message)
+			if !since.IsZero() {
+				if at, _ := time.Parse(time.RFC3339Nano, e.Timestamp); at.Before(since) {
+					continue
+				}
 			}
+			fmt.Fprintf(&b, "%s %s\n", e.Timestamp, e.Message)
 		}
 		return io.NopCloser(&endReader{Reader: strings.NewReader(b.String()), ended: &ended}), nil
 	}
