@@ -101,6 +101,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "此服务已暂停，且 SSH 需要付费计算套餐。恢复服务只会恢复流量；Shell 访问仍需要付费套餐。",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message: "SSH 需要付费计算套餐。免费服务不包含 Shell 访问。",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",

@@ -104,6 +104,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "このサービスは一時停止中で、SSH には有料のコンピュートプランが必要です。再開するとトラフィックは復旧しますが、シェルアクセスには引き続き有料プランが必要です。",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message:
       "SSH には有料のコンピュートプランが必要です。Free サービスにはシェルアクセスが含まれません。",

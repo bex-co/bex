@@ -103,6 +103,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "This service is suspended, and SSH needs a paid compute plan. Resuming restores traffic; shell access still needs a paid plan.",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message:
       "SSH needs a paid compute plan. Free services don't include shell access.",
