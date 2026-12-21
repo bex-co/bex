@@ -11,11 +11,11 @@ case "$memory_mb" in ''|*[!0-9]*) exit 2 ;; esac
 case "$owner" in ''|*[!a-zA-Z0-9_-]*) exit 2 ;; esac
 buffers=$((memory_mb / 4))
 if test "$buffers" -lt 16; then buffers=16; fi
-# The 19 image carries no TimescaleDB (PGDG builds none for it yet) and no
-# pg_duckdb (its only build for 19 corrupts pg_stat_statements' texts), and a
-# server does not start with a preload it cannot find.
+# pg_duckdb is carried on 16 and later, as Render offers it. The 19 image
+# carries no TimescaleDB (PGDG builds none for it yet), and a server does not
+# start with a preload it cannot find.
 duckdb=0
-if test "$major" -ge 16 && test "$major" -le 18; then duckdb=1; fi
+if test "$major" -ge 16; then duckdb=1; fi
 preloads=pg_stat_statements
 if test "$major" -le 18; then preloads=$preloads,timescaledb; fi
 preloads=$preloads,pg_ivm

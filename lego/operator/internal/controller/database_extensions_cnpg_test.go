@@ -537,7 +537,7 @@ func (m *operandMove) verifyPartman(migration string) {
 // test with the pg_duckdb build that fixes it (w8/m109 t001).
 func (m *operandMove) verifyDuckdb(analytics string) {
 	t := m.t
-	if !carriesPgDuckdb(m.major) {
+	if !servesPgDuckdb(m.major) {
 		if out, err := m.asOwner("CREATE EXTENSION pg_duckdb"); !missingFromImage("pg_duckdb", out, err) {
 			t.Fatalf("on %s the owner's CREATE EXTENSION pg_duckdb = %v %q, want it missing from the operand, as Render offers it from 16", m.major, err, out)
 		}

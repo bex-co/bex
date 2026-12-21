@@ -453,6 +453,7 @@
   },
   "19": {
     "base": "ghcr.io/cloudnative-pg/postgresql:19.0-system-bookworm@sha256:1fce13cd63c3a8fe182ba8c61afec0ece18e9d946a00e7fa4011370be0f0349a",
+    "duckdb": "docker.io/pgduckdb/pgduckdb:19-v1.2.3@sha256:81a55c74376c6f855fa9d34c1603e374911cc8458956e85dc6ad3052a1214ecc",
     "packages": "postgis-3 postgis-tiger-geocoder partman pg-ivm repack wal2json pgextwlist",
     "extensions": [
       "postgis",
@@ -461,6 +462,7 @@
       "postgis_tiger_geocoder",
       "pg_partman",
       "pg_ivm",
+      "pg_duckdb",
       "pg_repack",
       "vector",
       "amcheck",
@@ -494,6 +496,7 @@
       "postgis_tiger_geocoder",
       "pg_partman",
       "pg_ivm",
+      "pg_duckdb",
       "pg_repack",
       "vector",
       "amcheck",

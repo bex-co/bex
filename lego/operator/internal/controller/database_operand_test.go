@@ -86,7 +86,7 @@ func TestPGExtensionAllowlistMatchesTheImageGate(t *testing.T) {
 // 2026-12-06; PostgreSQL 17 removed adminpack and old_snapshot, and
 // TimescaleDB is "Currently not available for PostgreSQL 19"), less
 // TimescaleDB, whose own gate fails (ADR092 D1, D3 property 1), and less
-// pg_duckdb and pg_similarity on 19 (ADR092 D1 § PostgreSQL 19). pgvector (`vector`, PostgreSQL 13+) is among
+// pg_similarity on 19 (ADR092 D1 § PostgreSQL 19). pgvector (`vector`, PostgreSQL 13+) is among
 // them since a new database no longer gets it preinstalled (w21/m586), and
 // so is pg_stat_statements, which CloudNativePG still creates in every
 // database: without the allowlist the owner's restore of its own export stops
@@ -108,8 +108,8 @@ func TestAllowlistIsRendersUntrustedListPerMajor(t *testing.T) {
 		list := pgExtensionAllowlist[version]
 		for name, majors := range render {
 			// TimescaleDB is on Render's list, but its own owner restore fails;
-			// pg_duckdb and pg_similarity on 19 are held out there (ADR092 D1 § PostgreSQL 19).
-			heldOut := name == "timescaledb" || ((name == "pg_duckdb" || name == "pg_similarity") && major == 19)
+			// pg_similarity on 19 is held out there (ADR092 D1 § PostgreSQL 19).
+			heldOut := name == "timescaledb" || (name == "pg_similarity" && major == 19)
 			want := majors[0] <= major && major <= majors[1] && !heldOut
 			if slices.Contains(list, name) != want {
 				t.Errorf("PG%s: %s admitted = %t, want %t (Render lists it on %d-%d)", version, name, !want, want, majors[0], majors[1])
@@ -317,6 +317,80 @@ func TestClusterSpecProjectsTheAllowlistOnlyWithABexOperand(t *testing.T) {
 	}
 }
 
+// TestA19DigestBuiltWithoutPgDuckdbKeepsItsProjection: 19's recipe carries
+// pg_duckdb (w3-routine/m834), and the digest 19 has adopted was built before
+// it, with no pg_duckdb.so. A server does not start with a preload it cannot
+// find, so a 19 Cluster on that digest projects exactly what it did before the
+// recipe changed: nothing restarts or reloads. A 19 Cluster on a digest built
+// from the recipe gets pg_duckdb's preload, allowlist entry and bounds, and
+// nothing else differs between the two.
+func TestA19DigestBuiltWithoutPgDuckdbKeepsItsProjection(t *testing.T) {
+	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
+	project := func() (image string, preload []any, parameters map[string]any) {
+		spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: "19", dbname: "app", owner: "app"})
+		postgresql := spec["postgresql"].(map[string]any)
+		return spec["imageName"].(string), postgresql["shared_preload_libraries"].([]any), postgresql["parameters"].(map[string]any)
+	}
+	image, preload, held := project()
+	if !slices.Contains(operandsWithoutPgDuckdb, image) {
+		t.Fatalf("19 is adopted at %q, not a digest built without pg_duckdb; this hold has outlived its adoption (w3-routine/m834/t003)", image)
+	}
+	// What a 19 Cluster projected at 750ee73593, before 19's recipe carried
+	// pg_duckdb.
+	before := map[string]any{
+		"local_preload_libraries": "pgextwlist",
+		"extwlist.extensions": "postgis,postgis_raster,postgis_topology,postgis_tiger_geocoder,pg_partman,pg_ivm,pg_repack,vector," +
+			"amcheck,autoinc,bloom,dblink,dict_xsyn,earthdistance,file_fdw,insert_username,intagg,moddatetime,pageinspect," +
+			"pg_buffercache,pg_freespacemap,pg_prewarm,pg_stat_statements,pg_surgery,pg_visibility,pgaudit,pgrowlocks,pgstattuple,refint,sslinfo,xml2",
+		"extwlist.restrict_to_database_owner": "on",
+		"extwlist.custom_path":                "/usr/share/bex/extwlist",
+		"output_plugin_libraries":             "pgoutput,test_decoding,wal2json",
+		"shared_buffers":                      "64MB",
+	}
+	if !slices.Equal(preload, []any{"pg_stat_statements", "pg_ivm", "pgaudit"}) {
+		t.Errorf("19 on %s preloads %v, want pg_stat_statements, pg_ivm, pgaudit as before", image, preload)
+	}
+	for name, value := range held {
+		if strings.HasPrefix(name, "duckdb.") {
+			t.Errorf("19 on %s sets %s = %v, a setting of a library it does not carry", image, name, value)
+		}
+	}
+	for name, value := range before {
+		if held[name] != value {
+			t.Errorf("19 on %s: %s = %v, want %v as before", image, name, held[name], value)
+		}
+	}
+
+	withBexOperands(t, map[string]string{"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-recipe@sha256:0123"})
+	_, preload, served := project()
+	if !slices.Equal(preload, []any{"pg_stat_statements", "pg_ivm", "pg_duckdb", "pgaudit"}) {
+		t.Errorf("19 on a digest built from its recipe preloads %v, want pg_stat_statements, pg_ivm, pg_duckdb, pgaudit", preload)
+	}
+	if served["extwlist.extensions"] != strings.Join(pgExtensionAllowlist["19"], ",") || !slices.Contains(pgExtensionAllowlist["19"], "pg_duckdb") {
+		t.Errorf("19 on a digest built from its recipe admits %v, want %v with pg_duckdb", served["extwlist.extensions"], pgExtensionAllowlist["19"])
+	}
+	bounds := map[string]any{
+		"duckdb.postgres_role": "app", "duckdb.max_memory": "32", "duckdb.threads": "1", "duckdb.enable_external_access": "false",
+		"duckdb.autoinstall_known_extensions": "false", "duckdb.autoload_known_extensions": "false",
+	}
+	wantSettings := len(held) + len(bounds)
+	for name, value := range served {
+		if want, ok := bounds[name]; ok {
+			if value != want {
+				t.Errorf("19 on a digest built from its recipe: %s = %v, want %v", name, value, want)
+			}
+			delete(bounds, name)
+			continue
+		}
+		if name != "extwlist.extensions" && held[name] != value {
+			t.Errorf("19's projection differs beyond pg_duckdb: %s = %v on the recipe's digest, %v on the held one", name, value, held[name])
+		}
+	}
+	if len(bounds) != 0 || len(served) != wantSettings {
+		t.Errorf("19 on a digest built from its recipe misses pg_duckdb's bounds %v, or the held projection has settings it lacks", bounds)
+	}
+}
+
 // TestExportJobsUseTheServingOperand: pg_dump of a database that uses one of
 // the operand's extensions runs from the same image (ADR092 D1). A major bex
 // does not offer ("12") and an unknown one take the default client.
@@ -430,7 +504,7 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 			// leaves: a forced DuckDB scan in a database that also has
 			// TimescaleDB segfaults the server (duckdb/pg_duckdb#845, ADR092),
 			// and pg_duckdb created first would take TimescaleDB's time_bucket.
-			if carriesPgDuckdb(major) {
+			if servesPgDuckdb(major) {
 				if out, err := asOwner("BEGIN; CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v; COMMIT;"); err != nil || !strings.Contains(out, `"$user", public`) {
 					t.Fatalf("single-transaction CREATE EXTENSION pg_duckdb + CREATE TABLE: %v %s", err, out)
 				}

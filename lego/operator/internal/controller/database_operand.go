@@ -20,6 +20,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,6 +88,11 @@ import (
 // cluster on 16-18 restarts once (no preload hold). Rollback: the be5cdbda37
 // digests for 16 (7aee678c…), 17 (da945563…) and 18 (44751711…), one more
 // restart.
+//
+// 19's recipe carries pg_duckdb v1.2.3 from 2026-12-20 (w3-routine/m834), but
+// its digest below is still 52df93d108's, built without the library, so its
+// clusters keep their projection (operandsWithoutPgDuckdb) until a 19 digest
+// built from that recipe is adopted.
 var bexOperandImages = map[string]string{
 	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:22cd1c153bbc5fa8b8ff6f1f21528a98f7e079092e07881255500662e44f8181",
 	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:ca387e66e53b2341e2ce2b853d5dc023324a483407c906c417355f996c3e34b4",
@@ -269,15 +276,65 @@ func pgExtensionPreloadLibraries(version string) []any {
 	return append(libraries, "pgaudit")
 }
 
-// carriesPgDuckdb reports whether a major's operand carries pg_duckdb, which
-// Render offers on 16 and later. The 19 operand does not: pg_duckdb's only
-// build for PostgreSQL 19 (1.2.2) leaves statement texts in pg_stat_statements
-// that no session can read back once a query ran through DuckDB, which takes
-// query insights down for the whole database under pg_stat_statements.track =
-// all (w3/m748, ADR092 D1 § PostgreSQL 19). Carrying it again is a new digest.
+// carriesPgDuckdb reports whether a major's operand recipe carries pg_duckdb,
+// which Render offers on 16 and later. 19 carries v1.2.3, the first build for
+// PostgreSQL 19 whose DuckDB scans leave pg_stat_statements' texts readable
+// under pg_stat_statements.track = all (duckdb/pg_duckdb#1153; w3-routine/m834,
+// ADR092 D1 § PostgreSQL 19). A digest adopted before its recipe carried the
+// library does not serve it (servesPgDuckdb).
 func carriesPgDuckdb(major string) bool {
 	n, _ := strconv.Atoi(major)
-	return n >= 16 && n <= 18
+	return n >= 16
+}
+
+// operandsWithoutPgDuckdb are adopted operand digests built before their
+// major's recipe carried pg_duckdb: 19's from 52df93d108 (w8/421), which has
+// no pg_duckdb.so. A server does not start with a preload it cannot find, so
+// a Cluster served by one keeps the projection it had before the recipe
+// changed (withoutPgDuckdb), and nothing restarts or reloads until a digest
+// that carries the library is adopted. That adoption (w3-routine/m834/t003)
+// lifts the hold by itself and deletes this list, servesPgDuckdb and
+// withoutPgDuckdb with it.
+var operandsWithoutPgDuckdb = []string{
+	"ghcr.io/bex-co/bex-operator:19.0-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:081e9a99dc1d05905a7f4f9c6539444e23821365ec2734b878ed2142b3094171",
+}
+
+// servesPgDuckdb reports whether a Cluster whose extension settings are
+// major's operand gets pg_duckdb: the recipe carries it, and the adopted
+// digest was built from that recipe.
+func servesPgDuckdb(major string) bool {
+	return carriesPgDuckdb(major) && !slices.Contains(operandsWithoutPgDuckdb, bexOperandImages[major])
+}
+
+// operandExtensionSettings are the settings and the preloads (after
+// pg_stat_statements) of a Cluster whose extension settings are major's bex
+// operand: the recipe's (pgExtensionParameters, pgExtensionPreloadLibraries),
+// less pg_duckdb on a digest built without it (servesPgDuckdb), and with
+// pgUpgradeMixedTransactions while a major upgrade from a source that serves
+// pg_duckdb is pending.
+func operandExtensionSettings(p clusterParams, major string) (map[string]any, []any) {
+	recipe := p
+	recipe.version = major
+	parameters := pgExtensionParameters(recipe)
+	preload := pgExtensionPreloadLibraries(major)
+	if !servesPgDuckdb(major) {
+		return parameters, withoutPgDuckdb(parameters, preload)
+	}
+	if _, pending := pendingUpgradeSource(p); pending {
+		parameters[pgUpgradeMixedTransactions] = postgresEnabled
+	}
+	return parameters, preload
+}
+
+// withoutPgDuckdb takes pg_duckdb out of an operand's settings and preloads:
+// its allowlist entry, its duckdb.* settings and its shared_preload_libraries
+// entry. It returns the preloads.
+func withoutPgDuckdb(parameters map[string]any, preload []any) []any {
+	maps.DeleteFunc(parameters, func(name string, _ any) bool { return strings.HasPrefix(name, "duckdb.") })
+	allowlist, _ := parameters["extwlist.extensions"].(string)
+	parameters["extwlist.extensions"] = strings.Join(slices.DeleteFunc(strings.Split(allowlist, ","),
+		func(name string) bool { return name == "pg_duckdb" }), ",")
+	return slices.DeleteFunc(preload, func(library any) bool { return library == "pg_duckdb" })
 }
 
 // carriesTimescaledb reports whether a major's operand carries TimescaleDB,

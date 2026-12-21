@@ -1,12 +1,12 @@
 # w3-routine · m834 — `pg_duckdb` on PostgreSQL 19, as Render lists it for 16 and later
 
-**Worker:** worker3 **Goal:** a database owner on PostgreSQL 19 runs `CREATE EXTENSION pg_duckdb` and DuckDB scans as on 16–18, on pg_duckdb v1.2.3, and query insights keep reading every statement text afterwards. **Status:** todo
+**Worker:** worker3 **Goal:** a database owner on PostgreSQL 19 runs `CREATE EXTENSION pg_duckdb` and DuckDB scans as on 16–18, on pg_duckdb v1.2.3, and query insights keep reading every statement text afterwards. **Status:** in progress (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Ship 1: the 19 recipe carries pg_duckdb v1.2.3, the gate reads every statement text on every major, and a 19 cluster keeps its projection until the adoption | 60m | — |
+| [t001](done/t001.md) | Ship 1: the 19 recipe carries pg_duckdb v1.2.3, the gate reads every statement text on every major, and a 19 cluster keeps its projection until the adoption — **DONE** | 60m | — |
 | [t002](t002.md) | `pg-operand-image.yml` gates and publishes the 19 digest on arm64 and native amd64 | 30m | t001 |
 | [t003](t003.md) | Ship 2: adopt the 19 digest, drop the hold, and pass the CloudNativePG tests on PG19 with the DuckDB step | 60m | t002 |
 | [t004](t004.md) | ADR092, ADR018, the docs-pages ledger and the operand README say 16–19 | 25m | t003 |

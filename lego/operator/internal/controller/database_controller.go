@@ -835,13 +835,9 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// exist and the server would not start. While a major upgrade is pending
 	// that is the source's operand, not the target image's (pendingUpgradeSource).
 	if bexOperand {
-		extensionParams := p
-		extensionParams.version = extensionsMajor
-		maps.Copy(pgParams, pgExtensionParameters(extensionParams))
-		if _, pending := pendingUpgradeSource(p); pending && carriesPgDuckdb(extensionsMajor) {
-			pgParams[pgUpgradeMixedTransactions] = postgresEnabled
-		}
-		preload = append(preload, pgExtensionPreloadLibraries(extensionsMajor)...)
+		extension, libraries := operandExtensionSettings(p, extensionsMajor)
+		maps.Copy(pgParams, extension)
+		preload = append(preload, libraries...)
 	}
 	postgresql := map[string]any{
 		"parameters":               pgParams,

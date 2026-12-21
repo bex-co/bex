@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -65,15 +66,17 @@ var _ = Describe("Database on PostgreSQL 19", func() {
 		// CloudNativePG reads the major from the tag's leading version.
 		Expect(image).To(ContainSubstring(":19."))
 		Expect(image).To(ContainSubstring("@sha256:"))
-		// The 19 image has no TimescaleDB and no pg_duckdb: a preload the
-		// server cannot find would keep it from starting.
+		// The 19 image has no TimescaleDB, and the adopted 19 digest was
+		// built before 19's recipe carried pg_duckdb (operandsWithoutPgDuckdb):
+		// a preload the server cannot find would keep it from starting.
 		Expect(preload).NotTo(ContainElement("timescaledb"))
 		Expect(preload).NotTo(ContainElement("pg_duckdb"))
 		Expect(parameters).NotTo(HaveKey("timescaledb.license"))
 		Expect(parameters).NotTo(HaveKey("duckdb.postgres_role"))
 		if bexOperand {
 			Expect(preload).To(Equal([]string{"pg_stat_statements", "pg_ivm", "pgaudit"}))
-			Expect(parameters["extwlist.extensions"]).To(Equal(strings.Join(pgExtensionAllowlist["19"], ",")))
+			admitted := slices.DeleteFunc(slices.Clone(pgExtensionAllowlist["19"]), func(name string) bool { return name == "pg_duckdb" })
+			Expect(parameters["extwlist.extensions"]).To(Equal(strings.Join(admitted, ",")))
 			Expect(parameters["output_plugin_libraries"]).To(Equal("pgoutput,test_decoding,wal2json"))
 		}
 	})

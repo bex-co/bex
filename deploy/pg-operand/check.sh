@@ -633,6 +633,11 @@ for ext in postgis pg_ivm timescaledb; do
   ! has "$ext" || restored "$ext" restored || fail "the platform restore did not give ${ext}'s data back working"
 done
 [ "$(as app restored "SELECT rolsuper, current_setting('is_superuser') FROM pg_roles WHERE rolname = current_user")" = 'f|off' ] || fail 'restore elevated the owner'
+# Top Queries reads every statement the server recorded, on every major, so
+# the texts still read after all the extensions' work: their owner restores
+# and the platform restore. The drop below takes pg_stat_statements out of
+# appdb, so this is the last place to read them.
+statement_texts_read "every extension's owner restore and the platform restore"
 sample_memory
 if [ -r /sys/fs/cgroup/memory.peak ]; then echo "cgroup_memory_peak_bytes=$(cat /sys/fs/cgroup/memory.peak)"; fi
 echo "cgroup_memory_anon_max_sampled_bytes=${anon_max}"
