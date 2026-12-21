@@ -19,7 +19,6 @@ package logforward
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,18 +142,24 @@ func TestDatadogLinesCarryTheirPodsDeployThroughTheForwarder(t *testing.T) {
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
 	f.tick(ctx, "tea-a", t0.Add(-time.Second))
-	body := ""
-	for _, r := range in.wait(t, 1) {
-		body += r.body
+	want := map[string]string{
+		"from-old":    "deploy:dep-old,level:info",
+		"from-new":    "deploy:dep-new,build:bld-new,level:error",
+		"no-revision": "level:info",
 	}
-	for _, want := range []string{
-		`"ddtags":"deploy:dep-old,level:info"`, `"ddtags":"deploy:dep-new,build:bld-new,level:error"`, `"ddtags":"level:info"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("Datadog body lacks %s:\n%s", want, body)
+	var sent map[string]map[string]string
+	in.waitFor(t, "all of from-old, from-new and no-revision", func(reqs []recorded) bool {
+		sent = datadogEntries(t, reqs)
+		for msg := range want {
+			if sent[msg] == nil {
+				return false
+			}
 		}
-	}
-	if strings.Contains(body, "deploy:,") || strings.Contains(body, "build:,") {
-		t.Errorf("an empty tag was sent: %s", body)
+		return true
+	})
+	for msg, tags := range want {
+		if got := sent[msg]["ddtags"]; got != tags {
+			t.Errorf("%s: ddtags = %q, want %q (no empty tag, Render's order)", msg, got, tags)
+		}
 	}
 }

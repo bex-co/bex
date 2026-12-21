@@ -96,18 +96,43 @@ func newIntake(t *testing.T, ca testCA, status ...int) (*intake, *http.Client) {
 
 func (in *intake) wait(t *testing.T, n int) []recorded {
 	t.Helper()
+	return in.waitFor(t, strconv.Itoa(n)+" requests", func(got []recorded) bool { return len(got) >= n })
+}
+
+// waitFor polls the requests recorded so far until done holds, failing with
+// want once five seconds pass.
+func (in *intake) waitFor(t *testing.T, want string, done func([]recorded) bool) []recorded {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	for {
 		in.mu.Lock()
 		got := append([]recorded(nil), in.reqs...)
 		in.mu.Unlock()
-		if len(got) >= n {
+		if done(got) {
 			return got
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("intake got %d requests, want %s", len(got), want)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("intake got %d requests, want %d", len(in.reqs), n)
-	return nil
+}
+
+// datadogEntries is every entry of the Datadog requests, by message, however
+// many requests the sender split them across.
+func datadogEntries(t *testing.T, reqs []recorded) map[string]map[string]string {
+	t.Helper()
+	out := map[string]map[string]string{}
+	for _, r := range reqs {
+		var body []map[string]string
+		if err := json.Unmarshal([]byte(r.body), &body); err != nil {
+			t.Fatalf("a Datadog body is not a JSON array of entries: %v\n%s", err, r.body)
+		}
+		for _, e := range body {
+			out[e["message"]] = e
+		}
+	}
+	return out
 }
 
 func (in *intake) count() int {
