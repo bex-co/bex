@@ -111,6 +111,46 @@ spec:
           metricLabelsAllowlist:
             - nodes=[bex.co/pool]
             - pods=[app.bex.co/app]
+          # Only the metrics something reads (w27/m1135). Of the 43,803 series
+          # exported without this list on 2026-12-14, 38,021 had no reader, and
+          # most grew with every tenant namespace. It filters the custom
+          # resource metrics below too. Each entry is a regex the exporter
+          # searches for anywhere in a name, hence the anchors. A new reader
+          # adds its metric here: scripts/obs-scrape-keep-check.sh fails a
+          # rule, dashboard, source or runbook that names one missing here.
+          # kube_lease_renew_time is read by hand, to watch worker leases
+          # through a control-plane roll (w9/m1192).
+          metricAllowlist:
+            - ^bex_caph_hcloudmachine_server_create_succeeded$
+            - ^bex_cnpg_backup_stopped_at_seconds$
+            - ^bex_cnpg_cluster_info$
+            - ^kube_cronjob_created$
+            - ^kube_cronjob_spec_suspend$
+            - ^kube_cronjob_status_last_successful_time$
+            - ^kube_deployment_spec_replicas$
+            - ^kube_deployment_status_replicas_available$
+            - ^kube_lease_renew_time$
+            - ^kube_node_info$
+            - ^kube_node_labels$
+            - ^kube_node_role$
+            - ^kube_node_spec_taint$
+            - ^kube_node_status_allocatable$
+            - ^kube_node_status_condition$
+            - ^kube_persistentvolumeclaim_resource_requests_storage_bytes$
+            - ^kube_pod_container_info$
+            - ^kube_pod_container_resource_limits$
+            - ^kube_pod_container_resource_requests$
+            - ^kube_pod_container_status_restarts_total$
+            - ^kube_pod_container_status_waiting_reason$
+            - ^kube_pod_created$
+            - ^kube_pod_info$
+            - ^kube_pod_labels$
+            - ^kube_pod_owner$
+            - ^kube_pod_status_phase$
+            - ^kube_pod_status_unschedulable$
+            - ^kube_secret_created$
+            - ^kube_statefulset_replicas$
+            - ^kube_statefulset_status_replicas_ready$
           # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031),
           # and CAPH's HCloudMachines for the servers Hetzner refused
           # (w10/m1183). Neither holds a secret.

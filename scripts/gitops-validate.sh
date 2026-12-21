@@ -1963,8 +1963,10 @@ fi
 echo "==> every platform alert's backing series has a Grafana panel (ADR088 §6)"
 bash scripts/obs-coverage-check.sh || fail=1
 # w6/122: every bex_* series an alert reads must survive its scrape job's
-# metric_relabel keep-list, or the alert evaluates an absent series.
-echo "==> every bex_* series an alert reads is kept by its scrape job (w6/122)"
+# metric_relabel keep-list, or the alert evaluates an absent series. So must
+# every metric anything reads from kube-state-metrics, whose allowlist is its
+# keep-list (w27/m1135).
+echo "==> every bex_* series an alert reads, and every kube-state-metrics metric, is kept (w6/122)"
 bash scripts/obs-scrape-keep-check.sh || fail=1
 bash scripts/obs-scrape-keep-check.test.sh || fail=1
 

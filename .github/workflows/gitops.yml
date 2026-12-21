@@ -12,16 +12,17 @@ on:
       # lego, scripts or .github but its renewal path (ADR093 D3), the
       # hand-issued onbex TLS check (ADR093 D4) greps every workflow, and
       # platform-deprecations-validate.sh greps lego/backend and lego/operator
-      # for retired code.
+      # for retired code. obs-scrape-keep-check.sh greps all four and the
+      # runbooks for kube-state-metrics readers (w27/m1135).
       - "deploy/**"
       - "lego/**"
       - "scripts/**"
       - ".github/**"
+      - "docs/runbooks/**"
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
       - "docs/ADR112-object-storage.md"
-      - "docs/runbooks/objectgw-kill-switch.md"
       - "infra/clusterapi/**"
       - "infra/packer/bex-worker.pkr.hcl"
       - "infra/terraform/main.tf"
@@ -35,16 +36,17 @@ on:
       # lego, scripts or .github but its renewal path (ADR093 D3), the
       # hand-issued onbex TLS check (ADR093 D4) greps every workflow, and
       # platform-deprecations-validate.sh greps lego/backend and lego/operator
-      # for retired code.
+      # for retired code. obs-scrape-keep-check.sh greps all four and the
+      # runbooks for kube-state-metrics readers (w27/m1135).
       - "deploy/**"
       - "lego/**"
       - "scripts/**"
       - ".github/**"
+      - "docs/runbooks/**"
       # Files outside them that gitops-validate.sh and the scripts it runs
       # read or grep (scripts/ci_test_inputs.py finds them).
       - ".env.example"
       - "docs/ADR112-object-storage.md"
-      - "docs/runbooks/objectgw-kill-switch.md"
       - "infra/clusterapi/**"
       - "infra/packer/bex-worker.pkr.hcl"
       - "infra/terraform/main.tf"

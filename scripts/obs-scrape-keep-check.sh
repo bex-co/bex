@@ -16,6 +16,13 @@
 # A new bex_ family therefore fails closed until it is added to its job's
 # keep-list, or declared here with the job that emits it.
 #
+# kube-state-metrics filters at the exporter instead (w27/m1135): its
+# metricAllowlist in prometheus.yaml is that job's keep-list. It is checked
+# against every reader, not only alerts, because a dashboard, a bex-api query or
+# a runbook goes quietly empty too: each kube_* metric, or metric of one of its
+# custom resource families, named in the rule pack or in READER_PATHS must be on
+# the list.
+#
 #   bash scripts/obs-scrape-keep-check.sh
 #   OBS_RULES_FILE=… OBS_PROMETHEUS_FILE=… bash scripts/obs-scrape-keep-check.sh
 set -euo pipefail
@@ -26,8 +33,14 @@ cd "$(dirname "$0")/.."
 KEEP_ALL_SOURCES=(
   "bex_ssh_=bex-ssh-gateway"   # the gateway's own registry, scraped whole
   "bex_zot_=alloy"             # log-shipper's Zot metrics branch (log-shipper.yaml)
-  "bex_cnpg_=kube-state-metrics" # customResourceState metricNamePrefix (prometheus.yaml)
-  "bex_caph_=kube-state-metrics" # customResourceState metricNamePrefix (prometheus.yaml)
+)
+
+# Where kube-state-metrics readers live; gitops.yml runs on every one of them.
+# Left out: the allowlist itself, and this check with its test.
+READER_PATHS=(
+  deploy lego scripts .github docs/runbooks
+  ":!deploy/gitops/base/prometheus.yaml"
+  ":!scripts/obs-scrape-keep-check*"
 )
 
 RULES_FILE="${OBS_RULES_FILE:-deploy/gitops/base/rules/alerting_rules.yml}"
@@ -46,13 +59,25 @@ yq -o=json '.groups' "$RULES_FILE" >"$tmp/rules.json" || {
   echo "FAIL: could not read rule groups from $RULES_FILE" >&2
   exit 2
 }
+yq -o=json '.spec.source.helm.values | from_yaml | .["kube-state-metrics"]' "$PROM_FILE" >"$tmp/exporter.json" || {
+  echo "FAIL: could not read the kube-state-metrics values from $PROM_FILE" >&2
+  exit 2
+}
+# OBS_READER_FILE replaces the scan with one file; the tests use it.
+if [ -n "${OBS_READER_FILE:-}" ]; then
+  printf '%s\0' "$OBS_READER_FILE" >"$tmp/readers"
+else
+  git ls-files -z --cached --others --exclude-standard -- "${READER_PATHS[@]}" >"$tmp/readers"
+fi
 
-python3 - "$tmp/rules.json" "$PROM_FILE" "${KEEP_ALL_SOURCES[@]}" <<'PYEOF'
+python3 - "$tmp/rules.json" "$PROM_FILE" "$tmp/exporter.json" "$RULES_FILE" "$tmp/readers" \
+  "${KEEP_ALL_SOURCES[@]}" <<'PYEOF'
 import json
+import os
 import re
 import sys
 
-rules_path, prom_path, *declared = sys.argv[1:]
+rules_path, prom_path, exporter_path, rules_source, readers_path, *declared = sys.argv[1:]
 groups = json.load(open(rules_path))
 alerts, records = {}, {}
 for group in groups or []:
@@ -95,6 +120,12 @@ for block in blocks:
 
 keep_all = {}
 problems = []
+exporter = json.load(open(exporter_path)) or {}
+allowlist = exporter.get("metricAllowlist") or []
+if not allowlist:
+    problems.append(f"{prom_path} sets no kube-state-metrics.metricAllowlist: the exporter would send every metric it has")
+jobs["kube-state-metrics"] += allowlist
+
 for entry in declared:
     prefix, _, job = entry.partition("=")
     if job not in jobs:
@@ -123,8 +154,35 @@ for name in sorted(used):
                     "keep-all source in scripts/obs-scrape-keep-check.sh")
     print(f"  DROPPED   {name:<56} -> no keep-list matches")
 
+families = ["kube"] + [r["metricNamePrefix"] for r in exporter["customResourceState"]["config"]["spec"]["resources"]]
+EXPORTED = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(families)})_[a-z0-9_]*")
+NOT_METRICS = {"kube_context", "kube_namespace"}  # shell variables
+readers = {rules_source, *filter(None, open(readers_path).read().split("\0"))}
+reads = {}
+for path in sorted(readers):
+    if not os.path.isfile(path):  # deleted in the working tree
+        continue
+    # A dashboard's JSON writes a query's line break as \n, whose n would hide
+    # the start of a name.
+    text = open(path, encoding="utf-8", errors="replace").read().replace("\\n", "  ")
+    for match in EXPORTED.finditer(text):
+        name = match.group()
+        if name in NOT_METRICS or (name.endswith("_") and text[match.end():match.end() + 1] == "*"):
+            continue  # a variable, or a family named in prose (kube_pod_*)
+        reads.setdefault(name, set()).add(path)
+if not reads:
+    problems.append("found no reader of a kube-state-metrics metric — refusing to pass")
+for name, paths in sorted(reads.items()):
+    where = f"{name} (named in {', '.join(sorted(paths))})"
+    if name.endswith("_"):
+        problems.append(f"{where} is part of a metric name: write each kube-state-metrics name out, so this check can find it")
+    elif not any(re.fullmatch(r, name) for r in allowlist):
+        problems.append(f"{where} is not exported: add ^{name}$ to kube-state-metrics.metricAllowlist in "
+                        "prometheus.yaml, or, if it is not a metric, to NOT_METRICS in scripts/obs-scrape-keep-check.sh")
+
 if problems:
     print("\n".join(f"FAIL: {p}" for p in problems), file=sys.stderr)
     sys.exit(1)
 print(f"PASS: every bex_* series an alert reads is kept by its scrape job ({len(used)} series)")
+print(f"PASS: kube-state-metrics exports every metric of its own the repository reads ({len(reads)} metrics)")
 PYEOF

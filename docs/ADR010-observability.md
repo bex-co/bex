@@ -404,6 +404,13 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 - **The request is still 50m, and unmeasured.** It should sit near steady use, and a higher one has to fit the platform nodes' allocatable CPU. Neither has been read since the 2026-12-18 production rebuild; w27/002 stays open for both, and for the throttling ratio under the new limit.
 - **Rollout.** Changing the limit replaces the pod once: Prometheus-backed charts and alerts pause while the server replays its WAL.
 
+**kube-state-metrics exports only what something reads (w27/m1135, 2026-12-20).** On 2026-12-14 it was the largest scrape job, 43,803 of production's 95,871 head series, and nothing in the repository read 38,021 of them. Most grew with every tenant namespace (`kube_resourcequota` alone held about 30 a namespace). `kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml` now names the 30 metrics that have a reader.
+
+- **A new reader adds its metric to the list.** The exporter drops any other metric, and the reader goes quietly empty. `scripts/obs-scrape-keep-check.sh` therefore fails a rule, dashboard, source file or runbook that names a `kube_*` metric missing from the list.
+- **A query by hand finds only the listed metrics.** For any other object state, ask the API server; its history is no longer stored.
+- **The list also filters the custom resource metrics** (`bex_cnpg_*`, `bex_caph_*`). The exporter looks for each entry anywhere in a metric's name, so each is anchored as `^name$`.
+- **The effect is unmeasured.** Head series, WAL size and memory before and after are w27/m1135/t004, which needs production access.
+
 ### Retention: ten days, capped by size (w21/091, 2026-11-16)
 
 _Production moved on to 30 days later the same day ([next section](#retention-30-days-in-production-read-per-plan-w7m427-2026-11-16)). These values remain the base manifest's, which the local stack runs._
@@ -537,7 +544,7 @@ Render's docs list **Service Metrics** among a project's default views ("View an
 
 Logs and metrics above make _tenant_ deploys observable. Platform alerting is the operator-facing half of `GOAL.md` #2: when **bex itself** breaks — a bad rollout in `bex-system`, a node gone, OpenBao sealed after a restart, a nightly backup silently rotting — a human gets paged instead of finding out at restore time. It rides the same Prometheus (w3-routine/m6): the chart's bundled **Alertmanager** is enabled with an email receiver, and a small, high-signal rule pack (`deploy/gitops/base/rules/alerting_rules.yml`, mounted at `/etc/rules` from ConfigMap `monitoring/prometheus-alerting-rules` and watched by the configmap-reload sidecar; it moved out of the inline `prometheus.yaml` Helm values in w3-routine/m177 because Argo retains those values roughly eightfold and the Application ran out of its size budget) evaluates platform and bex-specific invariants.
 
-Collection stays scoped to the rules it serves: kube-state-metrics provides object state, the kubelet provides PVC usage, and a filesystem-only node_exporter provides tenant-node ephemeral-storage headroom. No pushgateway or unrelated host collector suite is introduced.
+Collection stays scoped to the rules it serves: kube-state-metrics provides object state (only the metrics on its [allowlist](#production-replay-budget-w4m144-2026-10-02)), the kubelet provides PVC usage, and a filesystem-only node_exporter provides tenant-node ephemeral-storage headroom. No pushgateway or unrelated host collector suite is introduced.
 
 ### The rule pack
 

@@ -204,6 +204,33 @@ def relabel(rules, labels):
     return labels
 
 
+def custom_resource_families(resources):
+    """The custom resources kube-state-metrics is configured to export."""
+    config = next(cm["data"]["config.yaml"] for cm in yaml_objects(resources, 'select(.kind == "ConfigMap")')
+                  if cm["metadata"]["name"] == "prometheus-kube-state-metrics-customresourcestate-config")
+    return yaml_objects(config)[0]["spec"]["resources"]
+
+
+def verify_kube_state_metrics_lists(resources):
+    """kube-state-metrics exports only the metrics something reads
+    (w27/m1135). scripts/obs-scrape-keep-check.sh holds the list to its
+    readers; this holds the rendered flags to what the exporter does with them."""
+    deployment = next(obj for obj in yaml_objects(resources, 'select(.kind == "Deployment")')
+                      if obj["metadata"]["name"] == "prometheus-kube-state-metrics")
+    arguments = deployment["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--metric-labels-allowlist=nodes=[bex.co/pool],pods=[app.bex.co/app]" in arguments, \
+        "kube-state-metrics emits kube_pod_labels only for an allowlisted label, and DiskBackupPending reads app.bex.co/app"
+    allowed = [arg.split("=", 1)[1].split(",") for arg in arguments if arg.startswith("--metric-allowlist=")]
+    assert len(allowed) == 1, "kube-state-metrics must export only an allowlist of metrics"
+    # allowdenylist.go matches each entry anywhere in a metric's name.
+    loose = [entry for entry in allowed[0] if not re.fullmatch(r"\^[a-z0-9_]+\$", entry)]
+    assert not loose, f"Anchor each allowlist entry as ^name$, or it also admits every longer name: {loose}"
+    custom = {f'^{family["metricNamePrefix"]}_{metric["name"]}$'
+              for family in custom_resource_families(resources) for metric in family["metrics"]}
+    assert custom <= set(allowed[0]), \
+        f"The allowlist filters custom resource metrics too, and drops {sorted(custom - set(allowed[0]))}"
+
+
 def verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources):
     """A failed scale-up names its cause (w10/m1183). Prometheus scrapes the
     Service the locked autoscaler chart renders, the autoscaler exports its
@@ -232,9 +259,7 @@ def verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resourc
     assert any("infrastructure.cluster.x-k8s.io" in rule["apiGroups"] and "hcloudmachines" in rule["resources"]
                and {"list", "watch"} <= set(rule["verbs"]) for rule in ksm_rules), \
         "kube-state-metrics must list and watch HCloudMachines"
-    crs = next(cm["data"]["config.yaml"] for cm in yaml_objects(resources, 'select(.kind == "ConfigMap")')
-               if cm["metadata"]["name"] == "prometheus-kube-state-metrics-customresourcestate-config")
-    hcloud = next(res for res in yaml_objects(crs)[0]["spec"]["resources"]
+    hcloud = next(res for res in custom_resource_families(resources)
                   if res["groupVersionKind"]["kind"] == "HCloudMachine")
     assert hcloud["metricNamePrefix"] == "bex_caph_hcloudmachine"
     assert hcloud["labelsFromPath"]["pool"] == ["metadata", "labels", "cluster.x-k8s.io/deployment-name"]
@@ -493,10 +518,6 @@ def verify_filesystem_collector(resources, prometheus, environment):
                 and obj["metadata"]["name"] == "prometheus-prometheus-node-exporter"]
     assert len(services) == 1 and services[0]["spec"]["type"] == "ClusterIP"
     assert not any(obj["kind"] == "Ingress" and "node-exporter" in str(obj) for obj in objects)
-    ksm = next(obj for obj in objects if obj["kind"] == "Deployment"
-               and obj["metadata"]["name"] == "prometheus-kube-state-metrics")
-    assert "--metric-labels-allowlist=nodes=[bex.co/pool],pods=[app.bex.co/app]" in ksm["spec"]["template"]["spec"]["containers"][0]["args"], \
-        "kube-state-metrics emits kube_pod_labels only for an allowlisted label, and DiskBackupPending reads app.bex.co/app"
 
     jobs = [job for job in prometheus["scrape_configs"] if job["job_name"] == "tenant-node-filesystem"]
     assert len(jobs) == 1
@@ -682,6 +703,7 @@ def main():
             verify_log_metric_filtering(alloy, loki)
             verify_datastore_activity_scrapes(prometheus)
             verify_sandbox_pod_scrape(prometheus)
+            verify_kube_state_metrics_lists(resources)
             verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources)
             (temporary / "platform_gitops_expected.yml").write_text(config["platform_gitops_expected.yml"])
             fixture = {
