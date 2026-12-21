@@ -11,6 +11,7 @@
 
 - [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
 - [ ] **004** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](004.md) (~1h) ← found by w27/m1134/t004 on production, 2026-12-21
+- [ ] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](005.md) (~45m) ← found by w27/001, 2026-12-21
 
 ## Closed
 
