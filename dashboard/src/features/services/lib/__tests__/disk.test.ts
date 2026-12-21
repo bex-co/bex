@@ -143,16 +143,11 @@ describe("opensDiskUpgradeDialog", () => {
     expect(
       opensDiskUpgradeDialog({ type: "cron_job", plan: "free", runningPlan: "free" }),
     ).toBe(false);
-    // Untiered (plan "" on the wire) is free everywhere bex-api checks
-    // PaidPlan, so its Disk tab opens the same upgrade dialog as Free.
+    // Untiered (plan "" on the wire) keeps the disk card, as the sidebar
+    // badge and the layout's Disk frame read it; its Add Disk is refused by
+    // diskAttachIneligibleReason instead.
     expect(
       opensDiskUpgradeDialog({ type: "web_service", plan: "", runningPlan: "" }),
-    ).toBe(true);
-    expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "", runningPlan: null }),
-    ).toBe(true);
-    expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "starter", runningPlan: "" }),
     ).toBe(false);
   });
 });

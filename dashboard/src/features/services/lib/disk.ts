@@ -68,16 +68,13 @@ export function opensDiskUpgradeDialog(
     | null
     | undefined,
 ): boolean {
-  // Untiered reads as free here too: bex-api omits its plan as "" and its
-  // PaidPlan checks (""/"free" are not paid) refuse its disk as Free's, so
-  // the Disk tab opens the upgrade dialog rather than the disk card. The
-  // Shell and Jobs tabs keep opensUpgradeDialog's exact "free" spelling:
-  // bex-api's shell plan defaults an empty tier instead of refusing it.
-  const runningFree = isFreePlan(service?.runningPlan ?? service?.plan);
-  if (service?.plan === "" && service.type != null && diskEligibleType(service.type)) {
-    return runningFree;
-  }
-  return opensUpgradeDialog(service) && runningFree;
+  // Render's dialog is for a plan named Free, as the sidebar badge and the
+  // layout's Disk frame (opensUpgradeDialog) read it. An untiered service
+  // keeps the disk card, whose Add Disk diskAttachIneligibleReason refuses.
+  return (
+    opensUpgradeDialog(service) &&
+    (service?.runningPlan ?? service?.plan) === "free"
+  );
 }
 
 /** Free or untiered: the two spellings bex-api's PaidPlan treats as not paid. */
