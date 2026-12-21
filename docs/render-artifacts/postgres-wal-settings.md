@@ -40,7 +40,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `log_timezone` | UTC | configuration file | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
 | `log_truncate_on_rotation` | on | configuration file | — | off | mechanism |
 | `maintenance_work_mem` | 16 MB | configuration file | — | 64 MB | [w6/310](../../.pm/w6/310.md) |
-| `max_connections` | 103 | configuration file | 103 | 103 | — ([w6/m1152](../../.pm/w6/blocked/m1152/README.md)) |
+| `max_connections` | 103 | configuration file | 103 | 103 | — ([w6/m1152](../../.pm/w6/done/m1152/README.md)) |
 | `max_parallel_maintenance_workers` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
 | `max_parallel_workers` | 1 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
 | `max_parallel_workers_per_gather` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
