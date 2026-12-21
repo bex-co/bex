@@ -151,6 +151,17 @@ stall cp-d "$(iso_ago 5)" ""; machine_obj cp-d KubeadmControlPlane; reset_cp
 if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a young CP stall must not converge"; fi
 [ ! -e "$state/deleted" ] || fail "a young CP failure was deleted"
 
+# By default the interval is a minute (w5/225): a refusal 75s old is retried, so a
+# roll that meets a dozen transient refusals is not spent waiting five minutes on
+# each, and one 45s old is still left alone.
+stall plat-d "$(iso_ago 75)" ""; machine_obj plat-d MachineSet; reset_worker
+run env -u SERVER_CREATE_RETRY_SECONDS TIMEOUT_SECONDS=30 || fail "by default a 75s-old refusal should be retried"
+[ "$(cat "$state/deleted")" = plat-d ] || fail "want plat-d deleted by default, got: $(cat "$state/deleted")"
+
+stall plat-d "$(iso_ago 45)" ""; machine_obj plat-d MachineSet; reset_worker
+if run env -u SERVER_CREATE_RETRY_SECONDS TIMEOUT_SECONDS=3; then fail "by default a 45s-old refusal must not converge"; fi
+[ ! -e "$state/deleted" ] || fail "by default a 45s-old refusal was deleted"
+
 # A Machine whose HCloudMachine carries a providerID has a server: never deleted,
 # however old, whether worker or control plane.
 stall plat-d "$(iso_ago 900)" "hcloud://9"; machine_obj plat-d MachineSet; reset_worker

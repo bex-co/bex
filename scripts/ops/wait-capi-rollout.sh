@@ -15,7 +15,7 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-3600}"
 POLL_SECONDS="${POLL_SECONDS:-10}"
 KUBECTL_GET_RETRIES="${KUBECTL_GET_RETRIES:-5}"
 KUBECTL_REQUEST_TIMEOUT="${KUBECTL_REQUEST_TIMEOUT:-30s}"
-SERVER_CREATE_RETRY_SECONDS="${SERVER_CREATE_RETRY_SECONDS:-300}"
+SERVER_CREATE_RETRY_SECONDS="${SERVER_CREATE_RETRY_SECONDS:-60}"
 
 positive_integers="TIMEOUT_SECONDS, POLL_SECONDS, KUBECTL_GET_RETRIES, and SERVER_CREATE_RETRY_SECONDS must be positive integers"
 case "$TIMEOUT_SECONDS:$POLL_SECONDS:$KUBECTL_GET_RETRIES:$SERVER_CREATE_RETRY_SECONDS" in
@@ -60,6 +60,12 @@ kubectl_get() {
 # the HCloudMachine is SERVER_CREATE_RETRY_SECONDS old. A retry is a new object,
 # which paces the attempts; the condition's own lastTransitionTime cannot serve,
 # because CAPH rewrites it minutes after the failure (9 to 20, observed).
+# The default is a minute: each refusal stalls its pool for that long, and
+# transient placement misses come a dozen to a roll (12 refused cx33 surges in
+# bex-tenant-0's seven-node roll, app-cluster run 49212806187), which at five
+# minutes apiece spent the whole TIMEOUT_SECONDS (w5/225). A sustained stock-out
+# then costs about one server create per stalled pool per minute, far inside
+# Hetzner's 3600 requests an hour.
 # A Machine with any other owner is still reported, once, and left alone.
 warned=" "
 replace_failed_server_creates() {
