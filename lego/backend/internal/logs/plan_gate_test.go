@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/gorilla/websocket"
 )
@@ -211,5 +214,92 @@ func TestRequestLogsValidateAndScopeBeforePlan(t *testing.T) {
 			}
 			defer conn.Close()
 		})
+	}
+}
+
+// The scoped projections must judge the plan rule as the named read does
+// (TestRequestLogsValidateAndScopeBeforePlan): type=request over a scope
+// holding no resource that can produce request lines — a static site here —
+// answers empty on Hobby, never the plan refusal; over a scope holding a web
+// service it answers the plan refusal before any header.
+func TestScopedRequestLogsPlanFollowsTheScope(t *testing.T) {
+	staticOnly := savedsearch.Resource{ID: "srv-static", Name: "docs", Type: appv1alpha1.TypeStaticSite}
+
+	resolveScoped := func(t *testing.T, svc *Service) error {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs?project=prj-observed&type=request", nil)
+		scopeReq, q, err := parseLogParams(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scopeReq.Project == "" {
+			t.Fatal("project read must resolve scoped")
+		}
+		resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil)
+		if scopeReq.Project != "" && err == nil && !resolved.Scoped {
+			t.Fatal("project read must resolve scoped")
+		}
+		return err
+	}
+	resolveView := func(t *testing.T, svc *Service) error {
+		t.Helper()
+		v, err := newProjectView("prj-observed", "", nil, &LogQuery{Types: []string{LogTypeRequest}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, resources, err := svc.resolveProjectView(context.Background(), v, nil)
+		if err == nil && len(resources) != 0 {
+			t.Fatalf("static-only Request Logs scope = %v, want empty", resources)
+		}
+		return err
+	}
+
+	for _, tc := range []struct {
+		name      string
+		resources []savedsearch.Resource
+		refused   bool
+	}{
+		{"static only", []savedsearch.Resource{staticOnly}, false},
+		{"web present", nil, true}, // nil keeps the fixture's web service
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, project := projectFixture()
+			if tc.resources != nil {
+				project.set(tc.resources...)
+			}
+			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "hobby", nil })
+			for _, read := range []struct {
+				name string
+				run  func(t *testing.T, svc *Service) error
+			}{
+				{"scoped resolve", resolveScoped},
+				{"project view", resolveView},
+			} {
+				err := read.run(t, svc)
+				if tc.refused {
+					if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "HTTP request logs require the Pro plan") {
+						t.Fatalf("%s = %v, want the plan refusal", read.name, err)
+					}
+				} else if err != nil {
+					t.Fatalf("%s = %v, want no refusal over a request-less scope", read.name, err)
+				}
+			}
+		})
+	}
+}
+
+// A project-view tail asking for request lines by filter alone (statusCode,
+// no type=request) meets the plan gate at admission on Hobby, as a named
+// tail does (w32/102) — before any streaming header, not as a refusal frame
+// after the upgrade.
+func TestProjectSubscribeRequestFilterMeetsPlanGate(t *testing.T) {
+	svc, _ := projectFixture()
+	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "hobby", nil })
+	rec := subscribeProject(t, svc, url.Values{
+		"project":    {"prj-observed"},
+		"statusCode": {"200"},
+	}, 200*time.Millisecond)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "HTTP request logs require the Pro plan") {
+		t.Fatalf("project tail with a request filter => %d %s, want the 400 plan refusal", rec.Code, rec.Body.String())
 	}
 }

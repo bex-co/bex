@@ -166,8 +166,24 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 	return s.scopeProjectView(ctx, workspace, all, v, followed)
 }
 
+// scopeServesRequestLogs reports whether any scoped resource can produce
+// HTTP request lines — a web service, or an untyped legacy entry — the same
+// predicate keepLogResourceForQuery and savedsearch's servesRequests use. A
+// scope without one (static sites, build sources, cron jobs, datastores)
+// meets no request-log plan refusal, as a named read of such a resource
+// answers empty instead (TestRequestLogsValidateAndScopeBeforePlan).
+func scopeServesRequestLogs(resources []savedsearch.Resource) bool {
+	for _, r := range resources {
+		if r.Type == "" || r.Type == appv1alpha1.TypeWebService {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []savedsearch.Resource, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
-	if v.viewType == savedsearch.TypeRequestLogs {
+	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
+	if v.viewType == savedsearch.TypeRequestLogs && scopeServesRequestLogs(scoped) {
 		wp, err := s.workspacePlanOf(ctx, workspace)
 		if err != nil {
 			return "", nil, err
@@ -176,7 +192,6 @@ func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []
 			return "", nil, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
 		}
 	}
-	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
 	if len(scoped) > maxLogResources {
 		return "", nil, core.NewBadRequestError(
 			savedsearch.TooManyResourcesCode,
@@ -326,7 +341,7 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	}
 	q.projectScope = len(req.Resources) == 0
 	q.mixedResources = hasMixedLogResources(resolved.IDs)
-	if slices.Contains(q.Types, LogTypeRequest) {
+	if slices.Contains(q.Types, LogTypeRequest) && scopeServesRequestLogs(resolved.Resources) {
 		wp, err := s.workspacePlanOf(ctx, resolved.WorkspaceID)
 		if err != nil {
 			return savedsearch.ResolvedScope{}, err

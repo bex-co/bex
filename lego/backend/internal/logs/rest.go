@@ -296,11 +296,16 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if resolved.Scoped {
-		if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
-			core.WriteErr(w, err)
-			return
+		// The plan gate answers before the producer check, as the named
+		// tail's does below: a Hobby request-logs refusal is the plan error,
+		// never the store's, and never a frame after the upgrade.
+		if scopeServesRequestLogs(resolved.Resources) {
+			if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
 		}
-		if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
+		if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
@@ -493,6 +498,16 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		queries = append(queries, q.forResource(res.ID))
+	}
+	// The request-logs plan gate at admission, as the named and scoped tails
+	// judge it: an explicit type=request is scopeProjectView's refusal, but
+	// request filters alone (statusCode, method, …) meet it here — before
+	// the producer check and any streaming header (w32/102).
+	if scopeServesRequestLogs(resources) {
+		if err := s.checkRequestLogsPlan(ctx, workspace, q); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 	}
 	if err := s.checkLiveSubscribable(queries, true); err != nil {
 		core.WriteErr(w, err)
