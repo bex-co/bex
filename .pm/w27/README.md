@@ -11,8 +11,8 @@
 
 - [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
 - [ ] **002** — **BLOCKED (your action, as for w22/m1089 and w10/m1179 (`/unblock w27`): production read access with the credentials issued after the 2026-12-18 rebuild. Put a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env` (mode 0600); `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56 with the one there. Then confirm `prometheus-server` runs with the 2-core limit, read its CPU use and throttling and the platform nodes' free CPU, set `server.resources.requests.cpu` from them, and close)** — [Prometheus gets the CPU a long metrics read needs](blocked/002.md) (~30m; the 2-core limit and its ADR010 record are done, the CPU request is left) ← w27/m1133's first task, the one its triage kept, 2026-12-20. Before w27/m1134/t004, which needs only the limit
-- [ ] **003** — [`TenantPostgresBaseBackupStale` can never fire: `bex_cnpg_cluster_info` has no series](003.md) (~40m) ← found by w27/m1135 on 2026-12-20, running the pinned kube-state-metrics with the rendered configuration
 
 ## Closed
 
 - [x] **m1133** — [The Response Times and Requests charts read pre-aggregated series, so every plan's metrics window loads](done/m1133/README.md) (7 tasks) — **SUPERSEDED 2026-12-20 by w22/m1206**, nothing run: production's charts read these metrics from the request log in Loki, not from the Prometheus histogram the milestone would pre-aggregate
+- [x] **003** — [`TenantPostgresBaseBackupStale` can never fire: `bex_cnpg_cluster_info` has no series](done/003.md) (~40m) ← found by w27/m1135 on 2026-12-20, running the pinned kube-state-metrics with the rendered configuration — **DONE 2026-12-20** (`4e3e74394a`): production exports one series per Cluster (10 of 10), the alert is live and inactive, and it leaves suspended databases out
