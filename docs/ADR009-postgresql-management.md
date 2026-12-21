@@ -344,7 +344,7 @@ REST, GraphQL `createDatabase`, MCP `create_postgres`, Blueprint `databaseName`/
   - A database created before the name was reserved, with a credential named `datadog`, cannot take a key (400 `POSTGRES_DATADOG_ROLE_TAKEN`), and the operator never manages or retires that credential's role as the monitor's.
 - **A database with no key** renders the Cluster it always did and makes no extra call for the agent's Secret (`database_datadog_envtest_test.go`).
 
-**Still apart from Render.** `system.cpu.num_cores` and `system.mem.*` describe the node the instance runs on, not the plan. The agent's cpu and memory checks read `/proc` and no cgroup, and a sidecar can read only its own container's cgroup (agent source, `pkg/collector/corechecks/system/{cpu,memory}`). Render reports them "as chosen by your database compute plan". This is filed as a follow-up, not signed off.
+**Still apart from Render.** `system.cpu.num_cores` and `system.mem.*` describe the node the instance runs on, not the plan. The agent's cpu and memory checks read `/proc` and no cgroup, and a sidecar can read only its own container's cgroup (agent source, `pkg/collector/corechecks/system/{cpu,memory}`). Render reports them "as chosen by your database compute plan". This is filed as [w6/m1157](../.pm/w6/m1157/README.md), not signed off.
 
 ### 7. Security floor (not optional, even in MVP)
 
