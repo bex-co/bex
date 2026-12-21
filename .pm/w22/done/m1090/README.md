@@ -104,7 +104,7 @@ Total: **7 tasks, ~4h25m**.
 
 ### What moved, and what moved it
 
-The window is cut where the other changes production took in these 48 hours went live. A: 2026-12-14T00:36Z to 2026-12-15T03:19Z, 4,308 calls in 26.7 hours, a quiet stretch. B: to 10:08Z, after the roll to `8332ebf9be91` that carried [m1129](../m1129/README.md)'s namespace pass, 21,903 calls. C: to 2026-12-16T00:36Z, after the roll to `e65ee82b85b8` that carried [m1131](../../blocked/m1131/README.md), [m1176](../../blocked/m1176/README.md) and [m1130](../../blocked/m1130/README.md)'s queries (bex-db ran `jit=off` from about 10:07Z), 16,697 calls. [m1199](../m1199/README.md)'s CloudNativePG build went live during C.
+The window is cut where the other changes production took in these 48 hours went live. A: 2026-12-14T00:36Z to 2026-12-15T03:19Z, 4,308 calls in 26.7 hours, a quiet stretch. B: to 10:08Z, after the roll to `8332ebf9be91` that carried [m1129](../m1129/README.md)'s namespace pass, 21,903 calls. C: to 2026-12-16T00:36Z, after the roll to `e65ee82b85b8` that carried [m1131](../../blocked/m1131/README.md), [m1176](../../blocked/m1176/README.md) and [m1130](../m1130/README.md)'s queries (bex-db ran `jit=off` from about 10:07Z), 16,697 calls. [m1199](../m1199/README.md)'s CloudNativePG build went live during C.
 
 | Operation | A: calls, mean, share | B: calls, mean, share | C: calls, mean, share |
 | --- | --- | --- | --- |
