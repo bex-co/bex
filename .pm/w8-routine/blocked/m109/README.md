@@ -1,18 +1,18 @@
 # w8-routine · m109 — Make documented DuckDB analytics usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use the documented PostgreSQL16+ DuckDB capability. **Status:** blocked (2026-12-04) — the image's pg_duckdb 1.1.1 leaves `pg_stat_statements` unreadable after one DuckDB query; waits for a pg_duckdb release carrying `ec90a4e31f` (#1153) or the user's decision (t001)
+**Worker:** worker8 **Goal:** ordinary applications can use the documented PostgreSQL16+ DuckDB capability. **Status:** blocked (2026-12-20) — t002–t005 done; t006's read shipped and closes on its green `cnpg-operator-qualify` run. pg_duckdb v1.2.3 carries `ec90a4e31f` (#1153), and w8-routine/236 built 16–18 on it and adopted them (`f52e1cb7cf`, `024a83863d`); waits for production's pin to carry `024a83863d`, then t007's hosted run and t001's superuser reset, which needs production access
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Supply a compatible pinned managed-Postgres DuckDB package](t001.md) — **BLOCKED** (the supplied 1.1.1 breaks `pg_stat_statements`) | 65m | — |
+| t001 | [Supply a compatible pinned managed-Postgres DuckDB package](t001.md) — **BLOCKED** (v1.2.3 is adopted; left: the superuser reset of the databases 1.1.1 broke, once production runs it) | 65m | — |
 | t002 | [Reconcile DuckDB preload and ordinary application usability](done/t002.md) — **DONE** (carried by w21/m584) | 50m | t001 |
 | t003 | [Audit shared database lifecycle and other extension suppliers](done/t003.md) — **DONE** | 40m | t002 |
 | t004 | [Verify Render parity across database authoring surfaces](done/t004.md) — **DONE** | 25m | t003 |
 | t005 | [Simplify managed DuckDB delivery](done/t005.md) — **DONE** | 15m | t004 |
-| t006 | [Test real managed analytics and missing-package regressions](t006.md) — shipped but for the `pg_stat_statements` read | 75m | t004 |
-| t007 | [Accept fresh native analytics and close milestone](t007.md) — first hosted run 2026-12-04 | 20m | t005, t006 |
+| t006 | [Test real managed analytics and missing-package regressions](t006.md) — the statement-text read shipped (`8f4a1a6a06`); closes on its green `cnpg-operator-qualify` run | 75m | t004 |
+| t007 | [Accept fresh native analytics and close milestone](t007.md) — first hosted run 2026-12-04; the second waits for the pin | 20m | t005, t006 |
 
 **Total:**7 tasks/290m.
 
@@ -64,3 +64,18 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
 - **Where it is fixed.** Upstream main's #1153 (`ec90a4e31f`) fixes it. No release carries it yet (v1.2.2 is the newest).
 - **Done:** t002–t005. **Shipped:** t006's regression (`9a1284ae82`), without the statement-text read. **Recorded:** t007's first hosted run.
 - **Gate:** an upstream pg_duckdb release containing `ec90a4e31f`, or the user's decision (`/unblock w8-routine`). Either carry a build of an unreleased upstream commit or a patched 1.1.1, or set `pg_stat_statements.track = top` on 16–18 until a release lands. t001 has the next steps.
+
+## Unblock record — 2026-12-20 (`/loopx w8-routine`, the release gate cleared)
+
+- **Affected IDs:** w8-routine/m109, which waited on the same release as w8-routine/236. **Source:** verified evidence, not a user decision.
+- **Finding: a pg_duckdb release carries the fix, and 16–18 are built on it.** pg_duckdb v1.2.3 was released 2026-12-14. `gh api repos/duckdb/pg_duckdb/compare/v1.2.3...ec90a4e31f` answers `status: behind`, `ahead_by: 0`, `behind_by: 26`, so the tag contains #1153. w8-routine/236 moved 16–18's recipe to it (`f52e1cb7cf`), with `check.sh` running under `pg_stat_statements.track = all` and reading every statement text after each DuckDB scan, and `pg-operand-image.yml` run 50735910875 gated and published them on both architectures. `024a83863d` adopts those digests in `bexOperandImages`. That is t001's pin, `check.sh` and adoption steps; ADR092 D1's "upstream objects copied as built" holds, so no user decision is left on the build.
+- **Remaining gates.** Production's pin is `0d34442c686a`, which carries `f52e1cb7cf` but not `024a83863d`, so 16–18 still serve 1.1.1. Once it carries `024a83863d`: t007's hosted run, then t001's superuser reset, which needs production access.
+- **Next:** t006's statement-text read in `verifyDuckdb` (this run), then t007 and t001's reset once the pin carries `024a83863d`.
+
+## Park record — 2026-12-20 (`/loopx w8-routine`)
+
+- **Affected IDs:** w8-routine/m109. **Source:** verified evidence, not a user decision.
+- **Shipped:** `8f4a1a6a06`, t006's statement-text read in `verifyDuckdb`. t006 closes when that commit's `cnpg-operator-qualify` run (50757758325) passes on both architectures. At park it was still queued behind the Actions backlog (57 queued runs), so the worker that resumes this item checks it first.
+- **Gate:** production's pin must carry `024a83863d`. Then:
+  - t007, as the QA user in `bex-canary`: both unchanged clients' fresh Free runs again on pg_duckdb 1.2.3, with every statement text read and Top Queries answering 200 after the DuckDB scans; each database deleted and checked 404.
+  - t001: a superuser `pg_stat_statements_reset()` on each 16–18 instance whose texts 1.1.1 left unreadable (t001 has the commands). That needs production access, which waits on the user as for w8-routine/236: `bash scripts/ops/fetch-app-kubeconfig.sh` stops at `HCLOUD_TOKEN is required`. If the token is still missing when the pin gate clears, record t007 and park on the token alone.
