@@ -8,6 +8,9 @@ description: >-
   the schema, or fix immutable field errors. Trigger terms: render.yaml,
   Blueprint, IaC, fromDatabase, fromService, envVarGroups, projects,
   environments.
+  Don't use for deploying an app end to end (use bex-deploy), env var
+  questions outside render.yaml (use bex-env-vars), or non-bex IaC such
+  as Terraform or Kubernetes manifests.
 license: MIT
 compatibility: >-
   For Blueprint sync, a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection. bex CLI

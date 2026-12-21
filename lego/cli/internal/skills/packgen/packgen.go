@@ -34,7 +34,7 @@ import (
 )
 
 // UpstreamCommit is the render-oss/skills commit the pack is derived from.
-const UpstreamCommit = "acc90c0"
+const UpstreamCommit = "89b397b"
 
 // droppedSkills are bex non-goals: Render Workflows (.pm/DO_NOT_DO.md).
 var droppedSkills = map[string]bool{"render-workflows": true}
@@ -126,6 +126,7 @@ var filePatches = map[string][]rule{
 			"| **Cron Job + Background Worker** | Cron enqueues the work on a schedule; worker instances consume the queue in parallel (bex does not offer Render Workflows) |"),
 		r(`- \*\*bex-workflows\*\* — [^\n]*\n`, ""),
 		r("Full `render\\.yaml` schema, previews, common mistakes", "Full `render.yaml` schema, common mistakes"),
+		r(`\),\n  durable multi-step or on-demand jobs \(use bex-workflows\), or crontab\n  setup`, ")\n  or crontab setup"),
 	},
 	// Distributed and bursty work that upstream sends to a Workflow runs on
 	// background workers, scaled out or autoscaled (w4/803).
@@ -137,6 +138,7 @@ var filePatches = map[string][]rule{
 			"| Distributed parallel compute | **Background Worker** | Several instances consume one queue in parallel; fan-out patterns |"),
 		r(`\| High-volume or bursty jobs \| \*\*Workflow\*\* \|[^\n]*`,
 			"| High-volume or bursty jobs | **Background Worker** | Autoscale the instances on CPU or memory (Pro workspace or higher); bex does not offer Render Workflows |"),
+		r(`, durable multi-step\n  pipelines or on-demand tasks \(use bex-workflows\), or internal HTTP`, " or internal HTTP"),
 	},
 	"render-scaling/SKILL.md": {
 		r(`\(disks, static sites, cron/workflows, 100-instance cap\)`, "(disks, static sites, cron jobs, 100-instance cap)"),
@@ -368,6 +370,8 @@ var endpointRules = []rule{
 	r(`onrender\.com`, "onbex.co"),
 	r(`https://raw\.githubusercontent\.com/render-oss/cli/(refs/heads/)?main/bin/install\.sh`, "https://raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh"),
 	// Docs that tell the agent how to operate the platform are bex's own.
+	// bex's CLI page names its install section install-bex.
+	r(`https://render\.com/docs/cli(\.md)?#1-install-or-upgrade`, "https://bex.co/docs/cli#install-bex"),
 	r(`https://render\.com/docs/(cli-reference|cli)(\.md)?`, "https://bex.co/docs/cli"),
 	r(`https://render\.com/docs/mcp-server(\.md)?`, "https://bex.co/docs/mcp-server"),
 	r(`https://render\.com/(pricing|docs/compute-plans(\.md)?)(#[a-z0-9-]+)?`, "https://bex.co/pricing"),

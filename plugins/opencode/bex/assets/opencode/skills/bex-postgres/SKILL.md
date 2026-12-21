@@ -8,6 +8,8 @@ description: >-
   mentions Postgres, PostgreSQL, bex database, connection string, DATABASE_URL,
   backups, snapshots, replicas, HA, disk storage, connection pooling, or
   troubleshooting DB connectivity.
+  Don't use for Key Value or Redis (use bex-keyvalue), non-Postgres
+  databases, or general SQL query writing unrelated to bex.
 license: MIT
 compatibility: bex Managed Postgres (any plan)
 metadata:

@@ -28,6 +28,6 @@ These signatures are not complete sandbox readiness/cleanup loops; follow [Pytho
 
 ## Ephemeral storage
 
-A sandbox's local filesystem lives and dies with the sandbox unless downloaded or snapshotted (snapshots create independent copies). For persistent storage shared across multiple sandboxes, Render offers [shared filesystems (public alpha)](shared-filesystems.md); bex lists and creates them but does not mount one in a sandbox yet.
+A sandbox's local filesystem lives and dies with the sandbox unless downloaded or snapshotted (snapshots create independent copies). For persistent storage shared across multiple sandboxes, use [shared filesystems (public alpha)](shared-filesystems.md).
 
 Sources: [Python async client](https://github.com/render-oss/sdk/blob/python/v1.13.0/python/render/sandbox/client.py), [TypeScript sandbox client](https://github.com/render-oss/sdk/blob/typescript/v1.14.0/typescript/src/sandboxes/index.ts).

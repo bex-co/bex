@@ -7,7 +7,7 @@ Baseline: Python SDK 1.13.0, TypeScript SDK 1.14.0, and the bex CLI, SDKs checke
 | `filesystem` | Writable filesystem, saved files, installed dependencies | May use a different plan |
 | `runtime` | Filesystem plus memory and CPU state | Must match snapshot plan |
 
-On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it. External connections do not survive either kind, and snapshots do not include mounted [shared filesystems (public alpha)](shared-filesystems.md) (restoring a `runtime` snapshot whose source mounted an SFS must mount the exact same SFS at the exact same mount path).
+On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it. External connections do not survive either kind, and snapshots do not include mounted [shared filesystems (public alpha)](shared-filesystems.md) (restoring a `runtime` snapshot whose source mounted an SFS must mount every SFS the source mounted, each at the same mount path).
 
 ## Keep secrets out of reusable snapshots
 

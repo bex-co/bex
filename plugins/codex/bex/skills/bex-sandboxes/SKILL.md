@@ -1,6 +1,14 @@
 ---
 name: bex-sandboxes
-description: Run untrusted code in bex Sandboxes using the SDK or CLI. Use for user-submitted or agent-generated code, isolated builds and tests, custom OCI images, file transfer, shared filesystems (public alpha), snapshots and reusable environments, egress policies, brokered credentials, exposed public ports, and sandbox lifecycle or execution failures.
+description: >-
+  Run untrusted code in bex Sandboxes using the SDK or CLI. Use for
+  user-submitted or agent-generated code, isolated builds and tests, custom
+  OCI images, file transfer, shared filesystems (public alpha), snapshots and
+  reusable environments, egress policies, brokered credentials, exposed public
+  ports, and sandbox lifecycle or execution failures. Don't use for trusted
+  application code or durable jobs (use bex-background-workers), long-running
+  services (use bex-web-services), or Docker or VM sandboxes outside
+  bex.
 license: MIT
 compatibility: >-
   Requires Python SDK 1.13.0 (>=1.10.0 on Python 3.11+), TypeScript SDK 1.14.0
@@ -8,7 +16,7 @@ compatibility: >-
   installed version before generating code or commands.
 metadata:
   author: bex
-  version: "1.4.0"
+  version: "1.4.2"
   category: sandboxes
 ---
 
@@ -51,7 +59,7 @@ Treat the installed client as authoritative; check this table before using newer
 | `bex sandboxes list` TUI (use `--output json`/`text` in scripts) | — | — | `2.37.0+` |
 | Manual `suspend()`, TS `exec().result()` | `1.11.0+` | `1.11.0+` | `2.39.0+` |
 | Exposed public ports (`ports` / `expose_ports` / `--expose-ports`) | `1.12.0+` | `1.12.0+` | `2.40.0+` |
-| Shared filesystems (public alpha); bex does not mount one in a sandbox yet | `1.13.0+` | `1.13.0+` | `2.40.0+` to list or mount, `2.41.0+` for standalone creation |
+| Shared filesystems (public alpha) | `1.13.0+` | `1.13.0+` | `2.40.0+` to list or mount, `2.41.0+` for standalone creation, `2.44.0+` to mount several (repeat `--shared-filesystem`) |
 | CLI `--idle-timeout` min `60s`, SDK `100ms` initial wait polling | `1.13.0` | `1.13.0+` (`1.14.0`) | `2.41.0+` (`2.42.0`) |
 
 ## Creation checklist
@@ -59,7 +67,7 @@ Treat the installed client as authoritative; check this table before using newer
 Retrieve the current client contract (`bex sandboxes create --help` or the SDK reference) rather than reconstructing flags, parameters, plans, or limits from memory:
 
 1. **Access & placement:** The SDK caller needs `BEX_API_KEY` and `RENDER_WORKSPACE_ID` (never pass the bex API key into the sandbox; users can manually create a least-privilege [scoped API key](references/credential-brokering.md#scoped-bex-api-keys-caller-credentials) in the bex dashboard). Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `RenderAsync(base_url="https://api.bex.co", token=os.environ["BEX_API_KEY"])`, TypeScript `new Render({ baseUrl: "https://api.bex.co", token: process.env.BEX_API_KEY })`; without the base URL the SDK calls Render. Set `RENDER_WORKSPACE_ID` to the bex workspace ID (`tea-…`, from `bex workspace current --output json`), or pass `owner_id` (`ownerId`). Confirm workspace and sandbox group (`sandbox_group_id`/`sandboxGroupId`/`--group`; ignore deprecated `region`).
-2. **Source & labels:** Choose the default image, a ready imported image (`image`/`--image`), or an available snapshot (image and snapshot sources are mutually exclusive). Optionally set `name` or expose up to 10 TCP ports (`expose_ports`/`exposePorts`/`--expose-ports`). bex lists and creates shared filesystems but does not mount one in a sandbox yet: a create that mounts one (`shared_filesystems`, `sharedFilesystems`, `--shared-filesystem`) is refused with a 400 saying shared filesystems are not available on bex yet. Create the sandbox without a mount.
+2. **Source & labels:** Choose the default image, a ready imported image (`image`/`--image`), or an available snapshot (image and snapshot sources are mutually exclusive). Optionally set `name`, expose up to 10 TCP ports (`expose_ports`/`exposePorts`/`--expose-ports`), or mount shared filesystems at creation (`shared_filesystems`/`sharedFilesystems`/`--shared-filesystem`, public alpha).
 3. **Compute & timeouts:** Verify plan and limits in [plans and limits](references/plans-and-limits.md). Runtime restores must match the snapshot's plan; filesystem restores can change plans. Keep startup wait, continuous runtime (`0` disables termination), and idle suspension (`0` disables suspension) distinct.
 4. **Network & secrets:** Pass `network_policy`/`networkPolicy`/`--network-policy` deliberately—fresh sandboxes default to `allow-all`, and restores inherit the source's policy and timeouts unless overridden. Use `deny-all` for offline jobs or the narrowest `allow-list`. Guest code can read `env`; use [credential brokering](references/credential-brokering.md) (`sandboxes.credentials`) for outbound HTTPS secrets guest code must not read.
 5. **Track before waiting:** Record the created ID before waiting for `running`. A failed wait does not terminate the sandbox.

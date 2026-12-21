@@ -1,6 +1,6 @@
 {
   "name": "bex",
-  "version": "1.0.0+8b8b9dc34f1b",
+  "version": "1.0.0+1cb32a76cb82",
   "description": "Skills for deploying, debugging, monitoring, and migrating apps on bex.",
   "author": {
     "name": "bex",

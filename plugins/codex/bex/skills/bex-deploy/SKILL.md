@@ -1,6 +1,13 @@
 ---
 name: bex-deploy
-description: Deploys applications to bex by analyzing codebases, authoring Blueprints, reviewing infrastructure plans, and applying authorized changes through MCP or CLI. Use when the user wants to deploy, host, publish, or set up an application on bex, or plan and approve an existing Blueprint's changes.
+description: >-
+  Deploys applications to bex by analyzing codebases, authoring Blueprints,
+  reviewing infrastructure plans, and applying authorized changes through MCP
+  or CLI. Use when the user wants to deploy, host, publish, or set up an
+  application on bex, or plan and approve an existing Blueprint's changes.
+  Don't use for diagnosing a failed deploy (use bex-debug), editing a
+  render.yaml without deploying (use bex-blueprints), Heroku migrations
+  (use bex-migrate-from-heroku), or deploying to other clouds.
 license: MIT
 compatibility: Blueprint deployments require a pushed Git repository. MCP Blueprint tools or a CLI exposing bex ea blueprints are required for programmatic deployment; Dashboard is a fallback. Direct image-backed deployments can use the CLI without a Git repository.
 metadata:

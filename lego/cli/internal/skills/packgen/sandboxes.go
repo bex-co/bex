@@ -22,10 +22,11 @@ package packgen
 // SDKs and CLI). These patches correct, after the rewrite, what differs: the
 // SDKs call Render unless constructed with bex's API, bex captures filesystem
 // snapshots only until w2/m322, a suspension keeps files (`/tmp` included
-// since w4/m819, ADR104 D4) but not memory (ADR104 D5), and bex refuses
-// a shared-filesystem mount (notoffered.go in lego/backend/internal/sandbox)
-// until w6/m888 serves it. Exposed public ports are served since w22/m939, so
-// the skill teaches them as Render's does, less the CLI floors (w9/154). The
+// since w4/m819, ADR104 D4) but not memory (ADR104 D5), and a flock or fcntl
+// lock on a shared filesystem does not reach across sandboxes yet. Shared
+// filesystems are mounted since w6/m888, up to four per sandbox since
+// w2/m1160, and exposed public ports are served since w22/m939, so the skill
+// teaches both as Render's does, less the CLI floors (w9/154, w6/291). The
 // pinned Render CLI's version floors read as bex CLI versions (w8/233), and
 // the bex CLI that installs this pack runs a Render CLI newer than all of them
 // (`bex --version`), so the prose states none.
@@ -37,13 +38,13 @@ const (
 	typescriptClient = `new Render({ baseUrl: "https://api.bex.co", token: process.env.BEX_API_KEY })`
 )
 
-// noSharedFilesystemMount is what the pack says about shared filesystems
-// while bex-api serves their list and create (w6/m888 t003) and refuses a
-// sandbox create that mounts one. m888's closeout deletes this and the
-// patches that use it.
-const noSharedFilesystemMount = "bex lists and creates shared filesystems but does not mount one in a sandbox yet: a create that mounts one " +
-	"(`shared_filesystems`, `sharedFilesystems`, `--shared-filesystem`) is refused with a 400 saying shared filesystems are not available on bex yet. " +
-	"Create the sandbox without a mount."
+// noCrossSandboxLocks is what the pack says about file locks on a shared
+// filesystem while the sandbox pool runs gVisor release-20260622.0-bex.3,
+// which keeps every flock and fcntl lock inside one sandbox. Its -bex.4
+// mirrors them onto the shared file; rolling the pool to it is w6/m888's
+// gate, and m888's closeout deletes this and the patches that use it.
+const noCrossSandboxLocks = "On bex, a `flock` or `fcntl` lock does not reach across sandboxes yet: a lock held in one sandbox does not block another, " +
+	"so SQLite's locking does not protect a database that two sandboxes write. Give each file a single writer instead of coordinating sandboxes with these locks."
 
 // sdkOnBex is how the skill tells an agent to point Render's SDKs at bex.
 const sdkOnBex = "Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `" + pythonClient + "`, " +
@@ -76,6 +77,7 @@ var (
 		// Render Workflows are a bex non-goal (.pm/DO_NOT_DO.md).
 		r("Use `bex-workflows` to orchestrate long-running jobs and",
 			"bex does not offer Render Workflows: run long-running jobs as a background worker (`bex-background-workers`), and use"),
+		r(`application code or durable pipelines \(use bex-workflows\)`, "application code or durable jobs (use bex-background-workers)"),
 		r(`Continuous runtime resets after suspension/resume\.`,
 			"${0} On bex a suspended sandbox keeps its files but not its memory or running processes: restart what the work needs."),
 		r(`\*\*Runtime snapshots are the default and recommended for faster restores\*\*; use filesystem snapshots only for file-only capture or a plan change\.`,
@@ -84,16 +86,11 @@ var (
 		r(`TypeScript 1\.14\.0, CLI 2\.42\.0\)`, "TypeScript 1.14.0, Render CLI 2.42.0)"),
 		r("\\| Capability \\| Python SDK \\| TypeScript SDK \\| bex CLI \\|",
 			"| Capability | Python SDK | TypeScript SDK | Render CLI release (`bex --version` names the one the bex CLI runs) |"),
-		r(`\| Shared filesystems \(public alpha\) \|`, "| Shared filesystems (public alpha); bex does not mount one in a sandbox yet |"),
 		r(`in the bex dashboard\)\. Confirm workspace and sandbox group`, "in the bex dashboard). "+sdkOnBex+" Confirm workspace and sandbox group"),
-		r("Optionally set `name`, expose up to 10 TCP ports \\(`expose_ports`/`exposePorts`/`--expose-ports`\\), or mount at most 1 shared filesystem at creation \\(`shared_filesystems`/`sharedFilesystems`/`--shared-filesystem`, public alpha\\)\\.",
-			"Optionally set `name` or expose up to 10 TCP ports (`expose_ports`/`exposePorts`/`--expose-ports`). "+noSharedFilesystemMount),
 	}
 	sandboxesSDKPython = []rule{
 		r("(Baseline: \\*\\*`render` 1\\.13\\.0\\*\\* \\(checked 2026-12-08\\)\\.)",
 			"${1} Construct the client with bex's API and key, as the examples do: without `base_url` the SDK calls Render's API."),
-		r("(`shared_filesystems` \\(`\\[SharedFilesystemMount\\(name=\\.\\.\\., mount_path=\\.\\.\\.\\)\\]`, max 1, public alpha)\\)",
-			"${1}; refused: bex does not mount one in a sandbox yet)"),
 		r(`(?m)^import asyncio\nimport sys\n`, "import asyncio\nimport os\nimport sys\n"),
 		pythonSandbox,
 		pythonSFS,
@@ -103,8 +100,6 @@ var (
 			"${1} Construct the client with bex's API and key, as the example does: without `baseUrl` the SDK calls Render's API."),
 		typescriptImport,
 		typescriptSandbox,
-		r("(`sharedFilesystems` \\(`\\[\\{ name, mountPath \\}\\]`, max 1, public alpha)\\)",
-			"${1}; refused: bex does not mount one in a sandbox yet)"),
 		typescriptSFS,
 	}
 	sandboxesCLI = []rule{
@@ -124,9 +119,9 @@ var (
 		r(`\*\*Exposed public ports \(2\.40\.0\+\):\*\*`, "**Exposed public ports:**"),
 		r(`\*\*Brokered credentials \(2\.36\.0\+\):\*\*`, "**Brokered credentials:**"),
 		r(`\*\*Sandbox groups \(2\.36\.0\+–2\.38\.0\+\):\*\*`, "**Sandbox groups:**"),
-		r(`\*\*Shared filesystems \(public alpha\)\.\*\*[^\n]*`,
-			"**Shared filesystems (public alpha).** List the workspace's filesystems with `bex sfs list --output json` and create one with `bex sfs create --name agent-data` "+
-				"(`sfs` is an alias for `shared-filesystems`). "+noSharedFilesystemMount+" See [shared filesystems](shared-filesystems.md)."),
+		r(`In CLI 2\.40\.0\+, list workspace filesystems`, "List workspace filesystems"),
+		r(`In CLI 2\.44\.0\+, repeat`, "Repeat"),
+		r("Standalone creation with (`bex sfs create --name agent-data`) requires CLI 2\\.41\\.0\\+\\.", "Create one on its own with ${1}."),
 		r(`(?m)^Sources: \[2\.42\.0 commands\].*$`,
 			"Sources: the installed `bex sandboxes --help`, `bex sandbox-groups --help` and `bex shared-filesystems --help`, which list the commands and flags the bex CLI runs."),
 	}
@@ -165,11 +160,13 @@ var (
 		cliSourceLink,
 	}
 	sandboxesSharedFilesystems = []rule{
-		r(`Shared filesystems are in \*\*public alpha\*\* for bex Sandboxes and available to all workspaces\.`, "${0} "+noSharedFilesystemMount),
 		cliVersion,
-		r(" Mounting an unknown name on `sandboxes\\.create` auto-creates it\\.", ""),
-		r(`\| Mount on create \|`, "| Mount on create (refused: bex does not mount one in a sandbox yet) |"),
+		r("bex CLI 2\\.44\\.0\\+ accepts (`--shared-filesystem`) more than once; earlier versions accept the flag more than once but mount only the last one\\.",
+			"The bex CLI accepts ${1} more than once."),
 		r(`\| 2\.4[01]\.0\+ · `, "| "),
+		r(`Use a single writer per file or coordinate with an exclusive lock\.`, "Use a single writer per file."),
+		r("Tools using file-based locks \\(Git, SQLite's default rollback journal mode\\) work across sandboxes\\. For custom tooling, coordinate with `flock`[^\n]*",
+			noCrossSandboxLocks),
 		pythonSFS,
 		typescriptSFS,
 		cliSourceLink,
@@ -179,8 +176,6 @@ var (
 		cliVersion,
 		r("and CLI `2\\.34\\.0\\+` manage", "and the bex CLI manage"),
 		r("interfaces from `1\\.5\\.0` / `2\\.32\\.0`\\)", "interfaces of SDK `1.5.0` and older CLI releases)"),
-		r(`For persistent storage shared across multiple sandboxes, use \[shared filesystems \(public alpha\)\]\(shared-filesystems\.md\)\.`,
-			"For persistent storage shared across multiple sandboxes, Render offers [shared filesystems (public alpha)](shared-filesystems.md); bex lists and creates them but does not mount one in a sandbox yet."),
 		cliSourceLink,
 	}
 	// Upstream's eval fixtures: legacy client code for the skill to upgrade.

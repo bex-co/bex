@@ -6,6 +6,9 @@ description: >-
   user needs to handle more traffic, set up autoscaling, pick the right compute
   plan, reduce costs, or troubleshoot scaling behavior like slow scale-down or
   stuck instances.
+  Don't use for persistent disk sizing (use bex-disks), database plan
+  changes (use bex-postgres or bex-keyvalue), or diagnosing crashes and
+  OOM errors (use bex-debug).
 license: MIT
 compatibility: bex web services, private services, and background workers
 metadata:

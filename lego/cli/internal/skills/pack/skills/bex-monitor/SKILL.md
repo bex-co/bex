@@ -1,6 +1,12 @@
 ---
 name: bex-monitor
-description: Monitor bex services in real-time. Check health, performance metrics, logs, and resource usage. Use when users want to check service status, view metrics, monitor performance, or verify deployments are healthy.
+description: >-
+  Monitor bex services in real-time. Check health, performance metrics,
+  logs, and resource usage. Use when users want to check service status, view
+  metrics, monitor performance, or verify deployments are healthy. Don't use
+  for diagnosing a failed deploy or crash (use bex-debug), changing
+  instance counts or plans (use bex-scaling), or monitoring non-bex
+  infrastructure.
 license: MIT
 compatibility: Requires bex MCP tools or CLI
 metadata:

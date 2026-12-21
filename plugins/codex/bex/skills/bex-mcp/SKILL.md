@@ -8,6 +8,9 @@ description: >-
   but it's not connected yet.
   Trigger terms: MCP, bex MCP, list_services, MCP setup, MCP server,
   OAuth, API key, Bearer token, api.bex.co/mcp, workspace selection.
+  Don't use for bex CLI install or auth (use bex-cli), other vendors'
+  MCP servers, or bex actions when MCP is already connected and a
+  task-specific bex skill applies.
 license: MIT
 compatibility: bex MCP server (hosted at api.bex.co/mcp)
 metadata:

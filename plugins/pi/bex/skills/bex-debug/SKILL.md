@@ -1,6 +1,12 @@
 ---
 name: bex-debug
-description: Debug failed bex deployments by analyzing logs, metrics, and database state. Identifies errors (missing env vars, port binding, OOM, etc.) and suggests fixes. Use when deployments fail, services won't start, or users mention errors, logs, or debugging.
+description: >-
+  Debug failed bex deployments by analyzing logs, metrics, and database
+  state. Identifies errors (missing env vars, port binding, OOM, etc.) and
+  suggests fixes. Use when deployments fail, services won't start, or users
+  mention errors, logs, or debugging. Don't use for routine health or metrics
+  checks on a working service (use bex-monitor), first-time deploys (use
+  bex-deploy), or application bugs unrelated to bex hosting.
 license: MIT
 compatibility: Requires bex MCP tools or CLI
 metadata:

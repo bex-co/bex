@@ -6,6 +6,9 @@ description: >-
   services together, resolve internal hostnames, troubleshoot connectivity
   between services, configure environment isolation, or understand which
   services can reach each other.
+  Don't use for public custom domains or TLS (use bex-domains), configuring
+  the private service itself (use bex-private-services), or database
+  connection strings (use bex-postgres or bex-keyvalue).
 license: MIT
 compatibility: bex services in the same region and workspace
 metadata:

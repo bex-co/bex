@@ -8,6 +8,9 @@ description: >-
   subdomain, or add a wildcard domain.
   Trigger terms: custom domain, DNS, CNAME, TLS, SSL, HTTPS, certificate,
   apex domain, wildcard domain, onbex.co, domain verification.
+  Don't use for private service-to-service hostnames (use bex-networking),
+  buying or registering a domain, or web service settings beyond domains and
+  TLS (use bex-web-services).
 license: MIT
 compatibility: bex web services and static sites
 metadata:

@@ -8,6 +8,9 @@ description: >-
   between a private service and a background worker.
   Trigger terms: private service, pserv, internal service, internal API,
   microservice, gRPC, not public, private network service.
+  Don't use for public web apps (use bex-web-services), queue consumers
+  with no inbound traffic (use bex-background-workers), or DNS and
+  connectivity debugging between services (use bex-networking).
 license: MIT
 compatibility: bex private services (paid plans)
 metadata:

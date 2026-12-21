@@ -8,6 +8,8 @@ description: >-
   workers and cron jobs for background work.
   Trigger terms: background worker, async jobs, queue consumer, Celery,
   Sidekiq, BullMQ, Asynq, Oban, job processing, SIGTERM, graceful shutdown.
+  Don't use for scheduled jobs (use bex-cron-jobs) or internal HTTP
+  services (use bex-private-services).
 license: MIT
 compatibility: bex background worker services
 metadata:

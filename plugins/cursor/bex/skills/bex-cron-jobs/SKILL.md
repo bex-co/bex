@@ -8,6 +8,8 @@ description: >-
   firing.
   Trigger terms: cron job, scheduled task, periodic job, cron expression,
   schedule, run every, timer, Heroku Scheduler migration.
+  Don't use for always-on queue consumers (use bex-background-workers)
+  or crontab setup on non-bex machines.
 license: MIT
 compatibility: bex cron job services
 metadata:

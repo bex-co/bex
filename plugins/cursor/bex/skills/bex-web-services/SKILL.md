@@ -6,6 +6,9 @@ description: >-
   Use when the user needs to set up a web service, fix health check failures,
   add a custom domain, configure zero-downtime deploys, or troubleshoot port
   binding issues.
+  Don't use for static frontends with no server (use bex-static-sites),
+  internal-only services (use bex-private-services), or queue consumers
+  (use bex-background-workers).
 license: MIT
 compatibility: bex web services (native runtimes or Docker)
 metadata:

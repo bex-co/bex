@@ -8,6 +8,9 @@ description: >-
   Trigger terms: bex CLI, bex login, bex deploys, bex logs,
   bex ssh, bex psql, bex blueprints validate, bex ea blueprints, bex skills,
   BEX_API_KEY, non-interactive, CI/CD deploy.
+  Don't use for bex MCP server setup (use bex-mcp), diagnosing a failed
+  deploy (use bex-debug), or other providers' CLIs such as the Heroku or
+  Vercel CLI.
 license: MIT
 compatibility: bex CLI for validation and public-alpha Blueprint operations. Inspect installed help for current capabilities.
 metadata:

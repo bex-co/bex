@@ -7,6 +7,9 @@ description: >-
   Dockerfile, container images, multi-stage builds, container registry,
   GHCR, ECR, BuildKit, dockerContext, runtime docker or image, or
   optimizing Docker builds on bex.
+  Don't use for native-runtime builds without a Dockerfile (use bex-deploy
+  or bex-web-services), Kubernetes, or local Docker problems unrelated to
+  bex.
 license: MIT
 compatibility: >-
   Any bex compute service (web, private, worker, cron) with runtime: docker

@@ -8,6 +8,9 @@ description: >-
   or internal vs external access.
   Trigger terms: Key Value, Redis, Valkey, cache, session store, REDIS_URL,
   maxmemory, ipAllowList, allkeys-lru, noeviction.
+  Don't use for Postgres or relational data (use bex-postgres), the worker
+  that consumes a queue (use bex-background-workers), or self-hosted Redis
+  outside bex.
 license: MIT
 compatibility: bex Key Value instances (free and paid plans)
 metadata:

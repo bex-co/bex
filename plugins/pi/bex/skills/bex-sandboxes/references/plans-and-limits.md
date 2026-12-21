@@ -15,7 +15,7 @@ Use the Sandbox-specific sections and verify that the installed client's create 
 Check the limits relevant to the task:
 - **Workspace-tier concurrency:** Default group concurrency is **1,000** for Pro+ workspaces and **100** for Hobby workspaces.
 - **Image imports:** 2 concurrent imports per group, 30-minute import timeout, 40 GB temporary import storage.
-- **Shared filesystems (public alpha):** Up to 100 GB per SFS and 200 GB combined per workspace, max 1 SFS per sandbox, currently unbilled; see [shared filesystems](shared-filesystems.md).
+- **Shared filesystems (public alpha):** Up to 100 GB per SFS and 200 GB combined per workspace, currently unbilled; see [shared filesystems](shared-filesystems.md).
 - **Timeouts & lifecycle:** Continuous runtime (24h default, 30-day max across all workspaces including Hobby, or `0` to disable) and idle suspension (15m default, `0` to disable) live in [troubleshooting](troubleshooting.md#lifetime-is-not-idle-timeout); snapshot expiry/TTL lives in [snapshots](snapshots.md). Keep these distinct from ordinary bex service limits.
 - **Pricing:** Read [bex pricing](https://bex.co/pricing) for current Sandbox rates and billing units before estimating cost. Do not substitute web-service pricing or assume suspension is free across all dimensions without checking current billing rules. If a requested plan, rate, or limit cannot be verified, state the gap and preserve an existing valid configuration where possible.
 
