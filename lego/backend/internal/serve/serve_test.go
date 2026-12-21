@@ -382,8 +382,11 @@ func TestUntilShutdownEndsHeldStreamsAtTheirBound(t *testing.T) {
 	sigterm := time.Now()
 	cancel()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	took := time.Since(sigterm)
+	if err != nil {
+		t.Fatalf("stream cut %s after SIGTERM: %v; read %q", took.Round(time.Millisecond), err, tail(body))
+	}
 	if !strings.HasSuffix(string(body), "ended: "+ErrShutdown.Error()+"\n") {
 		t.Fatalf("stream body ends %q, want it to end with the shutdown cause", tail(body))
 	}
@@ -397,6 +400,52 @@ func TestUntilShutdownEndsHeldStreamsAtTheirBound(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("UntilShutdown did not return after the held stream ended at its bound")
+	}
+}
+
+// TestAStreamEndedAtItsBoundFinishesItsResponse is w5/223's guard: a held
+// stream ended at its bound releases its hold before net/http has finished
+// its response (StreamExec's deferred release runs before the handler returns
+// and the chunked terminator is written). UntilShutdown lets that response
+// finish before it cuts the server, so the client reads the whole stream
+// instead of "unexpected EOF". Before, UntilShutdown returned the moment the
+// last hold was released and the process exit cut the response.
+func TestAStreamEndedAtItsBoundFinishesItsResponse(t *testing.T) {
+	streams := &Streams{}
+	const finishing = 300 * time.Millisecond
+	stream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, release := streams.Hold(r.Context())
+		flush := func() { _ = http.NewResponseController(w).Flush() }
+		w.WriteHeader(http.StatusOK)
+		flush()
+		<-ctx.Done()
+		_, _ = fmt.Fprintf(w, "ended: %v\n", context.Cause(ctx))
+		flush()
+		release()
+		time.Sleep(finishing)
+	})
+	resp, cancel, done := startStream(t, streamMux(stream), Options{
+		ShutdownTimeout: 100 * time.Millisecond,
+		Streams:         streams,
+		StreamTimeout:   300 * time.Millisecond,
+	})
+	sigterm := time.Now()
+	cancel()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("stream cut %s after SIGTERM: %v; read %q", time.Since(sigterm).Round(time.Millisecond), err, tail(body))
+	}
+	if want := "ended: " + ErrShutdown.Error() + "\n"; string(body) != want {
+		t.Fatalf("stream body = %q, want %q", body, want)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("UntilShutdown after a stream ended at its bound = %v, want a deadline error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("UntilShutdown did not return after the stream ended at its bound finished")
 	}
 }
 

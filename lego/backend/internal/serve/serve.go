@@ -142,8 +142,9 @@ func UntilShutdown(ctx context.Context, srv *http.Server, opts Options) error {
 }
 
 // shutdown closes the listener and waits for the requests in flight, until
-// cutOff says the ones still open may be cut. Shutdown returns nil once every
-// connection is idle; otherwise the cause cutOff gave.
+// cutOff says the ones still open may be cut. It returns nil once every
+// connection is idle, unless held streams had to be ended at their bound;
+// otherwise the cause cutOff gave.
 func shutdown(srv *http.Server, opts Options) error {
 	ctx, cut := context.WithCancelCause(context.Background())
 	defer cut(nil)
@@ -151,6 +152,9 @@ func shutdown(srv *http.Server, opts Options) error {
 	err := srv.Shutdown(ctx)
 	if err != nil && ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if err == nil && opts.Streams.ended() {
+		return streamsEnded(opts)
 	}
 	return err
 }
@@ -185,7 +189,18 @@ func cutOff(ctx context.Context, opts Options) error {
 	opts.Streams.end()
 	grace, cancelGrace := context.WithTimeout(ctx, StreamGrace)
 	defer cancelGrace()
-	_ = opts.Streams.wait(grace)
+	if opts.Streams.wait(grace) == nil {
+		// A stream releases its hold before net/http has finished its
+		// response: let that end, as above but inside StreamGrace, so its
+		// client reads the reason and the end of the stream, not a cut
+		// (w5/223).
+		sleep(grace, shutdownSettle)
+	}
+	return streamsEnded(opts)
+}
+
+// streamsEnded is shutdown's error once it ended held streams at their bound.
+func streamsEnded(opts Options) error {
 	return fmt.Errorf("streams still open %s after the listener closed: %w", opts.StreamTimeout, context.DeadlineExceeded)
 }
 
@@ -281,4 +296,13 @@ func (s *Streams) wait(ctx context.Context) error {
 func (s *Streams) end() {
 	s.init()
 	s.stop(ErrShutdown)
+}
+
+// ended reports whether end has been called.
+func (s *Streams) ended() bool {
+	if s == nil {
+		return false
+	}
+	s.init()
+	return s.bound.Err() != nil
 }
