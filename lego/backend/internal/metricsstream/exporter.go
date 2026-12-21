@@ -127,8 +127,8 @@ type Exporter struct {
 	Now func() time.Time
 
 	startedAt time.Time
-	mu        sync.Mutex
 	locks     lockTotals
+	mu        sync.Mutex        // guards tokens
 	tokens    map[string]string // last good token by workspace, kept through an OpenBao outage
 }
 
@@ -217,9 +217,11 @@ func (e *Exporter) token(ctx context.Context, row store.MetricsStreamSetting) (s
 	if !row.HasToken {
 		return "", nil
 	}
+	// Read before locking: every workspace's push reads its token at once, and
+	// a slow OpenBao must not make each wait for the ones before it.
+	data, err := e.Tokens.Get(ctx, SecretPath(row.WorkspaceID))
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	data, err := e.Tokens.Get(ctx, SecretPath(row.WorkspaceID))
 	if err == nil && data[SecretKey] != "" {
 		if e.tokens == nil {
 			e.tokens = map[string]string{}

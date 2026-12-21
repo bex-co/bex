@@ -2015,8 +2015,15 @@ fi
 # lesson). Every bex_* family an alert reads must therefore survive the bex-api
 # scrape job's keep-list. Checked by name because the keep-list is one regex:
 # editing it to drop a family is a one-character change with no other signal.
+scrape_keep_regex() { # scrape job
+  JOB="$1" yq -N '
+    .spec.source.helm.values | from_yaml |
+    .serverFiles."prometheus.yml".scrape_configs[] |
+    select(.job_name == strenv(JOB)) |
+    .metric_relabel_configs[] | select(.action == "keep") | .regex' deploy/gitops/base/prometheus.yaml
+}
 echo "==> alerted bex-api series survive the scrape keep-list"
-keep_regex=$(grep -oE 'regex: bex_\([a-z_|]+\)_\.\*' deploy/gitops/base/prometheus.yaml | head -1 || true)
+keep_regex="$(scrape_keep_regex bex-api || true)"
 if [[ -z "$keep_regex" ]]; then
   echo "FAIL: could not read the bex-api scrape keep-list regex from deploy/gitops/base/prometheus.yaml" >&2
   fail=1
@@ -4963,6 +4970,17 @@ then
   echo "FAIL: log forwarder wiring or its egress policy drifted (w6/m1002, ADR129 D3)" >&2
   fail=1
 fi
+
+# The metrics stream exporter runs in the forwarder's pod. No alert reads its
+# counters, so scripts/obs-scrape-keep-check.sh cannot see them dropped.
+echo "==> the log forwarder's scrape keeps the metrics stream exporter's counters (w27/001, ADR129 D11)"
+forwarder_keep="$(scrape_keep_regex bex-log-forwarder || true)"
+for metric in bex_log_forwarder_destinations bex_metrics_exporter_points_sent_total bex_metrics_exporter_sends_total bex_metrics_exporter_failures_total; do
+  [[ "$metric" =~ ^(${forwarder_keep})$ ]] || {
+    echo "FAIL: the bex-log-forwarder scrape job drops $metric: its keep-list is '$forwarder_keep'" >&2
+    fail=1
+  }
+done
 
 # The static server watches Apps through the API server, which Cilium also
 # labels host/remote-node on the control-plane nodes, so its policy is

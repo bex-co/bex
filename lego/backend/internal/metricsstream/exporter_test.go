@@ -476,6 +476,70 @@ func TestExporterRefusalNamesTheStatusAndLeaksNoToken(t *testing.T) {
 	}
 }
 
+// gatedTokens holds every read until release closes, then answers as
+// fakeTokens does, or with err.
+type gatedTokens struct {
+	fakeTokens
+	reached chan string
+	release chan struct{}
+	err     error
+}
+
+func (g gatedTokens) Get(ctx context.Context, path string) (map[string]string, error) {
+	g.reached <- path
+	<-g.release
+	if g.err != nil {
+		return nil, g.err
+	}
+	return g.fakeTokens.Get(ctx, path)
+}
+
+// TestExporterReadsTokensAtOnceAndKeepsTheLastGoodOnes: a slow OpenBao holds
+// up no workspace behind another's read, and once its reads fail, each
+// workspace read before is still delivered to under its own last good token.
+func TestExporterReadsTokensAtOnceAndKeepsTheLastGoodOnes(t *testing.T) {
+	rec := &recorder{}
+	e, srv := newExporter(rec, ProviderCustom, webWorkload(false))
+	defer srv.Close()
+	e.Settings = fakeSettings{rows: []store.MetricsStreamSetting{
+		{WorkspaceID: "tea-a", Provider: ProviderCustom, URL: srv.URL, HasToken: true},
+		{WorkspaceID: "tea-b", Provider: ProviderCustom, URL: srv.URL, HasToken: true},
+	}}
+	secrets := fakeTokens{SecretPath("tea-a"): "token-a", SecretPath("tea-b"): "token-b"}
+
+	for _, c := range []struct {
+		name string
+		err  error
+	}{{"slow", nil}, {"slow, then failing", errors.New("openbao is down")}} {
+		tokens := gatedTokens{fakeTokens: secrets, reached: make(chan string, 2), release: make(chan struct{}), err: c.err}
+		e.Tokens = tokens
+		rec.headers = nil
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.Tick(context.Background())
+		}()
+		for n := range 2 {
+			select {
+			case <-tokens.reached:
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s: %d of 2 token reads started while none had returned", c.name, n)
+			}
+		}
+		close(tokens.release)
+		<-done
+
+		var got []string
+		for _, h := range rec.headers {
+			got = append(got, h.Get("Authorization"))
+		}
+		slices.Sort(got)
+		if want := []string{"Bearer token-a", "Bearer token-b"}; !slices.Equal(got, want) {
+			t.Errorf("%s: delivered with %q, want %q", c.name, got, want)
+		}
+	}
+}
+
 // TestK8sWorkloadsStreamsServicesButNeverStaticSitesOrCronJobs: Render "does
 // not emit metrics for static sites, cron jobs and one-off jobs".
 func TestK8sWorkloadsStreamsServicesButNeverStaticSitesOrCronJobs(t *testing.T) {
