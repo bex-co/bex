@@ -82,17 +82,19 @@ function TriggerWords({ text, oneLine }: { text: string; oneLine: boolean }) {
  * Who triggered a deploy, after its time in a Deploys list row (w1/220,
  * Render's row byline in `index-*.js`): "by you" for the viewer, else "by",
  * their avatar at `small` (20 px) and their email, in the language's order. A
- * direct item of the row's meta line (SeparatedMeta), reading on from the
- * time with no separator.
+ * direct item of the row's meta line (SeparatedMeta), joined to the time by a
+ * word space rather than a separator.
  *
- * It never adds a line to the row, so the list keeps its loading frame's
- * height. Its own width never counts where the meta line wraps (`basis-0`):
- * it takes the room the time leaves on its line, up to its own width. Inside,
- * the email takes what is left after "by" and the avatar and truncates. Where
- * even those do not fit (a phone row beside its Rollback), they wrap onto a
- * second line that the box clips, so the byline is left out whole rather than
- * cut; it stays in the row's text for assistive tech. The 20 px avatar sits
- * on the 16 px meta line by the box's negative margin.
+ * Where the time's line has no room for all of it, it wraps whole onto a line
+ * of its own, as Render's row byline does (its `flex-wrap` line, w4/854), and
+ * is never left out: a phone row beside its Rollback reads "by", the avatar
+ * and the email on the line under the time, and on that line only the email
+ * gives way, truncated. Between 2xl and 3xl, where Trigger and Duration share
+ * the meta line's row, the meta line stays one line, as the list's loading
+ * frame does: there its width never counts where the line wraps (`basis-0`),
+ * it takes the room the time leaves, up to its own width, and the email
+ * truncates. The 20 px avatar sits on the 16 px meta line by the box's
+ * negative margin.
  */
 export function DeployRowTriggeredBy({
   user,
@@ -104,7 +106,7 @@ export function DeployRowTriggeredBy({
   const { t } = useTranslations();
   let phrase: ReactNode;
   if (isViewerEmail(user.email, viewerEmail)) {
-    phrase = <span className="pl-1">{t("deploys.listTriggeredByYou")}</span>;
+    phrase = <span>{t("deploys.listTriggeredByYou")}</span>;
   } else {
     const [before, after] = aroundPlaceholder(
       t("deploys.listTriggeredBy", { user: PLACEHOLDER_SENTINEL }),
@@ -112,10 +114,7 @@ export function DeployRowTriggeredBy({
     phrase = (
       <>
         <span
-          className={cn(
-            "flex items-center pl-1",
-            /\s$/.test(before) && "gap-x-1",
-          )}
+          className={cn("flex items-center", /\s$/.test(before) && "gap-x-1")}
         >
           {before.trim() ? before : null}
           <UserAvatar
@@ -124,9 +123,7 @@ export function DeployRowTriggeredBy({
             size="small"
           />
         </span>
-        <span className="max-w-max min-w-0 grow basis-0 truncate pl-1">
-          {user.email}
-        </span>
+        <span className="min-w-0 truncate pl-1">{user.email}</span>
         {after.trim() ? (
           <span className={cn(/^\s/.test(after) && "pl-1")}>{after}</span>
         ) : null}
@@ -136,11 +133,9 @@ export function DeployRowTriggeredBy({
   return (
     <span
       data-testid="deploy-row-by"
-      className="-my-0.5 flex h-5 max-w-max min-w-0 grow basis-0 flex-wrap items-center overflow-hidden before:content-none!"
+      data-meta-join=""
+      className="-my-0.5 flex min-h-5 min-w-0 items-center @2xl/deploys:@max-3xl/deploys:max-w-max @2xl/deploys:@max-3xl/deploys:grow @2xl/deploys:@max-3xl/deploys:basis-0"
     >
-      {/* The first item of the box's 20 px first line, so what follows can
-          wrap away below it when it does not fit. */}
-      <span aria-hidden="true" className="h-5 w-0" />
       {phrase}
     </span>
   );

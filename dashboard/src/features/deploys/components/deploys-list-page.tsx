@@ -430,9 +430,15 @@ export function DeploysListPage({
                     <SeparatedMeta
                       className={cn(
                         "text-xs text-muted-foreground",
-                        // One line from 2xl: whole, or with a byline whose
-                        // email truncates when the line runs out.
-                        !triggeredBy && "@2xl/deploys:shrink-0",
+                        // From 2xl a line without a byline keeps its full
+                        // width. One with a byline may shrink: beside Trigger
+                        // and Duration (to 3xl) it stays one line, its email
+                        // truncating, and gives back the end SeparatedMeta's
+                        // join holds for a byline that wraps; in the table
+                        // (3xl up) the byline wraps when the line runs out.
+                        triggeredBy
+                          ? "@2xl/deploys:@max-3xl/deploys:-mr-3"
+                          : "@2xl/deploys:shrink-0",
                         actionReachesAbove && ACTION_CLEARANCE.meta,
                       )}
                     >

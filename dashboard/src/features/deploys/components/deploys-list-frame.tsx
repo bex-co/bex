@@ -148,6 +148,9 @@ function DeployRowPlaceholder({ commit }: { commit: boolean }) {
         </div>
         <div className="col-start-2 flex min-w-0 flex-col gap-y-1 @2xl/deploys:flex-row @2xl/deploys:gap-x-3">
           <Skeleton className="h-4 w-40 max-w-full" />
+          {/* Below 2xl a row beside its Rollback has no room left after its
+              time, so its byline takes the meta line's next line (w4/854). */}
+          <Skeleton className="-mt-0.5 h-4 w-36 max-w-full @2xl/deploys:hidden" />
           <Skeleton className="mr-24 h-4 w-32 max-w-full @3xl/deploys:hidden" />
         </div>
       </TableCell>

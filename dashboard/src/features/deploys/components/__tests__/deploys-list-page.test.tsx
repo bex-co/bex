@@ -554,7 +554,7 @@ describe("DeploysListPage", () => {
           name: "User-uploaded Avatar for bob@example.com",
         }),
       ).toHaveAttribute("src", "https://api.bex.test/v1/avatars/b1");
-      expect(bob).toHaveClass("before:content-none!");
+      expect(bob).toHaveAttribute("data-meta-join");
 
       // No upload: the monogram until a Gravatar answers; any verb.
       const carol = byline("dep-carol")!;
@@ -578,11 +578,18 @@ describe("DeploysListPage", () => {
       expect(gravatar.probes[0]).toContain("s=20");
     });
 
-    it("keeps the row's lines: the byline never wraps the meta line, and gives way whole", async () => {
+    // w4/854: where the time's line has no room for it (a phone row beside
+    // its Rollback), the byline wraps whole onto a line of its own, as
+    // Render's flex-wrap row does, where it used to be clipped away.
+    it("wraps the byline whole onto a line of its own, never leaving it out (w4/854)", async () => {
       state.deploys = [
         row({
           id: "dep-bob",
           triggerUser: { email: "bob@example.com", avatarURL: null },
+        }),
+        row({
+          id: "dep-mine",
+          triggerUser: { email: "me@example.com", avatarURL: null },
         }),
         row({ id: "dep-auto", trigger: "new_commit" }),
       ];
@@ -591,31 +598,56 @@ describe("DeploysListPage", () => {
       await screen.findByTitle("dep-bob");
 
       const bob = byline("dep-bob")!;
-      // Its width never counts where the meta line wraps; it takes what the
-      // time leaves, up to its own width, on the 16 px line.
-      expect(bob).toHaveClass(
-        "basis-0",
-        "grow",
-        "min-w-0",
-        "max-w-max",
-        "-my-0.5",
-        "h-5",
-      );
-      // What does not fit wraps below the first line, which is all it shows.
-      expect(bob).toHaveClass("flex-wrap", "overflow-hidden");
-      const [first, lead, email] = [...bob.children] as HTMLElement[];
-      expect(first).toHaveClass("h-5", "w-0");
+      const mine = byline("dep-mine")!;
+      for (const by of [bob, mine]) {
+        // One item of the meta line's flex-wrap, sized by its content, so it
+        // moves to the next line whole when it does not fit beside the time.
+        expect(by.parentElement).toHaveClass("flex", "flex-wrap");
+        expect(by).toHaveClass("flex", "min-w-0", "-my-0.5", "min-h-5");
+        // Nothing clips it: no fixed height, no hidden overflow, and no zero
+        // basis that kept it on the time's line with no room.
+        expect(by.className).not.toMatch(
+          /(^|\s)(h-\d|overflow-hidden|basis-0|max-h-)/,
+        );
+        // Beside Trigger and Duration (2xl to 3xl) the meta line is one
+        // line, as the loading frame is: the byline takes the room the time
+        // leaves, up to its own width; nowhere else does it.
+        expect(by).toHaveClass(
+          "@2xl/deploys:@max-3xl/deploys:basis-0",
+          "@2xl/deploys:@max-3xl/deploys:grow",
+          "@2xl/deploys:@max-3xl/deploys:max-w-max",
+        );
+        expect(by.className).not.toMatch(/(^|\s)@2xl\/deploys:(basis|grow)/);
+        // Joined to the time by a word space, flush where it starts a line:
+        // a blank separator box, which the time gives back but 4 px, on a
+        // line that ends that much short so the time is never cut off.
+        expect(by).toHaveAttribute("data-meta-join");
+        expect(by.previousElementSibling?.tagName).toBe("TIME");
+        expect(by.parentElement).toHaveClass(
+          "[&>[data-meta-join]]:before:content-['']",
+          "[&>:has(+[data-meta-join])]:-mr-3",
+          "has-[>[data-meta-join]]:mr-3",
+        );
+      }
+      const [lead, email] = [...bob.children] as HTMLElement[];
       expect(lead.firstChild?.textContent).toBe("by ");
       expect(lead.querySelector('[data-slot="monogram"]')).not.toBeNull();
-      expect(email).toHaveTextContent("bob@example.com");
-      expect(email).toHaveClass("basis-0", "grow", "min-w-0", "truncate");
+      // On its own line only the email gives way, truncated.
+      expect(email).toHaveTextContent(/^bob@example\.com$/);
+      expect(email).toHaveClass("min-w-0", "truncate");
+      expect(lead).not.toHaveClass("min-w-0");
 
-      // From 2xl the meta line is one line: a byline's email truncates in
-      // it, where a line without one keeps its full width.
+      // From 2xl a line with a byline may shrink, and beside Trigger and
+      // Duration gives back the end it holds for a byline that wraps; a line
+      // without one keeps its full width.
       const meta = (deployId: string) =>
         screen.getByTitle(deployId).nextElementSibling!.children[0];
       expect(meta("dep-bob")).not.toHaveClass("@2xl/deploys:shrink-0");
+      expect(meta("dep-bob")).toHaveClass(
+        "@2xl/deploys:@max-3xl/deploys:-mr-3",
+      );
       expect(meta("dep-auto")).toHaveClass("@2xl/deploys:shrink-0");
+      expect(meta("dep-auto").className).not.toContain("-mr-3");
     });
   });
 
@@ -900,6 +932,15 @@ describe("DeploysListPage", () => {
       expect(placeholder).toHaveClass(...responsiveColumns);
       expect(placeholder.querySelector("td")!.className).toBe(cellClasses);
       expect(placeholder.children).toHaveLength(4);
+      // w4/854: below 2xl the meta reserves the byline's own line, 2 px
+      // under the time's as the meta line's wrapped lines sit, then the
+      // trigger line; from 2xl the meta is one line again.
+      const [time, by, trigger] = [
+        ...placeholder.querySelector("td")!.children[2].children,
+      ];
+      expect(time).toHaveClass("h-4");
+      expect(by).toHaveClass("h-4", "-mt-0.5", "@2xl/deploys:hidden");
+      expect(trigger).toHaveClass("h-4", "@3xl/deploys:hidden");
     }
     // The Load more slot sits where the ready button does, at its size.
     const loadMoreSlot = frame.lastElementChild!;
@@ -1566,7 +1607,9 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
     expect(screen.getByText("Canceled by you via API")).toBeInTheDocument();
     const theirs = screen.getByTestId("deploy-canceled-by-user");
     expect(theirs).toHaveTextContent("sam@example.com");
-    expect(theirs.closest("p")).toHaveTextContent(/^Canceled by .*sam@example.com$/);
+    expect(theirs.closest("p")).toHaveTextContent(
+      /^Canceled by .*sam@example.com$/,
+    );
   });
 
   it("links the deploy that superseded a canceled one, and words a suspend", async () => {
@@ -1639,10 +1682,26 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
 
   it("shows a disabled Rollback on an older deploy that cannot be rolled back, and nothing on a newer one", async () => {
     state.deploys = [
-      row({ id: "dep-newer-failed", status: "build_failed", createdAt: "2026-07-17T00:00:00Z" }),
-      row({ id: "dep-current", status: "live", createdAt: "2026-07-16T00:00:00Z" }),
-      row({ id: "dep-old-failed", status: "build_failed", createdAt: "2026-07-15T00:00:00Z" }),
-      row({ id: "dep-old-canceled", status: "canceled", createdAt: "2026-07-14T00:00:00Z" }),
+      row({
+        id: "dep-newer-failed",
+        status: "build_failed",
+        createdAt: "2026-07-17T00:00:00Z",
+      }),
+      row({
+        id: "dep-current",
+        status: "live",
+        createdAt: "2026-07-16T00:00:00Z",
+      }),
+      row({
+        id: "dep-old-failed",
+        status: "build_failed",
+        createdAt: "2026-07-15T00:00:00Z",
+      }),
+      row({
+        id: "dep-old-canceled",
+        status: "canceled",
+        createdAt: "2026-07-14T00:00:00Z",
+      }),
       row({
         id: "dep-old-gone",
         status: "deactivated",
@@ -1653,10 +1712,14 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
     renderPage();
 
     expect(
-      await screen.findByRole("button", { name: "Disabled Rollback dep-old-failed" }),
+      await screen.findByRole("button", {
+        name: "Disabled Rollback dep-old-failed",
+      }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Disabled Rollback dep-old-canceled" }),
+      screen.getByRole("button", {
+        name: "Disabled Rollback dep-old-canceled",
+      }),
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Disabled Rollback dep-old-gone" }),
@@ -1668,14 +1731,28 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
   it("offers a cron job's rows neither Cancel nor a disabled Rollback", async () => {
     serverState.type = "cron_job";
     state.deploys = [
-      row({ id: "dep-open", status: "build_in_progress", createdAt: "2026-07-17T00:00:00Z" }),
-      row({ id: "dep-current", status: "live", createdAt: "2026-07-16T00:00:00Z" }),
-      row({ id: "dep-old-failed", status: "build_failed", createdAt: "2026-07-15T00:00:00Z" }),
+      row({
+        id: "dep-open",
+        status: "build_in_progress",
+        createdAt: "2026-07-17T00:00:00Z",
+      }),
+      row({
+        id: "dep-current",
+        status: "live",
+        createdAt: "2026-07-16T00:00:00Z",
+      }),
+      row({
+        id: "dep-old-failed",
+        status: "build_failed",
+        createdAt: "2026-07-15T00:00:00Z",
+      }),
     ];
     renderPage();
 
     await screen.findByTitle("dep-old-failed");
-    expect(screen.queryByRole("button", { name: /Cancel|Rollback/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Cancel|Rollback/ }),
+    ).toBeNull();
   });
 
   it("offers Cancel on another type's open deploy", async () => {
