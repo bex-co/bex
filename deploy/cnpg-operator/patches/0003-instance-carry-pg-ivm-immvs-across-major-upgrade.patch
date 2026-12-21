@@ -21,7 +21,11 @@ v1.17):
   read every IMMV with pgivm.get_immv_def in each database that allows
   connections, stop it cleanly, and record the views in the new PGDATA
   as pg_ivm_restore.json. A database whose views cannot be read fails
-  the upgrade before pg_upgrade touches the data.
+  the upgrade before pg_upgrade touches the data. The reads run under
+  an empty search_path, which no database or role setting overrides,
+  and name every object with its schema and every operator as
+  pg_catalog's, so each definition comes back with every name
+  qualified and restores whatever search_path its database sets.
 - On the upgraded primary, after the post-upgrade extension updates,
   re-register each view as superuser with pgivm.restore_immv(...,
   populate => true, replace => true), which regenerates its contents and
@@ -32,15 +36,15 @@ v1.17):
   every database was reached.
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 ++
- .../manager/instance/upgrade/execute/immv.go  | 152 +++++++++++++++++
- .../instance/upgrade/execute/immv_test.go     | 105 ++++++++++++
+ .../manager/instance/upgrade/execute/immv.go  | 167 ++++++++++++++++++
+ .../instance/upgrade/execute/immv_test.go     | 117 ++++++++++++
  .../management/controller/immv_upgrade.go     | 111 ++++++++++++
  .../controller/immv_upgrade_test.go           | 148 ++++++++++++++++
  .../controller/instance_controller.go         |   1 +
- internal/management/immv/immv.go              | 159 ++++++++++++++++++
- internal/management/immv/immv_test.go         | 131 +++++++++++++++
+ internal/management/immv/immv.go              | 163 +++++++++++++++++
+ internal/management/immv/immv_test.go         | 162 +++++++++++++++++
  internal/management/immv/suite_test.go        |  32 ++++
- 9 files changed, 856 insertions(+)
+ 9 files changed, 918 insertions(+)
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
  create mode 100644 internal/management/controller/immv_upgrade.go
@@ -86,10 +90,10 @@ index b394f2b..ec833bf 100644
  	if err := ui.runPgUpgrade(newDataDir); err != nil {
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv.go b/internal/cmd/manager/instance/upgrade/execute/immv.go
 new file mode 100644
-index 0000000..2c5db38
+index 0000000..21fcd4b
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv.go
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,167 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -165,18 +169,33 @@ index 0000000..2c5db38
 +	}()
 +
 +	return collectIMMVs(ctx, func(database string) (*sql.DB, error) {
-+		config, err := pgx.ParseConfig("")
++		config, err := captureConnConfig(socketDir, database)
 +		if err != nil {
 +			return nil, err
 +		}
-+		config.Host = socketDir
-+		config.Port = immvCapturePort
-+		config.User = "postgres"
-+		config.Database = database
-+		config.TLSConfig = nil
-+		config.Fallbacks = nil
 +		return sql.Open("pgx", stdlib.RegisterConnConfig(config))
 +	})
++}
++
++// captureConnConfig connects as postgres to database on the old server's
++// private socket. Its search_path is empty, which no setting of the database
++// or its roles overrides, so the capture resolves names in pg_catalog alone
++// (every other name it uses is schema-qualified), and pgivm.get_immv_def
++// qualifies every name in the definitions it returns, as
++// pg_ivm_dump_metadata does.
++func captureConnConfig(socketDir, database string) (*pgx.ConnConfig, error) {
++	config, err := pgx.ParseConfig("")
++	if err != nil {
++		return nil, err
++	}
++	config.Host = socketDir
++	config.Port = immvCapturePort
++	config.User = "postgres"
++	config.Database = database
++	config.TLSConfig = nil
++	config.Fallbacks = nil
++	config.RuntimeParams["search_path"] = ""
++	return config, nil
 +}
 +
 +// oldServerStartArgs are pg_ctl's arguments to start the old server as
@@ -244,10 +263,10 @@ index 0000000..2c5db38
 +}
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv_test.go b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
 new file mode 100644
-index 0000000..b70c3f2
+index 0000000..5bff0d3
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,117 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -283,11 +302,11 @@ index 0000000..b70c3f2
 +
 +var _ = Describe("capturing pg_ivm's views before pg_upgrade", func() {
 +	const (
-+		hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'pg_ivm')`
-+		listSQL     = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(c.oid), i.ispopulated
++		hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.=) 'pg_ivm')`
++		listSQL     = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(i.immvrelid), i.ispopulated
 +FROM pgivm.pg_ivm_immv i
-+JOIN pg_catalog.pg_class c ON c.oid = i.immvrelid
-+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
++JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.immvrelid
++JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
 +ORDER BY 1`
 +		definition   = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
 +		databasesSQL = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn"
@@ -306,6 +325,18 @@ index 0000000..b70c3f2
 +					"-c unix_socket_directories='/controller/tmp/immv-1'",
 +				"start",
 +			}))
++	})
++
++	It("connects as postgres on that socket with an empty search_path", func() {
++		config, err := captureConnConfig("/controller/tmp/immv-1", "shop")
++		Expect(err).ToNot(HaveOccurred())
++		Expect(config.Host).To(Equal("/controller/tmp/immv-1"))
++		Expect(config.Port).To(BeEquivalentTo(immvCapturePort))
++		Expect(config.User).To(Equal("postgres"))
++		Expect(config.Database).To(Equal("shop"))
++		Expect(config.TLSConfig).To(BeNil())
++		Expect(config.Fallbacks).To(BeEmpty())
++		Expect(config.RuntimeParams).To(HaveKeyWithValue("search_path", ""))
 +	})
 +
 +	It("reads every database that allows connections", func(ctx SpecContext) {
@@ -638,10 +669,10 @@ index 6147d99..4d91383 100644
  }
 diff --git a/internal/management/immv/immv.go b/internal/management/immv/immv.go
 new file mode 100644
-index 0000000..3284941
+index 0000000..b8b9cd3
 --- /dev/null
 +++ b/internal/management/immv/immv.go
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,163 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -702,12 +733,16 @@ index 0000000..3284941
 +}
 +
 +const (
-+	hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'pg_ivm')`
++	// hasPgIvmSQL and listSQL run on a connection whose search_path is empty
++	// (the major-upgrade Job's capture): every relation and function they
++	// name is schema-qualified and every operator is pg_catalog's, so no
++	// object a database defines takes part in them.
++	hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.=) 'pg_ivm')`
 +
-+	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(c.oid), i.ispopulated
++	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(i.immvrelid), i.ispopulated
 +FROM pgivm.pg_ivm_immv i
-+JOIN pg_catalog.pg_class c ON c.oid = i.immvrelid
-+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
++JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.immvrelid
++JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
 +ORDER BY 1`
 +
 +	// restoreSQL re-registers an IMMV whose table pg_upgrade kept: its
@@ -803,10 +838,10 @@ index 0000000..3284941
 +}
 diff --git a/internal/management/immv/immv_test.go b/internal/management/immv/immv_test.go
 new file mode 100644
-index 0000000..b95b66c
+index 0000000..ca786ce
 --- /dev/null
 +++ b/internal/management/immv/immv_test.go
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,162 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -833,6 +868,8 @@ index 0000000..b95b66c
 +	"errors"
 +	"os"
 +	"path/filepath"
++	"regexp"
++	"strings"
 +
 +	"github.com/DATA-DOG/go-sqlmock"
 +
@@ -848,6 +885,15 @@ index 0000000..b95b66c
 +		return db, mock
 +	}
 +	definition := " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++
++	It("names every object it reads or calls with its schema, and only pg_catalog's operators", func() {
++		for _, query := range []string{hasPgIvmSQL, listSQL, restoreSQL, unpopulateSQL} {
++			Expect(searchPathNames(query)).To(BeEmpty(), "%s", query)
++		}
++		Expect(searchPathNames(`SELECT format('%I = %I', 1), c.oid = i.immvrelid FROM pg_class c ` +
++			`JOIN pgivm.pg_ivm_immv i ON c.oid OPERATOR(pg_catalog.=) i.immvrelid WHERE EXISTS (SELECT)`)).
++			To(ConsistOf("=", "pg_class", "format("))
++	})
 +
 +	It("captures nothing from a database without pg_ivm", func(ctx SpecContext) {
 +		db, mock := newMockDB()
@@ -938,6 +984,26 @@ index 0000000..b95b66c
 +		Expect(err).To(MatchError(ContainSubstring(RestoreFileName)))
 +	})
 +})
++
++// searchPathNames lists what query leaves to the search_path to resolve: an
++// operator not written as OPERATOR(pg_catalog.<op>), and a relation or
++// function named without its schema. String literals are skipped.
++func searchPathNames(query string) []string {
++	query = regexp.MustCompile(`'(?:[^']|'')*'`).ReplaceAllString(query, "''")
++	query = regexp.MustCompile(`OPERATOR\(pg_catalog\.[^)\s]+\)`).ReplaceAllString(query, " ")
++	names := regexp.MustCompile("[-+*/<>=~!@#%^&|`?]+").FindAllString(query, -1)
++	for _, match := range regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+([\w.]+)`).FindAllStringSubmatch(query, -1) {
++		if !strings.Contains(match[1], ".") {
++			names = append(names, match[1])
++		}
++	}
++	for _, match := range regexp.MustCompile(`([\w.]+)\s*\(`).FindAllStringSubmatch(query, -1) {
++		if !strings.Contains(match[1], ".") && !strings.EqualFold(match[1], "EXISTS") {
++			names = append(names, match[1]+"(")
++		}
++	}
++	return names
++}
 diff --git a/internal/management/immv/suite_test.go b/internal/management/immv/suite_test.go
 new file mode 100644
 index 0000000..0dce18f

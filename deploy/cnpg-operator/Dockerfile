@@ -16,10 +16,11 @@
 # patches/0003-instance-carry-pg-ivm-immvs-across-major-upgrade.patch keeps
 # pg_ivm's incrementally maintainable materialized views maintained through an
 # in-place major upgrade: the major-upgrade Job reads each view's definition
-# from the old server before pg_upgrade, and the upgraded primary re-registers
-# it with pgivm.restore_immv (pg_ivm's documented pg_upgrade procedure), since
-# pg_upgrade carries neither its catalog row in a readable form nor its
-# internal triggers.
+# from the old server before pg_upgrade, under an empty search_path and with
+# pg_catalog's operators, so every name in it is schema-qualified, and the
+# upgraded primary re-registers it with pgivm.restore_immv (pg_ivm's
+# documented pg_upgrade procedure), since pg_upgrade carries neither its
+# catalog row in a readable form nor its internal triggers.
 #
 # patches/0004-controller-read-role-binding-and-primary-lease-before-creating.patch
 # reads each Cluster's RoleBinding and primary Lease from the manager's cache

@@ -32,10 +32,10 @@ database, whenever $PGDATA/update_extensions.sql is present:
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 +-
  .../instance/upgrade/execute/cmd_test.go      |  54 ++++
- .../controller/extension_upgrade.go           | 250 ++++++++++++++++++
- .../controller/extension_upgrade_test.go      | 234 ++++++++++++++++
+ .../controller/extension_upgrade.go           | 253 ++++++++++++++++++
+ .../controller/extension_upgrade_test.go      | 241 +++++++++++++++++
  .../controller/instance_controller.go         |   2 +
- 5 files changed, 552 insertions(+), 5 deletions(-)
+ 5 files changed, 562 insertions(+), 5 deletions(-)
  create mode 100644 internal/management/controller/extension_upgrade.go
  create mode 100644 internal/management/controller/extension_upgrade_test.go
 
@@ -149,10 +149,10 @@ index 562ea90..fc1f291 100644
 +})
 diff --git a/internal/management/controller/extension_upgrade.go b/internal/management/controller/extension_upgrade.go
 new file mode 100644
-index 0000000..71116ec
+index 0000000..6bcda68
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade.go
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,253 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -199,11 +199,14 @@ index 0000000..71116ec
 +	// them to users without admitting ordinary instance-manager logs.
 +	extensionUpgradeLoggerName = "extension-upgrade"
 +
++	// updatableExtensionsSQL names its view with its schema and its operator
++	// as pg_catalog's, so it reads the same whatever search_path the
++	// connection has.
 +	updatableExtensionsSQL = `SELECT name, installed_version, default_version
 +FROM pg_catalog.pg_available_extensions
 +WHERE installed_version IS NOT NULL
 +  AND default_version IS NOT NULL
-+  AND installed_version <> default_version
++  AND installed_version OPERATOR(pg_catalog.<>) default_version
 +ORDER BY name`
 +)
 +
@@ -405,10 +408,10 @@ index 0000000..71116ec
 +}
 diff --git a/internal/management/controller/extension_upgrade_test.go b/internal/management/controller/extension_upgrade_test.go
 new file mode 100644
-index 0000000..4eeea08
+index 0000000..665bbe6
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade_test.go
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,241 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -435,6 +438,7 @@ index 0000000..4eeea08
 +	"errors"
 +	"os"
 +	"path/filepath"
++	"regexp"
 +
 +	"github.com/DATA-DOG/go-sqlmock"
 +	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -494,6 +498,12 @@ index 0000000..4eeea08
 +		Expect(err).ToNot(HaveOccurred())
 +		return db, mock
 +	}
++
++	It("lists updatable extensions with pg_catalog's operators only", func() {
++		withoutQualified := regexp.MustCompile(`OPERATOR\(pg_catalog\.[^)\s]+\)`).ReplaceAllString(updatableExtensionsSQL, " ")
++		Expect(withoutQualified).ToNot(MatchRegexp("[-+*/<>=~!@#%^&|`?]"))
++		Expect(updatableExtensionsSQL).To(ContainSubstring("FROM pg_catalog.pg_available_extensions"))
++	})
 +
 +	It("is a no-op when update_extensions.sql is absent", func(ctx SpecContext) {
 +		called := false
