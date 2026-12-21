@@ -11,14 +11,15 @@ import (
 
 // TestInvalidPutMeetsNoPlanGate pins Put's ladder past authorization: pure
 // request validation the verb can decide from the fetched current setting
-// and the input — the merged provider is one of the nine, a url is present,
-// a Datadog token is supplied or kept — answers its own 400 on any plan,
-// never masked by the Pro plan-feature refusal a valid write meets. The
-// URL's resolution/public-host check stays behind the gate with the writes,
-// as logstreams' endpoint check does. A counting plan source proves the
-// gate is consulted zero times for an invalid write and once for a valid
-// one; authorization still runs first, so a caller Put would refuse reads
-// that refusal even with an invalid body.
+// and the input — the merged provider is one of the nine, a url is present
+// and well-formed (https scheme and endpoint syntax), a Datadog token is
+// supplied or kept — answers its own 400 on any plan, never masked by the
+// Pro plan-feature refusal a valid write meets. The URL's
+// resolution/public-host check stays behind the gate with the writes, as
+// logstreams' endpoint check keeps its lookup half there. A counting plan
+// source proves the gate is consulted zero times for an invalid write and
+// once for a valid one; authorization still runs first, so a caller Put
+// would refuse reads that refusal even with an invalid body.
 func TestInvalidPutMeetsNoPlanGate(t *testing.T) {
 	planCalls := 0
 	newCounting := func(plan string) (*Service, *memStore, *memKV) {
@@ -38,6 +39,8 @@ func TestInvalidPutMeetsNoPlanGate(t *testing.T) {
 		{"unknown provider", Input{Provider: str("SPLUNK"), URL: str("https://otel.example.com")}, "provider must be one of"},
 		{"no url anywhere", Input{Provider: str(ProviderCustom)}, "url is required"},
 		{"datadog without token", Input{Provider: str(ProviderDatadog), URL: str("https://api.datadoghq.com")}, "token"},
+		{"http url", Input{Provider: str(ProviderCustom), URL: str("http://otel.example.com")}, "https://"},
+		{"url without host", Input{Provider: str(ProviderCustom), URL: str("https://")}, "host:port"},
 	}
 	for _, tc := range invalids {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +71,18 @@ func TestInvalidPutMeetsNoPlanGate(t *testing.T) {
 		}
 		if len(st.rows) != 0 {
 			t.Fatalf("a plan-refused Put wrote a row: %v", st.rows)
+		}
+	})
+
+	t.Run("a well-formed url whose host resolves private meets the plan gate first", func(t *testing.T) {
+		svc, _, _ := newCounting("hobby")
+		planCalls = 0
+		_, err := svc.Put(as("admin"), testWS, Input{Provider: str(ProviderCustom), URL: str("https://private.example.com")})
+		if err == nil || !strings.Contains(err.Error(), "Pro") {
+			t.Fatalf("Hobby Put to a private-resolving host = %v, want the Pro plan refusal (the lookup half stays behind the gate)", err)
+		}
+		if planCalls != 1 {
+			t.Fatalf("private-resolving Put consulted the plan gate %d times, want 1", planCalls)
 		}
 	})
 

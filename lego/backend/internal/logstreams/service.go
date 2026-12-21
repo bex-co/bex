@@ -386,6 +386,15 @@ func (s *Service) putResourceFetched(ctx context.Context, ws, id string, in Reso
 		if in.Endpoint == nil || *in.Endpoint == "" {
 			return ResourceView{}, fmt.Errorf("%w: endpoint must be present if setting is send", core.ErrBadRequest)
 		}
+		// The endpoint's syntax before the plan gate a valid redirect
+		// meets, as the body rules above answer on every plan: a malformed
+		// endpoint is a 400 the caller acts on, never masked by an upgrade
+		// prompt. Resolution and the public-host refusal stay behind the
+		// gate with the full check below, as metricsstream keeps its URL
+		// check's lookup half there.
+		if _, _, err := CheckEndpointForm(*in.Endpoint); err != nil {
+			return ResourceView{}, err
+		}
 	}
 	if err := s.RequirePlanFeature(ctx, ws, feature); err != nil {
 		return ResourceView{}, err
