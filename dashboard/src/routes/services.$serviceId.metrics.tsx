@@ -37,18 +37,16 @@ function ServiceMetricsPending() {
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
   const resource = parent?.state === "ready" ? parent.resource : null;
   const type = resource?.type ?? null;
+  const page =
+    type == null
+      ? null
+      : { type, plan: resource?.plan, runningPlan: resource?.runningPlan };
   return (
     <ServiceMetricsSkeleton
       cronJob={type != null && isCronType(type)}
-      servesRequests={showsRequestMetrics(
-        type == null ? null : { type, plan: resource?.plan },
-      )}
+      servesRequests={showsRequestMetrics(page)}
       runsInstances={rawRunsInstances(resource) ?? true}
-      freeServiceId={
-        type != null && showsFreeMetricsCard({ type, plan: resource?.plan })
-          ? serviceId
-          : undefined
-      }
+      freeServiceId={showsFreeMetricsCard(page) ? serviceId : undefined}
     />
   );
 }

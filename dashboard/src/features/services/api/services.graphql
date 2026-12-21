@@ -42,6 +42,10 @@ query Services($ownerId: String) {
     runningInstances
     revision
     plan
+    # The plan the instances run (w2/m770): a loading frame draws the Shell,
+    # Metrics and Free notices the page will, during a saved plan change too
+    # (w5/m928).
+    runningPlan
     # The header's source facts, so a service page's loading frame draws the
     # repository and registry-credential items its header will (w3/094), the
     # repository and branch in their own words so its row wraps where the

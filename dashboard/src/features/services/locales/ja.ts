@@ -115,6 +115,12 @@ const jaServices: Record<string, TranslationEntry> = {
       "SSH には有料のコンピュートプランが必要です。Free サービスにはシェルアクセスが含まれません。",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH には有料のコンピュートプランが必要ですが、このサービスはまだ Free で稼働しています。デプロイすると、保存済みのコンピュートプランが適用されます。",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "サービスを再開",
     description:
@@ -2857,6 +2863,12 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "制限された機能",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "このサービスはまだ Free で稼働しています。デプロイして保存済みのコンピュートプランを適用してから、メンテナンスモードをオンにしてください。",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "メンテナンスモードを切り替え",

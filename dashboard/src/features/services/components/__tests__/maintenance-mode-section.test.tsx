@@ -163,6 +163,42 @@ describe("MaintenanceModeSection", () => {
     expect(document.querySelector("[data-paid-only]")).toBeNull();
   });
 
+  // w5/m928: bex-api refuses turning it on while the instances still run
+  // Free with a paid plan saved, so the switch says so before the click, and
+  // turning it off stays open.
+  it("holds the switch on Free-running instances with a paid plan saved", () => {
+    render(
+      <MaintenanceModeSection
+        serviceId="web"
+        serviceName="web"
+        plan="starter"
+        runningPlan="free"
+        maintenanceMode={{ enabled: false, uri: "" }}
+      />,
+    );
+    expect(screen.getByRole("switch")).toBeDisabled();
+    expect(
+      screen.getByText(
+        "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("still turns it off on Free-running instances with a paid plan saved", async () => {
+    const user = userEvent.setup();
+    render(
+      <MaintenanceModeSection
+        serviceId="web"
+        serviceName="web"
+        plan="starter"
+        runningPlan="free"
+        maintenanceMode={{ enabled: true, uri: "" }}
+      />,
+    );
+    await user.click(screen.getByRole("switch"));
+    expect(mockSetMaintenanceMode).toHaveBeenCalledWith("web", false, "");
+  });
+
   it("confirms before enabling, then calls setMaintenanceMode(true, uri)", async () => {
     const user = userEvent.setup();
     render(

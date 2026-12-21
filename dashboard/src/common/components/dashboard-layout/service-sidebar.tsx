@@ -8,10 +8,14 @@ import {
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   useCachedServiceName,
+  useCachedServiceShellAccess,
   useCachedServiceType,
   useCachedUpgradeDialog,
 } from "@/features/services/hooks/use-cached-service-type";
-import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
+import {
+  opensShellUpgradeDialog,
+  opensUpgradeDialog,
+} from "@/features/services/lib/free-upgrade";
 import { UpgradeBadge } from "@/features/services/components/upgrade-badge";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isNavItemActive } from "./nav-active";
@@ -65,12 +69,21 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
   const { denied } = useCapabilities();
   const activityDenied = denied("can_view_activity");
   const logsDenied = denied("can_view_logs");
-  // A Free service's Shell and Disk carry Render's upgrade badge (w1/m693),
-  // from the cache while the read loads, as the type does.
+  // A Free service's Shell, Disk and One-Off Jobs carry Render's upgrade
+  // badge (w1/m693, w6/m999), from the cache while the read loads, as the
+  // type does. Shell's follows the plan the instances run, as its tab does
+  // (w5/m928); Disk's and One-Off Jobs' the saved plan, as theirs do.
   const cachedUpgrade = useCachedUpgradeDialog(serviceId);
-  const upgrade = service
+  const cachedShellAccess = useCachedServiceShellAccess(serviceId);
+  const savedPlanUpgrade = service
     ? opensUpgradeDialog(service)
     : pending && cachedUpgrade;
+  const shellUpgrade = service
+    ? opensShellUpgradeDialog(service)
+    : pending &&
+      cachedShellAccess?.eligible === false &&
+      cachedShellAccess.upgrade;
+  const badge = <UpgradeBadge serviceId={serviceId} />;
 
   return (
     <ResourceSidebar name={name}>
@@ -82,9 +95,11 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
             {
               activityDenied,
               logsDenied,
-              upgradeBadge: upgrade ? (
-                <UpgradeBadge serviceId={serviceId} />
-              ) : undefined,
+              upgradeBadges: {
+                shell: shellUpgrade ? badge : undefined,
+                disk: savedPlanUpgrade ? badge : undefined,
+                jobs: savedPlanUpgrade ? badge : undefined,
+              },
             },
           )}
           linkParams={{ serviceId }}

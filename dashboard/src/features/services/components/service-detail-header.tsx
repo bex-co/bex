@@ -95,6 +95,7 @@ import {
 } from "@/features/deploys/lib/auto-deploy-off";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/auto-sleep";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 import {
   internalAddressPorts,
   openPortsDisplay,
@@ -859,9 +860,10 @@ function ServiceConnectButton({
             {/* Render's Free plan does not support receiving private network
                 traffic, and the platform drops tenant traffic to a free
                 web service's pod regardless of whether it has a public URL
-                (w8/m130, w35/001). The address stays readable, as Render
+                (w8/m130, w35/001): the pod the instances run, on their
+                running plan (w5/m928). The address stays readable, as Render
                 derives it from the slug. */}
-            {autoSleepEligible(service.type, service.plan) ? (
+            {autoSleepEligible(service.type, runningPlanOf(service)) ? (
               <p className="text-muted-foreground mb-2 text-xs">
                 {t("services.connectInternalFreeNote")}
               </p>

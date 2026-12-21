@@ -118,7 +118,19 @@ describe("internalAddressPorts", () => {
     ["with no internal address", { ...web, internalAddress: null }],
     ["with no open port", { ...web, openPorts: [] }],
     ["whose ports were not read", { ...web, openPorts: null }],
+    // w5/m928: the instances still run Free until the deploy that applies
+    // the saved paid plan.
+    [
+      "while its instances run Free with a paid plan saved",
+      { ...web, runningPlan: "free" },
+    ],
   ])("lists none %s", (_name, facts) => {
     expect(internalAddressPorts(facts)).toEqual([]);
+  });
+
+  it("lists them while its instances run a paid plan with Free saved", () => {
+    expect(
+      internalAddressPorts({ ...web, plan: "free", runningPlan: "starter" }),
+    ).toHaveLength(2);
   });
 });

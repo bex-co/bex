@@ -43,6 +43,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     runningInstances: null,
     revision: "abc123",
     plan: null,
+    runningPlan: null,
     repo: null,
     branch: null,
     imagePath: null,
@@ -782,6 +783,21 @@ describe("deriveStatus", () => {
     const s = svc({ suspended: false, phase: "Hibernated", plan: "" });
     expect(deriveStatus(s)).toEqual({ key: "sleeping", variant: "secondary" });
     expect(isSleeping(s)).toBe(true);
+  });
+
+  // w5/m928: only instances that run Free sleep, whatever plan waits for the
+  // next deploy.
+  it("reads a Hibernated App as Sleeping on the plan its instances run", () => {
+    expect(
+      deriveStatus(
+        svc({ phase: "Hibernated", plan: "starter", runningPlan: "free" }),
+      ).key,
+    ).toBe("sleeping");
+    expect(
+      deriveStatus(
+        svc({ phase: "Hibernated", plan: "free", runningPlan: "starter" }),
+      ).key,
+    ).not.toBe("sleeping");
   });
 
   it("does not treat a suspended or running App as sleeping", () => {

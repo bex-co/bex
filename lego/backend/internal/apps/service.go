@@ -1640,8 +1640,12 @@ func sshPaidPlan(plan string) bool {
 	return known && p.ID != "free"
 }
 
+// sshEligible judges the plan the service's instances run (RunningPlan,
+// App.RunningTier), not a plan saved for the next deploy: Shell and SSH attach
+// to the running instance, and Render's plan "does not change until the first
+// successful deploy after you update it" (w5/m928).
 func sshEligible(v AppView) bool {
-	return !v.Suspended && sshPaidPlan(v.Plan) && sshTypeHasInstances(v.Type)
+	return !v.Suspended && sshPaidPlan(v.RunningPlan) && sshTypeHasInstances(v.Type)
 }
 
 // Shell refusal reasons: a stable code for each runtime gate that refuses a
@@ -1686,7 +1690,9 @@ func shellRefusal(reason string, err error) error {
 //
 // Every refusal stays a 409 but names its own blocker, so a client can tell
 // which remedy applies (w4/506). The type is checked before the plan because a
-// static site or cron job is not helped by a paid plan.
+// static site or cron job is not helped by a paid plan. The plan is the one the
+// instances run (sshEligible): a Free-running service with a paid plan saved
+// is told to deploy it (w5/m928).
 func sshSessionReady(v AppView) error { return sessionReady(v, sshTypeHasInstances(v.Type)) }
 
 // cronShellReady is sshSessionReady for a cron job's temporary instance
@@ -1700,7 +1706,9 @@ func sessionReady(v AppView, typeOK bool) error {
 		return shellRefusal(ShellRefusalSuspended, fmt.Errorf("%w: shell access is unavailable while the service is suspended; resume it first", core.ErrConflict))
 	case !typeOK:
 		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access is available for web services, private services and background workers", core.ErrConflict))
-	case !sshPaidPlan(v.Plan):
+	case !sshPaidPlan(v.RunningPlan) && sshPaidPlan(v.Plan):
+		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access needs a paid compute plan; deploy the saved %s plan first", core.ErrConflict, v.Plan))
+	case !sshPaidPlan(v.RunningPlan):
 		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access needs a paid compute plan; Free services have no SSH or shell", core.ErrConflict))
 	case v.Revision == "" || v.Image == "":
 		return shellRefusal(ShellRefusalInstanceGone, fmt.Errorf("%w: the service has no running instance yet; wait for the current deploy to go live", core.ErrConflict))

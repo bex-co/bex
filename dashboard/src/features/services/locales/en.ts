@@ -114,6 +114,12 @@ const enServices: Record<string, TranslationEntry> = {
       "SSH needs a paid compute plan. Free services don't include shell access.",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH needs a paid compute plan, and this service still runs Free. Deploy it to apply its saved compute plan.",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "Resume service",
     description:
@@ -2861,6 +2867,12 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Gated feature",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Toggle maintenance mode",

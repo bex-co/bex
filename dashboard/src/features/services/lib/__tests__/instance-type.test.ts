@@ -8,6 +8,7 @@ import {
   formatInstanceMemory,
   legacyFreeNotice,
   offersFreeTier,
+  runningPlanOf,
 } from "@/features/services/lib/instance-type";
 
 describe("formatInstanceCPU", () => {
@@ -121,5 +122,27 @@ describe("legacyFreeNotice", () => {
     expect(legacyFreeNotice("cron_job", "starter")).toBeNull();
     expect(legacyFreeNotice("cron_job", undefined)).toBeNull();
     expect(legacyFreeNotice(null, "free")).toBeNull();
+  });
+});
+
+// w5/m928: the plan the instances run is GraphQL runningPlan, which differs
+// from the saved plan while a plan saved through the API waits for its
+// deploy; a read that did not select it, or names none, falls back.
+describe("runningPlanOf", () => {
+  it("reads the running plan over the saved one", () => {
+    expect(runningPlanOf({ plan: "starter", runningPlan: "free" })).toBe(
+      "free",
+    );
+    expect(runningPlanOf({ plan: "free", runningPlan: "starter" })).toBe(
+      "starter",
+    );
+  });
+
+  it("falls back to the saved plan when no running plan was read", () => {
+    for (const runningPlan of [undefined, null, ""]) {
+      expect(runningPlanOf({ plan: "free", runningPlan })).toBe("free");
+    }
+    expect(runningPlanOf({ plan: null })).toBeNull();
+    expect(runningPlanOf(null)).toBeNull();
   });
 });

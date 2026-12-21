@@ -29,7 +29,7 @@ import (
 // session, always as a 409.
 func TestSSHSessionReadyNamesTheBlocker(t *testing.T) {
 	ready := AppView{
-		Type: appv1alpha1.TypeWebService, Plan: "starter",
+		Type: appv1alpha1.TypeWebService, Plan: "starter", RunningPlan: "starter",
 		Phase: string(appv1alpha1.PhaseRunning), Revision: "rev-1", Image: "img:v1",
 	}
 	with := func(mutate func(*AppView)) AppView {
@@ -44,9 +44,14 @@ func TestSSHSessionReadyNamesTheBlocker(t *testing.T) {
 	}{
 		{"ready", ready, ""},
 		{"suspended", with(func(v *AppView) { v.Suspended = true }), "suspended; resume it first"},
-		{"free plan", with(func(v *AppView) { v.Plan = "free" }), "needs a paid compute plan"},
-		{"unknown plan", with(func(v *AppView) { v.Plan = "" }), "needs a paid compute plan"},
-		{"static site", with(func(v *AppView) { v.Type = appv1alpha1.TypeStaticSite; v.Plan = "" }), "web services, private services and background workers"},
+		{"free plan", with(func(v *AppView) { v.Plan, v.RunningPlan = "free", "free" }), "needs a paid compute plan; Free services have no SSH or shell"},
+		{"unknown plan", with(func(v *AppView) { v.Plan, v.RunningPlan = "", "" }), "needs a paid compute plan"},
+		// w5/m928: the plan the instances run decides, so a saved upgrade
+		// names the deploy that applies it, and a saved downgrade waits for
+		// its deploy.
+		{"free running, starter saved", with(func(v *AppView) { v.RunningPlan = "free" }), "needs a paid compute plan; deploy the saved starter plan first"},
+		{"starter running, free saved", with(func(v *AppView) { v.Plan = "free" }), ""},
+		{"static site", with(func(v *AppView) { v.Type = appv1alpha1.TypeStaticSite; v.Plan, v.RunningPlan = "", "" }), "web services, private services and background workers"},
 		{"cron job", with(func(v *AppView) { v.Type = appv1alpha1.TypeCronJob }), "web services, private services and background workers"},
 		{"no revision", with(func(v *AppView) { v.Revision = "" }), "no running instance yet"},
 		{"no image", with(func(v *AppView) { v.Image = "" }), "no running instance yet"},
@@ -78,15 +83,15 @@ func TestSSHSessionReadyIgnoresThePhase(t *testing.T) {
 	}
 	for _, phase := range phases {
 		serving := AppView{
-			Type: appv1alpha1.TypeWebService, Plan: "starter",
+			Type: appv1alpha1.TypeWebService, Plan: "starter", RunningPlan: "starter",
 			Phase: string(phase), Revision: "rev-1", Image: "img:v1",
 		}
 		if err := sshSessionReady(serving); err != nil {
 			t.Errorf("phase %q over a live release: err = %v, want open", phase, err)
 		}
 		for name, neverServed := range map[string]AppView{
-			"no revision": {Type: serving.Type, Plan: serving.Plan, Phase: serving.Phase, Image: serving.Image},
-			"no image":    {Type: serving.Type, Plan: serving.Plan, Phase: serving.Phase, Revision: serving.Revision},
+			"no revision": {Type: serving.Type, Plan: serving.Plan, RunningPlan: serving.RunningPlan, Phase: serving.Phase, Image: serving.Image},
+			"no image":    {Type: serving.Type, Plan: serving.Plan, RunningPlan: serving.RunningPlan, Phase: serving.Phase, Revision: serving.Revision},
 		} {
 			err := sshSessionReady(neverServed)
 			var refusal *ShellRefusal
@@ -101,13 +106,14 @@ func TestSSHSessionReadyIgnoresThePhase(t *testing.T) {
 // Each refusal carries the reason code the web shell names when it ends a live
 // session, without changing the 409 or its sentence.
 func TestSSHSessionReadyRefusalReasons(t *testing.T) {
-	base := AppView{Type: appv1alpha1.TypeWebService, Plan: "starter", Revision: "rev-1", Image: "img:v1"}
+	base := AppView{Type: appv1alpha1.TypeWebService, Plan: "starter", RunningPlan: "starter", Revision: "rev-1", Image: "img:v1"}
 	for _, tc := range []struct {
 		mutate func(*AppView)
 		reason string
 	}{
 		{func(v *AppView) { v.Suspended = true }, ShellRefusalSuspended},
-		{func(v *AppView) { v.Plan = "free" }, ShellRefusalIneligible},
+		{func(v *AppView) { v.Plan, v.RunningPlan = "free", "free" }, ShellRefusalIneligible},
+		{func(v *AppView) { v.RunningPlan = "free" }, ShellRefusalIneligible},
 		{func(v *AppView) { v.Type = appv1alpha1.TypeCronJob }, ShellRefusalIneligible},
 		{func(v *AppView) { v.Revision = "" }, ShellRefusalInstanceGone},
 	} {

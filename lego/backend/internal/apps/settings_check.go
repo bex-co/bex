@@ -920,6 +920,9 @@ func (s *Service) checkMaintenanceMode(ctx context.Context, a *appv1alpha1.App, 
 	if current == in {
 		return in, nil
 	}
+	if err := maintenancePendingPlanError(a, in); err != nil {
+		return MaintenanceModeView{}, err
+	}
 	if err := s.validateMaintenanceMode(ctx, a, in); err != nil {
 		return MaintenanceModeView{}, err
 	}
@@ -929,6 +932,29 @@ func (s *Service) checkMaintenanceMode(ctx context.Context, a *appv1alpha1.App, 
 		}
 	}
 	return in, nil
+}
+
+// maintenancePendingPlanError refuses a write that leaves Maintenance Mode on
+// while a plan change waits for its deploy (w6/m609) and either side of it is
+// Free (w5/m928, w6/m795's convention). Maintenance Mode takes effect at the
+// save, with no deploy (render.com/docs/maintenance-mode: "Render immediately
+// enables maintenance mode for the service"), so the plan the instances run
+// (App.RunningTier) must be paid; and the next deploy applies the saved plan,
+// so it must be paid too. Turning it off is never refused. A Blueprint sync
+// that also deploys reaches validateMaintenanceMode alone: its deploy applies
+// the plan it declares.
+func maintenancePendingPlanError(a *appv1alpha1.App, mode MaintenanceModeView) error {
+	running := a.RunningTier()
+	if !mode.Enabled || running == a.Spec.Tier || effectiveType(a.Spec.Type) != appv1alpha1.TypeWebService {
+		return nil
+	}
+	switch {
+	case !core.PaidPlan(running) && core.PaidPlan(a.Spec.Tier):
+		return fmt.Errorf("%w: maintenanceMode requires a paid web service plan; deploy the saved %s plan first", core.ErrBadRequest, planLabel(a.Spec.Tier))
+	case !core.PaidPlan(a.Spec.Tier):
+		return fmt.Errorf("%w: maintenanceMode requires a paid web service plan; the saved %s plan applies at the next deploy", core.ErrBadRequest, planLabel(a.Spec.Tier))
+	}
+	return nil
 }
 
 // probedSourceKey carries the exact source ApplyServicePatch's preflight

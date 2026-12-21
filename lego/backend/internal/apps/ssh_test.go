@@ -578,3 +578,36 @@ func TestResolveSSHSessionWithoutAReadyServingPodIsInstanceGone(t *testing.T) {
 		t.Fatalf("ResolveSSHSession = %v, want an instance_gone conflict", err)
 	}
 }
+
+// w5/m928: the SSH gateway follows the plan the instances run, as the shell
+// ticket does. A Free-running service with Starter saved for its next deploy
+// (w6/m609) is refused with the deploy that applies it and advertises no
+// address; a Starter-running service with Free saved keeps SSH until the
+// deploy that applies Free.
+func TestResolveSSHSessionFollowsTheRunningPlan(t *testing.T) {
+	pod := sshPod("web-rs-pod01", "example/web:v2", true)
+
+	upgrading := sshApp()
+	upgrading.Status.ServedTier = "free"
+	service := &Service{Base: &core.Base{Client: fakeClient(upgrading, pod), Namespace: "default"}, SSHHost: "ssh.bex.co"}
+	_, err := service.ResolveSSHSession(context.Background(), sshServiceID)
+	var refusal *ShellRefusal
+	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &refusal) || refusal.Reason != ShellRefusalIneligible ||
+		!strings.Contains(err.Error(), "deploy the saved starter plan first") {
+		t.Fatalf("Free running, Starter saved: ResolveSSHSession = %v, want an ineligible conflict naming the saved plan's deploy", err)
+	}
+	if view, err := service.Get(context.Background(), sshServiceID); err != nil || view.SSHAddress != "" {
+		t.Fatalf("Free running, Starter saved: sshAddress = %q (%v), want none", view.SSHAddress, err)
+	}
+
+	downgrading := sshApp()
+	downgrading.Spec.Tier = "free"
+	downgrading.Status.ServedTier = "starter"
+	service = &Service{Base: &core.Base{Client: fakeClient(downgrading, pod), Namespace: "default"}, SSHHost: "ssh.bex.co"}
+	if target, err := service.ResolveSSHSession(context.Background(), sshServiceID); err != nil || target.PodName != pod.Name {
+		t.Fatalf("Starter running, Free saved: ResolveSSHSession = %+v, %v; want %s", target, err, pod.Name)
+	}
+	if view, err := service.Get(context.Background(), sshServiceID); err != nil || view.SSHAddress != sshServiceID+"@ssh.bex.co" {
+		t.Fatalf("Starter running, Free saved: sshAddress = %q (%v), want the gateway address", view.SSHAddress, err)
+	}
+}

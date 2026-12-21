@@ -80,6 +80,52 @@ describe("sshRemedy", () => {
     },
   );
 
+  // w5/m928: SSH follows the plan the instances run. A Free-running service
+  // with a paid plan saved is told to deploy it, not to change its plan; a
+  // paid-running service with Free saved still has SSH until that deploy.
+  it("points a Free-running service with a paid plan saved at deploying it", () => {
+    const remedy = sshRemedy({
+      type: "web_service",
+      suspended: false,
+      plan: "starter",
+      runningPlan: "free",
+    });
+    expect(remedy).toEqual({
+      reason: "services.sshUnavailablePendingPaidPlan",
+      action: null,
+    });
+    expect(copy(remedy.reason)).toBe(
+      "SSH needs a paid compute plan, and this service still runs Free. Deploy it to apply its saved compute plan.",
+    );
+  });
+
+  it("does not send a paid-running service with Free saved to change its plan", () => {
+    expect(
+      sshRemedy({
+        type: "web_service",
+        suspended: false,
+        plan: "free",
+        runningPlan: "starter",
+      }),
+    ).toEqual({ reason: "services.sshUnavailableHint", action: null });
+  });
+
+  // An untiered saved plan ("") is not paid, so no deploy would give SSH:
+  // the Free-running service keeps Free's remedy, as bex-api answers it.
+  it("does not send a Free-running service with an untiered plan saved to deploy it", () => {
+    expect(
+      sshRemedy({
+        type: "web_service",
+        suspended: false,
+        plan: "",
+        runningPlan: "free",
+      }),
+    ).toEqual({
+      reason: "services.sshUnavailableFree",
+      action: { label: "services.sshRemedyChangePlan", path: "plan" },
+    });
+  });
+
   it("keeps the general explanation for a type no resume gives SSH", () => {
     for (const type of ["static_site", "cron_job"]) {
       expect(sshRemedy({ type, suspended: true, plan: "starter" })).toEqual({
@@ -227,6 +273,41 @@ describe("shellAccess", () => {
       ).toEqual(expected);
     },
   );
+
+  // w5/m928: the Shell tab follows the plan the instances run, as bex-api's
+  // shell and SSH gates do.
+  it("opens the upgrade dialog while the instances run Free, whatever plan is saved", () => {
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "starter",
+        runningPlan: "free",
+        suspended: "not_suspended",
+        sshAddress: null,
+      }),
+    ).toEqual({ eligible: false, upgrade: true });
+  });
+
+  it("keeps the shell while the instances run a paid plan with Free saved", () => {
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "free",
+        runningPlan: "starter",
+        suspended: "not_suspended",
+        sshAddress: "srv-a@ssh.oregon.bex.co",
+      }),
+    ).toEqual({ eligible: true });
+    // Predicted from the cached list, which names no address.
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "free",
+        runningPlan: "starter",
+        suspended: "not_suspended",
+      }),
+    ).toEqual({ eligible: true });
+  });
 
   it("names a suspended service's remedy", () => {
     expect(

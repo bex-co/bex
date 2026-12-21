@@ -108,6 +108,7 @@ export function useCachedFreeSpinDown(serviceId: string): boolean {
       ? {
           type: service.type,
           plan: service.plan,
+          runningPlan: service.runningPlan,
           suspended: isSuspended(service.suspended ?? null),
         }
       : null,
@@ -123,15 +124,22 @@ export function useCachedFreeSpinDown(serviceId: string): boolean {
 export function useCachedFreeMetricsCard(serviceId: string): boolean {
   const service = useCachedService(serviceId);
   return showsFreeMetricsCard(
-    service?.type ? { type: service.type, plan: service.plan } : null,
+    service?.type
+      ? {
+          type: service.type,
+          plan: service.plan,
+          runningPlan: service.runningPlan,
+        }
+      : null,
   );
 }
 
 /**
- * Whether the service's Shell and Disk tabs open Render's upgrade dialog and
- * its sidebar marks them, from the cache (w1/m693): its own read or the
- * services list names its type and plan. False while neither has, so a frame
- * never leaves out a card its page may have.
+ * Whether the service's Disk tab opens Render's upgrade dialog and its
+ * sidebar marks it, from the cache (w1/m693): its own read or the services
+ * list names its type and plan. False while neither has, so a frame never
+ * leaves out a card its page may have. The Shell tab's follows the running
+ * plan instead (`useCachedServiceShellAccess`, w5/m928).
  */
 export function useCachedUpgradeDialog(serviceId: string): boolean {
   return opensUpgradeDialog(useCachedService(serviceId));

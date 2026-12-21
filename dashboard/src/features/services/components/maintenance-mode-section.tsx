@@ -21,12 +21,16 @@ import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 
 export interface MaintenanceModeSectionProps {
   serviceId: string;
   serviceName: string;
   /** Render exposes maintenance mode only on paid web-service plans. */
   plan?: string | null;
+  /** The plan the instances run (GraphQL `runningPlan`), which must be paid
+   *  too, as maintenance mode takes effect at once (w5/m928). */
+  runningPlan?: string | null;
   /** Current spec.maintenanceMode; null while the detail query is still loading. */
   maintenanceMode: MaintenanceModeView | null;
 }
@@ -44,12 +48,15 @@ export interface MaintenanceModeSectionProps {
  * setting it is can_create, so a Contributor reads the role's reason under it
  * (w9/m619). On a Free plan it is Render's paid-only section: both rows
  * dimmed and inert under "Maintenance mode is only available for paid
- * instances." and Upgrade (w1/m1126).
+ * instances." and Upgrade (w1/m1126). A paid plan saved on a service whose
+ * instances still run Free holds the switch off, with the deploy as the way
+ * out, until that deploy applies it (w5/m928).
  */
 export function MaintenanceModeSection({
   serviceId,
   serviceName,
   plan,
+  runningPlan,
   maintenanceMode,
 }: MaintenanceModeSectionProps) {
   const { t } = useTranslations();
@@ -63,6 +70,11 @@ export function MaintenanceModeSection({
   // (validateMaintenanceEligibility), and an untiered service's plan
   // arrives as "": both draw the paid-only gate.
   const eligible = plan !== "free" && plan !== "";
+  // A paid plan saved on Free-running instances (w6/m609) turns it on only
+  // after the deploy that applies it, as bex-api refuses before then
+  // (w5/m928); turning it off stays open.
+  const awaitsPaidDeploy =
+    eligible && !enabled && runningPlanOf({ plan, runningPlan }) === "free";
   // The paid-only footer already explains a free service's disabled switch.
   const toggleReason = eligible
     ? projectionReason(
@@ -97,14 +109,16 @@ export function MaintenanceModeSection({
                 : t("services.maintenanceModeDisabled")}
             </Label>
             <p className="text-muted-foreground mt-1 text-sm">
-              {refusal ?? t("services.maintenanceModeSwitchHint")}
+              {awaitsPaidDeploy
+                ? t("services.maintenanceModePendingPaidPlan")
+                : (refusal ?? t("services.maintenanceModeSwitchHint"))}
             </p>
           </div>
           <PermissionTooltip reason={toggleReason}>
             <Switch
               id="maintenance-mode-switch"
               checked={enabled}
-              disabled={busy || !eligible || !!toggleReason}
+              disabled={busy || !eligible || awaitsPaidDeploy || !!toggleReason}
               onCheckedChange={(checked) => {
                 if (checked) {
                   setConfirmEnable(true);

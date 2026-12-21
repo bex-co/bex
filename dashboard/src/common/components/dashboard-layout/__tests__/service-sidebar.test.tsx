@@ -11,6 +11,7 @@ import {
 import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
 import { ServiceSidebar } from "../service-sidebar";
 import type { ServiceView } from "@/features/services/types";
+import type { ShellAccess } from "@/features/services/lib/ssh-remedy";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -38,6 +39,7 @@ const cached: {
   name: string | null;
   type: string | null;
   upgrade?: boolean;
+  shellAccess?: ShellAccess | null;
 } = {
   name: null,
   type: null,
@@ -46,6 +48,7 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => cached.name,
   useCachedServiceType: () => cached.type,
   useCachedUpgradeDialog: () => cached.upgrade ?? false,
+  useCachedServiceShellAccess: () => cached.shellAccess ?? null,
 }));
 
 function renderAt(pathname: string) {
@@ -83,6 +86,7 @@ beforeEach(() => {
   cached.name = null;
   cached.type = null;
   cached.upgrade = false;
+  cached.shellAccess = null;
 });
 
 // w9/m621, w9/145: Render's role table gives the Billing role neither "View
@@ -518,10 +522,37 @@ describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
     serverState.loading = true;
     cached.type = "web_service";
     cached.upgrade = true;
+    cached.shellAccess = { eligible: false, upgrade: true };
     renderAt("/services/srv-1/settings");
 
     await screen.findByRole("link", { name: "Shell" });
     expect(badged()).toEqual(["Shell", "Disk", "One-Off Jobs"]);
+  });
+
+  // w5/m928: Shell's badge follows the plan the instances run, as its tab
+  // does; Disk's and One-Off Jobs' keep the saved plan.
+  it("marks Shell while the instances run Free with a paid plan saved", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "starter",
+      runningPlan: "free",
+    } as ServiceView;
+    renderAt("/services/srv-1/settings");
+
+    await screen.findByRole("link", { name: "Shell" });
+    expect(badged()).toEqual(["Shell"]);
+  });
+
+  it("leaves Shell unmarked while the instances run a paid plan with Free saved", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "free",
+      runningPlan: "starter",
+    } as ServiceView;
+    renderAt("/services/srv-1/settings");
+
+    await screen.findByRole("link", { name: "Shell" });
+    expect(badged()).toEqual(["Disk", "One-Off Jobs"]);
   });
 
   it("opens Render's popover on a resting pointer, and its link opens Compute, not the tab", async () => {

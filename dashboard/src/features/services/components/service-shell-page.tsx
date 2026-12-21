@@ -33,7 +33,7 @@ import {
 } from "@/features/services/components/shell-header";
 import { ShellSampleTerminal } from "@/features/services/components/shell-sample-terminal";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
-import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
+import { opensShellUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 import {
   useShellInstance,
@@ -120,8 +120,9 @@ export function ServiceShellPage({
     ? isCronShellEligible(service)
     : Boolean(service?.sshAddress);
   // A Free service opens Render's upgrade dialog over a sample terminal
-  // (w1/m693), suspended or not.
-  const upgrade = opensUpgradeDialog(service);
+  // (w1/m693), suspended or not: one whose instances run Free, whatever plan
+  // waits for its next deploy (w5/m928).
+  const upgrade = opensShellUpgradeDialog(service);
   const unavailable = !eligible && (service !== null || !loading);
   // No release has gone live, so the shell decision will refuse (w1/201).
   const unreleased = eligible && awaitsFirstRelease(service);

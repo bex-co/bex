@@ -115,6 +115,12 @@ const ruServices: Record<string, TranslationEntry> = {
       "Для SSH нужен платный тариф вычислений. Бесплатные сервисы не включают доступ к оболочке.",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "Для SSH нужен платный тариф вычислений, а этот сервис пока работает на Free. Выполните деплой, чтобы применить сохранённый тариф.",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "Возобновить сервис",
     description:
@@ -2906,6 +2912,12 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Недоступная функция",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "Этот сервис пока работает на Free. Выполните деплой, чтобы применить сохранённый тариф, затем включите режим обслуживания.",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Переключить режим обслуживания",

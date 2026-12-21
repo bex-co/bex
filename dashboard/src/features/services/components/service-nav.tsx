@@ -73,12 +73,14 @@ const ACTIVITY_TABS = new Set<SidebarNavItem["labelKey"]>([
   "services.navJobs",
 ]);
 
+type UpgradeTab = "shell" | "disk" | "jobs";
+
 /** The items Render marks with its upgrade badge on a Free service. */
-const UPGRADE_TABS = new Set<SidebarNavItem["labelKey"]>([
-  "services.navShell",
-  "services.navDisk",
-  "services.navJobs",
-]);
+const UPGRADE_TABS: Partial<Record<SidebarNavItem["labelKey"], UpgradeTab>> = {
+  "services.navShell": "shell",
+  "services.navDisk": "disk",
+  "services.navJobs": "jobs",
+};
 
 /**
  * The service's nav groups. `activityDenied` (w9/m621) is a confirmed
@@ -86,8 +88,10 @@ const UPGRADE_TABS = new Set<SidebarNavItem["labelKey"]>([
  * `logsDenied` (w9/145) is a confirmed can_view_logs denial, a Viewer's or a
  * Billing member's, and drops Logs. Either drops any group it leaves empty.
  * While capabilities are still checking both are false, so an allowed
- * member's nav never shifts. `upgradeBadge`, given for a Free service, is
- * drawn beside Shell, Disk and One-Off Jobs, as Render's upgrade badge is (w1/m693).
+ * member's nav never shifts. `upgradeBadges` are drawn beside Shell, Disk and
+ * One-Off Jobs, each given while its tab opens Render's upgrade dialog
+ * (w1/m693, w6/m999): Shell's on the plan the instances run, Disk's and One-Off
+ * Jobs' on the saved plan (w5/m928).
  */
 export function serviceNavGroups(
   type: ServiceTypeKey | null,
@@ -95,11 +99,11 @@ export function serviceNavGroups(
   {
     activityDenied = false,
     logsDenied = false,
-    upgradeBadge,
+    upgradeBadges = {},
   }: {
     activityDenied?: boolean;
     logsDenied?: boolean;
-    upgradeBadge?: ReactNode;
+    upgradeBadges?: Partial<Record<UpgradeTab, ReactNode>>;
   } = {},
 ): SidebarNavGroup[] {
   const groups = filterNavGroups(
@@ -108,12 +112,14 @@ export function serviceNavGroups(
       !(activityDenied && ACTIVITY_TABS.has(item.labelKey)) &&
       !(logsDenied && item.labelKey === "services.navLogs"),
   );
-  if (!upgradeBadge) return groups;
+  if (!Object.values(upgradeBadges).some(Boolean)) return groups;
   return groups.map((group) => ({
     ...group,
-    items: group.items.map((item) =>
-      UPGRADE_TABS.has(item.labelKey) ? { ...item, badge: upgradeBadge } : item,
-    ),
+    items: group.items.map((item) => {
+      const tab = UPGRADE_TABS[item.labelKey];
+      const badge = tab ? upgradeBadges[tab] : undefined;
+      return badge ? { ...item, badge } : item;
+    }),
   }));
 }
 

@@ -2534,19 +2534,49 @@ describe("Settings → General's free usage notice (w4/m727)", () => {
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
-  it.each([
-    ["free", 1],
-    ["starter", 0],
-  ])("its loading frame reserves it on a %s plan", (plan, count) => {
-    const { container } = render(
-      <ServiceSettingsSkeleton service={svc({ plan })} />,
-    );
-    const general = container.querySelector('[data-skeleton-region="general"]');
+  // w5/m928: the notice is about the Free hours the instances use, so it
+  // follows the plan they run until the deploy that applies a saved plan.
+  it("shows for a paid plan saved on Free-running instances", async () => {
+    serverState.service = svc({ plan: "starter", runningPlan: "free" });
+    renderSettings();
+
     expect(
-      general?.querySelectorAll('[data-skeleton-item="free-usage-notice"]'),
-    ).toHaveLength(count);
-    if (count) expect(general).toHaveTextContent(NOTICE);
+      (
+        await screen.findByRole("link", { name: "remaining free usage" })
+      ).closest('[data-free-notice="usage"]'),
+    ).toHaveTextContent(NOTICE);
   });
+
+  it("is absent for Free saved on paid-running instances", async () => {
+    serverState.service = svc({ plan: "free", runningPlan: "starter" });
+    renderSettings();
+
+    await screen.findByText("Compute Plan");
+    expect(
+      screen.queryByRole("link", { name: "remaining free usage" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["free", undefined, 1],
+    ["starter", undefined, 0],
+    ["starter", "free", 1],
+    ["free", "starter", 0],
+  ])(
+    "its loading frame reserves it on a %s plan running %s",
+    (plan, runningPlan, count) => {
+      const { container } = render(
+        <ServiceSettingsSkeleton service={svc({ plan, runningPlan })} />,
+      );
+      const general = container.querySelector(
+        '[data-skeleton-region="general"]',
+      );
+      expect(
+        general?.querySelectorAll('[data-skeleton-item="free-usage-notice"]'),
+      ).toHaveLength(count);
+      if (count) expect(general).toHaveTextContent(NOTICE);
+    },
+  );
 });
 
 // w1/m1124: as on Render, a Free web service spins down after a fixed 15

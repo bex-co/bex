@@ -62,6 +62,7 @@ import {
 } from "@/features/services/lib/settings-sections";
 import { isImageSettingsSource } from "@/features/services/lib/settings-source";
 import { hasServed } from "@/features/services/lib/status";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 import { SettingsSectionSkeleton } from "@/common/components/route-skeletons";
 import {
   SECTIONED_BODY_CLASS,
@@ -190,13 +191,16 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                   A cron job's plan is its own Compute section below (w3/m554). */}
                   {!staticSite && !cron && (
                     // A Free service's plan carries Render's pointer to its
-                    // remaining free usage under it (w4/m727).
+                    // remaining free usage under it (w4/m727), while its
+                    // instances run Free and use it (w5/m928).
                     <div className="space-y-4">
                       <InstanceTypeRow
                         serviceId={serviceId}
                         plan={service?.plan ?? null}
                       />
-                      {service?.plan === "free" ? <FreeUsageNotice /> : null}
+                      {runningPlanOf(service) === "free" ? (
+                        <FreeUsageNotice />
+                      ) : null}
                     </div>
                   )}
                   {/* No Idle timeout row: as on Render, a Free web service
@@ -428,6 +432,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             serviceId={serviceId}
             serviceName={service.name}
             plan={service.plan}
+            runningPlan={service.runningPlan}
             maintenanceMode={service.maintenanceMode}
           />
         );

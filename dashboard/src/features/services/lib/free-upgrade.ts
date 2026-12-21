@@ -1,5 +1,6 @@
 import type { en } from "@/i18n";
 import { diskEligibleType } from "@/features/services/lib/disk";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 
 /**
  * Render's upgrade dialog on a Free service (w1/m693,
@@ -31,6 +32,24 @@ export function opensUpgradeDialog(service: UpgradeService): boolean {
     service?.plan === "free" &&
     service.type != null &&
     diskEligibleType(service.type)
+  );
+}
+
+/**
+ * Whether the Shell tab opens the upgrade dialog, and the sidebar marks Shell:
+ * opensUpgradeDialog on the plan the instances run (`runningPlanOf`), as
+ * bex-api's shell and SSH gates judge it (w5/m928). A Free service with a
+ * paid plan saved for its next deploy still runs Free, so it still opens the
+ * dialog; a paid service with Free saved keeps its shell until that deploy.
+ */
+export function opensShellUpgradeDialog(
+  service:
+    | (NonNullable<UpgradeService> & { runningPlan?: string | null })
+    | null
+    | undefined,
+): boolean {
+  return opensUpgradeDialog(
+    service && { type: service.type, plan: runningPlanOf(service) },
   );
 }
 

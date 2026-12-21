@@ -1,5 +1,6 @@
 import { toDataCenterRef } from "@/common/lib/data-center";
 import { autoSleepEligible } from "@/features/services/lib/auto-sleep";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 import type { ServicesQuery, ServerQuery } from "@/graphql/definitions";
 import type {
   ServiceView,
@@ -24,12 +25,17 @@ export const SUSPENDED = "suspended";
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
-  "autoDeploy" | "buildSourceId" | "imagePath" | "runningInstances"
+  | "autoDeploy"
+  | "buildSourceId"
+  | "imagePath"
+  | "runningInstances"
+  | "runningPlan"
 > & {
   autoDeploy?: boolean | null;
   buildSourceId?: string | null;
   imagePath?: string | null;
   runningInstances?: number | null;
+  runningPlan?: string | null;
 };
 /** The single-service node from the detail `server` query — carries schedule/runs. */
 type ServerNode = NonNullable<ServerQuery["server"]>;
@@ -415,14 +421,15 @@ const PHASE_STATUS: Record<string, ServiceStatus> = {
  * operator asked for and the one the user acts on, so it's what the badge shows.
  */
 export function deriveStatus(
-  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">,
+  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan" | "runningPlan">,
 ): ServiceStatus {
   if (s.suspended) return { key: "suspended", variant: "secondary" };
   const phase = s.phase.toLowerCase();
-  // Only a free public web service can be an activator-backed sleeper. For all
-  // other services Hibernated is a manual-resume transition or stale state, so
-  // promising "wakes on the next request" would be false.
-  if (phase === "hibernated" && !autoSleepEligible(s.type, s.plan))
+  // Only a free public web service can be an activator-backed sleeper: one
+  // whose instances run Free (w5/m928). For all other services Hibernated is a
+  // manual-resume transition or stale state, so promising "wakes on the next
+  // request" would be false.
+  if (phase === "hibernated" && !autoSleepEligible(s.type, runningPlanOf(s)))
     return PENDING;
   const status = PHASE_STATUS[phase];
   if (status) return status;

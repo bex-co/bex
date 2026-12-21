@@ -115,6 +115,12 @@ const deServices: Record<string, TranslationEntry> = {
       "SSH erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services enthalten keinen Shell-Zugriff.",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH erfordert einen kostenpflichtigen Compute-Plan, und dieser Service läuft noch auf Free. Deploye ihn, um seinen gespeicherten Compute-Plan anzuwenden.",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "Service fortsetzen",
     description:
@@ -2897,6 +2903,12 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Gesperrte Funktion",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "Dieser Service läuft noch auf Free. Deploye ihn, um seinen gespeicherten Compute-Plan anzuwenden, und aktiviere dann den Wartungsmodus.",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Wartungsmodus umschalten",

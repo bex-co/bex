@@ -115,6 +115,12 @@ const koServices: Record<string, TranslationEntry> = {
       "SSH에는 유료 컴퓨팅 플랜이 필요합니다. 무료 서비스에는 셸 액세스가 포함되지 않습니다.",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH에는 유료 컴퓨팅 플랜이 필요하지만 이 서비스는 아직 무료 플랜으로 실행 중입니다. 배포하면 저장된 컴퓨팅 플랜이 적용됩니다.",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "서비스 재개",
     description:
@@ -2843,6 +2849,12 @@ const koServices: Record<string, TranslationEntry> = {
     message: "제한된 기능",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "이 서비스는 아직 무료 플랜으로 실행 중입니다. 배포하여 저장된 컴퓨팅 플랜을 적용한 다음 유지 관리 모드를 켜세요.",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "유지 관리 모드 전환",

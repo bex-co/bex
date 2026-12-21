@@ -670,8 +670,28 @@ describe("ServiceDetailHeader", () => {
       expect(screen.getByText(note)).toBeInTheDocument();
     });
 
+    // w5/m928: the platform drops private traffic to the pod the instances
+    // run, on their running plan, whatever plan waits for the next deploy.
+    it("keeps the note while the instances run Free with a paid plan saved", async () => {
+      const user = userEvent.setup();
+      renderHeader(
+        svc({
+          ...free,
+          plan: "starter",
+          runningPlan: "free",
+          phase: "Running",
+        }),
+      );
+      await user.click(await screen.findByRole("button", { name: "Connect" }));
+      expect(screen.getByText(note)).toBeInTheDocument();
+    });
+
     it.each([
       ["a paid web service", { plan: "starter", phase: "Running" }],
+      [
+        "paid-running instances with Free saved",
+        { plan: "free", runningPlan: "starter", phase: "Running" },
+      ],
       [
         "a private service",
         { type: "private_service", url: null, phase: "Running" },
@@ -729,6 +749,26 @@ describe("ServiceDetailHeader", () => {
     expect(screen.getByText("SSH isn't available")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Copy SSH command" }),
+    ).not.toBeInTheDocument();
+  });
+
+  // w5/m928: instances that still run Free with a paid plan saved need the
+  // deploy that applies it, not another plan change.
+  it("tells a Free-running service with a paid plan saved to deploy it for SSH", async () => {
+    const user = userEvent.setup();
+    renderHeader(
+      svc({ sshAddress: null, plan: "starter", runningPlan: "free" }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(
+      screen.getByText(
+        "SSH needs a paid compute plan, and this service still runs Free. Deploy it to apply its saved compute plan.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Change compute plan" }),
     ).not.toBeInTheDocument();
   });
 

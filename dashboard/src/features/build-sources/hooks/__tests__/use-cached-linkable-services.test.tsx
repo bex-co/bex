@@ -56,6 +56,7 @@ function service(
     runningInstances: null,
     revision: null,
     plan: "starter",
+    runningPlan: null,
     repo: null,
     branch: null,
     imagePath: null,

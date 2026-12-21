@@ -89,8 +89,28 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
         g.items.filter((i) => i.badge === badge).map((i) => i.labelKey),
       );
     expect(
-      badged(serviceNavGroups("web", "/services", { upgradeBadge: badge })),
+      badged(
+        serviceNavGroups("web", "/services", {
+          upgradeBadges: { shell: badge, disk: badge, jobs: badge },
+        }),
+      ),
     ).toEqual(["services.navShell", "services.navDisk", "services.navJobs"]);
+    // w5/m928: each tab's badge stands alone, so a service whose instances
+    // run Free with a paid plan saved marks Shell without Disk.
+    expect(
+      badged(
+        serviceNavGroups("web", "/services", {
+          upgradeBadges: { shell: badge },
+        }),
+      ),
+    ).toEqual(["services.navShell"]);
+    expect(
+      badged(
+        serviceNavGroups("web", "/services", {
+          upgradeBadges: { disk: badge, jobs: badge },
+        }),
+      ),
+    ).toEqual(["services.navDisk", "services.navJobs"]);
     expect(
       serviceNavGroups("web")
         .flatMap((g) => g.items)

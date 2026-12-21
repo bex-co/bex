@@ -64,4 +64,23 @@ describe("showsFreeSpinDownNotice", () => {
     expect(showsFreeSpinDownNotice(null)).toBe(false);
     expect(showsFreeSpinDownNotice(undefined)).toBe(false);
   });
+
+  // w5/m928: the instances spin down on the plan they run, until the deploy
+  // that applies a saved plan.
+  it("follows the plan the instances run during a saved plan change", () => {
+    expect(
+      showsFreeSpinDownNotice({
+        ...free,
+        plan: "starter",
+        runningPlan: "free",
+      }),
+    ).toBe(true);
+    expect(
+      showsFreeSpinDownNotice({
+        ...free,
+        plan: "free",
+        runningPlan: "starter",
+      }),
+    ).toBe(false);
+  });
 });

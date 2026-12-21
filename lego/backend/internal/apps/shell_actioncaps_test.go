@@ -65,6 +65,13 @@ func TestActionCapabilities_ShellNamesItsRuntimeBlockers(t *testing.T) {
 		// paid tier (rendertest.Stamped mirrors the API server). A spelling
 		// the catalog does not know (a hand-applied CR, a removed tier) does.
 		{"unknown plan", func(a *appv1alpha1.App) { a.Spec.Tier = "mystery" }, string(core.PrecondPaidPlanRequired), "paid compute plan", false},
+		// w5/m928: a plan saved for the next deploy (w6/m609) changes
+		// nothing until that deploy: the instances' running plan decides.
+		{"free running, starter saved", func(a *appv1alpha1.App) { a.Status.ServedTier = "free" }, string(core.PrecondPaidPlanRequired), "deploy the saved starter plan first", false},
+		{"starter running, free saved", func(a *appv1alpha1.App) {
+			a.Spec.Tier = "free"
+			a.Status.ServedTier = "starter"
+		}, "", "", true},
 		{"no revision yet", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, string(core.PrecondNoRunningInstance), "no running instance yet", true},
 		{"no image yet", func(a *appv1alpha1.App) { a.Status.Image = "" }, string(core.PrecondNoRunningInstance), "no running instance yet", true},
 		{"suspended and free and unreleased names the state first", func(a *appv1alpha1.App) {

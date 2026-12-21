@@ -111,6 +111,12 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "SSH 需要付费计算套餐。免费服务不包含 Shell 访问。",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH 需要付费计算套餐，而此服务仍在 Free 套餐上运行。部署后将应用已保存的计算套餐。",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "恢复服务",
     description:
@@ -2783,6 +2789,12 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "受限功能",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "此服务仍在 Free 套餐上运行。请先部署以应用已保存的计算套餐，再开启维护模式。",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "切换维护模式",

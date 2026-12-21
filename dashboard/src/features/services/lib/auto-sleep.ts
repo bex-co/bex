@@ -3,6 +3,7 @@
 // the window is not a setting (w1/m1124).
 
 import { isWebServiceType } from "@/features/services/lib/service-type";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 
 /**
  * Whether an App on this plan auto-sleeps at all. Only the free tier sleeps
@@ -33,18 +34,25 @@ export function autoSleepEligible(type: string, plan: string | null): boolean {
  * Whether a service's Events and Deploys pages open on Render's spin-down
  * notice (w4/m727): a web service on Free that is not suspended, as Render's
  * `qN` shows it for a Free plan with no suspender. Hibernating is not a
- * suspension, so a sleeping Free service keeps it.
+ * suspension, so a sleeping Free service keeps it. Free is the plan the
+ * instances run (`runningPlanOf`, w5/m928): they spin down until the deploy
+ * that applies a saved paid plan, and stay up until the one that applies Free.
  */
 export function showsFreeSpinDownNotice(
   service:
-    | { type: string; plan?: string | null; suspended?: boolean }
+    | {
+        type: string;
+        plan?: string | null;
+        runningPlan?: string | null;
+        suspended?: boolean;
+      }
     | null
     | undefined,
 ): boolean {
   return (
     service != null &&
     autoSleepEligibleType(service.type) &&
-    service.plan === "free" &&
+    runningPlanOf(service) === "free" &&
     !service.suspended
   );
 }

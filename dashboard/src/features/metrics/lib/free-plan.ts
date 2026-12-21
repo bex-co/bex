@@ -3,6 +3,7 @@ import {
   isStaticSiteType,
   isWebServiceType,
 } from "@/features/services/lib/service-type";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 
 /**
  * The Free compute tier's limits (lego/types/tiers/tiers.yaml: `cpu: 100m`,
@@ -16,7 +17,7 @@ export const FREE_PLAN_MEMORY_BYTES = 512 * 1024 ** 2;
 /** What a Metrics page's shape is decided from: the service, null until it
  *  loads. */
 type MetricsPageService =
-  | { type: string; plan?: string | null }
+  | { type: string; plan?: string | null; runningPlan?: string | null }
   | null
   | undefined;
 
@@ -26,12 +27,14 @@ type MetricsPageService =
  * Application Metrics, Total Requests or Response Times, only Outbound
  * Bandwidth and the greyed Application Metrics card with its upgrade banner.
  * A static site keeps its own page, and a cron job has Render's
- * `CronJobMetrics`, which has no Free branch.
+ * `CronJobMetrics`, which has no Free branch. The plan is the one the
+ * instances run (`runningPlanOf`, w5/m928): their metrics are a Free
+ * instance's until the deploy that applies a saved paid plan.
  */
 export function showsFreeMetricsCard(service: MetricsPageService): boolean {
   return (
     service != null &&
-    service.plan === "free" &&
+    runningPlanOf(service) === "free" &&
     !isStaticSiteType(service.type) &&
     !isCronType(service.type)
   );

@@ -1032,6 +1032,36 @@ describe("a Free service's Shell (w1/m693)", () => {
     expect(screen.queryByRole("heading", { name: "Web Shell" })).toBeNull();
   });
 
+  // w5/m928: the Shell follows the plan the instances run, as bex-api's
+  // shell gate does: a paid plan saved for the next deploy changes nothing
+  // until that deploy.
+  it("opens the dialog while the instances run Free with a paid plan saved", async () => {
+    free();
+    serverState.service = {
+      ...serverState.service!,
+      plan: "starter",
+      runningPlan: "free",
+    };
+    renderPage();
+
+    expect(
+      await screen.findByRole("dialog", { name: "Enable Shell Access" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("web-shell-terminal")).toBeNull();
+  });
+
+  it("keeps the shell while the instances run a paid plan with Free saved", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "free",
+      runningPlan: "starter",
+    };
+    renderPage();
+
+    expect(await screen.findByTestId("web-shell-terminal")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("opens the dialog on a suspended Free service too, as the plan comes first", async () => {
     free();
     serverState.service = { ...serverState.service!, suspended: true };

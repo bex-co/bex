@@ -115,6 +115,12 @@ const esServices: Record<string, TranslationEntry> = {
       "SSH necesita un plan de cómputo de pago. Los servicios gratuitos no incluyen acceso a shell.",
     description: "Why SSH is unavailable on a Free-plan service (w4/143)",
   },
+  "services.sshUnavailablePendingPaidPlan": {
+    message:
+      "SSH necesita un plan de cómputo de pago, y este servicio aún se ejecuta en Free. Despliégalo para aplicar su plan de cómputo guardado.",
+    description:
+      "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
   "services.sshRemedyResume": {
     message: "Reanudar servicio",
     description:
@@ -2899,6 +2905,12 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Función restringida",
     description:
       "Accessible name of the lock inside a Settings field that the service's plan does not allow (Render's GatedInput, w1/m1126)",
+  },
+  "services.maintenanceModePendingPaidPlan": {
+    message:
+      "Este servicio aún se ejecuta en Free. Despliégalo para aplicar su plan de cómputo guardado y luego activa el modo de mantenimiento.",
+    description:
+      "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Alternar el modo de mantenimiento",

@@ -49,6 +49,7 @@ import {
   commandPromptPrefix,
   rootDirPrefix,
 } from "@/features/services/lib/format";
+import { runningPlanOf } from "@/features/services/lib/instance-type";
 import {
   EDGE_CACHE_PROFILE_COPY,
   edgeCachePlanState,
@@ -333,7 +334,9 @@ function GeneralCardSkeleton({
                   <ReservedText>{t("services.settingsUpdate")}</ReservedText>
                 </span>
               </div>
-              {service.plan === "free" ? <FreeUsageNoticeSkeleton /> : null}
+              {runningPlanOf(service) === "free" ? (
+                <FreeUsageNoticeSkeleton />
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1331,8 +1334,12 @@ function MaintenanceCardSkeleton({
 }) {
   const { t } = useTranslations();
   const enabled = service.maintenanceMode?.enabled ?? false;
-  // Mirrors MaintenanceModeSection: "" (untiered) is gated like "free".
+  // Mirrors MaintenanceModeSection: "" (untiered) is gated like "free", and
+  // a paid plan saved on Free-running instances waits for its deploy
+  // (w5/m928).
   const eligible = service.plan !== "free" && service.plan !== "";
+  const awaitsPaidDeploy =
+    eligible && !enabled && runningPlanOf(service) === "free";
   return (
     <Card>
       <CardHeadingSkeleton
@@ -1353,7 +1360,11 @@ function MaintenanceCardSkeleton({
             </div>
             <p className="relative mt-1 w-fit text-sm">
               <ReservedText>
-                {t("services.maintenanceModeSwitchHint")}
+                {t(
+                  awaitsPaidDeploy
+                    ? "services.maintenanceModePendingPaidPlan"
+                    : "services.maintenanceModeSwitchHint",
+                )}
               </ReservedText>
             </p>
           </div>

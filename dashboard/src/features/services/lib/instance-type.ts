@@ -95,6 +95,34 @@ export function offeredInstanceTypes<T extends { id: string }>(
   return instanceTypes.filter((it) => it.id !== "free");
 }
 
+/**
+ * The plan a service's instances run: GraphQL `runningPlan` (bex-api's
+ * `App.RunningTier`, w2/m770), else its saved `plan` where a read did not
+ * select it or names no plan. The two differ while a plan saved through the
+ * API waits for the deploy that applies it (w6/m609; Render's plan "does not
+ * change until the first successful deploy after you update it"). What
+ * describes the running instance reads this (w5/m928): its Shell and SSH, its
+ * Metrics page and its Free notices. A setting the next deploy applies keeps
+ * reading the saved plan.
+ */
+export function runningPlanOf(
+  service:
+    | { plan?: string | null; runningPlan?: string | null }
+    | null
+    | undefined,
+): string | null {
+  return service?.runningPlan || (service?.plan ?? null);
+}
+
+/**
+ * Whether a compute plan is paid as bex-api's sshPaidPlan/PaidPlan reads it:
+ * a known free plan and "" (an untiered App's omitted plan on the wire) are
+ * both not paid, and null (plan not read yet) is not known paid either.
+ */
+export function isPaidComputePlan(plan: string | null | undefined): boolean {
+  return plan != null && plan !== "" && plan !== "free";
+}
+
 /** Whether a service of this (known) type may be offered the Free tier. */
 export function offersFreeTier(serviceType: string): boolean {
   return !PAID_ONLY_SERVICE_TYPES.has(serviceType);

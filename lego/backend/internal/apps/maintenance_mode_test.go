@@ -1368,3 +1368,140 @@ func TestMaintenanceModeRejectsNonPublicHostsAcrossSurfaces(t *testing.T) {
 		t.Fatalf("accepted public maintenanceMode = %+v", got)
 	}
 }
+
+// w5/m928: Maintenance Mode takes effect at the save, so while a plan change
+// waits for its deploy (w6/m609) turning it on needs both the plan the
+// instances run (App.RunningTier) and the saved plan the next deploy applies
+// to be paid, on REST, GraphQL and MCP alike. Turning it off is never refused,
+// and a service with no pending change is unchanged.
+func TestMaintenanceModeNeedsBothPlansPaidDuringAPendingChange(t *testing.T) {
+	type surface struct {
+		name string
+		set  func(t *testing.T, svc *Service, enabled bool) (refusal string)
+	}
+	surfaces := []surface{
+		{"REST PATCH", func(t *testing.T, svc *Service, enabled bool) string {
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rr := httptest.NewRecorder()
+			body := `{"serviceDetails":{"maintenanceMode":{"enabled":` + map[bool]string{true: "true", false: "false"}[enabled] + `,"uri":""}}}`
+			validated(t, mux).ServeHTTP(rr, httptest.NewRequest(http.MethodPatch, "/v1/services/web", strings.NewReader(body)))
+			if rr.Code == http.StatusOK {
+				return ""
+			}
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("REST PATCH = %d %s, want 200 or 400", rr.Code, rr.Body)
+			}
+			return rr.Body.String()
+		}},
+		{"GraphQL setMaintenanceMode", func(t *testing.T, svc *Service, enabled bool) string {
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := `mutation { setMaintenanceMode(id:"web", maintenanceMode:{enabled:` + map[bool]string{true: "true", false: "false"}[enabled] + `, uri:""}) { id } }`
+			res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: req})
+			if len(res.Errors) == 0 {
+				return ""
+			}
+			return res.Errors[0].Message
+		}},
+		{"MCP update_service", func(t *testing.T, svc *Service, enabled bool) string {
+			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+			svc.RegisterMCP(srv)
+			ctx := context.Background()
+			serverT, clientT := mcp.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+				t.Fatal(err)
+			}
+			cl, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cl.Close() }()
+			res, err := cl.CallTool(ctx, &mcp.CallToolParams{Name: "update_service", Arguments: map[string]any{
+				"serviceId": "web", "maintenanceMode": map[string]any{"enabled": enabled, "uri": ""},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.IsError {
+				return ""
+			}
+			var text strings.Builder
+			for _, c := range res.Content {
+				if tc, ok := c.(*mcp.TextContent); ok {
+					text.WriteString(tc.Text)
+				}
+			}
+			return text.String()
+		}},
+	}
+	for _, tc := range []struct {
+		name          string
+		saved         string
+		running       string
+		enabledBefore bool
+		enable        bool
+		wantRefusal   string // "" = accepted
+	}{
+		{"free running, starter saved: enabling is refused", "starter", "free", false, true, "deploy the saved starter plan first"},
+		{"starter running, free saved: enabling is refused", "free", "starter", false, true, "the saved free plan applies at the next deploy"},
+		{"free running, starter saved: disabling succeeds", "starter", "free", true, false, ""},
+		{"starter running, standard saved: enabling succeeds", "standard", "starter", false, true, ""},
+		{"starter with nothing pending: enabling succeeds", "starter", "starter", false, true, ""},
+	} {
+		for _, s := range surfaces {
+			t.Run(tc.name+"/"+s.name, func(t *testing.T) {
+				a := paidWebApp("web")
+				a.Spec.Replicas = 1
+				a.Spec.Tier = tc.saved
+				a.Status.ServedTier = tc.running
+				if tc.enabledBefore {
+					a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
+				}
+				svc, backing := newService(nil, a)
+				refusal := s.set(t, svc, tc.enable)
+				got := maintenanceModeView(getApp(t, backing, "web").Spec.MaintenanceMode)
+				if tc.wantRefusal == "" {
+					if refusal != "" || got.Enabled != tc.enable {
+						t.Fatalf("refusal = %q, enabled = %t; want accepted with enabled = %t", refusal, got.Enabled, tc.enable)
+					}
+					return
+				}
+				if !strings.Contains(refusal, "maintenanceMode requires a paid web service plan") || !strings.Contains(refusal, tc.wantRefusal) {
+					t.Fatalf("refusal = %q, want one naming %q", refusal, tc.wantRefusal)
+				}
+				if got.Enabled != tc.enabledBefore {
+					t.Fatalf("a refused write changed maintenanceMode to %+v", got)
+				}
+			})
+		}
+	}
+}
+
+// w5/m928: a single Update Service request that saves a paid plan on a
+// Free-running service and turns Maintenance Mode on is refused before either
+// write lands: the plan is saved for the next deploy, so the instances still
+// run Free.
+func TestMaintenanceModeWithASavedUpgradeInOnePatchIsRefusedWhole(t *testing.T) {
+	a := paidWebApp("web")
+	a.Spec.Replicas = 1
+	a.Spec.Tier = "free"
+	a.Status.ServedTier = "free"
+	svc, backing := newService(nil, a)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rr := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rr, httptest.NewRequest(http.MethodPatch, "/v1/services/web",
+		strings.NewReader(`{"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true,"uri":""}}}`)))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "deploy the saved starter plan first") {
+		t.Fatalf("PATCH = %d %s, want a 400 naming the saved plan's deploy", rr.Code, rr.Body)
+	}
+	if got := getApp(t, backing, "web").Spec; got.Tier != "free" || maintenanceModeView(got.MaintenanceMode).Enabled {
+		t.Fatalf("a refused PATCH wrote tier=%q maintenanceMode=%+v", got.Tier, got.MaintenanceMode)
+	}
+}

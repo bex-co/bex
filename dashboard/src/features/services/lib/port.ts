@@ -1,4 +1,8 @@
 import { isPrivateService } from "@/features/services/lib/service-type";
+import {
+  isPaidComputePlan,
+  runningPlanOf,
+} from "@/features/services/lib/instance-type";
 import type { ServiceView } from "@/features/services/types";
 
 /**
@@ -44,14 +48,18 @@ export interface InternalAddressPort {
  * port as `<host>:<port>` on its internal address's host, by port number, the
  * port bex routes the service's HTTP traffic to marked `http`. None on Free,
  * which Render leaves out, or without an internal address or an open port.
+ * Free is the plan the instances run (`runningPlanOf`, w5/m928), as the
+ * platform drops private traffic to a Free-running pod whatever plan waits
+ * for the next deploy.
  */
 export function internalAddressPorts(
-  s: Pick<ServiceView, "internalAddress" | "port" | "openPorts" | "plan">,
+  s: Pick<ServiceView, "internalAddress" | "port" | "openPorts" | "plan"> &
+    Partial<Pick<ServiceView, "runningPlan">>,
 ): InternalAddressPort[] {
   if (!s.internalAddress || !s.openPorts?.length) return [];
   // "" is bex-api's wire spelling of an untiered App's omitted plan, the
   // same runs-as-Free state null names here.
-  if (s.plan == null || s.plan === "" || s.plan === "free") return [];
+  if (!isPaidComputePlan(runningPlanOf(s))) return [];
   const host = s.internalAddress.replace(/:\d+$/, "");
   return [...s.openPorts]
     .sort((a, b) => a.port - b.port)

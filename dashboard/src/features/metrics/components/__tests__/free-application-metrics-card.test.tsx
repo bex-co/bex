@@ -107,6 +107,25 @@ describe("showsFreeMetricsCard (w4/m728)", () => {
     expect(showsFreeMetricsCard(null)).toBe(false);
     expect(showsFreeMetricsCard(undefined)).toBe(false);
   });
+
+  // w5/m928: the page describes the instances, which run their running plan
+  // until the deploy that applies a saved one.
+  it("follows the plan the instances run during a saved plan change", () => {
+    expect(
+      showsFreeMetricsCard({
+        type: "web_service",
+        plan: "starter",
+        runningPlan: "free",
+      }),
+    ).toBe(true);
+    expect(
+      showsFreeMetricsCard({
+        type: "web_service",
+        plan: "free",
+        runningPlan: "starter",
+      }),
+    ).toBe(false);
+  });
 });
 
 // The greyed charts name the Free tier's limits, which must be the ones the

@@ -196,7 +196,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		// The runtime gates CreateShellSession and ResolveSSHSession enforce
 		// on top of sshEligible (sshSessionReady), in the same order: a
-		// suspended service, a Free or unknown plan, for a cron job the
+		// suspended service, a Free or unknown running plan (App.RunningTier,
+		// whatever plan is saved for the next deploy), for a cron job the
 		// billing gate its temporary instance runs (startCronShell,
 		// w38/m1051), and a service whose release never went live each name
 		// their blocker, so the shell reads disabled with the reason instead
@@ -209,7 +210,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			switch {
 			case a.Spec.Suspended:
 				shellPre = core.PrecondSuspended
-			case !sshPaidPlan(renderPlanName(a.Spec.Tier)):
+			case !sshPaidPlan(renderPlanName(a.RunningTier())):
 				shellPre = core.PrecondPaidPlanRequired
 			default:
 				if typ == appv1alpha1.TypeCronJob {
