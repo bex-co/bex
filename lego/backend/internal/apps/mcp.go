@@ -484,10 +484,20 @@ func (e *repoAccessHintError) Unwrap() error { return e.error }
 // (render-mcp-server pkg/service/tools.go, 01fc094 #318). Render reads it
 // before the workspace, so it also runs ahead of a call naming none.
 func (a createWebServiceArgs) checkHealthCheckPath() error {
-	if a.HealthCheckPath == nil || strings.HasPrefix(*a.HealthCheckPath, "/") {
+	if a.HealthCheckPath == nil {
 		return nil
 	}
-	return core.BadRequestSentence(fmt.Sprintf("healthCheckPath must start with '/', for example '/healthz'; got %q. Omit it to create the service without a health check", *a.HealthCheckPath))
+	return CheckMCPHealthCheckPath(*a.HealthCheckPath)
+}
+
+// CheckMCPHealthCheckPath is checkHealthCheckPath for a path the call sent.
+// The MCP gate also answers it ahead of the SDK's refusal of an argument
+// Render reads after healthCheckPath, name among them.
+func CheckMCPHealthCheckPath(path string) error {
+	if strings.HasPrefix(path, "/") {
+		return nil
+	}
+	return core.BadRequestSentence(fmt.Sprintf("healthCheckPath must start with '/', for example '/healthz'; got %q. Omit it to create the service without a health check", path))
 }
 
 // trimmedRootDir is the rootDir a create sends: Render trims it, and an absent

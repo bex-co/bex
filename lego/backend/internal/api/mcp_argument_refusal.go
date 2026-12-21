@@ -333,6 +333,13 @@ func renderCreateToolRefusal(tool string, values map[string]json.RawMessage, res
 				}
 			}
 		}
+		if tool == "create_web_service" && !refusalPrecedesHealthCheckPath(rest) {
+			if path, ok := jsonStringValue(values["healthCheckPath"]); ok {
+				if err := apps.CheckMCPHealthCheckPath(path); err != nil {
+					return err.Error(), true
+				}
+			}
+		}
 		if tool == "create_cron_job" && !refusalPrecedesCronSchedule(rest) {
 			if msg, bad := requiredJSONString(tool, values, "schedule"); bad {
 				return msg, true
@@ -381,6 +388,18 @@ func refusalPrecedesCronSchedule(rest string) bool {
 		return true
 	}
 	return false
+}
+
+// refusalPrecedesHealthCheckPath reports whether rest is an SDK property
+// refusal of an argument create_web_service's Render handler checks before
+// healthCheckPath (#318, 01fc094): the runtime's, then plan; region it
+// forwards unchecked.
+func refusalPrecedesHealthCheckPath(rest string) bool {
+	if refusalPrecedesCronSchedule(rest) {
+		return true
+	}
+	m := sdkArgumentRefusal.FindStringSubmatch(rest)
+	return m != nil && m[1] == "plan"
 }
 
 // renderMissingArgument is Render's refusal of a required argument the call

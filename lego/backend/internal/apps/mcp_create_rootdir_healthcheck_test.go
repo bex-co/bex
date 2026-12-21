@@ -99,3 +99,29 @@ func TestMCPCreateWebServiceRefusesHealthCheckPathAsRenderDoes(t *testing.T) {
 		t.Errorf("omitted healthCheckPath stored %q", got)
 	}
 }
+
+// Render's dockerfilePath and dockerContext are relative to rootDir (#318's
+// descriptions): a create stores the trimmed rootDir, keeps dockerfilePath as
+// the build reads it under rootDir, stores the context joined to rootDir and
+// reads it back relative to it.
+func TestMCPCreateDockerPathsResolveUnderTrimmedRootDir(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"create_web_service": {"name": "web"},
+		"create_cron_job":    {"name": "web", "schedule": "0 * * * *"},
+	} {
+		for k, v := range map[string]any{"repo": "https://github.com/acme/mono", "runtime": "docker", "rootDir": " backend ", "dockerfilePath": "docker/Dockerfile.prod", "dockerContext": "ctx"} {
+			args[k] = v
+		}
+		svc, cl := newService(nil)
+		if res := callMCPTool(t, svc, tool, args); res.IsError {
+			t.Fatalf("%s => %s", tool, mcpResultText(res))
+		}
+		spec := getApp(t, cl, "web").Spec
+		if spec.RootDir != "backend" || spec.DockerfilePath != "docker/Dockerfile.prod" || spec.DockerContext != "backend/ctx" {
+			t.Errorf("%s stored rootDir %q, dockerfilePath %q, dockerContext %q; want backend, docker/Dockerfile.prod, backend/ctx", tool, spec.RootDir, spec.DockerfilePath, spec.DockerContext)
+		}
+		if got := viewDockerContext(spec); got != "ctx" {
+			t.Errorf("%s reads dockerContext back as %q, want ctx", tool, got)
+		}
+	}
+}

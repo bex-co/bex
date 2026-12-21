@@ -460,6 +460,21 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars"}, readsPast},      // forwarded too
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "autoDeploy": "maybe"}, readsPast}, // read after the workspace
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "envVars": "A=b", "plan": "bogus"}, "invalid service plan: bogus"},
+		// healthCheckPath is read after region and before name (#318,
+		// pkg/service/tools.go at 01fc094); rootDir after the workspace.
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "healthCheckPath": "healthz"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "healthCheckPath": ""}, `healthCheckPath must start with '/', for example '/healthz'; got "". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "healthCheckPath": 7}, "parameter healthCheckPath is not of expected type: string"},
+		{"create_web_service", map[string]any{"runtime": "docker", "healthCheckPath": "healthz"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"name": 7, "runtime": "docker", "healthCheckPath": "healthz"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars", "healthCheckPath": "healthz"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "plan": "bogus", "healthCheckPath": "healthz"}, "invalid service plan: bogus"},
+		{"create_web_service", map[string]any{"runtime": "docker", "plan": "bogus", "healthCheckPath": "healthz"}, "invalid service plan: bogus"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "healthCheckPath": "healthz"}, "required parameter not present: buildCommand"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "healthCheckPath": "/healthz"}, readsPast},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "rootDir": " /backend"}, readsPast},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "rootDir": "  "}, readsPast},
+		{"create_static_site", map[string]any{"name": "site", "buildCommand": "make", "rootDir": "/"}, readsPast},
 
 		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
 		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": ""}, `invalid schedule expression "": empty spec string (expected 5 fields: minute hour day-of-month month day-of-week)`},
@@ -585,6 +600,13 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"create_cron_job", map[string]any{"workspaceId": first.ID, "name": "cron", "runtime": "node", "buildCommand": "", "schedule": "0 * * * *"}, "required parameter not present: startCommand"},
 		{"create_cron_job", map[string]any{"workspaceId": first.ID, "name": "cron", "runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
 		{"create_static_site", map[string]any{"workspaceId": first.ID, "name": "site"}, "required parameter not present: buildCommand"},
+		// healthCheckPath before name and rootDir, rootDir after the
+		// workspace (#318, 01fc094).
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "runtime": "docker", "healthCheckPath": "healthz"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "name": 7, "runtime": "docker", "healthCheckPath": ""}, `healthCheckPath must start with '/', for example '/healthz'; got "". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "name": "web", "runtime": "docker", "healthCheckPath": "healthz", "rootDir": "/"}, `healthCheckPath must start with '/', for example '/healthz'; got "healthz". Omit it to create the service without a health check`},
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "name": "web", "runtime": "docker", "healthCheckPath": "/healthz", "rootDir": " /backend"}, `rootDir must be a subdirectory path relative to the repository root, for example 'backend'; got "/backend". Omit it to use the repository root`},
+		{"create_static_site", map[string]any{"workspaceId": first.ID, "name": "site", "buildCommand": "make", "rootDir": "  "}, `rootDir must be a subdirectory path relative to the repository root, for example 'backend'; got "". Omit it to use the repository root`},
 	} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 		if err != nil {

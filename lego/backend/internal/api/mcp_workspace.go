@@ -246,10 +246,11 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 var mcpReadBeforeWorkspace = map[string][]string{
 	"list_services": {"includePreviews", "type", "mode"}, // service/tools.go:78-104, repo.go:50
 	"list_projects": {"cursor"},                          // project/tools.go:74, :113
-	// service/tools.go:276-313, then validatedCreateServiceRequest's name
-	// (:404-440) and the workspace; repo, branch, autoDeploy and envVars
-	// come after it.
-	"create_web_service": {"runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand", "plan", "region", "name"},
+	// service/tools.go:276-313 (healthCheckPath after region since #318,
+	// 01fc094 :320), then validatedCreateServiceRequest's name (:404-440)
+	// and the workspace; repo, branch, autoDeploy, rootDir and envVars come
+	// after it.
+	"create_web_service": {"runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand", "plan", "region", "healthCheckPath", "name"},
 	"create_cron_job":    {"runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand", "schedule", "plan", "region", "name"}, // :667-713
 	"create_static_site": {"buildCommand", "publishPath", "name"},                                                                                               // :529-551
 	// The by-id tools read their arguments, look the resource up, and only
