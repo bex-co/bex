@@ -59,7 +59,7 @@ const GROUP = {
     name: "Falkenstein, Germany",
   },
   isDefault: false,
-  environmentId: null,
+  environmentId: null as string | null,
   concurrencyLimit: 20,
   ownerId: "tea-a",
   createdAt: "2026-12-01T10:00:00Z",
