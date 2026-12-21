@@ -43,7 +43,7 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
         h: "API.Example.com",
         p: "/API/v1/*",
         ares: "60",
-        rres: "60",
+        rres: "1800",
         m: "cpu,memory",
       }),
     ).toStrictEqual({
@@ -61,8 +61,8 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
       p: "/API/v1/*",
       et: undefined,
       event: undefined,
-      ares: undefined,
-      rres: undefined,
+      ares: 60,
+      rres: 1800,
       m: undefined,
     });
   });
@@ -149,8 +149,8 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
         s: "999",
         h: "a".repeat(513),
         p: "/*".repeat(9), // > 8 wildcards (backend limit)
-        ares: 60,
-        rres: 60,
+        ares: 0, // Render's takes any integer; bex-api only a positive one
+        rres: 1.5,
         m: "cpu",
       }),
     ).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
@@ -274,14 +274,18 @@ describe("state ↔ URL param conversions and mergeServiceMetricsSearch", () => 
       u: "total",
       s: "5xx",
       ares: "60",
+      m: "cpu",
     });
     const next = mergeServiceMetricsSearch(start, { a: "avg" });
+    // Render's `ares` stays in its URL as `u` does (w22/108); `t` and `m`
+    // leave it.
     expect(next).toStrictEqual({
       ...CLEARED_SERVICE_METRICS_SEARCH,
       range: "4h",
       u: "total",
       a: "avg",
       s: "5xx",
+      ares: 60,
     });
     const cleared = mergeServiceMetricsSearch(next, {
       u: undefined,
@@ -291,6 +295,7 @@ describe("state ↔ URL param conversions and mergeServiceMetricsSearch", () => 
       ...CLEARED_SERVICE_METRICS_SEARCH,
       range: "4h",
       a: "avg",
+      ares: 60,
     });
   });
 });

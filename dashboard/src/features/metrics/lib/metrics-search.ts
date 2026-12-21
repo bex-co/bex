@@ -59,8 +59,11 @@ function countAsterisks(s: string): number {
  *   (hosts) and `p` (paths, w6/m870).
  * - Render's `et` (picked event types, w37/020) and `event` (selected event
  *   timestamp, w37/006).
- * - Render keys bex has no control for (`ares`, `rres`, `m`) are tombstoned so
- *   raw query values never linger on writes.
+ * - Render's `ares` and `rres` (w22/108): the app and request steps, in
+ *   seconds, that a link pins for every range the page then shows. No control
+ *   writes them; once read they stay in the URL, as Render's writer keeps them.
+ * - Render's `m` (selected metrics), which bex has no control for, is
+ *   tombstoned so a raw query value never lingers on writes.
  */
 export interface ServiceMetricsSearch extends MetricsRangeSearch {
   i?: string;
@@ -75,8 +78,10 @@ export interface ServiceMetricsSearch extends MetricsRangeSearch {
   et?: string;
   /** The selected event's timestamp, Render's `event` (w37/006). */
   event?: string;
-  ares?: undefined;
-  rres?: undefined;
+  /** Render's app step override, `ares` (w22/108). */
+  ares?: number;
+  /** Render's request step override, `rres` (w22/108). */
+  rres?: number;
   m?: undefined;
 }
 
@@ -123,6 +128,26 @@ function parseResponseAggParam(
   const raw = str(value)?.trim().toLowerCase();
   return raw === "all" || raw === "p50" || raw === "p75" || raw === "p99"
     ? raw
+    : undefined;
+}
+
+// GraphQL's Int, the widest `resolution` bex-api takes.
+const MAX_RESOLUTION_SECONDS = 2 ** 31 - 1;
+
+/**
+ * Render's `ares`/`rres`: it keeps any integer (`Number.isInteger(+value)`).
+ * bex keeps a positive one its API takes, so a zero, a negative or a
+ * fractional step opens on the range's own.
+ */
+function parseResolutionParam(value: unknown): number | undefined {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  return Number.isInteger(n) && n > 0 && n <= MAX_RESOLUTION_SECONDS
+    ? n
     : undefined;
 }
 
@@ -216,12 +241,15 @@ export function parseServiceMetricsSearch(
     p: parsePathParam(search.p),
     et: str(search.et),
     event: str(search.event),
+    ares: parseResolutionParam(search.ares),
+    rres: parseResolutionParam(search.rres),
   };
 }
 
 /**
  * Merges a partial filter/range update over the current search, explicitly
- * tombstoning inbound-only / unsupported keys so they leave the URL on write.
+ * tombstoning inbound-only / unsupported keys (`t`, `m`) so they leave the
+ * URL on write. `ares` and `rres` stay, as Render's do.
  */
 export function mergeServiceMetricsSearch(
   prev: ServiceMetricsSearch,
@@ -232,8 +260,6 @@ export function mergeServiceMetricsSearch(
     ...prev,
     ...patch,
     t: undefined,
-    ares: undefined,
-    rres: undefined,
     m: undefined,
   };
 }

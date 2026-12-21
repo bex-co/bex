@@ -6,7 +6,6 @@ import {
   choicesDocument,
   projectChartLines,
   projectMetricsRefusal,
-  projectMetricsResolutions,
   projectMetricsSections,
   projectResourceNames,
   projectSeriesKey,
@@ -363,23 +362,4 @@ describe("projectChartLines", () => {
     );
     expect(apiAlone.color).toBe(api.color);
   });
-});
-
-describe("projectMetricsResolutions", () => {
-  const hours = (n: number) => n * 3600;
-
-  it.each([
-    [hours(0.5), 30, 240],
-    [hours(12), 30, 240],
-    [hours(12) + 1, 60, 1800],
-    [hours(48), 60, 1800],
-    [hours(48) + 1, 600, 86400],
-    [hours(7 * 24), 600, 86400],
-    [hours(14 * 24), 3600, 86400],
-  ])(
-    "reads %i seconds at %i s (app) and %i s (requests)",
-    (span, app, request) => {
-      expect(projectMetricsResolutions(span)).toEqual({ app, request });
-    },
-  );
 });

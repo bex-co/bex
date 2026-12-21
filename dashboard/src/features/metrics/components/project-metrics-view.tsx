@@ -57,7 +57,6 @@ import {
   choicesDocument,
   projectChartLines,
   projectMetricsRefusal,
-  projectMetricsResolutions,
   projectMetricsSections,
   projectResourceNames,
   sectionResourceTypes,
@@ -68,6 +67,7 @@ import {
   type ProjectMetricsSection,
   type ProjectResourceType,
 } from "@/features/metrics/lib/project-metrics";
+import { metricsResolutions } from "@/features/metrics/lib/range";
 import { hasPoints } from "@/features/metrics/lib/series";
 
 /** The sections Render's page draws when it cannot read the project's
@@ -199,9 +199,7 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
 
   // Nothing is read until the sections are known.
   const skip = project.loading;
-  const step = projectMetricsResolutions(
-    (Date.parse(window.endTime) - Date.parse(window.startTime)) / 1000,
-  );
+  const step = metricsResolutions(window);
   // Every chart but Total Requests and Response Times reads at the app step,
   // each instance its own series (Render's Aggregation None).
   const app = (name: string) => ({

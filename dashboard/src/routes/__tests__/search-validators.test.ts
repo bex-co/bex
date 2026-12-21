@@ -445,8 +445,9 @@ describe.each([
     { t: "forever" },
     NO_SERVICE_METRICS_SEARCH,
   ],
-  // Render's Metrics filter keys beyond its window (w3/161): i, u, a, r, l, s, h, p
-  // plus tombstoned ares, rres, m; numeric s (TanStack Router JSON-parses ?s=404).
+  // Render's Metrics filter keys beyond its window (w3/161): i, u, a, r, l, s, h, p,
+  // its step overrides ares and rres (w22/108), and tombstoned m; numeric s
+  // (TanStack Router JSON-parses ?s=404).
   [
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
@@ -473,6 +474,8 @@ describe.each([
       s: "404",
       h: "api.example.com",
       p: "/health",
+      ares: 60,
+      rres: 60,
     },
   ],
   [
@@ -487,8 +490,8 @@ describe.each([
       s: "999",
       h: " ",
       p: "/*".repeat(9),
-      ares: "60",
-      rres: "60",
+      ares: "0",
+      rres: "60s",
       m: "cpu",
     },
     NO_SERVICE_METRICS_SEARCH,

@@ -328,20 +328,3 @@ export function projectChartLines(
     label: projectSeriesName(s, i, names),
   }));
 }
-
-/**
- * The steps Render's page reads a window at (its metrics chunk's `Q` and
- * `$`): the app step, 30 s up to 12 hours, 60 s up to 2 days, 600 s up to 7
- * days and 3600 s beyond; the request step, 240 s up to 12 hours, 1800 s up
- * to 2 days and 86400 s beyond.
- */
-export function projectMetricsResolutions(spanSeconds: number): {
-  app: number;
-  request: number;
-} {
-  const hours = (n: number) => n * 60 * 60;
-  if (spanSeconds <= hours(12)) return { app: 30, request: 240 };
-  if (spanSeconds <= hours(48)) return { app: 60, request: 1800 };
-  if (spanSeconds <= hours(7 * 24)) return { app: 600, request: 86400 };
-  return { app: 3600, request: 86400 };
-}

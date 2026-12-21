@@ -237,7 +237,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
 
   it("opens both cards in the URL's full filter state and writes Render keys back on change", async () => {
     const router = await mountMetricsRoute(
-      `/services/srv-1/metrics?i=my-app-${SUFFIX_A}&t=1764237600000,1764241200000&u=total&a=avg&r=status_code&l=p99&s=500,502&h=api.example.com&p=%2Fhealth,%2Fapi%2F*&ares=60&m=cpu`,
+      `/services/srv-1/metrics?i=my-app-${SUFFIX_A}&t=1764237600000,1764241200000&u=total&a=avg&r=status_code&l=p99&s=500,502&h=api.example.com&p=%2Fhealth,%2Fapi%2F*&ares=120&m=cpu`,
     );
 
     // Application card opened in Total, Avg, and filtered to srv-1-<SUFFIX_A>.
@@ -268,6 +268,8 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       aggregateMethod: "AVG",
       startTime: "2025-11-27T10:00:00.000Z",
       endTime: "2025-11-27T11:00:00.000Z",
+      // The link's `ares` (w22/108).
+      resolutionSeconds: 120,
     });
     // Percentage query is skipped while Total is active.
     expect(
@@ -284,6 +286,8 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       hosts: ["api.example.com"],
       paths: ["/health", "/api/*"],
       groupBy: "status",
+      // Render's request step for an hour's window: no `rres` (w22/108).
+      resolutionSeconds: 240,
     });
     expect(latestMetricCall("http_latency")).toMatchObject({
       statusCodes: ["500", "502"],
@@ -304,8 +308,8 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     }
     await userEvent.keyboard("{Escape}");
 
-    // Switching Total → Percentage drops `u` and tombstones (`t`, `ares`, `m`),
-    // while keeping every other active key intact.
+    // Switching Total → Percentage drops `u` and tombstones (`t`, `m`),
+    // while keeping every other active key intact, `ares` too (w22/108).
     await userEvent.click(screen.getByRole("tab", { name: "Percentage" }));
     await waitFor(() => {
       expect(router.state.location.search).toEqual({
@@ -319,6 +323,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         s: "500,502",
         h: "api.example.com",
         p: "/health,/api/*",
+        ares: 120,
       });
     });
 
@@ -418,7 +423,9 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       expect(router.state.location.search.l).toBeUndefined();
     });
 
-    // Changing the time range preserves sibling filters instead of wiping them.
+    // Changing the time range preserves sibling filters instead of wiping them,
+    // and the link's `ares` goes on pinning the app step, as on Render
+    // (w22/108); the requests read at the new range's step.
     await userEvent.click(screen.getByRole("tab", { name: "Total" }));
     await waitFor(() => {
       expect(router.state.location.search.u).toBe("total");
@@ -428,7 +435,14 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       expect(router.state.location.search).toEqual({
         range: "24h",
         u: "total",
+        ares: 120,
       });
+    });
+    expect(latestMetricCall("memory")).toMatchObject({
+      resolutionSeconds: 120,
+    });
+    expect(latestMetricCall("http_requests")).toMatchObject({
+      resolutionSeconds: 1800,
     });
 
     // External URL updates (e.g. Back/Forward) re-sync the Path filter.

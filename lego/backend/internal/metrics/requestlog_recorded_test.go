@@ -190,6 +190,42 @@ func TestRecordedReadOfACoveredWindowSendsLokiOnlyItsEdges(t *testing.T) {
 	}
 }
 
+// w22/108: a service's Metrics page reads Total Requests and Response Times
+// at Render's request steps, 4 minutes up to 12 hours, 30 minutes up to 2 days
+// and a day beyond. Each is whole minutes, so a covered window at each reads
+// its whole buckets from the recorded series and only its two edges from Loki.
+func TestRecordedReadServesTheMetricsPageRequestSteps(t *testing.T) {
+	for _, c := range []struct{ span, step time.Duration }{
+		{12 * time.Hour, 4 * time.Minute},
+		{48 * time.Hour, 30 * time.Minute},
+		{7 * 24 * time.Hour, 24 * time.Hour},
+		{30 * 24 * time.Hour, 24 * time.Hour},
+	} {
+		for _, metric := range []string{MetricHTTPRequests, MetricHTTPLatency} {
+			t.Run(fmt.Sprintf("%s/%s/%s", c.span, c.step, metric), func(t *testing.T) {
+				req := recordedWindow(metric)
+				req.End, req.Resolution = req.Start.Add(c.span), c.step
+				prom := &fakeRecordedProm{count: 7, buckets: map[string]float64{"0.25": 10}, covered: func(int64) bool { return true }}
+				loki, calls := lokiAnswering(t, 3)
+				series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(prom.calls()) == 0 {
+					t.Error("Prometheus got no call, want the recorded series read")
+				}
+				if got := calls(); len(got) != 2 || len(wholeLokiCalls(got)) != 0 {
+					t.Errorf("Loki got %+v, want only the 2 clipped edge reads", got)
+				}
+				whole := lokiRequestReads(req)[1]
+				if want := int((whole.to-whole.from)/int64(c.step)) + 3; len(series) != 1 || len(series[0].Points) != want {
+					t.Errorf("series %v, want one of %d points: an edge, the whole buckets, an edge", series, want)
+				}
+			})
+		}
+	}
+}
+
 func TestRecordedReadsThatStayOnLoki(t *testing.T) {
 	cases := map[string]func(*RequestMetricsRequest){
 		"host filter":       func(r *RequestMetricsRequest) { r.Hosts = []string{"web.example.com"} },

@@ -15,6 +15,7 @@ import { Route } from "../services.$serviceId.metrics";
 import { ServiceMetricsPage } from "@/features/services/components/service-metrics-page";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
+  mergeServiceMetricsSearch,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
 import type { ServiceView } from "@/features/services/types";
@@ -35,18 +36,21 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 // The page composes the two chart cards; their internals (Apollo queries,
 // chart rendering) are covered by their own tests — stub them so this test
-// stays about the w5/m48 type-gating decision: which cards a type gets.
+// stays about the w5/m48 type-gating decision: which cards a type gets, and
+// the step each card reads the page's window at (w22/108).
 vi.mock("@/features/metrics/components/application-metrics-card", () => ({
   ApplicationMetricsCard: ({
     runsInstances,
     shellEligible,
     diskSizeGB,
+    window,
   }: {
     runsInstances: boolean;
     shellEligible?: boolean;
     diskSizeGB?: number | null;
+    window: { resolutionSeconds?: number };
   }) => (
-    <p>
+    <p data-step={window.resolutionSeconds}>
       application card{runsInstances ? "" : " (parked)"}
       {shellEligible ? " (shell)" : ""}
       {diskSizeGB != null ? ` (disk ${diskSizeGB} GB)` : ""}
@@ -61,13 +65,16 @@ vi.mock("@/features/metrics/components/network-metrics-card", async () => {
     NetworkMetricsCard: ({
       servesRequests,
       markers,
+      window,
     }: {
       servesRequests?: boolean;
       markers?: unknown[];
+      window: { resolutionSeconds?: number };
     }) => (
       <div
         data-serves-requests={String(servesRequests)}
         data-markers={markers ? "yes" : "no"}
+        data-step={window.resolutionSeconds}
       >
         network card
         <EmptyChart />
@@ -184,6 +191,29 @@ describe("metrics range search contract (w6/065)", () => {
       rangeStart: "2026-07-01T00:00:00.000Z",
       rangeEnd: "2026-07-01T06:00:00.000Z",
     });
+  });
+
+  it("keeps Render's ares and rres as whole seconds, and drops what bex-api cannot take (w22/108)", () => {
+    expect(validate({ ares: 60, rres: "1800" })).toEqual({
+      ares: 60,
+      rres: 1800,
+    });
+    for (const bad of [0, -240, 1.5, "", " ", "4m", "NaN", 2 ** 31, null]) {
+      expect(validate({ ares: bad, rres: bad })).toStrictEqual(
+        CLEARED_SERVICE_METRICS_SEARCH,
+      );
+    }
+  });
+
+  it("keeps ares and rres through a range change, as Render's URL writer does (w22/108)", () => {
+    const prev = validate({ range: "12h", ares: 60, rres: 1800 });
+    expect(
+      mergeServiceMetricsSearch(prev, {
+        range: "7d",
+        rangeStart: undefined,
+        rangeEnd: undefined,
+      }),
+    ).toEqual({ range: "7d", ares: 60, rres: 1800 });
   });
 
   it("rejects malformed values so the 12h default still applies", () => {
@@ -558,6 +588,134 @@ describe("ServiceMetricsPage's range picker on a bandwidth-only page (w4/766)", 
     const filters = renderWith(service as Partial<ServiceView>, "30m");
     expect(filters).toHaveAttribute("data-presets", FULL);
     expect(filters).toHaveAttribute("data-range", "30m");
+  });
+});
+
+// w22/108: Render's ServiceMetrics reads Total Requests and Response Times at
+// its range's request resolution and the Application charts at its app
+// resolution (its metrics chunk's `$` and `Q`, read 2026-12-20), and a link's
+// `rres` and `ares` replace either on every range.
+describe("ServiceMetricsPage's steps (w22/108)", () => {
+  const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    serverState.service = {
+      id: "srv-1",
+      type: "web_service",
+      suspended: false,
+      phase: "Running",
+      plan: "pro",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    } as ServiceView;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderSteps(search: Partial<ServiceMetricsSearch>) {
+    render(
+      <ServiceMetricsPage
+        serviceId="srv-1"
+        search={{ ...CLEARED_SERVICE_METRICS_SEARCH, ...search }}
+        onSearchChange={vi.fn()}
+      />,
+    );
+    return {
+      app: screen.getByText("application card").getAttribute("data-step"),
+      request: screen.getByText("network card").getAttribute("data-step"),
+    };
+  }
+
+  it.each([
+    ["30m", "30", "240"],
+    ["1h", "30", "240"],
+    ["4h", "30", "240"],
+    ["12h", "30", "240"],
+    ["24h", "60", "1800"],
+    ["2d", "60", "1800"],
+    ["7d", "600", "86400"],
+    ["14d", "3600", "86400"],
+    ["30d", "3600", "86400"],
+  ])(
+    "reads Last %s at %s s (app) and %s s (requests)",
+    (range, app, request) => {
+      expect(
+        renderSteps({ range: range as ServiceMetricsSearch["range"] }),
+      ).toEqual({ app, request });
+    },
+  );
+
+  it("opens on Last 12 hours' steps", () => {
+    expect(renderSteps({})).toEqual({ app: "30", request: "240" });
+  });
+
+  it.each([
+    [
+      "6 hours",
+      "2026-11-30T00:00:00.000Z",
+      "2026-11-30T06:00:00.000Z",
+      "30",
+      "240",
+    ],
+    [
+      "3 days",
+      "2026-11-20T00:00:00.000Z",
+      "2026-11-23T00:00:00.000Z",
+      "600",
+      "86400",
+    ],
+    [
+      "10 days",
+      "2026-11-10T00:00:00.000Z",
+      "2026-11-20T00:00:00.000Z",
+      "3600",
+      "86400",
+    ],
+  ])(
+    "reads a custom %s at its span's steps",
+    (_name, rangeStart, rangeEnd, app, request) => {
+      expect(renderSteps({ range: "custom", rangeStart, rangeEnd })).toEqual({
+        app,
+        request,
+      });
+    },
+  );
+
+  it.each(["30m", "7d"])("reads Last %s at a link's ares and rres", (range) => {
+    expect(
+      renderSteps({
+        range: range as ServiceMetricsSearch["range"],
+        ares: 120,
+        rres: 3600,
+      }),
+    ).toEqual({ app: "120", request: "3600" });
+  });
+
+  it("pins only the step a link names", () => {
+    expect(renderSteps({ range: "7d", rres: 1800 })).toEqual({
+      app: "600",
+      request: "1800",
+    });
+  });
+
+  it("reads a cron job's Outbound Bandwidth card at the request step too", () => {
+    serverState.service = {
+      ...serverState.service,
+      type: "cron_job",
+    } as ServiceView;
+    render(
+      <ServiceMetricsPage
+        serviceId="srv-1"
+        search={{ ...CLEARED_SERVICE_METRICS_SEARCH, range: "7d" }}
+        onSearchChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("network card")).toHaveAttribute(
+      "data-step",
+      "86400",
+    );
   });
 });
 

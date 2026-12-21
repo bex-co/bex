@@ -9,9 +9,10 @@ export interface RangePreset {
 // Render's preset ladder, captured live 2026-07-17 (w5/m42): 30 min / hour /
 // 4 hours / 12 hours / 24 hours / 2 days / 7 days / 14 days, plus "Last 30 days"
 // (w5/m56). Render's "Custom" is a separate absolute range (see CustomRange).
-// Resolution scales with span so a series stays readable (~120 points, not
-// thousands) while still resolving fine-grained enough to show shape. Display
-// labels live in RANGE_LABEL_KEYS below (i18n).
+// A preset's own resolution scales with span (~120 points): it is how often a
+// live window slides (useLiveRange), and the step of the pages that do not
+// read at Render's (metricsResolutions below: a service's and a project's
+// Metrics do). Display labels live in RANGE_LABEL_KEYS below (i18n).
 //
 // How far back a range may reach follows the workspace plan, as on Render
 // (Hobby 7 days, Pro 14, Scale and Enterprise 30): the Metrics and Logs pickers
@@ -154,6 +155,35 @@ export function boundFloorMs(bound: RangeBound, nowMs: number): number {
 /** ~120 buckets for any span, floored at 1s so a tiny window still steps. */
 export function resolutionForSpan(spanSeconds: number): number {
   return Math.max(1, Math.round(spanSeconds / 120));
+}
+
+/** The two steps a Metrics page reads a window at, in seconds. */
+export interface MetricsResolutions {
+  /** CPU, memory, instances and disk. */
+  app: number;
+  /** Total Requests and Response Times. */
+  request: number;
+}
+
+/**
+ * The steps Render's Metrics pages read a window at (its metrics chunk's `Q`
+ * and `$`, read 2026-12-20; docs/render-artifacts/metrics-page.md): the app
+ * step, 30 s up to 12 hours, 60 s up to 2 days, 600 s up to 7 days and 3600 s
+ * beyond; the request step, 240 s up to 12 hours, 1800 s up to 2 days and
+ * 86400 s beyond. A preset and a custom window alike take them from their
+ * span. A service's page and a project's read at them (w22/108).
+ */
+export function metricsResolutions(window: {
+  startTime: string;
+  endTime: string;
+}): MetricsResolutions {
+  const span =
+    (Date.parse(window.endTime) - Date.parse(window.startTime)) / 1000;
+  const hours = (n: number) => n * 60 * 60;
+  if (span <= hours(12)) return { app: 30, request: 240 };
+  if (span <= hours(48)) return { app: 60, request: 1800 };
+  if (span <= hours(7 * 24)) return { app: 600, request: 86400 };
+  return { app: 3600, request: 86400 };
 }
 
 export type CustomRangeError = "order" | "tooLong";
@@ -311,7 +341,11 @@ function renderMetricsRange(value: unknown): RangeSearch {
   const bounds = /^(\d+),(\d+)$/.exec(value);
   const custom = bounds && parseCustomRange(isoAt(bounds[1]), isoAt(bounds[2]));
   return custom
-    ? { range: "custom", rangeStart: custom.startTime, rangeEnd: custom.endTime }
+    ? {
+        range: "custom",
+        rangeStart: custom.startTime,
+        rangeEnd: custom.endTime,
+      }
     : { ...CLEARED_RANGE_SEARCH };
 }
 

@@ -12,9 +12,11 @@ import {
   BANDWIDTH_ONLY_RANGE_PRESETS,
   DEFAULT_RANGE_PRESET,
   RANGE_PRESETS,
+  metricsResolutions,
   rangeFromSearch,
   rangeToSearch,
   youngServiceRangePreset,
+  type MetricsResolutions,
   type RangePreset,
 } from "@/features/metrics/lib/range";
 import {
@@ -165,6 +167,16 @@ function ServiceMetrics({
   // forces a refetch by changing startTime/endTime; Apollo's poll timer would
   // just be a second, redundant schedule.
   const window = { ...useLiveRange(range), pollIntervalMs: 0 };
+  // Each card reads it at Render's step for its charts (w22/108): CPU,
+  // memory, instances and disk at the app step, Total Requests and Response
+  // Times at the request step, unless a link pins one with Render's `ares` or
+  // `rres`, which then holds on every range, as on Render. Outbound Bandwidth
+  // keeps its hourly step (OutboundBandwidth).
+  const rangeSteps = metricsResolutions(window);
+  const steps: MetricsResolutions = {
+    app: search.ares ?? rangeSteps.app,
+    request: search.rres ?? rangeSteps.request,
+  };
   const { t, i18n } = useTranslations();
   const hydrated = useIsHydrated();
   const customWindow =
@@ -223,7 +235,7 @@ function ServiceMetrics({
           <NetworkMetricsCard
             key={`network:${serviceId}`}
             resource={serviceId}
-            window={window}
+            window={{ ...window, resolutionSeconds: steps.request }}
             servesRequests={false}
           />
           <MetricsStreamFooter />
@@ -240,6 +252,7 @@ function ServiceMetrics({
           search={search}
           onSearchChange={updateSearch}
           window={window}
+          steps={steps}
         />
       )}
     </ChartEmptyContext>
@@ -257,6 +270,7 @@ function ServiceMetricsCharts({
   search,
   onSearchChange,
   window,
+  steps,
 }: {
   serviceId: string;
   /** Null until the service loads. */
@@ -269,6 +283,8 @@ function ServiceMetricsCharts({
   search: ServiceMetricsSearch;
   onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
+  /** The steps each card reads the window at. */
+  steps: MetricsResolutions;
 }) {
   const { t } = useTranslations();
 
@@ -428,7 +444,7 @@ function ServiceMetricsCharts({
                 // remounts when serviceId changes (w5/m91, w4/m224).
                 key={`application:${serviceId}`}
                 resource={serviceId}
-                window={window}
+                window={{ ...window, resolutionSeconds: steps.app }}
                 markers={markers}
                 runsInstances={runsInstances(service)}
                 scalable={supportsScaling(service)}
@@ -449,7 +465,7 @@ function ServiceMetricsCharts({
             <NetworkMetricsCard
               key={`network:${serviceId}`}
               resource={serviceId}
-              window={window}
+              window={{ ...window, resolutionSeconds: steps.request }}
               markers={markers}
               // Request views only for a web service (w4/613, w4/766), and never
               // on Free (w4/m728). The layout mounts this tab once the service is

@@ -71,7 +71,7 @@ Render's `/metrics/:period` predates its `?t=` window. Its `xSe` replaces the pe
 
 ### Render's deep-link queries
 
-Render keeps a page's filters in its URL, under short keys (its `log-filters`, `src` and `serviceEventsPicker` chunks), and its own cards link them. bex reads them on entry; its own keys win when a link carries both, and Render's leave the URL at the page's first write (w7/m42, w3-routine/m707) — except Events' `et` (w3-routine/160) Metrics' filter keys `i`, `u`, `a`, `r`, `l`, `s`, `h`, `p` (w3-routine/161) and Metrics' `event` (w37/006), which bex keeps synced in the URL as each control changes.
+Render keeps a page's filters in its URL, under short keys (its `log-filters`, `src` and `serviceEventsPicker` chunks), and its own cards link them. bex reads them on entry; its own keys win when a link carries both, and Render's leave the URL at the page's first write (w7/m42, w3-routine/m707) — except Events' `et` (w3-routine/160) Metrics' filter keys `i`, `u`, `a`, `r`, `l`, `s`, `h`, `p` (w3-routine/161) and Metrics' `event` (w37/006), which bex keeps synced in the URL as each control changes, and Metrics' `ares` and `rres` (w22/108), which stay in the URL as Render's do.
 
 | Page | Render key | Value | bex |
 | --- | --- | --- | --- |
@@ -82,7 +82,8 @@ Render keeps a page's filters in its URL, under short keys (its `log-filters`, `
 | Logs | `m`, `c`, `p` | full-screen mode, and View in context's line id and time | not read: bex's View in context writes its own `contextLine` |
 | Metrics | `t` | a preset, or `<startMs>,<endMs>` | `range`, or the custom window, on every Metrics page (w3-routine/m707) |
 | Metrics | `i`, `u`, `a`, `r`, `l`, `s`, `h`, `p` | instances (`<slug>-<suffix>`), unit (`total`), app aggregation (`min`/`max`/`avg`), request group by (`status_code`/`method`/`host`), response percentile (`all`/`p50`/`p75`/`p99`), status codes, hosts, paths | service and static-site Metrics read and write each non-default key back in Render's spelling (`parseServiceMetricsSearch`, w3-routine/161); `i` maps `<slug>-<suffix>` onto `<serviceId>-<suffix>` and writes `<slug>-<suffix>` back; `s`, `h` and `p` take the first valid entry (single-value controls); invalid or default values are ignored/omitted |
-| Metrics | `ares`, `rres`, `m` | app/request resolution overrides, selected metrics | ignored and cleared on write: bex has no UI controls for them (w3-routine/161) |
+| Metrics | `ares`, `rres` | app/request resolution overrides, in seconds | service and static-site Metrics read a positive integer and keep it in the URL, and it replaces the app or request step on every range, as on Render (w22/108); another value is dropped |
+| Metrics | `m` | selected metrics | ignored and cleared on write: bex has no UI control for it (w3-routine/161) |
 | Metrics | `event` | the selected event's timestamp | service and static-site Metrics read and write it as Render's: a single event's badge or the event timeline selects the event, a link naming one opens the timeline on it, and one naming none of the window's events is dropped once they have all loaded (w37/006) |
 | Events | `et` | comma-separated GraphQL type names, `DeployEnded,ServerFailed` | the filter reads and writes `et` (`eventTypesHiddenBy` / `eventTypesQueryFor`; Render's `ExtraInstancesChanged` is bex's `instance_count_changed`, types absent from Render's GraphQL `ServiceEvent` union keep bex's snake_case name, and choosing every type or none removes the key: w3-routine/m707, w3-routine/160) |
 

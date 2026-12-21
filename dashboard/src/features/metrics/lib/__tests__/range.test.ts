@@ -9,6 +9,7 @@ import {
   clusterZoomWindow,
   makeCustomRange,
   metricsPeriodSearch,
+  metricsResolutions,
   parseCustomRange,
   parseMetricsRangeSearch,
   parseRangePreset,
@@ -257,6 +258,41 @@ describe("resolveRange", () => {
     expect(new Date(later.endTime).getTime()).toBeGreaterThan(
       new Date(earlier.endTime).getTime(),
     );
+  });
+});
+
+// Render's two steps (its `Q` and `$`, w22/108): each threshold is inclusive.
+describe("metricsResolutions", () => {
+  const hours = (n: number) => n * 3600;
+  const spanning = (seconds: number) => ({
+    startTime: "2026-12-01T00:00:00.000Z",
+    endTime: new Date(
+      Date.parse("2026-12-01T00:00:00.000Z") + seconds * 1000,
+    ).toISOString(),
+  });
+
+  it.each([
+    [hours(0.5), 30, 240],
+    [hours(12), 30, 240],
+    [hours(12) + 1, 60, 1800],
+    [hours(48), 60, 1800],
+    [hours(48) + 1, 600, 86400],
+    [hours(7 * 24), 600, 86400],
+    [hours(7 * 24) + 1, 3600, 86400],
+    [hours(30 * 24), 3600, 86400],
+  ])(
+    "reads %i seconds at %i s (app) and %i s (requests)",
+    (span, app, request) => {
+      expect(metricsResolutions(spanning(span))).toEqual({ app, request });
+    },
+  );
+
+  it("reads a live preset's window at the steps its span takes", () => {
+    const now = new Date("2026-12-01T12:00:00.000Z");
+    const steps = (id: string) =>
+      metricsResolutions(resolveRange(parseRangePreset(id)!, now));
+    expect(steps("12h")).toEqual({ app: 30, request: 240 });
+    expect(steps("7d")).toEqual({ app: 600, request: 86400 });
   });
 });
 
