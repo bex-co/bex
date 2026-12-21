@@ -81,3 +81,48 @@ func TestPGOverridePolicyStartsTheNewDeployAtOnce(t *testing.T) {
 		t.Fatalf("deploy behind one in progress under Wait = %+v (err %v), want queued", queued, err)
 	}
 }
+
+// w6/297: a Build Source build lists a service in queuedServices when
+// AppWaitsForActiveDeploy holds, which the trigger reads after planning the
+// service's deploy on the build: a deploy of the service is in progress and
+// its workspace keeps Wait. Under Override, or with nothing in progress, the
+// service deploys, and the build's own awaiting-build row is not a deploy in
+// progress.
+func TestPGAppWaitsForActiveDeployReadsThePolicyNotTheBuildsOwnRow(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	row, executing := deferredRestartApp(t, st)
+	waits := func() bool {
+		t.Helper()
+		w, err := st.AppWaitsForActiveDeploy(ctx, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	planned, err := st.CreateAwaitingBuildDeploy(ctx, row.ID, TriggerAPI, "bld-w6-297", CommitInfo{}, "")
+	if err != nil || !planned.AwaitingBuild || !IsOpenDeployStatus(planned.Status) {
+		t.Fatalf("planned = %+v (err %v), want an open awaiting-build row", planned, err)
+	}
+	if !waits() {
+		t.Fatalf("deploy %s in progress under Wait: want the service to wait", executing.ID)
+	}
+	if err := st.SetOverlappingDeployPolicy(ctx, row.TenantID, OverlapOverride); err != nil {
+		t.Fatal(err)
+	}
+	if waits() {
+		t.Fatal("under Override: want no wait, the new deploy replaces the one in progress")
+	}
+	if err := st.SetOverlappingDeployPolicy(ctx, row.TenantID, OverlapWait); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TransitionDeploy(ctx, executing.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if waits() {
+		t.Fatal("only the build's own awaiting row is open: want no wait")
+	}
+	if _, err := st.AppWaitsForActiveDeploy(ctx, "app-absent"); err == nil {
+		t.Fatal("an absent service: want an error, not a verdict")
+	}
+}

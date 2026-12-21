@@ -72,6 +72,14 @@ Render's `link-services-to-build-source` (`POST /build-sources/{buildSourceId}/s
 - **Dashboard.** The Services tab's Link services modal sends this one call (`useLinkServicesToBuildSource`) instead of its client fan-out, and shows the same summary, built from the entries. Render's own modal still sends one `LinkServerToBuildSource` or `LinkCronJobToBuildSource` per service (its bundle, read 2026-12-10). The outcome a user sees is the same, so only the request differs.
 - **MCP.** Render's MCP has no build-source tool. bex's single-service `link_service_to_build_source` extension stays, with no batch twin.
 
+## Services whose deploy waits behind one in progress (2026-12-14, w2/m1156, w6/297)
+
+Render's OpenAPI of 2026-12-14 adds `queuedServices: [{serviceId}]` to the required fields of `trigger-build-source-build`'s 201, beside `deploys` and `skippedServices`: "Services in `deploy.serviceScope` whose deploy waits in the service's queue behind a deploy in progress, because the workspace's overlapping deploy policy is Wait. The queued deploy starts when the one in progress ends." [w2/m1156](../.pm/w2/done/m1156/README.md) shipped it with the round-14 pin, and [w6/297](../.pm/w6/done/297.md) recorded it here.
+
+- **Every surface.** REST `POST /v1/build-sources/{id}/builds` always sends `queuedServices`, as `[]` when nothing waits. GraphQL `Build.queuedServices` and the MCP `trigger_build_source_build` result carry the same list. Render's dashboard bundle does not read the field (none of its 504 chunks name it, 2026-12-14), so the dashboard is unchanged.
+- **Who waits.** `buildForTargets` plans each target's deploy on the build, then asks the store whether a deploy of that service would wait (`AppWaitsForActiveDeploy`). A service waits when one of its deploys is in progress and its workspace's Overlapping Deploy Policy is Wait. The overlap slot and the build's own planned (awaiting-build) row do not count as in progress. Under Override nothing waits, because the new deploy replaces the one in progress. A waiting service keeps its planned row, and the fan-out queues its deploy when the build ends.
+- **Exclusive with `deploys` (an assumption).** Render describes the two arrays separately and does not say whether a queued service also appears in `deploys`. bex reads them as exclusive: a queued service is listed in `queuedServices` only, with no `deployId`, as the link-services call's `linked_deploy_queued` entry has none. If Render is seen listing a queued service in both arrays, `buildForTargets` is where to change it.
+
 ## Build a specific commit (2026-12-08, w2/m862)
 
 Render's Build Source page has a **Manual Build** menu (its dashboard bundle, entry chunk read 2026-12-08: `Gce`, `Hce`, `fD`) with three entries, and bex's page now has the same three in place of the earlier Trigger Build dialog:
