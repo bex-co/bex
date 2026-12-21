@@ -7,6 +7,14 @@
 // Projection ids, not new verbs: each maps onto an existing execution path
 // whose own guards still run at dispatch. A snapshot never substitutes for the
 // verb's live check.
+//
+// Freshness (ADR087): a snapshot older than CAPABILITY_FRESHNESS_MS — or one
+// stamped from a future clock — answers nothing, exactly as allowsAction
+// treats grant snapshots and as the dashboard's twin normalizer treats its
+// projections. Stale decisions hide controls instead of enabling them on an
+// expired answer.
+
+import { snapshotIsFresh } from "./capability-policy";
 
 export const RESOURCE_ACTION_IDS = [
   "restart",
@@ -127,18 +135,21 @@ export function toResourceSnapshot(
   return { workspaceId, resourceId, receivedAt, decisions };
 }
 
-// resourceDecision is the ONLY read: a decision for this exact
+// resourceDecision is the ONLY read: a fresh decision for this exact
 // workspace+resource+action, or null. A snapshot from another workspace, for
-// another resource, or without this action answers nothing — fail closed.
+// another resource, without this action, or past its freshness window
+// answers nothing — fail closed.
 export function resourceDecision(
   snapshot: ResourceActionSnapshot | null,
   workspaceId: string | null,
   resourceId: string,
   action: ResourceActionId,
+  now = Date.now(),
 ): ResourceActionDecision | null {
   if (!snapshot || workspaceId === null) return null;
   if (snapshot.workspaceId !== workspaceId) return null;
   if (snapshot.resourceId !== resourceId) return null;
+  if (!snapshotIsFresh(snapshot, now)) return null;
   return snapshot.decisions[action] ?? null;
 }
 
@@ -153,15 +164,17 @@ export function decisionReady(
   );
 }
 
-// isExecutable binds the read and the readiness check: only a decision for
-// this exact workspace+resource+action that is allowed with no precondition
-// executes. Everything else — null snapshot, foreign workspace/resource,
-// absent or unknown action, denied, unavailable, blocked — is false.
+// isExecutable binds the read and the readiness check: only a fresh decision
+// for this exact workspace+resource+action that is allowed with no
+// precondition executes. Everything else — null snapshot, foreign
+// workspace/resource, absent or unknown action, denied, unavailable,
+// blocked, stale — is false.
 export function isExecutable(
   snapshot: ResourceActionSnapshot | null,
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): boolean {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return false;
@@ -173,6 +186,7 @@ export function isExecutable(
       workspaceId,
       resourceId,
       action as ResourceActionId,
+      now,
     ),
   );
 }
@@ -186,6 +200,7 @@ export function blockedPrecondition(
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): "" | (typeof RESOURCE_PRECONDITIONS)[number] {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return "";
@@ -196,6 +211,7 @@ export function blockedPrecondition(
     workspaceId,
     resourceId,
     action as ResourceActionId,
+    now,
   );
   return decision !== null && decision.outcome === "allowed"
     ? decision.precondition

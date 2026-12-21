@@ -1,7 +1,10 @@
+import { CAPABILITY_FRESHNESS_MS } from "../capability-policy";
 import {
+  blockedPrecondition,
   blockedReasonKey,
   decisionDenied,
   decisionReady,
+  isExecutable,
   presentAction,
   resourceDecision,
   toResourceSnapshot,
@@ -50,6 +53,45 @@ describe("resource-action policy (w6/m141/t001)", () => {
     // Absent actions are never ready.
     expect(decide(state, "rollback")).toBe(null);
     expect(decisionReady(decide(state, "rollback"))).toBe(false);
+  });
+
+  // ADR087: a snapshot older than CAPABILITY_FRESHNESS_MS is insufficient to
+  // enable actions, and a receipt from a future clock is not trusted either —
+  // the same freshness rule allowsAction applies to grants and the dashboard's
+  // resourceDecision applies to its projections.
+  it("refuses expired decisions and receipts from a future clock", () => {
+    const state = snapshot([{ action: "restart", outcome: "allowed" }]);
+    const freshAt = state.receivedAt + CAPABILITY_FRESHNESS_MS - 1;
+    const staleAt = state.receivedAt + CAPABILITY_FRESHNESS_MS;
+    expect(
+      resourceDecision(state, "tea-a", "srv-one", "restart", freshAt)?.outcome,
+    ).toBe("allowed");
+    expect(
+      resourceDecision(state, "tea-a", "srv-one", "restart", staleAt),
+    ).toBe(null);
+    expect(
+      resourceDecision(
+        state,
+        "tea-a",
+        "srv-one",
+        "restart",
+        state.receivedAt - 1,
+      ),
+    ).toBe(null);
+    expect(isExecutable(state, "tea-a", "srv-one", "restart", freshAt)).toBe(
+      true,
+    );
+    expect(isExecutable(state, "tea-a", "srv-one", "restart", staleAt)).toBe(
+      false,
+    );
+    expect(
+      blockedPrecondition(state, "tea-a", "srv-one", "restart", staleAt),
+    ).toBe("");
+    expect(
+      presentAction(
+        resourceDecision(state, "tea-a", "srv-one", "restart", staleAt),
+      ).kind,
+    ).toBe("hidden");
   });
 
   it("never reuses a decision for another resource or workspace", () => {

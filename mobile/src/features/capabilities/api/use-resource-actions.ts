@@ -5,7 +5,7 @@
 // any mismatch. Snapshots refresh on the m139 access generation: a new
 // identity/workspace/access generation must never gate on stale decisions.
 
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import type { DocumentNode } from "graphql";
 import {
@@ -15,6 +15,7 @@ import {
   MobileServerActionsDocument,
 } from "@/generated-graphql";
 import { useCapabilities } from "../capabilities-provider";
+import { CAPABILITY_FRESHNESS_MS, snapshotIsFresh } from "../capability-policy";
 import { useWorkspace } from "../../workspaces/workspace-provider";
 import {
   toResourceSnapshot,
@@ -54,26 +55,75 @@ function useProjection(
     notifyOnNetworkStatusChange: true,
   });
 
+  // Successful refetches bump the stamp epoch: Apollo may structurally share
+  // an identical answer's data object, and identity alone must not keep a
+  // re-asked answer stale — nor may a render re-stamp it (below).
+  const [epoch, setEpoch] = useState(0);
+  const recheck = async () => {
+    await query.refetch(variables);
+    setEpoch((n) => n + 1);
+  };
+
   // m139 dispatch gate: access/identity/workspace transitions invalidate
   // every projected decision. Refetch for the new generation; the snapshot
   // below stays bound to the previous workspace until the fresh answer lands.
   const generation = capabilities.generation;
   useEffect(() => {
     if (workspaceId !== null && resourceId !== null) {
-      void query.refetch(variables).catch(() => undefined);
+      void recheck().catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generation]);
 
   const refresh = async () => {
     try {
-      await query.refetch(variables);
+      await recheck();
     } catch {
       // Fail closed: a failed recheck leaves the previous snapshot in place
       // for display, but callers refresh alongside their data queries, so the
       // next render re-derives from current server state regardless.
     }
   };
+  // The snapshot is stamped when this data identity is first seen (or a
+  // recheck lands), not on every render: re-stamping per render would keep a
+  // cached answer forever fresh and defeat resourceDecision's freshness
+  // window (ADR087). select is recreated per render by selectField, so it
+  // reads through the data identity instead of the dep list.
+  const data = query.data;
+  const snapshot = useMemo(() => {
+    const rows = select(data);
+    if (!rows || workspaceId === null || resourceId === null) return null;
+    return toResourceSnapshot(
+      workspaceId,
+      resourceId,
+      rows.flatMap((row) =>
+        row.action && row.outcome
+          ? [
+              {
+                action: row.action,
+                outcome: row.outcome,
+                reason: row.reason ?? null,
+                precondition: row.precondition ?? null,
+              },
+            ]
+          : [],
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, workspaceId, resourceId, epoch]);
+
+  // Re-ask as the snapshot ages out, as the capabilities provider polls its
+  // grants: without this a long-open screen would sit on unavailable forever
+  // once its answer expired.
+  useEffect(() => {
+    if (!snapshot) return;
+    const timer = setTimeout(
+      () => void refresh().catch(() => undefined),
+      Math.max(0, snapshot.receivedAt + CAPABILITY_FRESHNESS_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot]);
   if (workspaceId === null || resourceId === null)
     return { status: "checking", refresh };
   // Only a completed response for the CURRENT variables binds. Cached rows
@@ -85,25 +135,15 @@ function useProjection(
   }
   const rows = select(query.data);
   if (rows) {
+    // Past the freshness window the answer no longer binds this target:
+    // unavailable, never a stale ready (the dashboard hook's rule).
+    if (!snapshot || !snapshotIsFresh(snapshot)) {
+      return { status: "unavailable", refresh };
+    }
     return {
       status: "ready",
       refresh,
-      snapshot: toResourceSnapshot(
-        workspaceId,
-        resourceId,
-        rows.flatMap((row) =>
-          row.action && row.outcome
-            ? [
-                {
-                  action: row.action,
-                  outcome: row.outcome,
-                  reason: row.reason ?? null,
-                  precondition: row.precondition ?? null,
-                },
-              ]
-            : [],
-        ),
-      ),
+      snapshot,
     };
   }
   if (query.error) return { status: "unavailable", refresh };
