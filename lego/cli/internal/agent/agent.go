@@ -37,6 +37,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/render-oss/cli/pkg/command"
 	"github.com/render-oss/cli/pkg/config"
@@ -364,7 +365,11 @@ func (p *promptFlags) bind(f *pflag.FlagSet) {
 // maxPromptBytes bounds a prompt read from a file or stdin.
 const maxPromptBytes = 1 << 20
 
+// promptHint is what to do about a prompt that is not text.
+const promptHint = "a prompt is text; re-encode it as UTF-8"
+
 func (p promptFlags) read(d deps, args []string) (string, error) {
+	what, text := "the prompt given as arguments", strings.Join(args, " ")
 	if p.file != "" {
 		if len(args) > 0 {
 			return "", usageError("give the prompt as arguments or with --file, not both")
@@ -373,9 +378,12 @@ func (p promptFlags) read(d deps, args []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		args = []string{string(raw)}
+		what, text = "the prompt from "+pathLabel(p.file), string(raw)
 	}
-	prompt := strings.TrimSpace(strings.Join(args, " "))
+	if err := checkText(what, text, promptHint); err != nil {
+		return "", err
+	}
+	prompt := strings.TrimSpace(text)
 	if prompt == "" {
 		return "", usageError("the prompt is empty: pass it as arguments or with --file")
 	}
@@ -399,9 +407,46 @@ func readPathOrStdin(d deps, path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(raw)) > limit {
-		return nil, usageError("%s is larger than %d KiB", firstNonEmpty(strings.TrimPrefix(path, "-"), "stdin"), limit>>10)
+		return nil, usageError("%s is larger than %d KiB", pathLabel(path), limit>>10)
 	}
 	return raw, nil
+}
+
+// textProblem says what keeps s from being text bex-api takes, or "" when
+// nothing does. bex-api refuses a string that is not UTF-8 or holds a NUL
+// (core.ValidText, 400 INVALID_TEXT), but encoding/json would send each byte
+// that is not UTF-8 as U+FFFD, so the server would store a value that differs
+// from the input instead of refusing it.
+func textProblem(s string) string {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			return fmt.Sprintf("is not valid UTF-8 (first bad byte at offset %d)", i)
+		case r == 0:
+			return fmt.Sprintf("holds a NUL byte (at offset %d)", i)
+		}
+		i += size
+	}
+	return ""
+}
+
+// checkText refuses s before anything is sent, as a wrong command line: what
+// names where s came from, hint says what to do, and s itself is never
+// printed (it may be a secret).
+func checkText(what, s, hint string) error {
+	if problem := textProblem(s); problem != "" {
+		return usageError("%s %s: %s", what, problem, hint)
+	}
+	return nil
+}
+
+// pathLabel names where readPathOrStdin read path from.
+func pathLabel(path string) string {
+	if path == "-" {
+		return "stdin"
+	}
+	return path
 }
 
 // terminalSecret prompts on stderr and reads a line from a terminal stdin

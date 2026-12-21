@@ -45,23 +45,35 @@ const (
 func secretPath(parts ...string) []string { return append([]string{"agent-secrets"}, parts...) }
 func skillPath(parts ...string) []string  { return append([]string{"agent-skills"}, parts...) }
 
-// envValue is the non-empty value of environment variable name, for flag.
+// secretHint is what to do about a secret value that is not text.
+const secretHint = "agent secrets hold text; re-encode it as UTF-8 or base64 it"
+
+// envValue is the non-empty value of environment variable name, for flag, an
+// agent secret's value.
 func envValue(d deps, flag, name string) (string, error) {
 	value, ok := d.lookupEnv(name)
 	if !ok || value == "" {
 		return "", usageError("%s: the environment variable %s is not set", flag, name)
+	}
+	if err := checkText(flag+": the environment variable "+name, value, secretHint); err != nil {
+		return "", err
 	}
 	return value, nil
 }
 
 // readSecret is a write-only value typed at the terminal without echo, else
 // read from stdin. One trailing newline (from echo or a heredoc) is dropped.
-func readSecret(d deps, what string) (string, error) {
+func readSecret(d deps, what, hint string) (string, error) {
+	source := "typed at the prompt"
 	raw, err := d.readHidden(what)
 	if err == nil && raw == nil {
+		source = "on stdin"
 		raw, err = readPathOrStdin(d, "-", maxSecretBytes)
 	}
 	if err != nil {
+		return "", err
+	}
+	if err := checkText("the "+what+" "+source, string(raw), hint); err != nil {
 		return "", err
 	}
 	value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
@@ -150,7 +162,7 @@ func secretsCommand(d deps) *cobra.Command {
 			if fromEnv != "" {
 				value, err = envValue(d, "--from-env", fromEnv)
 			} else {
-				value, err = readSecret(d, "value of "+args[0])
+				value, err = readSecret(d, "value of "+args[0], secretHint)
 			}
 			if err != nil {
 				return err
@@ -302,6 +314,9 @@ func skillWriteCommand(d deps, use, short, method string, args cobra.PositionalA
 			}
 			content, err := readPathOrStdin(d, file, maxSkillBytes)
 			if err != nil {
+				return err
+			}
+			if err := checkText("the SKILL.md from "+pathLabel(file), string(content), "a skill is text; save the file as UTF-8"); err != nil {
 				return err
 			}
 			return workspaceShow(d, c, method, nil, map[string]string{"content": string(content)}, "save agent skill",
@@ -542,7 +557,7 @@ func envCommand(d deps) *cobra.Command {
 			case clearKey:
 				patch["clearModelApiKey"] = true
 			case keyStdin:
-				key, err := readSecret(d, "model API key")
+				key, err := readSecret(d, "model API key", "a model API key is text; copy it again from the provider")
 				if err != nil {
 					return err
 				}

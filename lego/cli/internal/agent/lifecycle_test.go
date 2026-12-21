@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -271,6 +272,115 @@ func TestSecretValuesNeverComeFromArguments(t *testing.T) {
 	}
 	if _, stderr, code := run(t, d, "secrets", "set", "X", "--from-env", "MISSING"); code != exitUsage {
 		t.Fatalf("missing env: exit %d: %s", code, stderr)
+	}
+}
+
+// Text that bex-api would refuse as INVALID_TEXT (not UTF-8, or a NUL) is
+// refused before any request, naming where it came from and the first bad
+// byte and never echoing the value: encoding/json would otherwise send each
+// byte that is not UTF-8 as U+FFFD, and a write-only secret would be stored
+// as a value that cannot work (w8-routine/472).
+func TestTextThatIsNotUTF8IsRefusedBeforeAnyRequest(t *testing.T) {
+	dir := t.TempDir()
+	const front = "---\nname: qa-b5\ndescription: ok\n---\n"
+	b5 := filepath.Join(dir, "b5.md")
+	writeFile(t, b5, front+"\xff\xfe bad utf8\n")
+	latin1 := filepath.Join(dir, "latin1.md")
+	writeFile(t, latin1, "---\nname: x\ndescription: caf\xe9\n---\nbody \xe9\n")
+	task := filepath.Join(dir, "task.txt")
+	writeFile(t, task, "  Fix the caf\xe9 page\n")
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		stdin  string
+		hidden string // typed at the terminal prompt
+		env    map[string]string
+		want   string
+		value  string // what must not be echoed
+	}{
+		{name: "secret on stdin", args: []string{"secrets", "set", "QA_X"}, stdin: "p\xe4ss\n", value: "p\xe4ss",
+			want: "the value of QA_X on stdin is not valid UTF-8 (first bad byte at offset 1): agent secrets hold text; re-encode it as UTF-8 or base64 it"},
+		{name: "secret with a NUL", args: []string{"secrets", "set", "QA_X"}, stdin: "ab\x00cd", value: "ab\x00cd",
+			want: "the value of QA_X on stdin holds a NUL byte (at offset 2)"},
+		{name: "secret at the prompt", args: []string{"secrets", "set", "QA_X"}, hidden: "p\xe4ss", value: "p\xe4ss",
+			want: "the value of QA_X typed at the prompt is not valid UTF-8 (first bad byte at offset 1)"},
+		{name: "secret from env", args: []string{"secrets", "set", "QA_X", "--from-env", "QA_VAR"}, env: map[string]string{"QA_VAR": "p\xe4ss"}, value: "p\xe4ss",
+			want: "--from-env: the environment variable QA_VAR is not valid UTF-8 (first bad byte at offset 1): agent secrets hold text"},
+		{name: "inline secret from env", args: []string{"run", "--secret-from-env", "STRIPE=CI_STRIPE", "task"}, env: map[string]string{"CI_STRIPE": "sk_\xe4"}, value: "sk_\xe4",
+			want: "--secret-from-env STRIPE: the environment variable CI_STRIPE is not valid UTF-8 (first bad byte at offset 3)"},
+		{name: "model key", args: []string{"env", "set", "--model-key-stdin"}, stdin: "sk-\xe4\n", value: "sk-\xe4",
+			want: "the model API key on stdin is not valid UTF-8 (first bad byte at offset 3)"},
+		{name: "skill file", args: []string{"skills", "create", "-f", b5},
+			want: "the SKILL.md from " + b5 + " is not valid UTF-8 (first bad byte at offset " + strconv.Itoa(len(front)) + "): a skill is text; save the file as UTF-8"},
+		{name: "skill update", args: []string{"skills", "update", "x", "-f", latin1}, want: "the SKILL.md from " + latin1 + " is not valid UTF-8 (first bad byte at offset 28)"},
+		{name: "skill on stdin", args: []string{"skills", "create", "-f", "-"}, stdin: "---\nname: x\n---\na\x00b", want: "the SKILL.md from stdin holds a NUL byte (at offset 17)"},
+		{name: "prompt file", args: []string{"run", "-f", task}, want: "the prompt from " + task + " is not valid UTF-8 (first bad byte at offset 13): a prompt is text; re-encode it as UTF-8"},
+		{name: "prompt on stdin", args: []string{"send", "ags-s1", "-f", "-"}, stdin: "more\x00", want: "the prompt from stdin holds a NUL byte (at offset 4)"},
+		{name: "prompt words", args: []string{"run", "Fix", "caf\xe9"}, want: "the prompt given as arguments is not valid UTF-8 (first bad byte at offset 7)"},
+		{name: "automation task", args: []string{"automations", "create", "--name", "x", "--every", "day", "caf\xe9"},
+			want: "the prompt given as arguments is not valid UTF-8 (first bad byte at offset 3)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRouteFake(t, map[string]http.HandlerFunc{"/": answer(http.StatusInternalServerError, map[string]any{"message": "no request was expected"})})
+			d := f.deps()
+			d.stdin = strings.NewReader(tc.stdin)
+			if tc.hidden != "" {
+				d.readHidden = func(string) ([]byte, error) { return []byte(tc.hidden), nil }
+			}
+			d.lookupEnv = func(name string) (string, bool) { v, ok := tc.env[name]; return v, ok }
+			stdout, stderr, code := run(t, d, tc.args...)
+			if code != exitUsage || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("exit %d, stderr %q; want exit 2 with %q", code, stderr, tc.want)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("a refused command sent %d request(s): %+v", len(f.calls), f.calls)
+			}
+			if tc.value != "" && (strings.Contains(stdout+stderr, tc.value) || strings.Contains(stdout+stderr, "\ufffd")) {
+				t.Fatalf("the value was echoed: %q", stdout+stderr)
+			}
+		})
+	}
+}
+
+// Valid UTF-8, a U+FFFD the input really holds included, reaches the API byte
+// for byte from every reader the check guards.
+func TestUTF8TextIsSentByteForByte(t *testing.T) {
+	const text = "Unicode: héllo — 日本 ✓ \ufffd"
+	f := newRouteFake(t, map[string]http.HandlerFunc{
+		"PUT /v1/agent-secrets/{name}": answer(http.StatusOK, map[string]any{"name": "QA_X"}),
+		"POST /v1/agent-skills":        answer(http.StatusCreated, map[string]any{"name": "x", "version": 1}),
+	})
+	d := f.deps()
+	d.stdin = strings.NewReader(text + "\n")
+	if _, stderr, code := run(t, d, "secrets", "set", "QA_X"); code != 0 || f.only(t).body["value"] != text {
+		t.Fatalf("secret on stdin: exit %d, %s, body %v", code, stderr, f.calls)
+	}
+	f.calls = nil
+	d.lookupEnv = func(name string) (string, bool) { return text, name == "QA_VAR" }
+	if _, stderr, code := run(t, d, "secrets", "set", "QA_X", "--from-env", "QA_VAR"); code != 0 || f.only(t).body["value"] != text {
+		t.Fatalf("secret from env: exit %d, %s, body %v", code, stderr, f.calls)
+	}
+	f.calls = nil
+	skill := filepath.Join(t.TempDir(), "SKILL.md")
+	writeFile(t, skill, "---\nname: x\ndescription: café\n---\n"+text+"\n")
+	if _, stderr, code := run(t, d, "skills", "create", "-f", skill); code != 0 || f.only(t).body["content"] != "---\nname: x\ndescription: café\n---\n"+text+"\n" {
+		t.Fatalf("skill: exit %d, %s, body %v", code, stderr, f.calls)
+	}
+
+	sessions := newFakeAPI(t)
+	td := sessions.deps(t)
+	td.stdin = strings.NewReader(text + "\n")
+	if _, stderr, code := run(t, td.deps, "run", "-f", "-"); code != 0 {
+		t.Fatalf("prompt on stdin: exit %d: %s", code, stderr)
+	}
+	if _, stderr, code := run(t, td.deps, "run", "Unicode:", "héllo", "—", "日本", "✓", "\ufffd"); code != 0 {
+		t.Fatalf("prompt words: exit %d: %s", code, stderr)
+	}
+	for i, c := range sessions.creates {
+		var body createRequest
+		if err := json.Unmarshal(c.body, &body); err != nil || body.AgentConfig.Task != text {
+			t.Fatalf("create %d task = %q (%v), want %q", i, body.AgentConfig.Task, err, text)
+		}
 	}
 }
 

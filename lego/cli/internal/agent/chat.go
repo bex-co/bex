@@ -380,6 +380,10 @@ func (ch *chatState) input(line string) (moved bool, err error) {
 	case ch.readOnly:
 		ch.say("read-only: messages are not sent (attach without --read-only to steer)")
 	default:
+		if problem := textProblem(line); problem != "" {
+			ch.say("not sent: the message %s; %s", problem, promptHint)
+			return false, nil
+		}
 		return ch.send(line)
 	}
 	return false, err

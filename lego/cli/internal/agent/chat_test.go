@@ -608,6 +608,28 @@ func TestChatSaysWhyAMessageWasNotSent(t *testing.T) {
 	}
 }
 
+// A typed line that is not UTF-8 (a Latin-1 terminal) is not sent as U+FFFD:
+// the chat says why and goes on (w8-routine/472).
+func TestChatDoesNotSendALineThatIsNotUTF8(t *testing.T) {
+	f := newChatFake(t)
+	typed, wait := chatRun(t, f, "ags-chat1")
+	<-f.streaming
+	typeLines(t, typed, "Fix the caf\xe9 page", "Update the docs")
+	f.waitQueued(t, 1)
+	_ = typed.Close()
+	stdout, _, code := wait()
+	if code != 0 {
+		t.Fatalf("exit %d: a refused line must not end the chat", code)
+	}
+	mustContain(t, stdout, "not sent: the message is not valid UTF-8 (first bad byte at offset 11); a prompt is text; re-encode it as UTF-8")
+	f.mu.Lock()
+	sent := len(f.sent)
+	f.mu.Unlock()
+	if got := f.queuedPrompts(); sent != 1 || !slices.Equal(got, []string{"Update the docs"}) {
+		t.Fatalf("%d sends, queue %q: want only the UTF-8 line sent", sent, got)
+	}
+}
+
 // ADR047 D12: a reattached chat lists what is still queued, next first.
 func TestChatListsTheQueuedMessagesOnAttach(t *testing.T) {
 	f := newChatFake(t)
