@@ -831,6 +831,16 @@ const deDatabases: Record<string, TranslationEntry> = {
     message: "Externer Verbindungs-String",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "Interner Verbindungs-String, Lesereplikat {name}",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "Externer Verbindungs-String, Lesereplikat {name}",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "psql-Befehl",
     description: "Connection-info field label (ready-to-run psql command)",

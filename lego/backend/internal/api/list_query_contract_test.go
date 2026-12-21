@@ -37,7 +37,6 @@ import (
 var listQueryOmissions = map[string]map[string]string{
 	"list-services":      {"includePreviews": "ADR018: bex has no preview services"},
 	"list-build-sources": {"includePreviews": "ADR018: bex has no preview services"},
-	"list-postgres":      {"includeReplicas": "ADR018: read replicas are not exposed as separate list records"},
 }
 
 // listExtensionSingles are bex query extensions on a served list that share a

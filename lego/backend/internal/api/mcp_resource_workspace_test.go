@@ -435,6 +435,8 @@ func TestMCPMetricsResourceNothingViewableHoldsAnswersRendersSentence(t *testing
 		{"a typed value that is no id", person, first.ID, "srv-nope", nil},
 		{"a bex id of another kind", person, first.ID, ids.New(ids.Environment), nil},
 		{"a read replica of a Postgres nothing holds", person, first.ID, ids.New(ids.Postgres) + "-ro-replica", nil},
+		// w5/m1055: a replica id is a resource only while its Postgres declares it.
+		{"a read replica its Postgres does not declare", person, second.ID, secondPostgresID + "-ro-undeclared", nil},
 		{"a padded id, named as given", person, first.ID, " " + ids.New(ids.Service) + " ", nil},
 		{"held where the caller is no member", solo, first.ID, secondServiceID, nil},
 		{"held where an API key does not reach", keyOf("key-1"), first.ID, secondPostgresID, nil},

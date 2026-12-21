@@ -514,6 +514,13 @@ type DatabaseReadReplica struct {
 	// readReplicaStatuses array.
 	// +required
 	Name string `json:"name"`
+	// RestartedAt is an RFC3339 timestamp stamped by
+	// POST /v1/postgres/{replicaId}/restart to trigger a rolling restart of
+	// only this replica's CNPG Cluster without restarting the primary or
+	// sibling replicas (w5/m1055). The operator applies the newer of
+	// Database.spec.restartedAt and this timestamp onto the replica Cluster.
+	// +optional
+	RestartedAt string `json:"restartedAt,omitempty"`
 }
 
 // DatabaseUser is an additional managed PostgreSQL login role on a Database.

@@ -506,6 +506,41 @@ func applyBlueprintDatabaseSpecForTest(dst *appv1alpha1.DatabaseSpec, want appv1
 	return changed, err
 }
 
+// A replica restarted on its own carries a restart stamp the Blueprint cannot
+// name (w5/m1055). Declaring the same replicas again changes nothing, and a
+// changed set keeps the stamp of every replica it keeps, so a sync never
+// restarts a replica it leaves in place.
+func TestBlueprintReadReplicasKeepTheirRestartStamps(t *testing.T) {
+	const stamp = "2026-12-21T10:00:00.5Z"
+	fields := map[string]BlueprintField{"readReplicas": {}}
+	dst := appv1alpha1.DatabaseSpec{
+		Plan:         "basic-1gb",
+		StorageGB:    10,
+		RestartedAt:  "2026-12-20T10:00:00Z",
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a", RestartedAt: stamp}, {Name: "b"}},
+	}
+	changed, err := applyBlueprintDatabaseSpecForTest(&dst, appv1alpha1.DatabaseSpec{
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}},
+	}, fields)
+	if err != nil || changed {
+		t.Fatalf("re-declaring the same replicas = changed %t, %v; want no change", changed, err)
+	}
+	if got := dst.ReadReplicas[0].RestartedAt; got != stamp {
+		t.Fatalf("replica a's restart stamp = %q, want %q", got, stamp)
+	}
+
+	changed, err = applyBlueprintDatabaseSpecForTest(&dst, appv1alpha1.DatabaseSpec{
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "c"}},
+	}, fields)
+	if err != nil || !changed {
+		t.Fatalf("replacing replica b = changed %t, %v; want a change", changed, err)
+	}
+	want := []appv1alpha1.DatabaseReadReplica{{Name: "a", RestartedAt: stamp}, {Name: "c"}}
+	if !slices.Equal(dst.ReadReplicas, want) {
+		t.Fatalf("replicas = %+v, want %+v", dst.ReadReplicas, want)
+	}
+}
+
 // A Dockerfile-built service switched to the buildpack spelling (runtime
 // docker beside x-bex.builder buildpack) changes the build strategy, but
 // neither half alone does: the runtime probe still reads a Dockerfile build

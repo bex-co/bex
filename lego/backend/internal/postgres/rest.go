@@ -97,8 +97,34 @@ func environmentPublicIDs(q url.Values) []string {
 	return envIDs
 }
 
+// parseIncludeReplicas parses GET /v1/postgres' boolean includeReplicas query
+// parameter (Render's includeReplicasParam: default true). Malformed or
+// repeated values return a named 400 without echoing caller input.
+func parseIncludeReplicas(q url.Values) (bool, error) {
+	if !q.Has("includeReplicas") {
+		return true, nil
+	}
+	if vals := q["includeReplicas"]; len(vals) == 1 {
+		switch strings.TrimSpace(vals[0]) {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+	}
+	return false, core.NewBadRequestError(
+		"INVALID_INCLUDE_REPLICAS",
+		"includeReplicas must be true or false",
+		map[string]any{"field": "includeReplicas"},
+	)
+}
+
 func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	q := u.Query()
+	includeReplicas, err := parseIncludeReplicas(q)
+	if err != nil {
+		return nil, err
+	}
 	// name filters by exact name, OR'd across repeated ?name= values (Render's
 	// documented "Filter by name" — the official CLI resolves a bare name/id
 	// argument to a database id by calling this with ?name=, and requires it to
@@ -132,7 +158,8 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 		return nil, err
 	}
 	return func(p PostgresView) bool {
-		return (len(names) == 0 || slices.Contains(names, p.Name) || slices.Contains(names, p.ID)) &&
+		return (includeReplicas || p.Role != RoleReplica) &&
+			(len(names) == 0 || slices.Contains(names, p.Name) || slices.Contains(names, p.ID)) &&
 			(len(envIDs) == 0 || slices.Contains(envIDs, p.EnvironmentID)) &&
 			(len(regions) == 0 || slices.Contains(regions, p.Region)) &&
 			(len(suspended) == 0 || slices.Contains(suspended, p.Suspended)) &&
@@ -193,7 +220,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		owners := core.EnvironmentOwners(r.Context(), core.QueryList(q, "ownerId"), environmentPublicIDs(q), s.EnvironmentWorkspace)
-		out, err := core.ListForCaller(r.Context(), s.Base, owners, s.ListPostgres)
+		out, err := core.ListForCaller(r.Context(), s.Base, owners, func(ctx context.Context, ownerID string) ([]PostgresView, error) {
+			return s.listPostgres(ctx, ownerID, true)
+		})
 		if err != nil {
 			return nil, err
 		}

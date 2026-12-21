@@ -625,7 +625,8 @@ func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments js
 // where the caller cannot view (a non-member of the named workspace included),
 // and a bex id of any other kind, which Render's discovery looks up as a
 // service, a Postgres and a Key Value and finds as none. A read replica's id
-// is its Postgres's. Any other non-blank value is a name the named workspace
+// is held where its Postgres is, while that Postgres declares the replica
+// (w5/m1055). Any other non-blank value is a name the named workspace
 // resolves, a bex extension: a non-member of the named workspace gets the same
 // sentence here, and a member's call runs get_metrics with WithNamedWorkspace
 // so an unresolved name answers Render's sentence there (w37/025) while a
@@ -635,9 +636,6 @@ func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID
 	id := strings.TrimSpace(resourceID)
 	if id == "" {
 		return nil
-	}
-	if primary, _, replica := core.SplitReadReplicaID(id); replica {
-		id = primary
 	}
 	owner, err := o.workspaceOf(ctx, "resourceId", id)
 	_, isID := ids.KindOf(id)
@@ -731,7 +729,7 @@ func (o mcpWorkspaceGate) inferredWorkspace(ctx context.Context, arguments json.
 		lookup mcpOwnerLookup
 	}{
 		{"serviceId", "service", o.service},
-		{"postgresId", "postgres", o.postgres},
+		{"postgresId", "postgres", o.base.DatabaseWorkspace},
 		{"keyValueId", "key value store", o.base.KeyValueWorkspace},
 		{"blueprintId", "blueprint", o.blueprint},
 	} {
@@ -855,18 +853,11 @@ func (o mcpWorkspaceGate) prefixOwnerLookup(resourceID string) (string, mcpOwner
 	case ids.IsServiceKind(kind):
 		return "service", o.service
 	case kind == ids.Postgres:
-		return "postgres", o.postgres
+		return "postgres", o.base.DatabaseWorkspace
 	case kind == ids.KeyValue:
 		return "key value store", o.base.KeyValueWorkspace
 	}
 	return "", nil
-}
-
-func (o mcpWorkspaceGate) postgres(ctx context.Context, id string) (string, error) {
-	if primary, _, replica := core.SplitReadReplicaID(id); replica {
-		id = primary
-	}
-	return o.base.DatabaseWorkspace(ctx, id)
 }
 
 // workspaceOf reads which workspace holds the resource arg names, as Render's
@@ -880,7 +871,7 @@ func (o mcpWorkspaceGate) workspaceOf(ctx context.Context, arg, id string) (stri
 	case "serviceId":
 		return o.service(ctx, strings.TrimSpace(id))
 	case "postgresId":
-		return o.postgres(ctx, id)
+		return o.base.DatabaseWorkspace(ctx, id)
 	case "keyValueId":
 		return o.base.KeyValueWorkspace(ctx, id)
 	case "blueprintId":

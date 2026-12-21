@@ -45,7 +45,19 @@ export async function fetchConnectionInfo(
           ]
         : [],
     ),
-    readReplicaConnectionStrings: [],
+    readReplicaConnectionStrings: (
+      ci?.readReplicaConnectionStrings ?? []
+    ).flatMap((r) =>
+      r?.name && (r.internalConnectionString || r.externalConnectionString)
+        ? [
+            {
+              name: r.name,
+              internalConnectionString: r.internalConnectionString || null,
+              externalConnectionString: r.externalConnectionString || null,
+            },
+          ]
+        : [],
+    ),
   };
 }
 

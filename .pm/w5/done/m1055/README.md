@@ -1,19 +1,19 @@
 # w5 · m1055 — Addressable Postgres read replicas (`includeReplicas`, replica ID endpoints, `primaryPostgresID`) and Dashboard replica connection strings
 
-**Worker:** worker5 **Goal:** Expose Postgres read replicas as addressable `role: "replica"` resources across REST, GraphQL, and MCP (`includeReplicas`, `GET`/`connection-info`/`restart` by replica ID) and surface direct replica connection strings in the Dashboard. **Status:** todo (t001–t007 implemented and verified on 2026-12-13 but not on `main`: the change is in git stash `loopx/w5/m1055` (`1df6e1a558`) in `/home/tp/projects/bex-w5`, and it conflicts with `main` in 10 files)
+**Worker:** worker5 **Goal:** Expose Postgres read replicas as addressable `role: "replica"` resources across REST, GraphQL, and MCP (`includeReplicas`, `GET`/`connection-info`/`restart` by replica ID) and surface direct replica connection strings in the Dashboard. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Synthesize `role: "replica"` + `primaryPostgresID` views, honor `includeReplicas` (default `true`) on `GET /v1/postgres`, serve `GET /v1/postgres/{replicaId}` and MCP reads, and retire `listQueryOmissions["list-postgres"]["includeReplicas"]` | 1h30m | — |
-| [t002](t002.md) | Support replica IDs on `GET /v1/postgres/{replicaId}/connection-info`, GraphQL `databaseConnectionInfo`, and `POST /v1/postgres/{replicaId}/restart` (restarting only that replica CNPG Cluster; refusing primary-only writes with 400) | 1h15m | t001 |
-| [t003](t003.md) | Wire `readReplicaConnectionStrings` in `use-connection-info.ts` and render per-replica direct Internal and External connection strings in `ConnectionInfoPanel` | 1h | t001 |
-| [t004](t004.md) | Update `docs/ADR018/managed-postgres.md` and `rendertest` conformance / replica lifecycle tests across REST, GraphQL, MCP, and Dashboard | 45m | t002, t003 |
-| [t005](t005.md) | Render parity | 25m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
-| [t008](t008.md) | Closeout | 15m | t006, t007 |
+| [t001](done/t001.md) | Synthesize `role: "replica"` + `primaryPostgresID` views, honor `includeReplicas` (default `true`) on `GET /v1/postgres`, serve `GET /v1/postgres/{replicaId}` and MCP reads, and retire `listQueryOmissions["list-postgres"]["includeReplicas"]` — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Support replica IDs on `GET /v1/postgres/{replicaId}/connection-info`, GraphQL `databaseConnectionInfo`, and `POST /v1/postgres/{replicaId}/restart` (restarting only that replica CNPG Cluster; refusing primary-only writes with 400) — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Wire `readReplicaConnectionStrings` in `use-connection-info.ts` and render per-replica direct Internal and External connection strings in `ConnectionInfoPanel` — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | Update `docs/ADR018/managed-postgres.md` and `rendertest` conformance / replica lifecycle tests across REST, GraphQL, MCP, and Dashboard — **DONE** | 45m | t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t006, t007 |
 
 ## Definition of done
 
@@ -25,7 +25,7 @@
 ## Source + Goal linkage
 
 - **Source:** w5 brainstorm round 20, item 1, verified 2026-12-12 at `origin/main@dcfaac9296` against pinned `lego/backend/internal/api/openapi/render-public-api-1.json` (`list-postgres` `includeReplicasParam` `default: true`, `databaseRole: ["primary", "replica"]`, `postgres.primaryPostgresID`), [Render Read Replicas](https://render.com/docs/postgresql-read-replicas), [Render List Postgres](https://api-docs.render.com/reference/list-postgres), `lego/backend/internal/api/list_query_contract_test.go:40`, `lego/backend/internal/postgres/{service,rest,mcp}.go`, and `dashboard/src/features/databases/hooks/use-connection-info.ts:33`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres ([ADR009](../../../docs/ADR009-postgresql-management.md)); closes the unsigned `includeReplicas` divergence in [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md#ha--failover--read-replicas).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and managed Postgres ([ADR009](../../../../docs/ADR009-postgresql-management.md)); closes the unsigned `includeReplicas` divergence in [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md#ha--failover--read-replicas).
 - **Expected outcome:** Render API, CLI, SDK, and Terraform clients that follow `readReplicas[].id` into `GET`, `connection-info`, and `restart` work instead of receiving `404`, and Dashboard users can reveal and copy direct replica URLs.
 - **Why now:** `w6/m871` already made `<primary>-ro-<name>` addressable on `/v1/metrics/*`, leaving CRUD/connection-info/restart as an unsigned OpenAPI divergence and Dashboard reveal silently dropping already-queried GraphQL replica strings.
 - **Render parity included (`t005`):** Changes REST, GraphQL, MCP, and Dashboard customer-facing Postgres surfaces.
@@ -56,3 +56,23 @@
   3. Re-run the milestone's own tests and the module suites the resume steps above name. Then close the tasks and move the milestone to `done/` as those steps say, run `bash scripts/ship-gates.sh origin/main`, and land.
   4. Once the landing is on `main`, drop the stash: `git stash drop stash@{n}`, with `n` taken from `git stash list` for `loopx/w5/m1055`.
 - **Acceptance:** the milestone's definition of done holds on `main`, and `git stash list` no longer lists `loopx/w5/m1055`.
+
+## Landing 2026-12-21
+
+- **The 2026-12-13 stash landed on current `main`.** `git stash apply 1df6e1a558` conflicted in the 10 files the unblock named. Each resolution keeps what landed since:
+  - the Connections card's pooled URLs (w6/m1096): a replica's direct URLs follow the primary's, then the pooled URLs;
+  - the GraphQL list filters (w2/117) beside `includeReplicas`, and the id-ordered list (w2/121), now sorted in `listPostgres`;
+  - RFC3339Nano restart stamps (w5/m1057): a replica restart is monotonic too, and the operator orders sub-second stamps;
+  - max_connections at a restart a replica takes anyway (w6/m1152), judged on the replica's own effective restart stamp;
+  - MCP workspace inference (w37/023): `DatabaseWorkspace` resolves a replica id only while its Postgres declares the replica.
+- **w5/m1056 and w5/m384** (`access.go`, `recovery.go`) merged without conflict. No exported Postgres verb was added since the stash's base, so the primary-only refusals still cover every write.
+- **Found while reconciling:**
+  - A Blueprint sync that re-declares a Postgres's replicas dropped a replica's restart stamp. It read as a change and restarted the replica again. `keepReplicaRestartStamps` (`lego/backend/internal/apps/blueprint_plan.go`) fixes it, with `TestBlueprintReadReplicasKeepTheirRestartStamps` (fails on the old code).
+  - `findDatabase` answers a replica id without its cluster-wide list (`TestDatabaseWorkspaceResolvesADeclaredReadReplica`, fails on the old code).
+  - The census record excusing GraphQL `databases(includeReplicas:)` is retired.
+- **Parity (t005):** the re-pinned 2026-12-14 OpenAPI still declares `includeReplicasParam` (`default: true`), `databaseRole` and `primaryPostgresID`, and the conformance suite passes against it with no allowlist entry. Render opens a replica at its own dashboard page (`docs/render-artifacts/postgres-dashboard.md`). ADR018 records that as an unsigned divergence owned by [w6/301](../../../w6/301.md).
+- **Checks:**
+  - `cd lego/backend && go test ./...` and `cd dashboard && yarn lint && yarn test` (1141 files) pass.
+  - `cd lego/operator && make lint` reports 0 issues. `make test` passes except three build-cache envtest specs (`build_cache_envtest_test.go:192`, `:212`, `build_failure_policy_envtest_test.go:125`). They fail the same way on a clean export of `main` on this host and pass in CI's `test (operator)`, so this change did not cause them.
+  - `/simplify` shares one replica host and connection-string helper between the primary and replica paths.
+- No step of the definition of done needs production.

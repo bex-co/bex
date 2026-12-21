@@ -1482,6 +1482,7 @@ type Database {
   passwordEncryption: String
   plan: String
   poolerEnabled: Boolean
+  primaryPostgresID: String
   projectId: String
   public: Boolean
   readReplicas: [ReadReplicaView]
@@ -3154,7 +3155,7 @@ type Query {
   databaseTableScans(id: String!): [DatabaseTableScan]
   databaseTopQueries(id: String!): [DatabaseTopQuery]
   databaseUsers(id: String!): [DatabaseUser]
-  databases(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], updatedAfter: String, updatedBefore: String): [Database]
+  databases(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], includeReplicas: Boolean, limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], updatedAfter: String, updatedBefore: String): [Database]
   datastoreMetrics(query: DatastoreMetricsQueryInput!): [MetricSeries]
   defaultDataCenter: DataCenter!
   deploy(deployId: String!, serviceId: String!): Deploy

@@ -396,7 +396,7 @@ func TestAReadReplicaTakesThePrimarysPreloadOnlyOnItsOwnOperand(t *testing.T) {
 	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "operand-keep", Namespace: "default", UID: "owned-db"}, Spec: appv1alpha1.DatabaseSpec{Plan: "free"}}
 	r := databaseStorageFixture(t, db, 1)
 	upstream := readReplicaSource{settled: true, major: "16", spec: primary()}
-	replica, _, held, err := r.reconcileReadReplicaCluster(context.Background(), db, "r1", upstream)
+	replica, _, held, err := r.reconcileReadReplicaCluster(context.Background(), db, appv1alpha1.DatabaseReadReplica{Name: "r1"}, upstream)
 	if err != nil || held {
 		t.Fatalf("upstream replica: held %v err %v", held, err)
 	}
@@ -410,7 +410,7 @@ func TestAReadReplicaTakesThePrimarysPreloadOnlyOnItsOwnOperand(t *testing.T) {
 	}
 	replicaPass := func(name string) (bool, string, string) {
 		t.Helper()
-		cluster, _, held, err := r.reconcileReadReplicaCluster(context.Background(), db, name, adopted)
+		cluster, _, held, err := r.reconcileReadReplicaCluster(context.Background(), db, appv1alpha1.DatabaseReadReplica{Name: name}, adopted)
 		if err != nil {
 			t.Fatal(err)
 		}

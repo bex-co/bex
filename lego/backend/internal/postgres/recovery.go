@@ -482,7 +482,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			return PostgresView{}, err
 		}
 	}
-	src, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	src, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
@@ -1080,7 +1080,7 @@ func checkExportPreconditions(d *appv1alpha1.Database, name string) (map[string]
 // never handles dump bytes. Render permits only one in-progress export per DB.
 func (s *Service) CreateExport(ctx context.Context, name string) (ExportView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanOperate, name)
 	if err != nil {
 		return ExportView{}, err
 	}

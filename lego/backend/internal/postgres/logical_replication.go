@@ -183,6 +183,16 @@ type logicalReplicationChange struct {
 // the platform's own action on a workspace's request, so it carries no
 // caller authorization: the caller is the cluster-internal bearer.
 func (s *Service) SetLogicalReplication(ctx context.Context, req LogicalReplicationRequest) (LogicalReplicationResult, error) {
+	if primaryID, replicaName, ok := core.SplitReadReplicaID(req.Database); ok {
+		d, err := s.findDatabaseByID(ctx, primaryID)
+		if err != nil {
+			return LogicalReplicationResult{}, err
+		}
+		if !core.HasReadReplica(d, replicaName) {
+			return LogicalReplicationResult{}, core.NotFound("Postgres")
+		}
+		return LogicalReplicationResult{}, replicaPrimaryOnlyError(d.Name, req.Database)
+	}
 	d, err := s.findDatabaseByID(ctx, req.Database)
 	if err != nil {
 		return LogicalReplicationResult{}, err

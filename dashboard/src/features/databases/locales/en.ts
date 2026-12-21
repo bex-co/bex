@@ -826,6 +826,16 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "External connection string",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "Internal connection string, read replica {name}",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "External connection string, read replica {name}",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "psql command",
     description: "Connection-info field label (ready-to-run psql command)",

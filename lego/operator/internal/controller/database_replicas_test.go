@@ -729,3 +729,105 @@ func TestFailoverSwitchoverPreservesRetryabilityAndSkipsDuringUpgrade(t *testing
 		t.Fatalf("targetPrimary = %q, want dpg-ha-fo-2", tp)
 	}
 }
+
+// TestPerReplicaRestartTargetsOnlyThatReplicaCluster (w5/m1055): stamping
+// spec.readReplicas[i].restartedAt applies cnpg.io/restartedAt only to that
+// replica's CNPG Cluster without modifying the primary or sibling replicas,
+// while a newer Database.spec.restartedAt still reaches every replica.
+func TestPerReplicaRestartTargetsOnlyThatReplicaCluster(t *testing.T) {
+	ctx := context.Background()
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a", UID: "db-uid"},
+		Spec: appv1alpha1.DatabaseSpec{
+			Plan: "basic-1gb", StorageGB: 10,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}},
+		},
+	}
+	r, cl := replicaFixture(t, db)
+	primary := replicaPrimary(t, db, 1, 18)
+	plan, _ := resolvePlan(db.Spec)
+	reconcile := func() {
+		t.Helper()
+		state, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.updateExternalAddressStatus(db, state)
+	}
+
+	reconcile()
+	nameA := appv1alpha1.ReadReplicaClusterName(db.Name, "a")
+	nameB := appv1alpha1.ReadReplicaClusterName(db.Name, "b")
+	bBefore, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameB)
+
+	// Per-replica restart on a alone: only a gets cnpg.io/restartedAt.
+	const t1 = "2026-12-12T10:00:00Z"
+	db.Spec.ReadReplicas[0].RestartedAt = t1
+	reconcile()
+	aAfter, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameA)
+	bAfter, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameB)
+	if got := aAfter.GetAnnotations()[restartAnnotation]; got != t1 {
+		t.Errorf("replica a restart annotation = %q, want %q", got, t1)
+	}
+	if got := bAfter.GetAnnotations()[restartAnnotation]; got != "" {
+		t.Errorf("sibling replica b restart annotation = %q, want empty", got)
+	}
+	if bAfter.GetResourceVersion() != bBefore.GetResourceVersion() {
+		t.Errorf("restarting replica a modified sibling replica b")
+	}
+	if got := primary.GetAnnotations()[restartAnnotation]; got != "" {
+		t.Errorf("restarting replica a modified primary restart annotation: %q", got)
+	}
+
+	// Primary-wide restart newer than t1 reaches both replicas.
+	const t2 = "2026-12-12T11:00:00Z"
+	db.Spec.RestartedAt = t2
+	reconcile()
+	for _, name := range []string{nameA, nameB} {
+		c, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, name)
+		if got := c.GetAnnotations()[restartAnnotation]; got != t2 {
+			t.Errorf("replica cluster %s restart annotation after primary restart = %q, want %q", name, got, t2)
+		}
+	}
+
+	// A newer per-replica restart on a moves only a to t3; b stays on t2.
+	const t3 = "2026-12-12T12:00:00Z"
+	bAtT2, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameB)
+	db.Spec.ReadReplicas[0].RestartedAt = t3
+	reconcile()
+	aAtT3, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameA)
+	bAfterT3, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, nameB)
+	if got := aAtT3.GetAnnotations()[restartAnnotation]; got != t3 {
+		t.Errorf("replica a restart annotation = %q, want %q", got, t3)
+	}
+	if got := bAfterT3.GetAnnotations()[restartAnnotation]; got != t2 || bAfterT3.GetResourceVersion() != bAtT2.GetResourceVersion() {
+		t.Errorf("sibling replica b changed on replica a restart: ann=%q rv=%s vs %s", got, bAfterT3.GetResourceVersion(), bAtT2.GetResourceVersion())
+	}
+}
+
+func TestEffectiveReplicaRestartedAt(t *testing.T) {
+	const t1, t2 = "2026-12-12T10:00:00Z", "2026-12-12T11:00:00Z"
+	for _, tc := range []struct {
+		name, primary, replica, want string
+	}{
+		{"neither", "", "", ""},
+		{"primary only", t1, "", t1},
+		{"replica only", "", t1, t1},
+		{"replica newer", t1, t2, t2},
+		{"primary newer", t2, t1, t2},
+		{"equal", t1, t1, t1},
+		{"malformed primary", "bad", t1, t1},
+		{"malformed replica", t1, "bad", t1},
+		// Restart stamps are RFC3339Nano (w5/m1057): back-to-back restarts
+		// within one second still order.
+		{"sub-second replica newer", "2026-12-12T10:00:00.1Z", "2026-12-12T10:00:00.200000001Z", "2026-12-12T10:00:00.200000001Z"},
+		{"sub-second primary newer", "2026-12-12T10:00:00.2Z", "2026-12-12T10:00:00.1Z", "2026-12-12T10:00:00.2Z"},
+		{"whole second against its own fraction", "2026-12-12T10:00:00Z", "2026-12-12T10:00:00.000000001Z", "2026-12-12T10:00:00.000000001Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := effectiveReplicaRestartedAt(tc.primary, tc.replica); got != tc.want {
+				t.Errorf("effectiveReplicaRestartedAt(%q, %q) = %q, want %q", tc.primary, tc.replica, got, tc.want)
+			}
+		})
+	}
+}

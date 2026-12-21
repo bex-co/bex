@@ -825,6 +825,16 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Внешняя строка подключения",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "Внутренняя строка подключения, реплика для чтения {name}",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "Внешняя строка подключения, реплика для чтения {name}",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "Команда psql",
     description: "Connection-info field label (ready-to-run psql command)",

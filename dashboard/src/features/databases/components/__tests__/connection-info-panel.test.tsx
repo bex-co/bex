@@ -67,8 +67,11 @@ describe("ConnectionInfoPanel", () => {
     state.info = {
       password: "pw",
       internalConnectionString: "postgresql://u:pw@h/db",
+      externalConnectionString: "",
       psqlCommand: "psql postgresql://u:pw@h/db",
-    } as ConnectionInfoView;
+      serverCaCertificate: "",
+      readReplicaConnectionStrings: [],
+    };
     rerender(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     expect(screen.getByText("Logical replication")).toBeInTheDocument();
     render(<DatastoreConnectionsPreview kind="postgres" />);
@@ -482,6 +485,198 @@ describe("ConnectionInfoPanel", () => {
       render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
       expect(screen.queryByText(/pooled connection/)).toBeNull();
       expect(screen.queryByText(/Connection pooling is starting/)).toBeNull();
+    });
+  });
+
+  // w5/m1055: direct read-replica connection strings sit in the Connections
+  // card under the same password toggle and copy rules as the primary.
+  describe("read replica direct connection strings", () => {
+    it("renders no replica fields when readReplicaConnectionStrings is empty", () => {
+      state.info = {
+        password: "pw",
+        internalConnectionString: "postgresql://u:pw@db-rw.default:5432/db",
+        externalConnectionString: "",
+        psqlCommand: "PGPASSWORD=pw psql …",
+        serverCaCertificate: "",
+        readReplicaConnectionStrings: [],
+      };
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
+      expect(screen.queryByText(/read replica/i)).toBeNull();
+    });
+
+    it("shows only the internal string for a private read replica and copies the full credentialed URL", async () => {
+      state.info = {
+        password: "s3cretpw",
+        internalConnectionString:
+          "postgresql://u:s3cretpw@db-rw.default:5432/db",
+        externalConnectionString: "",
+        psqlCommand: "PGPASSWORD=s3cretpw psql …",
+        serverCaCertificate: "",
+        readReplicaConnectionStrings: [
+          {
+            name: "analytics",
+            internalConnectionString:
+              "postgresql://u:s3cretpw@db-ro-analytics-ro.default:5432/db",
+            externalConnectionString: null,
+          },
+        ],
+      };
+      const user = userEvent.setup();
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />,
+      );
+
+      expect(
+        screen.getByText("Internal connection string, read replica analytics"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "External connection string, read replica analytics",
+        ),
+      ).toBeNull();
+      expect(container.textContent).not.toContain("s3cretpw");
+      expect(
+        screen.getByText(
+          "postgresql://u:••••••••@db-ro-analytics-ro.default:5432/db",
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", {
+          name: /Copy .*Internal connection string, read replica analytics/,
+        }),
+      );
+      expect(await navigator.clipboard.readText()).toBe(
+        "postgresql://u:s3cretpw@db-ro-analytics-ro.default:5432/db",
+      );
+
+      await user.click(screen.getByRole("button", { name: "Show password" }));
+      expect(
+        screen.getByText(
+          "postgresql://u:s3cretpw@db-ro-analytics-ro.default:5432/db",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("renders internal and external strings for multiple public replicas under the shared password toggle", async () => {
+      state.info = {
+        password: "s3cretpw",
+        internalConnectionString:
+          "postgresql://u:s3cretpw@db-rw.default:5432/db",
+        externalConnectionString:
+          "postgresql://u:s3cretpw@dpg-x.db.bex.co:5432/db",
+        psqlCommand: "PGPASSWORD=s3cretpw psql -h dpg-x.db.bex.co -U u db",
+        serverCaCertificate: "",
+        readReplicaConnectionStrings: [
+          {
+            name: "analytics",
+            internalConnectionString:
+              "postgresql://u:s3cretpw@dpg-x-ro-analytics-ro.default:5432/db",
+            externalConnectionString:
+              "postgresql://u:s3cretpw@dpg-x-ro-analytics.db.bex.co:5432/db",
+          },
+          {
+            name: "reporting",
+            internalConnectionString:
+              "postgresql://u:s3cretpw@dpg-x-ro-reporting-ro.default:5432/db",
+            externalConnectionString:
+              "postgresql://u:s3cretpw@dpg-x-ro-reporting.db.bex.co:5432/db",
+          },
+        ],
+      };
+      const user = userEvent.setup();
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />,
+      );
+
+      for (const name of ["analytics", "reporting"]) {
+        expect(
+          screen.getByText(`Internal connection string, read replica ${name}`),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(`External connection string, read replica ${name}`),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            `postgresql://u:••••••••@dpg-x-ro-${name}-ro.default:5432/db`,
+          ),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            `postgresql://u:••••••••@dpg-x-ro-${name}.db.bex.co:5432/db`,
+          ),
+        ).toBeInTheDocument();
+      }
+      expect(container.textContent).not.toContain("s3cretpw");
+
+      await user.click(
+        screen.getByRole("button", {
+          name: /Copy .*External connection string, read replica reporting/,
+        }),
+      );
+      expect(await navigator.clipboard.readText()).toBe(
+        "postgresql://u:s3cretpw@dpg-x-ro-reporting.db.bex.co:5432/db",
+      );
+
+      await user.click(screen.getByRole("button", { name: "Show password" }));
+      expect(
+        screen.getByText(
+          "postgresql://u:s3cretpw@dpg-x-ro-analytics.db.bex.co:5432/db",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "postgresql://u:s3cretpw@dpg-x-ro-reporting.db.bex.co:5432/db",
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Hide password" }));
+      expect(container.textContent).not.toContain("s3cretpw");
+    });
+
+    // A pooled database lists each replica twice: its direct URL with the
+    // primary's direct strings, then its pooled URL with the pooled ones.
+    it("lists a pooled replica's direct URL before the pooled URLs", () => {
+      state.info = {
+        password: "s3cretpw",
+        internalConnectionString: "postgresql://u:s3cretpw@dpg-x-a:5432/db",
+        externalConnectionString: "",
+        psqlCommand: "PGPASSWORD=s3cretpw psql …",
+        serverCaCertificate: "",
+        internalConnectionPoolString: "postgresql://u:s3cretpw@dpg-x-a:6432/db",
+        externalConnectionPoolString: "",
+        readReplicaConnectionStrings: [
+          {
+            name: "analytics",
+            internalConnectionString:
+              "postgresql://u:s3cretpw@dpg-x-ro-analytics-a:5432/db",
+            externalConnectionString: null,
+          },
+        ],
+        replicaConnectionPoolStrings: [
+          {
+            name: "analytics",
+            internal: "postgresql://u:s3cretpw@dpg-x-ro-analytics-a:6432/db",
+            external: "",
+          },
+        ],
+      };
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled />,
+      );
+      const labels = [
+        "psql command",
+        "Internal connection string, read replica analytics",
+        "Internal pooled connection",
+        "Internal pooled connection, read replica analytics",
+      ].map((label) => screen.getByText(label));
+      for (let i = 1; i < labels.length; i++) {
+        expect(
+          labels[i - 1].compareDocumentPosition(labels[i]) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      expect(container.textContent).not.toContain("s3cretpw");
     });
   });
 });

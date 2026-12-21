@@ -145,10 +145,18 @@ func (b *Base) ServiceWorkspace(ctx context.Context, id string) (string, error) 
 }
 
 // DatabaseWorkspace is ServiceWorkspace for the Postgres whose id (its CR
-// name) is id.
+// name) is id, or whose read replica id is "<primary>-ro-<name>" when that
+// replica is declared on the primary's spec (w5/m1055).
 func (b *Base) DatabaseWorkspace(ctx context.Context, id string) (string, error) {
 	if b == nil || b.Client == nil {
 		return "", nil
+	}
+	if primary, replica, ok := SplitReadReplicaID(id); ok {
+		d, err := b.findDatabase(ctx, primary)
+		if err == nil && !HasReadReplica(d, replica) {
+			return "", nil
+		}
+		return foundWorkspace(d, err)
 	}
 	return foundWorkspace(b.findDatabase(ctx, id))
 }

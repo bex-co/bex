@@ -802,6 +802,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "外部连接字符串",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "内部连接字符串(只读副本 {name})",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "外部连接字符串(只读副本 {name})",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "psql 命令",
     description: "Connection-info field label (ready-to-run psql command)",

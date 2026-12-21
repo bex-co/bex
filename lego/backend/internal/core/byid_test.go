@@ -20,6 +20,14 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestScopeByID pins the by-id routing contract (w4/m172, w5/m115): it only
@@ -113,5 +121,37 @@ func TestScopeByVisibleID(t *testing.T) {
 	}
 	if ctx, err := b.ScopeByVisibleID(eve, "", inB); err != nil || NamedWorkspace(ctx) != "" {
 		t.Errorf("non-member: %q %v; want the default path", NamedWorkspace(ctx), err)
+	}
+}
+
+// A read replica's id resolves to its Postgres's workspace while the Postgres
+// declares that replica, and to none otherwise. No Database carries a replica
+// id as its name, so neither lookup lists every Database in the cluster
+// (w5/m1055).
+func TestDatabaseWorkspaceResolvesADeclaredReadReplica(t *testing.T) {
+	primary := ids.New(ids.Postgres)
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{
+		Name: primary, Namespace: "default", Labels: map[string]string{LabelTenant: "tea-a"},
+	}, Spec: appv1alpha1.DatabaseSpec{ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "east"}}}}
+	cl := interceptor.NewClient(fakeAppClient(db).(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*appv1alpha1.DatabaseList); ok {
+				t.Error("a replica id listed every Database")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	b := &Base{Client: cl, Namespace: "default"}
+	ctx := context.Background()
+	for _, tc := range []struct{ id, want string }{
+		{ReadReplicaID(primary, "east"), "tea-a"},
+		{ReadReplicaID(primary, "west"), ""},
+	} {
+		if got, err := b.DatabaseWorkspace(ctx, tc.id); err != nil || got != tc.want {
+			t.Errorf("DatabaseWorkspace(%s) = %q, %v; want %q", tc.id, got, err, tc.want)
+		}
+	}
+	if _, err := b.findDatabase(ctx, ReadReplicaID(primary, "east")); !apierrors.IsNotFound(err) {
+		t.Errorf("findDatabase(replica id) = %v, want NotFound", err)
 	}
 }

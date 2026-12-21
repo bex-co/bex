@@ -273,7 +273,7 @@ func (s *Service) CreateCredential(ctx context.Context, name, username string) (
 
 func (s *Service) createUser(ctx context.Context, name, field, role string, asDefault bool) (CreateUserResult, *appv1alpha1.Database, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return CreateUserResult{}, nil, err
 	}
@@ -401,7 +401,7 @@ func (s *Service) authorizeCredentialDelete(ctx context.Context, name string) (c
 		return ctx, nil, err
 	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return ctx, nil, err
 	}

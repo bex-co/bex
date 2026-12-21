@@ -72,6 +72,65 @@ describe("useConnectionInfo", () => {
     expect(arg.fetchPolicy).toBe("network-only");
     expect(arg.variables).toEqual({ id: "db" });
     expect(result.current.info?.password).toBe("s3cret");
+    expect(result.current.info?.readReplicaConnectionStrings).toEqual([]);
+  });
+
+  it("maps readReplicaConnectionStrings for public, private, and multi-replica databases", async () => {
+    mockQuery.mockResolvedValue({
+      data: {
+        databaseConnectionInfo: {
+          __typename: "PostgresConnectionInfo",
+          password: "s3cret",
+          internalConnectionString:
+            "postgresql://u:s3cret@db-rw.default:5432/db",
+          externalConnectionString:
+            "postgresql://u:s3cret@db.db.bex.co:5432/db",
+          psqlCommand: "PGPASSWORD=s3cret psql …",
+          readReplicaConnectionStrings: [
+            {
+              name: "analytics",
+              internalConnectionString:
+                "postgresql://u:s3cret@db-ro-analytics-ro.default:5432/db",
+              externalConnectionString:
+                "postgresql://u:s3cret@db-ro-analytics.db.bex.co:5432/db",
+            },
+            {
+              name: "reporting",
+              internalConnectionString:
+                "postgresql://u:s3cret@db-ro-reporting-ro.default:5432/db",
+              externalConnectionString: "",
+            },
+            {
+              name: "provisioning",
+              internalConnectionString: "",
+              externalConnectionString: "",
+            },
+            null,
+          ],
+        },
+      },
+    });
+
+    const { result } = renderHook(() => useConnectionInfo("db"));
+    await act(async () => {
+      await result.current.reveal();
+    });
+
+    expect(result.current.info?.readReplicaConnectionStrings).toEqual([
+      {
+        name: "analytics",
+        internalConnectionString:
+          "postgresql://u:s3cret@db-ro-analytics-ro.default:5432/db",
+        externalConnectionString:
+          "postgresql://u:s3cret@db-ro-analytics.db.bex.co:5432/db",
+      },
+      {
+        name: "reporting",
+        internalConnectionString:
+          "postgresql://u:s3cret@db-ro-reporting-ro.default:5432/db",
+        externalConnectionString: null,
+      },
+    ]);
   });
 
   // w6/m458, w6/m467, w6/m1096: Render pools every read replica of a pooled

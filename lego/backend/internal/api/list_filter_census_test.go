@@ -1309,8 +1309,6 @@ var censusUndeclared = censusRecords(
 		[]string{"createdAfter", "createdBefore", "environmentId", "limit", "name", "region", "updatedAfter", "updatedBefore"}},
 	censusRecord{"list-postgres", "MCP list_postgres_instances", "Render's list_postgres_instances declares workspaceId only",
 		[]string{"createdAfter", "createdBefore", "environmentId", "includeReplicas", "limit", "name", "region", "suspended", "updatedAfter", "updatedBefore"}},
-	censusRecord{"list-postgres", "GraphQL databases", "bex has no read replicas, so REST ignores includeReplicas too",
-		[]string{"includeReplicas"}},
 	censusRecord{"list-services", "MCP list_services", "Render's list_services declares includePreviews, mode, type and workspaceId only",
 		[]string{"createdAfter", "createdBefore", "env", "environmentId", "limit", "name", "region", "suspended", "updatedAfter", "updatedBefore"}},
 	censusRecord{"list-services", "GraphQL services", "bex has no preview services (.pm/DO_NOT_DO.md), so either value lists the same",

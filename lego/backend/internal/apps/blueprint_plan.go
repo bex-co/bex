@@ -131,6 +131,20 @@ func canonicalSlice[T any](values []T) []T {
 	return slices.Clone(values)
 }
 
+// keepReplicaRestartStamps is the declared replicas, each keeping the restart
+// stamp a replica of its name already carries (w5/m1055). A Blueprint names
+// replicas only, and dropping a stamp would fall back to the primary's older
+// one, read as a change, and restart that replica.
+func keepReplicaRestartStamps(current, want []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
+	out := canonicalSlice(want)
+	for i := range out {
+		if j := slices.IndexFunc(current, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == out[i].Name }); j >= 0 {
+			out[i].RestartedAt = current[j].RestartedAt
+		}
+	}
+	return out
+}
+
 // applyBlueprintCommand retains an unchanged cron StartCommand fallback.
 // Promoting it to Command would replace a native image's baked-in command
 // with a runtime shell override, even when the command text is identical. A
@@ -764,7 +778,7 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 		dst.Public = len(want.IPAllowList) > 0
 	}
 	if present("readReplicas") {
-		dst.ReadReplicas = canonicalSlice(want.ReadReplicas)
+		dst.ReadReplicas = keepReplicaRestartStamps(dst.ReadReplicas, want.ReadReplicas)
 	}
 	if present("highAvailability") {
 		dst.HighAvailability = want.HighAvailability

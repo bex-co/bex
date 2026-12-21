@@ -65,6 +65,7 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"suspended":             gqlutil.StrField(func(v PostgresView) any { return v.Suspended }),
 		"suspenders":            gqlutil.StrsField(func(v PostgresView) any { return v.Suspenders }),
 		"role":                  gqlutil.StrField(func(v PostgresView) any { return v.Role }),
+		"primaryPostgresID":     gqlutil.OptionalStrField(func(v PostgresView) any { return v.PrimaryPostgresID }),
 		"createdAt":             gqlutil.StrField(func(v PostgresView) any { return v.CreatedAt }),
 		"updatedAt":             gqlutil.StrField(func(v PostgresView) any { return v.UpdatedAt }),
 		// expiresAt: Render's free-database expiry, null for a paid plan (w8/m126).
@@ -595,12 +596,16 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Args: gqlutil.DatastoreFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
 				// ownerId mirrors Render's REST/MCP databases list filter (w6/m2/t004).
 				"ownerId": gqlutil.Arg(graphql.String),
+				// includeReplicas optionally includes synthesized role="replica"
+				// rows beside primaries; defaults to false so existing Dashboard
+				// primary tables do not duplicate replica rows (w5/m1055).
+				"includeReplicas": gqlutil.Arg(graphql.Boolean),
 				// cursor/limit are bex's paged twin of this top-level dashboard list.
 				// The result remains [Database], so existing dashboard selections stay valid.
 			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				ownerID := gqlutil.Str(p.Args, "ownerId")
-				out, err := s.ListPostgres(p.Context, ownerID)
+				out, err := s.listPostgres(p.Context, ownerID, gqlutil.Bool(p.Args, "includeReplicas"))
 				if err != nil {
 					return nil, err
 				}

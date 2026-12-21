@@ -825,6 +825,16 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "外部接続文字列",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "内部接続文字列(リードレプリカ {name})",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "外部接続文字列(リードレプリカ {name})",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "psql コマンド",
     description: "Connection-info field label (ready-to-run psql command)",

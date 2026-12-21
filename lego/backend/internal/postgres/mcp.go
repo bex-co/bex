@@ -156,7 +156,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "List Postgres instances",
 		Description: "List all managed Postgres databases in a workspace with their status.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listPostgresArgs) (*mcp.CallToolResult, any, error) {
-		list, err := s.ListPostgres(ctx, core.NamedWorkspace(ctx))
+		list, err := s.listPostgres(ctx, core.NamedWorkspace(ctx), true)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -359,7 +359,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "restart_postgres",
 		Title:       "Restart Postgres instance",
-		Description: "Restart a managed Postgres database (rolling restart of the primary). bex extension over Render's MCP.",
+		Description: "Restart a managed Postgres database (rolling restart of the primary, or of a single read replica when given its replica id). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Restart(ctx, in.PostgresID)
 		if err != nil {

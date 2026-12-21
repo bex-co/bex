@@ -248,7 +248,7 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 		// A public database's replicas serve the primary's one certificate.
 		digests := map[string]string{}
 		for _, replica := range db.Spec.ReadReplicas {
-			cluster, ready, preloadHeld, err := r.reconcileReadReplicaCluster(ctx, db, replica.Name, src)
+			cluster, ready, preloadHeld, err := r.reconcileReadReplicaCluster(ctx, db, replica, src)
 			if err != nil {
 				return state, fmt.Errorf("read replica %q: %w", replica.Name, err)
 			}
@@ -337,20 +337,43 @@ func readReplicaStatusesStale(db *appv1alpha1.Database, provisioned bool) bool {
 	return false
 }
 
+// effectiveReplicaRestartedAt returns the newer of the primary-wide
+// Database.spec.restartedAt and a per-replica DatabaseReadReplica.restartedAt
+// timestamp (w5/m1055). Only the targeted replica's CNPG Cluster receives its
+// per-replica restart stamp while primary-wide restarts still reach every
+// replica once newer.
+func effectiveReplicaRestartedAt(primaryAt, replicaAt string) string {
+	if replicaAt == "" {
+		return primaryAt
+	}
+	if primaryAt == "" {
+		return replicaAt
+	}
+	// RFC3339 parsing accepts the RFC3339Nano stamps bex-api writes. An
+	// unparsable stamp loses to a parsable one.
+	pt, pErr := time.Parse(time.RFC3339, primaryAt)
+	rt, rErr := time.Parse(time.RFC3339, replicaAt)
+	if pErr == nil && (rErr != nil || !rt.After(pt)) {
+		return primaryAt
+	}
+	return replicaAt
+}
+
 // reconcileReadReplicaCluster converges one replica cluster and reports it
 // and whether its instance is ready. Its spec follows the primary only while
 // the primary is settled, so a new replica is cloned from a primary that is
 // up, and an upgrade in flight never reaches the replicas. Once the primary
 // runs a major the replica was not cloned at, the replica is deleted and
-// cloned again on a later pass. Hibernation and restarts follow the
-// Database's at all times. The primary's connection preload reaches a replica
+// cloned again on a later pass. Hibernation follows the Database's at all
+// times; restarts apply the newer of Database.spec.restartedAt and
+// replica.RestartedAt. The primary's connection preload reaches a replica
 // only once the replica's own instance runs a bex operand: preloadHeld
 // reports that it waits (holdConnectionPreload). The plan's max_connections
 // reaches a replica with a restart it takes anyway (replicaServerConnections).
-func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica string, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
+func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica appv1alpha1.DatabaseReadReplica, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
 	cluster = &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
-	cluster.SetName(appv1alpha1.ReadReplicaClusterName(db.Name, replica))
+	cluster.SetName(appv1alpha1.ReadReplicaClusterName(db.Name, replica.Name))
 	cluster.SetNamespace(db.Namespace)
 	exists := true
 	if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); apierrors.IsNotFound(err) {
@@ -370,9 +393,10 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 	// CreateOrUpdate, which would read it again.
 	live := cluster.DeepCopy()
 	server := tiers.Postgres.Resolve(db.Spec.Plan).ServerMaxConnections()
+	restartedAt := effectiveReplicaRestartedAt(db.Spec.RestartedAt, replica.RestartedAt)
 	if src.settled {
-		spec := readReplicaClusterSpec(db, replica, src.spec, readReplicaPublicNames(db, r.DBDomain, replica))
-		replicaServerConnections(cluster, spec, server, clusterPodsRoll(cluster, spec, db.Spec.Suspended, db.Spec.RestartedAt))
+		spec := readReplicaClusterSpec(db, replica.Name, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))
+		replicaServerConnections(cluster, spec, server, clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt))
 		if preloadHeld, err = r.holdConnectionPreload(ctx, cluster, spec); err != nil {
 			return cluster, false, false, err
 		}
@@ -380,13 +404,13 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 			return cluster, false, false, err
 		}
 		cluster.SetAnnotations(withEntry(cluster.GetAnnotations(), annotationReplicaMajor, src.major))
-	} else if spec, ok := cluster.Object["spec"].(map[string]any); ok && clusterPodsRoll(cluster, spec, db.Spec.Suspended, db.Spec.RestartedAt) {
+	} else if spec, ok := cluster.Object["spec"].(map[string]any); ok && clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt) {
 		// Hibernating, resuming or restarting with an unsettled primary: the
 		// replica's instance starts from this spec while its primary resumes
 		// on the plan's figure, so it takes that figure now.
 		replicaServerConnections(cluster, spec, server, true)
 	}
-	setLifecycleAnnotations(cluster, db.Spec.Suspended, db.Spec.RestartedAt)
+	setLifecycleAnnotations(cluster, db.Spec.Suspended, restartedAt)
 	cluster.SetLabels(withEntry(cluster.GetLabels(), labelReadReplicaOf, db.Name))
 	if err := controllerutil.SetControllerReference(db, cluster, r.Scheme); err != nil {
 		return cluster, false, false, err

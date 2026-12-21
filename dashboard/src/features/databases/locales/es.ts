@@ -829,6 +829,16 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "Cadena de conexión externa",
     description: "Connection-info field label (public URL, TLS)",
   },
+  "databases.connReplicaInternal": {
+    message: "Cadena de conexión interna, réplica de lectura {name}",
+    description:
+      "Connection-info field label for a read replica's in-cluster URL (w5/m1055)",
+  },
+  "databases.connReplicaExternal": {
+    message: "Cadena de conexión externa, réplica de lectura {name}",
+    description:
+      "Connection-info field label for a read replica's public URL (w5/m1055)",
+  },
   "databases.connPsql": {
     message: "Comando psql",
     description: "Connection-info field label (ready-to-run psql command)",

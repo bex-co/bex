@@ -172,7 +172,7 @@ func upgradeRunState(d *appv1alpha1.Database, to string) string {
 // can be acknowledged, and only once it has finished; acknowledging it again
 // changes nothing.
 func (s *Service) AcknowledgeUpgrade(ctx context.Context, name, runID string) (PostgresView, error) {
-	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}

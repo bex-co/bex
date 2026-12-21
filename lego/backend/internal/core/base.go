@@ -2162,7 +2162,10 @@ func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, relation
 // Returns a NotFound error when no CR matches, so callers keep their existing
 // 403-before-404 handling unchanged.
 func (b *Base) findDatabase(ctx context.Context, name string) (*appv1alpha1.Database, error) {
-	if !validCRLookupName(name) {
+	// A read replica's id names no Database (SplitReadReplicaID): answer it
+	// without the cluster-wide list, which every verb a replica id cannot
+	// address would otherwise pay before its 404 (w5/m1055).
+	if _, _, replica := SplitReadReplicaID(name); replica || !validCRLookupName(name) {
 		return nil, notFoundFor("databases", name)
 	}
 	var d appv1alpha1.Database

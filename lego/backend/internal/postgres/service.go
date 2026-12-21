@@ -223,12 +223,15 @@ type PostgresView struct {
 
 	Suspended string `json:"suspended"` // string enum, like services
 	// Suspenders and Role are required in Render's postgres and postgresDetail
-	// schemas (w8/129). Every database this view describes is a primary; read
-	// replicas are nested ReadReplicaViews.
-	Suspenders []string `json:"suspenders"`
-	Role       string   `json:"role"`
-	CreatedAt  string   `json:"createdAt,omitempty"`
-	UpdatedAt  string   `json:"updatedAt,omitempty"`
+	// schemas (w8/129). Primary rows carry Role="primary" and empty
+	// PrimaryPostgresID; synthesized read replica rows carry Role="replica",
+	// PrimaryPostgresID="<primary>", ReadReplicas=[] and
+	// HighAvailabilityEnabled=false (w5/m1055).
+	Suspenders        []string `json:"suspenders"`
+	Role              string   `json:"role"`
+	PrimaryPostgresID string   `json:"primaryPostgresID,omitempty"`
+	CreatedAt         string   `json:"createdAt,omitempty"`
+	UpdatedAt         string   `json:"updatedAt,omitempty"`
 	// ExpiresAt is Render's free-database expiry (ADR009 §Free-plan expiry,
 	// w8/m126). Omitted for a paid plan.
 	ExpiresAt string `json:"expiresAt,omitempty"`
@@ -647,6 +650,8 @@ func markRestartFree(before, after *appv1alpha1.Database) {
 	spec.EnvironmentIPAllowList, prior.EnvironmentIPAllowList = nil, nil
 	spec.WorkspaceIPAllowList, prior.WorkspaceIPAllowList = nil, nil
 	spec.Public, prior.Public = false, false
+	spec.ReadReplicas = stripReplicaRestartStamps(spec.ReadReplicas)
+	prior.ReadReplicas = stripReplicaRestartStamps(prior.ReadReplicas)
 	if !apiequality.Semantic.DeepEqual(spec, prior) {
 		delete(after.Annotations, annotationRestartFreeGeneration)
 		return
@@ -827,7 +832,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		ReadReplicas:              replicas,
 		Suspended:                 core.SuspendedEnum(d.Spec.Suspended),
 		Suspenders:                suspenders,
-		Role:                      "primary",
+		Role:                      RolePrimary,
 		CreatedAt:                 created,
 		ExpiresAt:                 expires,
 		UpdatedAt:                 resourcemeta.UpdatedAt(d),
@@ -914,22 +919,6 @@ func (s *Service) fetchLiveDatabase(ctx context.Context, relation, name string) 
 	return d, nil
 }
 
-// loadAppSecret resolves a Database and its CNPG-generated "<stable-id>-app" Secret
-// (username/password/dbname/uri) — the credential path both connection-info and
-// the read-only query verb share. Returns core.ErrNotFound when the Database or
-// its Secret isn't provisioned yet.
-func (s *Service) loadAppSecret(ctx context.Context, relation, name string) (*appv1alpha1.Database, *corev1.Secret, error) {
-	d, err := s.fetchLiveDatabase(ctx, relation, name)
-	if err != nil {
-		return nil, nil, err
-	}
-	sec, err := s.databaseSecret(ctx, d)
-	if err != nil {
-		return nil, nil, err
-	}
-	return d, sec, nil
-}
-
 // ListPostgres returns every managed Postgres in the namespace, optionally
 // narrowed to a single owning workspace — Render's `ownerId` list-filter
 // contract (w6/m2/t004, labeling fixed by w6/m4/t001), mirroring
@@ -940,8 +929,16 @@ func (s *Service) loadAppSecret(ctx context.Context, relation, name string) (*ap
 // previously an OpenFGA-only check with no IsMember) and then filters by
 // core.LabelTenant; never silently returns unscoped data for a scoped request.
 func (s *Service) ListPostgres(ctx context.Context, ownerID string) ([]PostgresView, error) {
+	return s.listPostgres(ctx, ownerID, false)
+}
+
+// listPostgres is ListPostgres that also lists each read replica as a row of
+// its own when includeReplicas is set (w5/m1055). REST, GraphQL and MCP call it
+// directly, so it names ListPostgres's verb for the audit record instead of
+// reading the caller's frame.
+func (s *Service) listPostgres(ctx context.Context, ownerID string, includeReplicas bool) ([]PostgresView, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	if err := s.AuthorizeAs(ctx, "postgres.ListPostgres", core.RelCanView); err != nil {
 		return nil, err
 	}
 	tenantID := ownerID
@@ -974,7 +971,13 @@ func (s *Service) ListPostgres(ctx context.Context, ownerID string) ([]PostgresV
 		if !items[i].DeletionTimestamp.IsZero() {
 			continue
 		}
-		out = append(out, s.view(&items[i]))
+		primary := s.view(&items[i])
+		out = append(out, primary)
+		if includeReplicas {
+			for _, r := range items[i].Spec.ReadReplicas {
+				out = append(out, replicaViewFrom(&items[i], primary, r.Name))
+			}
+		}
 	}
 	// Id order is this list's contract on every surface: REST pages in it
 	// (StablePage), so the unpaged GraphQL and MCP lists must answer in it
@@ -985,13 +988,17 @@ func (s *Service) ListPostgres(ctx context.Context, ownerID string) ([]PostgresV
 	return core.SortedByCursor(out, func(p PostgresView) string { return p.ID }), nil
 }
 
-// GetPostgres returns one managed Postgres, or core.ErrNotFound.
+// GetPostgres returns one managed Postgres (primary or read replica by its
+// derived "<primary>-ro-<name>" id), or core.ErrNotFound.
 func (s *Service) GetPostgres(ctx context.Context, name string) (PostgresView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	return s.view(d), nil
+	if target.isReplica() {
+		return s.viewReplica(target.db, target.replicaName), nil
+	}
+	return s.view(target.db), nil
 }
 
 // ensureDatabaseNameAvailable enforces Render's workspace-scoped display-name
@@ -1200,7 +1207,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 			IPAllowList:      core.AllowListToSpec(req.IPAllowList),
 			Pooler:           pooler != nil && *pooler,
 			HighAvailability: req.EnableHighAvailability,
-			ReadReplicas:     readReplicaSpecs(req.ReadReplicas),
+			ReadReplicas:     readReplicaSpecs(nil, req.ReadReplicas),
 		},
 	}
 	if err := CheckNewDatabase(d.Spec); err != nil {
@@ -1325,7 +1332,7 @@ func (s *Service) recordDatabaseAllowedWrite(ctx context.Context, verb, relation
 // DeletePostgres removes a managed Postgres (cascades the CNPG Cluster, PVC,
 // Secret and any external route via owner refs).
 func (s *Service) DeletePostgres(ctx context.Context, name string) error {
-	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
@@ -1403,7 +1410,12 @@ func (c InternalConnection) URL() string {
 // from CNPG's generated "<id>-app" Secret (the only place the password is
 // surfaced, to an authenticated caller).
 func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (PostgresConnectionInfo, error) {
-	d, sec, err := s.loadAppSecret(ctx, core.RelCanViewSensitive, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanViewSensitive, name)
+	if err != nil {
+		return PostgresConnectionInfo{}, err
+	}
+	d := target.db
+	sec, err := s.databaseSecret(ctx, d)
 	if err != nil {
 		return PostgresConnectionInfo{}, err
 	}
@@ -1417,6 +1429,9 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	// connection URLs (render.com/docs/projects; w4/m594).
 	if err := s.requireUnprotected(ctx, d, core.VerbViewCredentials); err != nil {
 		return PostgresConnectionInfo{}, err
+	}
+	if target.isReplica() {
+		return s.replicaConnectionInfo(ctx, d, sec, target.replicaName)
 	}
 	externalHost := publicExternalHost(d)
 	if d.Spec.Public && externalHost == "" {
@@ -1466,17 +1481,7 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	}
 	switch {
 	case externalHost != "":
-		info.ExternalConnectionString = fmt.Sprintf(
-			"postgresql://%s:%s@%s:5432/%s%s",
-			user, pass, externalHost, dbn, tlsQuery)
-		if tlsQuery == "" {
-			info.PSQLCommand = renderPSQLCommand(user, pass, externalHost, dbn)
-		} else {
-			info.PSQLCommand = fmt.Sprintf("PGPASSWORD=%s psql 'host=%s port=5432 dbname=%s user=%s sslmode=verify-full'",
-				pass, externalHost, dbn, user)
-		}
-		info.ServerCACertificate = serverCA
-		info.ExternalCertificate, info.ExternalCertificateReason = externalCertificateState(d)
+		applyExternalConnectionInfo(d, &info, conn, externalHost, tlsQuery, serverCA)
 	case !d.Spec.Public && d.Status.ReservedExternalHost != "":
 		// Render answers the external string and a psql command over it for
 		// every database, one whose allow list admits nothing included
@@ -1523,29 +1528,7 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 			if !ok {
 				continue
 			}
-			rc := ReplicaConnectionStrings{Name: rs.Name}
-			if rs.InternalHost != "" {
-				rc.InternalConnectionString = fmt.Sprintf(
-					"postgresql://%s:%s@%s:5432/%s", user, pass, rs.InternalHost, dbn)
-			}
-			if d.Spec.Public && rs.ExternalHost != "" {
-				rc.ExternalConnectionString = fmt.Sprintf(
-					"postgresql://%s:%s@%s:5432/%s%s",
-					user, pass, rs.ExternalHost, dbn, tlsQuery)
-			}
-			// A replica's pooled strings take the primary's ports: 6432
-			// inside, 5432 at the edge, where its -rp-<name> host selects
-			// its own PgBouncer.
-			if d.Spec.Pooler && rs.PoolerHost != "" {
-				rc.InternalConnectionPoolString = fmt.Sprintf(
-					"postgresql://%s:%s@%s:%d/%s", user, pass, rs.PoolerHost, appv1alpha1.PoolerPort, dbn)
-			}
-			if d.Spec.Pooler && d.Spec.Public && rs.PoolerExternalHost != "" {
-				rc.ExternalConnectionPoolString = fmt.Sprintf(
-					"postgresql://%s:%s@%s:5432/%s%s",
-					user, pass, rs.PoolerExternalHost, dbn, tlsQuery)
-			}
-			rcs = append(rcs, rc)
+			rcs = append(rcs, replicaConnectionStrings(d, rs, conn, tlsQuery))
 		}
 		if len(rcs) > 0 {
 			info.ReadReplicaConnectionStrings = rcs
@@ -1553,6 +1536,23 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	}
 	s.RecordSecretsViewed(ctx, core.AuditVerbViewConnectionInfo, d.Labels[core.LabelTenant], core.DatabaseTarget(d.Name), d.Spec.Name)
 	return info, nil
+}
+
+// applyExternalConnectionInfo populates the external URL, psql command,
+// private CA bundle, and certificate state shared by primary and replica
+// connection-info reads.
+func applyExternalConnectionInfo(d *appv1alpha1.Database, info *PostgresConnectionInfo, conn InternalConnection, externalHost, tlsQuery, serverCA string) {
+	info.ExternalConnectionString = fmt.Sprintf(
+		"postgresql://%s:%s@%s:5432/%s%s",
+		conn.User, conn.Password, externalHost, conn.Database, tlsQuery)
+	if tlsQuery == "" {
+		info.PSQLCommand = renderPSQLCommand(conn.User, conn.Password, externalHost, conn.Database)
+	} else {
+		info.PSQLCommand = fmt.Sprintf("PGPASSWORD=%s psql 'host=%s port=5432 dbname=%s user=%s sslmode=verify-full'",
+			conn.Password, externalHost, conn.Database, conn.User)
+	}
+	info.ServerCACertificate = serverCA
+	info.ExternalCertificate, info.ExternalCertificateReason = externalCertificateState(d)
 }
 
 // renderPSQLCommand is Render's psqlCommand over an external host, as its
@@ -1755,10 +1755,10 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 func (s *Service) fetchToChange(ctx context.Context, name string, dryRun bool) (context.Context, *appv1alpha1.Database, error) {
 	if !dryRun {
 		ctx = core.WithDeferredAllowedWriteAudit(ctx)
-		d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+		d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanCreate, name)
 		return ctx, d, err
 	}
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -1998,9 +1998,19 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	}
 	// A replica is its name: a reordered set is the same replicas, no change.
 	if patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas) {
-		d.Spec.ReadReplicas = readReplicaSpecs(*patch.ReadReplicas)
+		d.Spec.ReadReplicas = readReplicaSpecs(d.Spec.ReadReplicas, *patch.ReadReplicas)
 	}
 	patch.datadog.apply(d)
+}
+
+// stripReplicaRestartStamps is in without its per-replica restart stamps,
+// which restart that replica alone and never the primary.
+func stripReplicaRestartStamps(in []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].RestartedAt = ""
+	}
+	return out
 }
 
 func sameReplicaNames(current []appv1alpha1.DatabaseReadReplica, requested []ReadReplicaInput) bool {
@@ -2020,11 +2030,17 @@ func sameReplicaNames(current []appv1alpha1.DatabaseReadReplica, requested []Rea
 }
 
 // readReplicaSpecs maps the API's replica items onto the Database CR, for a
-// create and an update alike.
-func readReplicaSpecs(in []ReadReplicaInput) []appv1alpha1.DatabaseReadReplica {
+// create (existing nil) and an update alike. A replica the update keeps keeps
+// its restart stamp: dropping it would fall back to the primary's older one
+// and restart the replica.
+func readReplicaSpecs(existing []appv1alpha1.DatabaseReadReplica, in []ReadReplicaInput) []appv1alpha1.DatabaseReadReplica {
+	restarted := make(map[string]string, len(existing))
+	for _, r := range existing {
+		restarted[r.Name] = r.RestartedAt
+	}
 	out := make([]appv1alpha1.DatabaseReadReplica, 0, len(in))
 	for _, r := range in {
-		out = append(out, appv1alpha1.DatabaseReadReplica{Name: r.Name})
+		out = append(out, appv1alpha1.DatabaseReadReplica{Name: r.Name, RestartedAt: restarted[r.Name]})
 	}
 	return out
 }
@@ -2283,23 +2299,8 @@ func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	for _, r := range d.Spec.ReadReplicas {
 		rv := ReadReplicaView{ID: core.ReadReplicaID(d.Name, r.Name), Name: r.Name}
 		if rs, ok := hosts[r.Name]; ok {
-			var external, internalPool, externalPool string
-			if d.Spec.Public {
-				external = rs.ExternalHost
-			}
-			if d.Spec.Pooler {
-				internalPool = rs.PoolerHost
-				if d.Spec.Public {
-					externalPool = rs.PoolerExternalHost
-				}
-			}
-			if rs.InternalHost != "" || external != "" || internalPool != "" || externalPool != "" {
-				rv.ConnectionInfo = &ReadReplicaConnectionInfo{
-					InternalHost:     rs.InternalHost,
-					ExternalHost:     external,
-					InternalPoolHost: internalPool,
-					ExternalPoolHost: externalPool,
-				}
+			if h := replicaHosts(d, rs); h != (ReadReplicaConnectionInfo{}) {
+				rv.ConnectionInfo = &h
 			}
 		}
 		out = append(out, rv)

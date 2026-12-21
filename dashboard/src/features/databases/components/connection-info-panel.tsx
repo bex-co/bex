@@ -138,6 +138,22 @@ function RevealedInfo({
         ? field(t("databases.connExternal"), info.externalConnectionString)
         : null}
       {field(t("databases.connPsql"), info.psqlCommand)}
+      {info.readReplicaConnectionStrings.flatMap(
+        ({ name, internalConnectionString, externalConnectionString }) => [
+          internalConnectionString
+            ? field(
+                t("databases.connReplicaInternal", { name }),
+                internalConnectionString,
+              )
+            : null,
+          externalConnectionString
+            ? field(
+                t("databases.connReplicaExternal", { name }),
+                externalConnectionString,
+              )
+            : null,
+        ],
+      )}
       {poolerEnabled ? <PooledURLs info={info} field={field} /> : null}
       {info.serverCaCertificate ? (
         <ServerCAField id={id} pem={info.serverCaCertificate} />

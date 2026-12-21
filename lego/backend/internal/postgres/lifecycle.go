@@ -24,6 +24,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -90,7 +91,7 @@ func RefuseRecoveryFailed(d *appv1alpha1.Database) error {
 // wake). A no-op write is skipped so an idempotent suspend/resume doesn't bump
 // the generation needlessly.
 func (s *Service) setSuspended(ctx context.Context, name string, suspended bool) (PostgresView, error) {
-	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
@@ -149,31 +150,71 @@ func monotonicTimestamp(now time.Time, prev string) string {
 	return ts.Format(time.RFC3339Nano)
 }
 
-// Restart requests a rolling restart of the primary (spec.restartedAt = now);
-// the operator stamps CNPG's restart annotation and CNPG bounces the instance.
+// Restart requests a rolling restart of the primary (spec.restartedAt = now)
+// or, when given a read replica's derived "<primary>-ro-<name>" ID, of only
+// that replica's CNPG Cluster (spec.readReplicas[i].restartedAt = now); the
+// operator stamps CNPG's restart annotation and CNPG bounces only the target
+// cluster (w5/m1055).
 func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanOperate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	if err := RefuseRecoveryFailed(d); err != nil {
+	d := target.db
+	if err := refuseRestart(d, name); err != nil {
 		return PostgresView{}, err
-	}
-	if d.Spec.Suspended {
-		return PostgresView{}, fmt.Errorf("%w: Postgres %q is suspended; resume it before restarting", core.ErrConflict, name)
 	}
 	if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 		return PostgresView{}, err
 	}
-	view, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
-		d.Spec.RestartedAt = monotonicTimestamp(s.Now(), d.Spec.RestartedAt)
-	}, false)
+	var view PostgresView
+	if target.isReplica() {
+		// An optimistic-lock update, not a merge patch: a merge patch writes
+		// spec.readReplicas whole and would drop a concurrent replica change.
+		err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+			if err := core.NotFoundIfDeleting(cur); err != nil {
+				return false, err
+			}
+			if err := refuseRestart(cur, name); err != nil {
+				return false, err
+			}
+			idx := slices.IndexFunc(cur.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool {
+				return r.Name == target.replicaName
+			})
+			if idx < 0 {
+				return false, core.NotFound("Postgres")
+			}
+			before := cur.DeepCopy()
+			cur.Spec.ReadReplicas[idx].RestartedAt = monotonicTimestamp(s.Now(), cur.Spec.ReadReplicas[idx].RestartedAt)
+			markRestartFree(before, cur)
+			return true, nil
+		})
+		if err == nil {
+			view = s.viewReplica(d, target.replicaName)
+		}
+	} else {
+		view, err = s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
+			d.Spec.RestartedAt = monotonicTimestamp(s.Now(), d.Spec.RestartedAt)
+		}, false)
+	}
 	if err != nil {
 		return PostgresView{}, err
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseRestarted)
 	return view, nil
+}
+
+// refuseRestart is why d cannot restart now: its recovery failed, or it is
+// suspended.
+func refuseRestart(d *appv1alpha1.Database, name string) error {
+	if err := RefuseRecoveryFailed(d); err != nil {
+		return err
+	}
+	if d.Spec.Suspended {
+		return fmt.Errorf("%w: Postgres %q is suspended; resume it before restarting", core.ErrConflict, name)
+	}
+	return nil
 }
 
 // Failover requests a CNPG planned switchover (spec.failoverAt = now). The
@@ -189,7 +230,7 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	// — an availability interruption on a member the tenant marked protected
 	// (w4/m127). Fetched before the patch so the guard runs on the real
 	// environment label rather than on the mutate closure's copy.
-	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+	d, err := s.fetchPrimaryOnlyDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
 		return err
 	}

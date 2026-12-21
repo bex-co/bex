@@ -416,6 +416,14 @@ spec:
                         (<db>-ro-<name>, ReadReplicaServiceName) and in the status
                         readReplicaStatuses array.
                       type: string
+                    restartedAt:
+                      description: |-
+                        RestartedAt is an RFC3339 timestamp stamped by
+                        POST /v1/postgres/{replicaId}/restart to trigger a rolling restart of
+                        only this replica's CNPG Cluster without restarting the primary or
+                        sibling replicas (w5/m1055). The operator applies the newer of
+                        Database.spec.restartedAt and this timestamp onto the replica Cluster.
+                      type: string
                   required:
                   - name
                   type: object
