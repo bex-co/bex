@@ -80,30 +80,45 @@ func defaultResolver(ctx context.Context, host string) ([]net.IP, error) {
 // is refused (the forwarder checks again at every dial). resolve nil uses the
 // system resolver; a name that does not resolve is refused too, as no line
 // could reach it.
-func CheckEndpoint(ctx context.Context, endpoint string, resolve Resolver) (string, error) {
+// CheckEndpointForm is CheckEndpoint's pure half: the endpoint's syntax
+// (non-empty, bounded length, an https URL without credentials or a
+// host:port with a port in range), deciding nothing about the host. It
+// returns the trimmed endpoint and its host. Plan-gated writers judge it
+// before their gate, so a malformed endpoint answers its 400 on any plan;
+// resolution and the public-host refusal stay behind the gate, as
+// metricsstream keeps its URL check's lookup half there.
+func CheckEndpointForm(endpoint string) (string, string, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
-		return "", fmt.Errorf("%w: endpoint must not be empty", core.ErrBadRequest)
+		return "", "", fmt.Errorf("%w: endpoint must not be empty", core.ErrBadRequest)
 	}
 	if len(endpoint) > maxEndpointLen {
-		return "", fmt.Errorf("%w: endpoint is longer than %d characters", core.ErrBadRequest, maxEndpointLen)
+		return "", "", fmt.Errorf("%w: endpoint is longer than %d characters", core.ErrBadRequest, maxEndpointLen)
 	}
 	var host string
 	if strings.Contains(endpoint, "://") {
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-			return "", fmt.Errorf("%w: endpoint must be host:port, or an https:// URL without credentials", core.ErrBadRequest)
+			return "", "", fmt.Errorf("%w: endpoint must be host:port, or an https:// URL without credentials", core.ErrBadRequest)
 		}
 		host = u.Hostname()
 	} else {
 		h, port, err := net.SplitHostPort(endpoint)
 		if err != nil {
-			return "", fmt.Errorf("%w: endpoint must be host:port, for example logs.example.com:6514", core.ErrBadRequest)
+			return "", "", fmt.Errorf("%w: endpoint must be host:port, for example logs.example.com:6514", core.ErrBadRequest)
 		}
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return "", fmt.Errorf("%w: endpoint port must be between 1 and 65535", core.ErrBadRequest)
+			return "", "", fmt.Errorf("%w: endpoint port must be between 1 and 65535", core.ErrBadRequest)
 		}
 		host = h
+	}
+	return endpoint, host, nil
+}
+
+func CheckEndpoint(ctx context.Context, endpoint string, resolve Resolver) (string, error) {
+	endpoint, host, err := CheckEndpointForm(endpoint)
+	if err != nil {
+		return "", err
 	}
 	if netutil.UnsafeOriginHost(host) {
 		return "", errNotPublic()
