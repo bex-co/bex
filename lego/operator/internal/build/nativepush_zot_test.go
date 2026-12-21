@@ -185,6 +185,11 @@ func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 			t.Fatal(err)
 		}
 	}
+	// docker run prints its pull progress, digests included, into the output
+	// push reads: pull the push image here, and push runs it with --pull never.
+	if out, err := exec.Command("docker", "pull", "-q", defaultPushImage).CombinedOutput(); err != nil {
+		t.Fatalf("pull %s: %v\n%s", defaultPushImage, err, out)
+	}
 	if out, err := exec.Command("docker", "run", "-d", "--rm", "--name", z.name, "-p", "127.0.0.1::5000",
 		"-v", filepath.Join(dir, "config.json")+":/etc/zot/config.json:ro",
 		"-v", filepath.Join(dir, "htpasswd")+":/secret/htpasswd:ro",
@@ -238,7 +243,7 @@ func (z *operatorZot) push(t *testing.T, dir, app string, image testImage) {
 		t.Fatal(err)
 	}
 	o := Options{Registry: z.host, Name: app, Workspace: z.workspace, Revision: "rev-1", PushSecret: "reg-pull"}
-	args := append([]string{"run", "--rm", "--network", "host",
+	args := append([]string{"run", "--rm", "--pull", "never", "--network", "host",
 		"-v", out + ":" + outputMount + ":ro", "-v", state + ":" + pushStateMount, "-v", auth + ":" + dockerConfigMount + ":ro",
 		"-e", "DOCKER_CONFIG=" + dockerConfigMount, "--entrypoint", "sh", defaultPushImage,
 		"-c", nativePushNarration, pushContainer,
