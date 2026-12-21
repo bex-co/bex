@@ -606,6 +606,12 @@ func TestRestrictsInboundV6AllowAllAloneRestricts(t *testing.T) {
 		{"v6 allow-all beside narrow v4", []IPAllowListEntry{{CIDRBlock: "::/0"}, {CIDRBlock: "203.0.113.4/32"}}, true},
 		{"narrow v4 beside v6 allow-all", []IPAllowListEntry{{CIDRBlock: "203.0.113.4/32"}, {CIDRBlock: "::/0"}}, true},
 		{"narrow v4", []IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}}, true},
+		{"v4 allow-all with host bits", []IPAllowListEntry{{CIDRBlock: "10.0.0.1/0"}}, false},
+		{"v4 allow-all with host bits beside v6 allow-all", []IPAllowListEntry{{CIDRBlock: "10.0.0.1/0"}, {CIDRBlock: "::/0"}}, false},
+		{"v6 allow-all with host bits beside v4 allow-all", []IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}, {CIDRBlock: "1::/0"}}, false},
+		{"v4 allow-all with host bits beside narrow v4", []IPAllowListEntry{{CIDRBlock: "10.0.0.1/0"}, {CIDRBlock: "10.0.0.0/8"}}, true},
+		{"host-bit narrow v4", []IPAllowListEntry{{CIDRBlock: "10.0.0.1/8"}}, true},
+		{"unparseable entry", []IPAllowListEntry{{CIDRBlock: "bogus"}}, true},
 	} {
 		if got := RestrictsInbound(tc.entries); got != tc.restricts {
 			t.Errorf("%s: RestrictsInbound(%v) = %v, want %v", tc.name, tc.entries, got, tc.restricts)

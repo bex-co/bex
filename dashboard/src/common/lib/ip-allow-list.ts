@@ -7,8 +7,6 @@ export function ipAllowListEntryKey(entries: IPAllowListEntryDraft[]) {
   return JSON.stringify(entries);
 }
 
-const ALLOW_ALL_CIDRS = ["0.0.0.0/0", "::/0"];
-
 /**
  * A list as GraphQL reads it (`description` nullable) in the editor's draft
  * shape, or null when the response carried no list: not loaded is not "no
@@ -50,15 +48,55 @@ export const ALLOW_ALL_ENTRIES: IPAllowListEntryDraft[] = [
 ];
 
 /**
+ * Whether one rule admits every IPv4 source, judged as enforcement judges
+ * it: a rule masks to its prefix, so a host-bit spelling of the IPv4
+ * allow-all (`10.0.0.1/0`) opens the list exactly as `0.0.0.0/0` does.
+ * bex-api's `core` predicates mask the same way.
+ */
+export function admitsAllIPv4Rule(cidrBlock: string): boolean {
+  return parseIPv4Range(cidrBlock)?.bits === 0;
+}
+
+/** Whether `address` is an IPv6 address in canonical or `::`-compressed form. */
+function isIPv6Address(address: string): boolean {
+  const sides = address.split("::");
+  if (sides.length > 2) return false;
+  const groups = sides.flatMap((side) =>
+    side === "" ? [] : side.split(":"),
+  );
+  if (groups.length === 0) return sides.length === 2;
+  if (
+    groups.some((group) => !/^[0-9a-fA-F]{1,4}$/.test(group)) ||
+    (sides.length === 1 && groups.length !== 8) ||
+    (sides.length === 2 && groups.length > 7)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Whether one rule is an all-addresses range of either family, masked as
+ * enforcement masks it: any IPv4 address with `/0`, and any IPv6 address
+ * with `/0` (which masks to `::/0`).
+ */
+function isAllowAllCIDR(cidrBlock: string): boolean {
+  if (parseIPv4Range(cidrBlock) !== null) return admitsAllIPv4Rule(cidrBlock);
+  const trimmed = cidrBlock.trim();
+  return trimmed.endsWith("/0") && isIPv6Address(trimmed.slice(0, -2));
+}
+
+/**
  * Whether a service's `entries` restrict nothing: every rule an all-addresses
- * range (`0.0.0.0/0` or `::/0`), whatever its description, and one of them
- * `0.0.0.0/0`. A service is reached over IPv4 only, so `::/0` alone blocks
- * every client. bex-api's `core.RestrictsServiceInbound` draws the same line.
+ * range (`0.0.0.0/0` or `::/0`, masked as enforcement masks it), whatever its
+ * description, and one of them admitting every IPv4 source. A service is
+ * reached over IPv4 only, so `::/0` alone blocks every client. bex-api's
+ * `core.RestrictsServiceInbound` draws the same line.
  */
 export function isAllowAllRule(entries: IPAllowListEntryDraft[]) {
   return (
-    entries.some((entry) => entry.cidrBlock.trim() === "0.0.0.0/0") &&
-    entries.every((entry) => ALLOW_ALL_CIDRS.includes(entry.cidrBlock.trim()))
+    entries.some((entry) => admitsAllIPv4Rule(entry.cidrBlock)) &&
+    entries.every((entry) => isAllowAllCIDR(entry.cidrBlock))
   );
 }
 

@@ -391,19 +391,37 @@ func EnvironmentAllowListOrSeed(entries []IPAllowListEntry) []IPAllowListEntry {
 // Only 0.0.0.0/0 opens the list: it admits every IPv4 source (the only family
 // service hosts publish), and datastore enforcement widens it to ::/0, so it
 // opens both families for datastore members too. ::/0 beside a narrow IPv4
-// range — or alone — still keeps IPv4 sources out, so it bears an ACL.
+// range — or alone — still keeps IPv4 sources out, so it bears an ACL. A
+// host-bit spelling masking to 0.0.0.0/0 (10.0.0.1/0) opens it too, as
+// enforcement masks it that way.
 func EnvironmentACLBearing(protectedStatus string, networkIsolationEnabled bool, allowList []IPAllowListEntry) bool {
 	return protectedStatus == ProtectedStatusProtected || networkIsolationEnabled || !slices.ContainsFunc(allowList, admitsAllIPv4)
 }
 
-// admitsEverySource reports whether e is one of the allow-all rules.
+// admitsEverySource reports whether e is one of the allow-all rules, judged
+// as enforcement judges it: a rule masks to its prefix
+// (sniproxy.ParseAllowList), so a host-bit spelling of an allow-all range
+// (10.0.0.1/0, 1::/0) admits every source of its family exactly as the
+// canonical spelling does. An unparseable entry admits nothing here —
+// fail-closed, as ValidateCIDRs refuses it on every write path.
 func admitsEverySource(e IPAllowListEntry) bool {
-	return e.CIDRBlock == "0.0.0.0/0" || e.CIDRBlock == "::/0"
+	return masksToAllowAll(e.CIDRBlock)
 }
 
-// admitsAllIPv4 reports whether e is the IPv4 allow-all rule.
+// admitsAllIPv4 reports whether e is the IPv4 allow-all rule, masked as
+// enforcement masks it (see admitsEverySource).
 func admitsAllIPv4(e IPAllowListEntry) bool {
-	return e.CIDRBlock == "0.0.0.0/0"
+	prefix, err := netip.ParsePrefix(e.CIDRBlock)
+	return err == nil && prefix.Masked() == netip.MustParsePrefix("0.0.0.0/0")
+}
+
+func masksToAllowAll(cidr string) bool {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return false
+	}
+	masked := prefix.Masked()
+	return masked == netip.MustParsePrefix("0.0.0.0/0") || masked == netip.MustParsePrefix("::/0")
 }
 
 // EnvironmentLayerCIDRs projects an environment's rule entries onto the flat
