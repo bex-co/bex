@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -683,6 +684,37 @@ func applyManagedRolesToPostgres(t *testing.T, ctx context.Context, admin *pgx.C
 	}
 }
 
+// pgDumpReaches reports whether the pg_dump on PATH can dump the server at
+// uri: pg_dump refuses a server of a newer major ("aborting because of server
+// version mismatch"), as the hosted runner's 16 does against CI's PostgreSQL
+// 17, so the export check runs only where the client is new enough.
+func pgDumpReaches(t *testing.T, pgDump, uri string) bool {
+	t.Helper()
+	out, err := exec.Command(pgDump, "--version").Output()
+	if err != nil {
+		t.Fatalf("pg_dump --version: %v", err)
+	}
+	var client int
+	if fields := strings.Fields(string(out)); len(fields) >= 3 {
+		client, _ = strconv.Atoi(strings.SplitN(fields[2], ".", 2)[0])
+	}
+	server := 0
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, uri)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if err := conn.QueryRow(ctx, `SELECT current_setting('server_version_num')::int / 10000`).Scan(&server); err != nil {
+		t.Fatalf("server version: %v", err)
+	}
+	if client < server {
+		t.Logf("skipping the export check: pg_dump %d cannot dump a PostgreSQL %d server", client, server)
+		return false
+	}
+	return true
+}
+
 type managedRoleStep struct {
 	name     string
 	login    bool
@@ -780,7 +812,7 @@ func TestRecoveredRotatedRolesRealPostgresIntegration(t *testing.T) {
 	if !queryBool(t, recURI, `SELECT pg_has_role(current_user, 'pg_monitor', 'USAGE')`) {
 		t.Fatal("recovered default did not inherit pg_monitor through owner")
 	}
-	if pgDump, lookErr := exec.LookPath("pg_dump"); lookErr == nil {
+	if pgDump, lookErr := exec.LookPath("pg_dump"); lookErr == nil && pgDumpReaches(t, pgDump, recURI) {
 		dumpDir := t.TempDir() + "/export"
 		cmd := exec.CommandContext(ctx, pgDump, "--format=directory", "--file="+dumpDir, recURI)
 		if out, err := cmd.CombinedOutput(); err != nil {
