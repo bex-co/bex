@@ -68,10 +68,18 @@ export function opensDiskUpgradeDialog(
     | null
     | undefined,
 ): boolean {
+  // Render's dialog is for a plan named Free, as the sidebar badge and the
+  // layout's Disk frame (opensUpgradeDialog) read it. An untiered service
+  // keeps the disk card, whose Add Disk diskAttachIneligibleReason refuses.
   return (
     opensUpgradeDialog(service) &&
     (service?.runningPlan ?? service?.plan) === "free"
   );
+}
+
+/** Free or untiered: the two spellings bex-api's PaidPlan treats as not paid. */
+function isFreePlan(plan: string | null | undefined): boolean {
+  return plan === "free" || plan === "";
 }
 
 export interface DiskAttachEligibilityInput {
@@ -102,14 +110,18 @@ export function diskAttachIneligibleReason({
   if (plan === null) {
     return "services.diskPaidOnly";
   }
+  // Paid means bex-api's PaidPlan: "" (untiered, the wire's omitted plan)
+  // and "free" are both not paid, for the saved plan and the running one.
   const effectiveRunningPlan = runningPlan ?? plan;
-  if (plan !== "free" && effectiveRunningPlan === "free") {
+  const savedPaid = !isFreePlan(plan);
+  const runningPaid = !isFreePlan(effectiveRunningPlan);
+  if (savedPaid && !runningPaid) {
     return "services.diskPendingPaidDeploy";
   }
-  if (plan === "free" && effectiveRunningPlan !== "free") {
+  if (!savedPaid && runningPaid) {
     return "services.diskPendingFreeDeploy";
   }
-  if (plan === "free") {
+  if (!savedPaid) {
     return "services.diskPaidOnly";
   }
   if (autoscalingEnabled) {

@@ -59,7 +59,10 @@ export function MaintenanceModeSection({
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const enabled = maintenanceMode?.enabled ?? false;
-  const eligible = plan !== "free";
+  // bex-api refuses maintenance mode for tier "" or "free" alike
+  // (validateMaintenanceEligibility), and an untiered service's plan
+  // arrives as "": both draw the paid-only gate.
+  const eligible = plan !== "free" && plan !== "";
   // The paid-only footer already explains a free service's disabled switch.
   const toggleReason = eligible
     ? projectionReason(

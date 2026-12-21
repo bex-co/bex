@@ -1326,7 +1326,8 @@ function MaintenanceCardSkeleton({
 }) {
   const { t } = useTranslations();
   const enabled = service.maintenanceMode?.enabled ?? false;
-  const eligible = service.plan !== "free";
+  // Mirrors MaintenanceModeSection: "" (untiered) is gated like "free".
+  const eligible = service.plan !== "free" && service.plan !== "";
   return (
     <Card>
       <CardHeadingSkeleton

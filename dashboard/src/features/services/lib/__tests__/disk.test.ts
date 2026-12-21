@@ -97,6 +97,33 @@ describe("diskAttachIneligibleReason", () => {
       }),
     ).toBeNull();
   });
+
+  // An untiered service's plan arrives as "" (bex-api omits the plan of an
+  // empty tier), and bex-api's PaidPlan (""/"free" are not paid) refuses its
+  // disk: the dashboard must not offer the attach form the server refuses.
+  it("reads an untiered (empty-plan) service as not paid, like bex-api", () => {
+    expect(
+      diskAttachIneligibleReason({
+        serviceType: "web_service",
+        plan: "",
+        runningPlan: "",
+      }),
+    ).toBe("services.diskPaidOnly");
+    expect(
+      diskAttachIneligibleReason({
+        serviceType: "web_service",
+        plan: "starter",
+        runningPlan: "",
+      }),
+    ).toBe("services.diskPendingPaidDeploy");
+    expect(
+      diskAttachIneligibleReason({
+        serviceType: "web_service",
+        plan: "",
+        runningPlan: "starter",
+      }),
+    ).toBe("services.diskPendingFreeDeploy");
+  });
 });
 
 describe("opensDiskUpgradeDialog", () => {
@@ -115,6 +142,12 @@ describe("opensDiskUpgradeDialog", () => {
     ).toBe(false);
     expect(
       opensDiskUpgradeDialog({ type: "cron_job", plan: "free", runningPlan: "free" }),
+    ).toBe(false);
+    // Untiered (plan "" on the wire) keeps the disk card, as the sidebar
+    // badge and the layout's Disk frame read it; its Add Disk is refused by
+    // diskAttachIneligibleReason instead.
+    expect(
+      opensDiskUpgradeDialog({ type: "web_service", plan: "", runningPlan: "" }),
     ).toBe(false);
   });
 });
