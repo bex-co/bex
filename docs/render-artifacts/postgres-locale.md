@@ -1,6 +1,6 @@
 # Render's Postgres locale: `en_US.UTF8` collation and character type (w8-routine/m983)
 
-Collected 2026-12-11 from public `psql` captures of Render databases. No live capture: this checkout holds no credential for the reference Render account the other captures here use ([postgres-wal-settings.md](postgres-wal-settings.md)), so a read-only `select … from pg_database` on one of its databases is still to do (below).
+Collected 2026-12-11 from public `psql` captures of Render databases, and confirmed live on 2026-12-21 on the reference Render account's running database, read-only (w6/296, [below](#the-reference-database-2026-12-21)).
 
 ## What Render's databases read
 
@@ -28,6 +28,19 @@ With `C`, every bex database until w8-routine/m983, text compares byte by byte. 
 
 A column of type `name` (`pg_class.relname`, `pg_extension.extname`) keeps the `C` collation whatever the database's, as PostgreSQL defines it.
 
-## Still to capture
+## The reference database, 2026-12-21
 
-- A read-only capture on the reference Render account (`PGOPTIONS='-c default_transaction_read_only=on'`): `select datname, datcollate, datctype, datlocprovider, datcollversion from pg_database` and `show lc_messages`, `lc_monetary`, `lc_numeric`, `lc_time`. bex leaves those four `C`, from `initdb`'s environment. On the 18 operand they differ from `en_US.UTF8` in one place: `to_char(1234.5, 'L9G999D99')` reads `  1,234.50` under `C` and `$ 1,234.50` under `en_US.UTF8`. `1234.5::money` reads `$1,234.50` and `to_char(date '2026-12-11', 'TMDay TMMonth')` reads `Friday December` under both, and PostgreSQL has no `en` message translation.
+Read by w6/296 on the reference account's running `basic_256mb` (PostgreSQL 17.12, Oregon) over its external connection with `PGOPTIONS='-c default_transaction_read_only=on'`, as [postgres-wal-settings.md](postgres-wal-settings.md) describes. `select datname, datcollate, datctype, datlocprovider, datcollversion, datlocale, pg_encoding_to_char(encoding) from pg_database order by 1`:
+
+| database | `datcollate` | `datctype` | `datlocprovider` | `datcollversion` | `datlocale` | encoding |
+| --- | --- | --- | --- | --- | --- | --- |
+| the application database | `en_US.UTF8` | `en_US.UTF8` | `c` | 2.36 | — | UTF8 |
+| `postgres` | `en_US.UTF8` | `en_US.UTF8` | `c` | 2.36 | — | UTF8 |
+| `template0` | `en_US.UTF8` | `en_US.UTF8` | `c` | — | — | UTF8 |
+| `template1` | `en_US.UTF8` | `en_US.UTF8` | `c` | 2.36 | — | UTF8 |
+
+`show lc_messages`, `lc_monetary`, `lc_numeric` and `lc_time` each read `C`, with `source` `configuration file`.
+
+- **The public listings hold.** Every database, `template0` included, is libc `en_US.UTF8` for both categories, as bex's new databases are since w8-routine/m983. `datcollversion` 2.36 is glibc 2.36, Debian 12's, the same glibc as bex's `*-system-bookworm` operand images.
+- **The four `lc_*` settings are `C` on Render too.** bex's are `C`, from `initdb`'s environment: `initdb` with CloudNativePG's flags (`--encoding=UTF8 --lc-collate=en_US.UTF8 --lc-ctype=en_US.UTF8`) in the pinned 17.12 and 18.7 base images, whose environment sets no `LANG`, writes `lc_messages = C` and the other three the same. So `to_char(1234.5, 'L9G999D99')` reads `  1,234.50` on both (on Render, read in the same session with `1234.5::money` `$1,234.50`, `to_char(date '2026-12-11', 'TMDay TMMonth')` `Friday December` and `upper('é')` `É`), and w8-routine/448's follow-up (set the four to `en_US.UTF8` on `en_US.UTF8` clusters) is not needed.
+- **`default_text_search_config` is `pg_catalog.english` on both,** on a `C` bex database too.
