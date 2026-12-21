@@ -1,6 +1,6 @@
 # w4 · m1208 — A brokered credential reaches a matching request on port 443 whatever the client does with proxy variables, as Render's egress gateway does
 
-**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** todo (t001, t002 done)
+**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** blocked (t001, t002 done; the redirect waits for production to run them)
 
 ## Tasks (in order)
 
@@ -36,7 +36,7 @@ Total: **10 tasks, ~7h30m**.
   - A redirect inside the guest is ruled out: gVisor's netstack has no iptables NAT redirect, which is why ADR042 (§ the OpenSandbox egress sidecar, line 57) left the sidecar out.
   - Cilium already intercepts this pool's 443 outside the guest. Production's Cilium (`.github/workflows/app-cluster.yml:360-372`, chart 1.20.5 in `deploy/helm-artifacts.lock:10`) runs `l7Proxy=true` with `bpf.hostLegacyRouting=true`. Every `allow-list` sandbox's TCP 443 already goes to Cilium's Envoy for the exact-SNI check: `serverNames` in `lego/backend/internal/sessionegress/policy.go:637-650`, which `scripts/gitops-validate.sh:2515` ties to `l7Proxy=true`, and ADR042's network table.
   - gVisor's netstack sends its frames out through the Pod's veth, where Cilium's datapath redirects them. So the same redirect can take a sandbox's 443 to the broker.
-  - ADR122's "closing it … would require transparent TPROXY/eBPF interception on the gVisor node pool" is therefore buildable. Under [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), bex builds it instead of asking for a sign-off of the divergence.
+  - ADR122's "closing it … would require transparent TPROXY/eBPF interception on the gVisor node pool" is therefore buildable. Under [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), bex builds it instead of asking for a sign-off of the divergence.
 - **The proposed shape, which t001 proves or replaces.**
   - A `toPorts[].listener` rule on world TCP 443, for sandboxes that carry `bex.co/sandbox-group`, hands each connection to a `CiliumClusterwideEnvoyConfig` listener in `cilium-envoy`.
   - The listener's `tls_inspector` reads the SNI. Its `tcp_proxy` `tunneling_config` sends `CONNECT %REQUESTED_SERVER_NAME%:443` to `bex-ssh-gateway:8086`.
@@ -81,8 +81,12 @@ The broker's `:8087`, the gateway's port and policies, `list` on CiliumNodes and
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w4/852](../done/852.md) on 2026-12-20 by `/loopx w4`. The note was filed by the Render ledger owner check (`scripts/render-ledger-owners.py`) on 2026-12-14: ADR122's open divergence 1 had no live owner.
-- **Goal linkage:** Render parity ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandbox credential brokering ([ADR122](../../../docs/ADR122-sandbox-credential-brokering.md)). render.com/docs/sandboxes-brokered-credentials, read 2026-12-14: "The sandbox group has its own _egress gateway_ that automatically injects the credential into any matching request, then forwards the request to its destination."
+- **Source:** promoted from [w4/852](../../done/852.md) on 2026-12-20 by `/loopx w4`. The note was filed by the Render ledger owner check (`scripts/render-ledger-owners.py`) on 2026-12-14: ADR122's open divergence 1 had no live owner.
+- **Goal linkage:** Render parity ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for sandbox credential brokering ([ADR122](../../../../docs/ADR122-sandbox-credential-brokering.md)). render.com/docs/sandboxes-brokered-credentials, read 2026-12-14: "The sandbox group has its own _egress gateway_ that automatically injects the credential into any matching request, then forwards the request to its destination."
 - **Expected outcome:** these clients get the credential that a Render sandbox's client gets: a Go binary built with a custom transport, a Python `http.client` call, Node's `https` module without `NODE_USE_ENV_PROXY`, a JVM, or a client that clears its environment. No caller has to set anything.
 - **Why now:** the divergence was the last thing keeping the ledger row `partial`, and its earlier owners are all done. The production cluster already runs the Cilium L7 proxy that this builds on.
 - **Render parity task included:** the change reaches every sandbox's outbound HTTPS and the sandbox's environment variables, and the skill tells agents how credentials reach their requests.
+
+## Parked 2026-12-21
+
+`c1a744c0a6` shipped t001–t002 and the inert half of t003. The redirect waits for production to run it: pin must carry `c1a744c0a6`. That push also changed `app-cluster.yml`, which re-runs the Cilium install with `envoyConfig.enabled=true`. This session had no production access (no `HCLOUD_TOKEN` for `scripts/ops/fetch-app-kubeconfig.sh`, and `gh` was signed out), so the roll was not watched. The next worker confirms it first: `kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.enable-envoy-config}'` reads `true`, `kubectl get crd ciliumclusterwideenvoyconfigs.cilium.io` exists, and `kubectl -n kube-system rollout status ds/cilium ds/cilium-envoy` succeeds. It then lists the redirect (t003 § Progress, what is left).
