@@ -28,3 +28,14 @@
 - **Expected outcome:** Cuts typical Node/Vite/Next static-site deploy push+pull+upload time from tens of seconds down to a few seconds (10–30× smaller Zot carrier image, ~5–10× faster S3 upload for multi-hundred-file bundles, and near-instant server-side rollbacks without Wasabi egress round-trips).
 - **Why now:** Every static-site deploy currently exports and pulls the entire Node/Python/Hugo build image (~200–700 MB) through Zot just to copy `dist/`, uploads files via Python `aws-cli` at default concurrency 10, encodes `> 8 MiB` variants serially, and downloads every byte back from Wasabi on rollback.
 - **Render parity:** Omitted — internal build/publish/rollback pipeline optimization with zero REST, GraphQL, MCP, or dashboard surface change; all MIME types, `Last-Modified` rollback timestamps (`w6/208`), and tenant-safe error messages remain identical.
+
+## Production before figures (2026-12-21, routine `cli-qa` sweep r-efa2)
+
+For t004's comparison. Taken on pin `0d34442c686a` in `bex-canary` with the free static site `qa-20261221-efa2-static` (`srv-dckf0n671iis738ci2sg`) (disposable, deleted, `GET` 404). It was built from `render-examples/express-hello-world@039c347` with a two-file build command (`out/index.html`, `out/data.txt`; 30 bytes in all) and publish directory `out`. Times are from `bex logs -r <srv> --type build --direction forward`:
+
+| deploy | deploy row → build command | build command → `Build successful` | `Uploaded in` | `Build successful` → `Your site is live` | deploy total |
+| --- | --- | --- | --- | --- | --- |
+| first, cold (`dep-dckf0n671iis738ci2t0`) | 67 s (52 s of it silent after the Node version lines) | 82.7 s | `76.7s. Compression took 4.5s` | 20.6 s | 2 min 50 s |
+| redeploy, cache hit (`dep-dckf3oe71iis738ci32g`) | 49 s (`Downloaded 988MB in 8s. Extraction took 24s.`) | 14.9 s | `13.6s. Compression took 0.2s` | 41.7 s | 1 min 46 s |
+
+Render, from a public build log (1kz-ma1/HINANEX#373, 2026-11-16): the build command ended at 01:58:28 UTC, and the site was live at 01:58:32 UTC. That is 4 s from the end of the command to live, against bex's 56–103 s.
