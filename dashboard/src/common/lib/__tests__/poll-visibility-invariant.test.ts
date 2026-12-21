@@ -1,9 +1,14 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { skipPollWhenHidden } from "@/common/lib/polling";
+import {
+  localConstants,
+  parseSource,
+  readSources,
+  unwrap,
+  type Locals,
+} from "@/test/source-tree";
 
 /**
  * A hidden tab polls nothing (w9/m62, w36/m1148). A backgrounded dashboard
@@ -20,43 +25,10 @@ import { skipPollWhenHidden } from "@/common/lib/polling";
  * Anything else goes on ALLOWED with the reason. The Apollo default covers a
  * query this misses, and the guard pins it too.
  */
-const SRC_DIR = join(import.meta.dirname, "../../..");
-
 const ALLOWED: Record<string, string> = {};
 
 const HIDDEN_CHECK =
   /\bskipPollWhenHidden\(\)|\bdocument\.hidden\b|\bdocument\.visibilityState\b/;
-
-type Locals = Map<string, ts.Expression>;
-
-/** Every `const name = <initializer>` in the file, at any depth. */
-function localConstants(source: ts.SourceFile): Locals {
-  const locals: Locals = new Map();
-  const visit = (node: ts.Node) => {
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer
-    ) {
-      locals.set(node.name.text, node.initializer);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return locals;
-}
-
-function unwrap(node: ts.Expression): ts.Expression {
-  let current = node;
-  while (
-    ts.isParenthesizedExpression(current) ||
-    ts.isAsExpression(current) ||
-    ts.isSatisfiesExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
 
 /** An options object's properties, following spreads of file-local objects. */
 function optionProperties(
@@ -172,13 +144,7 @@ function tickText(
 function ungatedPollers(path: string, text: string): string[] {
   // Most files (the locale catalogs above all) poll nothing: skip parsing them.
   if (!text.includes("useQuery") && !text.includes("setInterval")) return [];
-  const source = ts.createSourceFile(
-    path,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
+  const source = parseSource(path, text);
   const locals = localConstants(source);
   const offenders: string[] = [];
   const report = (node: ts.Node, what: string) => {
@@ -224,25 +190,6 @@ function ungatedPollers(path: string, text: string): string[] {
   };
   visit(source);
   return offenders;
-}
-
-function readSources(): Map<string, string> {
-  const sources = new Map<string, string>();
-  for (const path of readdirSync(SRC_DIR, {
-    recursive: true,
-    encoding: "utf8",
-  })) {
-    if (
-      /\.tsx?$/.test(path) &&
-      !/\.test\.tsx?$/.test(path) &&
-      !path.split(/[\\/]/).includes("__tests__") &&
-      // Generated documents and types: no poller, and 2.7 MB to parse.
-      !/^graphql[\\/]/.test(path)
-    ) {
-      sources.set(path, readFileSync(join(SRC_DIR, path), "utf8"));
-    }
-  }
-  return sources;
 }
 
 describe("a hidden tab polls nothing (w36/m1148)", () => {

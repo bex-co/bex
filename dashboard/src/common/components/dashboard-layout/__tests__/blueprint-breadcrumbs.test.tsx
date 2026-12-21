@@ -17,13 +17,18 @@ import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 // Blueprints, with the open one checked and each entry opening its Resources
 // page, matching Render's Blueprint layout crumb.
 
+// The list arrives only once its read is enabled, as a network read would,
+// and lands in the cache the crumb reads; `cached` is what the cache already
+// holds of it before.
 const state = vi.hoisted(() => ({
   blueprint: null as BlueprintView | null,
   blueprintLoading: false,
   blueprints: [] as BlueprintView[],
+  cached: [] as BlueprintView[],
+  listRead: false,
   blueprintsLoading: false,
   blueprintCalls: [] as Array<{ id: string; poll?: boolean }>,
-  blueprintsCalls: [] as Array<{ poll?: boolean }>,
+  blueprintsCalls: [] as Array<{ poll?: boolean; enabled?: boolean }>,
 }));
 
 vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
@@ -39,15 +44,24 @@ vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
 }));
 
 vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
-  useBlueprints: (options?: { poll?: boolean }) => {
-    state.blueprintsCalls.push({ poll: options?.poll });
+  useBlueprints: (options?: { poll?: boolean; enabled?: boolean }) => {
+    state.blueprintsCalls.push({
+      poll: options?.poll,
+      enabled: options?.enabled,
+    });
+    const enabled = options?.enabled !== false;
+    if (enabled) state.listRead = true;
     return {
-      blueprints: state.blueprints,
-      loading: state.blueprintsLoading,
+      blueprints: enabled ? state.blueprints : [],
+      loading: enabled && state.blueprintsLoading,
       error: undefined,
       refetch: vi.fn(async () => undefined),
     };
   },
+}));
+
+vi.mock("@/features/blueprints/hooks/use-cached-blueprints", () => ({
+  useCachedBlueprints: () => (state.listRead ? state.blueprints : state.cached),
 }));
 
 beforeAll(() => {
@@ -116,6 +130,8 @@ beforeEach(() => {
     bp("exs-docs", "docs-site"),
   ];
   state.blueprint = state.blueprints[0];
+  state.cached = [];
+  state.listRead = false;
   state.blueprintLoading = false;
   state.blueprintsLoading = false;
   state.blueprintCalls.length = 0;
@@ -144,8 +160,17 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
     expect(state.blueprintsCalls.every((call) => call.poll === false)).toBe(
       true,
     );
+    // w36/m1149: a closed switcher reads no list.
+    expect(state.blueprintsCalls.length).toBeGreaterThan(0);
+    expect(state.blueprintsCalls.every((call) => call.enabled === false)).toBe(
+      true,
+    );
 
     await user.click(trigger);
+    expect(state.blueprintsCalls.at(-1)).toEqual({
+      poll: false,
+      enabled: true,
+    });
 
     const menu = screen.getByRole("menu");
     expect(within(menu).getByText("Switch Blueprint")).toBeInTheDocument();
@@ -281,6 +306,7 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
   it("reads the cached list name while the single-Blueprint read loads, and shows a skeleton on a cold read", async () => {
     state.blueprint = null;
     state.blueprintLoading = true;
+    state.cached = state.blueprints;
     const { router, unmount } = renderAt("/blueprints/exs-platform");
 
     expect(
@@ -289,9 +315,14 @@ describe("BlueprintBreadcrumbs (w3/135)", () => {
       }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/blueprints/exs-platform");
+    // The name came from the cache: the list's own read is still held back.
+    expect(state.blueprintsCalls.every((call) => call.enabled === false)).toBe(
+      true,
+    );
     unmount();
 
     state.blueprints = [];
+    state.cached = [];
     renderAt("/blueprints/exs-cold");
     const nav = await screen.findByRole("navigation", {
       name: "Breadcrumbs",

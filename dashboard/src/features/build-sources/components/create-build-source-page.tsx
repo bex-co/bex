@@ -413,6 +413,7 @@ export function CreateBuildSourcePage({
               ) : (
                 <ServiceSourcePicker
                   titleKey={null}
+                  primed
                   idPrefix="bds"
                   tab={form.tab}
                   onTabChange={handleTabChange}

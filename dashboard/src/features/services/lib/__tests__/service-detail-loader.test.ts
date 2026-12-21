@@ -4,7 +4,6 @@ import {
   EnvironmentsDocument,
   ProjectsDocument,
   ServerDocument,
-  ServicesDocument,
 } from "@/graphql/definitions";
 import { loadServiceDetail } from "../service-detail-loader";
 import type { RouterContext } from "@/common/types/router-context";
@@ -110,7 +109,7 @@ describe("loadServiceDetail breadcrumb warming", () => {
     };
   }
 
-  it("warms the projects, services and environments reads in the browser", async () => {
+  it("warms the projects and environments reads in the browser, and not the switcher's services list", async () => {
     const { client, documents } = recordingClient();
     await loadServiceDetail(
       client,
@@ -120,15 +119,11 @@ describe("loadServiceDetail breadcrumb warming", () => {
       "enter",
       "tea-1",
     );
-    await vi.waitFor(() =>
-      expect(documents()).toEqual(
-        expect.arrayContaining([
-          ServerDocument,
-          ProjectsDocument,
-          ServicesDocument,
-          EnvironmentsDocument,
-        ]),
-      ),
+    // w36/m1149: the service crumb's switcher reads the workspace's services
+    // once it is wanted, so the page's load makes no request for them.
+    await vi.waitFor(() => expect(documents()).toContain(EnvironmentsDocument));
+    expect(new Set(documents())).toEqual(
+      new Set([ServerDocument, ProjectsDocument, EnvironmentsDocument]),
     );
   });
 

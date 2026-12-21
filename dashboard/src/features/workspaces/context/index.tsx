@@ -6,6 +6,7 @@ import {
   clearPersistedWorkspaceId,
   persistWorkspaceId,
   persistWorkspaceShape,
+  selectedWorkspaceId,
   workspaceShape,
   type WorkspaceShape,
 } from "@/features/workspaces/lib/selection";
@@ -56,11 +57,10 @@ export function WorkspaceProvider({
     // (w6/078, w6/079). Loading keeps the cookie's choice.
     if (!verified) return null;
     if (!ready) return preferredId;
-    if (workspaces.length === 0) return null;
-    if (preferredId && workspaces.some((w) => w.id === preferredId)) {
-      return preferredId;
-    }
-    return workspaces[0].id;
+    return selectedWorkspaceId(
+      preferredId,
+      workspaces.map((w) => w.id),
+    );
   }, [verified, ready, workspaces, preferredId]);
 
   // Persist + navigate as external side effects of a confirmed membership

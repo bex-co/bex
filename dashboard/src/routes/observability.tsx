@@ -36,7 +36,7 @@ export const Route = createFileRoute("/observability")({
               query: LogStreamSettingsDocument,
               variables: { ownerId },
               fetchPolicy,
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
       () =>
@@ -46,7 +46,7 @@ export const Route = createFileRoute("/observability")({
               query: LogStreamEligibilityDocument,
               variables: { ownerId },
               fetchPolicy,
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
       () =>
@@ -56,7 +56,7 @@ export const Route = createFileRoute("/observability")({
               query: OtelIntegrationDocument,
               variables: { ownerId },
               fetchPolicy,
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
     ]);

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { OtelIntegrationDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { PRIMED_WORKSPACE_READ } from "@/common/lib/fetch-policy";
 
 export interface MetricsStreamView {
   provider: string;
@@ -10,7 +11,8 @@ export interface MetricsStreamView {
 
 /**
  * The workspace's metrics stream from bex-api's `otelIntegrationForOwner`
- * (w6/m1003): null when none is set. The token is never read back.
+ * (w6/m1003): null when none is set. The token is never read back. Its one
+ * reader is the Observability page, whose loader reads it on every entry.
  */
 export function useMetricsStream(): {
   stream: MetricsStreamView | null;
@@ -22,7 +24,7 @@ export function useMetricsStream(): {
   const { data, loading, error } = useQuery(OtelIntegrationDocument, {
     variables: { ownerId: currentWorkspaceId },
     skip,
-    fetchPolicy: "cache-and-network",
+    ...PRIMED_WORKSPACE_READ,
     errorPolicy: "all",
   });
   const raw = data?.otelIntegrationForOwner;

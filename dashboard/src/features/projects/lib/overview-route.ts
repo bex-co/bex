@@ -109,28 +109,28 @@ export function overviewLoader({
         query: ServicesDocument,
         variables: { ownerId },
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
       }),
     () =>
       context.client.query({
         query: ProjectsDocument,
         variables: { ownerId },
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
       }),
     () =>
       context.client.query({
         query: DatabasesDocument,
         variables: { ownerId },
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
       }),
     () =>
       context.client.query({
         query: KeyValuesDocument,
         variables: { ownerId },
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
       }),
     // The sandbox groups in no environment are ungrouped rows (w22/031).
     () =>
@@ -138,7 +138,7 @@ export function overviewLoader({
         query: SandboxGroupsDocument,
         variables: { ownerId },
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
       }),
   ]);
 }

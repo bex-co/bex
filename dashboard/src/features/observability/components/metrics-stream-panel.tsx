@@ -48,7 +48,7 @@ export function MetricsStreamPanel() {
   // The metrics stream and a service's "Don't forward" log override open at the
   // same plan (Pro), so the log stream eligibility says which side of it the
   // workspace is on.
-  const { eligibility, loading: planLoading } = useLogStreams();
+  const { eligibility, loading: planLoading } = useLogStreams({ primed: true });
   const actions = useMetricsStreamActions();
   const { canManage, loaded } = useCapabilities();
   const [dialog, setDialog] = useState<Dialog | null>(null);

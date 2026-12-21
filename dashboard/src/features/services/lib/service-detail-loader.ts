@@ -3,7 +3,6 @@ import {
   EnvironmentsDocument,
   ProjectsDocument,
   ServerDocument,
-  ServicesDocument,
 } from "@/graphql/definitions";
 import type { ServerQuery } from "@/graphql/definitions";
 import {
@@ -18,9 +17,12 @@ import { serviceBaseForType, type ServiceBase } from "./service-base";
 export type ServerResource = NonNullable<ServerQuery["server"]>;
 
 /**
- * Warm the topbar breadcrumb queries (projects → environments + services list)
- * alongside a service-detail title load so ServiceBreadcrumbs does not waterfall
- * after paint.
+ * Warm the topbar breadcrumb queries (projects → environments) alongside a
+ * service-detail title load so ServiceBreadcrumbs does not waterfall after
+ * paint. The service switcher's workspace-wide list is not among them: the
+ * crumb reads it once the switcher is wanted (w36/m1149). Its reads cache no
+ * refused answer, which the crumb's cache-first reads would draw as empty
+ * (prefetch.ts).
  */
 export async function warmServiceBreadcrumbs(
   client: RouterContext["client"],
@@ -30,24 +32,14 @@ export async function warmServiceBreadcrumbs(
 ): Promise<void> {
   if (ownerId == null) return;
   const fetchPolicy = titleLoaderFetchPolicy(cause);
-  const [projectsResult] = await Promise.all([
-    client
-      .query({
-        query: ProjectsDocument,
-        variables: { ownerId },
-        fetchPolicy,
-        errorPolicy: "all",
-      })
-      .catch(() => undefined),
-    client
-      .query({
-        query: ServicesDocument,
-        variables: { ownerId },
-        fetchPolicy,
-        errorPolicy: "all",
-      })
-      .catch(() => undefined),
-  ]);
+  const projectsResult = await client
+    .query({
+      query: ProjectsDocument,
+      variables: { ownerId },
+      fetchPolicy,
+      errorPolicy: "none",
+    })
+    .catch(() => undefined);
   const projectId = projectsResult?.data?.projects?.find((project) =>
     (project?.serviceIds ?? []).includes(serviceId),
   )?.id;
@@ -57,7 +49,7 @@ export async function warmServiceBreadcrumbs(
       query: EnvironmentsDocument,
       variables: { projectId },
       fetchPolicy,
-      errorPolicy: "all",
+      errorPolicy: "none",
     })
     .catch(() => undefined);
 }

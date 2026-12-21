@@ -89,7 +89,7 @@ export function WorkspaceNotificationsCard({
   const { t } = useTranslations();
   const { denied } = useCapabilities();
   const { settings, loading, refetch, update, saving } =
-    useOwnerNotificationSettings(ownerId);
+    useOwnerNotificationSettings(ownerId, { primed: true });
 
   if (loading) {
     return (

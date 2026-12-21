@@ -18,6 +18,11 @@ export interface UseServicesOptions {
    * apart into separate round trips instead of deduplicating.
    */
   poll?: boolean;
+  /**
+   * Read nothing while false (default `true`): a menu that lists the services
+   * only once it is wanted, such as the service breadcrumb's switcher.
+   */
+  enabled?: boolean;
 }
 
 export interface UseServicesResult {
@@ -39,12 +44,13 @@ export interface UseServicesResult {
  */
 export function useServices({
   poll = true,
+  enabled = true,
 }: UseServicesOptions = {}): UseServicesResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(ServicesDocument, {
     variables: { ownerId: currentWorkspaceId },
-    skip: !resolved,
+    skip: !resolved || !enabled,
     fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
     pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,

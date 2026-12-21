@@ -6,6 +6,7 @@ import {
 } from "@/graphql/definitions";
 import { isNotFoundError } from "@/common/lib/graphql-error";
 import { skipPollWhenHidden } from "@/common/lib/polling";
+import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { isActiveBuildStatus } from "@/features/build-sources/lib/build-status";
 import {
   mapBuildSourceBuild,
@@ -138,6 +139,7 @@ export interface UseBuildSourceBuildResult {
 /**
  * Reads a single build (`bld-…`) of a Build Source, polling while the build is
  * still in progress so status, timestamps, and fan-out deploys update live.
+ * Its one reader is the build's page, whose loader reads it on every entry.
  */
 export function useBuildSourceBuild(
   buildSourceId: string | null,
@@ -150,8 +152,7 @@ export function useBuildSourceBuild(
   const { data, loading, error, refetch } = useQuery(BuildSourceBuildDocument, {
     variables: { buildSourceId: buildSourceId ?? "", id: buildId ?? "" },
     skip: !buildSourceId || !buildId,
-    fetchPolicy: "cache-and-network",
-    nextFetchPolicy: "cache-first",
+    fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
     pollInterval: poll && activePoll ? ACTIVE_BUILD_POLL_MS : 0,
     skipPollAttempt: skipPollWhenHidden,

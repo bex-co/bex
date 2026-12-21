@@ -45,14 +45,18 @@ import { isGitHubUnavailable } from "@/features/git/lib/errors";
 export function GitCredentialsMenu({
   open,
   onOpenChange,
+  primed = false,
 }: {
   /** Controlled by a caller that opens the menu from a control of its own. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** The page's route loader reads the connections (`useGitConnections`). */
+  primed?: boolean;
 }) {
   const { t } = useTranslations();
-  const { connections, connected, loading, error, refetch } =
-    useGitConnections();
+  const { connections, connected, loading, error, refetch } = useGitConnections(
+    { primed },
+  );
   const { repos, refetch: refetchRepos } = useRepos();
   const { connect, busy: connecting } = useConnectGitAccount({ newTab: true });
   const { disconnect, busy: disconnecting } = useDisconnectGit();

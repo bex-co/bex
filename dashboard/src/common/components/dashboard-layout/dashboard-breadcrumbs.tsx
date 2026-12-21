@@ -54,6 +54,7 @@ import { useEnvGroup } from "@/features/env-groups/hooks/use-env-groups";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
 import { useBlueprint } from "@/features/blueprints/hooks/use-blueprint";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
+import { useCachedBlueprints } from "@/features/blueprints/hooks/use-cached-blueprints";
 import {
   useCachedSandboxGroup,
   useSandboxGroup,
@@ -186,6 +187,33 @@ export function DashboardBreadcrumbs() {
   return <PageBreadcrumb pathname={pathname} params={params} />;
 }
 
+/**
+ * Whether a crumb's switcher is wanted: its list is read once the crumb is
+ * hovered, focused or opened, so the page's load makes no request for it
+ * (w1/165, w36/m1149). Keyed by the crumb's resource, so a crumb that stays
+ * mounted for another one waits for that one's own intent.
+ */
+function useSwitcherIntent(key: string) {
+  const [wantedFor, setWantedFor] = useState<string | null>(null);
+  const want = () => setWantedFor(key);
+  return {
+    wanted: wantedFor === key,
+    want,
+    triggerProps: { onPointerEnter: want, onFocus: want },
+  };
+}
+
+/** A switcher's row while its list is read. */
+function SwitcherLoadingItem() {
+  const { t } = useTranslations();
+  return (
+    <DropdownMenuItem disabled className="justify-center">
+      <Loader2 aria-hidden="true" className="animate-spin" />
+      {t("common.loading")}
+    </DropdownMenuItem>
+  );
+}
+
 function ServiceBreadcrumbs({
   serviceId,
   deployId,
@@ -201,7 +229,11 @@ function ServiceBreadcrumbs({
   const pending = loading && service === null;
   const cachedName = useCachedServiceName(serviceId);
   const name = service?.name ?? (pending ? cachedName : null) ?? serviceId;
-  const { services } = useServices({ poll: false });
+  const switcher = useSwitcherIntent(serviceId);
+  const { services, loading: servicesLoading } = useServices({
+    poll: false,
+    enabled: switcher.wanted,
+  });
   const placement = placementOf(service, loading);
   const { projectId, environmentId, projects, environments } =
     usePlacementLists(placement);
@@ -257,12 +289,17 @@ function ServiceBreadcrumbs({
           </>
         ) : null}
       </div>
-      <DropdownMenu>
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (open) switcher.want();
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
             size="sm"
             className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
+            {...switcher.triggerProps}
           >
             <Globe2 className="shrink-0" />
             <span className="truncate">{name}</span>
@@ -273,18 +310,22 @@ function ServiceBreadcrumbs({
           <DropdownMenuLabel>
             {t("common.topbarSwitchService")}
           </DropdownMenuLabel>
-          {projectServices.map((item) => (
-            <DropdownMenuItem key={item.id} asChild>
-              <Link
-                to="/services/$serviceId"
-                params={{ serviceId: item.id }}
-                className="min-w-0"
-              >
-                <Globe2 />
-                <span className="truncate">{item.name}</span>
-              </Link>
-            </DropdownMenuItem>
-          ))}
+          {servicesLoading && services.length === 0 ? (
+            <SwitcherLoadingItem />
+          ) : (
+            projectServices.map((item) => (
+              <DropdownMenuItem key={item.id} asChild>
+                <Link
+                  to="/services/$serviceId"
+                  params={{ serviceId: item.id }}
+                  className="min-w-0"
+                >
+                  <Globe2 />
+                  <span className="truncate">{item.name}</span>
+                </Link>
+              </DropdownMenuItem>
+            ))
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <Link to="/">
@@ -334,18 +375,16 @@ function DeployMenu({
   // A Billing member views no deploys (w9/m621): bex-api would only refuse
   // the read, so the menu offers the list page alone.
   const activityDenied = useCapabilities().denied("can_view_activity");
-  // Keyed by service, so another service's crumb waits for its own intent.
-  const [wantedFor, setWantedFor] = useState<string | null>(null);
-  const want = () => setWantedFor(serviceId);
+  const switcher = useSwitcherIntent(serviceId);
   const { deployIds, loading, error, retry } = useRecentDeployIds(serviceId, {
-    skip: wantedFor !== serviceId || activityDenied,
+    skip: !switcher.wanted || activityDenied,
   });
 
   return (
     <DropdownMenu
       onOpenChange={(open) => {
         if (!open) return;
-        want();
+        switcher.want();
         if (error) retry();
       }}
     >
@@ -359,8 +398,7 @@ function DeployMenu({
           size="sm"
           className="min-w-0 max-w-64 shrink-0 gap-1 px-2 font-medium xl:shrink-[100]"
           aria-label={t("common.topbarDeploySwitcher", { id: deployId })}
-          onPointerEnter={want}
-          onFocus={want}
+          {...switcher.triggerProps}
         >
           <Rocket aria-hidden="true" className="shrink-0" />
           <span className="hidden truncate xl:inline">{deployId}</span>
@@ -370,10 +408,7 @@ function DeployMenu({
       <DropdownMenuContent align="start" className="w-72">
         <DropdownMenuLabel>{t("common.topbarSwitchDeploy")}</DropdownMenuLabel>
         {loading ? (
-          <DropdownMenuItem disabled className="justify-center">
-            <Loader2 aria-hidden="true" className="animate-spin" />
-            {t("common.loading")}
-          </DropdownMenuItem>
+          <SwitcherLoadingItem />
         ) : error ? (
           <DropdownMenuItem disabled>
             {t("common.topbarDeploysLoadError")}
@@ -581,11 +616,19 @@ function placementOf(
   return loading ? undefined : { projectId: null, environmentId: null };
 }
 
-/** The placement's ids, and the lists that name them and fill the switchers. */
+/**
+ * The placement's ids, and the lists that name them and fill the switchers.
+ * A resource known to sit in no project reads no projects: no crumb names
+ * one. While its own read is pending the list is read beside it, so a
+ * project's name is not held behind that read.
+ */
 function usePlacementLists(placement: Placement) {
   const projectId = placement?.projectId ?? null;
   const environmentId = projectId ? (placement?.environmentId ?? null) : null;
-  const { projects } = useProjects({ poll: false });
+  const { projects } = useProjects({
+    poll: false,
+    enabled: placement === undefined || projectId !== null,
+  });
   const { environments } = useEnvironments(environmentId ? projectId : null, {
     poll: false,
   });
@@ -730,7 +773,8 @@ function EnvGroupBreadcrumbs({ id }: { id: string }) {
 
 function BuildSourceBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
-  const { buildSource } = useBuildSource(id);
+  // The Build Source's layout loader reads it on every entry.
+  const { buildSource } = useBuildSource(id, { primed: true });
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
@@ -753,7 +797,9 @@ function BuildSourceBreadcrumbs({ id }: { id: string }) {
  * Blueprints › name ▾ on a Blueprint's pages, as Render's breadcrumb reads
  * (w3/m677, w3/135): the name opens a menu of the workspace's Blueprints
  * (read from `useBlueprints`, cache-first and with no second poll), the open
- * one checked and each entry opening its Resources page.
+ * one checked and each entry opening its Resources page. The list is read
+ * once the crumb is hovered, focused or opened (w36/m1149); until then the
+ * crumb names itself from what the cache already holds of it.
  */
 function BlueprintBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
@@ -761,7 +807,10 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
   const { blueprint, loading } = useBlueprint(requestedId, {
     poll: false,
   });
-  const { blueprints } = useBlueprints({ poll: false });
+  const switcher = useSwitcherIntent(requestedId);
+  // The list's read, once wanted, lands in the cache the crumb reads.
+  useBlueprints({ poll: false, enabled: switcher.wanted });
+  const blueprints = useCachedBlueprints();
   const currentId = blueprint
     ? canonicalBlueprintLinkId(blueprint.id)
     : requestedId;
@@ -790,7 +839,11 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
       {current ? (
         <>
           <BreadcrumbSeparator />
-          <DropdownMenu>
+          <DropdownMenu
+            onOpenChange={(open) => {
+              if (open) switcher.want();
+            }}
+          >
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -799,6 +852,7 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
                 aria-label={t("common.topbarBlueprintSwitcher", {
                   name: current.name,
                 })}
+                {...switcher.triggerProps}
               >
                 <span className="truncate">{current.name}</span>
                 <ChevronDown aria-hidden="true" className="shrink-0" />

@@ -89,9 +89,10 @@ export function HomePage() {
   } = useProjects();
   // Render's home page lists the groups in no environment among its ungrouped
   // resources (w22/031). Not one of the page's errors: a bex-api without
-  // sandboxes refuses the query, and its groups are none, as on Render.
+  // sandboxes refuses the query, and its groups are none, as on Render. The
+  // overview's loader reads them (overviewLoader).
   const { groups: sandboxGroups, loading: sandboxGroupsLoading } =
-    useSandboxGroups();
+    useSandboxGroups({ primed: true });
   const { pending, run } = useServiceLifecycle({ refetch: refetchServices });
   // The URL owns which create dialog is open (`?new=…`), so Render's New-menu
   // aliases land directly in the dialog; `replace` keeps open/close out of the

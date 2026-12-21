@@ -77,8 +77,10 @@ const PLATFORM_DEFAULT = "__platform_default__";
 export function AgentEnvironmentCard({ ownerId }: { ownerId: string }) {
   const { t } = useTranslations();
   const { denied } = useCapabilities();
-  const { environment, loading, refetch, update, saving } =
-    useAgentEnvironment(ownerId);
+  const { environment, loading, refetch, update, saving } = useAgentEnvironment(
+    ownerId,
+    { primed: true },
+  );
 
   if (loading) {
     return (

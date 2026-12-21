@@ -28,7 +28,7 @@ export const Route = createFileRoute("/build-sources")({
               query: BuildSourcesDocument,
               variables: { ownerId },
               fetchPolicy,
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
       () =>
@@ -36,7 +36,7 @@ export const Route = createFileRoute("/build-sources")({
           query: ProjectsDocument,
           variables: { ownerId },
           fetchPolicy,
-          errorPolicy: "all",
+          errorPolicy: "none",
         }),
     ]);
   },

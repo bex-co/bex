@@ -564,6 +564,7 @@ export function NewBlueprintPage() {
           <CreateField label={t("blueprints.createSourceTitle")}>
             <ServiceSourcePicker
               titleKey={null}
+              primed
               idPrefix="bp"
               tab={tab}
               onTabChange={(next) => {

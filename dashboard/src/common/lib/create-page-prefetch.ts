@@ -70,7 +70,7 @@ export function prefetchCreatePage(
         query: document,
         variables,
         fetchPolicy,
-        errorPolicy: "all",
+        errorPolicy: "none",
         ...(unbatched ? { context: { unbatched } } : {}),
       });
   return prefetchInParallel([
@@ -81,7 +81,7 @@ export function prefetchCreatePage(
             context.client.query({
               query: DefaultDataCenterDocument,
               fetchPolicy: "cache-first",
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ]
       : []),

@@ -3,6 +3,10 @@ import { useQuery } from "@apollo/client/react";
 import { BuildSourcesDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
+  PRIMED_WORKSPACE_READ,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
+import {
   mapBuildSource,
   type BuildSourceView,
 } from "@/features/build-sources/types";
@@ -10,7 +14,7 @@ import {
 /** Render's Build Sources page cap. */
 export const BUILD_SOURCES_PAGE_LIMIT = 100;
 
-export interface UseBuildSourcesListOptions {
+export interface UseBuildSourcesListOptions extends PrimedOption {
   /** Set false to defer fetching until a dialog or tab opens. Defaults to true. */
   enabled?: boolean;
   /** Optional project filter (applied client-side over the shared workspace cache). */
@@ -32,6 +36,7 @@ export interface UseBuildSourcesListResult {
 export function useBuildSourcesList({
   enabled = true,
   projectId = null,
+  primed = false,
 }: UseBuildSourcesListOptions = {}): UseBuildSourcesListResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
@@ -40,8 +45,11 @@ export function useBuildSourcesList({
     {
       variables: { ownerId: currentWorkspaceId },
       skip: !enabled || !resolved,
-      fetchPolicy: "cache-and-network",
-      nextFetchPolicy: "cache-first",
+      // Unprimed, it reads afresh on mount and then settles on cache-first,
+      // where fetchMore joins the later pages into the cached list.
+      ...(primed
+        ? PRIMED_WORKSPACE_READ
+        : { fetchPolicy: "cache-and-network", nextFetchPolicy: "cache-first" }),
       errorPolicy: "all",
     },
   );

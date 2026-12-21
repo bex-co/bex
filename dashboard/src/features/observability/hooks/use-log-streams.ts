@@ -5,6 +5,10 @@ import {
   LogStreamSettingsDocument,
 } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import {
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
 import type {
   LogStreamDefaultView,
   LogStreamEligibilityView,
@@ -23,22 +27,26 @@ export interface UseLogStreamsResult {
  * The workspace's log stream settings and what its plan lets a service
  * override, from bex-api's `logStreamSettings` and `ownerLogStreamEligability`
  * (w6/m1002). Neither carries a token; `hasToken` only says one is stored.
- * Until eligibility answers, nothing is offered (fail closed).
+ * Until eligibility answers, nothing is offered (fail closed). `primed` on the
+ * Observability page, whose loader reads both; a service's or a datastore's
+ * settings read them afresh.
  */
-export function useLogStreams(): UseLogStreamsResult {
+export function useLogStreams({
+  primed = false,
+}: PrimedOption = {}): UseLogStreamsResult {
   const { currentWorkspaceId } = useWorkspace();
   const skip = currentWorkspaceId == null;
   const variables = { ownerId: currentWorkspaceId };
   const settings = useQuery(LogStreamSettingsDocument, {
     variables,
     skip,
-    fetchPolicy: "cache-and-network",
+    ...workspaceReadPolicy(primed),
     errorPolicy: "all",
   });
   const eligibility = useQuery(LogStreamEligibilityDocument, {
     variables,
     skip,
-    fetchPolicy: "cache-and-network",
+    ...workspaceReadPolicy(primed),
     errorPolicy: "all",
   });
 

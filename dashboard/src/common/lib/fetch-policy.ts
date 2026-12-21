@@ -14,6 +14,56 @@ import type { WatchQueryFetchPolicy } from "@apollo/client";
  */
 export const PRIMED_FETCH_POLICY: WatchQueryFetchPolicy = "cache-first";
 
+interface ReadPolicy {
+  fetchPolicy: WatchQueryFetchPolicy;
+  nextFetchPolicy?:
+    | WatchQueryFetchPolicy
+    | ((
+        current: WatchQueryFetchPolicy,
+        context: { reason: "after-fetch" | "variables-changed" },
+      ) => WatchQueryFetchPolicy);
+}
+
+/**
+ * A primed read of the selected workspace's data (keyed by its id), as its
+ * route's page mounts it (w36/m1149): `PRIMED_FETCH_POLICY` on mount, so the
+ * loader's request is not sent twice, then `cache-and-network` whenever its
+ * variables change. Switching workspace in place re-runs the loader as a
+ * retained match (`stay`), which answers from the cache, so without this a
+ * workspace already read this session would show its old answer.
+ */
+export const PRIMED_WORKSPACE_READ: ReadPolicy = {
+  fetchPolicy: PRIMED_FETCH_POLICY,
+  nextFetchPolicy: (_current, { reason }) =>
+    reason === "variables-changed" ? "cache-and-network" : PRIMED_FETCH_POLICY,
+};
+
+const UNPRIMED_WORKSPACE_READ: ReadPolicy = {
+  fetchPolicy: "cache-and-network",
+};
+
+/**
+ * The option of a hook whose read some callers' routes prime and others' do
+ * not (w36/m1149): `primed` where the caller's route loader reads the same
+ * document and variables on every entry, so the hook mounts from that read.
+ * Every other caller leaves it unset and reads afresh on mount, since nothing
+ * else would.
+ */
+export interface PrimedOption {
+  primed?: boolean;
+}
+
+/**
+ * The mount policy of a workspace read that some callers' routes prime and
+ * others' do not (w36/m1149). A primed caller (its page's route loader fetches
+ * the same document and variables on every entry) reads that warm cache:
+ * `PRIMED_WORKSPACE_READ`. Every other caller refreshes on mount with
+ * `cache-and-network`, as the read did before, since nothing else would.
+ */
+export function workspaceReadPolicy(primed: boolean): ReadPolicy {
+  return primed ? PRIMED_WORKSPACE_READ : UNPRIMED_WORKSPACE_READ;
+}
+
 /**
  * The queries every deploy-changing verb must refetch by name.
  *

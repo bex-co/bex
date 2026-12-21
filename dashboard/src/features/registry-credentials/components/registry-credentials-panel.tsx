@@ -64,6 +64,7 @@ export function RegistryCredentialsPanel() {
   const { t } = useTranslations();
   const { credentials, loading, error, refetch } = useRegistryCredentials({
     withCreators: true,
+    primed: true,
   });
   const { remove, deleting } = useDeleteRegistryCredential();
   const [sort, setSort] = useState<SortState<RegistryCredentialSortKey>>(

@@ -8,6 +8,11 @@ import {
   type SandboxGroupsQuery,
 } from "@/graphql/definitions";
 import { isSandboxGroupNotFoundError } from "@/common/lib/graphql-error";
+import {
+  PRIMED_FETCH_POLICY,
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export type SandboxGroupItem = NonNullable<
@@ -16,12 +21,17 @@ export type SandboxGroupItem = NonNullable<
 
 export type SandboxGroupDetail = NonNullable<SandboxGroupQuery["sandboxGroup"]>;
 
-export function useSandboxGroups() {
+/**
+ * The workspace's sandbox groups. `primed` on the pages whose route loader
+ * reads them (Sandbox Groups and the Overview), which then mount from that
+ * read; a project's environment cards read them afresh.
+ */
+export function useSandboxGroups({ primed = false }: PrimedOption = {}) {
   const { currentWorkspaceId } = useWorkspace();
   const { data, loading, error, refetch } = useQuery(SandboxGroupsDocument, {
     variables: { ownerId: currentWorkspaceId ?? undefined },
     skip: currentWorkspaceId == null,
-    fetchPolicy: "cache-and-network",
+    ...workspaceReadPolicy(primed),
     errorPolicy: "all",
   });
 
@@ -49,13 +59,14 @@ export function useSandboxGroups() {
  * answers it from whichever of the caller's workspaces holds it, and its
  * `ownerId` is what the page adopts as the selection (w1/227). Naming the
  * selected workspace answered a group of the caller's other workspace as not
- * found.
+ * found. Every reader sits under the group's layout, whose loader reads the
+ * same group on every entry, so it mounts from that read.
  */
 export function useSandboxGroup(id: string) {
   const { data, loading, error, refetch } = useQuery(SandboxGroupDocument, {
     variables: { id },
     skip: !id,
-    fetchPolicy: "cache-and-network",
+    fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
   });
 

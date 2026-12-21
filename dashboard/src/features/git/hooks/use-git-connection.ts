@@ -3,6 +3,10 @@ import { useQuery } from "@apollo/client/react";
 import { GitConnectionsDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
+import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
@@ -47,13 +51,21 @@ export interface UseGitConnectionResult {
  * an unscoped query would read the caller's default workspace, which is the
  * live-verified wrong-tenant hazard. Variable changes on a workspace switch
  * refetch automatically.
+ *
+ * `primed` on the create pages, whose loader reads the set on every entry
+ * (`prefetchCreatePage`): they mount from that read, and the poll and the
+ * credentials menu's focus refetch keep it current. Settings and the other
+ * pages read it afresh on mount.
  */
-function useGitConnectionsQuery(poll = true) {
+function useGitConnectionsQuery({
+  poll = true,
+  primed = false,
+}: { poll?: boolean } & PrimedOption) {
   const { currentWorkspaceId } = useWorkspace();
   return useQuery(GitConnectionsDocument, {
     variables: { ownerId: currentWorkspaceId },
     skip: currentWorkspaceId == null,
-    fetchPolicy: "cache-and-network",
+    ...workspaceReadPolicy(primed),
     errorPolicy: "all",
     pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : undefined,
     skipPollAttempt: skipPollWhenHidden,
@@ -65,8 +77,10 @@ function useGitConnectionsQuery(poll = true) {
  * the callers that don't need the full list. Returns `undefined` until loaded
  * (distinct from loaded-empty) so those callers can gate on definedness.
  */
-export function useGitConnection(): UseGitConnectionResult {
-  const { data, loading, error, refetch } = useGitConnectionsQuery();
+export function useGitConnection({
+  primed = false,
+}: PrimedOption = {}): UseGitConnectionResult {
+  const { data, loading, error, refetch } = useGitConnectionsQuery({ primed });
 
   const connection = useMemo<GitConnectionView | undefined>(() => {
     const rows = data?.gitConnections;
@@ -100,12 +114,16 @@ export interface UseGitConnectionsResult {
  *
  * `poll: false` makes a secondary reader on a page where another reader of the
  * same query already polls: it follows that reader's results through the cache
- * without a timer of its own.
+ * without a timer of its own. `primed` as `useGitConnectionsQuery` says.
  */
 export function useGitConnections({
   poll = true,
-}: { poll?: boolean } = {}): UseGitConnectionsResult {
-  const { data, loading, error, refetch } = useGitConnectionsQuery(poll);
+  primed = false,
+}: { poll?: boolean } & PrimedOption = {}): UseGitConnectionsResult {
+  const { data, loading, error, refetch } = useGitConnectionsQuery({
+    poll,
+    primed,
+  });
 
   const connections = useMemo<GitConnectionRow[]>(
     () =>

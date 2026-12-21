@@ -16,6 +16,7 @@ import {
 } from "@/common/lib/polling";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { nonNull } from "@/common/lib/non-null";
+import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { openDownloadURL } from "@/common/lib/download-file";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
@@ -110,13 +111,14 @@ export interface RecoverInput {
  * history, and drives restore-to-new-instance + create-export. Recovery info is
  * `errorPolicy: all` so a no-backup plan (which returns `enabled:false`, not an
  * error) still renders. Restore always creates a NEW database — the source is
- * untouched (docs/ADR009-postgresql-management.md).
+ * untouched (docs/ADR009-postgresql-management.md). The Recovery page's
+ * loader reads the info on every entry, so it mounts from that read.
  */
 export function useRecovery(id: string) {
   const { t } = useTranslations();
   const infoQuery = useQuery(DatabaseRecoveryInfoDocument, {
     variables: { id },
-    fetchPolicy: "cache-and-network",
+    fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,

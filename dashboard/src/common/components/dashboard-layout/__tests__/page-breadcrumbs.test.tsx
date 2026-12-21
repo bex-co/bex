@@ -54,6 +54,10 @@ vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
   }),
 }));
 
+vi.mock("@/features/blueprints/hooks/use-cached-blueprints", () => ({
+  useCachedBlueprints: () => [{ id: "exs-1", name: "platform" }],
+}));
+
 vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
   useSandboxGroup: () => ({
     group: {

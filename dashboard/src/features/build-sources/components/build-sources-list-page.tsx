@@ -58,7 +58,9 @@ export function BuildSourcesListPage({
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const { canCreate } = useCapabilities();
-  const { buildSources, loading, error, refetch } = useBuildSourcesList();
+  const { buildSources, loading, error, refetch } = useBuildSourcesList({
+    primed: true,
+  });
   const { projects } = useProjects({ poll: false });
 
   const [filterState, setFilterState] = useState<{

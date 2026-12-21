@@ -352,6 +352,7 @@ export function NewServicePage({
             ) : (
               <ServiceSourcePicker
                 titleKey={null}
+                primed
                 tab={form.tab}
                 onTabChange={setTab}
                 selectedRepo={form.selectedRepo}

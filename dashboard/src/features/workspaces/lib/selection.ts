@@ -38,6 +38,21 @@ export function clearPersistedWorkspaceId(): void {
 }
 
 /**
+ * The workspace the dashboard shows a member: the remembered one while they
+ * are still a member of it, else their first (w6/m144); none without one.
+ * WorkspaceProvider selects by it, so a loader reading ahead of the provider
+ * reads the workspace the page will show.
+ */
+export function selectedWorkspaceId(
+  preferredId: string | null | undefined,
+  memberIds: readonly string[],
+): string | null {
+  return preferredId && memberIds.includes(preferredId)
+    ? preferredId
+    : (memberIds[0] ?? null);
+}
+
+/**
  * What a pending frame reads from the workspace list about the selected
  * workspace: which sections its pages have. A cold load has only the
  * selection cookie until the list arrives, so the provider stores this beside

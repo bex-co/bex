@@ -3,14 +3,9 @@ import { render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
-import {
-  Kind,
-  type DocumentNode,
-  type FragmentDefinitionNode,
-  type SelectionSetNode,
-} from "graphql";
 import { Observable } from "rxjs";
 import { apolloCacheConfig } from "@/common/apollo/cache";
+import { fakeBexApi, respond, type Answers } from "@/test/fake-bex-api";
 import type { RouterContext } from "@/common/types/router-context";
 import type { DeployView } from "@/features/deploys/hooks/use-deploy";
 import { DeployNotices } from "@/features/deploys/components/deploy-notices";
@@ -36,81 +31,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: (await import("@/test/mocks/router-link")).PlainLink,
 }));
-
-type Answers = Record<string, unknown>;
-
-/**
- * A response to the operation's whole selection: every field null unless
- * answers names it by its path from the root ("deploy.status"), so the cache
- * holds a complete result for exactly the query that was asked.
- */
-function respond(doc: DocumentNode, answers: Answers): unknown {
-  const fragments = new Map<string, FragmentDefinitionNode>();
-  for (const def of doc.definitions) {
-    if (def.kind === Kind.FRAGMENT_DEFINITION) {
-      fragments.set(def.name.value, def);
-    }
-  }
-  const fill = (set: SelectionSetNode, path: string): Answers => {
-    const out: Answers = {};
-    for (const sel of set.selections) {
-      if (sel.kind === Kind.FIELD) {
-        const key = sel.alias?.value ?? sel.name.value;
-        const at = path ? `${path}.${key}` : key;
-        const given = answers[at];
-        if (given === undefined || given === null || !sel.selectionSet) {
-          out[key] = given ?? null;
-        } else if (Array.isArray(given)) {
-          out[key] = given.map((item: Answers) => ({
-            ...fill(sel.selectionSet!, `${at}[]`),
-            ...item,
-          }));
-        } else {
-          out[key] = { ...fill(sel.selectionSet, at), ...(given as Answers) };
-        }
-      } else {
-        const inner =
-          sel.kind === Kind.INLINE_FRAGMENT
-            ? sel.selectionSet
-            : fragments.get(sel.name.value)!.selectionSet;
-        Object.assign(out, fill(inner, path));
-      }
-    }
-    return out;
-  };
-  const op = doc.definitions.find(
-    (def) => def.kind === Kind.OPERATION_DEFINITION,
-  );
-  return op && "selectionSet" in op ? fill(op.selectionSet, "") : null;
-}
-
-interface Read {
-  name: string;
-  variables: Record<string, unknown>;
-}
-
-function bexApi(answers: Record<string, Answers | "fail">) {
-  const asked: Read[] = [];
-  const link = new ApolloLink(
-    (op) =>
-      new Observable((sub) => {
-        const name = op.operationName ?? "";
-        asked.push({ name, variables: op.variables });
-        const given = answers[name];
-        if (given === undefined || given === "fail") {
-          sub.error(new Error(`no answer for ${name}`));
-          return;
-        }
-        sub.next({ data: respond(op.query, given) as Answers });
-        sub.complete();
-      }),
-  );
-  const client = new ApolloClient({
-    link,
-    cache: new InMemoryCache(apolloCacheConfig),
-  });
-  return { client, asked, names: () => asked.map((r) => r.name) };
-}
 
 const deployAnswer = (deploy: Answers): Answers => ({
   deploy: {},
@@ -179,7 +99,7 @@ const noticeTexts = () =>
 
 describe("prefetchDeployPage", () => {
   it("warms a queued deploy's blocker and policy, so its Notices draw on the first render", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "queued" }),
       Server: SERVER,
       Deploys: {
@@ -227,7 +147,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("warms the policy alone for a deploy a newer one superseded", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({
         status: "canceled",
         cancelReason: "Superseded by dep-3",
@@ -273,7 +193,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("reads nothing more for a deploy whose Notices stand on the deploy alone", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "live", clearCache: true }),
       Server: SERVER,
     });
@@ -282,7 +202,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("opens a deploy the session already read without asking again", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "live" }),
       Server: SERVER,
     });
@@ -292,7 +212,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("never blocks a navigation on a failed read", async () => {
-    const api = bexApi({ Deploy: "fail", Server: SERVER });
+    const api = fakeBexApi({ Deploy: "fail", Server: SERVER });
     await expect(
       prefetchDeployPage(api.client, "srv-1", "dep-2"),
     ).resolves.toEqual({ state: "error" });
@@ -300,7 +220,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("returns not-found and forbidden loader states for SSR dead-link rendering (w3/171)", async () => {
-    const missing = bexApi({ Deploy: { deploy: null }, Server: SERVER });
+    const missing = fakeBexApi({ Deploy: { deploy: null }, Server: SERVER });
     await expect(
       prefetchDeployPage(missing.client, "srv-1", "dep-missing"),
     ).resolves.toEqual({ state: "not-found" });
@@ -340,7 +260,7 @@ describe("prefetchDeployPage", () => {
   });
 
   it("skips the policy when the service's workspace is unknown", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "queued" }),
       Server: "fail",
       Deploys: { deploys: [] },
@@ -384,7 +304,7 @@ describe("prefetchDeployPage and the Rebuild and deploy entry", () => {
   };
 
   it("warms the build, the Build Source and the latest deploy, so the entry draws on the first render", async () => {
-    const api = bexApi(answers);
+    const api = fakeBexApi(answers);
     await prefetchDeployPage(api.client, "srv-1", "dep-2");
     expect(api.names().sort()).toEqual([
       "BuildSource",
@@ -442,7 +362,7 @@ describe("prefetchDeployPage and the Rebuild and deploy entry", () => {
       { ...failedBuild, status: "live" },
     ],
   ])("reads none of them for %s", async (_why, server, deploy) => {
-    const api = bexApi({
+    const api = fakeBexApi({
       ...answers,
       Deploy: deployAnswer(deploy),
       Server: server,
@@ -472,7 +392,7 @@ const AUTOSCALED: Answers = {
 // 48 px at 390 on production. The loader now reads it with the deploy.
 describe("prefetchDeployPage and the Scaling fact", () => {
   it("reads an autoscaled service's autoscaling, so the header keeps the fact's place on its first render", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "live" }),
       Server: serverOf("web_service", 1),
       AutoscalingConfig: AUTOSCALED,
@@ -514,7 +434,7 @@ describe("prefetchDeployPage and the Scaling fact", () => {
   ])(
     "reads no autoscaling for %s, whose header has no Scaling fact",
     async (_, type, status) => {
-      const api = bexApi({
+      const api = fakeBexApi({
         Deploy: deployAnswer({ status }),
         Server: serverOf(type, 1),
         AutoscalingConfig: AUTOSCALED,
@@ -525,7 +445,7 @@ describe("prefetchDeployPage and the Scaling fact", () => {
   );
 
   it("never blocks a navigation on a failed autoscaling read", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "live" }),
       Server: serverOf("web_service", 1),
       AutoscalingConfig: "fail",
@@ -562,7 +482,7 @@ const pageReadsComparison = (client: ApolloClient) =>
 // too, so the page draws it on its first render.
 describe("prefetchRollbackPage", () => {
   it("reads the comparison beside the deploy, so the page draws it without asking again", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "deactivated" }),
       Server: SERVER,
       RollbackComparison: COMPARISON,
@@ -585,7 +505,7 @@ describe("prefetchRollbackPage", () => {
   });
 
   it("compares against what is live now on every entry, and only a retained match answers from the cache", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "deactivated" }),
       Server: SERVER,
       RollbackComparison: COMPARISON,
@@ -602,7 +522,7 @@ describe("prefetchRollbackPage", () => {
   });
 
   it("never blocks a navigation on a failed comparison", async () => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "deactivated" }),
       Server: SERVER,
       RollbackComparison: "fail",
@@ -625,7 +545,7 @@ describe("the deploy page's routes", () => {
     ["/services/…/deploys/$deployId/rollback", ServiceRollbackRoute],
     ["/static/…/deploys/$deployId/rollback", StaticRollbackRoute],
   ])("%s reads the deploy before the page mounts", async (_, route) => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "live" }),
       Server: SERVER,
     });
@@ -651,7 +571,7 @@ describe("the Confirm Rollback page's routes", () => {
     ["/services/…/deploys/$deployId/rollback", ServiceRollbackRoute],
     ["/static/…/deploys/$deployId/rollback", StaticRollbackRoute],
   ])("%s reads the comparison before the page mounts", async (_, route) => {
-    const api = bexApi({
+    const api = fakeBexApi({
       Deploy: deployAnswer({ status: "deactivated" }),
       Server: SERVER,
       RollbackComparison: COMPARISON,

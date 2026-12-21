@@ -9,6 +9,12 @@
  * blocks on it, exactly like the detail routes' title loader. Best-effort — a
  * failed prefetch is swallowed so it never blocks navigation; the component's
  * own hook re-runs and surfaces any error through its `errorPolicy`.
+ *
+ * For that, a thunk whose answer a cache-first hook reads asks with
+ * `errorPolicy: "none"` (w36/m1149): a refused or failed read then caches
+ * nothing, and the hook's own read finds the cache empty. Under `"all"`
+ * Apollo caches the failed field's null without its error, which a
+ * cache-first hook draws as an empty answer.
  */
 export async function prefetchInParallel(
   thunks: Array<() => Promise<unknown>>,

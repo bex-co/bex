@@ -1,5 +1,7 @@
 import { lazy, Suspense } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
+import { prefetchInParallel } from "@/common/lib/prefetch";
 import { DatabaseRecoverySkeleton } from "@/common/components/route-skeletons";
 import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
 import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
@@ -23,11 +25,29 @@ export interface DatabaseRecoverySearch {
  * so the warning leads it. `?restore=true` (Render's
  * `/d/<id>/recovery/new/database`, w3/148) opens the restore dialog on
  * arrival.
+ *
+ * The loader reads the recovery window and backups the panel opens on
+ * (w36/m1149), which every role that may read the database may read. Not the
+ * exports, which need more (`can_view_sensitive`) and which the panel reads
+ * only once recovery is known to be enabled.
  */
 export const Route = createFileRoute("/databases/$databaseId/recovery")({
   head: databasePageHead("databases.navRecovery"),
   component: RouteComponent,
   pendingComponent: DatabaseRecoverySkeleton,
+  loader: ({ context, params, cause }) =>
+    prefetchInParallel([
+      () =>
+        import("@/graphql/documents/DatabaseRecoveryInfoDocument").then(
+          ({ DatabaseRecoveryInfoDocument }) =>
+            context.client.query({
+              query: DatabaseRecoveryInfoDocument,
+              variables: { id: params.databaseId },
+              fetchPolicy: titleLoaderFetchPolicy(cause),
+              errorPolicy: "none",
+            }),
+        ),
+    ]),
   validateSearch: (
     search: Record<string, unknown>,
   ): DatabaseRecoverySearch => ({

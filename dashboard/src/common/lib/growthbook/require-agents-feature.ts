@@ -3,6 +3,7 @@ import { isAgentsDashboardEnabled } from "@/config/growthbook";
 import type { RouterContext } from "@/common/types/router-context";
 import { WorkspacesDocument } from "@/graphql/definitions";
 import { translatedText } from "@/common/lib/document-head";
+import { selectedWorkspaceId } from "@/features/workspaces/lib/selection";
 
 type AgentsFeatureContext = Pick<RouterContext, "workspaceId" | "client">;
 
@@ -19,10 +20,12 @@ export const requireAgentsFeature = () => {
       context.client.cache.evict({ id: "ROOT_QUERY", fieldName: "workspaces" });
       throw new Error(translatedText("common.resourceErrorBody"));
     }
-    const workspaces = data.workspaces.filter((workspace) => !!workspace?.id);
-    const workspaceId = workspaces.some((w) => w?.id === context.workspaceId)
-      ? context.workspaceId
-      : workspaces[0]?.id;
+    const workspaceId = selectedWorkspaceId(
+      context.workspaceId,
+      data.workspaces.flatMap((workspace) =>
+        workspace?.id ? [workspace.id] : [],
+      ),
+    );
     if (!isAgentsDashboardEnabled(workspaceId)) {
       throw redirect({ to: "/" });
     }

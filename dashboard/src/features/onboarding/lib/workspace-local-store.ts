@@ -22,6 +22,7 @@ export function createWorkspaceLocalStore<T extends string>(
     };
   }
 
+  /** The stored value outside React (a route loader); `fallback` on the server. */
   function read(workspaceId: string | null): T {
     if (!workspaceId) return fallback;
     try {
@@ -50,5 +51,5 @@ export function createWorkspaceLocalStore<T extends string>(
     );
   }
 
-  return { useValue, write };
+  return { read, useValue, write };
 }

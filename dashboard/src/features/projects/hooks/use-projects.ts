@@ -31,6 +31,11 @@ export interface UseProjectsOptions {
    * apart into separate round trips instead of deduplicating.
    */
   poll?: boolean;
+  /**
+   * Read nothing while false (default `true`): a breadcrumb for a resource in
+   * no project names none.
+   */
+  enabled?: boolean;
 }
 
 export interface UseProjectsResult {
@@ -80,12 +85,13 @@ export function mapProjects(
  */
 export function useProjects({
   poll = true,
+  enabled = true,
 }: UseProjectsOptions = {}): UseProjectsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(ProjectsDocument, {
     variables: { ownerId: currentWorkspaceId! },
-    skip: !resolved,
+    skip: !resolved || !enabled,
     fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
     pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,

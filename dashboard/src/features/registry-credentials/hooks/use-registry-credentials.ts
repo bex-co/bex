@@ -10,6 +10,10 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
+import {
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import { isRenderRegistry } from "@/features/registry-credentials/lib/registries";
 
@@ -64,11 +68,15 @@ export interface UseRegistryCredentialsResult {
  * to return in the first place. `withCreators` asks who added each one
  * (Workspace Settings' Created by column, w1/m756) and when it last changed
  * (its Updated column, w1/222); every other reader leaves both null and costs
- * bex-api no lookup.
+ * bex-api no lookup. `primed` on Workspace Settings, whose loader reads the
+ * list with its creators (w36/m1149).
  */
 export function useRegistryCredentials({
   withCreators = false,
-}: { withCreators?: boolean } = {}): UseRegistryCredentialsResult {
+  primed = false,
+}: {
+  withCreators?: boolean;
+} & PrimedOption = {}): UseRegistryCredentialsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(
@@ -78,7 +86,7 @@ export function useRegistryCredentials({
     {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved,
-      fetchPolicy: "cache-and-network",
+      ...workspaceReadPolicy(primed),
       errorPolicy: "all",
       pollInterval: RESOURCE_POLL_INTERVAL_MS,
       skipPollAttempt: skipPollWhenHidden,

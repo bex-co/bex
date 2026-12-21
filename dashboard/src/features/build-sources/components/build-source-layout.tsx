@@ -52,7 +52,7 @@ export function BuildSourceLayout({
     loading,
     error,
     refetch,
-  } = useBuildSource(buildSourceId);
+  } = useBuildSource(buildSourceId, { primed: true });
   const adopting = useAdoptResourceWorkspace(buildSourceId, loaded?.ownerId);
   const buildSource = adopting ? null : loaded;
 

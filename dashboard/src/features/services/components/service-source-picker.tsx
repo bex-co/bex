@@ -266,6 +266,7 @@ export function ServiceSourcePicker({
   titleKey = "services.createSourceTitle",
   idPrefix = "svc",
   fillHeight = false,
+  primed = false,
 }: {
   tab: SourceTab;
   onTabChange: (tab: SourceTab) => void;
@@ -299,6 +300,12 @@ export function ServiceSourcePicker({
    * leave.
    */
   fillHeight?: boolean;
+  /**
+   * The page's route loader reads the workspace's Git connections on every
+   * entry (the create pages, `prefetchCreatePage`), so the picker's readers
+   * mount from that read. Update Source reads them afresh.
+   */
+  primed?: boolean;
 }) {
   const { t } = useTranslations();
   const isMobile = useIsMobile();
@@ -312,7 +319,7 @@ export function ServiceSourcePicker({
     connection,
     loading: connectionLoading,
     refetch: refetchConnection,
-  } = useGitConnection();
+  } = useGitConnection({ primed });
   // In-place connect runs in a new tab so the create form survives (w8/m31),
   // through the single connect entry and its account chooser (ADR078 §3b).
   const { connect, busy: connecting } = useConnectGitAccount({ newTab: true });
@@ -321,7 +328,7 @@ export function ServiceSourcePicker({
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   // An account connected in the other tab, or disconnected from the menu.
   // useGitConnection above already polls the set.
-  useOnGitConnectionsChange(refetchRepos, { poll: false });
+  useOnGitConnectionsChange(refetchRepos, { poll: false, primed });
 
   const gitHubDisconnected =
     !connectionLoading && connection?.connected !== true;
@@ -545,6 +552,7 @@ export function ServiceSourcePicker({
                 <GitCredentialsMenu
                   open={credentialsOpen}
                   onOpenChange={setCredentialsOpen}
+                  primed={primed}
                 />
               </div>
               {repoListPending ? (

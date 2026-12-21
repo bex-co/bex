@@ -11,6 +11,10 @@ import {
   skipPollWhenHidden,
 } from "@/common/lib/polling";
 import {
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
+import {
   isRole,
   type MemberView,
   type InviteView,
@@ -73,15 +77,21 @@ export interface UseTeamResult {
  * query is viewer-and-up; the invites query is admin-only, so its authorization
  * error (surfaced, not thrown, via `errorPolicy: "all"`) is how the UI learns
  * the caller can only view — it hides the invite/role/remove controls.
+ *
+ * `primed` on Workspace Settings, whose loader reads the members (w36/m1149):
+ * every role may read them. It never reads the invites, which only admins may.
  */
-export function useTeam(workspaceId: string | null): UseTeamResult {
+export function useTeam(
+  workspaceId: string | null,
+  { primed = false }: PrimedOption = {},
+): UseTeamResult {
   const skip = !workspaceId;
   const variables = { workspaceId: workspaceId ?? "" };
 
   const membersQ = useQuery(WorkspaceMembersDocument, {
     variables,
     skip,
-    fetchPolicy: "cache-and-network",
+    ...workspaceReadPolicy(primed),
     errorPolicy: "all",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,

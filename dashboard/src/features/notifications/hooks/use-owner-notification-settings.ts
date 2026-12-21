@@ -6,6 +6,10 @@ import {
   type OwnerNotificationSettingsFieldsFragment,
   type OwnerNotificationSettingsInput,
 } from "@/graphql/definitions";
+import {
+  workspaceReadPolicy,
+  type PrimedOption,
+} from "@/common/lib/fetch-policy";
 
 export type OwnerNotificationSettingsView =
   OwnerNotificationSettingsFieldsFragment;
@@ -26,17 +30,20 @@ export interface UseOwnerNotificationSettingsResult {
 /**
  * Reads and writes a workspace's notification policy (w3/m271). The type is
  * keyed by `ownerId` in the Apollo cache, so a save also refreshes every
- * service page's "Use workspace default" label.
+ * service page's "Use workspace default" label. `primed` on Workspace
+ * Settings, whose loader reads it (w36/m1149); a service's page reads it
+ * afresh.
  */
 export function useOwnerNotificationSettings(
   ownerId: string | null | undefined,
+  { primed = false }: PrimedOption = {},
 ): UseOwnerNotificationSettingsResult {
   const { data, loading, error, refetch } = useQuery(
     OwnerNotificationSettingsDocument,
     {
       variables: { ownerId: ownerId ?? "" },
       skip: !ownerId,
-      fetchPolicy: "cache-and-network",
+      ...workspaceReadPolicy(primed),
     },
   );
   const [mutate, { loading: saving }] = useMutation(

@@ -5,6 +5,7 @@ import {
   translatedTitleHead,
   titleLoaderFetchPolicy,
 } from "@/common/lib/document-head";
+import { prefetchInParallel } from "@/common/lib/prefetch";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { CopyButton } from "@/common/components/copy-button";
@@ -37,12 +38,15 @@ export const Route = createFileRoute("/sandbox-groups")({
   loader: ({ context, cause }) => {
     const ownerId = context.workspaceId;
     if (ownerId == null) return;
-    return context.client.query({
-      query: SandboxGroupsDocument,
-      variables: { ownerId },
-      fetchPolicy: titleLoaderFetchPolicy(cause),
-      errorPolicy: "all",
-    });
+    return prefetchInParallel([
+      () =>
+        context.client.query({
+          query: SandboxGroupsDocument,
+          variables: { ownerId },
+          fetchPolicy: titleLoaderFetchPolicy(cause),
+          errorPolicy: "none",
+        }),
+    ]);
   },
   head: ({ match }) => translatedTitleHead("sandboxGroups.pageTitle", match),
 });
@@ -50,7 +54,9 @@ export const Route = createFileRoute("/sandbox-groups")({
 function SandboxGroupsPage() {
   const { t } = useTranslations();
   const { canCreate } = useCapabilities();
-  const { groups, loading, error, refetch } = useSandboxGroups();
+  const { groups, loading, error, refetch } = useSandboxGroups({
+    primed: true,
+  });
 
   return (
     <DashboardLayout>

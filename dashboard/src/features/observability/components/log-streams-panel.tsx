@@ -79,7 +79,9 @@ type Dialog = { kind: "default" } | { kind: "delete" };
  */
 export function LogStreamsPanel() {
   const { t } = useTranslations();
-  const { defaultStream, overrides, loading, error } = useLogStreams();
+  const { defaultStream, overrides, loading, error } = useLogStreams({
+    primed: true,
+  });
   const actions = useLogStreamActions();
   const { canManage, loaded } = useCapabilities();
   const [dialog, setDialog] = useState<Dialog | null>(null);

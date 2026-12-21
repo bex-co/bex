@@ -18,6 +18,11 @@ export interface UseBlueprintsOptions {
    * reads Apollo's cache without spinning up a background poll timer.
    */
   poll?: boolean;
+  /**
+   * Read nothing while false (default `true`): the breadcrumb's switcher reads
+   * the list once it is wanted (`useCachedBlueprints` names the crumb before).
+   */
+  enabled?: boolean;
 }
 
 export interface UseBlueprintsResult {
@@ -29,12 +34,13 @@ export interface UseBlueprintsResult {
 
 export function useBlueprints({
   poll = true,
+  enabled = true,
 }: UseBlueprintsOptions = {}): UseBlueprintsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(BlueprintsDocument, {
     variables: { ownerId: currentWorkspaceId },
-    skip: !resolved,
+    skip: !resolved || !enabled,
     // Read the route loader's warm cache on mount (w9/m68); freshness comes from
     // the poll below and the loader's network-only fetch on every entry.
     fetchPolicy: PRIMED_FETCH_POLICY,

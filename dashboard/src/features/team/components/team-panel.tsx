@@ -97,7 +97,7 @@ export function TeamPanel() {
     error,
     canManage,
     refetch,
-  } = useTeam(workspaceId);
+  } = useTeam(workspaceId, { primed: true });
   const { changeRole, changing } = useChangeRole(
     workspaceId ?? "",
     currentWorkspace?.name,

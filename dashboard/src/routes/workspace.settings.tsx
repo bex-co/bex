@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
+import { prefetchInParallel } from "@/common/lib/prefetch";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -87,6 +88,15 @@ export const Route = createFileRoute("/workspace/settings")({
         ? search.slack_error
         : undefined,
   }),
+  // The workspace list and the cards every role may read
+  // (prefetchWorkspaceSettings), so the page opens with them drawn.
+  loader: (args) =>
+    prefetchInParallel([
+      () =>
+        import("@/features/workspaces/lib/workspace-settings-loader").then(
+          ({ prefetchWorkspaceSettings }) => prefetchWorkspaceSettings(args),
+        ),
+    ]),
   head: ({ match }) =>
     translatedTitleHead("workspaces.switcherSettings", match),
 });

@@ -13,6 +13,7 @@ import {
 } from "@/features/agent-sessions/lib/client-chunks";
 import { AgentSessionsDocument } from "@/graphql/definitions";
 import { agentSessionsVariables } from "@/features/agent-sessions/hooks/use-agent-sessions";
+import { sidebarSessionsVariables } from "@/features/agent-sessions/hooks/use-sidebar-sessions";
 import { AgentSessionsPageContent } from "@/features/agent-sessions/pages/agent-sessions-page";
 import {
   parseAgentSessionArchivedFilter,
@@ -35,8 +36,10 @@ export const Route = createFileRoute("/agents")({
     return requireAgentsFeature()({ context });
   },
   // Prefetch the requested working set on hover-intent so `/agents` mounts warm
-  // (same pattern as `/` and `/blueprints`). Variables match the list hook's
-  // archive/phase/tag/PR-state filters and default page size exactly.
+  // (same pattern as `/` and `/blueprints`). Variables match the list hooks'
+  // exactly: the rail's page, which the composer shares (w36/m1149), and on
+  // the history page its archive/phase/tag/PR-state filters and default page
+  // size.
   loaderDeps: ({ search }) => ({
     archived: search.archived,
     phase: search.phase,
@@ -44,27 +47,43 @@ export const Route = createFileRoute("/agents")({
     prState: search.prState,
   }),
   loader: ({ context, cause, deps }) => {
-    if (agentSessionsPageMode(deps) === "composer") {
-      // The composer and rail share the workspace's remembered owner filter.
-      // Only the history page needs its own filtered, paginated request.
-      if (typeof window !== "undefined") void mentionEditorChunk.preload();
-      return;
+    const composer = agentSessionsPageMode(deps) === "composer";
+    if (composer && typeof window !== "undefined") {
+      void mentionEditorChunk.preload();
     }
     const ownerId = context.workspaceId;
     if (ownerId == null) return;
-    return prefetchInParallel([
+    const read =
+      (
+        variables: ReturnType<typeof agentSessionsVariables>,
+        fetchPolicy: "cache-first" | "network-only",
+      ) =>
       () =>
         context.client.query({
           query: AgentSessionsDocument,
-          variables: agentSessionsVariables(ownerId, {
-            archived: deps.archived,
-            phases: deps.phase ? [deps.phase] : undefined,
-            tag: deps.tag,
-            prStates: deps.prState ? [deps.prState] : undefined,
-          }),
-          fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
-        }),
+          variables,
+          fetchPolicy,
+          errorPolicy: "none",
+        });
+    return prefetchInParallel([
+      // From the cache when it holds the page: the rail stays mounted across
+      // `/agents*` and polls it, so a filter change or a step back from a
+      // session would only ask for it again.
+      read(sidebarSessionsVariables(ownerId), "cache-first"),
+      // Only the history page needs its own filtered, paginated request.
+      ...(composer
+        ? []
+        : [
+            read(
+              agentSessionsVariables(ownerId, {
+                archived: deps.archived,
+                phases: deps.phase ? [deps.phase] : undefined,
+                tag: deps.tag,
+                prStates: deps.prState ? [deps.prState] : undefined,
+              }),
+              titleLoaderFetchPolicy(cause),
+            ),
+          ]),
     ]);
   },
   // `?view=list` is a compatibility no-op now that creation and history share
