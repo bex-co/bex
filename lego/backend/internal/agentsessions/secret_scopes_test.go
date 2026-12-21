@@ -182,7 +182,8 @@ func TestAgentSecretScopeRefusals(t *testing.T) {
 		{"repo scope with a URL", AgentSecretInput{Value: "v", Scope: scopePtr("repo"), Repo: "https://github.com/a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
 		{"workspace scope naming a repo", AgentSecretInput{Value: "v", Scope: scopePtr("workspace"), Repo: "a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
 		{"a repo without a scope", AgentSecretInput{Value: "v", Repo: "a/b"}, "AGENT_SECRET_SCOPE_INVALID"},
-		{"a new secret without a value", AgentSecretInput{Scope: scopePtr("workspace")}, "AGENT_SECRET_VALUE_INVALID"},
+		{"a new secret with neither a value nor a scope", AgentSecretInput{}, "AGENT_SECRET_VALUE_INVALID"},
+		{"a rescope of a name with no secret", AgentSecretInput{Scope: scopePtr("workspace")}, "AGENT_SECRET_NOT_FOUND"},
 	} {
 		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "NEW_ONE", tc.in); codeOf(err) != tc.code {
 			t.Errorf("%s: err = %v, want %s", tc.name, err, tc.code)
@@ -190,6 +191,47 @@ func TestAgentSecretScopeRefusals(t *testing.T) {
 	}
 	if _, err := svc.SetAgentSecret(caller("dev"), "tea-a", "NEW_ONE", AgentSecretInput{Value: "v", Scope: scopePtr("workspace")}); err == nil {
 		t.Fatal("a developer scoped a secret")
+	}
+}
+
+// A scope with no value rescopes an existing secret (ADR098 D9): for a name
+// the workspace has no secret for, it answers delete's 404 and writes nothing,
+// even where a deleted secret's scope row is left and at the secret limit.
+func TestRescopingAMissingSecretIsNotFound(t *testing.T) {
+	svc, keys := secretService()
+	scopes := newFakeSecretScopes()
+	svc.SecretScopes = scopes
+	scopes.put("tea-a", "GONE", store.AgentSecretScopeWorkspace, "")
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, name := range []string{"QA_NOPE", "GONE"} {
+		before := scopes.upserts
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v1/agent-secrets/"+name+"?ownerId=tea-a", strings.NewReader(`{"scope":"explicit"}`)).WithContext(caller("admin")))
+		var body struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Params  map[string]any `json:"params"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusNotFound || body.Code != "AGENT_SECRET_NOT_FOUND" || body.Message != "no workspace agent secret has this name" || body.Params["name"] != name {
+			t.Fatalf("rescope of %s = %d %s", name, rec.Code, rec.Body.String())
+		}
+		if scopes.upserts != before || len(keys.data) != 0 {
+			t.Fatalf("rescope of %s wrote %d scope rows, values %v", name, scopes.upserts-before, keys.data)
+		}
+	}
+	for i := range maxWorkspaceAgentSecrets {
+		if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "S"+strings.Repeat("A", i), AgentSecretInput{Value: "value"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.SetAgentSecret(caller("admin"), "tea-a", "QA_NOPE", AgentSecretInput{Scope: scopePtr("workspace")}); codeOf(err) != "AGENT_SECRET_NOT_FOUND" {
+		t.Fatalf("rescope of a missing name at the limit = %v", err)
+	}
+	// Authorization still answers first, so a developer learns no names.
+	if _, err := svc.SetAgentSecret(caller("dev"), "tea-a", "QA_NOPE", AgentSecretInput{Scope: scopePtr("workspace")}); err == nil || codeOf(err) == "AGENT_SECRET_NOT_FOUND" {
+		t.Fatalf("a developer's rescope of a missing name = %v", err)
 	}
 }
 

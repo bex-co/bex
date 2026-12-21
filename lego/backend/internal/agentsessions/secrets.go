@@ -278,6 +278,11 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 		return AgentSecret{}, err
 	}
 	exists := slices.Contains(names, name)
+	// A scope with no value rescopes an existing secret (ADR098 D9), so a
+	// name the workspace has no secret for is not found, as delete says.
+	if !exists && in.Value == "" && in.Scope != nil {
+		return AgentSecret{}, errSecretNotFound(name)
+	}
 	if !exists && len(names) >= maxWorkspaceAgentSecrets {
 		return AgentSecret{}, secretLimitError(fmt.Sprintf("a workspace holds at most %d agent secrets", maxWorkspaceAgentSecrets), maxWorkspaceAgentSecrets)
 	}
