@@ -42,6 +42,44 @@ describe("sshRemedy", () => {
     expect(remedy.action?.path).toBe("settings");
   });
 
+  // An untiered App's plan reaches sshRemedy as "" (the raw cache spelling)
+  // or null (the loaded ServiceView's). bex-api's sshPaidPlan refuses both
+  // exactly as Free's, so a suspended untiered service has both blockers:
+  // resuming it must not promise SSH, as w4/m183 pinned for Free.
+  it.each(["", null] as const)(
+    "names both blockers on a suspended untiered service (plan %j) without promising SSH after Resume",
+    (plan) => {
+      const remedy = sshRemedy({
+        type: "web_service",
+        suspended: true,
+        plan,
+      });
+      expect(remedy.reason).toBe("services.sshUnavailableSuspendedUnpaid");
+      expect(copy(remedy.reason)).toBe(
+        "This service is suspended, and SSH needs a paid compute plan. Resuming restores traffic; shell access still needs a paid plan.",
+      );
+      expect(remedy.action).toEqual({
+        label: "services.sshRemedyResume",
+        path: "settings",
+      });
+    },
+  );
+
+  // The unsuspended untiered service's remedy is the plan change Free's
+  // names, under the general explanation (which already says SSH requires
+  // a paid service) rather than Free's named-Free copy.
+  it.each(["", null] as const)(
+    "points an unsuspended untiered service (plan %j) at its compute plan",
+    (plan) => {
+      expect(
+        sshRemedy({ type: "web_service", suspended: false, plan }),
+      ).toEqual({
+        reason: "services.sshUnavailableHint",
+        action: { label: "services.sshRemedyChangePlan", path: "plan" },
+      });
+    },
+  );
+
   it("keeps the general explanation for a type no resume gives SSH", () => {
     for (const type of ["static_site", "cron_job"]) {
       expect(sshRemedy({ type, suspended: true, plan: "starter" })).toEqual({

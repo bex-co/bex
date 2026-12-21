@@ -104,6 +104,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "Этот сервис приостановлен, а для SSH нужен платный тариф вычислений. Возобновление восстановит трафик, но доступ к оболочке по-прежнему требует платного плана.",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message:
       "Для SSH нужен платный тариф вычислений. Бесплатные сервисы не включают доступ к оболочке.",

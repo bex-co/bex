@@ -104,6 +104,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "Este servicio está suspendido y SSH necesita un plan de cómputo de pago. Reanudarlo restablece el tráfico; el acceso a shell sigue necesitando un plan de pago.",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message:
       "SSH necesita un plan de cómputo de pago. Los servicios gratuitos no incluyen acceso a shell.",

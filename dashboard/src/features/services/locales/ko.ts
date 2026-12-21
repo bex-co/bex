@@ -104,6 +104,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
+  "services.sshUnavailableSuspendedUnpaid": {
+    message:
+      "이 서비스는 일시 중지되었고, SSH에는 유료 컴퓨팅 플랜이 필요합니다. 재개하면 트래픽은 복구되지만 셸 액세스에는 여전히 유료 플랜이 필요합니다.",
+    description:
+      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
+  },
   "services.sshUnavailableFree": {
     message:
       "SSH에는 유료 컴퓨팅 플랜이 필요합니다. 무료 서비스에는 셸 액세스가 포함되지 않습니다.",

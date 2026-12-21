@@ -159,6 +159,7 @@ beforeEach(() => {
     id: "srv-example",
     name: "example",
     type: "web_service",
+    plan: "starter",
     sshAddress: "srv-example@ssh.bex.co",
   } as ServiceView;
   serverState.loading = false;
