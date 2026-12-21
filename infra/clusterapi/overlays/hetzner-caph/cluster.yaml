@@ -2076,6 +2076,29 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
+  # IPv4-only sibling (w5/m1151). Hetzner counts a server's public IPv4 and
+  # IPv6 as two Primary IPs against the project's limit, and CAPH allocates
+  # both unless publicNetwork says otherwise: at 38 of 40 a roll's surge node
+  # was refused with `403 Primary IP limit exceeded` (w5/m988). No worker uses
+  # its public IPv6 (README.md § Primary IPs), so this one takes one Primary IP.
+  # Repointing the MachineDeployment here rolls the pool onto it; the
+  # dual-stack template above stays for rollback. Every -ipv4 sibling below
+  # differs from its dual-stack template in publicNetwork alone.
+  name: bex-tenant-0-k135-cx33-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-0
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
   # The bex-tenant-lg pool's shape: cx43, 8 vCPU / 16 GB (docs/ADR053 § Large
   # tenant pool). Same x86 baked snapshot and placement group as every other
   # tenant template — only the type differs, so nothing about bring-up changes.
@@ -2120,6 +2143,22 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
+  # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4).
+  name: bex-tenant-lg-k135-cx43-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-0
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cx43
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
   # The bex-tenant-xl pool's shape: cx53, 16 shared vCPU / 32 GB.
   # cx53 failed `resource_unavailable` in fsn1 on 2026-08-11 (see
   # bex-tenant-lg-k134-cx43 above): re-probe before relying on it (t003).
@@ -2151,6 +2190,22 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
+  # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4).
+  name: bex-tenant-xl-k135-cx53-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-large
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cx53
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
   # The bex-tenant-xxl pool's shape: ccx43, 16 dedicated vCPU / 64 GB.
   # Same x86 baked snapshot and placement group as every other tenant
   # template — only the type differs (w2/m250).
@@ -2175,6 +2230,22 @@ spec:
     spec:
       imageName: bex-worker-k8s-1-35-r20261218  # incident rebuild 2026-12-18: freshly baked, hardened snapshot
       placementGroupName: tenant-large
+      type: ccx43
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4).
+  name: bex-tenant-xxl-k135-ccx43-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-large
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
       type: ccx43
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
@@ -2255,6 +2326,23 @@ spec:
     spec:
       imageName: bex-worker-k8s-1-35-r20261218  # incident rebuild 2026-12-18: freshly baked, hardened snapshot
       placementGroupName: tenant-build
+      type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4), and the
+  # canary: bex-tenant-burst rolls onto it first (w5/m1151/t003).
+  name: bex-tenant-burst-k135-cx33-build-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-build
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
       type: cx33
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
@@ -2600,6 +2688,22 @@ spec:
     spec:
       imageName: bex-worker-k8s-1-35-r20261218  # incident rebuild 2026-12-18: freshly baked, hardened snapshot
       placementGroupName: platform
+      type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4).
+  name: bex-platform-k135-cx33-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: platform
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
       type: cx33
 ---
 apiVersion: cluster.x-k8s.io/v1beta1

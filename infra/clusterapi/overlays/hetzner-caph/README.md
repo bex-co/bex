@@ -54,3 +54,19 @@ The agent sandbox pool's dedicated server (ADR105) is a Robot server, not a Clou
 3. Run `scripts/metal-robot-firewall.sh <server number>` for a new host: the Robot firewall is the second layer under the node's own nftables filter.
 
 A `HetznerBareMetalMachineTemplate` cannot be updated: a change is a new template name, and the MachineDeployment reprovisions the host in place (`maxSurge: 0`). This is the single-host exception to the surge-first rule above, accepted by the user on 2026-11-11 (ADR105 § Known limits). Sandboxes on the host end, and new ones overflow to the Cloud sandbox node until it is back.
+
+## Primary IPs (w5/m1151)
+
+Hetzner counts each public address of a Cloud server, one IPv4 and one IPv6, as a Primary IP against the project's limit. CAPH allocates both unless the `HCloudMachineTemplate` says otherwise (`spec.template.spec.publicNetwork.enableIPv4` and `enableIPv6`, both defaulting to `true` in CAPH v1.1.7's CRD). On 2026-12-14 the project held 38 of its 40, and a roll's surge node was refused with `403 resource_limit_exceeded: Primary IP limit exceeded` (w5/m988).
+
+No worker uses its public IPv6 (audit of this repository, 2026-12-21):
+
+- **Pods have no IPv6.** Cilium runs IPv4 only (`ipam.operator.clusterPoolIPv4PodCIDRList` in `.github/workflows/app-cluster.yml`, the chart's `ipv6.enabled: false` left as is), so the `::/0` rules of `log-forwarder-egress`, `static-server-egress`, `tenant-node-egress` and `sandbox-credential-broker` have no traffic to match, and `scripts/gitops-validate.sh` only checks what those rules leave out.
+- **Cluster traffic is private.** Kubelets join, and control planes advertise, on the private network `bex` (10.10/16); Cilium's devices are pinned to it, and both load balancers reach nodes by private IP.
+- **Egress is IPv4.** Pod egress is masqueraded to the node's public IPv4, and a host with no IPv6 address pulls its images over IPv4. Node addresses come from the CCM, whose `HCLOUD_INSTANCES_ADDRESS_FAMILY` defaults to `ipv4` and is not set here, so the outbound-IPs answer (`lego/backend/internal/apps/outboundips.go`) already lists IPv4 alone.
+- **Operators reach nodes by IPv4.** `scripts/ops/fetch-app-kubeconfig.sh` and `scripts/verify-substrate.sh` read `public_net.ipv4`.
+- **The edge keeps its IPv6.** Public IPv6 terminates on the Terraform-owned load balancer (`infra/terraform/outputs.tf`), whose address is not a Primary IP, and the datastore and SSH DNS publish no `AAAA`.
+
+So each live worker pool has an `-ipv4` sibling of its template with `publicNetwork: { enableIPv4: true, enableIPv6: false }`, and `scripts/clusterapi-validate.sh` requires that of every new worker template. Templates are immutable, so the dual-stack ones stay, named in its `dual_stack_legacy` list, until each is removed. To move a pool, repoint its `MachineDeployment` at the sibling, let `scripts/ops/wait-capi-rollout.sh` finish the roll, and count again with `scripts/ops/primary-ip-headroom.sh`: each node rolled frees one Primary IP. `bex-tenant-burst` goes first (w5/m1151/t003). The control plane stays dual-stack.
+
+`scripts/ops/primary-ip-headroom.sh` (check 11 of `scripts/verify-substrate.sh`) counts the project's Primary IPs, IPv4, IPv6 and those no server holds, against `BEX_HCLOUD_PRIMARY_IP_LIMIT` (default 40; the Cloud API does not report the limit, the console's project Limits page does). It warns below `BEX_PRIMARY_IP_SURGE_MARGIN` free (default 4) and fails below 2, which no dual-stack server fits.

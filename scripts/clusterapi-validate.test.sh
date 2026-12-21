@@ -499,6 +499,40 @@ d="$(fixture node-grace-raised)"
 yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.clusterConfiguration.controllerManager.extraArgs."node-monitor-grace-period") = "1m30s"' "$d/cluster.yaml"
 assert "a raised node-monitor-grace-period" 0 "$d"
 
+# ── RED (w5/m1151): a worker template takes one Primary IP ───────────────────
+# CAPH allocates a public IPv4 and IPv6 unless publicNetwork says otherwise, and
+# Hetzner refused a surge node at 38 of 40 Primary IPs. Each red case edits one
+# template; the dual-stack ones that predate the rule stay valid untouched.
+ipv4_only='select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-burst-k135-cx33-build-ipv4")'
+d="$(fixture public-network-dropped)"
+yq -i "del($ipv4_only | .spec.template.spec.publicNetwork)" "$d/cluster.yaml"
+assert "a new worker template without publicNetwork" 1 "$d" "HCloudMachineTemplate/bex-tenant-burst-k135-cx33-build-ipv4 has publicNetwork enableIPv4 'null', enableIPv6 'null'"
+d="$(fixture public-ipv6-enabled)"
+yq -i "($ipv4_only | .spec.template.spec.publicNetwork.enableIPv6) = true" "$d/cluster.yaml"
+assert "a new worker template that keeps its IPv6 Primary IP" 1 "$d" "enableIPv4 'true', enableIPv6 'true'"
+d="$(fixture public-ipv4-defaulted)"
+yq -i "del($ipv4_only | .spec.template.spec.publicNetwork.enableIPv4)" "$d/cluster.yaml"
+assert "a new worker template that leaves IPv4 to CAPH's default" 1 "$d" "enableIPv4 'null', enableIPv6 'false'"
+d="$(fixture public-ipv4-disabled)"
+yq -i "($ipv4_only | .spec.template.spec.publicNetwork.enableIPv4) = false" "$d/cluster.yaml"
+assert "a new worker template with no public IPv4 (no egress)" 1 "$d" "enableIPv4 'false', enableIPv6 'false'"
+d="$(fixture public-network-sandbox)"
+yq -i 'del(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cpx42-ipv4") | .spec.template.spec.publicNetwork)' "$d/sandbox-pool.yaml"
+assert "a new sandbox template without publicNetwork" 1 "$d" "HCloudMachineTemplate/bex-sandbox-k135-cpx42-ipv4 has publicNetwork"
+# HCloudMachineTemplate.Spec is immutable: CAPH's webhook refuses an edit to
+# the live dual-stack templates, so the fix is a new name, never this.
+d="$(fixture public-network-in-place)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-burst-k135-cx33-build") | .spec.template.spec.publicNetwork) = {"enableIPv4": true, "enableIPv6": false}' "$d/cluster.yaml"
+assert "a live dual-stack template edited in place" 1 "$d" "HCloudMachineTemplate/bex-tenant-burst-k135-cx33-build predates w5/m1151 and is live"
+d="$(fixture dual-stack-list-stale)"
+yq -i 'select((.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-burst-k132") | not)' "$d/cluster.yaml"
+assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMachineTemplate/bex-tenant-burst-k132, which no overlay declares"
+# The control plane is out of the rule's scope: a new control-plane template
+# without publicNetwork passes.
+d="$(fixture public-network-control-plane)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .metadata.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
+assert "a new dual-stack control-plane template" 0 "$d"
+
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then
   echo "ok: real tree passes end-to-end"

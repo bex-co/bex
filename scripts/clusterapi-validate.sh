@@ -28,6 +28,8 @@
 #   8. the API server's unreachable-node toleration equals bex-api's hold of an
 #      unreachable node's instances, and the node grace period is never lowered
 #      below Kubernetes' default (w9/m1192).
+#   9. every worker HCloudMachineTemplate newer than w5/m1151 takes one Hetzner
+#      Primary IP (IPv4 only), and the dual-stack ones it lists stay unedited.
 # Run locally before pushing overlay/packer changes; CI runs it via
 # .github/workflows/clusterapi-validate.yml.
 # Requires: yq v4.
@@ -366,6 +368,51 @@ for pg in $(printf '%s\n' "${!pg_total[@]}" | sort); do
   echo "    $pg: ${pg_total[$pg]} + 1 surge of $SPREAD_CAP [${pg_members[$pg]}]"
   if ((pg_total[$pg] + 1 > SPREAD_CAP)); then
     echo "FAIL: placement group $pg needs ${pg_total[$pg]} servers at its pools' ceilings plus one rollout surge ($((pg_total[$pg] + 1))), above Hetzner's $SPREAD_CAP-server spread cap [${pg_members[$pg]}] — move a pool to its own group" >&2
+    fail=1
+  fi
+done
+
+# Hetzner counts a server's public IPv4 and IPv6 as two Primary IPs against the
+# project's limit, and CAPH allocates both unless the template's publicNetwork
+# says otherwise. At 38 of 40, a roll's surge node was refused with `403 Primary
+# IP limit exceeded` (w5/m988). No worker uses its public IPv6
+# (infra/clusterapi/overlays/hetzner-caph/README.md § Primary IPs), so every
+# worker template takes one: enableIPv4 true and enableIPv6 false, both spelled
+# out. The control plane (placement group control-plane) is out of scope. The
+# dual-stack worker templates below predate the rule (w5/m1151). They are live
+# and immutable, so none may gain a publicNetwork in place, and an entry goes
+# when its template does: the list only shrinks.
+echo "==> worker HCloudMachineTemplates take one Primary IP (IPv4 only), save the dual-stack ones that predate w5/m1151"
+dual_stack_legacy=(
+  bex-tenant-0-k132 bex-tenant-0-k133-cpx32 bex-tenant-0-k134-cpx32 bex-tenant-0-k134-cx33 bex-tenant-0-k135-cx33
+  bex-tenant-lg-k134-cx43 bex-tenant-lg-k135-cx43
+  bex-tenant-xl-k134-cx53 bex-tenant-xl-k135-cx53
+  bex-tenant-xxl-k134-ccx43 bex-tenant-xxl-k135-ccx43
+  bex-tenant-burst-k132 bex-tenant-burst-k133 bex-tenant-burst-k134 bex-tenant-burst-k134-cx33
+  bex-tenant-burst-k134-cx33-build bex-tenant-burst-k135-cx33-build
+  bex-platform-k132 bex-platform-k133-cpx32 bex-platform-k134-cpx32 bex-platform-k134-cx33 bex-platform-k135-cx33
+  bex-sandbox bex-sandbox-cx33 bex-sandbox-cpx42 bex-sandbox-k135-cpx42
+)
+# jq formats the rows: yq's `//` takes false for missing, and its `+` drops a
+# string concatenated with a missing field.
+worker_templates="$(yq -o=json -I=0 -N 'select(.kind=="HCloudMachineTemplate")
+  | {"name": .metadata.name, "group": .spec.template.spec.placementGroupName, "net": .spec.template.spec.publicNetwork}' "$OVERLAY" "$SANDBOX_OVERLAY" \
+  | jq -r 'select(.group != "control-plane") | "\(.name) \(.net == null) \(.net.enableIPv4) \(.net.enableIPv6)"')"
+while read -r name unset ipv4 ipv6; do
+  [ -n "$name" ] || continue
+  if [[ " ${dual_stack_legacy[*]} " == *" $name "* ]]; then
+    if [ "$unset" != true ]; then
+      echo "FAIL: HCloudMachineTemplate/$name predates w5/m1151 and is live: its spec is immutable, so add an IPv4-only template under a new name instead of setting publicNetwork on it" >&2
+      fail=1
+    fi
+  elif [ "$ipv4 $ipv6" != "true false" ]; then
+    echo "FAIL: HCloudMachineTemplate/$name has publicNetwork enableIPv4 '$ipv4', enableIPv6 '$ipv6': a worker takes one Primary IP, so set publicNetwork: { enableIPv4: true, enableIPv6: false } (w5/m1151)" >&2
+    fail=1
+  fi
+done <<<"$worker_templates"
+for name in "${dual_stack_legacy[@]}"; do
+  if ! grep -q "^$name " <<<"$worker_templates"; then
+    echo "FAIL: dual_stack_legacy (scripts/clusterapi-validate.sh) names HCloudMachineTemplate/$name, which no overlay declares as a worker template: remove it from the list" >&2
     fail=1
   fi
 done

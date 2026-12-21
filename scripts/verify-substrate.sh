@@ -17,6 +17,9 @@
 #                only SSH on the public interface
 #   9. AUTOSCALER: the Argo-managed in-cluster autoscaler is Running
 #  10. NO PET:    no bootstrap pet server exists on Hetzner
+#  11. PRIMARY IPS: the project has Primary IPs free for a surge node; below
+#                the surge margin it warns and still passes
+#                (scripts/ops/primary-ip-headroom.sh, w5/m1151)
 #
 # Env: HCLOUD_TOKEN (required; sourced from ./.env if unset)
 #      BEX_SSH_KEY_PATH   SSH key for the CP fetch (default ~/.ssh/bex)
@@ -31,6 +34,9 @@
 #                         runs unless SKIP_FETCH=1)
 #      CAPI_NAMESPACE     where the CAPI objects and the autoscaler live
 #                         (default bex-capi, docs/runbooks/operator-kubeconfig-isolation.md)
+#      BEX_HCLOUD_PRIMARY_IP_LIMIT, BEX_PRIMARY_IP_SURGE_MARGIN
+#                         the project's Primary IP limit and the free margin
+#                         check 11 wants (scripts/ops/primary-ip-headroom.sh)
 # Exit 0 on full pass; non-zero naming the failed check. Requires kubectl, jq,
 # curl, and SSH access to a control-plane node. HCLOUD_TOKEN reaches curl on
 # stdin, never in its argv (scripts/ops/lib/curl-auth.sh, w3/m472).
@@ -248,5 +254,9 @@ pass "autoscaler: in-cluster cluster-autoscaler Running"
 INFRA_COUNT=$(hc '/servers?name=bex-bootstrap' | jq '.servers | length')
 [ "$INFRA_COUNT" -eq 0 ] || fail "no-pet: bex-bootstrap server still exists"
 pass "no-pet: no bex-bootstrap server on Hetzner"
+
+# --- 11. PRIMARY IPS: room for a surge node -----------------------------------
+# It prints its own PASS, WARN or FAIL line.
+bash scripts/ops/primary-ip-headroom.sh || exit 1
 
 echo "verify-substrate: ALL PASS"

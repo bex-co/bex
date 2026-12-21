@@ -69,6 +69,23 @@ spec:
       placementGroupName: tenant-large
       type: cpx42
 ---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # IPv4-only sibling (w5/m1151): one Primary IP instead of two, as
+  # cluster.yaml's bex-tenant-0-k135-cx33-ipv4 explains.
+  name: bex-sandbox-k135-cpx42-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-large
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cpx42
+---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
 kind: KubeadmConfigTemplate
 metadata:

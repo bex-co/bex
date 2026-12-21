@@ -203,6 +203,11 @@ jobs:
       # by the fleet-rollout wait instead of wedging the app-cluster workflow.
       - name: CAPI fleet wait server-create retry self-test
         run: bash scripts/ops/wait-capi-rollout.test.sh
+      # w5/m1151: verify-substrate's Primary IP headroom check counts every
+      # page, warns below the surge margin, fails below one server, and prints
+      # no address, id or token.
+      - name: Hetzner Primary IP headroom self-test
+        run: bash scripts/ops/primary-ip-headroom.test.sh
       # w6/m331: the bare-metal host's vSwitch address is added once beside
       # the NICs CAPH recorded, from the bootstrap's own table.
       - name: Bare-metal host vSwitch address self-test
@@ -542,6 +547,7 @@ jobs:
           scripts/ops/lib/ssh-hostkey.sh scripts/ops/lib/curl-auth.sh scripts/ops/curl-auth.test.sh scripts/ops/ssh-hostkey.test.sh
           scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
           scripts/ops/wait-capi-rollout.sh scripts/ops/wait-capi-rollout.test.sh
+          scripts/ops/primary-ip-headroom.sh scripts/ops/primary-ip-headroom.test.sh scripts/verify-substrate.sh
           scripts/ops/verify-sandbox-isolation-live.sh scripts/ops/verify-sandbox-isolation-live.test.sh
           scripts/ops/sandbox-measure.test.sh
           scripts/verify-static-site-security.sh scripts/verify-static-site-security.test.sh
