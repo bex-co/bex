@@ -842,3 +842,129 @@ func TestReplicaConnectionInfoPrivateCAAndRecoveryFailedRestartRefusal(t *testin
 		t.Errorf("recovery_failed replica restart mutated RestartedAt: %q", db.Spec.ReadReplicas[0].RestartedAt)
 	}
 }
+
+// The replica view embeds the primary's IP allowlist, and a replica shares
+// the primary's login catalog: connection-info for the replica returns the
+// primary's default user. The spec-backed reads addressed to a replica id
+// must therefore answer the primary's state (their write siblings refuse
+// with the named primary-only 400), while a nonexistent replica stays 404
+// and authorization still precedes the replica lookup. Credential session
+// counts are per-node and counting dials the primary, so the replica
+// answer withholds openConnections rather than presenting the primary's
+// counts as the replica's.
+func TestReplicaSharedStateReadsResolveToPrimary(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	seedReplicaSecrets(t, svc, primaryID)
+	ctx := ctxAs("user-a")
+
+	var db appv1alpha1.Database
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: primaryID}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Users = []appv1alpha1.DatabaseUser{{Name: "extra_user"}}
+	if err := svc.Client.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
+	owner := db.Spec.EffectiveDatabaseUser(db.Name)
+	var dialed int
+	svc.queryExecutor = func(_ context.Context, _, sql string, _ queryLimits, readOnly bool) (QueryResult, error) {
+		dialed++
+		if !readOnly || !strings.Contains(sql, "pg_stat_activity") {
+			t.Errorf("count read = readOnly=%v sql=%q, want the read-only pg_stat_activity count", readOnly, sql)
+		}
+		return QueryResult{Rows: [][]any{{owner, int32(3)}}}, nil
+	}
+
+	// IP allowlist: replica answer equals the primary's (and the list the
+	// replica view embeds).
+	wantAllow, err := svc.GetIPAllowList(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("GetIPAllowList(primary): %v", err)
+	}
+	gotAllow, err := svc.GetIPAllowList(ctx, eastID)
+	if err != nil {
+		t.Fatalf("GetIPAllowList(replica): %v", err)
+	}
+	if len(gotAllow) != len(wantAllow) {
+		t.Fatalf("GetIPAllowList(replica) = %+v, want %+v", gotAllow, wantAllow)
+	}
+	for i := range wantAllow {
+		if gotAllow[i] != wantAllow[i] {
+			t.Errorf("GetIPAllowList(replica)[%d] = %+v, want %+v", i, gotAllow[i], wantAllow[i])
+		}
+	}
+
+	// Users: replica answer equals the primary's.
+	wantUsers, err := svc.ListUsers(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("ListUsers(primary): %v", err)
+	}
+	gotUsers, err := svc.ListUsers(ctx, eastID)
+	if err != nil {
+		t.Fatalf("ListUsers(replica): %v", err)
+	}
+	if len(gotUsers) != 1 || gotUsers[0].Name != "extra_user" || len(wantUsers) != 1 || wantUsers[0].Name != "extra_user" {
+		t.Fatalf("ListUsers replica=%+v primary=%+v, want extra_user on both", gotUsers, wantUsers)
+	}
+
+	// Credentials: same usernames as the primary, counts withheld, and no
+	// count dial for the replica — while the primary answer does count.
+	primaryCreds, err := svc.ListCredentials(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("ListCredentials(primary): %v", err)
+	}
+	if dialed != 1 {
+		t.Fatalf("ListCredentials(primary) dialed %d times, want 1 count read", dialed)
+	}
+	replicaCreds, err := svc.ListCredentials(ctx, eastID)
+	if err != nil {
+		t.Fatalf("ListCredentials(replica): %v", err)
+	}
+	if dialed != 1 {
+		t.Errorf("ListCredentials(replica) dialed the primary %d extra times, want 0 (counts withheld)", dialed-1)
+	}
+	if len(replicaCreds) != len(primaryCreds) {
+		t.Fatalf("ListCredentials(replica) = %+v, want same usernames as primary %+v", replicaCreds, primaryCreds)
+	}
+	for i := range primaryCreds {
+		if replicaCreds[i].Username != primaryCreds[i].Username || replicaCreds[i].Default != primaryCreds[i].Default ||
+			replicaCreds[i].CreatedAt != primaryCreds[i].CreatedAt {
+			t.Errorf("ListCredentials(replica)[%d] = %+v, want %+v", i, replicaCreds[i], primaryCreds[i])
+		}
+		if replicaCreds[i].OpenConnections != nil {
+			t.Errorf("ListCredentials(replica)[%d] openConnections = %d, want withheld (nil)", i, *replicaCreds[i].OpenConnections)
+		}
+	}
+	foundCounted := false
+	for _, c := range primaryCreds {
+		if c.Username == owner && c.OpenConnections != nil && *c.OpenConnections == 3 {
+			foundCounted = true
+		}
+	}
+	if !foundCounted {
+		t.Errorf("ListCredentials(primary) = %+v, want owner %q counted at 3 (stub not live)", primaryCreds, owner)
+	}
+
+	// Nonexistent replica stays 404 on every read; unauthorized stays 403
+	// before the replica lookup.
+	ghost := core.ReadReplicaID(primaryID, "missing")
+	for name, call := range map[string]func(string) error{
+		"GetIPAllowList":  func(id string) error { _, err := svc.GetIPAllowList(ctx, id); return err },
+		"ListUsers":       func(id string) error { _, err := svc.ListUsers(ctx, id); return err },
+		"ListCredentials": func(id string) error { _, err := svc.ListCredentials(ctx, id); return err },
+	} {
+		if err := call(ghost); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("%s(missing replica) = %v, want ErrNotFound", name, err)
+		}
+	}
+	svc.Authz = &denyAllAuthz{}
+	for name, call := range map[string]func(string) error{
+		"GetIPAllowList":  func(id string) error { _, err := svc.GetIPAllowList(ctx, id); return err },
+		"ListUsers":       func(id string) error { _, err := svc.ListUsers(ctx, id); return err },
+		"ListCredentials": func(id string) error { _, err := svc.ListCredentials(ctx, id); return err },
+	} {
+		if err := call(ghost); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("unauthorized %s(missing replica) = %v, want ErrForbidden before existence", name, err)
+		}
+	}
+}
