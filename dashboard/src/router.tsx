@@ -12,6 +12,8 @@ import { installRouterTelemetry } from "@/common/lib/telemetry-router";
 import { installPageScrollReset } from "@/common/lib/scroll-reset";
 import { preloadAgentPage } from "@/features/agent-sessions/lib/client-chunks";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
+import { getActiveI18n } from "@/i18n/request-scope";
+import { hydrateDocumentLanguage } from "@/i18n/hydrate-language";
 
 export type { RouterContext } from "@/common/types/router-context";
 
@@ -51,6 +53,9 @@ export function getRouter() {
       // console.log("dehydrate", client.cache.extract());
       return {
         apolloState: client.cache.extract() as Record<string, string>,
+        // The language this document rendered in, which hydration loads
+        // before React's first client render (w36/m1147).
+        language: getActiveI18n().language,
       };
     },
     hydrate: async (data) => {
@@ -78,13 +83,20 @@ export function getRouter() {
         await new Promise<void>(() => {});
       }
       preloadAgentPage(matches);
-      // Resolve the matched contextual rail before React hydrates so the
-      // server-rendered sidebar stays mounted instead of flashing its Suspense
-      // fallback while the rail's chunk downloads (w3/170).
-      await preloadContextualRailForMatches(
-        window.location.pathname,
-        matches,
-      ).catch(() => {});
+      await Promise.all([
+        // A non-default language's catalog is a lazy chunk (the server had the
+        // browser preload it): load it into the singleton now, so the first
+        // client render matches the server's translated markup instead of
+        // flashing English over it as a whole-tree React #418 (w36/m1147).
+        hydrateDocumentLanguage(data.language),
+        // Resolve the matched contextual rail before React hydrates so the
+        // server-rendered sidebar stays mounted instead of flashing its
+        // Suspense fallback while the rail's chunk downloads (w3/170).
+        preloadContextualRailForMatches(
+          window.location.pathname,
+          matches,
+        ).catch(() => {}),
+      ]);
     },
     Wrap(props) {
       return <ApolloProvider client={client}>{props.children}</ApolloProvider>;

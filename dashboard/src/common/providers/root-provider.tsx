@@ -1,4 +1,3 @@
-import { I18nextProvider } from "react-i18next";
 import { AppToaster } from "@/common/providers/app-toaster";
 import { ThemeProvider } from "@/common/providers/theme-provider";
 import { VisualViewportHeight } from "@/common/providers/visual-viewport-height";
@@ -7,7 +6,6 @@ import type { WorkspaceShape } from "@/features/workspaces/lib/selection";
 import { CapabilitiesProvider } from "@/features/capabilities/context/capabilities-provider";
 import { PaymentRequiredProvider } from "@/features/usage/context/payment-required";
 import { ProtectedRetryProvider } from "@/common/providers/protected-retry-provider";
-import { getActiveI18n } from "@/i18n/request-scope";
 
 // WorkspaceProvider lives here, not inside DashboardLayout: every authenticated
 // route calls its data hooks (useServices, useDatabases, ...) in the PAGE
@@ -27,26 +25,24 @@ export const RootProvider = ({
   initialWorkspaceShape?: WorkspaceShape | null;
   onWorkspaceChange?: () => void;
 }) => {
-  // Per-request instance on the server, shared singleton on the client
-  // (i18n/request-scope) — so a concurrent SSR request's language change can
-  // never reach this request's tree (w6/m103 Bug B).
+  // The document shell above provides this tree's i18next instance
+  // (shell-component.tsx): the request's own on the server, the singleton on
+  // the client (w6/m103 Bug B).
   return (
-    <I18nextProvider i18n={getActiveI18n()}>
-      <ThemeProvider>
-        <WorkspaceProvider
-          initialWorkspaceId={initialWorkspaceId}
-          initialWorkspaceShape={initialWorkspaceShape}
-          onWorkspaceChange={onWorkspaceChange}
-        >
-          <CapabilitiesProvider>
-            <PaymentRequiredProvider>
-              <ProtectedRetryProvider>{children}</ProtectedRetryProvider>
-            </PaymentRequiredProvider>
-          </CapabilitiesProvider>
-        </WorkspaceProvider>
-        <VisualViewportHeight />
-        <AppToaster />
-      </ThemeProvider>
-    </I18nextProvider>
+    <ThemeProvider>
+      <WorkspaceProvider
+        initialWorkspaceId={initialWorkspaceId}
+        initialWorkspaceShape={initialWorkspaceShape}
+        onWorkspaceChange={onWorkspaceChange}
+      >
+        <CapabilitiesProvider>
+          <PaymentRequiredProvider>
+            <ProtectedRetryProvider>{children}</ProtectedRetryProvider>
+          </PaymentRequiredProvider>
+        </CapabilitiesProvider>
+      </WorkspaceProvider>
+      <VisualViewportHeight />
+      <AppToaster />
+    </ThemeProvider>
   );
 };

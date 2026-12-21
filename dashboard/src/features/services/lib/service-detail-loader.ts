@@ -83,8 +83,13 @@ export async function loadServiceDetail(
 ): Promise<RouteResource<ServerResource>> {
   // Breadcrumb chrome is not required to paint the detail shell — kick it off
   // without awaiting so a cold enter/preload still gates only on ServerDocument
-  // (one RTT). Hover-intent and stay already hide most of this path.
-  void warmServiceBreadcrumbs(client, serviceId, ownerId, cause);
+  // (one RTT). Hover-intent and stay already hide most of this path. Browser
+  // only: a server render dehydrates before unawaited reads land, and they
+  // would share ServerDocument's batched request, which bex-api answers
+  // serially (w36/m1147); ServiceBreadcrumbs loads its own after hydration.
+  if (typeof window !== "undefined") {
+    void warmServiceBreadcrumbs(client, serviceId, ownerId, cause);
+  }
   const result = await client.query({
     query: ServerDocument,
     variables: { id: serviceId },

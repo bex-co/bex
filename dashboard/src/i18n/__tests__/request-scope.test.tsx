@@ -1,113 +1,166 @@
-import { describe, it, expect, afterEach } from "vitest";
-import { render, within } from "@testing-library/react";
-import { I18nextProvider, useTranslation } from "react-i18next";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { act } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { I18nextProvider, getI18n, useTranslation } from "react-i18next";
 import i18n, {
-  createRequestI18nInstance,
-  ensureLanguageOn,
+  defaultServerI18n,
+  getServerI18n,
   switchLanguage,
 } from "@/i18n/init";
 import {
-  runWithRequestI18n,
+  activateLanguageOnServer,
   getActiveI18nOnServer,
+  runWithRequestI18n,
 } from "@/i18n/request-scope/server";
-import {
-  i18nBootstrapScript,
-  resolveShellLanguage,
-} from "@/i18n/client-bootstrap";
+import { hydrateDocumentLanguage } from "@/i18n/hydrate-language";
+import { resolveShellLanguage } from "@/i18n/shell-language";
+import type { SupportedLanguage } from "@/i18n/config";
 import zhResources from "@/i18n/resources-zh";
+import { startInstance } from "@/start";
 
-// A known key that exists in both catalogs, so a render's language is
+// A known key that exists in every catalog, so a render's language is
 // unambiguous from its text. `test/setup.ts` preloads the zh bundle onto the
-// shared singleton, but these per-request instances load it themselves.
+// shared singleton; the cached server instances load their own catalogs.
 const KEY = "common.notFoundTitle";
 const EN = "Page not found";
 const ZH = "页面未找到";
 
 function Probe() {
   const { t } = useTranslation();
-  return <span data-testid="t">{t(KEY)}</span>;
+  return <span>{t(KEY)}</span>;
+}
+
+/** What one SSR request renders, the way the root provider renders it. */
+function renderRequest(): string {
+  return renderToString(
+    <I18nextProvider i18n={getActiveI18nOnServer()}>
+      <Probe />
+    </I18nextProvider>,
+  );
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/** One SSR request: select its language, yield, then render. */
+function request(lang: SupportedLanguage): Promise<string> {
+  return runWithRequestI18n(async () => {
+    await activateLanguageOnServer(lang);
+    // Every request yields between selecting its language and rendering, so
+    // the others interleave exactly there.
+    await tick();
+    return renderRequest();
+  });
+}
+
 describe("w6/m103 Bug B — SSR per-request i18n isolation", () => {
-  it("two overlapping requests keep their own language — no shared-singleton clobber", async () => {
-    const reqZh = createRequestI18nInstance();
-    const reqEn = createRequestI18nInstance();
-
-    // Interleave setup the way concurrent SSR requests do: the zh request
-    // switches to zh, then an en request runs its own changeLanguage "in
-    // between". With the pre-fix shared singleton this second call moved the
-    // language out from under the zh render; per-request instances don't.
-    await ensureLanguageOn(reqZh, "zh");
-    await reqZh.changeLanguage("zh");
-    await reqEn.changeLanguage("en");
-
-    expect(reqZh.language).toBe("zh");
-    expect(reqEn.language).toBe("en");
-
-    const zhTree = render(
-      <I18nextProvider i18n={reqZh}>
-        <Probe />
-      </I18nextProvider>,
+  it("overlapping requests in en, zh and ru each render their own language", async () => {
+    const ru = (await getServerI18n("ru")).t(KEY);
+    expect(ru).not.toBe(EN);
+    const html = await Promise.all(
+      (["zh", "en", "ru", "zh", "en"] as const).map(request),
     );
-    expect(within(zhTree.container).getByTestId("t").textContent).toBe(ZH);
-
-    const enTree = render(
-      <I18nextProvider i18n={reqEn}>
-        <Probe />
-      </I18nextProvider>,
-    );
-    expect(within(enTree.container).getByTestId("t").textContent).toBe(EN);
-
-    // The shared client singleton is untouched by either request instance.
-    expect(i18n).not.toBe(reqZh);
-    expect(i18n).not.toBe(reqEn);
+    expect(html).toEqual([ZH, EN, ru, ZH, EN].map((t) => `<span>${t}</span>`));
   });
 
-  it("getActiveI18nOnServer returns the request-scoped instance, singleton outside a scope", () => {
-    const req = createRequestI18nInstance();
-    expect(runWithRequestI18n(req, () => getActiveI18nOnServer())).toBe(req);
-    // Outside any request scope it falls back to the shared singleton.
+  it("a request renders the default language until its language is activated, the singleton outside any request", async () => {
+    await runWithRequestI18n(async () => {
+      expect(getActiveI18nOnServer()).toBe(defaultServerI18n());
+      await activateLanguageOnServer("zh");
+      expect(getActiveI18nOnServer()).toBe(await getServerI18n("zh"));
+    });
     expect(getActiveI18nOnServer()).toBe(i18n);
   });
+});
 
-  it("three concurrent request scopes do not leak across await points (AsyncLocalStorage)", async () => {
-    // Three overlapping requests, default language mixed in among non-default
-    // ones — the generalization past the two-language minimal repro (t006).
-    const wanted = ["zh", "en", "zh"];
-    const instances = await Promise.all(
-      wanted.map(async (lng) => {
-        const inst = createRequestI18nInstance();
-        await ensureLanguageOn(inst, lng);
-        await inst.changeLanguage(lng);
-        return inst;
-      }),
-    );
-
-    // Every scope yields to the event loop before reading the active instance,
-    // so a leak would surface as a wrong language for at least one.
-    const langs = await Promise.all(
-      instances.map((inst, i) =>
-        runWithRequestI18n(inst, async () => {
-          await tick();
-          return getActiveI18nOnServer().language === wanted[i];
-        }),
-      ),
-    );
-    expect(langs).toEqual([true, true, true]);
+describe("w36/m1147 — cached read-only server instances", () => {
+  it("a repeated request reuses its language's instance: no new instance, no catalog copy", async () => {
+    const zh = await getServerI18n("zh");
+    const createInstance = vi.spyOn(i18n, "createInstance");
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(await getServerI18n("zh")).toBe(zh);
+      expect(await request("zh")).toBe(`<span>${ZH}</span>`);
+      expect(createInstance).not.toHaveBeenCalled();
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      createInstance.mockRestore();
+      parse.mockRestore();
+    }
+    // Each instance holds its catalog by reference, not a copy.
+    expect(zh.getResourceBundle("zh", "translation")).toBe(zhResources);
+    expect(zh.language).toBe("zh");
   });
 
-  it("ensureLanguageOn is idempotent and no-ops for the default language", async () => {
-    const inst = createRequestI18nInstance();
-    await ensureLanguageOn(inst, "zh");
-    const bundle = inst.getResourceBundle("zh", "translation");
-    // A second call short-circuits on hasResourceBundle — same object, not re-added.
-    await ensureLanguageOn(inst, "zh");
-    expect(inst.getResourceBundle("zh", "translation")).toBe(bundle);
-    // The default language is already in the entry bundle — always a no-op.
-    await ensureLanguageOn(inst, "en");
-    expect(inst.hasResourceBundle("en", "translation")).toBe(true);
+  it("refuses every mutation, so no request can change what another renders", async () => {
+    const zh = await getServerI18n("zh");
+    const calls: Array<[string, () => unknown]> = [
+      ["changeLanguage", () => zh.changeLanguage("en")],
+      ["addResource", () => zh.addResource("zh", "translation", KEY, "x")],
+      ["addResources", () => zh.addResources("zh", "translation", {})],
+      [
+        "addResourceBundle",
+        () => zh.addResourceBundle("zh", "translation", {}, true, true),
+      ],
+      [
+        "removeResourceBundle",
+        () => zh.removeResourceBundle("zh", "translation"),
+      ],
+      ["setDefaultNamespace", () => zh.setDefaultNamespace("other")],
+    ];
+    for (const [name, call] of calls) {
+      expect(call, name).toThrow(
+        `${name}() on the shared "zh" server instance`,
+      );
+    }
+    expect(zh.language).toBe("zh");
+    expect(zh.t(KEY)).toBe(ZH);
+  });
+
+  it("renders through react-i18next without becoming its global default", async () => {
+    const ru = await getServerI18n("ru");
+    // useTranslation lazily attaches reportNamespaces to the instance it reads;
+    // the instance is not frozen, so that render-time write succeeds.
+    expect(
+      renderToString(
+        <I18nextProvider i18n={ru}>
+          <Probe />
+        </I18nextProvider>,
+      ),
+    ).toBe(`<span>${ru.t(KEY)}</span>`);
+    // Only the client singleton registers through initReactI18next, so a
+    // component outside any provider never reads a cached server instance.
+    expect(getI18n()).toBe(i18n);
+  });
+});
+
+describe("w36/m1147 — the i18n scope covers document requests only", () => {
+  async function scoped(pathname: string, handlerType: "router" | "serverFn") {
+    const [middleware] = (await startInstance.getOptions()).requestMiddleware!;
+    const server = (
+      middleware as unknown as {
+        options: { server: (opts: unknown) => Promise<unknown> };
+      }
+    ).options.server;
+    let active: unknown;
+    await server({
+      pathname,
+      handlerType,
+      next: () => {
+        active = getActiveI18nOnServer();
+        return {};
+      },
+    });
+    return active !== i18n;
+  }
+
+  it("scopes a document render and skips server functions and server routes", async () => {
+    expect(await scoped("/", "router")).toBe(true);
+    expect(await scoped("/services/srv-1", "router")).toBe(true);
+    expect(await scoped("/api-keys", "router")).toBe(true);
+    expect(await scoped("/healthz", "router")).toBe(false);
+    expect(await scoped("/api/sessions", "router")).toBe(false);
+    expect(await scoped("/_serverFn/abc", "serverFn")).toBe(false);
   });
 });
 
@@ -132,67 +185,83 @@ describe("w6/m103 — switchLanguage (the one client switch path)", () => {
   });
 });
 
-describe("w6/m103 — client hydration bootstrap", () => {
-  it("emits no bootstrap for the default language", () => {
-    expect(i18nBootstrapScript("en")).toBeNull();
+describe("w36/m1147 — hydrating a non-default-language document", () => {
+  afterEach(async () => {
+    i18n.addResourceBundle("zh", "translation", zhResources, true, true);
+    await i18n.changeLanguage("en");
+    document.documentElement.lang = "";
   });
 
+  /**
+   * Hydrate the zh markup a server request rendered into a client whose
+   * singleton starts as the entry bundle leaves it: English, no zh catalog.
+   */
+  async function hydrateZhDocument(beforeHydrate: () => Promise<void>) {
+    const html = await request("zh");
+    i18n.removeResourceBundle("zh", "translation");
+    await i18n.changeLanguage("en");
+    await beforeHydrate();
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const recovered: unknown[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let root: ReturnType<typeof hydrateRoot> | undefined;
+    await act(async () => {
+      root = hydrateRoot(
+        container,
+        <I18nextProvider i18n={i18n}>
+          <Probe />
+        </I18nextProvider>,
+        { onRecoverableError: (error) => recovered.push(error) },
+      );
+    });
+    const text = container.textContent;
+    act(() => root?.unmount());
+    container.remove();
+    errorSpy.mockRestore();
+    return { recovered, text };
+  }
+
+  it("loads the dehydrated language first, so the first client render matches", async () => {
+    const { recovered, text } = await hydrateZhDocument(() =>
+      hydrateDocumentLanguage("zh"),
+    );
+    expect(recovered).toEqual([]);
+    expect(text).toBe(ZH);
+  });
+
+  it("without it, the English first render mismatches the zh markup (#418)", async () => {
+    const { recovered } = await hydrateZhDocument(async () => {});
+    expect(recovered).not.toEqual([]);
+  });
+
+  it("falls back to the document's <html lang> when nothing was dehydrated", async () => {
+    document.documentElement.lang = "zh";
+    const { recovered, text } = await hydrateZhDocument(() =>
+      hydrateDocumentLanguage(undefined),
+    );
+    expect(recovered).toEqual([]);
+    expect(text).toBe(ZH);
+  });
+});
+
+describe("w6/m103 — the shell's language", () => {
   // Regression: a navigation into a `pendingMs: 0` detail route republishes
   // the root match with its pre-`beforeLoad` context (no `language`) while the
-  // session fetch is in flight; the shell used to pass that `undefined`
-  // straight into `getResourceBundle` (TypeError in i18next's getResource).
+  // session fetch is in flight; the shell must keep the active language.
   it("resolveShellLanguage falls back to the active language when root context has none", async () => {
     expect(resolveShellLanguage(undefined)).toBe("en");
-    expect(() =>
-      i18nBootstrapScript(resolveShellLanguage(undefined)),
-    ).not.toThrow();
 
-    // A zh session mid-navigation keeps rendering zh (stable <html lang> and
-    // a still-present bootstrap script), not a flash of the default.
     await switchLanguage("zh");
     try {
       expect(resolveShellLanguage(undefined)).toBe("zh");
-      expect(i18nBootstrapScript(resolveShellLanguage(undefined))).toContain(
-        '"lng":"zh"',
-      );
     } finally {
       await i18n.changeLanguage("en");
     }
 
     // With context present it is authoritative, not the active instance.
     expect(resolveShellLanguage("zh")).toBe("zh");
-  });
-
-  it("stamps the active catalog onto the global and stays script-safe", () => {
-    // A value that would break out of an inline <script> if left unescaped.
-    i18n.addResourceBundle(
-      "zh",
-      "translation",
-      { "test.xss": "</script><script>alert(1)</script>" },
-      true,
-      true,
-    );
-    try {
-      const script = i18nBootstrapScript("zh");
-      expect(script).toContain("globalThis.__BEX_I18N__=");
-      expect(script).toContain('"lng":"zh"');
-      // No raw "<" survives — every one is escaped to \u003c, so the payload
-      // can never terminate the surrounding <script>.
-      expect(script).not.toContain("<");
-      expect(script).toContain("\\u003c/script>");
-      // The escaped payload is still valid JSON (the < escapes parse back
-      // to "<") producing the real catalog.
-      const value = JSON.parse(
-        script!.replace("globalThis.__BEX_I18N__=", ""),
-      ) as { lng: string; catalog: Record<string, string> };
-      expect(value.lng).toBe("zh");
-      expect(value.catalog[KEY]).toBe(ZH);
-      expect(value.catalog["test.xss"]).toBe(
-        "</script><script>alert(1)</script>",
-      );
-    } finally {
-      i18n.removeResourceBundle("zh", "translation");
-      i18n.addResourceBundle("zh", "translation", zhResources, true, true);
-    }
   });
 });

@@ -19,6 +19,7 @@ const SCHEDULE_WORDS = new URL(
   "../src/features/services/lib/cron-schedule-words.ts",
   import.meta.url,
 );
+const AUTH_ZH = new URL("../src/features/auth/locales/zh.ts", import.meta.url);
 // `ASSETS_DIR` in server/assets-paths.ts; a drift fails `builtFile`.
 const ASSETS = "_assets";
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -462,5 +463,63 @@ test("SSR HTML links external stylesheets with appCss before oryElementsCss and 
     oryHtml,
     inlineCss,
     "/auth/login HTML must not inline appCss or oryElementsCss",
+  );
+});
+
+// A non-default language's catalog (w36/m1147): the document names its
+// immutable chunk for the browser to fetch beside the entry, which hydration
+// waits for, instead of inlining the catalog into every uncacheable response;
+// and every built catalog ships bare message strings, without the translator
+// descriptions and `{ message }` wrappers the sources carry.
+test("a non-default-language document preloads its catalog chunk instead of inlining it", async () => {
+  const res = await fetch(`${origin}/auth/error?lang=zh`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /<html lang="zh"/);
+  assert.doesNotMatch(html, /__BEX_I18N__/);
+  // The page's own copy renders through the request's zh instance, which the
+  // document shell provides to the whole tree.
+  const heading = readFileSync(AUTH_ZH, "utf8").match(
+    /"auth\.errorTitle": \{\s*message:\s*"([^"]+)"/,
+  );
+  assert.ok(heading, "the zh auth catalog has no auth.errorTitle");
+  assert.ok(
+    html.includes(`>${heading[1]}</h1>`),
+    "zh HTML lacks its zh heading",
+  );
+  const preload = html.match(
+    /<link rel="modulepreload" href="(\/_assets\/resources-zh-[^"]+\.js)"/,
+  );
+  assert.ok(preload, "zh HTML lacks the zh catalog's modulepreload");
+  assert.ok(
+    html.indexOf(preload[0]) < html.indexOf("</head>"),
+    "the catalog modulepreload is outside <head>",
+  );
+  const chunk = await head(preload[1]);
+  assert.equal(chunk.status, 200, preload[1]);
+  assert.equal(chunk.headers.get("cache-control"), IMMUTABLE, preload[1]);
+
+  const english = await (await fetch(`${origin}/auth/error?lang=en`)).text();
+  assert.match(english, /<html lang="en"/);
+  assert.doesNotMatch(english, /resources-[a-z]{2}-[^"]*\.js/);
+});
+
+test("built catalogs ship bare message strings", () => {
+  const { entry } = readClientManifest();
+  const catalogs = assetsWith(".js").filter((file) =>
+    /\/resources-[a-z]{2}-[^/]+\.js$/.test(file),
+  );
+  assert.equal(catalogs.length, 7, "expected a chunk per lazy language");
+  for (const file of catalogs) {
+    const code = readAsset(file);
+    assert.doesNotMatch(code, /description:/, `${file} keeps a description`);
+    assert.doesNotMatch(code, /\{message:/, `${file} keeps a { message }`);
+  }
+  const zh = readAsset(catalogs.find((file) => file.includes("resources-zh-")));
+  assert.ok(zh.includes('"common.notFoundTitle":"页面未找到"'));
+  // The default catalog ships in the entry chunk.
+  assert.ok(
+    readAsset(entry.file).includes('"common.notFoundTitle":"Page not found"'),
+    `${entry.file} lacks the bare English catalog`,
   );
 });

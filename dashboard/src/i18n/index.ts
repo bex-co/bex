@@ -51,11 +51,20 @@ export {
 export { persistLanguage } from "./utils";
 export { detectLanguage } from "./detect-language";
 
+/**
+ * A feature catalog's `{ key: message }`. The source files author each entry
+ * as `{ message, description }`, which dev and tests read; the production
+ * build flattens every entry to its bare message (server/locale-catalogs.ts),
+ * so both shapes arrive here.
+ */
 export function extractMessages(
-  obj: Record<string, TranslationEntry>,
+  obj: Record<string, TranslationEntry | string>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(obj).map(([key, entry]) => [key, entry.message]),
+    Object.entries(obj).map(([key, entry]) => [
+      key,
+      typeof entry === "string" ? entry : entry.message,
+    ]),
   );
 }
 

@@ -6,8 +6,7 @@ import { ShellComponent } from "@/common/root-route/shell-component";
 import { RootComponent } from "@/common/root-route/root-component";
 import { fetchSession } from "@/common/server-fn/session";
 import { detectLanguage } from "@/i18n/detect-language";
-import { ensureLanguageOn } from "@/i18n/init";
-import { getActiveI18n } from "@/i18n/request-scope";
+import { activateLanguage } from "@/i18n/request-scope";
 import { getDashboardOrigin, globalMetadata } from "@/common/lib/document-head";
 import { pendingInvitationDestination } from "@/features/invites/redirect-pending-invitation";
 import {
@@ -35,22 +34,15 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       matches,
     ).catch(() => {});
     const dashboardOrigin = getDashboardOrigin();
-    // Applied before this route's component renders (both on the server and
-    // on the client's initial hydration pass) so the first render on each
-    // side uses the same language — no hydration mismatch. Skipped when
-    // unchanged (the common case past the first navigation) to avoid paying
-    // i18next's resource-swap/subscriber-notify cost on every route change;
-    // run alongside the (independent) session fetch rather than after it.
-    // `getActiveI18n()` is this request's own instance on the server (never the
-    // shared singleton — that is what let a concurrent request clobber the
-    // rendered language, w6/m103 Bug B) and the singleton on the client.
-    const activeI18n = getActiveI18n();
-    if (activeI18n.language !== language) {
-      // Lazy-loaded non-default catalog must be registered before the switch,
-      // or SSR/first render would show raw keys (w9/m60 t003).
-      await ensureLanguageOn(activeI18n, language);
-      await activeI18n.changeLanguage(language);
-    }
+    // Applied before this route's component renders so every render uses the
+    // detected language, run alongside the (independent) session fetch rather
+    // than after it. On the server it points this request at the language's
+    // cached read-only instance, never a shared mutable one (that is what let
+    // a concurrent request clobber the rendered language, w6/m103 Bug B); on
+    // the client it switches the singleton, catalog first (w9/m60 t003). The
+    // initial hydration does not rerun this: the router's `hydrate()` loads the
+    // document's language instead (router.tsx).
+    await activateLanguage(language);
     // `aal2Required` rides along with the session: it is the same whoami call's
     // other answer (a live session that owes a second factor), and `requireAuth`
     // needs it to redirect to the step-up (w4/m17).

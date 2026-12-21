@@ -9,6 +9,7 @@ import { config } from "@/config/config";
 import { apolloCacheConfig } from "./cache";
 import { apolloDefaultOptions } from "./default-options";
 import { createRetryLink } from "./retry-link";
+import { bypassesBatch } from "./batch-split";
 import { createAuthErrorLink } from "./auth-error-link";
 import { createTelemetryLink } from "./telemetry-link";
 import {
@@ -18,14 +19,6 @@ import {
 import { reportLoginRefusal } from "@/features/workspaces/lib/workspace-login-block";
 
 let clientInstance: ReturnType<typeof createApolloCsrClientImpl> | null = null;
-
-// The server resolves a batch serially. An external request to Stripe or
-// GitHub must not hold the rest of the page behind its network latency.
-const EXTERNAL_API_READS = new Set([
-  "BillingReadiness",
-  "WorkspaceBillingInfo",
-  "Repos",
-]);
 
 /**
  * Why BatchHttpLink (not GraphQL aliases) for w4/m100 t002: bex-api admits
@@ -42,21 +35,7 @@ function createTerminatingLink() {
     credentials: "include",
   };
   return ApolloLink.split(
-    // A batch uses its first operation's signal for every member. Independent
-    // cancellation leases must never share that request (or its retry). A read
-    // whose answer is wanted before its batch's slowest member also goes alone
-    // (`unbatched`): a create page's plan catalog or Git connection, which
-    // the page's loading frame draws from while the environments load
-    // (w1/182, w1/189), or a Metrics page's request, latency and bandwidth
-    // chart (useMetrics, w22/m1176).
-    (operation) => {
-      const context = operation.getContext();
-      return (
-        !!context.fetchOptions?.signal ||
-        context.unbatched === true ||
-        EXTERNAL_API_READS.has(operation.operationName ?? "")
-      );
-    },
+    bypassesBatch,
     new HttpLink(options),
     new BatchHttpLink({
       ...options,

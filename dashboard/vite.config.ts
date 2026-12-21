@@ -16,6 +16,11 @@ import {
   buildSecurityHeaders,
 } from "./server/security-headers";
 import { gaMeasurementId } from "./src/common/lib/google-analytics";
+import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from "./src/i18n/config";
+import {
+  flattenLocaleCatalogs,
+  localeChunkHrefs,
+} from "./server/locale-catalogs";
 
 // Peel stable, rarely-changing vendor libraries into their own chunks so a
 // tenant/app source change doesn't invalidate the (large) React/Radix/Apollo
@@ -323,31 +328,6 @@ function apiDevProxy(target = "https://api.bex.co/graphql"): Plugin {
   };
 }
 
-// Strip translator/dev `description:` fields from the locale catalogs in the
-// PRODUCTION bundle (w9/m60 t002). Every `**/locales/<lang>.ts` entry is
-// `{ message, description }`; `extractMessages()` (src/i18n/index.ts) keeps only
-// `message` at runtime, but the ~4,900 description string literals still ship in
-// the always-mounted entry chunk (~60–90 KB gzip of dead weight). This build-only
-// transform removes them from the emitted code while leaving the source files
-// (the authoring/translation docs) untouched; dev keeps descriptions. Every
-// description is a double-quoted string preceded by the entry's `message`, so a
-// comma-anchored strip is unambiguous; a malformed strip would fail the build
-// loudly rather than corrupt a catalog silently.
-function stripLocaleDescriptions(): Plugin {
-  // Every catalog: `locales/<two-letter language>.ts` (src/i18n/config.ts).
-  const LOCALE_FILE = /\/locales\/[a-z]{2}\.ts$/;
-  const DESCRIPTION = /,\s*description:\s*"(?:[^"\\]|\\.)*"/g;
-  return {
-    name: "bex:strip-locale-descriptions",
-    apply: "build",
-    enforce: "pre",
-    transform(code, id) {
-      if (!LOCALE_FILE.test(id)) return null;
-      return { code: code.replace(DESCRIPTION, ""), map: null };
-    },
-  };
-}
-
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   // Vite loads .env after config evaluation unless the config explicitly asks
@@ -371,7 +351,15 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
-      stripLocaleDescriptions(),
+      // The production bundle ships every `**/locales/<lang>.ts` catalog as
+      // bare message strings, without the translator `description`s and
+      // `{ message }` wrappers dev and tests read (w9/m60 t002, w36/m1147),
+      // and the server build learns each lazily loaded catalog's client chunk
+      // to modulepreload it (server/locale-catalogs.ts).
+      flattenLocaleCatalogs(),
+      localeChunkHrefs(
+        SUPPORTED_LANGUAGES.filter((language) => language !== DEFAULT_LANGUAGE),
+      ),
       kratosDevProxy(kratosProxyTarget, kratosPublicURL),
       apiDevProxy(apiProxyTarget),
       devtools(),

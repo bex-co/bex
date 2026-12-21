@@ -5,10 +5,12 @@ import {
   InMemoryCache,
   Observable,
 } from "@apollo/client";
+import { BatchHttpLink } from "@apollo/client/link/batch-http";
 import { config } from "@/config/config";
 import { apolloCacheConfig } from "./cache";
 import { apolloDefaultOptions } from "./default-options";
 import { createRetryLink } from "./retry-link";
+import { bypassesBatch } from "./batch-split";
 import { logServerError } from "@/common/lib/server-log";
 
 import { getRequestHeader } from "@tanstack/react-start/server";
@@ -95,16 +97,39 @@ export function ssrForwardedHeaders(
   return out;
 }
 
-/** Create an Apollo client for server-side rendering. */
-export function createApolloSsrClient() {
-  const httpLink = new HttpLink({
+/**
+ * One HTTP request for the reads a loader starts together. bex-api admits and
+ * authenticates each request once, a Kratos whoami and a rate-limit row lock
+ * apiece, so the overview's five parallel reads cost one of each instead of
+ * five (w36/m1147). The reads that go alone in the browser go alone here too
+ * (`bypassesBatch`).
+ */
+function createTerminatingLink() {
+  const options: HttpLink.Options = {
     uri: config.ssrApiUrl,
     fetch,
     headers: ssrForwardedHeaders((name) => getRequestHeader(name)),
-  });
+  };
+  return ApolloLink.split(
+    bypassesBatch,
+    new HttpLink(options),
+    new BatchHttpLink({
+      ...options,
+      batchMax: 32,
+      // The shortest wait there is: it gathers what the same task enqueues (a
+      // loader's `Promise.all`) and holds a lone read no longer than a turn.
+      // Not 0, which Apollo reads as its 10ms default (`batchInterval || 10`);
+      // Node runs every timer under 1ms at 1ms anyway.
+      batchInterval: 1,
+    }),
+  );
+}
+
+/** Create an Apollo client for server-side rendering. */
+export function createApolloSsrClient() {
   // Retry transient read failures (w1/m52 t003) on the SSR side too, so a
   // page rendered mid-roll dehydrates data instead of a stranded error state.
-  const links = [errorOnlyLink, retryLink, httpLink];
+  const links = [errorOnlyLink, retryLink, createTerminatingLink()];
   return new ApolloClient({
     ssrMode: true,
     link: ApolloLink.from(

@@ -1,5 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { isRedirect, type ParsedLocation } from "@tanstack/react-router";
+import {
+  EnvironmentsDocument,
+  ProjectsDocument,
+  ServerDocument,
+  ServicesDocument,
+} from "@/graphql/definitions";
 import { loadServiceDetail } from "../service-detail-loader";
 import type { RouterContext } from "@/common/types/router-context";
 
@@ -75,5 +81,69 @@ describe("loadServiceDetail base canonicalization (w5/m57)", () => {
       locationOf("/static/srv-x/events"),
     );
     expect(result).toEqual({ state: "not-found" });
+  });
+});
+
+// w36/m1147: the topbar breadcrumb reads are warmed beside a browser
+// navigation's title load, never during a server render, where they would
+// join ServerDocument's batched request and land after dehydration.
+describe("loadServiceDetail breadcrumb warming", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function recordingClient() {
+    const query = vi.fn(async ({ query }: { query: unknown }) => {
+      if (query === ProjectsDocument) {
+        return {
+          data: { projects: [{ id: "prj-1", serviceIds: ["srv-1"] }] },
+        };
+      }
+      return {
+        data: { server: { id: "srv-1", name: "api", type: "web_service" } },
+        error: undefined,
+      };
+    });
+    return {
+      client: { query } as unknown as RouterContext["client"],
+      documents: () => query.mock.calls.map(([options]) => options.query),
+    };
+  }
+
+  it("warms the projects, services and environments reads in the browser", async () => {
+    const { client, documents } = recordingClient();
+    await loadServiceDetail(
+      client,
+      "srv-1",
+      "/services",
+      locationOf("/services/srv-1"),
+      "enter",
+      "tea-1",
+    );
+    await vi.waitFor(() =>
+      expect(documents()).toEqual(
+        expect.arrayContaining([
+          ServerDocument,
+          ProjectsDocument,
+          ServicesDocument,
+          EnvironmentsDocument,
+        ]),
+      ),
+    );
+  });
+
+  it("reads only the service during a server render", async () => {
+    vi.stubGlobal("window", undefined);
+    const { client, documents } = recordingClient();
+    await loadServiceDetail(
+      client,
+      "srv-1",
+      "/services",
+      locationOf("/services/srv-1"),
+      "enter",
+      "tea-1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(documents()).toEqual([ServerDocument]);
   });
 });

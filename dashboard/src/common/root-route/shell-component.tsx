@@ -1,12 +1,11 @@
 import { Scripts } from "@tanstack/react-router";
+import { I18nextProvider } from "react-i18next";
 import { GoogleAnalytics } from "@/common/components/document/google-analytics";
 import { ThemeScript } from "@/common/components/document/theme-script";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { DashboardHeadContent } from "@/common/lib/document-head";
-import {
-  i18nBootstrapScript,
-  resolveShellLanguage,
-} from "@/i18n/client-bootstrap";
+import { getActiveI18n, preloadLanguageCatalog } from "@/i18n/request-scope";
+import { resolveShellLanguage } from "@/i18n/shell-language";
 
 export function ShellComponent({
   children,
@@ -18,29 +17,28 @@ export function ShellComponent({
   // covers that window (see its doc).
   const { language } = useRootContext();
   const shellLanguage = resolveShellLanguage(language);
-  // Stamp a non-default session's language + catalog into the HTML so the client
-  // bundle can seed i18next synchronously and hydrate in that language, instead
-  // of flashing the English fallback over a translated document (w6/m103). Runs
-  // before <Scripts/>; `null` (no tag) for the default language.
-  const bootstrap = i18nBootstrapScript(shellLanguage);
+  // A non-default language's catalog is its own immutable chunk, which the
+  // router's `hydrate()` loads before React's first client render; the server
+  // has the browser fetch it beside the entry chunk, instead of inlining the
+  // catalog into every uncacheable HTML response (w36/m1147). A no-op on the
+  // client and for the default language, whose catalog is in the entry.
+  preloadLanguageCatalog(shellLanguage);
 
+  // The provider reaches the root error and not-found pages too, which render
+  // in place of the root component and so outside `RootProvider`'s own.
   return (
-    <html lang={shellLanguage} suppressHydrationWarning>
-      <head>
-        <ThemeScript />
-        {bootstrap ? (
-          <script
-            dangerouslySetInnerHTML={{ __html: bootstrap }}
-            suppressHydrationWarning
-          />
-        ) : null}
-        <DashboardHeadContent />
-        <GoogleAnalytics />
-      </head>
-      <body className="font-sans antialiased [overflow-wrap:anywhere] selection:bg-[rgba(79,184,178,0.24)]">
-        {children}
-        <Scripts />
-      </body>
-    </html>
+    <I18nextProvider i18n={getActiveI18n()}>
+      <html lang={shellLanguage} suppressHydrationWarning>
+        <head>
+          <ThemeScript />
+          <DashboardHeadContent />
+          <GoogleAnalytics />
+        </head>
+        <body className="font-sans antialiased [overflow-wrap:anywhere] selection:bg-[rgba(79,184,178,0.24)]">
+          {children}
+          <Scripts />
+        </body>
+      </html>
+    </I18nextProvider>
   );
 }
