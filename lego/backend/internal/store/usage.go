@@ -991,10 +991,7 @@ func (s *PGStore) CompactUsage(ctx context.Context, before time.Time) (UsageComp
 // never both. Hibernated time is absent because the meter measures running
 // pods.
 func (s *PGStore) FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart, now time.Time) (map[string]int64, error) {
-	rows, err := s.Pool.Query(ctx, `
-		SELECT workspace_id, SUM(quantity)
-		FROM (`+freeInstanceUsageRows+`) u
-		GROUP BY workspace_id`, monthStart, now)
+	rows, err := s.Pool.Query(ctx, freeInstanceSecondsByWorkspaceSQL, monthStart, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1013,7 +1010,8 @@ func (s *PGStore) FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart
 
 // FreeInstanceSecondsOf is FreeInstanceSecondsByWorkspace for one workspace:
 // what a Free web service create or plan change asks before it starts another
-// one (w4/m725), read through the workspace's own usage index.
+// one (w4/m725). Postgres reads it through the workspace's usage index or the
+// sweep's month index (0430), whichever costs less.
 func (s *PGStore) FreeInstanceSecondsOf(ctx context.Context, workspaceID string, monthStart, now time.Time) (int64, error) {
 	var total int64
 	err := s.Pool.QueryRow(ctx, `
@@ -1023,17 +1021,27 @@ func (s *PGStore) FreeInstanceSecondsOf(ctx context.Context, workspaceID string,
 	return total, err
 }
 
+// freeInstanceSecondsByWorkspaceSQL sums freeInstanceUsageRows per workspace.
+// A workspace whose Free services metered only zeros this month is left out;
+// the sweep reads it as spending nothing either way.
+const freeInstanceSecondsByWorkspaceSQL = `
+		SELECT workspace_id, SUM(quantity)
+		FROM (` + freeInstanceUsageRows + `) u
+		GROUP BY workspace_id`
+
 // freeInstanceUsageRows is every Free service run-time meter row of the month
 // [$1, $2) as (workspace_id, quantity), on the hourly leg and the compacted
-// monthly leg: the Free instance-hours budget's input.
+// monthly leg: the Free instance-hours budget's input. Only rows with
+// quantity > 0 are read, as the partial index the sweep reads the month
+// through is filtered (0430, w22/105); a spun-down hour's zero adds nothing.
 const freeInstanceUsageRows = `
 			SELECT workspace_id, quantity FROM usage_hourly
 			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
-			  AND window_start >= $1 AND window_start < $2
+			  AND quantity > 0 AND window_start >= $1 AND window_start < $2
 			UNION ALL
 			SELECT workspace_id, quantity FROM usage_monthly
 			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
-			  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date`
+			  AND quantity > 0 AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date`
 
 // MonthUsage is one workspace's month-to-date quantity of a metered kind and
 // whether it can buy more than its plan includes: a payment method, or comped

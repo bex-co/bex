@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS usage_hourly_free_instance_month_idx;

@@ -46,6 +46,9 @@ func TestFreeInstanceSecondsCountsCronAcrossCutoverPG(t *testing.T) {
 	// ride cron_instance_seconds.
 	put("crn-a", UsageKindInstanceSeconds, "free", ResourceKindService, monthStart.Add(10*time.Hour), 3600)
 	put("crn-a", UsageKindCronInstanceSeconds, "free", ResourceKindService, monthStart.Add(30*time.Hour), 3600)
+	// An hour with no run time meters a zero, which the sweep's index leaves
+	// out (0430, w22/105) and the sum never needed.
+	put("crn-a", UsageKindCronInstanceSeconds, "free", ResourceKindService, monthStart.Add(31*time.Hour), 0)
 	// Paid-tier cron run time and non-service rows never count.
 	put("crn-b", UsageKindCronInstanceSeconds, "standard", ResourceKindService, monthStart.Add(30*time.Hour), 99999)
 	put("pg-a", UsageKindCronInstanceSeconds, "free", ResourceKindPostgres, monthStart.Add(30*time.Hour), 99999)
@@ -61,6 +64,7 @@ func TestFreeInstanceSecondsCountsCronAcrossCutoverPG(t *testing.T) {
 	}
 	compact("crn-a", UsageKindInstanceSeconds, "free", ResourceKindService, 3600)
 	compact("crn-a", UsageKindCronInstanceSeconds, "free", ResourceKindService, 3600)
+	compact("crn-c", UsageKindInstanceSeconds, "free", ResourceKindService, 0)
 	compact("crn-b", UsageKindCronInstanceSeconds, "standard", ResourceKindService, 99999)
 
 	got, err := s.FreeInstanceSecondsByWorkspace(ctx, monthStart, now)
