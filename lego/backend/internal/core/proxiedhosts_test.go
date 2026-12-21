@@ -108,13 +108,16 @@ func TestAllowListRestricts(t *testing.T) {
 		entries []IPAllowListEntry
 		want    bool
 	}{
-		"empty":                {nil, false},
-		"one office range":     {[]IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}}, true},
-		"single host":          {[]IPAllowListEntry{{CIDRBlock: "198.51.100.7/32"}}, true},
-		"v4 open":              {[]IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}}, false},
-		"seeded default":       {DefaultEnvironmentAllowList(), false},
-		"range plus v6 /0":     {[]IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "::/0"}}, false},
-		"deny-all placeholder": {[]IPAllowListEntry{{CIDRBlock: DenyAllCIDR}}, true},
+		"empty":                   {nil, false},
+		"one office range":        {[]IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}}, true},
+		"single host":             {[]IPAllowListEntry{{CIDRBlock: "198.51.100.7/32"}}, true},
+		"v4 open":                 {[]IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}}, false},
+		"v4 open host bits":       {[]IPAllowListEntry{{CIDRBlock: "10.0.0.1/0"}}, false},
+		"seeded default":          {DefaultEnvironmentAllowList(), false},
+		"range plus v6 /0":        {[]IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "::/0"}}, true},
+		"v6 open alone":           {[]IPAllowListEntry{{CIDRBlock: "::/0"}}, true},
+		"range plus v6 host bits": {[]IPAllowListEntry{{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "1::/0"}}, true},
+		"deny-all placeholder":    {[]IPAllowListEntry{{CIDRBlock: DenyAllCIDR}}, true},
 	} {
 		if got := AllowListRestricts(tc.entries); got != tc.want {
 			t.Errorf("%s: AllowListRestricts = %v, want %v", name, got, tc.want)

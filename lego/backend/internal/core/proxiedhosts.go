@@ -160,22 +160,17 @@ func uniqueHosts(hosts []string) []string {
 	return out
 }
 
-// AllowListRestricts reports whether entries actually narrow who may connect:
-// non-empty and without a match-everything /0 prefix. An open list (Render's
-// seeded 0.0.0.0/0 environment default) admits a Cloudflare edge exactly as it
-// admits anyone, so there is nothing to warn about. An empty list is not
-// restricting in this sense either: it is deny-all, on a service and on an
-// environment alike, which refuses Cloudflare and clients alike.
+// AllowListRestricts reports whether entries actually narrow who may connect
+// to a service host: non-empty and without an entry that admits every IPv4
+// source, masked as enforcement masks it (admitsAllIPv4). Service hosts
+// publish no AAAA record, so a ::/0 — alone or beside a narrow IPv4 range —
+// admits no IPv4 source and does not open the list (#555): the Cloudflare
+// edge then still meets a restricting list, and the warning is owed. An
+// empty list is not restricting in this sense either: it is deny-all, on a
+// service and on an environment alike, which refuses Cloudflare and clients
+// alike.
 func AllowListRestricts(entries []IPAllowListEntry) bool {
-	if len(entries) == 0 {
-		return false
-	}
-	for _, e := range entries {
-		if p, err := netip.ParsePrefix(strings.TrimSpace(e.CIDRBlock)); err == nil && p.Bits() == 0 {
-			return false
-		}
-	}
-	return true
+	return len(entries) > 0 && !slices.ContainsFunc(entries, admitsAllIPv4)
 }
 
 // AppCustomDomains is the tenant-chosen public hosts an App is served at:

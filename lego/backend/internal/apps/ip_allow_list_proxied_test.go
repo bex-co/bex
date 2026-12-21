@@ -100,9 +100,11 @@ func TestSetIPAllowListAcceptsAndNamesCloudflareProxiedDomains(t *testing.T) {
 
 func TestProxiedDomainsOnlyWarnWhileTheAllowListRestricts(t *testing.T) {
 	for name, entries := range map[string][]core.IPAllowListEntry{
-		"cleared":  nil,
-		"open-v4":  {{CIDRBlock: "0.0.0.0/0"}},
-		"open-mix": {{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "::/0"}},
+		"cleared": nil,
+		"open-v4": {{CIDRBlock: "0.0.0.0/0"}},
+		// An IPv4 allow-all beside a narrower entry still admits every IPv4
+		// source (union), so the edge passes exactly as a client would.
+		"open-v4-beside-narrow": {{CIDRBlock: "0.0.0.0/0"}, {CIDRBlock: "203.0.113.0/24"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, _ := proxiedFixture(t, "203.0.113.0/24")
@@ -112,6 +114,29 @@ func TestProxiedDomainsOnlyWarnWhileTheAllowListRestricts(t *testing.T) {
 			}
 			if v.IPAllowListProxiedDomains != nil {
 				t.Errorf("a non-restricting allowlist warned about %v", v.IPAllowListProxiedDomains)
+			}
+		})
+	}
+}
+
+// A ::/0 beside an office range does not open a service's list: service
+// hosts publish no AAAA record, so IPv4 clients still pass only from the
+// office range — and the Cloudflare edge is not in it (core.RestrictsInbound,
+// #555). The warning must fire.
+func TestProxiedDomainsWarnOnV6AllowAllBesideNarrowV4(t *testing.T) {
+	for name, entries := range map[string][]core.IPAllowListEntry{
+		"open-mix":        {{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "::/0"}},
+		"v6-alone":        {{CIDRBlock: "::/0"}},
+		"open-mix-hosted": {{CIDRBlock: "203.0.113.0/24"}, {CIDRBlock: "1::/0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _ := proxiedFixture(t, "203.0.113.0/24")
+			v, err := svc.SetIPAllowList(context.Background(), "web", entries)
+			if err != nil {
+				t.Fatalf("SetIPAllowList: %v", err)
+			}
+			if want := []string{"shop.example.com"}; !slices.Equal(v.IPAllowListProxiedDomains, want) {
+				t.Errorf("IPAllowListProxiedDomains = %v, want %v", v.IPAllowListProxiedDomains, want)
 			}
 		})
 	}
