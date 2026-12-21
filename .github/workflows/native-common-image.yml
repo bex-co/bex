@@ -58,6 +58,7 @@ jobs:
             /deploy/native-common/**
             /lego/operator/internal/build/**
             /lego/operator/cmd/native-init/**
+            /lego/operator/internal/cachesave/**
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**
@@ -161,6 +162,7 @@ jobs:
             /deploy/native-common/**
             /lego/operator/internal/build/**
             /lego/operator/cmd/native-init/**
+            /lego/operator/internal/cachesave/**
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**
@@ -336,6 +338,7 @@ jobs:
             /deploy/native-common/**
             /lego/operator/internal/build/**
             /lego/operator/cmd/native-init/**
+            /lego/operator/internal/cachesave/**
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**

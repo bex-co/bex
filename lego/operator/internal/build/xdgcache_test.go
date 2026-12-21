@@ -172,7 +172,7 @@ func TestXDGCacheArchiveIsThisAppLifetimesOwn(t *testing.T) {
 		if got := envValue(cachePhaseIn(&spec, name).Env, "BEX_XDG_URI"); got != want {
 			t.Errorf("%s BEX_XDG_URI = %q, want %q", name, got, want)
 		}
-		if strings.Contains(scriptOf(t, cachePhaseIn(&spec, name)), "tea-w1") {
+		if c := cachePhaseIn(&spec, name); name != cacheSavePhase && strings.Contains(scriptOf(t, c), "tea-w1") {
 			t.Errorf("%s splices the archive's key into its script", name)
 		}
 	}

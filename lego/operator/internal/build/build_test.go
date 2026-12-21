@@ -1470,7 +1470,7 @@ func TestABuildPodStopsWhenItIsDeleted(t *testing.T) {
 			shells := 0
 			for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
 				if c.Command[0] != "sh" {
-					if c.Name != signContainer && c.Name != nativeResolveContainer {
+					if c.Name != signContainer && c.Name != nativeResolveContainer && c.Name != cacheSavePhase {
 						t.Errorf("phase %q runs %q, which nothing here shows stops on SIGTERM", c.Name, c.Command[0])
 					}
 					continue

@@ -1507,6 +1507,9 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		RegistryConfig:       usesBuildRegistryConfig(app, builder),
 		BuildCache:           r.buildCacheAllowed(),
 		CacheStore:           r.BuildCacheStore,
+		// bex's own image stores an S3 cache (cmd/cache-save); unresolved,
+		// such builds run uncached.
+		CacheSaveImage:       r.BackupHelperImage,
 		SkipCacheImport:      skipCacheImport,
 		KpackCacheGeneration: app.Status.BuildCacheGeneration,
 		Client:               buildClient,

@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -34,11 +35,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/operator/internal/cachesave"
+	"github.com/bex-co/bex/lego/operator/internal/cachesave/cachesavetest"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 )
 
-const testCacheSecret = "bex-build-cache-s3"
+const (
+	testCacheSecret    = "bex-build-cache-s3"
+	testCacheSaveImage = "bex:cache-save"
+)
 
 // s3CacheOpts is a source build with BEX_BUILD_CACHE=s3.
 func s3CacheOpts() Options {
@@ -49,7 +55,19 @@ func s3CacheOpts() Options {
 		Region:   "eu-central-2",
 		Secret:   testCacheSecret,
 	}
+	o.CacheSaveImage = testCacheSaveImage
 	return o
+}
+
+// cacheSaveUnderTest makes this test binary cache-save (TestMain), as the rig
+// runs it (cacheScriptRig.cacheSave).
+const cacheSaveUnderTest = "BEX_CACHE_SAVE_UNDER_TEST"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(cacheSaveUnderTest) == "1" {
+		os.Exit(cachesave.Main())
+	}
+	os.Exit(m.Run())
 }
 
 func s3Spec(o Options) corev1.PodSpec {
@@ -91,7 +109,14 @@ func TestS3BuildCacheKeepsEveryCredentialOutOfBuildKit(t *testing.T) {
 			if c == nil {
 				t.Fatalf("skipImport=%v: %s phase missing", skip, name)
 			}
-			if c.Image != publish.DefaultAWSCLIImage {
+			// cache-save runs beside BuildKit, so it is bex's own, which reads
+			// tenant files only inside its trees (internal/cachesave); the
+			// phases ahead of BuildKit run aws-cli.
+			if name == cacheSavePhase {
+				if c.Image != testCacheSaveImage || !slices.Equal(c.Command, []string{CacheSaveBinary}) {
+					t.Errorf("%s runs %q %q, want bex's %s", name, c.Image, c.Command, CacheSaveBinary)
+				}
+			} else if c.Image != publish.DefaultAWSCLIImage {
 				t.Errorf("%s runs %q, want the pinned aws-cli image", name, c.Image)
 			}
 			if len(c.EnvFrom) != 1 || c.EnvFrom[0].SecretRef == nil || c.EnvFrom[0].SecretRef.Name != testCacheSecret {
@@ -135,10 +160,13 @@ func TestS3BuildCacheTargetsOnlyThisAppLifetime(t *testing.T) {
 		}
 	}
 	// The values reach the script as env, never as script text.
-	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase} {
 		if c := cachePhaseIn(&spec, name); strings.Contains(scriptOf(t, c), "bex-build-cache") {
 			t.Errorf("%s splices the bucket into its script", name)
 		}
+	}
+	if c := cachePhaseIn(&spec, cacheSavePhase); len(c.Command) != 1 || len(c.Args) != 0 {
+		t.Errorf("cache-save takes more than its env: %q %q", c.Command, c.Args)
 	}
 }
 
@@ -239,6 +267,13 @@ func TestS3BuildCacheOffUnlessEverythingItNeedsIsThere(t *testing.T) {
 	if got, _ := json.Marshal(BuildJob(noUID, noUID.ImageRef())); string(got) != string(want) {
 		t.Errorf("an S3 cache with no App UID still adds cache seams:\n%s", got)
 	}
+	// No image to run bex's cache-save from: the build runs uncached rather
+	// than on another saver or the registry.
+	noSaver := s3CacheOpts()
+	noSaver.CacheSaveImage = ""
+	if got, _ := json.Marshal(BuildJob(noSaver, noSaver.ImageRef())); string(got) != string(baseline) {
+		t.Errorf("an S3 cache with no cache-save image still adds cache seams:\n%s", got)
+	}
 	// A half-configured store is not an S3 store: the registry backend stays.
 	half := s3CacheOpts()
 	half.CacheStore.Secret = ""
@@ -287,7 +322,7 @@ func TestS3BuildCachePhasesAreBoundedBelowTheBuild(t *testing.T) {
 		if err != nil || d <= 0 || d >= BuildTimeout {
 			t.Errorf("%s budget %q does not bound the phase below the %s build", name, secs, BuildTimeout)
 		}
-		if !strings.Contains(scriptOf(t, c), `timeout "$bex_left" aws`) {
+		if name != cacheSavePhase && !strings.Contains(scriptOf(t, c), `timeout "$bex_left" aws`) {
 			t.Errorf("%s runs aws without the shared deadline", name)
 		}
 	}
@@ -489,7 +524,12 @@ type cacheScriptRig struct {
 	in, out, outcome string
 	xin, xout        string
 	bin, output      string
+	s3               *cachesavetest.Store // cache-save's endpoint, once it runs
 }
+
+// rigSecret is the store credential's secret in every phase the rig runs, as
+// the cache Secret's envFrom gives it, which no object may ever hold.
+const rigSecret = "rig-secret-never-stored"
 
 func newCacheScriptRig(t *testing.T) *cacheScriptRig {
 	t.Helper()
@@ -532,22 +572,86 @@ func (r *cacheScriptRig) run(phase *corev1.Container, extraEnv ...string) (strin
 // command is run's process, not yet started.
 func (r *cacheScriptRig) command(phase *corev1.Container, extraEnv ...string) *exec.Cmd {
 	r.t.Helper()
-	script := scriptOf(r.t, phase)
-	script = strings.ReplaceAll(script, cacheInMount, r.in)
-	script = strings.ReplaceAll(script, cacheOutMount, r.out)
-	script = strings.ReplaceAll(script, xdgInMount, r.xin)
-	script = strings.ReplaceAll(script, xdgOutMount, r.xout)
-	script = strings.ReplaceAll(script, terminationLog, r.outcome)
-	script = strings.ReplaceAll(script, outputMount+"/", r.output+"/")
 	_ = os.Remove(r.outcome)
 	_ = os.Remove(r.logf)
+	if slices.Equal(phase.Command, []string{CacheSaveBinary}) {
+		return r.cacheSave(phase, extraEnv)
+	}
+	script := r.retarget().Replace(scriptOf(r.t, phase))
 	cmd := exec.Command("sh", "-c", script, phase.Name)
-	cmd.Env = []string{"PATH=" + r.bin + ":/usr/bin:/bin", "FAKE_S3=" + r.store, "FAKE_S3_LOG=" + r.logf}
+	cmd.Env = []string{"PATH=" + r.bin + ":/usr/bin:/bin", "FAKE_S3=" + r.store, "FAKE_S3_LOG=" + r.logf, "AWS_SECRET_ACCESS_KEY=" + rigSecret}
 	for _, e := range phase.Env {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
 	}
 	cmd.Env = append(cmd.Env, extraEnv...)
 	return cmd
+}
+
+// retarget moves a phase's mounts and termination log to the rig's.
+func (r *cacheScriptRig) retarget() *strings.Replacer {
+	return strings.NewReplacer(cacheInMount, r.in, cacheOutMount, r.out, xdgInMount, r.xin, xdgOutMount, r.xout,
+		terminationLog, r.outcome, outputMount+"/", r.output+"/")
+}
+
+// cacheSave is the cache-save phase's process against the rig: this test
+// binary run as cmd/cache-save (TestMain), its paths moved to the rig's and
+// its endpoint an S3 store over the rig's store directory. The store answers
+// FAKE_S3_FAIL and FAKE_S3_HOLD as the fake aws-cli does, naming each request
+// by the aws-cli command aws-cli's script made it with (awsVerb).
+func (r *cacheScriptRig) cacheSave(phase *corev1.Container, extraEnv []string) *exec.Cmd {
+	r.t.Helper()
+	if r.s3 == nil {
+		r.s3 = cachesavetest.New(r.t, r.store)
+	}
+	r.s3.LogTo(r.logf)
+	fake := map[string]string{}
+	for _, e := range extraEnv {
+		if k, v, _ := strings.Cut(e, "="); strings.HasPrefix(k, "FAKE_S3_") {
+			fake[k] = v
+		}
+	}
+	r.s3.FailWhen(func(op, key string) bool {
+		return fake["FAKE_S3_FAIL"] != "" && awsVerb(op, key) == fake["FAKE_S3_FAIL"]
+	})
+	var held sync.Once
+	r.s3.Before(func(op, key string) {
+		if fake["FAKE_S3_HOLD"] == "" || awsVerb(op, key) != fake["FAKE_S3_HOLD"] {
+			return
+		}
+		held.Do(func() {
+			at := fake["FAKE_S3_HOLD_AT"]
+			_ = os.WriteFile(at+".held", nil, 0o644)
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(at + ".go"); err == nil {
+					return
+				}
+			}
+		})
+	})
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{cacheSaveUnderTest + "=1", "AWS_ACCESS_KEY_ID=rig", "AWS_SECRET_ACCESS_KEY=" + rigSecret}
+	retarget := r.retarget()
+	for _, e := range phase.Env {
+		cmd.Env = append(cmd.Env, e.Name+"="+retarget.Replace(e.Value))
+	}
+	cmd.Env = append(cmd.Env, cachesave.EnvEndpoint+"="+r.s3.URL)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	return cmd
+}
+
+// awsVerb is the aws-cli command aws-cli's cache-save script made a request
+// to the store with: its blob sync for every request about a blob, then ls,
+// rm and cp.
+func awsVerb(op, key string) string {
+	switch {
+	case strings.Contains(key, "/blobs/sha256/"):
+		return "sync"
+	case op == "LIST":
+		return "ls"
+	case op == "DELETE":
+		return "rm"
+	}
+	return "cp"
 }
 
 // path is where the rig keeps a file of the build's output volume.
@@ -636,32 +740,55 @@ func TestS3CacheScriptsRoundTripALayoutUnchanged(t *testing.T) {
 	if out, err := r.run(save); err != nil || !strings.HasPrefix(r.outcomeLine(), CacheSaved+" ") {
 		t.Fatalf("save: err=%v outcome=%q\n%s", err, r.outcomeLine(), out)
 	}
-	// Blobs before the index, and the prune last: a reader never meets an
-	// index ahead of its blobs.
+	// Blobs before the index: a reader never meets an index ahead of its
+	// blobs.
 	calls := r.calls()
-	if len(calls) != 4 || !strings.HasPrefix(calls[0], "sync") || !strings.Contains(calls[1], "oci-layout") ||
-		!strings.Contains(calls[2], "index.json") || !strings.Contains(calls[3], "--delete") {
-		t.Fatalf("save calls out of order: %q", calls)
+	const prefix = "bex-build-cache/tea-w1/uid-hello/layer-cache/"
+	index := slices.Index(calls, "PUT "+prefix+"index.json")
+	if index < 0 || index != len(calls)-1 || slices.Index(calls, "PUT "+prefix+"oci-layout") > index {
+		t.Fatalf("save stored its index ahead of its layout: %q", calls)
 	}
-	for _, c := range []string{calls[0], calls[3]} {
-		if !strings.Contains(c, "--no-follow-symlinks") || !strings.Contains(c, "--size-only") {
-			t.Errorf("a blob sync without --no-follow-symlinks --size-only: %q", c)
-		}
+	if blobs := slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return !strings.HasPrefix(c, "PUT "+prefix+"blobs/sha256/") }); len(blobs) != 3 {
+		t.Fatalf("save stored blobs %q, want the layout's three", blobs)
 	}
 	if r.stored("ingest") {
 		t.Error("BuildKit's ingest directory was stored")
+	}
+	// A blob the store holds at its size is not stored again.
+	if _, err := r.run(save); err != nil {
+		t.Fatal(err)
+	}
+	if calls := r.calls(); slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "PUT "+prefix+"blobs/") }) {
+		t.Errorf("an unchanged layout uploaded its blobs again: %q", calls)
 	}
 
 	if out, err := r.run(restore); err != nil || !strings.HasPrefix(r.outcomeLine(), CacheHit+" ") {
 		t.Fatalf("warm restore: err=%v outcome=%q\n%s", err, r.outcomeLine(), out)
 	}
-	// Byte-identical index: the ref.name annotation BuildKit's importer selects
-	// on arrives without re-tagging.
-	want, _ := os.ReadFile(filepath.Join(r.out, "index.json"))
-	got, _ := os.ReadFile(filepath.Join(r.in, "index.json"))
-	if string(got) != string(want) {
-		t.Errorf("restored index.json differs:\n got %s\nwant %s", got, want)
+	// Byte-identical, index included: the ref.name annotation BuildKit's
+	// importer selects on arrives without re-tagging.
+	if want, got := treeBytes(t, r.out), treeBytes(t, r.in); !reflect.DeepEqual(got, want) {
+		t.Errorf("restored layout differs:\n got %q\nwant %q", got, want)
 	}
+}
+
+// treeBytes is every regular file under dir, by its path in dir.
+func treeBytes(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		out[rel] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // renderDownloaded is Render's second restore line as its build logs print
@@ -1010,6 +1137,65 @@ func TestS3CacheSaveStoresNothingTheTenantPointedElsewhere(t *testing.T) {
 		if b, _ := os.ReadFile(r.logf); len(b) != 0 {
 			t.Errorf("symlinked %s still reached the store: %s", link, b)
 		}
+	}
+}
+
+// cache-save runs beside the container that wrote everything it stores, and
+// that container runs tenant code: a file swapped for a link once cache-save
+// has looked at it is never read through the link, whether it points at a
+// file outside the layout or at the phase's own environment.
+func TestCacheSaveRefusesSymlinkSwappedMidUpload(t *testing.T) {
+	_, save := s3Phases(t, false)
+	targets := map[string]string{"a file outside the layout": ""}
+	if _, err := os.Stat("/proc/self/environ"); err == nil {
+		targets["the phase's environment"] = "/proc/self/environ"
+	}
+	for name, target := range targets {
+		t.Run(name, func(t *testing.T) {
+			r := newCacheScriptRig(t)
+			if target == "" {
+				target = filepath.Join(r.dir, "environ")
+				writeFile(t, target, "AWS_SECRET_ACCESS_KEY="+rigSecret)
+			}
+			layer := r.writeLayout(r.out)
+			listed := treeBytes(t, r.out)
+			hold := filepath.Join(r.dir, "hold")
+			cmd := r.command(save, "FAKE_S3_HOLD=sync", "FAKE_S3_HOLD_AT="+hold)
+			var out strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(hold + ".held"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("cache-save never uploaded a blob:\n%s", out.String())
+				}
+			}
+			// The blobs are on their way; everything else is swapped for a link.
+			for _, rel := range []string{"index.json", "oci-layout", "blobs/sha256/" + layer} {
+				p := filepath.Join(r.out, rel)
+				if err := os.Remove(p); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, hold+".go", "")
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("cache-save: %v\n%s", err, out.String())
+			}
+			// Nothing is stored but what the layout held before the swap.
+			for key, body := range r.s3.Objects(t) {
+				rel, ok := strings.CutPrefix(key, "bex-build-cache/tea-w1/uid-hello/layer-cache/")
+				if want, held := listed[filepath.FromSlash(rel)]; !ok || !held || body != want {
+					t.Errorf("stored %s = %.60q, which the layout did not hold", key, body)
+				}
+			}
+		})
 	}
 }
 

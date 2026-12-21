@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/operator/internal/cachesave"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
@@ -39,8 +40,9 @@ import (
 //
 // The cache travels exactly as the registry backend's does: BuildKit exports
 // it to a local OCI layout and imports it from one, and separate phases carry
-// it in and out. Here those phases run aws-cli with this store's credential,
-// and the BuildKit container, which executes tenant RUN steps, still holds no
+// it in and out. Here those phases hold this store's credential: aws-cli
+// carries it in, and bex's own cache-save carries it out (internal/cachesave).
+// The BuildKit container, which executes tenant RUN steps, still holds no
 // credential of any kind.
 type CacheStore struct {
 	// Endpoint is the S3-compatible endpoint URL.
@@ -52,7 +54,8 @@ type CacheStore struct {
 	// Secret names a Secret in the build namespace holding AWS_ACCESS_KEY_ID
 	// and AWS_SECRET_ACCESS_KEY, scoped to Bucket alone.
 	Secret string
-	// Image overrides the aws-cli image (tests / air-gapped).
+	// Image overrides the aws-cli image of the phases ahead of BuildKit
+	// (tests / air-gapped).
 	Image string
 }
 
@@ -80,14 +83,16 @@ const (
 // cacheBackend resolves the gate and the store into one answer. An S3 cache
 // is keyed by the App's lifetime, so a build with no App UID has no prefix of
 // its own to restore from or save to and runs uncached rather than falling
-// back to the registry the S3 store exists to keep caches out of.
+// back to the registry the S3 store exists to keep caches out of. So does a
+// build with no image to run bex's cache-save from, the one phase that stores
+// from beside BuildKit (s3CacheSaveContainer).
 func (o Options) cacheBackend() cacheBackend {
 	switch {
 	case !o.BuildCache:
 		return cacheOff
 	case !o.CacheStore.Configured():
 		return cacheRegistry
-	case o.AppUID == "":
+	case o.AppUID == "" || o.CacheSaveImage == "":
 		return cacheOff
 	default:
 		return cacheS3
@@ -133,13 +138,13 @@ const terminationLog = "/dev/termination-log"
 
 // Cache phase outcomes, a CLOSED set because each is a Prometheus label.
 const (
-	CacheHit        = "hit"        // restore: a complete layout was restored
-	CacheMiss       = "miss"       // restore: the store holds no cache for this App yet
-	CacheIncomplete = "incomplete" // restore: the layout names a blob the store no longer holds
-	CacheSaved      = "saved"      // save: the exported layout was stored
-	CacheSkipped    = "skipped"    // save: BuildKit exported no layout, or one over the size bound
-	CachePurged     = "purged"     // purge: the App's cache was deleted
-	CacheError      = "error"      // any phase: the store could not be reached or refused the request
+	CacheHit        = "hit"             // restore: a complete layout was restored
+	CacheMiss       = "miss"            // restore: the store holds no cache for this App yet
+	CacheIncomplete = "incomplete"      // restore: the layout names a blob the store no longer holds
+	CacheSaved      = cachesave.Saved   // save: the exported layout was stored
+	CacheSkipped    = cachesave.Skipped // save: BuildKit exported no layout, or one over the size bound
+	CachePurged     = "purged"          // purge: the App's cache was deleted
+	CacheError      = cachesave.Failed  // any phase: the store could not be reached or refused the request
 )
 
 // s3CachePrelude defines the helpers every S3 cache phase shares. bex_s3 runs
@@ -347,42 +352,6 @@ else
 fi
 `
 
-// s3CacheSaveLayer stores the layout BuildKit exported to /cache-out.
-//
-// Everything in /cache-out was written by the container that runs tenant
-// code, so nothing in it is trusted to be what it claims. --no-follow-symlinks
-// keeps a link to /proc/self/environ or any other path local to this
-// credentialed container from becoming an object (the static publish rule),
-// and the index and layout marker are stored only when they are regular files.
-//
-// Blobs go first and are compared by size alone: each is named for its
-// digest, so a name already in the store is that content, and an unchanged
-// dependency layer is never uploaded again. The index follows, so a reader
-// never sees an index ahead of its blobs, and blobs no index names any more are
-// pruned last, when a failure costs only dead weight.
-const s3CacheSaveLayer = `if [ ! -f ` + cacheOutMount + `/index.json ] || [ -L ` + cacheOutMount + `/index.json ] || [ -L ` + cacheOutMount + `/blobs ] || [ -L ` + cacheOutMount + `/blobs/sha256 ]; then
-  bex_outcome ` + CacheSkipped + `
-  echo "bex: the build exported no cache; nothing saved" >&2
-  exit 0
-fi
-bex_bytes=$(du -sb ` + cacheOutMount + ` | cut -f1)
-if [ "$bex_bytes" -gt "$BEX_CACHE_MAX_BYTES" ]; then
-  bex_outcome ` + CacheSkipped + ` "$bex_bytes"
-  echo "bex: the build cache is larger than its limit; not saved" >&2
-  exit 0
-fi
-bex_blobs() { bex_s3 sync ` + cacheOutMount + ` "$BEX_CACHE_URI" --exclude '*' --include 'blobs/sha256/*' --size-only --no-follow-symlinks --no-progress "$@"; }
-if ! bex_blobs ||
-  { [ -f ` + cacheOutMount + `/oci-layout ] && [ ! -L ` + cacheOutMount + `/oci-layout ] && ! bex_s3 cp ` + cacheOutMount + `/oci-layout "${BEX_CACHE_URI}oci-layout" --no-progress; } ||
-  ! bex_s3 cp ` + cacheOutMount + `/index.json "${BEX_CACHE_URI}index.json" --no-progress; then
-  bex_outcome ` + CacheError + `
-  echo "bex: build cache step failed; continuing (the cache affects speed, never results)" >&2
-  exit 0
-fi
-bex_blobs --delete || true
-bex_outcome ` + CacheSaved + ` "$bex_bytes"
-`
-
 // s3CacheCheckContainer probes the S3 cache store before the clone so a cached
 // build prints Render's `==> Downloading cache...` ahead of `==> Cloning from`
 // (w6/222), without downloading the cache before the clone succeeds.
@@ -411,13 +380,50 @@ func s3CachePurgeContainer(o Options) corev1.Container {
 	return withXDGCache(s3CachePhase(o, cachePurgePhase, s3CacheScript(o, s3CachePurgeLayer, xdgCachePurge)), o)
 }
 
-// s3CacheSaveContainer is the S3 twin of cacheSaveContainer. A native build's
-// also stores its $XDG_CACHE_HOME archive, beside the layout. Its budget
-// (s3CachePrelude) starts once BuildKit has exported both (awaitCache).
+// CacheSaveBinary is cache-save's entrypoint in bex's own image
+// (cmd/cache-save).
+const CacheSaveBinary = "/cache-save"
+
+// s3CacheSaveContainer is the S3 twin of cacheSaveContainer: bex's own
+// cache-save (internal/cachesave), which stores the layout once BuildKit has
+// exported it and, on a native build, the $XDG_CACHE_HOME archive beside it,
+// with its budget starting then.
+//
+// It runs beside BuildKit's container, which runs tenant code and wrote every
+// file it stores, so it keeps the rule for a credentialed step beside tenant
+// code (docs/ADR060 D3, the credential boundary): it opens tenant files only
+// through an os.Root over each tree, as the very regular files it listed,
+// reads them by descriptor and names every object key itself. Its paths are
+// env, as every value is.
+//
+// It runs as root in the pod's user namespace, as aws-cli did, so it reads
+// whatever BuildKit, root there too, wrote, with every capability dropped and
+// its mounts read-only.
 func s3CacheSaveContainer(o Options) corev1.Container {
-	c := s3CachePhase(o, cacheSavePhase, awaitCache+s3CacheScript(o, s3CacheSaveLayer, xdgCacheSave),
-		corev1.VolumeMount{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true}, outputReadOnly)
-	c.Env = append(c.Env, corev1.EnvVar{Name: "BEX_CACHE_MAX_BYTES", Value: strconv.FormatInt(cacheMaxBytes, 10)})
+	env := []corev1.EnvVar{
+		{Name: cachesave.EnvLayerURI, Value: o.CacheStore.uri(o.layerCachePrefix())},
+		{Name: cachesave.EnvLayerDir, Value: cacheOutMount},
+		{Name: cachesave.EnvLayerMax, Value: strconv.FormatInt(cacheMaxBytes, 10)},
+		{Name: cachesave.EnvEndpoint, Value: o.CacheStore.Endpoint},
+		{Name: cachesave.EnvBudget, Value: strconv.Itoa(cacheBudgetSeconds)},
+		{Name: cachesave.EnvReadyFile, Value: cacheReadyFile},
+		{Name: cachesave.EnvAliveFIFO, Value: buildkitAliveFile},
+		{Name: cachesave.EnvOutcomeFile, Value: terminationLog},
+	}
+	if o.CacheStore.Region != "" {
+		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: o.CacheStore.Region})
+	}
+	c := cachePhaseShape(cacheSavePhase, o.CacheSaveImage, []string{CacheSaveBinary}, []corev1.VolumeMount{
+		{Name: cacheOutVolume, MountPath: cacheOutMount, ReadOnly: true}, outputReadOnly,
+	})
+	c.Env = env
+	c.EnvFrom = cacheStoreCredential(o)
+	c.SecurityContext.RunAsUser = new(int64(0))
+	c.SecurityContext.RunAsGroup = new(int64(0))
+	c.SecurityContext.ReadOnlyRootFilesystem = new(true)
+	if o.xdgCache() {
+		c.Env = append(c.Env, corev1.EnvVar{Name: cachesave.EnvXDGDir, Value: xdgOutMount})
+	}
 	return withXDGCache(c, o, corev1.VolumeMount{Name: xdgOutVolume, MountPath: xdgOutMount, ReadOnly: true})
 }
 
@@ -442,13 +448,19 @@ func s3CachePhase(o Options, name, script string, mounts ...corev1.VolumeMount) 
 	if o.CacheStore.Region != "" {
 		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: o.CacheStore.Region})
 	}
-	c := cachePhaseShape(name, o.CacheStore.image(), script, mounts)
+	c := cachePhaseShape(name, o.CacheStore.image(), shellPhase(name, script), mounts)
 	c.Env = env
-	c.EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
+	c.EnvFrom = cacheStoreCredential(o)
+	return c
+}
+
+// cacheStoreCredential is the store's credential as every S3 cache phase
+// takes it: the optional envFrom s3CachePhase describes.
+func cacheStoreCredential(o Options) []corev1.EnvFromSource {
+	return []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 		LocalObjectReference: corev1.LocalObjectReference{Name: o.CacheStore.Secret},
 		Optional:             new(true),
 	}}}
-	return c
 }
 
 // restoreOnBuildCPUs lifts a cache restore's CPU limit to the build's. The
@@ -463,13 +475,16 @@ func restoreOnBuildCPUs(c corev1.Container) corev1.Container {
 	return c
 }
 
+// shellPhase is the command that runs script as the phase called name.
+func shellPhase(name, script string) []string { return []string{"sh", "-c", script, name} }
+
 // cachePhaseShape is what a cache phase is regardless of its store: a
-// best-effort script under the cache phases' own resource bounds.
-func cachePhaseShape(name, image, script string, mounts []corev1.VolumeMount) corev1.Container {
+// best-effort command under the cache phases' own resource bounds.
+func cachePhaseShape(name, image string, command []string, mounts []corev1.VolumeMount) corev1.Container {
 	return corev1.Container{
 		Name:            name,
 		Image:           image,
-		Command:         []string{"sh", "-c", script, name},
+		Command:         command,
 		VolumeMounts:    mounts,
 		SecurityContext: execution.RestrictedContainerSecurityContext(),
 		// NOT pushPhaseResources: see cacheEphemeralLimit. The pod's ceiling is

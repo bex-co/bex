@@ -879,6 +879,10 @@ type Options struct {
 	// backend. The BuildKit side of the Job is the same for both; only the
 	// phases that carry the layout in and out change.
 	CacheStore CacheStore
+	// CacheSaveImage is bex's own image, whose CacheSaveBinary stores a
+	// CacheStore's cache from beside BuildKit (s3CacheSaveContainer). Without
+	// it a CacheStore's builds run uncached.
+	CacheSaveImage string
 	// SkipCacheImport is the clear-cache rebuild contract (w7/m88): when BuildCache
 	// is on, the Job still exports and saves a fresh cache, but it does not
 	// restore or import prior layers. Empty/false keeps the normal warm path.
@@ -2324,7 +2328,7 @@ func cacheSaveContainer(o Options, image string) corev1.Container {
 // invocation holding the same output-repository credential the image push holds
 // and nothing else. Optional mounts are for restore/save only (purge needs none).
 func cachePhase(o Options, name, image, script string, args []string, mounts ...corev1.VolumeMount) corev1.Container {
-	c := cachePhaseShape(name, image, script, mounts)
+	c := cachePhaseShape(name, image, shellPhase(name, script), mounts)
 	// The timeout is a skopeo GLOBAL flag, so it precedes the subcommand.
 	c.Args = append([]string{"--command-timeout", cacheCommandTimeout}, args...)
 	mountRegistryCred(&c, "push-registry-cred", o.PushSecret)
@@ -2626,7 +2630,7 @@ func endPhasesOnStop(spec *corev1.PodSpec) {
 		for i := range phases {
 			c := &phases[i]
 			if len(c.Command) == 0 || c.Command[0] != "sh" {
-				continue // a binary of its own (cosign, the version resolver) exits on SIGTERM
+				continue // a binary of its own (cosign, the version resolver, cache-save) exits on SIGTERM
 			}
 			switch at := slices.Index(c.Command, "-c"); {
 			case at < 0:

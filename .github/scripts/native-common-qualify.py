@@ -125,7 +125,8 @@ FACTORY_PATHS = (
     "native-common/otp-features.py", "native-common/prepare-node14-tools.py",
 )
 SOURCE_PACKAGES = (
-    "operator/cmd/native-init", "operator/internal/execution", "operator/internal/execution/executiontest",
+    "operator/cmd/native-init", "operator/internal/cachesave", "operator/internal/cachesave/cachesavetest",
+    "operator/internal/execution", "operator/internal/execution/executiontest",
     "operator/internal/httpclient", "operator/internal/identity", "operator/internal/publish",
     "operator/internal/registry", "types/deploybudgets", "types/imageplatform", "types/k8sname",
     "types/netutil", "types/renderlog", "types/toolchains", "types/v1alpha1",

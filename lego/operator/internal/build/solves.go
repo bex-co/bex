@@ -22,6 +22,8 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/bex-co/bex/lego/operator/internal/cachesave"
 )
 
 // The image first, then the cache (w22/m1174).
@@ -92,7 +94,7 @@ const (
 	// cache-save report the whole seconds they waited for BuildKit, so their
 	// own seconds are what the operator meters (pushSignal,
 	// cachePhaseSignals).
-	waitedLine = "waited"
+	waitedLine = cachesave.WaitedLine
 	// cacheExport is the layer cache's export. mode=max because bex builds
 	// are typically multi-stage (the native path always is: build stage +
 	// runtime copy) and the default min mode discards exactly the
@@ -166,9 +168,11 @@ const reportWaited = `{ printf '%s %s\n' ` + waitedLine + ` "$bex_waited" >> /de
 // until the image is whole, and says nothing when BuildKit ended without it.
 var awaitImage = pushAlive + awaitBuildkit + `bex_await ` + imageReadyFile + ` || exit ` + strconv.Itoa(exitImageNotBuilt) + "\n"
 
-// awaitCache opens cache-save's script: it stores nothing until the solves
-// after the image are done, and nothing at all when BuildKit ended first.
-// What it waited heads its termination message, ahead of its outcome lines.
+// awaitCache opens the registry backend's cache-save script: it stores
+// nothing until the solves after the image are done, and nothing at all when
+// BuildKit ended first. What it waited heads its termination message, ahead
+// of its outcome lines. The S3 backend's cache-save waits the same way
+// (internal/cachesave).
 const awaitCache = awaitBuildkit + `bex_await ` + cacheReadyFile + ` || exit 0
 ` + reportWaited
 

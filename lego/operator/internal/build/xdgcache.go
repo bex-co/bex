@@ -21,6 +21,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/bex-co/bex/lego/operator/internal/cachesave"
 	"github.com/bex-co/bex/lego/types/renderlog"
 )
 
@@ -55,7 +56,7 @@ const (
 	// xdgCacheObject is the archive's object, beside the layer cache in the
 	// App's BuildCacheRoot, so App deletion removes it with the rest. Its
 	// historical name stays stable while the payload can be gzip or zstd.
-	xdgCacheObject = "xdg-cache.tar.gz"
+	xdgCacheObject = cachesave.XDGObject
 	// xdgInMount holds the archive cache-restore fetched, and xdgOutMount the
 	// one BuildKit made for cache-save: separate volumes for the reason
 	// cacheInMount and cacheOutMount are.
@@ -67,7 +68,7 @@ const (
 	// Dockerfile.
 	xdgDir = "/tmp/bex-xdg"
 	// xdgCacheKind labels the archive's outcomes, beside the layer cache's.
-	xdgCacheKind = "xdg"
+	xdgCacheKind = cachesave.XDGKind
 )
 
 // xdgCacheMaxBytes is the largest $XDG_CACHE_HOME kept for the next build:
@@ -101,9 +102,8 @@ func withXDGCache(c corev1.Container, o Options, mounts ...corev1.VolumeMount) c
 	return c
 }
 
-// s3CacheScript is the purge or save phase's script: its layer-cache body, and
-// on a native build the archive's transfer started in the background beside
-// it. The body runs in a subshell, which confines its early exits to its own
+// s3CacheScript is the purge phase's script: its layer-cache body, and on a
+// native build the archive's deletion started in the background beside it. The body runs in a subshell, which confines its early exits to its own
 // half, and the script waits for both. Both halves share the phase's one
 // deadline. The restore's is s3CacheRestoreScript.
 func s3CacheScript(o Options, layer, xdg string) string {
@@ -197,37 +197,6 @@ if bex_s3 rm "$BEX_XDG_URI"; then
   bex_xdg ` + CachePurged + `
 else
   bex_xdg ` + CacheError + `
-fi
-) &
-`
-
-// xdgCacheSave stores the archive BuildKit made, in the background. Like the
-// layout, /xdg-out was written by the container that runs tenant code: only a
-// regular file is stored, and only within the bound. A "skipped" marker means
-// the build left $XDG_CACHE_HOME empty or over the bound, so the next build
-// starts without one, as on Render. Neither file means the export did not run
-// to the end: the stored archive stays.
-const xdgCacheSave = xdgCacheOutcome + `(
-bex_archive=` + xdgOutMount + `/` + xdgCacheObject + `
-if [ -f "$bex_archive" ] && [ ! -L "$bex_archive" ]; then
-  bex_bytes=$(wc -c < "$bex_archive" | tr -d ' ')
-  if [ "$bex_bytes" -gt "$BEX_XDG_MAX_BYTES" ]; then
-    bex_s3 rm "$BEX_XDG_URI"
-    bex_xdg ` + CacheSkipped + ` "$bex_bytes"
-  elif bex_s3 cp "$bex_archive" "$BEX_XDG_URI" --no-progress; then
-    bex_xdg ` + CacheSaved + ` "$bex_bytes"
-  else
-    bex_xdg ` + CacheError + `
-  fi
-elif [ -f ` + xdgOutMount + `/skipped ] && [ ! -L ` + xdgOutMount + `/skipped ]; then
-  bex_bytes=$(head -c 20 ` + xdgOutMount + `/skipped | tr -cd 0-9)
-  if bex_s3 rm "$BEX_XDG_URI"; then
-    bex_xdg ` + CacheSkipped + ` "${bex_bytes:-0}"
-  else
-    bex_xdg ` + CacheError + `
-  fi
-else
-  bex_xdg ` + CacheSkipped + `
 fi
 ) &
 `
