@@ -89,6 +89,15 @@ func TestSelectServedImage(t *testing.T) {
 		{name: "a Restart of the saved tag is served", live: []store.Deploy{restartedSaved}, tweak: func(a *appv1alpha1.App) {
 			a.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Image: savedDigest, Source: savedTag}
 		}},
+		// An App verified before its networks recorded digests: the operator's
+		// servesSavedImage and apps' resolvedFromSavedImage both read
+		// VerifiedImage, so a Restart of the saved tag selects nothing here too.
+		{name: "a Restart of the saved tag is served via VerifiedImage", live: []store.Deploy{restartedSaved}, tweak: func(a *appv1alpha1.App) {
+			a.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{Image: savedDigest, Source: savedTag}
+		}},
+		{name: "a digest verified from another source is served", live: []store.Deploy{{Status: store.DeployLive, Image: savedDigest, ResolvedImage: savedDigest}}, tweak: func(a *appv1alpha1.App) {
+			a.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{Image: savedDigest, Source: overrideTag}
+		}, want: savedDigest},
 		{name: "no live release", live: nil},
 		{name: "no deploy history", noHist: true, live: []store.Deploy{overrideRow}},
 		{name: "a suspended service", live: []store.Deploy{overrideRow}, tweak: func(a *appv1alpha1.App) { a.Spec.Suspended = true }},

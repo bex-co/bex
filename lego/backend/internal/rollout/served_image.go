@@ -204,9 +204,16 @@ func servesSavedImage(a *appv1alpha1.App, live store.Deploy) bool {
 }
 
 // savedImageReference reports whether image is a's saved image: as written,
-// or the digest a recorded network resolved from exactly spec.image.
+// or the digest a recorded network resolved from exactly spec.image, or the
+// digest status.verifiedImage verified from exactly spec.image — the same
+// two records the operator's servesSavedImage and apps'
+// resolvedFromSavedImage read, so the three copies cannot drift apart on
+// which records count.
 func savedImageReference(a *appv1alpha1.App, image string) bool {
 	if image == a.Spec.Image {
+		return true
+	}
+	if v := a.Status.VerifiedImage; v != nil && v.Image == image && v.Source == a.Spec.Image {
 		return true
 	}
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{a.Status.ServingNetwork, a.Status.ImageNetwork} {
