@@ -856,12 +856,14 @@ func TestRubyDatedDefaultsSurviveALineRefreshToTheirNewestStep(t *testing.T) {
 // w3/m636: a Node service, and the companion Node of every other runtime,
 // created on any date since bex's first service (2026-06-05) builds on the
 // patch Render's node-version table gives that date: 24.14.1 from 2026-04-21,
-// 24.21.0 from 2026-09-17, 24.22.1 from 2026-10-21 and 24.24.0 from 2026-12-09
-// (w22/063), never the 24 line's pin. A service of unknown age keeps the pin.
+// 24.21.0 from 2026-09-17, 24.22.1 from 2026-10-21, 24.24.0 from 2026-12-09
+// (w22/063) and 26.15.1 from 2026-12-21, on the 26 line (w8-routine/479), never
+// a line's pin. A service of unknown age keeps the 24 line's pin.
 func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 	fake := &fakeExact{digests: map[string]string{
 		"node:24.14.1-bookworm": exactDigest, "node:24.21.0-bookworm": exactDigest,
-		"node:24.22.1-bookworm": exactDigest, "node:24.24.0-bookworm": exactDigest}}
+		"node:24.22.1-bookworm": exactDigest, "node:24.24.0-bookworm": exactDigest,
+		"node:26.15.1-bookworm": exactDigest}}
 	for _, tc := range []struct {
 		name    string
 		created time.Time
@@ -879,6 +881,9 @@ func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 		{"created just before 2026-12-09", renderNodeDefault20261209.Add(-time.Second), "24.22.1"},
 		{"created at 2026-12-09", renderNodeDefault20261209, "24.24.0"},
 		{"created 2026-12-10", on2026(time.December, 10), "24.24.0"},
+		{"created just before 2026-12-21", renderNodeDefault20261221.Add(-time.Second), "24.24.0"},
+		{"created at 2026-12-21", renderNodeDefault20261221, "26.15.1"},
+		{"created 2026-12-22", on2026(time.December, 22), "26.15.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			image := "node:" + tc.want + "-bookworm@" + exactDigest
@@ -909,33 +914,47 @@ func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 }
 
 // w3/m636 (the w8/217 regression class): refreshing a line's reviewed patch
-// never moves a dated default. With each runtime's default line bumped past
-// all of its steps, a service created at or inside each step still asks for
-// exactly that step's patch, and only an unknown-age service follows the
-// bumped pin. Each step is on its runtime's default line, the line a service
-// with no signal resolves to, or defaultExact would drop it.
+// never moves a dated default. With every line bumped past all of its steps, a
+// service with no signal created at or inside each step still starts on that
+// step's line and asks for exactly its patch, and only an unknown-age service
+// follows the default line's bumped pin. A step off the line such a service
+// starts on would be dropped by defaultExact (w8-routine/479: Node's 26.15.1
+// from 2026-12-21 is on 26, the default line is 24).
 func TestDatedDefaultsSurviveALinePinBump(t *testing.T) {
+	noFiles := func(string) ([]byte, bool) { return nil, false }
 	for runtime, steps := range exactDefaults {
 		t.Run(runtime, func(t *testing.T) {
-			line := nativeToolchains[runtime].defaultLine
-			bumped := line + ".999"
-			if !strings.Contains(line, ".") {
-				bumped += ".0"
+			for _, l := range nativeToolchains[runtime].lines {
+				bumped := l.line + ".999"
+				if !strings.Contains(l.line, ".") {
+					bumped += ".0"
+				}
+				withLineVersion(t, runtime, l.line, bumped)
 			}
-			withLineVersion(t, runtime, line, bumped)
 			assertAscending(t, runtime, steps)
 			for _, step := range steps {
-				if !strings.HasPrefix(step.Version, line+".") {
-					t.Errorf("step %s is not on the %s default line %s", step.Version, runtime, line)
-				}
 				for _, created := range []time.Time{step.From, step.From.Add(time.Hour)} {
-					if got := defaultExact(created, runtime, NativeChoice{Line: line}); got != step.Version {
-						t.Errorf("a service created %s after the %s line moved to %s gets %q, want exactly %s", created, line, bumped, got, step.Version)
+					choice, err := resolveNativeLine(created, runtime, nil, noFiles, "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.HasPrefix(step.Version, choice.Line+".") {
+						t.Errorf("step %s is not on the %s line %s a service created %s with no signal starts on", step.Version, runtime, choice.Line, created)
+					}
+					if got := defaultExact(created, runtime, choice); got != step.Version {
+						t.Errorf("a service created %s after the %s line moved past its patches gets %q, want exactly %s", created, choice.Line, got, step.Version)
 					}
 				}
 			}
-			if got := defaultExact(time.Time{}, runtime, NativeChoice{Line: line}); got != "" {
-				t.Errorf("an unknown-age service gets %q, want the bumped pin %s", got, bumped)
+			choice, err := resolveNativeLine(time.Time{}, runtime, nil, noFiles, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line := nativeToolchains[runtime].defaultLine; choice.Line != line {
+				t.Errorf("an unknown-age service starts on the %s line, want the default line %s", choice.Line, line)
+			}
+			if got := defaultExact(time.Time{}, runtime, choice); got != "" {
+				t.Errorf("an unknown-age service gets %q, want the default line's bumped pin", got)
 			}
 		})
 	}

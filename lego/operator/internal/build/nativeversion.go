@@ -355,8 +355,9 @@ func ResolveNativeVersion(runtime string, env map[string]string, readFile func(s
 //   - renderDefaults20250612: Ruby 3.4.4, Elixir 1.18.4 and Erlang/OTP 28.0.2
 //     (render.com/docs/ruby-version, elixir-erlang-versions; w8/198, w8/333);
 //   - renderNodeDefault20260421, renderNodeDefault20260917,
-//     renderNodeDefault20261021 and renderNodeDefault20261209: Node 24.14.1,
-//     24.21.0, 24.22.1 and 24.24.0 (render.com/docs/node-version; w22/063);
+//     renderNodeDefault20261021, renderNodeDefault20261209 and
+//     renderNodeDefault20261221: Node 24.14.1, 24.21.0, 24.22.1, 24.24.0 and
+//     26.15.1 (render.com/docs/node-version; w22/063, w8-routine/479);
 //   - renderUVDefault20260909: uv 0.12.10 (render.com/docs/uv-version);
 //   - renderRubyDefault20261119: Ruby 3.4.13 (w9/138).
 var (
@@ -367,6 +368,7 @@ var (
 	renderNodeDefault20261021 = time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)
 	renderRubyDefault20261119 = time.Date(2026, time.November, 19, 0, 0, 0, 0, time.UTC)
 	renderNodeDefault20261209 = time.Date(2026, time.December, 9, 0, 0, 0, 0, time.UTC)
+	renderNodeDefault20261221 = time.Date(2026, time.December, 21, 0, 0, 0, 0, time.UTC)
 )
 
 // ResolveNativeVersionAt is ResolveNativeVersion for a service created at
@@ -428,14 +430,16 @@ func defaultErlang(created time.Time, choice NativeChoice) string {
 // w8/198, w8/217, w4/620, w6/m291, w9/138, w3/m636). The versions stay exact
 // even where a step equals the line's reviewed patch, so a later line-pin bump
 // never moves a default (the w8/217 regression class): only a service of
-// unknown age follows the line's pin. Python's are toolchains.PythonDefaults,
-// which toolchains.ResolvePython applies.
+// unknown age follows the line's pin. A Node step may start a new major, which
+// resolver.datedNodeLine puts a service created from that day on. Python's are
+// toolchains.PythonDefaults, which toolchains.ResolvePython applies.
 var exactDefaults = map[string][]toolchains.DatedDefault{
 	nativeNodeRuntime: {
 		{From: renderNodeDefault20260421, Version: "24.14.1"},
 		{From: renderNodeDefault20260917, Version: "24.21.0"},
 		{From: renderNodeDefault20261021, Version: "24.22.1"},
 		{From: renderNodeDefault20261209, Version: "24.24.0"},
+		{From: renderNodeDefault20261221, Version: "26.15.1"},
 	},
 	nativeElixirRuntime: {{From: renderDefaults20250612, Version: "1.18.4"}},
 	nativeRubyRuntime: {
@@ -466,6 +470,19 @@ func defaultExact(created time.Time, runtime string, choice NativeChoice) string
 	return version
 }
 
+// datedNodeLine is the line a Node service with no version signal starts on:
+// the line of Render's default for its creation date, so defaultExact keeps
+// that default when Render moves it to a new major (26.15.1 from 2026-12-21,
+// w8-routine/479). A service of unknown age, or one created before every step,
+// stays on the default line and its reviewed patch.
+func (r resolver) datedNodeLine(created time.Time) string {
+	major, _, _ := strings.Cut(toolchains.DatedDefaultAt(exactDefaults[nativeNodeRuntime], created), ".")
+	if _, ok := r.t.find(major); ok {
+		return major
+	}
+	return r.t.defaultLine
+}
+
 func resolveNativeLine(created time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
 	t, ok := nativeToolchains[runtime]
 	if !ok {
@@ -482,8 +499,12 @@ func resolveNativeLine(created time.Time, runtime string, env map[string]string,
 		choice.Exact = python.Exact
 		return choice, err
 	case nativeNodeRuntime:
-		return r.first(r.fromEnv("NODE_VERSION", r.nodeRequest), r.fromFile(".node-version", r.nodeRequest),
+		choice, found, err := r.firstFound(r.fromEnv("NODE_VERSION", r.nodeRequest), r.fromFile(".node-version", r.nodeRequest),
 			r.fromFile(".nvmrc", r.nodeRequest), r.fromPackageEngines)
+		if found || err != nil {
+			return choice, err
+		}
+		return r.choice(r.datedNodeLine(created), "")
 	case nativeRubyRuntime:
 		return r.first(r.fromLockedRuby, r.fromFile(".ruby-version", r.rubyFileLine), r.fromToolVersions("ruby", r.rubyFileLine), r.fromGemfile)
 	case "elixir":

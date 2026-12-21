@@ -393,11 +393,11 @@ func TestRenderVersionDriftNamesEachKindOfMove(t *testing.T) {
 	}{
 		{"a current default moved in place", func(p renderVersionPages) {
 			editPage(p, "node-version", func(page *renderVersionPage) {
-				page.Rows[0].Version, page.Defaults["Node.js"] = "24.24.1", "24.24.1"
+				page.Rows[0].Version, page.Defaults["Node.js"] = "26.15.2", "26.15.2"
 			})
 		}, []string{
-			"render.com/docs/node-version, Node.js current default: Render's current default moved: 24.24.1 from 2026-12-09, where exactDefaults[nativeNodeRuntime] (nativeversion.go)'s newest step is 24.24.0",
-			"render.com/docs/node-version, Node.js row 2026-12-09: Render gives 24.24.1 to services created from 2026-12-09, exactDefaults[nativeNodeRuntime] (nativeversion.go) gives 24.24.0",
+			"render.com/docs/node-version, Node.js current default: Render's current default moved: 26.15.2 from 2026-12-21, where exactDefaults[nativeNodeRuntime] (nativeversion.go)'s newest step is 26.15.1",
+			"render.com/docs/node-version, Node.js row 2026-12-21: Render gives 26.15.2 to services created from 2026-12-21, exactDefaults[nativeNodeRuntime] (nativeversion.go) gives 26.15.1",
 		}},
 		{"a new row", func(p renderVersionPages) {
 			editPage(p, "ruby-version", func(page *renderVersionPage) {
