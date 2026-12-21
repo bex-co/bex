@@ -716,7 +716,7 @@ set +e; apply_cluster_yaml >/dev/null; rc=$?; set -e
 check "any other failure is returned at once" "$rc:$(wc -l <"$calls" | tr -d ' ')" "1:1"
 mgmt_kubectl() {
   case "$*" in
-  *"condition=Ready machines"*) [ "$machines_ready" = yes ] ;;
+  *"condition=Ready machines"*) [ "${machines_ready:-}" = yes ] ;;
   *"condition=Available cluster/bex"*) echo waited ;;
   esac
 }
