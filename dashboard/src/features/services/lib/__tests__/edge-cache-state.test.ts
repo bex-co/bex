@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  edgeCachePlanState,
   type LastPurgeEvent,
   lastPurgeOf,
   opensEnableDialog,
@@ -138,6 +139,66 @@ describe("lastPurgeOf (Render's Last purged, w1/m1127)", () => {
         email: "alice@example.com",
         avatarURL: "https://avatars.example/alice.png",
       },
+    });
+  });
+});
+
+// An untiered App's plan arrives as "" (bex-api omits the plan of an empty
+// tier). bex-api's freeTier reads "" as free: checkCacheProfile refuses a
+// cache profile on it and ServesEdgeCache is false while it runs, so the
+// dashboard locks it as Free's rather than offering a save the server
+// refuses.
+describe("edgeCachePlanState with an untiered plan", () => {
+  it("gates an untiered service as it gates a Free one", () => {
+    expect(
+      edgeCachePlanState({
+        plan: "",
+        runningPlan: "",
+        cacheProfile: "no-cache",
+        savedCacheProfile: "origin-controlled",
+      }),
+    ).toMatchObject({
+      savedPaid: false,
+      runningPaid: false,
+      canPurge: false,
+      gated: true,
+      pendingActivate: false,
+      pendingStop: false,
+    });
+  });
+
+  it("reads a paid saved plan over an untiered running plan as pending activation", () => {
+    expect(
+      edgeCachePlanState({
+        plan: "starter",
+        runningPlan: "",
+        cacheProfile: "no-cache",
+        savedCacheProfile: "origin-controlled",
+      }),
+    ).toMatchObject({
+      savedPaid: true,
+      runningPaid: false,
+      canPurge: false,
+      pendingActivate: true,
+      pendingStop: false,
+    });
+  });
+
+  it("reads an untiered saved plan over a paid running plan as pending stop", () => {
+    expect(
+      edgeCachePlanState({
+        plan: "",
+        runningPlan: "starter",
+        cacheProfile: "origin-controlled",
+        savedCacheProfile: "no-cache",
+      }),
+    ).toMatchObject({
+      savedPaid: false,
+      runningPaid: true,
+      canPurge: true,
+      gated: false,
+      pendingActivate: false,
+      pendingStop: true,
     });
   });
 });
