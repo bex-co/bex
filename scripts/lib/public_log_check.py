@@ -38,7 +38,11 @@ POD_RESOURCES = re.compile(r"^(pods?|po)(/|$)")
 SILENT_SINKS = re.compile(r"^(python3 scripts/ops/lib/public_log\.py|grep -[a-zA-Z]*[qc]|wc\b|while\b|read\b|true\b|:\s*$)")
 KUBECTL = re.compile(r"(?<![\w./-])kubectl(?![\w.-])")
 SCRIPT = re.compile(r"scripts/((?:ops/)?[\w.-]+\.sh)\b")
-FETCHERS = ("scripts/ops/fetch-app-kubeconfig.sh", "scripts/verify-substrate.sh")
+# A job that runs an admin.conf fetcher (`bash|sh <script>`, or `run: <script>`)
+# holds the cluster's credentials; one that only names it, as scripts.yml's
+# shellcheck file list does, holds none. Same rule as check 4's inventory.
+RUNS_FETCHER = re.compile(
+    r"(?:(?:^|[\s;&|(])(?:bash|sh)\s+|run:\s+)(?:\./)?scripts/(?:ops/fetch-app-kubeconfig|verify-substrate)\.sh", re.M)
 MARKER = "# public-log:"
 
 
@@ -144,7 +148,7 @@ def platform_scoped(cmd: dict) -> bool:
 def production(block: list[tuple[int, str]]) -> bool:
     text = "\n".join(line for _, line in block)
     return bool(re.search(r"^    environment:\s*\S*production-|^      name:\s*\S*production-", text, re.M)) \
-        or any(f in text for f in FETCHERS)
+        or bool(RUNS_FETCHER.search(text))
 
 
 def joined(block: list[tuple[int, str]]) -> list[tuple[int, str]]:

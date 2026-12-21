@@ -316,6 +316,11 @@ assert "a review comment covers only the next command" 1 "$(prod_job "      - ru
           kubectl get ns -o name
           kubectl get pods -A")" 'ci.yml:9: job x'
 assert "a job without production credentials is not checked" 0 "$(job_body "$ARM" "      - run: kubectl get pods -A")"
+# A shellcheck file list that names a fetcher runs none, so the job holds no
+# credentials and the --public-log scripts it lists need no flag (308c2b1ae3).
+assert "a lint list naming a fetcher is not production" 0 "$(job_body "$ARM" "      - run: >-
+          shellcheck scripts/verify-substrate.sh
+          scripts/ops/cluster-diagnose.sh")"
 unset PUBLIC_LOG_CHECK
 
 # --- w1/m68 F3: host-key pin coverage for admin.conf fetchers ---------------
@@ -340,6 +345,17 @@ assert "pinned admin.conf fetcher passes" 0 "$(body "      - uses: $PINNED
 # GREEN: a workflow that never fetches admin.conf is unaffected.
 assert "non-fetcher unaffected" 0 "$(body "      - uses: $PINNED
       - run: make test")"
+# GREEN: naming the scripts in a shellcheck file list runs neither of them
+# (scripts.yml, 308c2b1ae3), so it needs no pin.
+assert "shellcheck list naming the fetchers unaffected" 0 "$(body "      - uses: $PINNED
+      - run: >-
+          shellcheck
+          scripts/ops/fetch-app-kubeconfig.test.sh
+          scripts/ops/primary-ip-headroom.sh scripts/verify-substrate.sh")"
+# RED: running a fetcher directly as the step's command is still a fetch.
+assert "unpinned direct-run verify-substrate fails" 1 "$(body "      - uses: $PINNED
+      - run: ./scripts/verify-substrate.sh")" \
+  "trust the control-plane host key on first use"
 
 # RED: scrubbing the fetched kubeconfig before cluster work reproduces deploy
 # run 32913749053's localhost:8080 failure.

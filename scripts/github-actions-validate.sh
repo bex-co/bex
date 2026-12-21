@@ -109,9 +109,13 @@ fi
 # kubeconfig that host returned. w1/m66 wired two of the three such workflows and
 # missed openbao-restore-drill.yml — the one that then uses the OpenBao unseal
 # keys and root token. This derives the list from the tree rather than naming
-# workflows, so a NEW admin.conf fetcher is caught the day it is added.
+# workflows, so a NEW admin.conf fetcher is caught the day it is added. A
+# fetcher runs one of the scripts (`bash|sh <script>`, or `run: <script>`); a
+# workflow that only names one, such as scripts.yml's shellcheck file list,
+# fetches nothing. Check 11 reads the same rule (RUNS_FETCHER in
+# scripts/lib/public_log_check.py); change both together.
 admin_conf_fetchers() {
-  grep -lE 'scripts/(ops/fetch-app-kubeconfig|verify-substrate)\.sh' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
+  grep -lE '((^|[[:space:];&|(])(bash|sh)[[:space:]]+|run:[[:space:]]+)(\./)?scripts/(ops/fetch-app-kubeconfig|verify-substrate)\.sh' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
 }
 unpinned_fetchers=""
 for wf in $(admin_conf_fetchers); do
