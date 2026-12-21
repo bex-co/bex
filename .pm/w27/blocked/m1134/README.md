@@ -1,17 +1,17 @@
 # w27 · m1134 — Month-to-date bandwidth and the Outbound Bandwidth chart read each completed hour from Prometheus once
 
-**Worker:** worker27 **Goal:** a service's month-to-date bandwidth and its Outbound Bandwidth chart answer in about a second instead of 2–9 s, because each completed hour's bytes and health verdict are read from Prometheus once and cached, and a read's sources run concurrently. The figures do not change. **Status:** todo
+**Worker:** worker27 **Goal:** a service's month-to-date bandwidth and its Outbound Bandwidth chart answer in about a second instead of 2–9 s, because each completed hour's bytes and health verdict are read from Prometheus once and cached, and a read's sources run concurrently. The figures do not change. **Status:** blocked (t001–t003, t005, t006 done in `0d34442c68`; t004 waits for the pin and production access, then t007 closes)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Completed hours' billed bytes are read from Prometheus once per hour | 1h | — |
-| [t002](t002.md) | The health check reads each completed hour once, with a one-scrape overlap at hour boundaries | 1h15m | t001 |
-| [t003](t003.md) | A bandwidth read queries its sources concurrently | 30m | — |
+| [t001](done/t001.md) | Completed hours' billed bytes are read from Prometheus once per hour — **DONE** | 1h | — |
+| [t002](done/t002.md) | The health check reads each completed hour once, with a one-scrape overlap at hour boundaries — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | A bandwidth read queries its sources concurrently — **DONE** | 30m | — |
 | [t004](t004.md) | Production: identical figures and timing before and after | 45m | t001, t002, t003, w27/002 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t005, t006 |
 
 Total: **7 tasks, ~4h35m**.
@@ -29,7 +29,7 @@ Total: **7 tasks, ~4h35m**.
 
 Checked on `89635b41e9`: the serial loops, the month-long completed-hours subquery and the window-wide health checks are all still there, and bandwidth has no request-log source, so these reads do reach Prometheus.
 
-- **Dependency:** t004 waits for [w27/002](../blocked/002.md), which carries on [w27/m1133](../done/m1133/README.md)'s CPU task.
+- **Dependency:** t004 waits for [w27/002](../002.md), which carries on [w27/m1133](../../done/m1133/README.md)'s CPU task.
 - **t002 covers a web service's three sources only.** A Postgres's or Key Value's proxy is judged by `targetHealth`, one pod at a time with drained and new-pod terms over the whole window (w6/155). That does not split by hour, and no measurement shows it slow: such a read has one source.
 - **The 2026-12-14 baseline is from before the 2026-12-18 production rebuild.** t004 takes a new one before its pin. It needs the `HCLOUD_TOKEN` issued after the rebuild, and a 30-day chart needs 30 days of history: if the rebuilt Prometheus started empty, time the longest window it holds and say so.
 
@@ -41,7 +41,7 @@ Checked on `89635b41e9`: the serial loops, the month-long completed-hours subque
   - A 30-day Outbound Bandwidth chart runs three window-wide health checks first (4.2 s with 10.2 M samples, 1.5 s, 2.8 s), in series, before its range query.
   - GraphQL `monthToDateBandwidth` p50 1.75 s and p95 2.4 s (23 hours); REST `/v1/metrics/bandwidth` 2 of 25 calls in 5–10 s over 14 days. The footer polls every 60 s and the chart every 25 s while open.
   - ADR023 already makes each completed hour's term fixed once the hour has ended (w4/468, w6/m455), so caching it is exact.
-- **Goal linkage:** pillars 1 and 3 ([ADR008](../../../docs/ADR008-vision.md)); bandwidth is the customer-facing view of the same egress meters billing reads ([ADR023](../../../docs/ADR023-usage-metering.md)).
+- **Goal linkage:** pillars 1 and 3 ([ADR008](../../../../docs/ADR008-vision.md)); bandwidth is the customer-facing view of the same egress meters billing reads ([ADR023](../../../../docs/ADR023-usage-metering.md)).
 - **Expected outcome:** the Metrics page's bandwidth footer and chart answer in about a second, and a poll stops re-reading the month.
 - **Why now:** it is the slowest read Prometheus serves a customer, it grows each day of the month, and the fix needs no recording rules because the hours are already fixed by design.
 - **Render parity omitted:** no field, semantics or error shape changes on REST, GraphQL, MCP or the dashboard; the figures are identical.
