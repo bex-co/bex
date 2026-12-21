@@ -10,7 +10,7 @@ import { isWebServiceType } from "@/features/services/lib/service-type";
  * free in the operator, so it sleeps too. Its plan reaches here as null
  * (absent) or "" (bex-api's spelling of an omitted plan), never "free".
  */
-export function planSleeps(plan: string | null): boolean {
+export function planSleeps(plan: string | null | undefined): boolean {
   return plan === null || plan === "" || plan === "free";
 }
 
@@ -33,7 +33,10 @@ export function autoSleepEligible(type: string, plan: string | null): boolean {
  * Whether a service's Events and Deploys pages open on Render's spin-down
  * notice (w4/m727): a web service on Free that is not suspended, as Render's
  * `qN` shows it for a Free plan with no suspender. Hibernating is not a
- * suspension, so a sleeping Free service keeps it.
+ * suspension, so a sleeping Free service keeps it. An untiered App (plan
+ * null, or "" as bex-api omits it) sleeps in the operator too (planSleeps),
+ * so the notice shows for it as well; a plan that has not been read yet
+ * (undefined) shows nothing.
  */
 export function showsFreeSpinDownNotice(
   service:
@@ -44,7 +47,7 @@ export function showsFreeSpinDownNotice(
   return (
     service != null &&
     autoSleepEligibleType(service.type) &&
-    service.plan === "free" &&
+    planSleeps(service.plan) &&
     !service.suspended
   );
 }

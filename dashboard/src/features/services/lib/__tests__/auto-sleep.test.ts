@@ -49,9 +49,19 @@ describe("showsFreeSpinDownNotice", () => {
     expect(showsFreeSpinDownNotice(free)).toBe(true);
   });
 
+  // An untiered App (plan null, or "" as bex-api omits it on the wire) is
+  // free in the operator and spins down like one (planSleeps), so the
+  // notice that explains the spin-down shows for it too.
+  it.each([
+    ["an untiered App (plan null)", { plan: null }],
+    ["an untiered App (plan omitted as \"\")", { plan: "" }],
+  ])("holds for %s", (_, over) => {
+    expect(showsFreeSpinDownNotice({ ...free, ...over })).toBe(true);
+  });
+
   it.each([
     ["a paid plan", { plan: "starter" }],
-    ["an untiered App", { plan: null }],
+    ["a service whose plan has not been read", { plan: undefined }],
     ["a suspended service", { suspended: true }],
     ["a static site", { type: "static_site" }],
     ["a private service", { type: "private_service" }],
