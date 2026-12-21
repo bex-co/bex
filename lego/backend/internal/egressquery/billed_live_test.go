@@ -250,10 +250,12 @@ func TestTargetHealthOnRecordedHours(t *testing.T) {
 // figure over the whole window, as bex-api did before w27/m1134, and through a
 // Reader. It fails when the bytes or a source's health differ, and logs how
 // long each took: the queries one after another, a Reader's first read and its
-// second.
+// second. A window that starts before the history is unhealthy either way for
+// want of samples, so two more lie inside it: the last day, and all of it.
 //
-// Name each service with its Traefik routers, and an instant for the figures
-// to be of (the default is a minute ago). Run it with a port-forward to the
+// Name each service with its Traefik routers, and a past instant for the
+// figures to be of (the default is a minute ago; at a later one the hour in
+// progress grows between the reads). Run it with a port-forward to the
 // production Prometheus:
 //
 //	BEX_TEST_EGRESS_PROM_URL=http://127.0.0.1:19090 BEX_TEST_EGRESS_APPS='srv-a=router1,router2 srv-b=router3' \
@@ -271,6 +273,7 @@ func TestReaderOnRecordedHours(t *testing.T) {
 		}
 	}
 	hour := at.Truncate(time.Hour)
+	history := time.Unix(int64(mustInstant(t, base, "min(prometheus_tsdb_lowest_timestamp_seconds)", at)), 0).UTC()
 	for _, app := range apps {
 		id, routers, _ := strings.Cut(app, "=")
 		specs := App(id, strings.Split(routers, ","), true)
@@ -281,6 +284,8 @@ func TestReaderOnRecordedHours(t *testing.T) {
 			{"month to date", time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)},
 			{"7 days", at.Add(-7 * 24 * time.Hour)},
 			{"30 days", at.Add(-30 * 24 * time.Hour)},
+			{"last day", at.Add(-24 * time.Hour)},
+			{"all of the history", history},
 		} {
 			t.Run(id+"/"+window.name, func(t *testing.T) {
 				since := window.since
