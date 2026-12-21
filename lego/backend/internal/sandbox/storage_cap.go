@@ -29,6 +29,13 @@ import (
 // sandbox images are at its storage cap (ADR104 D11).
 const CodeSandboxStorageLimit = "SANDBOX_STORAGE_LIMIT"
 
+// DefaultMaxStorageGBPerWorkspace is the workspace storage cap when
+// BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE is unset: none, as on Render, which
+// documents no cap on the storage a workspace's suspended sandboxes hold and
+// bills it per GB-month (render.com/docs/sandboxes-limits, read 2026-12-20;
+// w4/855). An operator may still set one.
+const DefaultMaxStorageGBPerWorkspace = 0
+
 // StorageUsage reads the bytes a workspace's suspended sandboxes retain: the
 // storage meter's open, sized objects. It also reserves a repository
 // environment build image's bytes, or a stopped agent turn's retained image's,

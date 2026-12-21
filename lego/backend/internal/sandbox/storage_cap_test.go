@@ -115,6 +115,33 @@ func TestStorageCapRefusesTheSuspendThatWouldCommitAnotherImage(t *testing.T) {
 	}
 }
 
+// TestDefaultStorageCapSuspendsPast500GB: with no cap configured a workspace's
+// suspended sandboxes keep any amount of storage, as on Render (w4/855), so a
+// suspend, explicit or idle, past the 500 GB bex used to default to succeeds,
+// and a cap an operator sets still refuses with SANDBOX_STORAGE_LIMIT.
+func TestDefaultStorageCapSuspendsPast500GB(t *testing.T) {
+	retained := 600 * store.BytesPerDecimalGB
+	f := newIdleFixture(t)
+	f.svc.Storage = &fakeStorageUsage{bytes: retained}
+	f.svc.MaxStorageBytes = int64(DefaultMaxStorageGBPerWorkspace) * store.BytesPerDecimalGB
+	f.os.add("os-1", "Running", f.now.Add(-time.Hour), "900", nil)
+	if err := f.svc.Suspend(callerCtx(), "os-1"); err != nil {
+		t.Fatalf("suspend with %s retained and the default cap: %v", formatGB(retained), err)
+	}
+	f.os.add("os-2", "Running", f.now.Add(-time.Hour), "900", nil)
+	if n := f.sweeper.Sweep(context.Background()); n != 1 {
+		t.Fatalf("idle sweep with %s retained and the default cap suspended %d, want 1", formatGB(retained), n)
+	}
+
+	f.svc.MaxStorageBytes = 500 * store.BytesPerDecimalGB
+	f.os.add("os-3", "Running", f.now.Add(-time.Hour), "900", nil)
+	err := f.svc.Suspend(callerCtx(), "os-3")
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != CodeSandboxStorageLimit {
+		t.Fatalf("suspend past a set 500 GB cap = %v, want 429 %s", err, CodeSandboxStorageLimit)
+	}
+}
+
 // An agent-session sandbox is neither idle-suspended nor judged by the cap, and
 // the storage meter leaves it out.
 func TestAgentSessionSandboxesStayOutOfTheStorageCapAndMeter(t *testing.T) {

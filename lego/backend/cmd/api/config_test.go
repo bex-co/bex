@@ -178,8 +178,9 @@ func TestLoadConfigSandboxSnapshotRegistry(t *testing.T) {
 		cfg.SandboxSnapshotRegistryPassword != "pw" || cfg.SandboxSnapshotRepoPrefix != "snaps" || cfg.SandboxSnapshotContainer != "main" {
 		t.Errorf("configured = %+v", cfg)
 	}
-	// The storage cap defaults to 500 GB, 0 disables it, a bad value keeps the default.
-	for env, want := range map[string]int{"": 500, "0": 0, "120": 120, "lots": 500} {
+	// The storage cap is off unless set, as on Render (w4/855); a bad value
+	// keeps it off.
+	for env, want := range map[string]int{"": 0, "0": 0, "120": 120, "500": 500, "lots": 0} {
 		cfg, _ := read(map[string]string{"BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE": env})
 		if cfg.SandboxMaxStorageGBPerWorkspace != want {
 			t.Errorf("BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE=%q = %d, want %d", env, cfg.SandboxMaxStorageGBPerWorkspace, want)

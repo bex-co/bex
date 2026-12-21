@@ -375,9 +375,10 @@ type Config struct {
 	// repository layout. An empty URL turns sizing off.
 	SandboxSnapshotRegistryURL string
 	// SandboxMaxStorageGBPerWorkspace caps the image bytes a workspace's
-	// suspended sandboxes retain, in decimal GB (bex's own bound, ADR104 D11; 0
-	// disables). The GC credential, with the delete action on the snapshot
-	// prefix, turns on deleting a gone sandbox's images.
+	// suspended sandboxes retain, in decimal GB (ADR104 D11). 0, the default,
+	// is no cap, as on Render (w4/855); a set value is the operator's own bound.
+	// The GC credential, with the delete action on the snapshot prefix, turns
+	// on deleting a gone sandbox's images.
 	SandboxMaxStorageGBPerWorkspace int
 	// SandboxImportPlatformBudgetGB bounds the imported sandbox image bytes of
 	// every workspace together, stored and in flight, in decimal GB (0
@@ -866,7 +867,7 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 			cfg.SandboxSnapshotRegistryURL = ""
 		}
 	}
-	cfg.SandboxMaxStorageGBPerWorkspace = p.zeroableInt("BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE", 500)
+	cfg.SandboxMaxStorageGBPerWorkspace = p.zeroableInt("BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE", sandbox.DefaultMaxStorageGBPerWorkspace)
 	cfg.SandboxImportPlatformBudgetGB = p.zeroableInt("BEX_SANDBOX_IMPORT_PLATFORM_BUDGET_GB", 80)
 	cfg.SandboxMaxSnapshotsPerGroup = p.zeroableInt("BEX_SANDBOX_MAX_SNAPSHOTS_PER_GROUP", sandbox.DefaultSnapshotsPerGroup)
 	cfg.SandboxSnapshotCapturesInFlight = p.zeroableInt("BEX_SANDBOX_SNAPSHOT_CAPTURES_IN_FLIGHT", sandbox.DefaultSnapshotCapturesInFlight)
