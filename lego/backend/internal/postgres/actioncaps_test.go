@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -284,5 +285,86 @@ func TestActionCapabilities_AContributorChangesNoIPRules(t *testing.T) {
 		if a := actionByID(t, acts, id); a.Outcome != core.DecisionAllowed {
 			t.Errorf("a Contributor's %s = %+v, want allowed", id, a)
 		}
+	}
+}
+
+// TestActionCapabilities_ReadReplicaAgreesWithVerbs: the list surfaces hand
+// out a read replica's derived id ("<primary>-ro-<name>") as its own row,
+// so the projection must answer for that id too — and agree with the verbs
+// it previews. Restart and view_connection_info resolve a replica id, so
+// they stay allowed and the real verbs resolve it. Suspend, resume,
+// manage_credentials, update_ip_allow_list and delete are primary-only
+// (fetchPrimaryOnlyDatabase): the projection denies them with
+// primary_only and each real verb refuses the replica id with
+// POSTGRES_REPLICA_PRIMARY_ONLY. Before this, the projection fetched the
+// replica id as a Database CR name and answered 404 for the whole row set.
+func TestActionCapabilities_ReadReplicaAgreesWithVerbs(t *testing.T) {
+	obj := databaseForProtection(id.New(id.Postgres), "orders", false)
+	obj.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "east"}}
+	obj.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{
+		{Name: "east", InternalHost: obj.Name + "-ro-east.default.svc"},
+	}
+	svc, _, _ := protectedPostgresService(obj)
+	seedReplicaSecrets(t, svc, obj.Name)
+	svc.Authz = allowAllRelations{}
+	ctx := ctxAsCaller()
+	replicaID := core.ReadReplicaID(obj.Name, "east")
+
+	acts, err := svc.ActionCapabilities(ctx, replicaID)
+	if err != nil {
+		t.Fatalf("ActionCapabilities(replica) = %v, want the projection for the replica id", err)
+	}
+
+	if r := actionByID(t, acts, core.ActionRestart); r.Outcome != core.DecisionAllowed || r.Precondition != "" {
+		t.Errorf("replica restart = %+v, want allowed and ready", r)
+	}
+	if _, err := svc.Restart(ctx, replicaID); err != nil {
+		t.Errorf("Restart(replica) = %v, want success: the projection allows it", err)
+	}
+	if r := actionByID(t, acts, core.ActionViewConnectionInfo); r.Outcome != core.DecisionAllowed {
+		t.Errorf("replica view_connection_info = %+v, want allowed", r)
+	}
+	if _, err := svc.PostgresConnectionInfo(ctx, replicaID); err != nil {
+		t.Errorf("PostgresConnectionInfo(replica) = %v, want success: the projection allows it", err)
+	}
+
+	primaryOnly := []struct {
+		action string
+		verb   func() error
+	}{
+		{core.ActionSuspend, func() error { _, err := svc.Suspend(ctx, replicaID); return err }},
+		{core.ActionResume, func() error { _, err := svc.Resume(ctx, replicaID); return err }},
+		{core.ActionManageCredentials, func() error { _, err := svc.CreateUser(ctx, replicaID, "extra"); return err }},
+		{core.ActionUpdateIPAllowList, func() error {
+			_, err := svc.SetIPAllowList(ctx, replicaID, []core.IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}})
+			return err
+		}},
+		{core.ActionDelete, func() error { return svc.DeletePostgres(ctx, replicaID) }},
+	}
+	for _, tc := range primaryOnly {
+		got := actionByID(t, acts, tc.action)
+		if got.Outcome != core.DecisionDenied || got.Reason != core.ReasonPrimaryOnly || got.Precondition != "" {
+			t.Errorf("replica %s = %+v, want denied/%s with no precondition", tc.action, got, core.ReasonPrimaryOnly)
+		}
+		err := tc.verb()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != PostgresReplicaPrimaryOnlyCode {
+			t.Errorf("%s(replica) verb = %v, want coded %s as the projection's denial says",
+				tc.action, err, PostgresReplicaPrimaryOnlyCode)
+		}
+	}
+
+	// A replica the primary does not declare is not found, as every other
+	// replica-addressed read answers.
+	if _, err := svc.ActionCapabilities(ctx, core.ReadReplicaID(obj.Name, "missing")); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("ActionCapabilities(missing replica) = %v, want ErrNotFound", err)
+	}
+	// The primary's own projection is unchanged: suspend stays allowed.
+	primaryActs, err := svc.ActionCapabilities(ctx, obj.Name)
+	if err != nil {
+		t.Fatalf("ActionCapabilities(primary): %v", err)
+	}
+	if s := actionByID(t, primaryActs, core.ActionSuspend); s.Outcome != core.DecisionAllowed {
+		t.Errorf("primary suspend = %+v, want allowed", s)
 	}
 }

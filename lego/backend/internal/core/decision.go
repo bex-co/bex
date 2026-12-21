@@ -45,6 +45,11 @@ const (
 	// because the caller is not a workspace Admin (RestrictedDecision,
 	// w4/m578). Render's dashboard says "This action is limited to admins."
 	ReasonProtectedEnvironmentAdmin = "protected_environment_admin_required"
+	// The verb applies to the primary instance only, and the caller
+	// addressed a read replica's derived id: the verb refuses it with
+	// POSTGRES_REPLICA_PRIMARY_ONLY (postgres), whatever the caller's
+	// permission on the primary would have allowed.
+	ReasonPrimaryOnly = "primary_only"
 )
 
 // Decision is one capability probe's tri-state result.
