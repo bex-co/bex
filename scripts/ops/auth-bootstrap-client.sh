@@ -222,8 +222,8 @@ CLI_TOKEN_LIFESPAN=168h
 # subsequent `render login` at a consent step that never completes.
 #
 # The public client id is not an authority boundary; bex-api still requires
-# granular capabilities for every human OAuth token. The mobile client below
-# deliberately keeps explicit consent because its HTTPS callback is public.
+# granular capabilities for every human OAuth token. The device page's Authorize
+# click comes before this consent, so it is the member's decision.
 render_body="$(printf '{"client_id":"%s","client_name":"bex CLI","grant_types":["%s","refresh_token"],"scope":"openid offline_access bex.read bex.write bex.sensitive","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true,"device_authorization_grant_access_token_lifespan":"%s","refresh_token_grant_access_token_lifespan":"%s"}' \
   "$RENDER_CLI_CLIENT_ID" "$DEVICE_GRANT" "$CLI_TOKEN_LIFESPAN" "$CLI_TOKEN_LIFESPAN")"
 upsert_client "$RENDER_CLI_CLIENT_ID" "$render_body"
@@ -245,9 +245,11 @@ done
 # CLI). Its own client so token audience, telemetry, revocation, and lifespans
 # are decoupled from the CLI; the client id is not an authority boundary
 # (bex-api still enforces per-token granular capabilities, docs/ADR012-auth.md),
-# so this grants no more than the CLI. skip_consent rides every upsert
-# (first-party): the editor bounces straight back after login with no consent
-# screen. Loopback redirects are registered path-only: Hydra accepts any port on
+# so this grants no more than the CLI. skip_consent rides every upsert: it marks
+# the platform's own client, whose approval is a sign-in rather than an agent
+# grant. The consent page still shows on every authorization, because a
+# loopback redirect does not identify the client (docs/ADR012-auth.md §7).
+# Loopback redirects are registered path-only: Hydra accepts any port on
 # a registered loopback redirect (RFC 8252 §7.3), so the editor's ephemeral
 # callback port always matches. Stock Hydra v26.2.0 skips the port only for the
 # IP literals 127.0.0.1 and ::1; `localhost` matches on any port only in bex's
@@ -267,8 +269,10 @@ assert_stored "$stored_desktop_client" '"token_endpoint_auth_method":"none"' \
 # A store-distributed app cannot keep a client secret. The reverse-domain
 # private-use redirect is exact and single-slash per RFC 8252 (ACCEPTED-RISK:
 # not an https universal link — see MOBILE_REDIRECT_URI note above); PKCE S256
-# is required on every authorization. skip_consent=true: it is a first-party
-# app and the token still requires granular capabilities at bex-api.
+# is required on every authorization. skip_consent=true marks it as the
+# platform's own app; as for the desktop client, its private-use redirect does
+# not identify it, so the consent page shows on every authorization (ADR012
+# §7), and the token still requires granular capabilities at bex-api.
 mobile_body="$(printf '{"client_id":"%s","client_name":"bex mobile (first-party native)","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["%s"],"audience":["%s"],"scope":"openid offline_access bex.read bex.write","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true}' \
   "$MOBILE_CLIENT_ID" "$MOBILE_REDIRECT_URI" "$MOBILE_AUDIENCE")"
 upsert_client "$MOBILE_CLIENT_ID" "$mobile_body"

@@ -265,6 +265,168 @@ describe("handleConsent (GET)", () => {
     expect(accepts(calls)).toHaveLength(1);
   });
 
+  describe("headless only when the code's recipient identifies the client (RFC 8252 §8.6)", () => {
+    /** A consent whose authorize request named `redirect`, for a client with
+     * `client` overrides (a public PKCE client unless it says otherwise). */
+    const native = (
+      redirect: string,
+      client: Record<string, unknown>,
+      overrides: Record<string, unknown> = {},
+      extra = "",
+    ) =>
+      consentRequest({
+        client: {
+          client_id: "bex-desktop",
+          client_name: "bex Desktop",
+          token_endpoint_auth_method: "none",
+          ...client,
+        },
+        request_url: `https://oauth.bex.co/oauth2/auth?response_type=code&code_challenge=abc&code_challenge_method=S256&redirect_uri=${encodeURIComponent(redirect)}${extra}`,
+        ...overrides,
+      });
+
+    it.each([
+      ["a loopback IP", "http://127.0.0.1:54321/callback", "bex-desktop"],
+      ["localhost", "http://localhost:54321/callback", "bex-desktop"],
+      ["a private-use scheme", "co.bex.mobile:/oauth2redirect", "bex-mobile"],
+    ])(
+      "asks the member when a skip_consent public client's redirect is %s",
+      async (_label, redirect, clientId) => {
+        const calls = mockUpstreams({
+          lookupBody: native(redirect, {
+            client_id: clientId,
+            skip_consent: true,
+          }),
+        });
+        const view = await handleConsent(
+          req(`?consent_challenge=${CHALLENGE}`),
+        );
+        expect(view).not.toBeInstanceOf(Response);
+        expect(view).toMatchObject({ clientId, remembered: false });
+        expect(accepts(calls)).toHaveLength(0);
+      },
+    );
+
+    it("asks the member for a remembered consent whose redirect is loopback", async () => {
+      const calls = mockUpstreams({
+        lookupBody: native(
+          "http://localhost:54321/callback",
+          { client_id: "some-agent" },
+          { skip: true },
+        ),
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).toMatchObject({ clientId: "some-agent", remembered: false });
+      expect(accepts(calls)).toHaveLength(0);
+    });
+
+    it("asks the member for an OAUTH_TRUSTED_CLIENTS public client with a loopback redirect", async () => {
+      process.env.OAUTH_TRUSTED_CLIENTS = "some-agent";
+      const calls = mockUpstreams({
+        lookupBody: native("http://127.0.0.1:54321/cb", {
+          client_id: "some-agent",
+        }),
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).not.toBeInstanceOf(Response);
+      expect(accepts(calls)).toHaveLength(0);
+    });
+
+    it("reads the client's one registered redirect when the request names none", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({
+          client: {
+            client_id: "bex-mobile",
+            token_endpoint_auth_method: "none",
+            skip_consent: true,
+            redirect_uris: ["co.bex.mobile:/oauth2redirect"],
+          },
+          request_url:
+            "https://oauth.bex.co/oauth2/auth?response_type=code&code_challenge=abc&code_challenge_method=S256",
+        }),
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).not.toBeInstanceOf(Response);
+      expect(accepts(calls)).toHaveLength(0);
+    });
+
+    it("answers prompt=none with consent_required when the member must approve", async () => {
+      const calls = mockUpstreams({
+        lookupBody: native(
+          "http://127.0.0.1:54321/callback",
+          { skip_consent: true },
+          {},
+          "&prompt=none",
+        ),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect((res as Response).status).toBe(302);
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejectBody(calls).error).toBe("consent_required");
+    });
+
+    it("still accepts headless a confidential skip_consent client, whatever its redirect", async () => {
+      const calls = mockUpstreams({
+        lookupBody: native("http://127.0.0.1:54321/callback", {
+          client_id: "bex-obs",
+          skip_consent: true,
+          token_endpoint_auth_method: "client_secret_basic",
+        }),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect((res as Response).status).toBe(302);
+      expect(accepts(calls)).toHaveLength(1);
+    });
+
+    it("still accepts headless a public client's remembered consent to an https redirect", async () => {
+      const calls = mockUpstreams({
+        lookupBody: native(
+          "https://chatgpt.com/connector_platform_oauth_redirect",
+          { client_id: "some-agent" },
+          { skip: true },
+        ),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect((res as Response).status).toBe(302);
+      expect(accepts(calls)).toHaveLength(1);
+    });
+
+    it("still accepts headless the device flow of a skip_consent public client", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({
+          client: {
+            client_id: "429024F5E608930E2A65EF92591A25CC",
+            token_endpoint_auth_method: "none",
+            skip_consent: true,
+          },
+          request_url:
+            "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=429024F5E608930E2A65EF92591A25CC",
+        }),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect((res as Response).status).toBe(302);
+      expect(accepts(calls)).toHaveLength(1);
+    });
+
+    it("lets the member approve a loopback client's consent, and reports no grant for a platform client", async () => {
+      const calls = mockUpstreams({
+        lookupBody: native("http://127.0.0.1:54321/callback", {
+          skip_consent: true,
+        }),
+      });
+      const res = await handleConsentDecision(
+        decisionReq({
+          consent_challenge: CHALLENGE,
+          decision: "approve",
+          csrf_token: csrf(),
+        }),
+      );
+      expect(res.status).toBe(303);
+      expect(accepts(calls)).toHaveLength(1);
+      expect(grantReports(calls)).toHaveLength(0);
+    });
+  });
+
   it("renders the consent page for an unknown client with a live session (w4/m16)", async () => {
     const calls = mockUpstreams({ lookupBody: consentRequest() });
 
@@ -281,6 +443,7 @@ describe("handleConsent (GET)", () => {
       audiences: ["https://api.bex.co/mcp"],
       csrfToken: csrf(),
       retryAfterFailure: false,
+      remembered: true,
     });
   });
 
@@ -952,7 +1115,10 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
 });
 
 describe("PKCE S256 enforcement (w1/m66 F8)", () => {
-  const authorize = "https://oauth.bex.co/oauth2/auth?response_type=code";
+  // An https callback, so a skippable consent is accepted headless once PKCE
+  // passes.
+  const authorize =
+    "https://oauth.bex.co/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fagent.example%2Fcb";
   const approve = {
     consent_challenge: CHALLENGE,
     decision: "approve",
@@ -2122,9 +2288,18 @@ describe("Render's client ids (w4/m743)", () => {
     },
   );
 
-  it("grants a remembered consent headlessly with the same audience", async () => {
+  it("grants a remembered consent to an https callback headlessly with the same audience", async () => {
+    const consent = agentConsent({ clientId: "codex", skip: true });
     const calls = mockUpstreams({
-      lookupBody: agentConsent({ clientId: "codex", skip: true }),
+      lookupBody: {
+        ...consent,
+        request_url: consent.request_url.replace(
+          encodeURIComponent("http://localhost:54321/callback"),
+          encodeURIComponent(
+            "https://chatgpt.com/connector_platform_oauth_redirect",
+          ),
+        ),
+      },
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     expect((res as Response).status).toBe(302);

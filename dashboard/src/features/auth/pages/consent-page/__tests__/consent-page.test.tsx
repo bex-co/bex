@@ -37,6 +37,7 @@ const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
   audiences: ["https://api.bex.co/mcp"],
   csrfToken: "csrf-token-1",
   retryAfterFailure: false,
+  remembered: true,
   ...overrides,
 });
 
@@ -67,6 +68,18 @@ describe("ConsentPage", () => {
     expect(screen.getByText("openid")).toBeInTheDocument();
     expect(screen.getByText("offline_access")).toBeInTheDocument();
     expect(screen.getByText("https://api.bex.co/mcp")).toBeInTheDocument();
+  });
+
+  it("says the approval is remembered only when the next authorization will skip the page", () => {
+    const hint = /remembered for an hour/;
+    routeData.consent = view();
+    const { unmount } = render(<ConsentPage />);
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    unmount();
+
+    routeData.consent = view({ remembered: false });
+    render(<ConsentPage />);
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
   });
 
   it("describes granular capabilities and highlights write/sensitive risk", () => {

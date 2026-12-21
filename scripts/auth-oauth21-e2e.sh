@@ -49,6 +49,11 @@
 # bex-api runs production's audience rule (BEX_OAUTH_REQUIRE_AUDIENCE=1), so a
 # token without the resource as its audience fails at /mcp.
 #
+# Leg extra/native: a public client whose callback is a loopback port or a
+# private-use scheme is asked about on every authorization, the platform's own
+# bex-desktop and bex-mobile and a remembered claude approval included, and
+# prompt=none is answered consent_required (docs/ADR012-auth.md §7).
+#
 # Since w7/m426: a leg after the test user exists proves an API key is a bearer
 # token against a real Hydra (docs/ADR012-auth.md §8e). A signed-in person mints
 # a key through bex-api, and that one string authenticates REST, GraphQL and
@@ -98,10 +103,17 @@ KRATOS_ADM=${KRATOS_ADMIN_URL:-http://localhost:4434}
 HYDRA_ADM=${HYDRA_ADMIN_URL:-http://localhost:4445}
 DASH=http://localhost:$DASH_PORT
 RESOURCE="http://localhost:$API_PORT/mcp"
-CALLBACK=http://127.0.0.1:9876/cb
+# The registered agents' callback: https, so a remembered consent and the
+# operator-blessed client are answered headless (a loopback or private-use
+# callback always shows the consent page: leg extra/native). Never fetched.
+CALLBACK=https://agent.example.test/cb
 USER_EMAIL=agent-user@bex.co
 USER_PASSWORD='e2e-password-123!'
 TMP="$(mktemp -d)"
+# Kratos mounts its config from here and runs as its own non-root user, which
+# cannot read mktemp's 0700 directory under a rootful Docker. Nothing in it is
+# secret beyond this run's throwaway values.
+chmod 755 "$TMP"
 DASH_PGID=""
 API_PGID=""
 
@@ -542,7 +554,9 @@ assert_bearer_works() { # access_token
   status="$(curl -s -o "$TMP/api.out" -w '%{http_code}' -H "Authorization: Bearer $1" "http://localhost:$API_PORT/v1/services")"
   [ "$status" = "200" ] || { echo "error: bex-api with Bearer returned $status: $(cat "$TMP/api.out")" >&2; return 1; }
   # The MCP endpoint is the token's audience — it must no longer answer 401.
-  status="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "$RESOURCE")"
+  # An authorized GET holds Render's server-to-client event stream open
+  # (w37/m990), so read the status and hang up.
+  status="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "$RESOURCE" || true)"
   [ "$status" != "401" ] || { echo "error: /mcp still 401s with the granted token" >&2; return 1; }
 }
 
@@ -693,6 +707,37 @@ case "$final" in
 esac
 [ "$(qparam "$final" error)" = "invalid_request" ] || { echo "error: an unregistered path was refused for another reason: $final" >&2; exit 1; }
 echo "  ✓ invalid_target for another server's resource; Hydra refuses /elsewhere before any login"
+
+echo "-> extra/native a public client's loopback or private-use callback asks the member every time..."
+# A loopback port or a private-use scheme does not identify the client that
+# receives the code (RFC 8252 §8.6), so the consent route accepts no such
+# consent headless: not the platform's own bex-desktop and bex-mobile
+# (skip_consent), and not claude's approval above, which Hydra remembers for an
+# hour. prompt=none, which allows no page, is answered consent_required.
+JAR_NATIVE="$TMP/native.jar"
+dashboard_sign_in "$JAR_NATIVE"
+DESKTOP_REDIRECT="http://127.0.0.1:$(loopback_port)/callback"
+for target in "bex-desktop $DESKTOP_REDIRECT" "bex-desktop http://localhost:$(loopback_port)/callback" \
+  "bex-mobile co.bex.mobile:/oauth2redirect &audience=$RESOURCE"; do
+  read -r client redirect extra <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
+  expect_at "$DASH/auth/consent" "$final" "$client's authorization to $redirect did not stop at the consent page"
+done
+final="$(agent_authorize bex-desktop "$DESKTOP_REDIRECT" "openid+offline_access+bex.read" state-native "$JAR_NATIVE")"
+final="$(consent_decide approve "$JAR_NATIVE" "$DESKTOP_REDIRECT")"
+expect_at "$DESKTOP_REDIRECT" "$final" "approve did not reach bex-desktop's callback"
+agent_token "$final" bex-desktop "$DESKTOP_REDIRECT"
+curl -sf -X POST --data-urlencode "token=$(token_field access_token)" "$HYDRA_ADM/admin/oauth2/introspect" |
+  python3 -c "import sys,json; assert json.load(sys.stdin).get('active')" ||
+  { echo "error: bex-desktop's approved token is not active" >&2; exit 1; }
+REMEMBERED_REDIRECT="http://localhost:$(loopback_port)/callback"
+final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-remembered "$JAR_CLAUDE" "&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "claude's remembered approval on a loopback callback was accepted without the member"
+final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-none "$JAR_CLAUDE" "&resource=$RESOURCE&prompt=none")"
+expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the callback"
+[ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
+  { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
+echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token; prompt=none -> consent_required"
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"
@@ -912,7 +957,7 @@ status="$(curl -s -o "$TMP/revoke.out" -w '%{http_code}' -X POST \
 [ "$status" = "204" ] || { echo "error: revoke returned $status: $(cat "$TMP/revoke.out")" >&2; exit 1; }
 echo "  ✓ revoke succeeded"
 
-status="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ACCESS" "$RESOURCE")"
+status="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ACCESS" "$RESOURCE" || true)"
 [ "$status" = "401" ] || { echo "error: /mcp still accepts the revoked client's token (status $status)" >&2; exit 1; }
 echo "  ✓ the revoked client's access token is now rejected at /mcp (introspection inactive -> 401)"
 

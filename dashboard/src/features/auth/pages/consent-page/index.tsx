@@ -197,9 +197,11 @@ export default function ConsentPage() {
             </div>
           )}
 
-          <p className="text-xs text-muted-foreground">
-            {t("auth.consentRememberHint")}
-          </p>
+          {consent.remembered && (
+            <p className="text-xs text-muted-foreground">
+              {t("auth.consentRememberHint")}
+            </p>
+          )}
         </CardContent>
 
         <CardFooter>

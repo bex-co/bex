@@ -27,7 +27,8 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 // design — it ships no consent screen of its own, so the app owns the decision:
 //
 //   * trusted/remembered clients (Hydra `skip`, `skip_consent: true`, or the
-//     operator's OAUTH_TRUSTED_CLIENTS allowlist) auto-accept headlessly, no UI;
+//     operator's OAUTH_TRUSTED_CLIENTS allowlist) auto-accept headlessly, no UI,
+//     when the client's identity is assured (clientIdentityAssured);
 //   * every other client — a self-registered (DCR) agent, say — renders a
 //     consent page and the signed-in human approves or denies it themselves
 //     (w4/m16). Approval grants exactly the requested scopes/audience and is
@@ -82,6 +83,10 @@ export type ConsentView = {
    * comes from a third-party client), so nothing from the query string is ever
    * rendered as copy. */
   retryAfterFailure: boolean;
+  /** Approving is remembered: Hydra's next authorization inside the window is
+   * accepted with no page. False for a client whose identity is not assured,
+   * which asks every time. */
+  remembered: boolean;
 };
 
 /** Recoverable consent failures (w10/m8 t002): each renders inside
@@ -167,29 +172,37 @@ function profileClaimsClients(): Set<string> {
   return clientIdSet(process.env.OAUTH_PROFILE_CLAIMS_CLIENTS);
 }
 
+/** The redirect the authorization's code goes to: the authorize request's one
+ * `redirect_uri`, or the client's one registered redirect when it names none.
+ * Undefined when that is not one readable URL. */
+function consentRedirect(consent: OAuth2ConsentRequest): URL | undefined {
+  let redirects: string[];
+  try {
+    redirects = consent.request_url
+      ? new URL(consent.request_url).searchParams.getAll("redirect_uri")
+      : [];
+  } catch {
+    return undefined;
+  }
+  if (redirects.length === 0 && consent.client?.redirect_uris?.length === 1) {
+    redirects = consent.client.redirect_uris;
+  }
+  if (redirects.length !== 1 || !redirects[0]) return undefined;
+  try {
+    return new URL(redirects[0]);
+  } catch {
+    return undefined;
+  }
+}
+
 function consentRedirectOrigin(
   consent: OAuth2ConsentRequest,
 ): string | undefined {
-  let redirect: string;
-  try {
-    redirect = consent.request_url
-      ? new URL(consent.request_url).searchParams.get("redirect_uri") || ""
-      : "";
-  } catch {
-    return undefined;
-  }
-  if (!redirect && consent.client?.redirect_uris?.length === 1) {
-    redirect = consent.client.redirect_uris[0] ?? "";
-  }
-  if (!redirect) return undefined;
-  try {
-    const parsed = new URL(redirect);
-    return parsed.origin === "null"
-      ? `${parsed.protocol}${parsed.host ? `//${parsed.host}` : ""}`
-      : parsed.origin;
-  } catch {
-    return undefined;
-  }
+  const parsed = consentRedirect(consent);
+  if (!parsed) return undefined;
+  return parsed.origin === "null"
+    ? `${parsed.protocol}${parsed.host ? `//${parsed.host}` : ""}`
+    : parsed.origin;
 }
 
 /** What Kratos says about this request's cookies: the session, or why not. */
@@ -233,6 +246,10 @@ function csrfTokenMatches(
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
+/** Hydra's RFC 8628 verification path, the request URL of a device login's
+ * consent. */
+const DEVICE_VERIFY_PATH = "/oauth2/device/verify";
+
 /** The only PKCE transform bex accepts. RFC 7636 defines exactly two — `plain`
  * offers no protection against an intercepted authorization request, so it is
  * refused rather than downgraded to. Compared case-sensitively: the RFC's ABNF
@@ -266,7 +283,7 @@ function pkceSatisfied(consent: OAuth2ConsentRequest): boolean {
   // RFC 8628 device authorization has no authorization-code redirect and no
   // PKCE verifier. Hydra still routes it through the same consent provider;
   // requiring code_challenge here would reject every legitimate CLI login.
-  if (requestUrl.pathname === "/oauth2/device/verify") return true;
+  if (requestUrl.pathname === DEVICE_VERIFY_PATH) return true;
 
   // Exactly one of each: a duplicated parameter is ambiguous, and which copy
   // Hydra used is not something this gate can know.
@@ -402,10 +419,47 @@ function rememberedOrPlatform(consent: OAuth2ConsentRequest): boolean {
   return consent.skip === true || consent.client?.skip_consent === true;
 }
 
+/** The authorize request's URL, or undefined when Hydra sent none that parses. */
+function authorizeURL(consent: OAuth2ConsentRequest): URL | undefined {
+  try {
+    return consent.request_url ? new URL(consent.request_url) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the client's identity is assured, which an accept without the member
+ * needs (RFC 6749 §10.2, RFC 8252 §8.6): an RFC 8628 device login, whose
+ * Authorize click on the device page came first; a confidential client, which
+ * redeems its code only with its secret; or a code sent to an https redirect.
+ * A public client's loopback or private-use redirect does not identify the
+ * client, so its consent is the member's to give on every authorization, the
+ * platform's own clients and a consent Hydra remembers included.
+ */
+function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
+  const authorize = authorizeURL(consent);
+  if (!authorize) return false;
+  if (authorize.pathname === DEVICE_VERIFY_PATH) return true;
+  const method = consent.client?.token_endpoint_auth_method;
+  if (method && method !== "none") return true;
+  return consentRedirect(consent)?.protocol === "https:";
+}
+
+/** A consent accepted with no page: trusted, and to a client whose identity is
+ * assured. */
 function isTrusted(consent: OAuth2ConsentRequest): boolean {
   return (
-    rememberedOrPlatform(consent) ||
-    trustedClients().has(consent.client?.client_id ?? "")
+    (rememberedOrPlatform(consent) ||
+      trustedClients().has(consent.client?.client_id ?? "")) &&
+    clientIdentityAssured(consent)
+  );
+}
+
+/** The authorize request asked for no page at all (OIDC Core §3.1.2.1). */
+function promptNone(consent: OAuth2ConsentRequest): boolean {
+  return (authorizeURL(consent)?.searchParams.getAll("prompt") ?? []).some(
+    (p) => p.split(" ").includes("none"),
   );
 }
 
@@ -750,6 +804,10 @@ async function rejectConsent(
   return redirect_to;
 }
 
+/** The error_description of a `prompt=none` request that needs the page. */
+const CONSENT_REQUIRED_DESCRIPTION =
+  "The request needs the user's consent, and prompt=none allows no page";
+
 /** The RFC 8707 refusal of a `resource` that is not bex's MCP server. */
 const INVALID_TARGET_DESCRIPTION =
   "The requested resource is not this server's MCP endpoint";
@@ -910,8 +968,25 @@ export async function handleConsent(
     return Response.redirect(redirectTo, 302);
   }
 
-  // A third party is asking — only the human whose login minted this challenge
-  // may answer it.
+  // Every other consent needs the page, which `prompt=none` rules out: OIDC
+  // Core §3.1.2.6's consent_required, at the client's own redirect.
+  if (promptNone(consent)) {
+    try {
+      return Response.redirect(
+        await rejectConsent(
+          hydra,
+          consentChallenge,
+          CONSENT_REQUIRED_DESCRIPTION,
+          "consent_required",
+        ),
+        302,
+      );
+    } catch {
+      return { errorCode: "headless_accept_failed" };
+    }
+  }
+
+  // Only the human whose login minted this challenge may answer it.
   const { session, aal2Required } = await sessionFor(request);
   if (!session) return loginFirst(url, consentChallenge, aal2Required);
   if (consent.subject && consent.subject !== session.identity?.id) {
@@ -938,6 +1013,7 @@ export async function handleConsent(
     audiences: grant.audience,
     csrfToken: consentCsrfToken(consentChallenge, session.id),
     retryAfterFailure: url.searchParams.has(RETRY_PARAM),
+    remembered: clientIdentityAssured(consent),
   };
 }
 
