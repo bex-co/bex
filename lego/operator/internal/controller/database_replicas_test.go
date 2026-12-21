@@ -422,47 +422,57 @@ func assertOwnReplicaObjects(t *testing.T, cl client.Client, db *appv1alpha1.Dat
 	return cluster
 }
 
-// TestReadReplicaStatusesStale: replica objects are listed for removal only
-// when the saved statuses describe another set, pooling or provisioning than
-// the spec asks for.
-func TestReadReplicaStatusesStale(t *testing.T) {
-	status := func(name string, pooled bool) appv1alpha1.DatabaseReadReplicaStatus {
-		s := appv1alpha1.DatabaseReadReplicaStatus{Name: name, InternalHost: name + ".svc"}
-		if pooled {
-			s.PoolerHost = name + "-pool.svc"
-		}
-		return s
+// TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus (w5/m1058): a
+// pass that created a replica and then lost its status write leaves no status
+// for it. Removing that replica still deletes its cluster and PgBouncer, by
+// label, whatever the saved statuses say.
+func TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus(t *testing.T) {
+	ctx := context.Background()
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a", UID: "db-uid"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10, Pooler: true,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}},
 	}
-	spec := func(names ...string) []appv1alpha1.DatabaseReadReplica {
-		out := make([]appv1alpha1.DatabaseReadReplica, len(names))
-		for i, name := range names {
-			out[i].Name = name
-		}
-		return out
+	r, cl := replicaFixture(t, db)
+	primary := replicaPrimary(t, db, 1, 18)
+	plan, _ := resolvePlan(db.Spec)
+	// The pass that clones both replicas never records them (its status
+	// write lost to the user's next edit), so the saved statuses stay as
+	// the pass before b was added left them.
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name        string
-		replicas    []appv1alpha1.DatabaseReadReplica
-		pooled      bool
-		statuses    []appv1alpha1.DatabaseReadReplicaStatus
-		provisioned bool
-		want        bool
-	}{
-		{"unchanged", spec("a", "b"), true, []appv1alpha1.DatabaseReadReplicaStatus{status("a", true), status("b", true)}, true, false},
-		{"none ever", nil, false, nil, false, false},
-		{"one removed", spec("b"), true, []appv1alpha1.DatabaseReadReplicaStatus{status("a", true), status("b", true)}, true, true},
-		{"one renamed", spec("a", "c"), true, []appv1alpha1.DatabaseReadReplicaStatus{status("a", true), status("b", true)}, true, true},
-		{"pooling off", spec("a"), false, []appv1alpha1.DatabaseReadReplicaStatus{status("a", true)}, true, true},
-		{"no longer eligible", spec("a"), false, []appv1alpha1.DatabaseReadReplicaStatus{status("a", false)}, false, true},
-		{"last removed", nil, false, []appv1alpha1.DatabaseReadReplicaStatus{status("a", false)}, false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{ReadReplicas: tc.replicas, Pooler: tc.pooled},
-				Status: appv1alpha1.DatabaseStatus{ReadReplicaStatuses: tc.statuses}}
-			if got := readReplicaStatusesStale(db, tc.provisioned); got != tc.want {
-				t.Fatalf("stale = %v, want %v", got, tc.want)
-			}
-		})
+	for _, name := range []string{"a", "b"} {
+		assertOwnReplicaObjects(t, cl, db, name)
+	}
+	gone := func(name string) bool {
+		t.Helper()
+		_, cluster := liveObject(t, cl, cnpgClusterGVK, db.Namespace, appv1alpha1.ReadReplicaClusterName(db.Name, name))
+		_, pooler := liveObject(t, cl, cnpgPoolerGVK, db.Namespace, appv1alpha1.ReadReplicaPoolerName(db.Name, name))
+		return !cluster && !pooler
+	}
+
+	// b is removed; the statuses already name exactly what the spec asks for.
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
+	db.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{{Name: "a",
+		InternalHost: appv1alpha1.ReadReplicaServiceName(db.Name, "a") + ".tea-a.svc",
+		PoolerHost:   appv1alpha1.ReadReplicaPoolerName(db.Name, "a") + ".tea-a.svc"}}
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+		t.Fatal(err)
+	}
+	if !gone("b") {
+		t.Fatal("removed replica b kept its cluster or pooler, billing on")
+	}
+	assertOwnReplicaObjects(t, cl, db, "a")
+
+	// The last one goes with no replicas left in spec or status at all.
+	db.Spec.ReadReplicas = nil
+	db.Status.ReadReplicaStatuses = nil
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+		t.Fatal(err)
+	}
+	if !gone("a") {
+		t.Fatal("removing the last replica with no saved status kept its cluster or pooler")
 	}
 }
 

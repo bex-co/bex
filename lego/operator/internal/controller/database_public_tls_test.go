@@ -27,6 +27,8 @@ import (
 	"encoding/pem"
 	"math/big"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,14 +97,26 @@ func pemOf(certs ...*x509.Certificate) []byte {
 // root, so the root must be found in the trust pool.
 func issuedChain(t testing.TB, names []string, notAfter time.Time) (root *x509.Certificate, tlsCrt []byte) {
 	t.Helper()
+	root, issue := testIssuer(t, notAfter)
+	return root, issue(names)
+}
+
+// testIssuer is one such root and intermediate, and issue writes a leaf for
+// names under them: a re-issue for another name set by the same CA.
+func testIssuer(t testing.TB, notAfter time.Time) (root *x509.Certificate, issue func(names []string) []byte) {
+	t.Helper()
 	ca := newTestCert(t, testCATemplate("Test Root X1", 1), nil)
 	intermediate := newTestCert(t, testCATemplate("Test R10", 2), ca)
-	leaf := newTestCert(t, &x509.Certificate{
-		SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names,
-		NotBefore: publicTLSNow.Add(-time.Hour), NotAfter: notAfter,
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}, intermediate)
-	return ca.cert, pemOf(leaf.cert, intermediate.cert)
+	serial := int64(2)
+	return ca.cert, func(names []string) []byte {
+		serial++
+		leaf := newTestCert(t, &x509.Certificate{
+			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names,
+			NotBefore: publicTLSNow.Add(-time.Hour), NotAfter: notAfter,
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}, intermediate)
+		return pemOf(leaf.cert, intermediate.cert)
+	}
 }
 
 func publicTLSScheme(t *testing.T) *runtime.Scheme {
@@ -359,6 +373,11 @@ func (h *publicTLSHarness) requireServedAcrossReissue() {
 		t.Fatalf("re-issue dnsNames = %v, want %v", names, publicNames[:1])
 	}
 	h.requireStatus(appv1alpha1.DBExternalCertificatePubliclyTrusted, "Issued")
+	// The Secret it will write still has to reach PgBouncer, and nothing
+	// watches Certificates, so the reconcile keeps looking (w5/m1058).
+	if state := h.prepare(); !state.wired || state.requeue == 0 {
+		t.Fatalf("re-issue in flight: state = %+v, want wired and looking again", state)
+	}
 }
 
 // requireWithdrawn: public access off brings CNPG's certificate back; the
@@ -564,18 +583,25 @@ func TestPublicCertificateRoots(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
 	secret := &corev1.Secret{Data: map[string][]byte{corev1.TLSCertKey: tlsCrt, corev1.TLSPrivateKeyKey: []byte("k")}}
-	got, err := publicCertificateRoots(secret, publicNames[0], roots, publicTLSNow)
-	if err != nil || !bytes.Equal(got, pemOf(root)) {
-		t.Fatalf("roots = %q, %v; want the anchoring root only", got, err)
+	got, missing, err := publicCertificateRoots(secret, publicNames, roots, publicTLSNow)
+	if err != nil || !bytes.Equal(got, pemOf(root)) || missing != nil {
+		t.Fatalf("roots = %q, missing %v, %v; want the anchoring root only and every name covered", got, missing, err)
 	}
-	if _, err := publicCertificateRoots(secret, publicNames[0], roots, publicTLSNow.Add(2*time.Hour)); err == nil {
+	// Names added after issuance (a replica's direct and pooled hosts) are
+	// reported, while the primary's still verifies against the same root.
+	added := append(slices.Clone(publicNames), "dpg-orders-ro-a.db.example", "dpg-orders-rp-a.db.example")
+	got, missing, err = publicCertificateRoots(secret, added, roots, publicTLSNow)
+	if err != nil || !bytes.Equal(got, pemOf(root)) || !reflect.DeepEqual(missing, added[2:]) {
+		t.Fatalf("expanded names: roots = %q, missing %v, %v; want the root and missing %v", got, missing, err, added[2:])
+	}
+	if _, _, err := publicCertificateRoots(secret, publicNames, roots, publicTLSNow.Add(2*time.Hour)); err == nil {
 		t.Error("an expired certificate verified")
 	}
-	if _, err := publicCertificateRoots(secret, "dpg-other.db.example", roots, publicTLSNow); err == nil {
-		t.Error("a certificate for other names verified")
+	if _, _, err := publicCertificateRoots(secret, []string{"dpg-other.db.example", publicNames[0]}, roots, publicTLSNow); err == nil {
+		t.Error("a certificate for another primary verified")
 	}
 	noKey := &corev1.Secret{Data: map[string][]byte{corev1.TLSCertKey: tlsCrt}}
-	if _, err := publicCertificateRoots(noKey, publicNames[0], roots, publicTLSNow); err == nil {
+	if _, _, err := publicCertificateRoots(noKey, publicNames, roots, publicTLSNow); err == nil {
 		t.Error("a Secret without a private key verified")
 	}
 }
@@ -599,5 +625,217 @@ func TestCertificateReadyIgnoresStaleGeneration(t *testing.T) {
 	set("False", 3)
 	if certificateReady(cert) {
 		t.Error("Ready=False counted as ready")
+	}
+}
+
+// reissue plays cert-manager re-issuing for a changed name set: Ready is
+// true for the new generation only once the new key pair is written.
+func (h *publicTLSHarness) reissue(ready bool, tlsCrt []byte) {
+	h.t.Helper()
+	cert, err := h.certificate()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	status := "False"
+	if ready {
+		status = "True"
+	}
+	_ = unstructured.SetNestedSlice(cert.Object, []any{map[string]any{
+		"type": "Ready", "status": status, "observedGeneration": cert.GetGeneration(),
+	}}, "status", "conditions")
+	if err := h.cl.Update(h.ctx, cert); err != nil {
+		h.t.Fatal(err)
+	}
+	if tlsCrt == nil {
+		return
+	}
+	secret := &corev1.Secret{}
+	if err := h.cl.Get(h.ctx, types.NamespacedName{Namespace: "default", Name: "dpg-orders-public-tls"}, secret); err != nil {
+		h.t.Fatal(err)
+	}
+	secret.Data[corev1.TLSCertKey] = tlsCrt
+	if err := h.cl.Update(h.ctx, secret); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// prepare runs the public certificate step alone, for its requeue.
+func (h *publicTLSHarness) prepare() databasePublicTLS {
+	h.t.Helper()
+	db := h.database()
+	return h.r.preparePublicTLS(h.ctx, db, h.cluster(), databaseServerAltDNSNames(db, h.r.DBDomain))
+}
+
+func (h *publicTLSHarness) poolerCertificateDigest() string {
+	h.t.Helper()
+	pooler := &unstructured.Unstructured{}
+	pooler.SetGroupVersionKind(cnpgPoolerGVK)
+	if err := h.cl.Get(h.ctx, types.NamespacedName{Namespace: "default", Name: "dpg-orders-pooler"}, pooler); err != nil {
+		h.t.Fatal(err)
+	}
+	digest, _, _ := unstructured.NestedString(pooler.Object, "spec", "template", "metadata", "annotations", poolerCertificateAnnotation)
+	return digest
+}
+
+// TestPublicTLSSANExpansionWaitsAndRollsPgBouncer (w5/m1058): enabling the
+// pooler on a database that already serves its public certificate adds the
+// pooler's name. The primary keeps the certificate it serves, but nothing
+// reads Issued, and the reconcile keeps looking, until the Secret names the
+// pooler too; then PgBouncer rolls onto it.
+func TestPublicTLSSANExpansionWaitsAndRollsPgBouncer(t *testing.T) {
+	root, issue := testIssuer(t, publicTLSNow.Add(90*24*time.Hour))
+	h := newPublicTLSHarness(t, "letsencrypt-prod", publicTLSRoots(root))
+	db := h.database()
+	db.Spec.Pooler = false
+	if err := h.cl.Update(h.ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	h.servePubliclyTrusted(issue(publicNames[:1]))
+
+	db = h.database()
+	db.Spec.Pooler = true
+	if err := h.cl.Update(h.ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	requireIssuing := func(stage string) {
+		t.Helper()
+		h.reconcile()
+		if got := clusterCertificates(h.cluster())["serverTLSSecret"]; got != "dpg-orders-public-tls" {
+			t.Fatalf("%s: the primary stopped serving its certificate: %v", stage, got)
+		}
+		// The primary's clients still verify it, so they keep the Render URL.
+		h.requireStatus(appv1alpha1.DBExternalCertificatePubliclyTrusted, appv1alpha1.ReasonPublicCertificateIssuing)
+		c := apimeta.FindStatusCondition(h.database().Status.Conditions, appv1alpha1.ConditionPublicCertificateReady)
+		if c.Status != metav1.ConditionFalse || !strings.Contains(c.Message, publicNames[1]) {
+			t.Fatalf("%s: condition = %+v, want False naming %s", stage, c, publicNames[1])
+		}
+		if state := h.prepare(); !state.wired || state.requeue == 0 {
+			t.Fatalf("%s: state = %+v, want wired and looking again", stage, state)
+		}
+	}
+	h.reissue(false, nil)
+	requireIssuing("re-issuing")
+	stale := h.poolerCertificateDigest()
+	if stale == "" {
+		t.Fatal("the pooler carries no certificate digest")
+	}
+	// Ready for the new name set before the Secret shows it still waits.
+	h.reissue(true, nil)
+	requireIssuing("Ready with the old Secret")
+
+	h.reissue(true, issue(publicNames))
+	h.reconcile()
+	h.requireStatus(appv1alpha1.DBExternalCertificatePubliclyTrusted, appv1alpha1.ReasonPublicCertificateIssued)
+	if state := h.prepare(); !state.wired || state.requeue != 0 {
+		t.Fatalf("issued: state = %+v, want wired and settled", state)
+	}
+	fresh := h.poolerCertificateDigest()
+	if fresh == "" || fresh == stale {
+		t.Fatalf("pooler digest after the re-issue = %q (was %q): PgBouncer would keep the certificate without its name", fresh, stale)
+	}
+
+	// A renewal for the same names rolls PgBouncer too, and stays Issued.
+	h.reissue(true, issue(publicNames))
+	h.reconcile()
+	h.requireStatus(appv1alpha1.DBExternalCertificatePubliclyTrusted, appv1alpha1.ReasonPublicCertificateIssued)
+	if renewed := h.poolerCertificateDigest(); renewed == fresh {
+		t.Fatal("a renewal left PgBouncer on the previous certificate")
+	}
+}
+
+// TestPublicTLSSANExpansionWaitsBeforeFirstServing: a database that does not
+// serve the issued certificate yet keeps CNPG's, which names every host, until
+// the issued one names them all too.
+func TestPublicTLSSANExpansionWaitsBeforeFirstServing(t *testing.T) {
+	root, primaryOnly := issuedChain(t, publicNames[:1], publicTLSNow.Add(90*24*time.Hour))
+	h := newPublicTLSHarness(t, "letsencrypt-prod", publicTLSRoots(root))
+	h.reconcile()
+	h.markIssued(primaryOnly)
+	h.reconcile()
+	if certs := clusterCertificates(h.cluster()); certs["serverTLSSecret"] != nil || certs["serverAltDNSNames"] == nil {
+		t.Fatalf("a certificate without the pooler's name was wired: %v", certs)
+	}
+	h.requireStatus(appv1alpha1.DBExternalCertificatePending, appv1alpha1.ReasonPublicCertificateIssuing)
+	if state := h.prepare(); state.wired || state.requeue == 0 {
+		t.Fatalf("state = %+v, want unwired and looking again", state)
+	}
+}
+
+// TestPublicTLSWithdrawalWaitsForSuspendedReplicas (w5/m1058): turning public
+// access off on a suspended database leaves its replicas unsettled, yet they
+// must leave the public Secrets before those are deleted. The replica's spec
+// drops them at once, and the Secrets go only once CNPG observes that.
+func TestPublicTLSWithdrawalWaitsForSuspendedReplicas(t *testing.T) {
+	names := append(slices.Clone(publicNames), "dpg-orders-ro-a.db.example", "dpg-orders-rp-a.db.example")
+	root, tlsCrt := issuedChain(t, names, publicTLSNow.Add(90*24*time.Hour))
+	h := newPublicTLSHarness(t, "letsencrypt-prod", publicTLSRoots(root))
+	db := h.database()
+	db.Spec.StorageGB = 10
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
+	if err := h.cl.Update(h.ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	h.markIssued(tlsCrt)
+	h.reconcile()
+	// CNPG serves the primary, so the replica is cloned with its certificate.
+	primary := h.cluster()
+	_ = unstructured.SetNestedField(primary.Object, "dpg-orders-public-tls", "status", "certificates", "serverTLSSecret")
+	_ = unstructured.SetNestedField(primary.Object, int64(1), "status", "readyInstances")
+	_ = unstructured.SetNestedField(primary.Object, int64(18), "status", "pgDataImageInfo", "majorVersion")
+	if err := h.cl.Update(h.ctx, primary); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	replicaKey := types.NamespacedName{Namespace: "default", Name: appv1alpha1.ReadReplicaClusterName("dpg-orders", "a")}
+	replica := func() *unstructured.Unstructured {
+		t.Helper()
+		c := &unstructured.Unstructured{}
+		c.SetGroupVersionKind(cnpgClusterGVK)
+		if err := h.cl.Get(h.ctx, replicaKey, c); err != nil {
+			t.Fatalf("replica cluster: %v", err)
+		}
+		return c
+	}
+	if got := clusterCertificates(replica())["serverTLSSecret"]; got != "dpg-orders-public-tls" {
+		t.Fatalf("replica serves %v, want the primary's public certificate", got)
+	}
+	r := replica()
+	_ = unstructured.SetNestedField(r.Object, "dpg-orders-public-tls", "status", "certificates", "serverTLSSecret")
+	if err := h.cl.Update(h.ctx, r); err != nil {
+		t.Fatal(err)
+	}
+
+	db = h.database()
+	db.Spec.Suspended = true
+	db.Spec.Public = false
+	if err := h.cl.Update(h.ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	h.requireSecrets(true)
+	certs := clusterCertificates(replica())
+	if certs["serverTLSSecret"] != nil || certs["serverCASecret"] != "dpg-orders-ca" {
+		t.Fatalf("suspended replica certificates = %v, want CNPG's own, signed by the primary's CA", certs)
+	}
+	sources, _, _ := unstructured.NestedSlice(replica().Object, "spec", "externalClusters")
+	if got, _, _ := unstructured.NestedString(sources[0].(map[string]any), "sslRootCert", "name"); got != "dpg-orders-ca" {
+		t.Fatalf("suspended replica verifies the primary against %q, want dpg-orders-ca", got)
+	}
+
+	// The primary moved off it; the replica, as CNPG last saw it, has not.
+	h.cnpgObserves("dpg-orders-server")
+	h.reconcile()
+	h.requireSecrets(true)
+
+	r = replica()
+	_ = unstructured.SetNestedField(r.Object, "dpg-orders-ro-a-server", "status", "certificates", "serverTLSSecret")
+	if err := h.cl.Update(h.ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcile()
+	h.requireSecrets(false)
+	if got := h.database().Status.ExternalCertificate; got != "" {
+		t.Fatalf("externalCertificate after the withdrawal = %q, want empty", got)
 	}
 }

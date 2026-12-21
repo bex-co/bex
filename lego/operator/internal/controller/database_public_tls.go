@@ -23,6 +23,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -195,17 +196,40 @@ func (r *DatabaseReconciler) preparePublicTLS(ctx context.Context, db *appv1alph
 	if err := r.secretClient().Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: databasePublicTLSName(db)}, secret); err != nil {
 		return keep("CertificateSecretUnavailable", err)
 	}
-	roots, err := publicCertificateRoots(secret, names[0], r.PublicCertRoots, r.exportNow())
+	roots, missing, err := publicCertificateRoots(secret, names, r.PublicCertRoots, r.exportNow())
 	if err != nil {
 		// An expired or untrusted Secret must not stay served.
 		liveWired = false
 		return keep("CertificateUntrusted", err)
 	}
+	if len(missing) > 0 {
+		// Enabling the pooler or adding a replica re-issues the certificate
+		// with the new names. Until the Secret carries them it is not Issued,
+		// and the reconcile keeps looking, so the new Secret reaches PgBouncer
+		// (servedCertificateDigest). A Cluster already serving it keeps it, as
+		// its primary's clients still verify; one that is not waits, since
+		// CNPG's own certificate names every host.
+		reason, message := certificateIssuance(cert)
+		if reason == appv1alpha1.ReasonPublicCertificateIssuing {
+			message = "waiting for the publicly trusted certificate to name " + strings.Join(missing, ", ")
+		}
+		setPublicCertificateCondition(db, metav1.ConditionFalse, reason, message)
+		if !liveWired {
+			return state
+		}
+	}
 	if err := r.ensurePublicCASecret(ctx, db, roots); err != nil {
 		return keep("CASecretFailed", err)
 	}
 	state.wired = true
-	state.requeue = 0
+	if len(missing) > 0 {
+		return state
+	}
+	// Every name is served. A re-issue still in flight (a smaller name set)
+	// will write a new Secret, so the reconcile keeps looking for it.
+	if certificateReady(cert) {
+		state.requeue = 0
+	}
 	setPublicCertificateCondition(db, metav1.ConditionTrue, appv1alpha1.ReasonPublicCertificateIssued, "the external endpoints serve a publicly trusted certificate")
 	return state
 }
@@ -236,12 +260,13 @@ func certificateReady(cert *unstructured.Unstructured) bool {
 }
 
 // publicCertificateRoots verifies the issued kubernetes.io/tls Secret against
-// the trusted roots (nil = the system pool) for host and returns the PEM of
-// every root that anchors it, deduplicated and in a stable order. That bundle
-// is what CNPG's verify-ca replication and pooler connections trust.
-func publicCertificateRoots(secret *corev1.Secret, host string, roots *x509.CertPool, now time.Time) ([]byte, error) {
+// the trusted roots (nil = the system pool) for the primary's host, names[0],
+// and returns the PEM of every root that anchors it, deduplicated and in a
+// stable order, with the other names its certificate does not cover yet. That
+// bundle is what CNPG's verify-ca replication and pooler connections trust.
+func publicCertificateRoots(secret *corev1.Secret, names []string, roots *x509.CertPool, now time.Time) ([]byte, []string, error) {
 	if len(secret.Data[corev1.TLSPrivateKeyKey]) == 0 {
-		return nil, fmt.Errorf("secret %s has no private key", secret.Name)
+		return nil, nil, fmt.Errorf("secret %s has no private key", secret.Name)
 	}
 	var chain []*x509.Certificate
 	rest := secret.Data[corev1.TLSCertKey]
@@ -256,23 +281,29 @@ func publicCertificateRoots(secret *corev1.Secret, host string, roots *x509.Cert
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("secret %s: %w", secret.Name, err)
+			return nil, nil, fmt.Errorf("secret %s: %w", secret.Name, err)
 		}
 		chain = append(chain, cert)
 	}
 	if len(chain) == 0 {
-		return nil, fmt.Errorf("secret %s has no certificate", secret.Name)
+		return nil, nil, fmt.Errorf("secret %s has no certificate", secret.Name)
 	}
 	intermediates := x509.NewCertPool()
 	for _, cert := range chain[1:] {
 		intermediates.AddCert(cert)
 	}
 	chains, err := chain[0].Verify(x509.VerifyOptions{
-		DNSName: host, Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		DNSName: names[0], Roots: roots, Intermediates: intermediates, CurrentTime: now,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secret %s is not publicly trusted for %s: %w", secret.Name, host, err)
+		return nil, nil, fmt.Errorf("secret %s is not publicly trusted for %s: %w", secret.Name, names[0], err)
+	}
+	var missing []string
+	for _, name := range names[1:] {
+		if chain[0].VerifyHostname(name) != nil {
+			missing = append(missing, name)
+		}
 	}
 	var anchors []*x509.Certificate
 	for _, c := range chains {
@@ -285,10 +316,10 @@ func publicCertificateRoots(secret *corev1.Secret, host string, roots *x509.Cert
 	var out bytes.Buffer
 	for _, a := range anchors {
 		if err := pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: a.Raw}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), missing, nil
 }
 
 // ensurePublicCASecret writes the CA-only Secret CNPG's serverCASecret names.
@@ -335,7 +366,11 @@ func (r *DatabaseReconciler) settlePublicTLS(ctx context.Context, db *appv1alpha
 	if err := r.deletePublicCertificate(ctx, db); err != nil {
 		return 0, err
 	}
-	if clusterNamesPublicTLS(db, cluster, "status") {
+	inUse, err := r.publicTLSInUse(ctx, db, cluster)
+	if err != nil {
+		return 0, err
+	}
+	if inUse {
 		return publicTLSSettleRequeue, nil
 	}
 	if err := r.deletePublicTLSSecrets(ctx, db); err != nil {
@@ -343,6 +378,23 @@ func (r *DatabaseReconciler) settlePublicTLS(ctx context.Context, db *appv1alpha
 	}
 	db.Status.ExternalCertificate = ""
 	return 0, nil
+}
+
+// publicTLSInUse reports whether CNPG may still read the public Secrets: the
+// primary Cluster as CNPG last observed it (this pass wrote its spec without
+// them), or a read replica cluster's spec or status. A replica drops them a
+// pass later (reconcileReadReplicaCluster), suspended or not.
+func (r *DatabaseReconciler) publicTLSInUse(ctx context.Context, db *appv1alpha1.Database, primary *unstructured.Unstructured) (bool, error) {
+	if clusterNamesPublicTLS(db, primary, "status") {
+		return true, nil
+	}
+	replicas, err := r.listReadReplicaObjects(ctx, db, cnpgClusterGVK)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(replicas, func(replica unstructured.Unstructured) bool {
+		return clusterNamesPublicTLS(db, &replica, "spec") || clusterNamesPublicTLS(db, &replica, "status")
+	}), nil
 }
 
 // deletePublicCertificate deletes this Database's own Certificate, never a

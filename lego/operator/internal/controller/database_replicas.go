@@ -160,14 +160,7 @@ func readReplicaBasebackup(primary map[string]any) map[string]any {
 // CA, the one bex-api serves (serverCACertificate), naming the replica's
 // public hosts. Its direct Service is CNPG's, on the designated primary.
 func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary map[string]any, publicNames []string) map[string]any {
-	serverCA := db.Name + "-ca"
-	certificates := map[string]any{"serverCASecret": serverCA}
-	if tlsSecret, _, _ := unstructured.NestedString(primary, "certificates", "serverTLSSecret"); tlsSecret != "" {
-		serverCA, _, _ = unstructured.NestedString(primary, "certificates", "serverCASecret")
-		certificates = map[string]any{"serverTLSSecret": tlsSecret, "serverCASecret": serverCA}
-	} else if len(publicNames) > 0 {
-		certificates["serverAltDNSNames"] = stringsAsAny(publicNames)
-	}
+	certificates, serverCA := readReplicaCertificates(db, primary, publicNames)
 	replication := db.Name + "-replication"
 	connection := libpqParameters(clusterServiceHost(db), "streaming_replica", "postgres", "verify-ca")
 	// The external replica's sender reports this name in pg_stat_replication.
@@ -229,6 +222,45 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		spec["postgresql"] = postgresql
 	}
 	return spec
+}
+
+// readReplicaCertificates is a replica cluster's certificates stanza and the
+// CA its replication verifies the primary against: the primary's issued
+// public certificate while the primary serves it, or else one CNPG signs
+// with the primary's own CA, naming the replica's public hosts.
+func readReplicaCertificates(db *appv1alpha1.Database, primary map[string]any, publicNames []string) (certificates map[string]any, serverCA string) {
+	if tlsSecret, _, _ := unstructured.NestedString(primary, "certificates", "serverTLSSecret"); tlsSecret != "" {
+		serverCA, _, _ = unstructured.NestedString(primary, "certificates", "serverCASecret")
+		return map[string]any{"serverTLSSecret": tlsSecret, "serverCASecret": serverCA}, serverCA
+	}
+	serverCA = db.Name + "-ca"
+	certificates = map[string]any{"serverCASecret": serverCA}
+	if len(publicNames) > 0 {
+		certificates["serverAltDNSNames"] = stringsAsAny(publicNames)
+	}
+	return certificates, serverCA
+}
+
+// withdrawReplicaPublicTLS moves an unsettled replica's spec off the public
+// certificate its primary no longer serves. Everything else in the spec waits
+// for a settled primary, but the public Secrets are deleted only once no
+// cluster names them (settlePublicTLS), and a suspended database can stay
+// unsettled for weeks.
+func withdrawReplicaPublicTLS(db *appv1alpha1.Database, spec, primary map[string]any, publicNames []string) {
+	if served, _, _ := unstructured.NestedString(spec, "certificates", "serverTLSSecret"); served != databasePublicTLSName(db) {
+		return
+	}
+	if tlsSecret, _, _ := unstructured.NestedString(primary, "certificates", "serverTLSSecret"); tlsSecret != "" {
+		return
+	}
+	certificates, serverCA := readReplicaCertificates(db, primary, publicNames)
+	spec["certificates"] = certificates
+	sources, _ := spec["externalClusters"].([]any)
+	for _, raw := range sources {
+		if source, ok := raw.(map[string]any); ok && source["name"] == readReplicaSourceName {
+			_ = unstructured.SetNestedField(source, serverCA, "sslRootCert", "name")
+		}
+	}
 }
 
 // reconcileReadReplicas creates, updates and deletes the Database's replica
@@ -305,10 +337,9 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 			}
 		}
 	}
-	if !readReplicaStatusesStale(db, state.provisioned) {
-		return state, nil
-	}
-	// Remove what no declared replica owns any more.
+	// Remove what no declared replica owns any more, found by label and not
+	// through the saved statuses: a pass whose status write was lost after it
+	// created a replica left no status for it.
 	if err := r.pruneReadReplicaObjects(ctx, db, cnpgPoolerGVK, poolers); err != nil {
 		return state, fmt.Errorf("remove read replica pooler: %w", err)
 	}
@@ -316,25 +347,6 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 		return state, fmt.Errorf("remove read replica: %w", err)
 	}
 	return state, nil
-}
-
-// readReplicaStatusesStale reports whether the replica statuses the last pass
-// saved differ from what this spec asks for: another set of names, pooling or
-// provisioning. Only then can a replica's cluster or pooler be left over to
-// remove, so a database whose replicas are unchanged lists nothing. The
-// statuses are rewritten only after the removal succeeds
-// (updateExternalAddressStatus), so a failed one is retried.
-func readReplicaStatusesStale(db *appv1alpha1.Database, provisioned bool) bool {
-	if len(db.Status.ReadReplicaStatuses) != len(db.Spec.ReadReplicas) {
-		return true
-	}
-	for i, status := range db.Status.ReadReplicaStatuses {
-		if status.Name != db.Spec.ReadReplicas[i].Name || (status.InternalHost != "") != provisioned ||
-			(status.PoolerHost != "") != (provisioned && db.Spec.Pooler) {
-			return true
-		}
-	}
-	return false
 }
 
 // effectiveReplicaRestartedAt returns the newer of the primary-wide
@@ -404,11 +416,14 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 			return cluster, false, false, err
 		}
 		cluster.SetAnnotations(withEntry(cluster.GetAnnotations(), annotationReplicaMajor, src.major))
-	} else if spec, ok := cluster.Object["spec"].(map[string]any); ok && clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt) {
-		// Hibernating, resuming or restarting with an unsettled primary: the
-		// replica's instance starts from this spec while its primary resumes
-		// on the plan's figure, so it takes that figure now.
-		replicaServerConnections(cluster, spec, server, true)
+	} else if spec, ok := cluster.Object["spec"].(map[string]any); ok {
+		if clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt) {
+			// Hibernating, resuming or restarting with an unsettled primary:
+			// the replica's instance starts from this spec while its primary
+			// resumes on the plan's figure, so it takes that figure now.
+			replicaServerConnections(cluster, spec, server, true)
+		}
+		withdrawReplicaPublicTLS(db, spec, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))
 	}
 	setLifecycleAnnotations(cluster, db.Spec.Suspended, restartedAt)
 	cluster.SetLabels(withEntry(cluster.GetLabels(), labelReadReplicaOf, db.Name))
@@ -456,13 +471,8 @@ func (r *DatabaseReconciler) pruneReadReplicaObjects(ctx context.Context, db *ap
 }
 
 // listReadReplicaObjects lists the replica objects of gvk the Database
-// controls. Only a database that has or had replicas can own one, so the
-// others list nothing: a removed replica stays in the saved statuses until
-// its objects are gone (readReplicaStatusesStale).
+// controls, from the manager's cache.
 func (r *DatabaseReconciler) listReadReplicaObjects(ctx context.Context, db *appv1alpha1.Database, gvk schema.GroupVersionKind) ([]unstructured.Unstructured, error) {
-	if len(db.Spec.ReadReplicas) == 0 && len(db.Status.ReadReplicaStatuses) == 0 {
-		return nil, nil
-	}
 	return listControlledObjects(ctx, r.Client, db, gvk, client.MatchingLabels{labelReadReplicaOf: db.Name})
 }
 
