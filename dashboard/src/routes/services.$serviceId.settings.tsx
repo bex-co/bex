@@ -308,7 +308,11 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             rootDir={service.repo ? (service.rootDir ?? null) : null}
             preDeployCommand={service.preDeployCommand ?? null}
             showPreDeployCommand={!staticSite}
-            freePlan={service.plan === "free"}
+            freePlan={
+              service.plan == null ||
+              service.plan === "" ||
+              service.plan === "free"
+            }
             showCommand={!staticSite}
             autoDeploy={autoDeploy}
             live={hasServed(service)}

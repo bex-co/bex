@@ -1429,6 +1429,9 @@ describe("ServiceSettingsPage", () => {
   it("gives an image-backed service the repo Deploy card, without Auto-Deploy", async () => {
     serverState.service = svc({
       repo: null,
+      // Paid, so the commands are editable; the fixture's null plan is an
+      // untiered service, whose Pre-Deploy row locks (see below).
+      plan: "starter",
       preDeployCommand: "npm run migrate",
     });
     renderSettings();
@@ -2838,6 +2841,60 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
       expect(
         container.querySelector('[data-skeleton-region="deploy"]'),
       ).not.toHaveTextContent(/paid/i);
+    },
+  );
+});
+
+// An untiered service is not paid either: bex-api's PaidPlan refuses its
+// Pre-Deploy command exactly as Free's ("An empty tier is the free tier"),
+// so Settings gates the row for both spellings of the omitted plan — null
+// (GraphQL) and "" (bex-api's REST spelling) — in the page and its frame.
+describe("An untiered web service's Pre-Deploy Command (w1/m1126)", () => {
+  const REPO = {
+    repo: "https://github.com/acme/app",
+    branch: "main",
+    runtime: "node",
+    builder: "native",
+  };
+
+  it.each([
+    ["graphql-null", null],
+    ["rest-empty", ""],
+  ])(
+    "locks Pre-Deploy on an untiered (%s) service, page and frame alike",
+    async (_, plan) => {
+      const service = svc({ plan, ...REPO });
+      serverState.service = service;
+      const page = renderSettings();
+      await screen.findByText("Maintenance Mode", {
+        selector: '[data-slot="card-title"]',
+      });
+
+      const deploy = document.getElementById("deploy") as HTMLElement;
+      expect(
+        within(deploy).getByRole("button", { name: "Gated feature" }),
+      ).toBeInTheDocument();
+      expect(
+        within(deploy).queryByRole("button", {
+          name: "Edit Pre-Deploy Command",
+        }),
+      ).toBeNull();
+      page.unmount();
+
+      const { container } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      // The frame's rows are aria-hidden reserves: a locked row draws the
+      // touch spacer where its pencil skeleton would sit.
+      const frameRow = [
+        ...container.querySelectorAll<HTMLElement>(
+          '[data-skeleton-region="deploy"] [data-skeleton-row="editable-field"]',
+        ),
+      ].find((row) => row.textContent?.includes("Pre-Deploy Command"));
+      expect(frameRow).toBeDefined();
+      expect(
+        frameRow?.querySelector('[data-touch-spacer]'),
+      ).not.toBeNull();
     },
   );
 });
