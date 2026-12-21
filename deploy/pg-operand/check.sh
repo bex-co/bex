@@ -151,6 +151,12 @@ refused other appdb "CREATE EXTENSION ${admitted%%,*}" "restricted to the databa
 # pgaudit refuses to load anywhere but shared_preload_libraries, so it is in
 # the image's preload from the start.
 case ",$(super 'SHOW shared_preload_libraries' | tr -d ' ')," in *,pgaudit,*) ;; *) fail "pgaudit is not preloaded" ;; esac
+# From 15 the WAL compresses with lz4 (config.sh), which a server built
+# without lz4 refuses at its start; 13 and 14 keep PostgreSQL's off (w6/293).
+wal_compression=off
+if [ "$major" -ge 15 ]; then wal_compression=lz4; fi
+shown="$(super 'SHOW wal_compression')"
+[ "$shown" = "$wal_compression" ] || fail "wal_compression = '${shown}', want '${wal_compression}'"
 
 # wal2json is an output plugin, not an extension: a role with REPLICATION
 # reads a database's changes through a logical slot.

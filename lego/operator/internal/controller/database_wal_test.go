@@ -130,7 +130,7 @@ func TestDeclaredWALSizesGiveWayToTheStorages(t *testing.T) {
 		}
 	}
 	for name := range params {
-		if folded := strings.ToLower(strings.TrimSpace(name)); walSizeParameter(folded) && name != folded {
+		if folded := strings.ToLower(strings.TrimSpace(name)); walParameter(folded) && name != folded {
 			t.Errorf("declared %q reached postgresql.conf beside the operator's %s", name, folded)
 		}
 	}
@@ -206,5 +206,111 @@ func TestWALSizesLeaveSlotsAlone(t *testing.T) {
 	plain := cnpgClusterSpec(clusterParams{plan: tiers.Postgres.Resolve("pro-4gb"), storageGB: 10, highAvailability: true})
 	if _, found, _ := unstructured.NestedFieldNoCopy(plain, "replicationSlots"); found {
 		t.Error("an HA Cluster sets replicationSlots; CloudNativePG's default keeps HA slots on")
+	}
+}
+
+// walCompression is the wal_compression a projected Cluster sets, "" when it
+// sets none and PostgreSQL's off holds.
+func walCompression(spec map[string]any) any {
+	value, set := serverParameters(spec)[paramWALCompression]
+	if !set {
+		return ""
+	}
+	return value
+}
+
+// TestWALCompressesWithLZ4From15 pins the value per major: lz4 on 15 and
+// later, as Render sets it, and nothing on 13 and 14, whose servers know only
+// on and off and stop at a start given lz4 (w6/293). A new database without a
+// version is created on the default major, and an existing one whose major is
+// unknown sets nothing.
+func TestWALCompressesWithLZ4From15(t *testing.T) {
+	plan := tiers.Postgres.Resolve("basic-1gb")
+	for _, version := range permittedPostgresVersions(t) {
+		want := any("")
+		if mustAtoi(t, version) >= 15 {
+			want = "lz4"
+		}
+		if got := walCompression(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: version})); got != want {
+			t.Errorf("PostgreSQL %s: wal_compression %#v, want %#v", version, got, want)
+		}
+		running := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, runningVersion: version, dataVersion: version})
+		if got := walCompression(running); got != want {
+			t.Errorf("unversioned database running %s: wal_compression %#v, want %#v", version, got, want)
+		}
+	}
+	if got := walCompression(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, creating: true})); got != "lz4" {
+		t.Errorf("new database on the default %s: wal_compression %#v, want lz4", appv1alpha1.DefaultPostgresVersion, got)
+	}
+	if got := walCompression(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1})); got != "" {
+		t.Errorf("existing database of unknown major: wal_compression %#v, want none", got)
+	}
+}
+
+// An in-place upgrade from 13 or 14 keeps the WAL uncompressed until
+// pg_upgrade has moved the data directory: CNPG's upgrade Job starts the old
+// server with the Cluster's settings, and lz4 would stop it. From then on the
+// target's lz4 holds, before its instance is ready, so the instance starts
+// with it and takes no reload after. An upgrade from 15 or later compresses
+// throughout.
+func TestWALCompressionWaitsForAnUpgradeFrom14(t *testing.T) {
+	plan := tiers.Postgres.Resolve("basic-1gb")
+	project := func(version, data, running string) any {
+		return walCompression(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: version,
+			dataVersion: data, runningVersion: running, dbname: "app", owner: "app"}))
+	}
+	for _, tc := range []struct {
+		source, target    string
+		pending, upgraded any
+	}{
+		{"13", "17", "", "lz4"},
+		{"14", "15", "", "lz4"},
+		{"14", "18", "", "lz4"},
+		{"15", "18", "lz4", "lz4"},
+		{"16", "17", "lz4", "lz4"},
+	} {
+		if got := project(tc.target, tc.source, tc.source); got != tc.pending {
+			t.Errorf("%s → %s pending: wal_compression %#v, want %#v", tc.source, tc.target, got, tc.pending)
+		}
+		// A Cluster that has not reported its data directory falls back to
+		// the major the Database recorded.
+		if got := project(tc.target, "", tc.source); got != tc.pending {
+			t.Errorf("%s → %s, data major unreported: wal_compression %#v, want %#v", tc.source, tc.target, got, tc.pending)
+		}
+		if got := project(tc.target, tc.target, tc.source); got != tc.upgraded {
+			t.Errorf("%s → %s after pg_upgrade: wal_compression %#v, want %#v", tc.source, tc.target, got, tc.upgraded)
+		}
+		if got := project(tc.target, tc.target, tc.target); got != "lz4" {
+			t.Errorf("%s → %s done: wal_compression %#v, want lz4", tc.source, tc.target, got)
+		}
+	}
+}
+
+// wal_compression is the platform's: a legacy declared value of any spelling
+// gives way to lz4 on 15 and later, and to PostgreSQL's off on 13 and 14, as
+// Render's 13 and 14 databases run it. A read replica copies its primary's.
+func TestDeclaredWALCompressionGivesWayToThePlatforms(t *testing.T) {
+	declared := map[string]string{"wal_compression": "pglz", " WAL_Compression ": "on", "work_mem": "8MB"}
+	for version, want := range map[string]any{"14": "", "17": "lz4"} {
+		spec := cnpgClusterSpec(clusterParams{plan: tiers.Postgres.Resolve("free"), storageGB: 1, version: version, parameters: declared})
+		if got := walCompression(spec); got != want {
+			t.Errorf("PostgreSQL %s: wal_compression %#v, want %#v", version, got, want)
+		}
+		params := serverParameters(spec)
+		for name := range params {
+			if folded := strings.ToLower(strings.TrimSpace(name)); folded == paramWALCompression && name != folded {
+				t.Errorf("PostgreSQL %s: declared %q reached postgresql.conf beside the operator's", version, name)
+			}
+		}
+		if params["work_mem"] != "8MB" {
+			t.Errorf("PostgreSQL %s: declared work_mem dropped with wal_compression: %v", version, params)
+		}
+	}
+
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+	primary, _, _ := unstructured.NestedMap(replicaPrimary(t, db, 1, 18).Object, "spec")
+	if got := walCompression(readReplicaClusterSpec(db, "a", primary, nil)); got != "lz4" {
+		t.Errorf("read replica of an 18 primary: wal_compression %#v, want lz4", got)
 	}
 }

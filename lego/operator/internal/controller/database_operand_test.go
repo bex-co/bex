@@ -146,6 +146,12 @@ func TestCheckShConfiguresTheProjectedSettings(t *testing.T) {
 				preloads = append(preloads, lib.(string))
 			}
 			want["shared_preload_libraries"] = strings.Join(preloads, ",")
+			// The gate proves the operand starts with the WAL compression
+			// every Cluster of the major runs.
+			cluster := cnpgClusterSpec(clusterParams{version: version, plan: plan, storageGB: 1, owner: "app"})
+			if compression, set := serverParameters(cluster)[paramWALCompression]; set {
+				want[paramWALCompression] = compression
+			}
 			if !maps.Equal(got, want) {
 				t.Errorf("gate settings = %v; want actual Free projection %v", got, want)
 			}

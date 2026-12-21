@@ -37,6 +37,9 @@ EOF
 fi
 # PostgreSQL 13 has no output_plugin_libraries; 14+ refuse wal2json without it.
 if test "$major" -ge 14; then echo "output_plugin_libraries = 'pgoutput,test_decoding,wal2json'"; fi
+# The WAL compresses with lz4 from 15, as Render's does (database_wal.go
+# walCompressionParameters); 13 and 14 know only on and off, and keep off.
+if test "$major" -ge 15; then echo "wal_compression = 'lz4'"; fi
 if test "$duckdb" = 1; then
   memory=$((memory_mb / 8))
   if test "$memory" -lt 1; then memory=1; fi

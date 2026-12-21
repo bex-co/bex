@@ -60,7 +60,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `temp_buffers` | 8 MB | configuration file | — | 8 MB | — |
 | `TimeZone` | UTC | database | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
 | `unix_socket_permissions` | 0777 | configuration file | — | 0777 | — |
-| `wal_compression` | lz4 | configuration file | off (`default`) | off | [w6/293](../../.pm/w6/293.md) |
+| `wal_compression` | lz4 | configuration file | off (`default`) | off; lz4 on 15 and later since [w6/293](../../.pm/w6/done/293.md) | — |
 | `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/295.md) |
 | `wal_receiver_status_interval` | 10 s | configuration file | — | 10 s | — |
 | `work_mem` | 1654 kB | configuration file | — | 4 MB | [w6/310](../../.pm/w6/310.md) |
@@ -80,7 +80,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 
 ## What the settings show
 
-- **Render changed one setting between the captures.** `wal_compression` read `off` from PostgreSQL's default on 2026-12-01 and `lz4` from the configuration file on 2026-12-21, after a minor update from 17.9 to 17.12. This is the change Render's `postgresql-upgrading` page announced on 2026-12-14 (w6/293). Every other setting the first capture read is unchanged.
+- **Render changed one setting between the captures.** `wal_compression` read `off` from PostgreSQL's default on 2026-12-01 and `lz4` from the configuration file on 2026-12-21, after a minor update from 17.9 to 17.12. This is the change Render's `postgresql-upgrading` page announced on 2026-12-14 and no longer stated on 2026-12-21. Every other setting the first capture read is unchanged. bex sets `lz4` on 15 and later since w6/293 ([ADR009 § WAL compression is lz4 from PostgreSQL 15](../ADR009-postgresql-management.md#wal-compression-is-lz4-from-postgresql-15-w6293)).
 - **A tenant can hold the plan's 100 connections.** `superuser_reserved_connections` is PostgreSQL's 3 and `reserved_connections` 0, so `max_connections` 103 is the 100 Render sells plus the 3 a superuser keeps (w6/m1152).
 - **The memory settings are fractions of the plan's 256 MB.** `shared_buffers` is a quarter, `effective_cache_size` three quarters and `maintenance_work_mem` a sixteenth. `work_mem`'s 1654 kB follows no ratio read here. Whether they follow the plan or are fixed cannot be read from one plan.
 - **Parallel query is off.** `max_parallel_workers_per_gather`, `max_parallel_workers` and `max_parallel_maintenance_workers` are 1, and `max_worker_processes` is PostgreSQL's 8.

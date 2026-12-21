@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/bex-co/bex/lego/types/tiers"
 )
@@ -80,11 +81,33 @@ func walSizeParameters(storageGB int32) map[string]any {
 	}
 }
 
-// walSizeParameter reports whether name, already folded to lower case, is
-// one of the WAL sizes the operator sets: a legacy declared value of any
-// spelling gives way to it.
-func walSizeParameter(name string) bool {
-	return name == paramWALKeepSize || name == paramMaxWALSize || name == paramMinWALSize
+// walParameter reports whether name, already folded to lower case, is one
+// of the WAL settings the operator owns, the sizes and the compression: a
+// legacy declared value of any spelling gives way to it.
+func walParameter(name string) bool {
+	return name == paramWALKeepSize || name == paramMaxWALSize || name == paramMinWALSize || name == paramWALCompression
+}
+
+// The WAL compresses its full-page images with lz4 on PostgreSQL 15 and
+// later, as Render's does (w6/293): its 17.12 reference database reads lz4
+// from the configuration file (docs/render-artifacts/postgres-wal-settings.md,
+// 2026-12-21), as render.com/docs/postgresql-upgrading said on 2026-12-14.
+// 13 and 14 keep PostgreSQL's off, as Render's do: their wal_compression is
+// on or off, and a server given lz4 does not start. The setting reloads
+// without a restart, so a running database takes it on its next reconcile.
+const (
+	paramWALCompression    = "wal_compression"
+	walCompressionMethod   = "lz4"
+	walCompressionMinMajor = 15
+)
+
+// walCompressionParameters is the WAL compression a server of major runs:
+// nothing below 15, or for an unknown major, where PostgreSQL's off holds.
+func walCompressionParameters(major string) map[string]any {
+	if n, _ := strconv.Atoi(major); n < walCompressionMinMajor {
+		return nil
+	}
+	return map[string]any{paramWALCompression: walCompressionMethod}
 }
 
 func megabytes(mb int64) string { return fmt.Sprintf("%dMB", mb) }

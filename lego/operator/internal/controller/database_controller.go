@@ -736,7 +736,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 			"topologyKey":           "kubernetes.io/hostname",
 		}
 	}
-	image, bexOperand, extensionsMajor := clusterOperand(p)
+	image, bexOperand, settingsMajor := clusterOperand(p)
 	if image != "" {
 		spec["imageName"] = image
 	}
@@ -808,7 +808,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))
-		if name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walSizeParameter(name) && !logicalReplicationParameter(p, name) {
+		if name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name) {
 			pgParams[k] = v
 			delete(logDefaults, name)
 		}
@@ -835,6 +835,13 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// of any spelling is dropped above; all three reload, and a storage
 	// increase moves them on the reconcile that writes the new size.
 	maps.Copy(pgParams, walSizeParameters(p.storageGB))
+	// lz4 WAL compression (walCompressionParameters, w6/293) follows the
+	// major whose settings the Cluster carries, as the operand's do: a 13 or
+	// 14 data directory waiting on an in-place upgrade keeps it off, since the
+	// old server CNPG's upgrade Job starts refuses lz4, and the target's
+	// settings take it once pg_upgrade has moved the data directory. A legacy
+	// declared value of any spelling is dropped above.
+	maps.Copy(pgParams, walCompressionParameters(settingsMajor))
 	// A publisher's replication slots may hold back at most a share of the
 	// disk (slotWALKeepSize); the merge above drops a legacy declared value of
 	// any spelling while it publishes. It is reloadable, and without a
@@ -852,7 +859,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// exist and the server would not start. While a major upgrade is pending
 	// that is the source's operand, not the target image's (pendingUpgradeSource).
 	if bexOperand {
-		extension, libraries := operandExtensionSettings(p, extensionsMajor)
+		extension, libraries := operandExtensionSettings(p, settingsMajor)
 		maps.Copy(pgParams, extension)
 		preload = append(preload, libraries...)
 	}
@@ -2398,12 +2405,13 @@ func (r *DatabaseReconciler) settleMajorUpgradePending(ctx context.Context, db *
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
-// clusterOperand resolves a Cluster's serving image, and whether its
-// extension settings are a bex operand's and for which major. The CRD enum is
-// closed and every permitted major has a reviewed multi-arch digest (an
-// adopted bex operand, else the upstream pin). A mutable major tag would let a
-// registry retag silently replace the tenant's database runtime.
-func clusterOperand(p clusterParams) (image string, bexOperand bool, extensionsMajor string) {
+// clusterOperand resolves a Cluster's serving image, whether its extension
+// settings are a bex operand's, and the major whose server settings it
+// carries: the data directory's while a major upgrade is pending. The CRD
+// enum is closed and every permitted major has a reviewed multi-arch digest
+// (an adopted bex operand, else the upstream pin). A mutable major tag would
+// let a registry retag silently replace the tenant's database runtime.
+func clusterOperand(p clusterParams) (image string, bexOperand bool, settingsMajor string) {
 	if p.version != "" {
 		image, bexOperand = cnpgOperandImage(p.version)
 		if source, pending := pendingUpgradeSource(p); pending {
@@ -2412,9 +2420,9 @@ func clusterOperand(p clusterParams) (image string, bexOperand bool, extensionsM
 		}
 		return image, bexOperand, p.version
 	}
-	image, extensionsMajor = unversionedOperandImage(p.runningVersion, p.creating)
+	image, settingsMajor = unversionedOperandImage(p.runningVersion, p.creating)
 	if image != "" || p.creating {
-		return image, image != "", extensionsMajor
+		return image, image != "", settingsMajor
 	}
 	// Omitting imageName withdraws a previously projected pin and can cause
 	// admission to choose a different major. Preserve live intent until this
@@ -2422,7 +2430,7 @@ func clusterOperand(p clusterParams) (image string, bexOperand bool, extensionsM
 	if major := adoptedOperandMajor(p.currentImage); major != "" {
 		return p.currentImage, true, major
 	}
-	return p.currentImage, false, extensionsMajor
+	return p.currentImage, false, settingsMajor
 }
 
 // pendingUpgradeSource is the major a versioned Database's data directory
