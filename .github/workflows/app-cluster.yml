@@ -337,6 +337,13 @@ jobs:
       # policy redirects a group sandbox's TCP 443 to such a listener in
       # cilium-envoy, which tunnels it to the credential broker, so a client that
       # ignores HTTPS_PROXY still gets its brokered credential (w4/m1208, ADR122 D6).
+      # rollOutCiliumPods and operator.rollOutPods stamp cilium-config's checksum
+      # on the agent and operator templates, so a flag that changes only the
+      # ConfigMap rolls them. Without it the envoyConfig.enabled upgrade of
+      # c1a744c0a6 (2026-12-21) changed the ConfigMap and restarted nothing: the
+      # operator never registered the Envoy config CRDs, the agents kept the old
+      # config, and any agent started later would have read the new config and
+      # waited for CRDs that did not exist (w4/m1208).
       - name: install Cilium (CNI)
         run: |
           # devices/direct-routing-device pinned to the CAPH private interface
@@ -372,6 +379,8 @@ jobs:
             --set bpf.hostLegacyRouting=true \
             --set l7Proxy=true \
             --set envoyConfig.enabled=true \
+            --set rollOutCiliumPods=true \
+            --set operator.rollOutPods=true \
             --set devices=enp7s0 \
             --set extraConfig.direct-routing-device=enp7s0 \
             --set 'operator.nodeSelector.node-role\.kubernetes\.io/control-plane='
@@ -385,8 +394,8 @@ jobs:
       - name: wait for the Cilium roll
         run: |
           set -o pipefail
-          for r in ds/cilium ds/cilium-envoy deploy/cilium-operator; do
-            kubectl -n kube-system rollout status "$r" --timeout=20m
+          for r in deploy/cilium-operator ds/cilium ds/cilium-envoy; do
+            kubectl -n kube-system rollout status "$r" --timeout=45m
           done
           kubectl -n kube-system get ds cilium cilium-envoy
           envoy_config=$(kubectl -n kube-system get configmap cilium-config -o jsonpath='{.data.enable-envoy-config}')

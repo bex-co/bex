@@ -2541,10 +2541,11 @@ if [ -f "$EGRESS" ]; then
     grep -qF -- '--set envoyConfig.enabled=true' "$cilium_install" \
       || { echo "FAIL: $cilium_install must install Cilium with envoyConfig.enabled=true (the sandbox credential broker's transparent listener, w4/m1208)" >&2; fail=1; }
   done
-  # helm upgrade returns before the agents roll: production's install watches
-  # cilium and cilium-envoy to Ready and checks that the agents read Envoy
-  # configs (w4/m1208 t003).
-  for roll_check in 'rollout status "$r"' 'ds/cilium ds/cilium-envoy' '{.data.enable-envoy-config}' 'test "$envoy_config" = true'; do
+  # helm upgrade returns before the agents roll, and rolls them at all only when
+  # cilium-config's checksum is on their templates: production's install
+  # stamps it, watches the operator, cilium and cilium-envoy to Ready and
+  # checks that the agents read Envoy configs (w4/m1208/t003).
+  for roll_check in '--set rollOutCiliumPods=true' '--set operator.rollOutPods=true' 'rollout status "$r"' 'deploy/cilium-operator ds/cilium ds/cilium-envoy' '{.data.enable-envoy-config}' 'test "$envoy_config" = true'; do
     grep -qF -- "$roll_check" .github/workflows/app-cluster.yml \
       || { echo "FAIL: .github/workflows/app-cluster.yml must watch the Cilium roll (cilium, cilium-envoy) and check enable-envoy-config after the install; missing: $roll_check (w4/m1208)" >&2; fail=1; }
   done
