@@ -973,8 +973,8 @@ func (s *Service) domainView(ctx context.Context, app *appv1alpha1.App, host, pl
 		ChallengeRecord:    s.challengeRecordFor(app, host),
 		EdgeAddresses:      s.edgeAddressesFor(dtype),
 	}
-	if !app.CreationTimestamp.IsZero() {
-		view.CreatedAt = app.CreationTimestamp.UTC().Format(time.RFC3339Nano)
+	if at := core.CreatedAt(app); !at.IsZero() {
+		view.CreatedAt = at.UTC().Format(time.RFC3339Nano)
 	}
 	if !certVerified {
 		view.CertificateReason = domainCertificateReason(ctx, s.Client, app, s.BaseDomain, host)

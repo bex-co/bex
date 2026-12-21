@@ -757,7 +757,7 @@ var unavailableReasons = map[string]string{
 }
 
 func pgView(d *appv1alpha1.Database) PostgresView {
-	created := rfc3339(d.CreationTimestamp)
+	created := rfc3339(core.CreatedAt(d))
 	dbn := d.Spec.EffectiveDatabaseName(d.Name)
 	dbUser := d.Spec.EffectiveDatabaseUser(d.Name)
 	replicas := readReplicaViews(d)

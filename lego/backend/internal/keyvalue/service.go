@@ -373,8 +373,8 @@ func markRestartFree(before, after *appv1alpha1.KeyValue) {
 
 func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 	created := ""
-	if !kv.CreationTimestamp.IsZero() {
-		created = kv.CreationTimestamp.UTC().Format(time.RFC3339)
+	if at := core.CreatedAt(kv); !at.IsZero() {
+		created = at.UTC().Format(time.RFC3339)
 	}
 	status := kvStatus(kv)
 	// Suspension outranks readiness so status matches Render's databaseStatus

@@ -326,9 +326,10 @@ func Touch(obj metav1.Object, now time.Time) {
 // update. An object with neither source returns empty instead of copying
 // creationTimestamp into a fake update time.
 //
-// It is never earlier than the object's creationTimestamp: a create stamps
-// bex-api's nanosecond clock before the write, and the API server keeps
-// creation to the whole second, so the two can cross (w4/579).
+// It is never earlier than the object's creation (core.CreatedAt): a create
+// stamps bex-api's nanosecond clock before the write, and the API server keeps
+// creation to the whole second, so the two can cross (w4/579). A restored CR's
+// fresh creationTimestamp does not count as an update (w8-routine/467).
 func UpdatedAt(obj metav1.Object) string {
 	if raw := obj.GetAnnotations()[UpdatedAtAnnotation]; raw != "" {
 		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
@@ -350,9 +351,9 @@ func UpdatedAt(obj metav1.Object) string {
 	return notBeforeCreation(obj, latest)
 }
 
-// notBeforeCreation formats t, or obj's creationTimestamp when t is earlier.
+// notBeforeCreation formats t, or obj's creation when t is earlier.
 func notBeforeCreation(obj metav1.Object, t time.Time) string {
-	if created := obj.GetCreationTimestamp().Time; t.Before(created) {
+	if created := core.CreatedAt(obj); t.Before(created) {
 		t = created
 	}
 	return t.UTC().Format(time.RFC3339Nano)

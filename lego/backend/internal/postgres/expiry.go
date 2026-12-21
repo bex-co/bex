@@ -39,8 +39,10 @@ import (
 // one source of truth.
 
 const (
-	// annotationFreeSince restarts the free clock when a paid database is
-	// changed to free. Absent, the clock starts at the CR's creation.
+	// annotationFreeSince is the free clock's start when it is not the
+	// database's creation: a paid database changed to free, or a database whose
+	// clock started before freeClockFromID. Absent, the clock starts at the
+	// database's creation (core.CreatedAt).
 	annotationFreeSince = "app.bex.co/free-since"
 	// annotationFreeExpiry records the last stage the sweeper claimed, as
 	// "<stage>@<expiresAt>", so a restarted clock starts its stages again.
@@ -60,6 +62,17 @@ const (
 // FreeExpiryRollout clamps the free clock's start, so a database created
 // before expiry existed is not expired earlier than this date + 30 days.
 var FreeExpiryRollout = time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
+
+// freeClockFromID is when the free clock began to start at a database's
+// creation as its id records it (core.CreatedAt), so a restore, which gives a
+// CR a fresh creationTimestamp, no longer restarts it. A CR created before
+// then keeps the clock it has always read, its creationTimestamp: the
+// 2026-12-18 rebuild re-created every Database, and returning those to their
+// ids' creation + 30 days would expire and delete many at once, unwarned,
+// since the sweeper collapses stages that came due together. The sweeper
+// records that start as free-since (pinFreeClock), so a later restore keeps
+// it too (w8-routine/467).
+var freeClockFromID = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 
 // freeExpiryStage is a step of the lifecycle, in the order the sweeper takes
 // them.
@@ -104,6 +117,9 @@ func FreeExpiresAt(d *appv1alpha1.Database) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	start := d.CreationTimestamp.UTC()
+	if !start.Before(freeClockFromID) {
+		start = core.CreatedAt(d).UTC()
+	}
 	if since, err := time.Parse(time.RFC3339, d.Annotations[annotationFreeSince]); err == nil {
 		start = since.UTC()
 	} else if d.CreationTimestamp.IsZero() {
@@ -225,11 +241,31 @@ func (w *FreeExpirySweeper) SweepOnce(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := w.advance(ctx, &list.Items[i]); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", list.Items[i].Name, err))
+		d := &list.Items[i]
+		if err := w.pinFreeClock(ctx, d); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", d.Name, err))
+		}
+		if err := w.advance(ctx, d); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", d.Name, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// pinFreeClock records the clock start of a free database created before
+// freeClockFromID as its free-since, so the expiry it reads survives a restore
+// that gives its CR a fresh creationTimestamp. A conflict leaves it for the
+// next sweep.
+func (w *FreeExpirySweeper) pinFreeClock(ctx context.Context, d *appv1alpha1.Database) error {
+	if !isFreePlan(d.Spec.Plan) || !d.DeletionTimestamp.IsZero() || d.Annotations[annotationFreeSince] != "" ||
+		d.CreationTimestamp.IsZero() || !d.CreationTimestamp.Time.Before(freeClockFromID) {
+		return nil
+	}
+	metav1.SetMetaDataAnnotation(&d.ObjectMeta, annotationFreeSince, d.CreationTimestamp.UTC().Format(time.RFC3339))
+	if err := w.Service.Client.Update(ctx, d); err != nil && !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
 }
 
 // advance claims and performs the stage d has reached. Stages that came due

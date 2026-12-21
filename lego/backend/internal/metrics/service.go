@@ -788,7 +788,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	// the creation moved the whole grid, so a service younger than one step
 	// had no point at all and charted "No data" (w4/484). Points before the
 	// creation are dropped from the result instead.
-	created := core.AppNotBefore(app)
+	created := core.CreatedAt(app)
 	if q.Start.Before(created) && !created.Before(q.End) {
 		return []MetricSeries{}, nil
 	}
@@ -1268,7 +1268,7 @@ func (s *Service) rangedResourceSeries(ctx context.Context, q MetricQuery, app *
 		// than pinning the shared namespace (which the migration emptied of pods).
 		Namespace:  app.Namespace,
 		App:        app.Name,
-		NotBefore:  core.AppNotBefore(app),
+		NotBefore:  core.CreatedAt(app),
 		Metric:     metric,
 		Start:      q.Start,
 		End:        q.End,
@@ -1758,7 +1758,7 @@ func (s *Service) egressTarget(ctx context.Context, resource string, since time.
 		specs:       egressquery.App(resourceID, routers, app.Spec.Type != appv1alpha1.TypeStaticSite),
 		resourceID:  resourceID,
 		workspaceID: app.Labels[core.LabelTenant],
-		notBefore:   core.AppNotBefore(app),
+		notBefore:   core.CreatedAt(app),
 	}, nil
 }
 
@@ -2028,7 +2028,7 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 				namespace: app.Namespace, name: app.Name,
 				resourceID: appResourceID(app, raw),
 				tenant:     app.Labels[core.LabelTenant],
-				notBefore:  core.AppNotBefore(app),
+				notBefore:  core.CreatedAt(app),
 				app:        app,
 			}
 		}
@@ -2301,7 +2301,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	}
 	perApp := make([][]string, 0, len(resolved))
 	for _, app := range resolved {
-		clampedStart, kept, err := s.filterResourceWindow(ctx, app.Labels[core.LabelTenant], core.AppNotBefore(app), q.Start, q.End)
+		clampedStart, kept, err := s.filterResourceWindow(ctx, app.Labels[core.LabelTenant], core.CreatedAt(app), q.Start, q.End)
 		if err != nil {
 			return nil, err
 		}

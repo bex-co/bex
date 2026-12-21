@@ -111,9 +111,9 @@ func TestQueryLogsReadsOnlyTheCurrentIncarnation(t *testing.T) {
 		t.Errorf("Loki query = %s, want it scoped to %s", q, newWebID)
 	}
 	// The start is the later of the caller's and the App's floor
-	// (core.AppNotBefore: the earlier of the CR's creation and the id's mint).
+	// (core.CreatedAt: the earlier of the CR's creation and the id's mint).
 	start, err := strconv.ParseInt(f.lastValues.Get("start"), 10, 64)
-	want := core.AppNotBefore(app)
+	want := core.CreatedAt(app)
 	if since := created.Add(-time.Hour); since.After(want) {
 		want = since
 	}

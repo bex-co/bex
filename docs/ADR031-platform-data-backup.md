@@ -171,6 +171,8 @@ scripts/ops/restore-etcd.sh --apply-dir /secure/recovered-crs \
 
 See [ADR011-etcd-backup-restore.md](ADR011-etcd-backup-restore.md) §Restore for why selective CR re-apply is preferred over full node-state recovery. ADR011 Path B remains an unscripted, node-identity-dependent emergency procedure.
 
+A re-applied CR gets a fresh `metadata.creationTimestamp`: the script has to drop the field, because the API server sets it. No customer-facing time reads it. A service's, Postgres's or Key Value's `createdAt`, its `createdBefore`/`createdAfter` filters, the floor of its `updatedAt`, a free database's 30-day clock and the usage meters' expected start all come from `core.CreatedAt`, the earlier of the CR's creation and the second its public id (`srv-`, `crn-`, `dpg-`, `red-`) was minted. So a restored resource keeps the creation time Render would show (w8-routine/467). The free databases the 2026-12-18 rebuild re-created keep the expiry they read after it ([ADR009 § Free-plan expiry](ADR009-postgresql-management.md#free-plan-expiry-w8-routinem126)).
+
 ### OpenBao restore
 
 OpenBao's original Shamir keys live only in the masked GitHub secrets, so production uses the manual workflow; local/custodied-key operators can invoke the same script directly:

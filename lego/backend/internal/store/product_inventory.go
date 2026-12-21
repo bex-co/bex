@@ -185,7 +185,7 @@ func (c *ProductInventoryCollector) listResources(ctx context.Context, source st
 }
 
 func projectProductInventoryResource(key string, obj client.Object) productInventoryResource {
-	item := productInventoryResource{ID: key, Workspace: obj.GetLabels()[LabelTenant], CreatedAt: obj.GetCreationTimestamp().Time}
+	item := productInventoryResource{ID: key, Workspace: obj.GetLabels()[LabelTenant], CreatedAt: core.CreatedAt(obj)}
 	var phase string
 	var suspended bool
 	var conditions []metav1.Condition

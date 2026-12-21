@@ -368,7 +368,7 @@ Render's rules, from [render.com/docs/free](https://render.com/docs/free) (read 
 
 | Rule | Render | bex |
 | --- | --- | --- |
-| Clock | "Free Render Postgres databases expire 30 days after creation." | `expiresAt` = the free clock's start + 30 days. The start is the creation time, or the time of a change to `free` (`bex.co/free-since`). |
+| Clock | "Free Render Postgres databases expire 30 days after creation." | `expiresAt` = the free clock's start + 30 days. The start is the creation time, read from the second the database's `dpg-` id was minted so that a restore does not restart it, or the time of a change to `free` (`bex.co/free-since`). |
 | `expiresAt` field | Free databases only. | RFC 3339 UTC on REST, GraphQL and MCP for a `free` database; omitted for every paid plan. |
 | At expiry | "An expired Free database is inaccessible unless you upgrade it to a paid compute plan." | The sweeper suspends it (CNPG hibernation: compute stops, PVC and credentials kept). It reads `suspended` with suspenders `["billing"]` and a `statusReason`. Resume is refused (`POSTGRES_FREE_EXPIRED`) until the plan is paid. |
 | Grace | 14 days to upgrade, then Render deletes the database and its data. | Deleted at `expiresAt` + 14 days through the same path as a user delete: usage retirement recorded first, the CR delete cascades the cluster, PVC and Secret. |
@@ -379,6 +379,8 @@ Render's rules, from [render.com/docs/free](https://render.com/docs/free) (read 
 **Once only.** Every stage (`warned`, `expired`, `final-warned`, `deleted`) is claimed by writing `bex.co/free-expiry: <stage>@<expiresAt>` with an optimistic-concurrency `Update` of the CR, then performed. A replica whose write conflicts skips the database, so a warning is mailed once and a delete runs once across bex-api replicas. The value names the `expiresAt` it belongs to, so a database whose clock restarts (a later change back to `free`) starts its stages again. Each stage writes an audit row (`postgres.FreeExpiry{Warned,Expired,FinalWarned,Deleted}`, caller `free-expiry-sweeper`).
 
 **Rollout window.** Free databases created before this rule existed are not expired early: the clock's start is clamped to the rollout date `2026-10-27T00:00:00Z`, so none expires before 2026-11-26 or is deleted before 2026-12-10. The 7-day warning is the announcement.
+
+**Restored clocks (w8-routine/467).** Until 2026-12-22 the clock started at the CR's `creationTimestamp`, which an etcd restore resets ([ADR031 § etcd restore](ADR031-platform-data-backup.md#etcd-restore)), so every free database the 2026-12-18 rebuild re-created read an `expiresAt` of 2026-12-18 + 30 days or later. Those keep the date they show: a CR created before `2026-12-22T00:00:00Z` still starts its clock at its `creationTimestamp`, and the sweeper records that start as `free-since`, so a later restore keeps it too. Returning them to their ids' creation + 30 days would have expired some at once and deleted others unwarned, because the sweeper collapses stages that came due together. A database created since starts its clock at its id's mint time.
 
 ## Alternatives considered
 

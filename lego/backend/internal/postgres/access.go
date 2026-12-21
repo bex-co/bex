@@ -200,7 +200,7 @@ func (s *Service) credentialViews(ctx context.Context, d *appv1alpha1.Database) 
 	out := make([]PostgresCredentialView, 0, len(d.Spec.Users)+1)
 	// A retired original owner no longer logs in, so it is not a credential.
 	if owner := d.Spec.EffectiveDatabaseUser(d.Name); !slices.Contains(d.Spec.DeletedUsers, owner) {
-		out = append(out, PostgresCredentialView{Username: owner, Default: owner == def, CreatedAt: rfc3339(d.CreationTimestamp)})
+		out = append(out, PostgresCredentialView{Username: owner, Default: owner == def, CreatedAt: rfc3339(core.CreatedAt(d))})
 	}
 	for _, user := range d.Spec.Users {
 		out = append(out, PostgresCredentialView{Username: user.Name, Default: user.Name == def, CreatedAt: s.credentialCreatedAt(ctx, d, user)})
@@ -213,7 +213,7 @@ func (s *Service) credentialViews(ctx context.Context, d *appv1alpha1.Database) 
 // which bex-api made in the same call; "" when neither is known.
 func (s *Service) credentialCreatedAt(ctx context.Context, d *appv1alpha1.Database, user appv1alpha1.DatabaseUser) string {
 	if user.CreatedAt != nil {
-		return rfc3339(*user.CreatedAt)
+		return rfc3339(user.CreatedAt.Time)
 	}
 	if user.SecretName == "" {
 		return ""
@@ -223,11 +223,11 @@ func (s *Service) credentialCreatedAt(ctx context.Context, d *appv1alpha1.Databa
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: user.SecretName}, sec); err != nil {
 		return ""
 	}
-	return rfc3339(sec.CreationTimestamp)
+	return rfc3339(sec.CreationTimestamp.Time)
 }
 
 // rfc3339 formats t as every other bex timestamp, "" for the zero time.
-func rfc3339(t metav1.Time) string {
+func rfc3339(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}

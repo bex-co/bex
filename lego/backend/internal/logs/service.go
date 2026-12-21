@@ -929,7 +929,7 @@ func requireRequestLogsPlan(plan string, q *LogQuery) error {
 func (q *LogQuery) scopeToApp(app *appv1alpha1.App) {
 	q.App = app.Name
 	q.appID = core.AppIncarnationID(app)
-	q.notBefore = core.AppNotBefore(app)
+	q.notBefore = core.CreatedAt(app)
 }
 
 // ownPods is the App's pods without an earlier incarnation's (core.OwnAppPods)

@@ -484,7 +484,7 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 	}
 }
 
-func TestMetricsFiltersAppNotBeforeClamping(t *testing.T) {
+func TestMetricsFiltersCreatedAtClamping(t *testing.T) {
 	now := fixedClock()
 	created := now.Add(-30 * time.Minute)
 	web := sampleApp("web")
@@ -497,14 +497,14 @@ func TestMetricsFiltersAppNotBeforeClamping(t *testing.T) {
 		return []string{"web-old"}, nil
 	}
 
-	// Start before creation clamps to AppNotBefore.
+	// Start before creation clamps to core.CreatedAt.
 	if _, err := svc.MetricsFilters(context.Background(), MetricsFiltersQuery{
 		Resources: []string{"web"}, Start: now.Add(-2 * time.Hour), End: now, OutputFilters: []string{filterFieldInstance},
 	}); err != nil {
 		t.Fatalf("MetricsFilters: %v", err)
 	}
 	if !gotPromStart.Equal(created) {
-		t.Errorf("clamped start = %s, want AppNotBefore %s", gotPromStart, created)
+		t.Errorf("clamped start = %s, want core.CreatedAt %s", gotPromStart, created)
 	}
 
 	// Window wholly before App creation returns [] without querying Prometheus.

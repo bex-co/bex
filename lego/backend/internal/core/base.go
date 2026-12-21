@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	pathvalidation "k8s.io/apimachinery/pkg/api/validation/path"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -2690,7 +2691,7 @@ func (b *Base) AppPodsIn(ctx context.Context, namespace, app string) ([]corev1.P
 func (b *Base) OwnAppPods(ctx context.Context, app *appv1alpha1.App) ([]corev1.Pod, error) {
 	pods, err := b.AppPodsIn(ctx, app.Namespace, app.Name)
 	pods = slices.DeleteFunc(pods, func(p corev1.Pod) bool { return p.Labels[PodLabelComponent] != "" })
-	return DropOtherIncarnations(pods, AppIncarnationID(app), AppNotBefore(app)), err
+	return DropOtherIncarnations(pods, AppIncarnationID(app), CreatedAt(app)), err
 }
 
 // AppIncarnationID is the id app's pods carry in LabelAppID: the operator
@@ -2699,18 +2700,27 @@ func AppIncarnationID(app *appv1alpha1.App) string {
 	return cmp.Or(app.Labels[LabelAppID], app.Name)
 }
 
-// AppNotBefore is the earliest instant anything of app's can exist: the
-// earlier of its CR's creation and its service id's mint time. The store
-// projector can re-create a service's CR (same id, a fresh creation time),
-// and the id keeps that service's own history in view (w8/m124).
-func AppNotBefore(app *appv1alpha1.App) time.Time {
-	notBefore := app.CreationTimestamp.Time
-	// The mint time only relaxes the creation floor, never sets one: a Derive'd
-	// id's "time" is meaningless.
-	if minted, ok := ids.MintedAt(app.Labels[LabelAppID]); ok && !notBefore.IsZero() && minted.Before(notBefore) {
-		notBefore = minted
+// CreatedAt is when a service, Postgres or Key Value was created, and so the
+// earliest instant anything of it can exist: the earlier of its CR's creation
+// and the second its public id (LabelAppID, else the CR name) was minted.
+// Render's createdAt never moves, but a CR can be re-created under the same
+// id with a fresh creationTimestamp: the store projector re-creates an App
+// from its row (w8/m124), and an etcd restore re-applies every CR without one
+// (scripts/ops/restore-etcd.sh, w8-routine/467). The id keeps the moment it
+// was made.
+//
+// The mint time only relaxes the creation time, never sets one: a Derive'd
+// id's "time" is meaningless, and an object with no creationTimestamp (one
+// not yet written) reads zero.
+func CreatedAt(obj metav1.Object) time.Time {
+	created := obj.GetCreationTimestamp().Time
+	publicID := cmp.Or(obj.GetLabels()[LabelAppID], obj.GetName())
+	if _, registered := ids.KindOf(publicID); registered && !created.IsZero() {
+		if minted, ok := ids.MintedAt(publicID); ok && minted.Before(created) {
+			return minted
+		}
 	}
-	return notBefore
+	return created
 }
 
 // DropOtherIncarnations removes the pods of an earlier App of the same name:

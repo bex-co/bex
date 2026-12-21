@@ -648,7 +648,7 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		resource = app.Name
 		resourceID = appResourceID(app, q.Resource)
 		workspaceID = app.Labels[core.LabelTenant]
-		notBefore = core.AppNotBefore(app)
+		notBefore = core.CreatedAt(app)
 		// Every other datastore metric describes a datastore process. A
 		// service has none — its cpu/memory/instances live on the App-metrics
 		// verb — so anything but its disk's series is a caller error, named

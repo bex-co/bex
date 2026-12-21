@@ -52,8 +52,8 @@ func TestDropOtherIncarnations(t *testing.T) {
 		Name: "web", Labels: map[string]string{LabelAppID: ids.New(ids.Service)},
 		CreationTimestamp: metav1.NewTime(time.Now().Add(time.Hour)),
 	}}
-	if got := AppNotBefore(recreatedCR); !got.Before(recreatedCR.CreationTimestamp.Time) {
-		t.Errorf("AppNotBefore = %s, want the id's earlier mint time, not a re-created CR's creation", got)
+	if got := CreatedAt(recreatedCR); !got.Before(recreatedCR.CreationTimestamp.Time) {
+		t.Errorf("CreatedAt = %s, want the id's earlier mint time, not a re-created CR's creation", got)
 	}
 	legacy := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
 	if id := AppIncarnationID(legacy); id != "web" {

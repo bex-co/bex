@@ -833,7 +833,7 @@ func (s *Service) listDatastores(ctx context.Context) ([]datastoreEntry, error) 
 			Plan:      d.Spec.Plan,
 			Kind:      store.ResourceKindPostgres,
 			Public:    d.Spec.Public,
-			CreatedAt: d.CreationTimestamp.Time,
+			CreatedAt: core.CreatedAt(&d),
 		})
 	}
 	var kvs appv1alpha1.KeyValueList
@@ -854,7 +854,7 @@ func (s *Service) listDatastores(ctx context.Context) ([]datastoreEntry, error) 
 			Plan:      kv.Spec.Plan,
 			Kind:      store.ResourceKindKeyValue,
 			Public:    kv.Spec.Public,
-			CreatedAt: kv.CreationTimestamp.Time,
+			CreatedAt: core.CreatedAt(&kv),
 		})
 	}
 	return out, nil

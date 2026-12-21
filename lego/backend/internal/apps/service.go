@@ -1358,8 +1358,8 @@ func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 	name := core.AppPublicName(a)
 	appID := publicID(a)
 	created := ""
-	if !a.CreationTimestamp.IsZero() {
-		created = a.CreationTimestamp.UTC().Format(time.RFC3339)
+	if at := core.CreatedAt(a); !at.IsZero() {
+		created = at.UTC().Format(time.RFC3339)
 	}
 	plan := ""
 	if t, ok := tiers.Compute.ByID(a.Spec.Tier); ok {

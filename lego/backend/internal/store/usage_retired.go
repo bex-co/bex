@@ -193,7 +193,7 @@ func RetiredDatastoreFor(obj client.Object) (r RetiredUsageResource, ok bool) {
 	}
 	r.WorkspaceID = obj.GetLabels()[core.LabelTenant]
 	r.ResourceID, r.Name, r.Namespace = obj.GetName(), obj.GetName(), obj.GetNamespace()
-	r.CreatedAt = obj.GetCreationTimestamp().UTC()
+	r.CreatedAt = core.CreatedAt(obj).UTC()
 	return r, r.WorkspaceID != ""
 }
 
