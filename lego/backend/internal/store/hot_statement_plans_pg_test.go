@@ -48,12 +48,13 @@ func (n planNode) walk(visit func(planNode)) {
 }
 
 // TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): statements that run
-// on every model-credential mint, every inventory poll and every build-minutes,
-// bandwidth and free-hours sweep read their table through an index, whichever
-// plan Postgres picks, and never compile with JIT. On bex-db the ceiling check
-// read all of agent_model_usage_events per mint, the inventory check all of
-// product_inventory_batches per poll, and the sweeps' month sums all of
-// usage_hourly's hot window (w22/104, w22/105). A small table makes a
+// on every model-credential mint, every inventory poll, every build-minutes,
+// bandwidth and free-hours sweep and every outbox metrics refresh read their
+// table through an index, whichever plan Postgres picks, and never compile
+// with JIT. On bex-db the ceiling check read all of agent_model_usage_events
+// per mint, the inventory check all of product_inventory_batches per poll, and
+// the sweeps' month sums and the outbox metrics all of usage_hourly's hot
+// window (w22/104, w22/105, w22/106). A small table makes a
 // sequential scan the right choice, so the tables are seeded the way
 // production's are skewed and analyzed first: one workspace holds nearly every
 // recorded model request, inventory holds weeks of five-minute buckets, and
@@ -134,8 +135,9 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	// service meters instance, egress and build every hour, and as on bex-db
 	// most build hours are zero and some egress hours are. A third of the
 	// services run Free, and a Free service spun down for the hour meters a
-	// zero. They are exported, so no billing read of another test picks them
-	// up.
+	// zero. Every row is exported but the newest 51 hours': the two days the
+	// 48-hour seal holds back and a short backlog. They sit in 2001, below the
+	// floor of every other test's outbox read.
 	exec(`INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, window_start, quantity, billing_export_state)
 		SELECT CASE WHEN s % 2 = 0 THEN $2 ELSE $3 END, $4 || s, k,
 		       CASE WHEN k <> 'instance_seconds' THEN '' WHEN s % 3 = 0 THEN 'free' ELSE 'starter' END,
@@ -143,12 +145,19 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		       CASE k WHEN 'build_seconds' THEN CASE WHEN (s + h) % 23 = 0 THEN 120 ELSE 0 END
 		              WHEN 'egress_bytes' THEN CASE WHEN (s + h) % 5 < 2 THEN 0 ELSE 1000 END
 		              ELSE CASE WHEN s % 3 = 0 AND (s + h) % 4 = 0 THEN 0 ELSE 3600 END END,
-		       'emitted'
+		       CASE WHEN h >= 2183 - 50 THEN 'pending' ELSE 'emitted' END
 		FROM generate_series(1, 24) s, generate_series(0, 2183) h,
 		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k`,
 		inventoryFrom, busy.ID, quiet.ID, "srv-plans-"+stamp+"-")
 	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly`)
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
+	// The emitter's outbox metrics an hour after the last seeded window, with
+	// production's fast seal for the agent model cost meter and the payment
+	// method required.
+	statsNow := inventoryFrom.Add(2184 * time.Hour)
+	outboxStats := literals(statsNow.Add(-34*24*time.Hour).Format(time.RFC3339), statsNow.Add(-48*time.Hour).Format(time.RFC3339),
+		statsNow.Format(time.RFC3339), "true", "{"+UsageKindAgentModelCostMicroUSD+"}",
+		statsNow.Add(-65*time.Minute).Format(time.RFC3339), "{}")
 
 	lastBucket := inventoryFrom.Add(12095 * productInventoryInterval)
 	for _, c := range []struct {
@@ -179,6 +188,11 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			name: "free_hours_sweep", types: "timestamptz, timestamptz", sql: freeInstanceSecondsByWorkspaceSQL,
 			args:  sweepMonth,
 			table: "usage_hourly", index: "usage_hourly_free_instance_month_idx", column: "window_start",
+		},
+		{
+			name: "outbox_stats", types: "timestamptz, timestamptz, timestamptz, boolean, text[], timestamptz, text[]",
+			sql: billingExportStatsSQL, args: outboxStats,
+			table: "usage_hourly", index: "usage_hourly_billing_pending_idx", column: "window_start",
 		},
 	} {
 		exec(fmt.Sprintf(`PREPARE %s (%s) AS %s`, c.name, c.types, c.sql))

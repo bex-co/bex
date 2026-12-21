@@ -490,22 +490,30 @@ func (s *PGStore) QuarantineOldUsageAttempts(ctx context.Context, before, at tim
 	return tag.RowsAffected(), nil
 }
 
+// billingExportStatsSQL reads the outbox metrics through
+// usage_hourly_billing_pending_idx: its WHERE is the outbox's own predicate,
+// so the read grows with the pending rows above the floor, not with every row
+// kept (w22/106). It totals them per workspace before it reads the workspace's
+// exclusion and card, once per workspace rather than once per row. Over no
+// such row it still answers one row: zeros beside the open issue counts.
+const billingExportStatsSQL = `
+		SELECT COALESCE(sum(p.pending), 0)::bigint,
+		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(p.oldest))), 0),
+		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='permanent_reject'),
+		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='stamp_ambiguity'),
+		       count(*) FILTER (WHERE $4 AND NOT t.billing_comped AND m.payment_method_bound_at IS NULL)
+		FROM (SELECT u.workspace_id, count(*) AS pending, min(u.window_start) AS oldest
+		      FROM usage_hourly u
+		      WHERE ` + sealedPendingUsage + `
+		      GROUP BY u.workspace_id) p
+		JOIN tenants t ON t.id=p.workspace_id
+		LEFT JOIN billing_provider_mappings m ON m.workspace_id=p.workspace_id
+		WHERE NOT t.billing_excluded`
+
 func (s *PGStore) BillingExportStats(ctx context.Context, floor time.Time, seal UsageSeal, now time.Time, requirePaymentMethod bool) (BillingExportStats, error) {
 	var stats BillingExportStats
 	var ageSeconds float64
-	err := s.Pool.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE `+sealedPendingUsage+` AND NOT t.billing_excluded),
-		       COALESCE(EXTRACT(EPOCH FROM ($3 - (min(u.window_start) FILTER (
-		           WHERE `+sealedPendingUsage+` AND NOT t.billing_excluded)))), 0),
-		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='permanent_reject'),
-		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='stamp_ambiguity'),
-		       count(DISTINCT u.workspace_id) FILTER (
-		           WHERE $4 AND `+sealedPendingUsage+`
-		             AND NOT t.billing_excluded AND NOT t.billing_comped
-		             AND m.payment_method_bound_at IS NULL)
-		FROM usage_hourly u
-		JOIN tenants t ON t.id=u.workspace_id
-		LEFT JOIN billing_provider_mappings m ON m.workspace_id=u.workspace_id`,
+	err := s.Pool.QueryRow(ctx, billingExportStatsSQL,
 		floor.UTC(), seal.Before.UTC(), now.UTC(), requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore.UTC(), nonNil(seal.HoldKinds)).Scan(
 		&stats.PendingRows, &ageSeconds, &stats.RejectedRows, &stats.AmbiguousRows, &stats.WithheldWorkspaces)
 	stats.OldestPendingAge = time.Duration(ageSeconds * float64(time.Second))

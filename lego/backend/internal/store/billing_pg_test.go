@@ -674,6 +674,131 @@ func TestPGStoreBillingExportRejectAmbiguityAndAuditedRepair(t *testing.T) {
 	}
 }
 
+// The outbox metrics' five answers (w22/106): only the rows the outbox read
+// would select count as pending, payment method aside: sealed (by the 48-hour
+// seal, or the fast seal for a fast kind), pending, at or above the floor, not
+// held, in a workspace that is not excluded. The oldest of them sets the age.
+// The open rejects and ambiguities count whatever the usage, and a withheld
+// workspace is a card-less, non-comped one with such a row, counted only while
+// a payment method is required. With nothing pending the read still answers
+// one row: zeros beside the open issues.
+func TestPGStoreBillingExportStatsCountOnlyWhatTheOutboxWouldSelect(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	// The pending rows go with their workspaces, so no later test's outbox
+	// read or metrics count them.
+	var ids []string
+	t.Cleanup(func() { _, _ = s.Pool.Exec(ctx, `DELETE FROM tenants WHERE id = ANY($1)`, ids) })
+	workspace := func(name string) string {
+		t.Helper()
+		tenant, err := s.CreateTenant(ctx, name, "hobby")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, tenant.ID)
+		return tenant.ID
+	}
+	bound, cardless, mapped, comped, excluded := workspace("stats-bound"), workspace("stats-cardless"),
+		workspace("stats-mapped"), workspace("stats-comped"), workspace("stats-excluded")
+	unsealedOnly, emittedOnly := workspace("stats-unsealed"), workspace("stats-emitted")
+	at := time.Now().UTC()
+	if _, _, err := s.SetBillingException(ctx, comped, BillingComped, true, "ops", "test exemption", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTenantBillingExcluded(ctx, excluded, true, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []BillingProviderMapping{
+		{WorkspaceID: bound, CustomerID: "cus_stats_bound"},
+		{WorkspaceID: mapped, CustomerID: "cus_stats_mapped"},
+	} {
+		if err := s.UpsertBillingProviderMapping(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetPaymentMethodBound(ctx, bound, at); err != nil {
+		t.Fatal(err)
+	}
+
+	now := at.Truncate(time.Hour)
+	floor := now.Add(-34 * 24 * time.Hour)
+	seal := UsageSeal{
+		Before:     now.Add(-48 * time.Hour),
+		FastKinds:  []string{UsageKindAgentModelCostMicroUSD},
+		FastBefore: now.Add(-65 * time.Minute),
+		HoldKinds:  []string{UsageKindSandboxSnapshotGBSeconds},
+	}
+	row := func(workspaceID, kind string, ago time.Duration) HourlyRow {
+		resourceKind, serviceID := ResourceKindService, "srv-"+workspaceID
+		if kind == UsageKindAgentModelCostMicroUSD {
+			resourceKind, serviceID = ResourceKindAgentSession, "ags-"+workspaceID
+		}
+		return HourlyRow{WorkspaceID: workspaceID, ServiceID: serviceID, Kind: kind, ResourceKind: resourceKind,
+			WindowStart: now.Add(-ago), Quantity: 60}
+	}
+	const day = 24 * time.Hour
+	oldest := row(bound, UsageKindInstanceSeconds, 10*day)
+	emitted := []HourlyRow{
+		row(bound, UsageKindInstanceSeconds, 20*day), // older than the oldest pending row
+		row(emittedOnly, UsageKindInstanceSeconds, 3*day),
+	}
+	rejected := row(bound, UsageKindBuildSeconds, 5*day)
+	ambiguous := row(bound, UsageKindEgressBytes, 6*day)
+	rows := append([]HourlyRow{
+		// Pending: six rows in four workspaces.
+		oldest,
+		row(bound, UsageKindInstanceSeconds, 3*day),
+		row(bound, UsageKindAgentModelCostMicroUSD, 3*time.Hour), // fast-sealed
+		row(cardless, UsageKindInstanceSeconds, 3*day),
+		row(mapped, UsageKindInstanceSeconds, 3*day),
+		row(comped, UsageKindInstanceSeconds, 3*day),
+		// Not pending: below the floor, unsealed, not yet fast-sealed, held,
+		// excluded, exported, rejected and ambiguous.
+		row(bound, UsageKindInstanceSeconds, 40*day),
+		row(bound, UsageKindInstanceSeconds, day),
+		row(bound, UsageKindAgentModelCostMicroUSD, time.Hour),
+		row(bound, UsageKindSandboxSnapshotGBSeconds, 4*day),
+		row(excluded, UsageKindInstanceSeconds, 15*day),
+		row(unsealedOnly, UsageKindInstanceSeconds, day),
+		rejected, ambiguous,
+	}, emitted...)
+	if err := s.UpsertUsageRows(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkUsageEmitted(ctx, emitted, at); err != nil {
+		t.Fatal(err)
+	}
+	rejectAttempt := UsageExportAttempt{Row: rejected, TransactionID: "tx-stats-reject", EventName: "build_seconds"}
+	ambiguousAttempt := UsageExportAttempt{Row: ambiguous, TransactionID: "tx-stats-ambiguous", EventName: "egress_gib"}
+	if err := s.MarkUsageAttempted(ctx, []UsageExportAttempt{ambiguousAttempt}, at.Add(-25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.QuarantineOldUsageAttempts(ctx, at.Add(-24*time.Hour), at); err != nil || n != 1 {
+		t.Fatalf("quarantined %d, %v, want the ambiguous row", n, err)
+	}
+	if err := s.MarkUsageAttempted(ctx, []UsageExportAttempt{rejectAttempt}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordUsageExportResult(ctx, nil, []UsageExportReject{{Attempt: rejectAttempt, Code: "parameter_invalid", Message: "test"}}, at); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name                 string
+		floor                time.Time
+		requirePaymentMethod bool
+		want                 BillingExportStats
+	}{
+		{"payment method required", floor, true, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 2}},
+		{"payment method not required", floor, false, BillingExportStats{6, now.Sub(oldest.WindowStart), 1, 1, 0}},
+		{"nothing pending above the floor", now, true, BillingExportStats{0, 0, 1, 1, 0}},
+	} {
+		got, err := s.BillingExportStats(ctx, c.floor, seal, now, c.requirePaymentMethod)
+		if err != nil || got != c.want {
+			t.Errorf("%s: stats = %+v, %v, want %+v", c.name, got, err, c.want)
+		}
+	}
+}
+
 func TestListBillingProviderMappingsFiltersByLivemode(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	testTen, err := s.CreateTenant(ctx, "mode-test", "hobby")
