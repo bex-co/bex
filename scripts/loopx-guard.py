@@ -95,6 +95,18 @@ that started on someone else's commit is not reported here; a worker meets it
 at ship time (`scripts/ship-gates.sh` names it). Without `gh` the check is
 skipped and says so.
 
+A workstream can also be a private board: `<wN>` spelled `.internal/wN` (or
+one directory deeper, `.internal/<dir>/wN`) names a board under the gitignored
+`.internal/`, which exists only in this checkout. Its items, moves, parked
+gates and routine list are read from the working tree, never from origin/main,
+and its board moves are never committed; only the code a worker ships reaches
+origin/main, and `outcome` still checks that. A `depends_on` such as `w2/m3`
+on a private board `.internal/w2` resolves on that board as well as on
+`.pm/w2`. Every mode refuses a private board that git does not ignore.
+`pushcheck` refuses a push to main whose commit messages or added lines name
+a `.internal/` path or an item that exists only on a private board in this
+checkout: the repository is public, and the board is private for a reason.
+
 Modes:
 
     loopx-guard.py start <wN> [--no-listen]
@@ -121,7 +133,9 @@ Modes:
                                 of HEAD; with --hook, for each ref the git
                                 pre-push hook pipes in on stdin that updates
                                 main. A push that changes only .pm/, docs/ or
-                                markdown is exempt (w2/134)
+                                markdown is exempt (w2/134). Any push that
+                                names a private board's path or one of its
+                                items is refused, exempt or not
     loopx-guard.py settle       clear the in-flight mark by hand
     loopx-guard.py routine-due <wN>
                                 the next due routine on origin/main (JSON)
@@ -218,7 +232,11 @@ DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*(m|h|d|w)")
 DURATION_UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-WORKSTREAM = re.compile(r"w\d+(?:-[a-z0-9]+)*")
+# `w2` is the public board `.pm/w2`; `.internal/w2` and `.internal/<dir>/w2`
+# are private boards (module docstring). No group here may capture: the
+# patterns below that embed this one count their groups.
+PRIVATE_PREFIX = ".internal/"
+WORKSTREAM = re.compile(r"(?:\.internal/(?:\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*/)?)?w\d+(?:-[a-z0-9]+)*")
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 # A worker with no board item: `routine:<name>` or `ci:<workflow slug>`.
 PSEUDO_ID = re.compile(r"(?:routine|ci):[a-z0-9][a-z0-9-]{0,63}")
@@ -246,6 +264,24 @@ def project_dir() -> pathlib.Path:
     return pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 
 
+def is_private(workstream: str) -> bool:
+    return workstream.startswith(PRIVATE_PREFIX)
+
+
+def board_root(workstream: str) -> str:
+    """The directory holding a workstream's items, relative to the repository root."""
+    return workstream if is_private(workstream) else f".pm/{workstream}"
+
+
+def private_root(workstream: str) -> str | None:
+    return workstream if is_private(workstream) else None
+
+
+def state_key(workstream: str) -> str:
+    """A workstream as a file-name part: `w2` stays `w2`, `.internal/w2` is `internal-w2`."""
+    return re.sub(r"[^A-Za-z0-9-]+", "-", workstream).strip("-")
+
+
 def state_dir() -> pathlib.Path:
     """Runtime state, never project content: `.git/` is inherently untracked."""
     git = project_dir() / ".git"
@@ -267,22 +303,22 @@ def mark_path(session: object) -> pathlib.Path | None:
 
 def wait_path(workstream: str) -> pathlib.Path:
     """The listener's state for a workstream: idle start, pid, gave_up."""
-    return state_dir() / f"wait-{workstream}.state"
+    return state_dir() / f"wait-{state_key(workstream)}.state"
 
 
 def board_state_path(workstream: str) -> pathlib.Path:
     """Which blocked items `board` has already listed, by content hash."""
-    return state_dir() / f"board-{workstream}.state"
+    return state_dir() / f"board-{state_key(workstream)}.state"
 
 
 def handed_path(workstream: str) -> pathlib.Path:
     """The gate line each parked item had when a worker was last dispatched for it."""
-    return state_dir() / f"handed-{workstream}.state"
+    return state_dir() / f"handed-{state_key(workstream)}.state"
 
 
 def ci_state_path(workstream: str) -> pathlib.Path:
     """The loop's recent pushes, and the workflows one of them turned red."""
-    return state_dir() / f"ci-{workstream}.state"
+    return state_dir() / f"ci-{state_key(workstream)}.state"
 
 
 _SESSION_OVERRIDE: str | None = None
@@ -357,25 +393,23 @@ def git(*args: str) -> subprocess.CompletedProcess:
 
 
 class Tree:
-    """Everything under `.pm/`: in the working tree, or at a git ref."""
+    """Everything under `.pm/`, in the working tree or at a git ref.
 
-    def __init__(self, ref: str | None = None) -> None:
+    PRIVATE, a private board's root, is added from the working tree whatever
+    REF is: it exists nowhere else.
+    """
+
+    def __init__(self, ref: str | None = None, private: str | None = None) -> None:
         self.ref = ref
         self.ok = True
+        self.private = private
         self.files: set[str] = set()
+        self.local: set[str] = set()  # read from disk even when REF is set
         self.kids: dict[str, dict[str, bool]] = {}
+        if private:
+            self._walk(private, workstream_depth=0, local=True)
         if ref is None:
-            base = project_dir()
-            for dirpath, dirnames, filenames in os.walk(base / ".pm"):
-                rel = pathlib.Path(dirpath).relative_to(base).as_posix()
-                # Infer directories from files just as ls-tree does. A move
-                # can leave empty milestone directories in the checkout.
-                for name in filenames:
-                    self._add(f"{rel}/{name}")
-                # Skip each workstream's archive. An open milestone's own
-                # done/ may hold its only remaining file before closeout.
-                if rel.count("/") == 1 and "done" in dirnames:
-                    dirnames.remove("done")
+            self._walk(".pm", workstream_depth=1)
             return
         listed = git("ls-tree", "-r", "-z", "--name-only", ref, "--", ".pm/")
         if listed.returncode != 0:
@@ -384,6 +418,22 @@ class Tree:
         for path in listed.stdout.split("\0"):
             if path:
                 self._add(path)
+
+    def _walk(self, top: str, workstream_depth: int, local: bool = False) -> None:
+        """Add the files under TOP; a workstream directory sits WORKSTREAM_DEPTH below it."""
+        base = project_dir()
+        for dirpath, dirnames, filenames in os.walk(base / top):
+            rel = pathlib.Path(dirpath).relative_to(base).as_posix()
+            # Infer directories from files just as ls-tree does. A move
+            # can leave empty milestone directories in the checkout.
+            for name in filenames:
+                self._add(f"{rel}/{name}")
+                if local:
+                    self.local.add(f"{rel}/{name}")
+            # Skip each workstream's archive. An open milestone's own
+            # done/ may hold its only remaining file before closeout.
+            if rel.count("/") - top.count("/") == workstream_depth and "done" in dirnames:
+                dirnames.remove("done")
 
     def _add(self, path: str) -> None:
         self.files.add(path)
@@ -405,15 +455,16 @@ class Tree:
 
     def read_many(self, paths: list[str]) -> dict[str, str]:
         """The text of each of PATHS that exists."""
-        if not paths:
-            return {}
         texts: dict[str, str] = {}
-        if self.ref is None:
-            for path in paths:
+        on_disk = set(paths) if self.ref is None else self.local
+        for path in paths:
+            if path in on_disk:
                 try:
                     texts[path] = (project_dir() / path).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     pass
+        paths = [path for path in paths if path not in on_disk]
+        if not paths:
             return texts
         batch = subprocess.run(
             ["git", "cat-file", "--batch"],
@@ -478,30 +529,38 @@ def dep_unmet(tree: Tree, dep: str) -> bool:
     """True while the task, milestone, or note DEP names is still open or blocked.
 
     A name that resolves to nothing (dropped, renamed, mistyped) never holds
-    work back: the worker's triage deals with it.
+    work back: the worker's triage deals with it. On a private board `w2/...`
+    also names that board's own items, which is how its items cite each other.
     """
+
+    def places(queue: str) -> list[str]:
+        roots = [board_root(queue)]
+        if tree.private and queue == tree.private.rsplit("/", 1)[-1]:
+            roots.append(tree.private)
+        return [f"{root}/{place}" for root in roots for place in ("", "blocked/")]
+
     found = DEP_TASK.fullmatch(dep)
     if found:
         queue, milestone, task = found.groups()
-        paths = [f".pm/{queue}/{place}{milestone}/{task}.md" for place in ("", "blocked/")]
+        paths = [f"{place}{milestone}/{task}.md" for place in places(queue)]
         # A task marked finished where it stands is met, as `board` reads it.
         texts = tree.read_many([path for path in paths if path in tree.files])
         return any(task_status(text) not in TASK_FINISHED for text in texts.values())
     found = DEP_MILESTONE.fullmatch(dep)
     if found:
         queue, milestone = found.groups()
-        return any(tree.has_dir(f".pm/{queue}/{place}{milestone}") for place in ("", "blocked/"))
+        return any(tree.has_dir(f"{place}{milestone}") for place in places(queue))
     found = DEP_NOTE.fullmatch(dep)
     if found:
         queue, note = found.groups()
         note = note.removesuffix(".md")
-        return any(f".pm/{queue}/{place}{note}.md" in tree.files for place in ("", "blocked/"))
+        return any(f"{place}{note}.md" in tree.files for place in places(queue))
     return False
 
 
 def board(tree: Tree, workstream: str) -> dict:
     """Ready milestones and notes in pick order, and what each waiting milestone waits on."""
-    root = f".pm/{workstream}"
+    root = board_root(workstream)
     names, notes = classify(tree.children(root))
     milestones = {
         name: [task for task, nested in tree.children(f"{root}/{name}") if not nested and TASK_FILE.fullmatch(task)]
@@ -542,17 +601,21 @@ def contains_file(directory: pathlib.Path) -> bool:
     return directory.is_dir() and any(path.is_file() for path in directory.rglob("*"))
 
 
+def live_entries(directory: pathlib.Path) -> list[tuple[str, bool]]:
+    """(name, is_dir) for each entry of DIRECTORY on disk; a directory a move left empty is not one."""
+    if not directory.is_dir():
+        return []
+    return [(p.name, p.is_dir()) for p in directory.iterdir() if p.is_file() or contains_file(p)]
+
+
 def actionable(workstream: str) -> tuple[list[str], list[str]]:
     """Ready milestones and open inbox notes in the working tree, in pick order."""
     try:
-        facts = board(Tree(), workstream)
+        facts = board(Tree(private=private_root(workstream)), workstream)
         return facts["milestones"], facts["notes"]
     except Exception:
         # Never let a parsing surprise release the loop: fall back to "it exists".
-        root = project_dir() / ".pm" / workstream
-        if not root.is_dir():
-            return [], []
-        return classify([(p.name, p.is_dir()) for p in root.iterdir() if p.is_file() or contains_file(p)])
+        return classify(live_entries(project_dir() / board_root(workstream)))
 
 
 def digest(line: str) -> str:
@@ -561,7 +624,7 @@ def digest(line: str) -> str:
 
 def parked_gates(tree: Tree, workstream: str) -> dict[str, tuple[pm_gates.Gate, str]]:
     """Each parked item with a checkable gate, in pick order: the gate and a digest of its line."""
-    root = f".pm/{workstream}"
+    root = board_root(workstream)
     milestones, notes = classify(tree.children(f"{root}/blocked"))
     if not milestones and not notes:
         return {}
@@ -633,13 +696,13 @@ def hand_over(workstream: str, item: str) -> None:
     parks it again must write the gate that is left, and one that forgot to
     would otherwise be dispatched for the same gate on every pick.
     """
-    blocked = project_dir() / ".pm" / workstream / "blocked"
+    blocked = project_dir() / board_root(workstream) / "blocked"
     stem = item.removesuffix(".md")
     name = stem if (blocked / stem).is_dir() else f"{stem}.md"
     if not (blocked / name).exists():
         return  # an open item: nothing parked to remember
     try:
-        readme = (project_dir() / ".pm" / workstream / "README.md").read_text(encoding="utf-8", errors="replace")
+        readme = (project_dir() / board_root(workstream) / "README.md").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
     line = pm_gates.parked_lines(readme).get(name)
@@ -689,7 +752,7 @@ def listener_alive(state: dict) -> bool:
 
 
 def item_open_locally(workstream: str, item: str) -> bool:
-    root = project_dir() / ".pm" / workstream
+    root = project_dir() / board_root(workstream)
     stem = item.removesuffix(".md")
     return (
         (root / f"{stem}.md").is_file()
@@ -884,15 +947,26 @@ def parse_routines(text: str) -> tuple[list[dict], int, list[str]]:
 
 
 def routine_state_path(workstream: str) -> pathlib.Path:
-    return state_dir() / f"routine-{workstream}.state"
+    return state_dir() / f"routine-{state_key(workstream)}.state"
+
+
+def routine_list(workstream: str, ref: str = REMOTE_REF) -> str | None:
+    """The workstream's routine list at REF; a private board's from the working tree."""
+    if is_private(workstream):
+        try:
+            return (project_dir() / board_root(workstream) / "routine" / "README.md").read_text(encoding="utf-8")
+        except OSError:
+            return None
+    shown = git("show", f"{ref}:.pm/{workstream}/routine/README.md")
+    return shown.stdout if shown.returncode == 0 else None
 
 
 def due_routine(workstream: str, ref: str = REMOTE_REF) -> dict:
     """The first due routine at REF, or why none is: {"due": {...} | None, ...}."""
-    shown = git("show", f"{ref}:.pm/{workstream}/routine/README.md")
-    if shown.returncode != 0:
+    listed = routine_list(workstream, ref)
+    if listed is None:
         return {"due": None, "reason": "no routine list", "problems": [], "next_in": None}
-    routines, budget, problems = parse_routines(shown.stdout)
+    routines, budget, problems = parse_routines(listed)
     if not routines:
         return {"due": None, "reason": "routine list is empty", "problems": problems, "next_in": None}
 
@@ -1113,11 +1187,8 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     }
 
 
-def blocked_review(workstream: str, ready: list[str] | tuple = ()) -> tuple[list[str], int]:
-    """Blocked items whose content changed since `board` last listed them, and the count of the rest.
-
-    An item in READY is listed there instead, and counted in neither.
-    """
+def committed_blocked(workstream: str) -> dict[str, str]:
+    """Each entry of the workstream's `blocked/` at HEAD, by object id."""
     listed = git("ls-tree", "HEAD", "--", f".pm/{workstream}/blocked/")
     current: dict[str, str] = {}
     if listed.returncode == 0:
@@ -1126,6 +1197,31 @@ def blocked_review(workstream: str, ready: list[str] | tuple = ()) -> tuple[list
             parts = meta.split()
             if len(parts) >= 3 and path:
                 current[path.rsplit("/", 1)[-1]] = parts[2]
+    return current
+
+
+def local_blocked(workstream: str) -> dict[str, str]:
+    """Each entry of a private board's `blocked/`, by a digest of its files: it has no object id."""
+    blocked = project_dir() / board_root(workstream) / "blocked"
+    current: dict[str, str] = {}
+    for entry in sorted(blocked.iterdir()) if blocked.is_dir() else ():
+        files = [entry] if entry.is_file() else sorted(p for p in entry.rglob("*") if p.is_file())
+        content = hashlib.sha256()
+        for file in files:
+            try:
+                content.update(file.relative_to(blocked).as_posix().encode() + b"\0" + file.read_bytes() + b"\0")
+            except OSError:
+                pass
+        current[entry.name] = content.hexdigest()[:40]
+    return current
+
+
+def blocked_review(workstream: str, ready: list[str] | tuple = ()) -> tuple[list[str], int]:
+    """Blocked items whose content changed since `board` last listed them, and the count of the rest.
+
+    An item in READY is listed there instead, and counted in neither.
+    """
+    current = local_blocked(workstream) if is_private(workstream) else committed_blocked(workstream)
     path = board_state_path(workstream)
     seen = read_json(path).get("blocked")
     seen = seen if isinstance(seen, dict) else {}
@@ -1155,7 +1251,14 @@ def read_payload() -> dict:
 
 def check_workstream(workstream: str) -> None:
     if not WORKSTREAM.fullmatch(workstream):
-        print(f"loopx guard: {workstream!r} is not a workstream id like w2", file=sys.stderr)
+        print(f"loopx guard: {workstream!r} is not a workstream id like w2 or .internal/w2", file=sys.stderr)
+        sys.exit(2)
+    if is_private(workstream) and git("check-ignore", "-q", workstream).returncode != 0:
+        print(
+            f"loopx guard: {workstream} is not ignored by git, so it is not private: "
+            "a private board's moves would be committed to a public repository",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
 
@@ -1281,11 +1384,11 @@ def cmd_routine_done(workstream: str, name: str, result: str) -> None:
     if not ROUTINE_NAME.fullmatch(name) or result not in ("found", "empty", "failed"):
         print("loopx guard: usage: routine-done <wN> <name> found|empty|failed", file=sys.stderr)
         sys.exit(2)
-    shown = git("show", f"{REMOTE_REF}:.pm/{workstream}/routine/README.md")
-    routines, _, _ = parse_routines(shown.stdout) if shown.returncode == 0 else ([], 0, [])
+    listed = routine_list(workstream)
+    routines, _, _ = parse_routines(listed) if listed is not None else ([], 0, [])
     row = next((r for r in routines if r["name"] == name), None)
     if row is None:
-        print(f"loopx guard: {name} is not in .pm/{workstream}/routine/README.md", file=sys.stderr)
+        print(f"loopx guard: {name} is not in {board_root(workstream)}/routine/README.md", file=sys.stderr)
         sys.exit(2)
 
     base = row["every"]
@@ -1387,7 +1490,8 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
         routine_in = None
         watch_ci = False
         gate_in = None
-        tree = Tree(REMOTE_REF) if git("fetch", "-q", "origin", "main").returncode == 0 else None
+        fetched = git("fetch", "-q", "origin", "main").returncode == 0
+        tree = Tree(REMOTE_REF, private=private_root(workstream)) if fetched else None
         facts = board(tree, workstream) if tree is not None and tree.ok else None
         if facts is None:
             # Offline: keep backing off, and do not pace on a stale routine schedule.
@@ -1411,7 +1515,11 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                     f"`board {workstream}`, and fix it before anything else.",
                 )
             watch_ci = ci["watch"]
-            wake_for_items(f"on {REMOTE_REF}", facts["milestones"], facts["notes"])
+            wake_for_items(
+                "on the private board" if is_private(workstream) else f"on {REMOTE_REF}",
+                facts["milestones"],
+                facts["notes"],
+            )
             gates = gate_facts(tree, workstream)
             if gates["ready"]:
                 first = f"{workstream}/{gates['ready'][0]}"
@@ -1490,14 +1598,17 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
         def matches(name: str) -> bool:
             return name == stem or name.removesuffix(".md") == stem or name.startswith(f"{stem}-")
 
-        tree = Tree(REMOTE_REF)
+        if is_private(workstream):
+
+            def children(directory: str) -> list[tuple[str, bool]]:
+                return live_entries(project_dir() / directory)  # its moves are never pushed
+
+        else:
+            children = Tree(REMOTE_REF).children
+        root = board_root(workstream)
         where = "absent"
-        for place, directory in (
-            ("open", f".pm/{workstream}"),
-            ("done", f".pm/{workstream}/done"),
-            ("blocked", f".pm/{workstream}/blocked"),
-        ):
-            if any(matches(name) for name, _ in tree.children(directory)):
+        for place, directory in (("open", root), ("done", f"{root}/done"), ("blocked", f"{root}/blocked")):
+            if any(matches(name) for name, _ in children(directory)):
                 where = place
                 break
 
@@ -1538,7 +1649,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
 
 def cmd_board(workstream: str) -> None:
     check_workstream(workstream)
-    tree = Tree()
+    tree = Tree(private=private_root(workstream))
     facts = board(tree, workstream)
     ci = own_ci(workstream, mark=True)
     gates = gate_facts(tree, workstream)
@@ -1720,11 +1831,90 @@ def gate_status() -> dict[str, str]:
     return facts
 
 
+# A private board's path. A host name such as `metadata.google.internal/` is
+# not one: the path starts where no word or host name continues.
+PRIVATE_PATH = re.compile(r"(?<![\w.-])\.internal/")
+# The files that describe private boards themselves may name the directory.
+PRIVATE_DOCS = (".gitignore", "scripts/loopx-guard.py", "scripts/test_loopx_guard.py", ".claude/skills/loopx")
+
+
+def private_items(top: pathlib.Path) -> dict[str, set[str]]:
+    """Every item ever on each private board under TOP, by workstream name: {"w2": {"m3", "140"}}."""
+    boards: dict[str, set[str]] = {}
+    internal = top / ".internal"
+    for board_dir in sorted({*internal.glob("w*"), *internal.glob("*/w*")}):
+        rel = board_dir.relative_to(top).as_posix()
+        if not WORKSTREAM.fullmatch(rel) or not (board_dir / "README.md").is_file():
+            continue
+        names = boards.setdefault(board_dir.name, set())
+        for directory in (board_dir, board_dir / "done", board_dir / "blocked"):
+            if directory.is_dir():
+                milestones, notes = classify([(p.name, p.is_dir()) for p in directory.iterdir()])
+                names.update(milestones, (note.removesuffix(".md") for note in notes))
+    return boards
+
+
+def public_items(commit: str) -> set[tuple[str, str]]:
+    """(workstream, item) for every item on the public board at COMMIT, wherever it sits."""
+    listed = push_git("ls-tree", "-r", "-z", "--name-only", commit, "--", ".pm/")
+    found = set()
+    for path in listed.stdout.split("\0") if listed.returncode == 0 else ():
+        parts = path.split("/")[1:]
+        if len(parts) >= 3 and parts[1] in ("done", "blocked"):
+            parts = [parts[0], *parts[2:]]
+        if len(parts) >= 2:
+            found.add((parts[0], parts[1].removesuffix(".md") if len(parts) == 2 else parts[1]))
+    return found
+
+
+def private_leaks(local: str, remote: str) -> list[str]:
+    """Where the commits LOCAL adds over REMOTE name a private board: a `.internal/` path,
+    or an item that is on a private board in this checkout and not on the public one."""
+    top = push_git("rev-parse", "--show-toplevel").stdout.strip()
+    patterns = [PRIVATE_PATH.pattern]
+    boards = private_items(pathlib.Path(top)) if top else {}
+    if any(boards.values()):
+        public = public_items(local)
+        public_ids = {item for _, item in public}
+        labels = [f"{ws}/{item}" for ws, items in boards.items() for item in items if (ws, item) not in public]
+        # A milestone id is unique across workstreams, so one alone names it too.
+        bare = [item for items in boards.values() for item in items if MILESTONE_NAME.fullmatch(item) and item not in public_ids]
+        patterns += [rf"\b{re.escape(name)}\b" for name in sorted({*labels, *bare})]
+    leak = re.compile("|".join(patterns))
+    base = remote if remote != ZERO_SHA else "origin/main"
+    found = []
+    log = push_git("log", "-z", "--format=%h%n%B", f"{base}..{local}")
+    for entry in log.stdout.split("\0") if log.returncode == 0 else ():
+        sha, _, message = entry.strip("\n").partition("\n")
+        found += [f"the message of {sha} says {hit.group(0)!r}" for hit in leak.finditer(message)]
+    excluded = [f":(exclude){path}" for path in PRIVATE_DOCS]
+    diff = push_git("diff", "--no-color", "--no-ext-diff", "--unified=0", f"{base}...{local}", "--", ".", *excluded)
+    path, header = "?", False
+    for line in diff.stdout.splitlines() if diff.returncode == 0 else ():
+        if line.startswith("diff --git "):
+            header = True
+        elif header and line.startswith("+++ "):
+            path = line.removeprefix("+++ ").removeprefix("b/")
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line.startswith("+"):
+            found += [f"{path} adds {hit.group(0)!r}" for hit in leak.finditer(line)]
+    return found
+
+
 def pushcheck_refusal(local: str, remote: str) -> str | None:
     """Why pushing LOCAL over REMOTE is refused, or None when it may go."""
     tree = push_git("rev-parse", f"{local}^{{tree}}").stdout.strip()
     if not tree:
         return f"cannot read the tree of {local}"
+    leaks = private_leaks(local, remote)
+    if leaks:
+        shown = "; ".join(leaks[:5]) + (f"; and {len(leaks) - 5} more" if len(leaks) > 5 else "")
+        return (
+            f"it names a private board, and this repository is public: {shown}. Rewrite those "
+            "unpushed commits and lines so they describe the change itself, with no private "
+            "path, item id, finding or scan, then push again"
+        )
     if push_is_exempt(local, remote):
         return None
     body = push_git("log", "-1", "--format=%B", local).stdout

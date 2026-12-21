@@ -1922,6 +1922,161 @@ class PushcheckTest(RemoteFixture):
         pushed = subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True, env=self.guard_env())
         self.assertEqual(pushed.returncode, 0, pushed.stderr)
 
+    def leaked(self, *args: str, stdin: str = "") -> str:
+        result = self.check(*args, stdin=stdin)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("names a private board", result.stderr)
+        self.assertNotIn("no-verify", result.stderr)
+        return result.stderr
+
+    def amend(self, message: str) -> None:
+        self.git(self.repo, "commit", "-q", "--amend", "-m", message)
+        self.record()  # the gate passed: only the leak check can refuse
+
+    def test_a_private_board_path_in_a_commit_message_is_refused(self) -> None:
+        self.amend("fix(api): harden input handling\n\nSee .internal/w2/notes.md")
+        self.assertIn("'.internal/'", self.leaked())
+        self.assertIn("'.internal/'", self.leaked("--hook", stdin=self.hook_line()))
+
+    def test_a_private_board_path_in_an_added_line_is_refused_even_in_an_exempt_push(self) -> None:
+        self.git(self.repo, "reset", "-q", "--hard", "origin/main")
+        self.local_commit("docs/ADR9.md", "Source: `.internal/w2/plan.md`\n", push=False)
+        self.assertIn("docs/ADR9.md adds '.internal/'", self.leaked())
+
+    def test_a_host_name_ending_in_internal_is_not_a_board_path(self) -> None:
+        self.local_commit("lego/meta.go", "// http://metadata.google.internal/computeMetadata/v1\n", push=False)
+        self.record()
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+
+    def test_the_files_that_describe_private_boards_may_name_them(self) -> None:
+        self.local_commit("scripts/loopx-guard.py", "# a board under .internal/wN is private\n", push=False)
+        self.local_commit(".gitignore", "/.internal/\n", push=False)
+        self.record()
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+
+    def test_an_item_only_on_a_private_board_is_refused_until_it_is_public(self) -> None:
+        (self.repo / ".internal" / "w2" / "m9").mkdir(parents=True)
+        (self.repo / ".internal" / "w2" / "README.md").write_text("# private\n")
+        (self.repo / ".internal" / "w2" / "m9" / "t001.md").write_text("task\n")
+        (self.repo / ".internal" / "w2" / "done").mkdir()
+        (self.repo / ".internal" / "w2" / "done" / "150.md").write_text("note\n")
+        for message, token in (("fix(x): y (w2/m9 t001)", "w2/m9"), ("fix(x): y (m9)", "m9"), ("fix(x): y (w2/150)", "w2/150")):
+            with self.subTest(message=message):
+                self.amend(message)
+                self.assertIn(repr(token), self.leaked())
+        self.amend("fix(x): y (w2/m90, w5/m9 is unrelated)")
+        self.assertIn("'m9'", self.leaked())  # a milestone id names one milestone, whatever the workstream
+        self.amend("fix(x): y (w2/m90, w2/1500)")
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+        self.local_commit(".pm/w2/m9/README.md", "filed publicly under a neutral title\n", push=False)
+        self.amend("docs(pm): file w2/m9")
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+
+
+class PrivateBoardTest(RemoteFixture):
+    """A board under the gitignored `.internal/` lives only in this checkout."""
+
+    WS = ".internal/w2"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(".gitignore", "/.internal/\n")
+        self.write(".pm/w2/m4/README.md", "a public milestone\n")
+        self.write(".pm/w5/m2/t001.md", task_text("w5/m2/t001.md"))
+        self.push("public board")
+        self.pull()
+        self.private("README.md", "# w2 (private)\n")
+        self.private("m9/t001.md", task_text("w2/m9/t001.md"))
+        self.private("m10/t001.md", task_text("w2/m10/t001.md", depends_on=["w2/m9/t001"]))
+        self.private("m11/t001.md", task_text("w2/m11/t001.md", depends_on=["w5/m2/t001"]))
+        self.private("150.md", "a private note\n")
+
+    def private(self, rel: str, text: str) -> pathlib.Path:
+        path = self.repo / self.WS / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def facts(self, *args: str) -> dict:
+        result = self.run_guard(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_board_reads_the_private_items_and_resolves_dependencies_on_both_boards(self) -> None:
+        facts = self.facts("board", self.WS)
+        self.assertEqual(facts["ready"], ["m9", "150.md"])  # never the public w2/m4
+        self.assertEqual(facts["waiting"], {"m10": ["w2/m9/t001"], "m11": ["w5/m2/t001"]})
+        self.assertEqual(facts["next"], ".internal/w2/m9")
+        self.private("m9/t001.md", task_text("w2/m9/t001.md", status="done"))
+        self.write(".pm/w5/m2/t001.md", task_text("w5/m2/t001.md", status="done"))
+        self.push("the public dependency is done")
+        self.pull()
+        self.assertEqual(self.facts("board", self.WS)["ready"], ["m9", "m10", "m11", "150.md"])
+        self.assertEqual(self.facts("board", "w2")["ready"], ["m4"])  # the public board never sees them
+
+    def test_a_board_git_does_not_ignore_is_refused(self) -> None:
+        (self.repo / ".gitignore").write_text("")
+        for args in (("board", self.WS), ("start", self.WS), ("wait", self.WS, *FAST), ("outcome", self.WS, "150")):
+            with self.subTest(args=args):
+                result = self.run_guard(*args, session=A)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not ignored by git", result.stderr)
+
+    def test_outcome_reads_the_move_from_disk_and_the_code_from_origin(self) -> None:
+        self.assertEqual(self.facts("outcome", self.WS, "150")["where"], "open")
+        sha = self.local_commit("lego/fix.go", "package fix\n")
+        (self.repo / self.WS / "done").mkdir()
+        (self.repo / self.WS / "150.md").rename(self.repo / self.WS / "done" / "150.md")
+        facts = self.facts("outcome", self.WS, "150", sha[:12])
+        self.assertEqual((facts["where"], facts["ok"], facts["clean"], facts["leftover"]), ("done", True, True, []))
+        self.assertEqual(facts["item"], ".internal/w2/150")
+        unpushed = self.local_commit("lego/more.go", "package more\n", push=False)
+        self.assertEqual(self.facts("outcome", self.WS, "150", unpushed[:12])["missing_commits"], [unpushed[:12]])
+        (self.repo / self.WS / "blocked" / "m9").mkdir(parents=True)
+        (self.repo / self.WS / "m9" / "t001.md").rename(self.repo / self.WS / "blocked" / "m9" / "t001.md")
+        self.assertEqual(self.facts("outcome", self.WS, "m9")["where"], "blocked")  # an empty m9/ is left behind
+
+    def test_parked_items_are_reviewed_from_disk(self) -> None:
+        self.private("blocked/m3/README.md", "parked\n")
+        self.assertEqual(self.facts("board", self.WS)["blocked"]["review"], ["m3"])
+        self.assertEqual(self.facts("board", self.WS)["blocked"]["review"], [])
+        self.private("blocked/m3/README.md", "parked; the owner answered\n")
+        self.assertEqual(self.facts("board", self.WS)["blocked"]["review"], ["m3"])
+        self.assertEqual(self.facts("board", "w2")["blocked"]["review"], [])  # its own state file
+
+    def test_a_private_routine_list_is_read_from_disk(self) -> None:
+        self.private("routine/README.md", "| name | command | every |\n| --- | --- | --- |\n| sweep | `/simplify` | 1d |\n")
+        for item in ("m9", "m10", "m11"):
+            for path in sorted((self.repo / self.WS / item).iterdir()):
+                path.unlink()
+            (self.repo / self.WS / item).rmdir()
+        (self.repo / self.WS / "150.md").unlink()
+        self.assertEqual(self.facts("board", self.WS)["next"], "routine:sweep")
+        done = self.run_guard("routine-done", self.WS, "sweep", "empty")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.repo / ".git" / "loopx" / "routine-internal-w2.state").is_file())
+        self.assertIsNone(self.facts("board", self.WS)["next"])
+
+    def test_the_stop_hook_and_the_listener_follow_the_private_board(self) -> None:
+        self.assertEqual(self.run_guard("start", self.WS, session=A).returncode, 0)
+        self.assertIn("next pick is .internal/w2/m9", self.stop(A)["reason"])
+        waited = self.run_guard("wait", self.WS, *FAST)
+        self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
+        self.assertIn("on the private board", waited.stdout)
+        self.assertIn("next pick .internal/w2/m9", waited.stdout)
+        self.assertTrue((self.repo / ".git" / "loopx" / "wait-internal-w2.state").is_file())
+        dispatched = self.run_guard("dispatch", ".internal/w2/150.md", session=A)
+        self.assertEqual(dispatched.returncode, 0, dispatched.stderr)
+        self.assertEqual(self.stop(A), {})  # its worker is running
+
+    def test_one_directory_deeper_is_a_private_board_too_and_nothing_else_is(self) -> None:
+        (self.repo / ".internal" / ".pm" / "w7").mkdir(parents=True)
+        (self.repo / ".internal" / ".pm" / "w7" / "020.md").write_text("note\n")
+        self.assertEqual(self.facts("board", ".internal/.pm/w7")["next"], ".internal/.pm/w7/020.md")
+        for bad in (".internal/../w2", ".internal/a/b/w2", ".internal/w2/", "internal/w2", ".pm/w2"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_guard("board", bad).returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

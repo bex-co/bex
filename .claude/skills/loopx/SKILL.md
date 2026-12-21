@@ -13,7 +13,7 @@ Usage: `/loopx <wN> [--no-listen]`
 
 This session is the **orchestrator**. It owns the queue, the guard, the listener, and the verification. It does not read code or implement anything. Every item's triage, implementation, board moves, and `/land` belong to the worker, whose full contract is [`worker.md`](worker.md). The inbox notes the orchestrator files itself (`/pm add`) follow [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md): read that file instead of loading a skill named `pm`, which can resolve to a user-level skill of the same name. The split exists because each item needs its own context: a milestone's history is noise to the next one, and a session cannot clear itself. Fresh workers keep the orchestrator small, so it stays cheap even after a long idle wait has expired the prompt cache.
 
-Parse the workstream and the optional `--no-listen` from `$ARGUMENTS` (e.g. `w1`, `w1 --no-listen`). If no workstream is given, **STOP** and ask which one to drain. Never guess.
+Parse the workstream and the optional `--no-listen` from `$ARGUMENTS` (e.g. `w1`, `w1 --no-listen`, or a [private board](#private-boards) such as `.internal/w1`). If no workstream is given, **STOP** and ask which one to drain. Never guess.
 
 Invoking `/loopx` is the user's explicit request to ship what the loop lands: every worker's outcome, the routines the workstream schedules, and the fixes for CI the loop broke (`AGENTS.md` Rules).
 
@@ -23,7 +23,7 @@ Invoking `/loopx` is the user's explicit request to ship what the loop lands: ev
 2. `git status`: note pre-existing uncommitted changes, then keep going. Teammate sessions share this working tree.
    - **Uncommitted `.pm` board work is never a reason to stop.** A teammate filing milestones and notes into the workstream mid-run is a queue refresh, not a dirty tree: `board` reads the working tree, so those items are picked like any other.
    - Only genuinely foreign **source** changes are worth surfacing: uncommitted edits under `lego/`, `dashboard/`, `infra/`, `scripts/` that no `.pm` item explains. Say what they are, leave them alone, and drain around them. `dispatch` records what is already uncommitted, so a worker is never blamed for it.
-3. The workstream `.pm/<wN>/README.md` exists. If not, STOP and report.
+3. The workstream `.pm/<wN>/README.md` exists (for a private board, `<wN>/README.md`). If not, STOP and report.
 4. Read `.pm/DO_NOT_DO.md` once, so you recognize an item that conflicts with it when you pick it.
 5. Arm the loop guard: `python3 scripts/loopx-guard.py start <wN>` (append `--no-listen` when given). Run every guard command from the repository root. In Claude Code it is a `Stop` hook bound to this session. It refuses to let the turn end while `<wN>` has a ready item, unless a dispatched worker is still running; and when nothing is ready, unless a listener is running or `--no-listen` was given. Other sessions in the checkout are never held to your loop, `start` warns if another session already loops on `<wN>` and says when each last touched its mark, and the mark is dropped when your session ends or after 26 hours untouched (a listener touches it on every poll). Non-Claude harnesses have no `Stop` hook, but Antigravity's `ANTIGRAVITY_CONVERSATION_ID` is picked up automatically and any harness can pass `--session <id>` (before or after the subcommand) or set `LOOPX_SESSION_ID` to track dispatch baselines; the exit rules below are still the only enforcement.
 
@@ -156,6 +156,15 @@ To run one:
 5. If the worker reported `followups` (work the command surfaced but did not file or fix itself: a STOP that needs a person, a finding outside the command's scope, a candidate too large for one run), file each as an inbox note with `/pm add <wN> …`, then ship those additions as one board commit (`docs(pm): file <wN>/<ids> — follow-ups from routine <name>`). They become board work, and board work comes first on the next pick.
 6. Write one line (routine name, result, SHAs, follow-ups filed), then `git pull --rebase --autostash origin main` and go back to **step 1**, not to the next routine. Recording the run already cleared the in-flight mark. Items that arrived while the routine ran, including anything the routine just filed, are picked before any further routine.
 
+## Private boards
+
+`<wN>` can name a board under the gitignored `.internal/`: `.internal/wN`, or one directory deeper (`.internal/<dir>/wN`). It holds work that must not be disclosed before it ships. Pass it to every guard command where this file says `<wN>`; labels then read `.internal/wN/<id>`. The guard reads such a board from the working tree and refuses one that git does not ignore. What changes:
+
+- **The board never reaches git.** Its moves, gates and notes stay uncommitted in this checkout; only the code a worker ships goes to `origin/main`. `outcome` reads `where` from the working tree. An outcome with no code (closed, parked, dropped, promoted) ships nothing, the fallback park in step 3 included.
+- **Nothing that reaches git names it.** Commits, PR bodies, code, tests, docs, ADRs and the public `.pm/` board carry no `.internal/` path, no private item id, and nothing from the finding, scan or report behind an item. Notes the loop files itself (gate problems, CI notes, routine follow-ups) go to the private board, uncommitted. The pre-push hook (`pushcheck`) refuses a push that names a `.internal/` path or an item that exists only on a private board in this checkout.
+- **Reports may name it.** The drained and exit reports and the decisions list stay in this session, so they use the private ids as usual.
+- **Run it in this checkout.** A fresh clone has no `.internal/`.
+
 ## Decisions made for you
 
 Workers make choices the user will meet in their own account or output (a name, a default, a flag, a limit, an entry in a listing), and a choice recorded only in an ADR or a commit reaches the user in use. So every report the user reads, the drained report and every Exit report (the hard stop included), carries a **Decisions made for you** section ahead of its item groups, the shipped list first among them (`/pmx`'s filing header, when the run has one, still comes before it). [`worker.md`](worker.md#decisions-the-user-will-meet) defines what counts as one.
@@ -212,6 +221,7 @@ When one of the three exits genuinely holds, clear the guard with `python3 scrip
 - **One worker, one item, one board outcome per ship.** Never run two workers at once, and never let one worker take two items. Parallel loops run in separate clones, not in worktrees of this one.
 - **The tree is shared.** Never stash, stage, discard, or rewrite a teammate's uncommitted work.
 - **Stay in `<wN>`.** Only pick items from the requested workstream. Fixing a red main is the one piece of work that is in scope for every workstream.
+- **A private board stays private.** Nothing from `.internal/` is committed or named in anything that is ([Private boards](#private-boards)).
 - **Report honestly.** Relay what workers flagged (skipped steps, mocks, flakes) in the drained and final reports, and every line of their `decisions:` word for word under **Decisions made for you**. Do not present a close-by-triage as implemented work, or a fallback park as the worker's.
 
 ## Arguments

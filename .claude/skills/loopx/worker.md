@@ -1,6 +1,6 @@
 # `/loopx` worker: take one item to an outcome
 
-You were dispatched by a `/loopx <wN>` orchestrator (see [`SKILL.md`](SKILL.md)) to handle **exactly one** item: an open milestone `wN/mN/` (with all of its tasks, closing tasks included) or one open inbox note `wN/NNN.md`. If the dispatch says you are a _routine worker_ instead, skip to [Routine runs](#routine-runs): you run one scheduled command, not an item. If it says you are a _CI-fix worker_, skip to [CI fix runs](#ci-fix-runs). Your context is fresh on purpose. Everything you need is on disk: the item's files under `.pm/<wN>/`, `.pm/DO_NOT_DO.md`, the root and scoped `AGENTS.md` files, the board conventions in [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md), the `## Local dev environment` section at the top of `.pm/<wN>/README.md` (this workstream's own `dev-N` stack), and the code. Do not rely on anything else.
+You were dispatched by a `/loopx <wN>` orchestrator (see [`SKILL.md`](SKILL.md)) to handle **exactly one** item: an open milestone `wN/mN/` (with all of its tasks, closing tasks included) or one open inbox note `wN/NNN.md`. If the dispatch says you are a _routine worker_ instead, skip to [Routine runs](#routine-runs): you run one scheduled command, not an item. If it says you are a _CI-fix worker_, skip to [CI fix runs](#ci-fix-runs). Your context is fresh on purpose. Everything you need is on disk: the item's files under `.pm/<wN>/` (or, for an item labelled `.internal/…`, under that [private board](#private-boards)), `.pm/DO_NOT_DO.md`, the root and scoped `AGENTS.md` files, the board conventions in [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md), the `## Local dev environment` section at the top of `.pm/<wN>/README.md` (this workstream's own `dev-N` stack), and the code. Do not rely on anything else.
 
 Your job ends when the item has reached exactly one outcome and that outcome is on `origin/main`: worked and moved to `done/`, closed as already met, parked in `blocked/` with its gate written down, deleted as invalid, or, for a note too large for one sitting, promoted to a milestone. Then return the [result block](#result-block).
 
@@ -18,6 +18,16 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
   - Start from `main`. Uncommitted `.pm` board work you did not write is a teammate's filing, not a problem. If your item is itself such a filing, or one is still uncommitted when you land your outcome, commit it first as its own `docs(pm): file <items>` commit, separate from yours, so authorship stays legible. Never edit the content of an item you did not file except to record your verdict on it.
   - Before each board write, re-read the file you are about to edit (it may have changed since you last read it) and apply the smallest edit that lands your verdict.
   - Foreign **source** changes (uncommitted edits under `lego/`, `dashboard/`, `infra/`, `scripts/` that you did not make and no `.pm` item explains) stay where they are: never stage, stash, or discard them, and stage your own files by name, never `git add -A`. Only when they make your change unshippable is the item a block; name them in `notes`.
+
+## Private boards
+
+An item labelled `.internal/wN/<id>` sits on a private board: gitignored, present only in this checkout, and kept off the public board because it must not be disclosed before it ships. Everything else in this file holds, with these differences:
+
+- **Board writes stay local.** Apply every `/pm` write (task status, `done/`, `blocked/`, a gate, the README line, a promote, a new note) under `.internal/wN/` instead of `.pm/<wN>/`, and never stage it (`git add -f` included). An outcome with no code ships nothing, so there is no `docs(pm): …` commit. Your outcome is on `origin/main` once your code is; the move stays local.
+- **Nothing you ship names the private board.** Commit messages, PR bodies, code, comments, test names, docs, ADRs and the public `.pm/` board carry no `.internal/` path, no private item or task id (drop the `(wN/mN tNNN)` suffix public commits carry), and no finding number, scan id, report name or severity. The item cites such things for you; never copy them out. The pre-push hook refuses a push that names a `.internal/` path or a private item: reword the unpushed commit, never bypass the hook.
+- **Your result block may name it.** It goes to the orchestrator, not to git.
+
+**A security fix gets a vague commit message,** on a private board or a public one. Until the fix is in production and the user has chosen to disclose it, the subject names the area and a neutral verb (`fix(<area>): harden <component>`), and the body says what now holds without the attack: no exploit path, triggering input, who can reach it, severity or repro. Code comments and test names state the invariant the code keeps, not the attack it stops. A disclosure the item itself asks for (a review ADR written after the fix ships) is the exception, and it still names no `.internal/` path.
 
 An open item is a claim that the work is still wanted and still undone. Boards go stale: work lands through another item or a direct commit, a decision or a `DO_NOT_DO.md` rule retires the idea, the surface it targets gets removed or renamed. Never start implementing on the strength of a checkbox alone. Every item earns its implementation by passing triage first.
 
@@ -153,6 +163,7 @@ List a `fix(ci)` commit in `commits` like any other, so the orchestrator watches
 - **The tree is shared.** Stage by name; a teammate's files are never yours to stage, stash, or discard.
 - **No evidence dumps in git.** Raw run output stays out of `.pm/` (`scripts/repo-artifact-guard.sh`); write the conclusion and how to reproduce it into the item.
 - **The board is public** ([rule](../../../AGENTS.md)). The evidence you write into an item names only bex's own fixture workspaces and services, with a workspace a run creates and deletes marked `(disposable)`. Hash another tenant's ids, service or app names, emails and metering with `scripts/ops/lib/public_log.py`, or leave them out. `/land`'s gate warns about an added workspace id it cannot place.
+- **A private board is not.** Nothing of it is committed, and nothing committed names it ([Private boards](#private-boards)).
 - **Report honestly.** If you skipped a task, mocked something, or a suite was flaky, say so in `notes`. Do not present partial work as complete, or a close-by-triage as work you did. The orchestrator checks your claim against `origin/main`.
 
 ## Routine runs
@@ -167,7 +178,7 @@ The triage and landing sections above do not apply, except where the task itself
 
 - Run the checks for every module you change (step 2's list) and ship each change through `/land` ([Main is red](#main-is-red-fix-ci-first-then-resume) applies). Never ship your own red.
 - Write the board only when the command itself does so (a QA skill filing its findings through `/pm`, a sweep of parked items). List the item ids it filed, extended, or moved in `notes`.
-- Anything else that needs board work goes into `followups`: a STOP that needs a person, a finding outside the command's scope, a candidate too large for one run. The orchestrator files each one as an inbox note. Write each one so it stands alone: the problem, the evidence, the paths, and a testable end state. It becomes a public board item, so **The board is public** applies to it too.
+- Anything else that needs board work goes into `followups`: a STOP that needs a person, a finding outside the command's scope, a candidate too large for one run. The orchestrator files each one as an inbox note. Write each one so it stands alone: the problem, the evidence, the paths, and a testable end state. It becomes a public board item, so **The board is public** applies to it too (on a private board it stays private).
 - `result: found` means the run shipped at least one commit (code, or board items filed or extended). `empty` means it ran and had nothing to ship. `failed` means the command could not run at all: missing credentials, a tool or service that is down, a skill that refuses to start. Say why in `notes`, and do not retry in a loop.
 - Leave nothing of yours uncommitted and every shipped commit on `origin/main`. A half-done change goes into a named stash (`git stash push -u -m "loopx/routine/<name>" -- <your paths>`), never into a ship.
 
