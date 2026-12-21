@@ -1,17 +1,17 @@
 # w5 · m928 — Shell, SSH and Maintenance Mode follow the plan a service's instances run, and so do the dashboard's Free notices
 
-**Worker:** worker5 **Goal:** a saved plan change can neither unlock a live paid-only feature on a Free-running service nor take one away from a paid-running service before the deploy that applies it, on REST, GraphQL, MCP, the SSH gateway and the dashboard. **Status:** todo (t001–t006 implemented and verified on 2026-12-10 but not on `main`: the change is in git stash `loopx/w5/m928` (`1e93693532`) in `/home/tp/projects/bex-w5`, and its code and docs conflict with `main` in 17 files)
+**Worker:** worker5 **Goal:** a saved plan change can neither unlock a live paid-only feature on a Free-running service nor take one away from a paid-running service before the deploy that applies it, on REST, GraphQL, MCP, the SSH gateway and the dashboard. **Status:** blocked (t001–t006 done and landed in `6b2fa06c40` on 2026-12-20; t007 waits for DoD #1–#3's check in `bex-canary` once production runs `6b2fa06c40`)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Shell and SSH follow the running plan | 1h15m | — |
-| [t002](t002.md) | Maintenance Mode can be turned on only while both the running and the saved plan are paid | 45m | — |
-| [t003](t003.md) | The dashboard's Shell dialog, SSH remedy and Free notices read the running plan | 1h30m | t001 |
-| [t004](t004.md) | Render parity | 20m | t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004, t005 |
+| [t001](done/t001.md) | Shell and SSH follow the running plan — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Maintenance Mode can be turned on only while both the running and the saved plan are paid — **DONE** | 45m | — |
+| [t003](done/t003.md) | The dashboard's Shell dialog, SSH remedy and Free notices read the running plan — **DONE** | 1h30m | t001 |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, about 4h45m**.
@@ -25,8 +25,8 @@ Total: **7 tasks, about 4h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity for w5` (2026-12-09, round 16: compute-plan changes), filed by `/pmx them to w5`; read at `origin/main@e4f90afd1d` and re-checked at `b4c45f341d`. Item 1. Absorbs [w34-routine/385](../../w34-routine/done/385.md) (moved to `w34-routine/done/` as source evidence; not fixed by the move). The dashboard surfaces in t003 are this round's own finding.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). [render.com/docs/compute-plans](https://render.com/docs/compute-plans): "The Update service endpoint does _not_ trigger a new deploy" and "your service's compute plan does not change until the first successful deploy _after_ you update it". bex saves a plan change for the next deploy since w6/m609 and reads the running plan with `App.RunningTier()` (`lego/types/v1alpha1/app_types.go`); billing and Free hours (w6/m609), edge caching (w2/m770) and scaling (w6/m795) follow it, and disks are w35/m825 (parked). The operator is already right: its reconcile substitutes the running release's spec in memory (`withPendingReleaseView`, `lego/operator/internal/controller/app_controller.go`).
+- **Source:** `/pm-brainstorm one aspect of render parity for w5` (2026-12-09, round 16: compute-plan changes), filed by `/pmx them to w5`; read at `origin/main@e4f90afd1d` and re-checked at `b4c45f341d`. Item 1. Absorbs [w34-routine/385](../../../w34-routine/done/385.md) (moved to `w34-routine/done/` as source evidence; not fixed by the move). The dashboard surfaces in t003 are this round's own finding.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). [render.com/docs/compute-plans](https://render.com/docs/compute-plans): "The Update service endpoint does _not_ trigger a new deploy" and "your service's compute plan does not change until the first successful deploy _after_ you update it". bex saves a plan change for the next deploy since w6/m609 and reads the running plan with `App.RunningTier()` (`lego/types/v1alpha1/app_types.go`); billing and Free hours (w6/m609), edge caching (w2/m770) and scaling (w6/m795) follow it, and disks are w35/m825 (parked). The operator is already right: its reconcile substitutes the running release's spec in memory (`withPendingReleaseView`, `lego/operator/internal/controller/app_controller.go`).
 - **Expected outcome:** paid-only live features cannot be unlocked by a saved plan alone, and a saved downgrade does not take away what the service still runs and pays for.
 - **Why now:** Shell, SSH and Maintenance Mode are the live features still judged on the saved plan after w6/m609, w2/m770 and w6/m795; Maintenance Mode takes effect at the save, so a $0 Free service can run a paid-only feature today.
 - **Recommendations recorded in place of open decisions (not user decisions):** Shell and SSH follow the running plan alone, because they are live features of the running instance (Render's ssh and free pages with the compute-plans rule); enabling Maintenance Mode needs both plans paid, w6/m795's convention. Render's API behavior under a pending plan change is not captured (that needs a Render account, the `w10/blocked/002` gate), so ADR018 records both as unverified.
@@ -53,3 +53,8 @@ Total: **7 tasks, about 4h45m**.
   3. Re-run the milestone's own tests and the module suites the resume steps above name. Then close the tasks and move the milestone to `done/` as those steps say, run `bash scripts/ship-gates.sh origin/main`, and land.
   4. Once the landing is on `main`, drop the stash: `git stash drop stash@{n}`, with `n` taken from `git stash list` for `loopx/w5/m928`.
 - **Acceptance:** the milestone's definition of done holds on `main`, and `git stash list` no longer lists `loopx/w5/m928`.
+
+## Landing 2026-12-20 (/loopx w5)
+
+- **Landed:** `6b2fa06c40`. The stash's code and docs were applied with `git apply --3way` onto `origin/main@4d176a780e` (its `.pm/` files left out) and reconciled: `lib/idle-timeout.ts` is `lib/auto-sleep.ts` since w1/m1124, so `showsFreeSpinDownNotice`'s running-plan read was redone there and `idleTTLSeconds` left out of the services query; the settings page now lives in `features/services/components/service-settings-page.tsx`; the shell gate's cron path (`cronShellReady`, w6/m1001) shares `sessionReady`, so it reads the running plan too. From w1/m1126 the Maintenance Mode section keeps its paid-only section and footer, with this milestone's held switch and hint for a Free-running service with a paid plan saved (the loading frame draws the same hint). From the untiered-plan fixes (#528, #538, #541, #542, #553) "" and null still read as not paid, now on the running plan (`isPaidComputePlan`, `instance-type.ts`). The sidebar takes one badge per tab, and One-Off Jobs (w6/m999) keeps the saved plan's badge with Disk. Found in reconciling: the header's Internal Address line (w4/835) now also follows the running plan, as the Connect menu's private-network note does. core's saved-plan ledger (`TestSpecTierReadsMeanTheSavedPlan`) has no entry left to fix. Checks: `go test ./internal/apps/ ./internal/core/`, `make lint` (0 issues), `yarn lint`, vitest over services, dashboard-layout, metrics, deploys, common and routes (all pass), each new test seen failing with its fix reverted, and `bash scripts/ship-gates.sh origin/main` passed.
+- **Parked:** DoD #1–#3 need production running `6b2fa06c40`, and this checkout has no production access: `.env`'s `HCLOUD_TOKEN` gets 401 from the Hetzner API since the 2026-12-18 rebuild, so `bash scripts/ops/fetch-app-kubeconfig.sh` fails (curl exit 22). Next, once both hold: walk DoD #1–#3 in `bex-canary` as the QA user (`scripts/qa-login.sh`) with a disposable Free web service and a disposable Starter web service inside the $1 walk budget, record each fixture `(disposable)` with its plan, minutes and list-price cost, then close with t007.
