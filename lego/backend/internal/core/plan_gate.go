@@ -644,13 +644,18 @@ func InboundIPRulesPlan(plan string) bool {
 }
 
 // RestrictsInbound reports whether entries restrict who may connect: anything
-// beyond the allow-all pair. An empty list restricts most of all: it denies
-// every source, on an environment (w4/m28) and on a service (w8/m157) alike.
+// beyond the allow-all pair, or no 0.0.0.0/0 at all. That entry admits every
+// IPv4 source and, at datastore enforcement, ::/0 too, so a list holding it
+// beside narrower entries still restricts on the entries alone (fail-closed,
+// as the dashboard reads a service). An empty list restricts most of all: it
+// denies every source, on an environment (w4/m28) and on a service (w8/m157)
+// alike, and ::/0 alone denies every IPv4 source.
 func RestrictsInbound(entries []IPAllowListEntry) bool {
 	if len(entries) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(entries, func(e IPAllowListEntry) bool { return !admitsEverySource(e) })
+	return !slices.ContainsFunc(entries, admitsAllIPv4) ||
+		slices.ContainsFunc(entries, func(e IPAllowListEntry) bool { return !admitsEverySource(e) })
 }
 
 // RestrictsServiceInbound is RestrictsInbound for a web service or static
@@ -658,7 +663,7 @@ func RestrictsInbound(entries []IPAllowListEntry) bool {
 // record): a list that admits no IPv4 source, ::/0 alone, blocks every client
 // (w8/284).
 func RestrictsServiceInbound(entries []IPAllowListEntry) bool {
-	return RestrictsInbound(entries) || !slices.ContainsFunc(entries, func(e IPAllowListEntry) bool { return e.CIDRBlock == "0.0.0.0/0" })
+	return RestrictsInbound(entries) || !slices.ContainsFunc(entries, admitsAllIPv4)
 }
 
 // RequireInboundIPRules refuses next below the Scale plan when it restricts
