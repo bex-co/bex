@@ -218,7 +218,9 @@ export function gateAction(
       reasonKey:
         decision.reason === "protected_environment_admin_required"
           ? "capabilities.actionAdminOnly"
-          : "capabilities.actionDenied",
+          : decision.reason === "primary_only"
+            ? "capabilities.actionPrimaryOnly"
+            : "capabilities.actionDenied",
     };
   }
   if (decision.outcome !== "allowed") {
