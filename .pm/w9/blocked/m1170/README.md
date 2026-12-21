@@ -1,6 +1,6 @@
 # w9 · m1170 — The registry holds no sandbox image whose sandbox is gone, and the Zot volume has headroom again
 
-**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** blocked (pin must carry `a3c9a90efe`, then t008; t001–t007, t009 and t010 done)
+**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** blocked (production already carries `a3c9a90efe` (pin `b30b6c89aab8`), but this checkout cannot read the cluster since the 2026-12-18 rebuild: the user's post-rebuild `HCLOUD_TOKEN`, then t008; t001–t007, t009 and t010 done)
 
 ## Tasks (in order)
 
@@ -59,3 +59,12 @@
 - **Decision state:**
   - t001 and t002 are production writes. They were scheduled by the user's `/pm them to w9` (2026-12-14), which filed them together with the rest of the plan.
   - Whether an agent session's retained image is billed stays as [w22/005](../../../w22/done/005.md) decided (absorbed). t004 and t006 change only whether it is deleted.
+
+## Unblock record and parked again (2026-12-20)
+
+- **Affected:** w9/m1170 t008, then t011.
+- **Source:** verified evidence, `/loopx w9` dispatch. The parked gate cleared: `git merge-base --is-ancestor a3c9a90efe b30b6c89aab8` holds, and `b30b6c89aab8` is production's newest pin (`9d6e17e042`, 2026-12-21T00:03Z).
+- **New gate: no production read from this checkout.** At 2026-12-20T22:32Z (14:32 Pacific), `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` exited 56. The Hetzner API answers `.env`'s `HCLOUD_TOKEN` with HTTP 401 (checked with the token on curl's stdin, not on a command line). The 2026-12-18 incident rebuild (`24bac13c94`) rotated credentials out of band. The saved `hetzner-prod` and `~/.kube/bex-prod.kubeconfig` contexts both time out against the old API endpoint. Zot's catalog, `bex_sandbox_registry_bytes` and the sweep's log are reachable only inside the cluster. `cluster-diagnose.yml` reads only one service's pods and writes a public log, so it cannot stand in. This is the same gate as w10/m1179, w10/m1181–w10/m1183 and w5/m988.
+- **Decision:** none. The milestone's scope and definition of done are unchanged.
+- **Remaining gate (the user's, `/unblock w9`):** the production read credentials issued after the rebuild, so that `scripts/ops/fetch-app-kubeconfig.sh` works. That means a `HCLOUD_TOKEN` the Hetzner API accepts, in this checkout's `.env` (mode 0600). If the rebuild replaced the `bex` SSH key or the control-plane host key, it also means that key and its pin (`~/.ssh/bex_cp_host_ed25519.pub` or a verified `BEX_SSH_KNOWN_HOSTS_FILE`).
+- **Next:** t008 reads step 1 again, because the rebuild may have restored Zot's volume and catalog from before 2026-12-15. It then runs steps 2–4 on production as written: a disposable `bex-canary` sandbox goes suspend → resume within one meter poll → terminate and leaves no tagged repository, and one report-mode round reads `owner_state="unowned"` under 1 GiB and names no repository that has an owner. t011 then closes.
