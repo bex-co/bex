@@ -103,13 +103,21 @@ type EgressAttackWindowDeclaration struct {
 // an hour takes that whole hour. alias needs workspace_id, service_id, kind
 // and window_start.
 func egressAttackHour(alias string) string {
-	return `(` + alias + `.kind = '` + UsageKindEgressBytes + `' AND EXISTS (
+	return `(` + alias + `.kind = '` + UsageKindEgressBytes + `' AND ` + egressAttackWindowOver(alias) + `)`
+}
+
+// egressAttackWindowOver is egressAttackHour without its kind test, for a
+// statement that reads egress_bytes rows only. "AND NOT" of it at the top of a
+// WHERE plans as one anti-join; NOT of egressAttackHour is a subplan run once
+// per row (w22/104). alias needs workspace_id, service_id and window_start.
+func egressAttackWindowOver(alias string) string {
+	return `EXISTS (
 		SELECT 1 FROM egress_attack_windows eaw
 		WHERE eaw.workspace_id = ` + alias + `.workspace_id
 		  AND eaw.withdrawn_at IS NULL
 		  AND eaw.starts_at < ` + alias + `.window_start + interval '1 hour'
 		  AND eaw.ends_at > ` + alias + `.window_start
-		  AND (eaw.service_ids = '{}' OR ` + alias + `.service_id = ANY (eaw.service_ids))))`
+		  AND (eaw.service_ids = '{}' OR ` + alias + `.service_id = ANY (eaw.service_ids)))`
 }
 
 // HourSpan is a run of whole UTC hours [Start, End).

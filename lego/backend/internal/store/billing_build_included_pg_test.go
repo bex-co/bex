@@ -132,7 +132,7 @@ func TestPGStoreUsageBeforeAndBilledQuantity(t *testing.T) {
 
 // The build-minutes sweeper needs each workspace's month-to-date build minutes,
 // its plan, and whether it can buy more; a workspace excluded from billing is
-// never stopped.
+// never stopped, and one that used none has nothing to be stopped for.
 func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	carded, err := s.CreateTenant(ctx, "carded", "pro")
@@ -148,6 +148,10 @@ func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.SetTenantBillingExcluded(ctx, excluded.ID, true, "ops", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := s.CreateTenant(ctx, "idle", "hobby")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertBillingProviderMapping(ctx, BillingProviderMapping{WorkspaceID: carded.ID, CustomerID: "cus_carded", SubscriptionID: "sub_carded"}); err != nil {
@@ -170,6 +174,11 @@ func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 	put(cardless.ID, UsageKindInstanceSeconds, month.Add(time.Hour), 77) // another meter
 	put(excluded.ID, UsageKindBuildSeconds, month.Add(time.Hour), 5)
 	put(cardless.ID, UsageKindEgressBytes, month.Add(3*time.Hour), 6_000_000_000)
+	// The meters write an hour's row whether or not it built or served
+	// anything (w22/104).
+	put(carded.ID, UsageKindBuildSeconds, month.Add(2*time.Hour), 0)
+	put(idle.ID, UsageKindBuildSeconds, month.Add(time.Hour), 0)
+	put(idle.ID, UsageKindEgressBytes, month.Add(time.Hour), 0)
 
 	usage, err := s.BuildSecondsByWorkspace(ctx, month, month.Add(24*time.Hour))
 	if err != nil {
@@ -187,6 +196,9 @@ func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 	}
 	if _, ok := got[excluded.ID]; ok {
 		t.Error("a workspace excluded from billing must not be listed")
+	}
+	if u, ok := got[idle.ID]; ok {
+		t.Errorf("idle = %+v, want a workspace with only zero hours left out", u)
 	}
 
 	// w6/m319: the bandwidth sweeper's read, by the same rule.

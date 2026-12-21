@@ -36,6 +36,7 @@ type planNode struct {
 	Relation  string     `json:"Relation Name"`
 	Index     string     `json:"Index Name"`
 	IndexCond string     `json:"Index Cond"`
+	Parent    string     `json:"Parent Relationship"`
 	Plans     []planNode `json:"Plans"`
 }
 
@@ -46,17 +47,21 @@ func (n planNode) walk(visit func(planNode)) {
 	}
 }
 
-// TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): two statements
-// that run on every model-credential mint and every inventory poll read their
-// table through an index, whichever plan Postgres picks, and never compile
-// with JIT. On bex-db the ceiling check read all of agent_model_usage_events
-// per mint and the inventory check all of product_inventory_batches per poll.
-// A small table makes a sequential scan the right choice, so the tables are
-// seeded the way production's are skewed and analyzed first: one workspace
-// holds nearly every recorded model request, and inventory holds weeks of
-// five-minute buckets. Both plan kinds are forced because pgx's cached
-// statements run custom plans five times per connection and then the generic
-// plan when it looks cheaper. The pool is bex-api's own (ControlPlanePoolConfig).
+// TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): statements that run
+// on every model-credential mint, every inventory poll and every build-minutes
+// and bandwidth sweep read their table through an index, whichever plan
+// Postgres picks, and never compile with JIT. On bex-db the ceiling check read
+// all of agent_model_usage_events per mint, the inventory check all of
+// product_inventory_batches per poll, and the sweeps' month sums all of
+// usage_hourly's hot window (w22/104). A small table makes a sequential scan
+// the right choice, so the tables are seeded the way production's are skewed
+// and analyzed first: one workspace holds nearly every recorded model request,
+// inventory holds weeks of five-minute buckets, and usage_hourly three months
+// of every service's hourly rows. Nor does any of them run a subplan once per
+// row, as the bandwidth sweep's attack-window test did. Both plan kinds are
+// forced because pgx's cached statements run custom plans five times per
+// connection and then the generic plan when it looks cheaper. The pool is
+// bex-api's own (ControlPlanePoolConfig).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -93,7 +98,8 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Inventory rows sit in 2001, behind every bucket another test reads.
+	// Inventory and usage rows sit in 2001, behind every bucket and month
+	// another test reads.
 	inventoryFrom := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	t.Cleanup(func() {
 		for _, id := range []string{busy.ID, quiet.ID} {
@@ -124,7 +130,21 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	exec(`INSERT INTO product_inventory_batches (source, bucket, observed_at, complete)
 		SELECT src, $1::timestamptz + g * interval '5 minutes', $1::timestamptz + g * interval '5 minutes', g % 97 <> 0
 		FROM unnest(ARRAY['services','postgres','keyvalue','domains']) src, generate_series(0, 12095) g`, inventoryFrom)
-	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches`)
+	// Three months of hourly rows for 24 services in the two workspaces: each
+	// service meters instance, egress and build every hour, and as on bex-db
+	// most build hours are zero and some egress hours are. They are exported,
+	// so no billing read of another test picks them up.
+	exec(`INSERT INTO usage_hourly (workspace_id, service_id, kind, window_start, quantity, billing_export_state)
+		SELECT CASE WHEN s % 2 = 0 THEN $2 ELSE $3 END, $4 || s, k, $1::timestamptz + h * interval '1 hour',
+		       CASE k WHEN 'build_seconds' THEN CASE WHEN (s + h) % 23 = 0 THEN 120 ELSE 0 END
+		              WHEN 'egress_bytes' THEN CASE WHEN (s + h) % 5 < 2 THEN 0 ELSE 1000 END
+		              ELSE 3600 END,
+		       'emitted'
+		FROM generate_series(1, 24) s, generate_series(0, 2183) h,
+		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k`,
+		inventoryFrom, busy.ID, quiet.ID, "srv-plans-"+stamp+"-")
+	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly`)
+	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 
 	lastBucket := inventoryFrom.Add(12095 * productInventoryInterval)
 	for _, c := range []struct {
@@ -140,6 +160,16 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			name: "inventory_collected", types: "text, timestamptz", sql: productInventoryCollectedSQL,
 			args:  literals("services", lastBucket.Add(-time.Hour).Format(time.RFC3339)),
 			table: "product_inventory_batches", index: "product_inventory_batches_pkey", column: "source",
+		},
+		{
+			name: "build_minutes_sweep", types: "timestamptz, timestamptz", sql: buildSecondsByWorkspaceSQL,
+			args:  sweepMonth,
+			table: "usage_hourly", index: "usage_hourly_build_seconds_month_idx", column: "window_start",
+		},
+		{
+			name: "bandwidth_sweep", types: "timestamptz, timestamptz", sql: egressBytesByWorkspaceSQL,
+			args:  sweepMonth,
+			table: "usage_hourly", index: "usage_hourly_egress_bytes_month_idx", column: "window_start",
 		},
 	} {
 		exec(fmt.Sprintf(`PREPARE %s (%s) AS %s`, c.name, c.types, c.sql))
@@ -160,6 +190,9 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			explained[0].Plan.walk(func(n planNode) {
 				if n.NodeType == "Seq Scan" && n.Relation == c.table {
 					t.Errorf("%s under %s reads all of %s:\n%s", c.name, mode, c.table, raw)
+				}
+				if n.Parent == "SubPlan" {
+					t.Errorf("%s under %s runs a subplan once per row:\n%s", c.name, mode, raw)
 				}
 				if n.Index == c.index && strings.Contains(n.IndexCond, c.column) {
 					indexed = true

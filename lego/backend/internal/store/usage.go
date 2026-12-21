@@ -1050,36 +1050,19 @@ type MonthUsage struct {
 // BuildSecondsByWorkspace sums each billable workspace's build_seconds in
 // [monthStart, now) (w6/m308).
 func (s *PGStore) BuildSecondsByWorkspace(ctx context.Context, monthStart, now time.Time) ([]MonthUsage, error) {
-	return s.monthUsageByWorkspace(ctx, UsageKindBuildSeconds, monthStart, now)
+	return s.monthUsageByWorkspace(ctx, buildSecondsByWorkspaceSQL, monthStart, now)
 }
 
 // EgressBytesByWorkspace sums each billable workspace's egress_bytes in
 // [monthStart, now) (w6/m319).
 func (s *PGStore) EgressBytesByWorkspace(ctx context.Context, monthStart, now time.Time) ([]MonthUsage, error) {
-	return s.monthUsageByWorkspace(ctx, UsageKindEgressBytes, monthStart, now)
+	return s.monthUsageByWorkspace(ctx, egressBytesByWorkspaceSQL, monthStart, now)
 }
 
-// monthUsageByWorkspace sums each billable workspace's kind in [monthStart,
-// now), with whether it can pay for more. A workspace excluded from billing is
-// never stopped and is left out. An egress hour a live attack window covers is
-// not counted (w4/m709), so those bytes spin nothing down and a workspace
-// spun down by them alone resumes on the next sweep.
-func (s *PGStore) monthUsageByWorkspace(ctx context.Context, kind string, monthStart, now time.Time) ([]MonthUsage, error) {
-	rows, err := s.Pool.Query(ctx, `
-		SELECT u.workspace_id, SUM(u.quantity)::bigint,
-		       (t.billing_comped OR m.payment_method_bound_at IS NOT NULL), t.pipeline_spend_limit_cents
-		FROM (
-			SELECT workspace_id, quantity FROM usage_hourly h
-			WHERE kind = $3 AND window_start >= $1 AND window_start < $2
-			  AND NOT `+egressAttackHour("h")+`
-			UNION ALL
-			SELECT workspace_id, quantity FROM usage_monthly
-			WHERE kind = $3 AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date
-		) u
-		JOIN tenants t ON t.id = u.workspace_id
-		LEFT JOIN billing_provider_mappings m ON m.workspace_id = u.workspace_id
-		WHERE NOT t.billing_excluded
-		GROUP BY u.workspace_id, t.billing_comped, m.payment_method_bound_at, t.pipeline_spend_limit_cents`, monthStart, now, kind)
+// monthUsageByWorkspace runs query, one meter's monthUsageByWorkspaceQuery,
+// for [monthStart, now).
+func (s *PGStore) monthUsageByWorkspace(ctx context.Context, query string, monthStart, now time.Time) ([]MonthUsage, error) {
+	rows, err := s.Pool.Query(ctx, query, monthStart, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1093,6 +1076,49 @@ func (s *PGStore) monthUsageByWorkspace(ctx context.Context, kind string, monthS
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+var (
+	buildSecondsByWorkspaceSQL = monthUsageByWorkspaceQuery(UsageKindBuildSeconds)
+	egressBytesByWorkspaceSQL  = monthUsageByWorkspaceQuery(UsageKindEgressBytes)
+)
+
+// monthUsageByWorkspaceQuery sums each billable workspace's kind in
+// [$1, $2), with whether it can pay for more. A workspace excluded from
+// billing is never stopped and is left out, and so is one that used none of
+// kind: the meters write an hour's zero row too. An egress hour a live attack
+// window covers is not counted (w4/m709), so those bytes spin nothing down and
+// a workspace spun down by them alone resumes on the next sweep.
+//
+// The kind is a literal and only rows with quantity > 0 are read, as the
+// partial index each sweep reads the month through is filtered (0429,
+// w22/104): a generic prepared plan cannot match a parameter to it. The sum
+// per workspace comes before the joins, so they meet one row per workspace
+// instead of one per hour.
+func monthUsageByWorkspaceQuery(kind string) string {
+	attack := ""
+	if kind == UsageKindEgressBytes {
+		attack = ` AND NOT ` + egressAttackWindowOver("h")
+	}
+	return `
+		SELECT u.workspace_id, u.quantity,
+		       (t.billing_comped OR m.payment_method_bound_at IS NOT NULL), t.pipeline_spend_limit_cents
+		FROM (
+			SELECT workspace_id, SUM(quantity)::bigint AS quantity
+			FROM (
+				SELECT h.workspace_id, h.quantity FROM usage_hourly h
+				WHERE h.kind = '` + kind + `' AND h.quantity > 0
+				  AND h.window_start >= $1 AND h.window_start < $2` + attack + `
+				UNION ALL
+				SELECT workspace_id, quantity FROM usage_monthly
+				WHERE kind = '` + kind + `' AND quantity > 0
+				  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date
+			) r
+			GROUP BY workspace_id
+		) u
+		JOIN tenants t ON t.id = u.workspace_id
+		LEFT JOIN billing_provider_mappings m ON m.workspace_id = u.workspace_id
+		WHERE NOT t.billing_excluded`
 }
 
 // PipelineSpendLimit is workspaceID's monthly pipeline spend limit in cents;
