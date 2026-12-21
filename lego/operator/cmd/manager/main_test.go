@@ -146,7 +146,7 @@ func TestBuildCacheStoreRefusesAnIncompleteS3Store(t *testing.T) {
 		}
 	}
 	set(t, "")
-	store, err := buildCacheStore("s3", "bex-build")
+	store, err := buildCacheStore("s3", "", "bex-build")
 	if err != nil || store.Bucket != "bex-build-cache" || store.Region != "eu-central-2" || !store.Configured() {
 		t.Fatalf("complete s3 store = %+v, %v", store, err)
 	}
@@ -154,20 +154,49 @@ func TestBuildCacheStoreRefusesAnIncompleteS3Store(t *testing.T) {
 	required := []string{"BEX_BUILD_CACHE_S3_ENDPOINT", "BEX_BUILD_CACHE_S3_BUCKET", "BEX_BUILD_CACHE_S3_SECRET"}
 	for _, missing := range required {
 		set(t, missing)
-		if _, err := buildCacheStore("s3", "bex-build"); err == nil || !strings.Contains(err.Error(), missing) {
+		if _, err := buildCacheStore("s3", "", "bex-build"); err == nil || !strings.Contains(err.Error(), missing) {
 			t.Errorf("s3 store without %s: err = %v", missing, err)
 		}
 	}
 	set(t, "BEX_BUILD_CACHE_S3_REGION")
-	if _, err := buildCacheStore("s3", "bex-build"); err != nil {
+	if _, err := buildCacheStore("s3", "", "bex-build"); err != nil {
 		t.Errorf("an s3 store without a region was refused: %v", err)
 	}
-	if _, err := buildCacheStore("s3", ""); err == nil || !strings.Contains(err.Error(), "BEX_BUILD_NAMESPACE") {
+	if _, err := buildCacheStore("s3", "", ""); err == nil || !strings.Contains(err.Error(), "BEX_BUILD_NAMESPACE") {
 		t.Errorf("an s3 store with co-located builds: err = %v", err)
 	}
 	for _, mode := range []string{"", "registry", "off"} {
-		if store, err := buildCacheStore(mode, ""); err != nil || store.Configured() {
+		if store, err := buildCacheStore(mode, "", ""); err != nil || store.Configured() {
 			t.Errorf("mode %q = %+v, %v; want no store", mode, store, err)
 		}
+	}
+}
+
+// BEX_BUILD_CACHE_KEYS=workspace: every build holds its own workspace's key,
+// so the store carries no bucket-wide Secret for any build or purge to hold,
+// and needs none configured.
+func TestBuildCacheStoreWithWorkspaceKeysHoldsNoBucketWideKey(t *testing.T) {
+	t.Setenv("BEX_BUILD_CACHE_S3_ENDPOINT", "https://s3.example")
+	t.Setenv("BEX_BUILD_CACHE_S3_BUCKET", "bex-build-cache")
+	t.Setenv("BEX_BUILD_CACHE_S3_SECRET", "bex-build-cache-s3")
+	store, err := buildCacheStore("s3", "workspace", "bex-build")
+	if err != nil || !store.Configured() || store.Secret != "" {
+		t.Fatalf("workspace-keyed store = %+v, %v; want a store with no bucket-wide Secret", store, err)
+	}
+	t.Setenv("BEX_BUILD_CACHE_S3_SECRET", "")
+	if _, err := buildCacheStore("s3", "workspace", "bex-build"); err != nil {
+		t.Errorf("a workspace-keyed store refused for lacking the bucket-wide Secret: %v", err)
+	}
+	_, err = buildCacheStore("s3", "workspace", "")
+	if err == nil || !strings.Contains(err.Error(), "BEX_BUILD_NAMESPACE") {
+		t.Errorf("workspace keys with co-located builds: err = %v", err)
+	}
+	for _, mode := range []string{"", "registry"} {
+		if _, err := buildCacheStore(mode, "workspace", "bex-build"); err == nil {
+			t.Errorf("BEX_BUILD_CACHE_KEYS=workspace accepted with BEX_BUILD_CACHE=%q", mode)
+		}
+	}
+	if _, err := buildCacheStore("s3", "shared", "bex-build"); err == nil {
+		t.Error(`BEX_BUILD_CACHE_KEYS other than unset or "workspace" was accepted`)
 	}
 }

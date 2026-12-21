@@ -413,29 +413,45 @@ func main() {
 	}
 }
 
+// workspaceKeys is the mode of BEX_TENANT_BACKUP_KEYS and BEX_BUILD_CACHE_KEYS
+// in which each workspace holds keys of its own, minted by the operator.
+const workspaceKeys = "workspace"
+
 // buildCacheStore reads BEX_BUILD_CACHE=s3's object store (w9/m492). Any other
 // mode needs none. An s3 mode missing a coordinate is an error rather than an
 // uncached fleet: every build would quietly lose its cache and nothing but this
 // process's log would say why. So is one with no separate build namespace, the
-// only place the store's bucket-wide credential may live: co-located builds
-// would need it copied into every tenant namespace.
-func buildCacheStore(mode, buildNamespace string) (build.CacheStore, error) {
+// only place the store's keys may live: co-located builds would need them
+// copied into every tenant namespace. keys is BEX_BUILD_CACHE_KEYS: unset, every
+// build holds the bucket-wide key BEX_BUILD_CACHE_S3_SECRET names; "workspace",
+// each holds its own workspace's key, and the bucket-wide one is neither needed
+// nor used.
+func buildCacheStore(mode, keys, buildNamespace string) (build.CacheStore, error) {
+	if keys != "" && keys != workspaceKeys {
+		return build.CacheStore{}, errors.New(`BEX_BUILD_CACHE_KEYS must be unset or "workspace"`)
+	}
 	if mode != "s3" {
+		if keys != "" {
+			return build.CacheStore{}, errors.New("BEX_BUILD_CACHE_KEYS=workspace needs BEX_BUILD_CACHE=s3")
+		}
 		return build.CacheStore{}, nil
 	}
 	store := build.CacheStore{
 		Endpoint: os.Getenv("BEX_BUILD_CACHE_S3_ENDPOINT"),
 		Bucket:   os.Getenv("BEX_BUILD_CACHE_S3_BUCKET"),
 		Region:   os.Getenv("BEX_BUILD_CACHE_S3_REGION"),
-		Secret:   os.Getenv("BEX_BUILD_CACHE_S3_SECRET"),
 	}
-	var missing []string
-	for name, value := range map[string]string{
+	required := map[string]string{
 		"BEX_BUILD_CACHE_S3_ENDPOINT": store.Endpoint,
 		"BEX_BUILD_CACHE_S3_BUCKET":   store.Bucket,
-		"BEX_BUILD_CACHE_S3_SECRET":   store.Secret,
 		"BEX_BUILD_NAMESPACE":         buildNamespace,
-	} {
+	}
+	if keys == "" {
+		store.Secret = os.Getenv("BEX_BUILD_CACHE_S3_SECRET")
+		required["BEX_BUILD_CACHE_S3_SECRET"] = store.Secret
+	}
+	var missing []string
+	for name, value := range required {
 		if value == "" {
 			missing = append(missing, name)
 		}
@@ -455,7 +471,8 @@ func setupAppReconciler(
 ) {
 	activatorPort := envInt("BEX_ACTIVATOR_PORT", 8888)
 	cacheMode := os.Getenv("BEX_BUILD_CACHE")
-	cacheStore, err := buildCacheStore(cacheMode, os.Getenv("BEX_BUILD_NAMESPACE"))
+	cacheKeys := os.Getenv("BEX_BUILD_CACHE_KEYS")
+	cacheStore, err := buildCacheStore(cacheMode, cacheKeys, os.Getenv("BEX_BUILD_NAMESPACE"))
 	if err != nil {
 		setupLog.Error(err, "refusing to start with an incomplete S3 build cache")
 		os.Exit(1)
@@ -578,7 +595,8 @@ func setupAppReconciler(
 	// which an S3 cache never touches, so it arms for the registry backend only.
 	if cacheMode == "s3" {
 		setupLog.Info("S3 build cache enabled", "endpoint", cacheStore.Endpoint,
-			"bucket", cacheStore.Bucket, "secret", cacheStore.Secret)
+			"bucket", cacheStore.Bucket, "secret", cacheStore.Secret, "keys", cmp.Or(cacheKeys, "bucket-wide"))
+		appReconciler.BuildCacheKeys = setupBuildCacheMinter(mgr, uncachedClient, cacheKeys)
 	}
 	if cacheMode == "registry" {
 		var deadline time.Time
@@ -727,6 +745,30 @@ func backupHelperImage(c client.Client) string {
 	return image
 }
 
+// setupBuildCacheMinter registers the workspace build-cache key minter wherever
+// the S3 build cache is on. Without bex-system/bex-build-cache-minter it does
+// nothing; with it, every workspace with a source-built App holds a key before
+// any build is asked to use one. It returns the minter, and exports its
+// metrics, only when BEX_BUILD_CACHE_KEYS=workspace makes builds hold those
+// keys: elsewhere the bucket-wide key serves and the minter's absence is not
+// an outage.
+func setupBuildCacheMinter(
+	mgr ctrl.Manager, uncachedClient client.Client, keys string,
+) *controller.BuildCacheCredentials {
+	minter := &controller.BuildCacheCredentials{
+		Apps: mgr.GetClient(), Client: uncachedClient, Namespace: os.Getenv("BEX_BUILD_NAMESPACE"),
+	}
+	if err := mgr.Add(minter); err != nil {
+		setupLog.Error(err, "Failed to register the build-cache key minter")
+		os.Exit(1)
+	}
+	if keys != workspaceKeys {
+		return nil
+	}
+	controller.RegisterBuildCacheMinterMetrics(minter)
+	return minter
+}
+
 // setupTenantBackupMinter registers the workspace backup key minter wherever
 // both tenant backup contracts are configured. It returns the minter when
 // BEX_TENANT_BACKUP_KEYS=workspace makes datastores wait for its keys instead
@@ -737,14 +779,14 @@ func setupTenantBackupMinter(
 	mgr ctrl.Manager, uncachedClient client.Client, postgres, keyvalue controller.BackupStore,
 ) *controller.TenantBackupCredentials {
 	mode := env.Or("BEX_TENANT_BACKUP_KEYS", "")
-	if mode != "" && mode != "workspace" {
+	if mode != "" && mode != workspaceKeys {
 		setupLog.Error(errors.New(`BEX_TENANT_BACKUP_KEYS must be unset or "workspace"`), "invalid tenant backup key mode")
 		os.Exit(1)
 	}
 	if postgres.S3Secret == "" || keyvalue.S3Secret == "" ||
 		postgres.DestinationPath == "" || keyvalue.DestinationPath == "" ||
 		postgres.EndpointURL == "" || keyvalue.EndpointURL == "" {
-		if mode == "workspace" {
+		if mode == workspaceKeys {
 			setupLog.Error(errors.New("workspace backup keys need the BEX_DB_BACKUP_* and BEX_KV_BACKUP_* contracts"),
 				"BEX_TENANT_BACKUP_KEYS=workspace without a minter would hold every paid datastore's backups")
 			os.Exit(1)
@@ -758,7 +800,7 @@ func setupTenantBackupMinter(
 		setupLog.Error(err, "Failed to register the tenant backup credential manager")
 		os.Exit(1)
 	}
-	if mode != "workspace" {
+	if mode != workspaceKeys {
 		return nil
 	}
 	controller.RegisterTenantBackupMinterMetrics(minter)

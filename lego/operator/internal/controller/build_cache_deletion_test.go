@@ -81,7 +81,7 @@ func TestSourceAppDeletionWaitsForItsBuildCachePurge(t *testing.T) {
 	if err := cl.Get(context.Background(), cachePurgeJobKey(app), &job); err != nil {
 		t.Fatalf("build cache purge Job not created: %v", err)
 	}
-	if got := envValue(job.Spec.Template.Spec.Containers[0].Env, "BEX_CACHE_URI"); got != "s3://bex-build-cache/tea-w1/uid-cached/" {
+	if got := envValue(job.Spec.Template.Spec.Containers[0].Env, "BEX_CACHE_URI"); got != "s3://bex-build-cache/bc-tea-w1/uid-cached/" {
 		t.Errorf("purge targets %q, want the App lifetime's whole root", got)
 	}
 	if err := cl.Get(context.Background(), nn, &appv1alpha1.App{}); err != nil {

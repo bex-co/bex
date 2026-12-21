@@ -143,7 +143,7 @@ func TestS3BuildCacheTargetsOnlyThisAppLifetime(t *testing.T) {
 	// same-named App in another workspace nor this App's recreation can read
 	// the layers.
 	o := s3CacheOpts()
-	const want = "s3://bex-build-cache/tea-w1/uid-hello/layer-cache/"
+	const want = "s3://bex-build-cache/bc-tea-w1/uid-hello/layer-cache/"
 	spec := s3Spec(o)
 	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if got := envValue(cachePhaseIn(&spec, name).Env, "BEX_CACHE_URI"); got != want {
@@ -274,11 +274,18 @@ func TestS3BuildCacheOffUnlessEverythingItNeedsIsThere(t *testing.T) {
 	if got, _ := json.Marshal(BuildJob(noSaver, noSaver.ImageRef())); string(got) != string(baseline) {
 		t.Errorf("an S3 cache with no cache-save image still adds cache seams:\n%s", got)
 	}
+	// A store with no key for this build (its workspace's own key is not
+	// minted yet) runs uncached, never on the registry or another key.
+	keyless := s3CacheOpts()
+	keyless.CacheStore.Secret = ""
+	if got, _ := json.Marshal(BuildJob(keyless, keyless.ImageRef())); string(got) != string(baseline) {
+		t.Errorf("an S3 cache with no key still adds cache seams:\n%s", got)
+	}
 	// A half-configured store is not an S3 store: the registry backend stays.
 	half := s3CacheOpts()
-	half.CacheStore.Secret = ""
+	half.CacheStore.Endpoint = ""
 	if c := cachePhaseIn(new(s3Spec(half)), cacheRestorePhase); c == nil || c.Image != defaultPushImage {
-		t.Errorf("a store with no Secret did not leave the registry backend in place: %+v", c)
+		t.Errorf("a store with no endpoint did not leave the registry backend in place: %+v", c)
 	}
 }
 
@@ -333,13 +340,16 @@ func TestS3BuildCachePhasesAreBoundedBelowTheBuild(t *testing.T) {
 
 func TestCachePurgeJobDeletesTheWholeAppLifetimeAndOnlyIt(t *testing.T) {
 	store := s3CacheOpts().CacheStore
-	job, err := CachePurgeJob("hello", "uid-hello", "tea-w1", "tea-w1-ns", store, "bex-build", "cache-purge-hello-1234")
+	job, err := CachePurgeJob("hello", "uid-hello", "tea-w1", "tea-w1-ns", store, false, "bex-build", "cache-purge-hello-1234")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := job.Spec.Template.Spec.Containers[0]
-	if got := envValue(c.Env, "BEX_CACHE_URI"); got != "s3://bex-build-cache/tea-w1/uid-hello/" {
+	if got := envValue(c.Env, "BEX_CACHE_URI"); got != "s3://bex-build-cache/bc-tea-w1/uid-hello/" {
 		t.Errorf("purge URI = %q, want the App's whole root", got)
+	}
+	if got := envValue(c.Env, "BEX_LEGACY_CACHE_URI"); got != "" {
+		t.Errorf("a purge with a workspace key names the root before workspace keys, %q, which that key cannot reach", got)
 	}
 	// Not best-effort: the finalizer must see a failure to retry it.
 	if strings.Contains(c.Command[len(c.Command)-1], "||") {
@@ -356,8 +366,41 @@ func TestCachePurgeJobDeletesTheWholeAppLifetimeAndOnlyIt(t *testing.T) {
 	if pod.HostUsers == nil || *pod.HostUsers || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken || len(pod.Volumes) == 0 {
 		t.Errorf("purge pod fails the bex-build Job shape: %+v", pod)
 	}
-	if _, err := CachePurgeJob("hello", "", "tea-w1", "", store, "bex-build", "x"); err == nil {
+	if _, err := CachePurgeJob("hello", "", "tea-w1", "", store, false, "bex-build", "x"); err == nil {
 		t.Error("an empty App UID would purge the whole bucket, and was accepted")
+	}
+	keyless := store
+	keyless.Secret = ""
+	if _, err := CachePurgeJob("hello", "uid-hello", "tea-w1", "", keyless, false, "bex-build", "x"); err == nil {
+		t.Error("a purge with no key to hold was accepted")
+	}
+}
+
+// Before workspace keys a scoped App's caches lived at <workspace>/<app-uid>/.
+// While the bucket-wide key that reaches that root remains, App deletion
+// removes it too, and fails when either removal fails.
+func TestCachePurgeJobAlsoRemovesTheRootBeforeWorkspaceKeys(t *testing.T) {
+	store := s3CacheOpts().CacheStore
+	job, err := CachePurgeJob("hello", "uid-hello", "tea-w1", "tea-w1-ns", store, true, "bex-build", "cache-purge-hello-1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := job.Spec.Template.Spec.Containers[0]
+	if got := envValue(c.Env, "BEX_LEGACY_CACHE_URI"); got != "s3://bex-build-cache/tea-w1/uid-hello/" {
+		t.Errorf("legacy purge URI = %q, want the App's root before workspace keys", got)
+	}
+	script := c.Command[len(c.Command)-1]
+	if !strings.Contains(script, `"$BEX_CACHE_URI" --recursive`) || !strings.Contains(script, `"$BEX_LEGACY_CACHE_URI" --recursive`) ||
+		strings.Contains(script, "||") {
+		t.Errorf("the purge does not remove both roots, failing on either: %q", script)
+	}
+	// An unlabeled App's root never moved: there is nothing else to remove.
+	job, err = CachePurgeJob("hello", "uid-hello", "", "", store, true, "bex-build", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(job.Spec.Template.Spec.Containers[0].Env, "BEX_LEGACY_CACHE_URI"); got != "" {
+		t.Errorf("an unlabeled App's purge names a legacy root %q", got)
 	}
 }
 
@@ -708,7 +751,7 @@ func (r *cacheScriptRig) writeLayout(dir string) (layer string) {
 }
 
 func (r *cacheScriptRig) stored(rel string) bool {
-	_, err := os.Stat(filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache", rel))
+	_, err := os.Stat(filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", rel))
 	return err == nil
 }
 
@@ -743,7 +786,7 @@ func TestS3CacheScriptsRoundTripALayoutUnchanged(t *testing.T) {
 	// Blobs before the index: a reader never meets an index ahead of its
 	// blobs.
 	calls := r.calls()
-	const prefix = "bex-build-cache/tea-w1/uid-hello/layer-cache/"
+	const prefix = "bex-build-cache/bc-tea-w1/uid-hello/layer-cache/"
 	index := slices.Index(calls, "PUT "+prefix+"index.json")
 	if index < 0 || index != len(calls)-1 || slices.Index(calls, "PUT "+prefix+"oci-layout") > index {
 		t.Fatalf("save stored its index ahead of its layout: %q", calls)
@@ -950,7 +993,7 @@ func TestS3CacheBadRefAndFallbackOnADockerfileBuild(t *testing.T) {
 	}
 
 	// An incomplete layout or unreachable store falls back to building clean.
-	blob := filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", layer)
+	blob := filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", layer)
 	if err := os.Remove(blob); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,7 +1086,7 @@ func TestS3CacheRestoreOffersNoLayoutWithAMissingBlob(t *testing.T) {
 	if _, err := r.run(save); err != nil {
 		t.Fatal(err)
 	}
-	blob := filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", layer)
+	blob := filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", layer)
 	if err := os.Remove(blob); err != nil {
 		t.Fatal(err)
 	}
@@ -1190,7 +1233,7 @@ func TestCacheSaveRefusesSymlinkSwappedMidUpload(t *testing.T) {
 			}
 			// Nothing is stored but what the layout held before the swap.
 			for key, body := range r.s3.Objects(t) {
-				rel, ok := strings.CutPrefix(key, "bex-build-cache/tea-w1/uid-hello/layer-cache/")
+				rel, ok := strings.CutPrefix(key, "bex-build-cache/bc-tea-w1/uid-hello/layer-cache/")
 				if want, held := listed[filepath.FromSlash(rel)]; !ok || !held || body != want {
 					t.Errorf("stored %s = %.60q, which the layout did not hold", key, body)
 				}
@@ -1202,7 +1245,7 @@ func TestCacheSaveRefusesSymlinkSwappedMidUpload(t *testing.T) {
 func TestS3CacheSavePrunesWhatNoLayoutNames(t *testing.T) {
 	r := newCacheScriptRig(t)
 	_, save := s3Phases(t, false)
-	stale := filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", strings.Repeat("0", 64))
+	stale := filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", strings.Repeat("0", 64))
 	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
 		t.Fatal(err)
 	}

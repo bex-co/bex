@@ -6566,6 +6566,49 @@ dashboards:
                  "legendFormat": "{{pod}}/{{container}}"
                 }
               ]
+            },
+            {
+             "id": 14,
+             "type": "timeseries",
+             "title": "Workspace build-cache key pending",
+             "description": "How long the workspace that has waited longest for its own build-cache key has waited (BEX_BUILD_CACHE_KEYS=workspace, docs/ADR060 D3). Its builds run uncached meanwhile; the operator normally mints a key within seconds of a build finding none. BuildCacheKeyPending fires past 10 minutes (red line). No data where builds hold the bucket-wide key.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 51 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 600 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_build_cache_key_pending_seconds)",
+                 "legendFormat": "longest wait"
+                }
+              ]
+            },
+            {
+             "id": 15,
+             "type": "timeseries",
+             "title": "Workspace build-cache key minter ready (must be 1)",
+             "description": "1 while bex-system/bex-build-cache-minter can mint workspace build-cache keys. At 0 a workspace whose key is missing or due builds uncached; BuildCacheMinterNotReady fires after 10 minutes. No data where builds hold the bucket-wide key.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 59 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min(bex_build_cache_minter_ready)",
+                 "legendFormat": "minter ready"
+                }
+              ]
             }
           ]
         }

@@ -6,9 +6,20 @@
 #   bex-build-cache IAM user               (infra/wasabi/build-cache-s3-policy.json)
 #   -> bex-build/bex-build-cache-s3 Secret (read by build Jobs' cache phases only)
 #
+# and the minter that replaces that shared key with one key per workspace
+# (docs/ADR060 D3, the credential boundary):
+#
+#   bex-build-cache-workspace managed policy  (infra/wasabi/build-cache-workspace-policy.json)
+#     each workspace's bc-<workspace> user reaches only bc-<workspace>/ in the bucket
+#   bex-build-cache-minter IAM user           (infra/wasabi/build-cache-minter-policy.json)
+#     may only create, key, attach that one policy to, and delete bc-tea-* users
+#   -> bex-system/bex-build-cache-minter Secret (read by the operator's minter only)
+#
 # Usage (KUBECONFIG selects the cluster the Secret is installed into):
 #   scripts/build-cache-s3-credentials.sh provision
 #   scripts/build-cache-s3-credentials.sh verify
+#   scripts/build-cache-s3-credentials.sh provision minter [--dry-run]
+#   scripts/build-cache-s3-credentials.sh verify minter
 #
 # `provision` is idempotent: it creates the bucket and IAM user when missing,
 # replaces the lifecycle rule and the inline policy from infra/wasabi, and
@@ -17,18 +28,60 @@
 # cache bucket and is refused everywhere else on the account, and that the
 # expiry rule is in force.
 #
-# The BuildKit container (tenant code) never sees this Secret: only the
+# `provision minter` creates the managed workspace policy (or refuses one that
+# differs from the reviewed file), the minter user and its inline policy, mints
+# the minter a fresh key, proves it with `verify minter`'s probes and only then
+# installs it, deleting the key it replaces. `verify minter` proves, with the
+# installed key: the minter lists users, holds no S3 access and cannot create a
+# user outside bc-tea-*; a user it mints writes, lists, syncs, reads and purges
+# its own prefix exactly as a build does, and is refused another workspace's
+# prefix, the bucket root, IAM and the expiry rule. Its probe users are named
+# bc-tea-zprobe*, which the operator's minter never adopts or sweeps.
+# `--dry-run` prints the policies and the Secret it would install and makes no
+# request at all, so it needs no credential.
+#
+# The BuildKit container (tenant code) never sees these Secrets: only the
 # cache-restore / cache-purge / cache-save phases of a build Job and the App
-# finalizer's cache-purge Job read it. Secret values stay out of argv, stdout,
-# Git and generated manifests.
+# finalizer's cache-purge Job read a cache key. Secret values stay out of argv,
+# stdout, Git and generated manifests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COMMAND="${1:-}"
-case "$COMMAND" in
-  provision|verify) ;;
-  *) echo "usage: $0 {provision|verify}" >&2; exit 2 ;;
+TARGET="${2:-store}"
+DRY_RUN=false
+case "$COMMAND:$TARGET:${3:-}" in
+  provision:store:|verify:store:|verify:minter:|provision:minter:) ;;
+  provision:minter:--dry-run) DRY_RUN=true ;;
+  *) echo "usage: $0 {provision|verify} [minter]   |   $0 provision minter --dry-run" >&2; exit 2 ;;
 esac
+
+MINTER_USER=bex-build-cache-minter
+MINTER_POLICY_NAME=BexBuildCacheMinter
+MINTER_NAMESPACE=bex-system
+WORKSPACE_POLICY=bex-build-cache-workspace
+WORKSPACE_USER_PREFIX=bc-tea-
+
+# render_minter_policy prints the minter's inline policy for an account and the
+# workspace policy's ARN.
+render_minter_policy() {
+  sed -e "s|__USER_ARN__|arn:aws:iam::$1:user/${WORKSPACE_USER_PREFIX}*|g" \
+    -e "s|__POLICY_ARN__|$2|g" infra/wasabi/build-cache-minter-policy.json
+}
+
+if [ "$DRY_RUN" = true ]; then
+  echo "dry run: provision minter makes no Wasabi or cluster request"
+  echo
+  echo "managed policy $WORKSPACE_POLICY (the minter attaches it to each bc-<workspace> user):"
+  jq . infra/wasabi/build-cache-workspace-policy.json
+  echo
+  echo "IAM user $MINTER_USER, inline policy $MINTER_POLICY_NAME (<account> is the Wasabi account the root key names):"
+  render_minter_policy '<account>' "arn:aws:iam::<account>:policy/$WORKSPACE_POLICY" | jq .
+  echo
+  echo "Secret $MINTER_NAMESPACE/$MINTER_USER: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the minter's own key, never printed), IAM_ENDPOINT, POLICY_ARN"
+  echo "installed only after verify minter's probes pass with the new key; the key it replaces is then deleted"
+  exit 0
+fi
 
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 if [ -f "$ENV_FILE" ]; then
@@ -84,7 +137,7 @@ require_nonempty "root Wasabi access key (TF_STATE_ACCESS_KEY)" "$ROOT_ACCESS"
 require_nonempty "root Wasabi secret key (TF_STATE_SECRET_KEY)" "$ROOT_SECRET"
 require_nonempty "S3 endpoint (BEX_BUILD_CACHE_S3_ENDPOINT or TF_STATE_ENDPOINT)" "$S3_ENDPOINT"
 require_nonempty "S3 region (BEX_BUILD_CACHE_S3_REGION or TF_STATE_REGION)" "$S3_REGION"
-for tool in docker jq kubectl; do
+for tool in docker jq kubectl openssl; do
   command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
 done
 
@@ -282,7 +335,248 @@ verify() {
   unset CACHE_ACCESS CACHE_SECRET
 }
 
-case "$COMMAND" in
-  provision) provision ;;
-  verify) verify ;;
+# A key IAM has just created can take a few seconds to be honoured.
+expect_allowed_eventually() {
+  local label="$1"
+  shift
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if "$@" >/dev/null 2>&1; then
+      printf 'PASS  allow  %s\n' "$label"
+      return 0
+    fi
+    sleep 3
+  done
+  printf 'FAIL  allow  %s\n' "$label" >&2
+  return 1
+}
+
+minter_iam() { with_credential "$MINTER_ACCESS" "$MINTER_SECRET" us-east-1 --endpoint-url "$IAM_ENDPOINT" iam "$@"; }
+minter_s3() { with_credential "$MINTER_ACCESS" "$MINTER_SECRET" "$S3_REGION" --endpoint-url "$S3_ENDPOINT" "$@"; }
+probe_iam() { with_credential "$PROBE_ACCESS" "$PROBE_SECRET" us-east-1 --endpoint-url "$IAM_ENDPOINT" iam "$@"; }
+probe_s3() { with_credential "$PROBE_ACCESS" "$PROBE_SECRET" "$S3_REGION" --endpoint-url "$S3_ENDPOINT" "$@"; }
+# The cache layout's index, as cache-save writes it.
+put_index() { printf '{}\n' | "$1" s3 cp - "$2" --only-show-errors; }
+
+# ensure_workspace_policy prints the managed workspace policy's ARN, creating
+# it from the reviewed file when missing and refusing one that differs: every
+# workspace user carries it, so it changes only deliberately.
+ensure_workspace_policy() {
+  local policy arn version installed
+  policy="$(iam list-policies --scope Local |
+    jq -c --arg name "$WORKSPACE_POLICY" '.Policies[] | select(.PolicyName == $name)')"
+  if [ -z "$policy" ]; then
+    iam create-policy --policy-name "$WORKSPACE_POLICY" \
+      --policy-document file:///policies/build-cache-workspace-policy.json | jq -er '.Policy.Arn'
+    return
+  fi
+  arn="$(jq -er '.Arn' <<<"$policy")"
+  version="$(jq -er '.DefaultVersionId' <<<"$policy")"
+  installed="$(iam get-policy-version --policy-arn "$arn" --version-id "$version" |
+    python3 -c '
+import json
+import sys
+from urllib.parse import unquote
+
+document = json.load(sys.stdin)["PolicyVersion"]["Document"]
+if isinstance(document, str):
+    document = json.loads(unquote(document))
+print(json.dumps(document, sort_keys=True, separators=(",", ":")))
+')"
+  if [ "$installed" != "$(jq -cS . infra/wasabi/build-cache-workspace-policy.json)" ]; then
+    echo "error: the managed $WORKSPACE_POLICY policy differs from infra/wasabi/build-cache-workspace-policy.json" >&2
+    return 1
+  fi
+  printf '%s\n' "$arn"
+}
+
+minter_secret_json() {
+  kubectl -n "$MINTER_NAMESPACE" get secret "$MINTER_USER" --ignore-not-found -o json
+}
+
+# install_minter_secret creates or patches the minter Secret from stdin-fed
+# values, so neither half of the key reaches argv or a last-applied annotation.
+install_minter_secret() {
+  local arn="$1" doc existing
+  existing="$(kubectl -n "$MINTER_NAMESPACE" get secret "$MINTER_USER" --ignore-not-found -o name)"
+  doc="$(printf '%s\n%s\n' "$MINTER_ACCESS" "$MINTER_SECRET" | jq -cRn \
+    --arg ns "$MINTER_NAMESPACE" --arg name "$MINTER_USER" \
+    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "$arn" \
+    '[inputs] as [$access, $secret] |
+    {apiVersion:"v1",kind:"Secret",type:"Opaque",
+      metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"build-cache-s3-credentials"}},
+      stringData:{AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret,IAM_ENDPOINT:$iamEndpoint,POLICY_ARN:$policyArn}}')"
+  if [ -n "$existing" ]; then
+    printf '%s' "$doc" | jq -c '{stringData, metadata: {labels: .metadata.labels,
+      annotations: {"kubectl.kubernetes.io/last-applied-configuration": null}}}' |
+      kubectl -n "$MINTER_NAMESPACE" patch secret "$MINTER_USER" --type=merge --patch-file=/dev/stdin >/dev/null
+  else
+    printf '%s' "$doc" | kubectl create -f - >/dev/null
+  fi
+}
+
+# probe_minter proves the minter key in MINTER_ACCESS/MINTER_SECRET does what
+# the operator asks of it and nothing more, then removes everything it made.
+# Its users are bc-tea-zprobe*, outside the operator's ^bc-tea-[0-9a-v]{20}$,
+# so a running operator neither adopts nor sweeps them mid-probe.
+probe_minter() (
+  local arn="$1" mine other stray uid key_json key own theirs
+  mine="${WORKSPACE_USER_PREFIX}zprobe$(openssl rand -hex 6)"
+  other="${WORKSPACE_USER_PREFIX}zprobe$(openssl rand -hex 6)"
+  stray="tea-zprobe$(openssl rand -hex 6)"
+  uid="$(openssl rand -hex 8)"
+  own="s3://$BUCKET/$mine/$uid/layer-cache/"
+  theirs="s3://$BUCKET/$other/$uid/layer-cache/"
+  # shellcheck disable=SC2329 # the EXIT trap below runs it
+  cleanup() {
+    root_s3 s3 rm "s3://$BUCKET/$mine/" --recursive >/dev/null 2>&1 || true
+    root_s3 s3 rm "s3://$BUCKET/$other/" --recursive >/dev/null 2>&1 || true
+    local user id
+    for user in "$mine" "$stray"; do
+      iam get-user --user-name "$user" >/dev/null 2>&1 || continue
+      for id in $(iam list-access-keys --user-name "$user" | jq -r '.AccessKeyMetadata[].AccessKeyId'); do
+        iam delete-access-key --user-name "$user" --access-key-id "$id" >/dev/null 2>&1 || true
+      done
+      iam detach-user-policy --user-name "$user" --policy-arn "$arn" >/dev/null 2>&1 || true
+      iam delete-user --user-name "$user" >/dev/null 2>&1 || true
+    done
+  }
+  trap cleanup EXIT
+
+  printf 'build cache minter matrix (%s)\n' "$MINTER_USER"
+  expect_allowed_eventually "minter lists users" minter_iam list-users --max-items 1 || return 1
+  expect_denied "minter S3 access" minter_s3 s3api head-bucket --bucket "$BUCKET" || return 1
+  expect_denied "minter creates a user outside ${WORKSPACE_USER_PREFIX}*" \
+    minter_iam create-user --user-name "$stray" || return 1
+  expect_allowed "minter creates a workspace user" minter_iam create-user --user-name "$mine" || return 1
+  expect_allowed "minter attaches $WORKSPACE_POLICY" \
+    minter_iam attach-user-policy --user-name "$mine" --policy-arn "$arn" || return 1
+  key_json="$(minter_iam create-access-key --user-name "$mine")" || {
+    printf 'FAIL  allow  minter keys a workspace user\n' >&2
+    return 1
+  }
+  printf 'PASS  allow  minter keys a workspace user\n'
+  PROBE_ACCESS="$(jq -r '.AccessKey.AccessKeyId // ""' <<<"$key_json")"
+  PROBE_SECRET="$(jq -r '.AccessKey.SecretAccessKey // ""' <<<"$key_json")"
+  unset key_json
+  [ -n "$PROBE_ACCESS" ] && [ -n "$PROBE_SECRET" ] || {
+    echo "error: Wasabi returned an incomplete access key for $mine" >&2
+    return 1
+  }
+
+  # Another workspace's cache, written with the root key, for the denials.
+  put_index root_s3 "${theirs}index.json" >/dev/null || {
+    echo "error: could not write the other workspace's probe object with the root key" >&2
+    return 1
+  }
+  # The workspace key does exactly what a build's cache phases and the App
+  # finalizer's purge Job do, with the same aws-cli calls.
+  expect_allowed_eventually "workspace key writes its own cache (cache-save)" put_index probe_s3 "${own}index.json" || return 1
+  expect_allowed "workspace key lists its own cache (cache-check)" probe_s3 s3 ls "${own}index.json" || return 1
+  expect_allowed "workspace key syncs its own cache (cache-restore)" \
+    probe_s3 s3 sync "$own" /tmp/bex-probe --no-progress || return 1
+  expect_allowed "workspace key reads its own object" probe_s3 s3 cp "${own}index.json" - || return 1
+  expect_denied "workspace key reads another workspace's cache" probe_s3 s3 cp "${theirs}index.json" - || return 1
+  expect_denied "workspace key lists another workspace's cache" \
+    probe_s3 s3api list-objects-v2 --bucket "$BUCKET" --prefix "$other/" --max-keys 1 || return 1
+  expect_denied "workspace key overwrites another workspace's cache" put_index probe_s3 "${theirs}index.json" || return 1
+  expect_denied "workspace key deletes another workspace's cache" \
+    probe_s3 s3api delete-object --bucket "$BUCKET" --key "$other/$uid/layer-cache/index.json" || return 1
+  expect_denied "workspace key lists the bucket root" \
+    probe_s3 s3api list-objects-v2 --bucket "$BUCKET" --max-keys 1 || return 1
+  expect_denied "workspace key lists account buckets" probe_s3 s3api list-buckets || return 1
+  expect_denied "workspace key changes the expiry rule" \
+    probe_s3 s3api delete-bucket-lifecycle --bucket "$BUCKET" || return 1
+  expect_denied "workspace key administers IAM" probe_iam list-users --max-items 1 || return 1
+  expect_allowed "workspace key purges its own cache (App deletion)" \
+    probe_s3 s3 rm "s3://$BUCKET/$mine/$uid/" --recursive || return 1
+  unset PROBE_ACCESS PROBE_SECRET
+
+  # The minter retires a workspace user the way the operator's sweep does.
+  for key in $(minter_iam list-access-keys --user-name "$mine" | jq -r '.AccessKeyMetadata[].AccessKeyId'); do
+    minter_iam delete-access-key --user-name "$mine" --access-key-id "$key" >/dev/null || return 1
+  done
+  expect_allowed "minter detaches $WORKSPACE_POLICY" \
+    minter_iam detach-user-policy --user-name "$mine" --policy-arn "$arn" || return 1
+  expect_allowed "minter deletes a workspace user" minter_iam delete-user --user-name "$mine" || return 1
+)
+
+provision_minter() {
+  local arn account doc prior key_count key_json
+  arn="$(ensure_workspace_policy)"
+  if [[ ! "$arn" =~ ^arn:aws:iam::([0-9]{12}):policy/bex-build-cache-workspace$ ]]; then
+    echo "error: unexpected Wasabi build-cache workspace policy ARN" >&2
+    exit 1
+  fi
+  account="${BASH_REMATCH[1]}"
+  echo "workspace policy: $arn"
+  doc="$(render_minter_policy "$account" "$arn" | jq -c .)"
+
+  if ! iam get-user --user-name "$MINTER_USER" >/dev/null 2>&1; then
+    iam create-user --user-name "$MINTER_USER" >/dev/null
+    echo "created IAM user: $MINTER_USER"
+  fi
+  if ! iam list-user-policies --user-name "$MINTER_USER" |
+       jq -e --arg p "$MINTER_POLICY_NAME" 'all(.PolicyNames[]; . == $p)' >/dev/null ||
+     ! iam list-attached-user-policies --user-name "$MINTER_USER" | jq -e '.AttachedPolicies | length == 0' >/dev/null ||
+     ! iam list-groups-for-user --user-name "$MINTER_USER" | jq -e '.Groups | length == 0' >/dev/null; then
+    echo "error: $MINTER_USER carries other policies or group membership; refusing to widen its authority" >&2
+    exit 1
+  fi
+  iam put-user-policy --user-name "$MINTER_USER" --policy-name "$MINTER_POLICY_NAME" --policy-document "$doc" >/dev/null
+  echo "applied minter policy: $MINTER_USER/$MINTER_POLICY_NAME (${WORKSPACE_USER_PREFIX}* users, $WORKSPACE_POLICY only)"
+
+  prior="$(minter_secret_json | jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d')"
+  key_count="$(iam list-access-keys --user-name "$MINTER_USER" | jq '.AccessKeyMetadata | length')"
+  [ "$key_count" -lt 2 ] || {
+    echo "error: $MINTER_USER already has two access keys; delete the one $MINTER_NAMESPACE/$MINTER_USER does not hold" >&2
+    exit 1
+  }
+  key_json="$(iam create-access-key --user-name "$MINTER_USER")"
+  MINTER_ACCESS="$(jq -r '.AccessKey.AccessKeyId // ""' <<<"$key_json")"
+  MINTER_SECRET="$(jq -r '.AccessKey.SecretAccessKey // ""' <<<"$key_json")"
+  unset key_json
+  [ -n "$MINTER_ACCESS" ] && [ -n "$MINTER_SECRET" ] || {
+    echo "error: Wasabi returned an incomplete access key for $MINTER_USER" >&2
+    exit 1
+  }
+  if ! probe_minter "$arn"; then
+    iam delete-access-key --user-name "$MINTER_USER" --access-key-id "$MINTER_ACCESS" >/dev/null || true
+    echo "error: the new minter key failed its probes; deleted it and left $MINTER_NAMESPACE/$MINTER_USER as it was" >&2
+    exit 1
+  fi
+  if ! install_minter_secret "$arn"; then
+    iam delete-access-key --user-name "$MINTER_USER" --access-key-id "$MINTER_ACCESS" >/dev/null || true
+    echo "error: failed to install $MINTER_NAMESPACE/$MINTER_USER; deleted the unused key" >&2
+    exit 1
+  fi
+  if [ -n "$prior" ] && [ "$prior" != "$MINTER_ACCESS" ]; then
+    iam delete-access-key --user-name "$MINTER_USER" --access-key-id "$prior" >/dev/null 2>&1 || true
+  fi
+  unset MINTER_ACCESS MINTER_SECRET
+  echo "installed and verified the build-cache minter: $MINTER_NAMESPACE/$MINTER_USER"
+}
+
+verify_minter() {
+  local json arn endpoint
+  json="$(minter_secret_json)"
+  [ -n "$json" ] || { echo "error: $MINTER_NAMESPACE/$MINTER_USER does not exist" >&2; exit 1; }
+  MINTER_ACCESS="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$json")"
+  MINTER_SECRET="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$json")"
+  arn="$(jq -r '.data.POLICY_ARN // "" | @base64d' <<<"$json")"
+  endpoint="$(jq -r '.data.IAM_ENDPOINT // "" | @base64d' <<<"$json")"
+  unset json
+  [ -n "$MINTER_ACCESS" ] && [ -n "$MINTER_SECRET" ] && [ "$endpoint" = "$IAM_ENDPOINT" ] &&
+    [[ "$arn" =~ ^arn:aws:iam::[0-9]{12}:policy/bex-build-cache-workspace$ ]] || {
+    echo "error: $MINTER_NAMESPACE/$MINTER_USER is incomplete or names an unexpected IAM endpoint or policy" >&2
+    exit 1
+  }
+  probe_minter "$arn" || exit 1
+  unset MINTER_ACCESS MINTER_SECRET
+}
+
+case "$COMMAND:$TARGET" in
+  provision:store) provision ;;
+  verify:store) verify ;;
+  provision:minter) provision_minter ;;
+  verify:minter) verify_minter ;;
 esac

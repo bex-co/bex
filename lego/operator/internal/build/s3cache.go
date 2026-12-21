@@ -52,16 +52,21 @@ type CacheStore struct {
 	// Region is the bucket's region, passed as AWS_DEFAULT_REGION when set.
 	Region string
 	// Secret names a Secret in the build namespace holding AWS_ACCESS_KEY_ID
-	// and AWS_SECRET_ACCESS_KEY, scoped to Bucket alone.
+	// and AWS_SECRET_ACCESS_KEY: the bucket-wide key, or, where workspaces
+	// hold their own keys (BEX_BUILD_CACHE_KEYS=workspace), the build's
+	// workspace's, which reaches only its BuildCacheUser prefix. Empty is a
+	// build with no key to hold, which runs uncached.
 	Secret string
 	// Image overrides the aws-cli image of the phases ahead of BuildKit
 	// (tests / air-gapped).
 	Image string
 }
 
-// Configured reports whether every field the cache phases need is set.
+// Configured reports whether a store is set at all: where it is, the layer
+// cache lives in it and never in the registry. Which key a build holds is
+// the build's own (Secret).
 func (s CacheStore) Configured() bool {
-	return s.Endpoint != "" && s.Bucket != "" && s.Secret != ""
+	return s.Endpoint != "" && s.Bucket != ""
 }
 
 // uri is the s3:// URI of prefix in the store.
@@ -85,14 +90,15 @@ const (
 // its own to restore from or save to and runs uncached rather than falling
 // back to the registry the S3 store exists to keep caches out of. So does a
 // build with no image to run bex's cache-save from, the one phase that stores
-// from beside BuildKit (s3CacheSaveContainer).
+// from beside BuildKit (s3CacheSaveContainer), and one with no key to hold: a
+// workspace whose own key is not minted yet.
 func (o Options) cacheBackend() cacheBackend {
 	switch {
 	case !o.BuildCache:
 		return cacheOff
 	case !o.CacheStore.Configured():
 		return cacheRegistry
-	case o.AppUID == "" || o.CacheSaveImage == "":
+	case o.AppUID == "" || o.CacheSaveImage == "" || o.CacheStore.Secret == "":
 		return cacheOff
 	default:
 		return cacheS3
@@ -100,14 +106,14 @@ func (o Options) cacheBackend() cacheBackend {
 }
 
 // buildCacheRoot is this App lifetime's root in the store,
-// "<workspace>/<app-uid>/", which App deletion removes whole; "" without an
+// "bc-<workspace>/<app-uid>/", which App deletion removes whole; "" without an
 // App UID.
 func (o Options) buildCacheRoot() string {
 	return identity.ForApp(o.Name, o.Workspace).BuildCacheRoot(o.AppUID)
 }
 
 // layerCachePrefix is the object-key prefix this App lifetime's BuildKit layer
-// cache occupies: "<workspace>/<app-uid>/layer-cache/".
+// cache occupies: "bc-<workspace>/<app-uid>/layer-cache/".
 func (o Options) layerCachePrefix() string {
 	root := o.buildCacheRoot()
 	if root == "" {
@@ -510,16 +516,29 @@ func cachePhaseShape(name, image string, command []string, mounts []corev1.Volum
 // is the finalizer's own durable state and is torn down only after it ran.
 const CachePurgeComponent = "cache-purge"
 
+// cachePurgeScript deletes the App lifetime's root, then its legacy root when
+// the Job names one.
+const cachePurgeScript = `aws --endpoint-url "$BEX_CACHE_ENDPOINT" s3 rm "$BEX_CACHE_URI" --recursive --only-show-errors &&
+if [ -n "${BEX_LEGACY_CACHE_URI:-}" ]; then
+  aws --endpoint-url "$BEX_CACHE_ENDPOINT" s3 rm "$BEX_LEGACY_CACHE_URI" --recursive --only-show-errors
+fi`
+
 // CachePurgeJob is the App finalizer's cleanup Job for one App lifetime's S3
 // build caches: it deletes the App's whole BuildCacheRoot, the layer cache and
-// any other cache kept beside it. Unlike the build's own purge phase it is not
-// best-effort: a failure fails the Job, and the finalizer retries until the
-// prefix is gone (an absent prefix is success). It refuses an empty root,
-// which would name the whole bucket.
-func CachePurgeJob(name, appUID, workspace, appNamespace string, store CacheStore, namespace, jobName string) (*batchv1.Job, error) {
-	root := identity.ForApp(name, workspace).BuildCacheRoot(appUID)
+// any other cache kept beside it, and with legacy its LegacyBuildCacheRoot
+// too, which only the bucket-wide key reaches. Unlike the build's own purge
+// phase it is not best-effort: a failure fails the Job, and the finalizer
+// retries until the prefixes are gone (an absent prefix is success). It
+// refuses an empty root, which would name the whole bucket, and a store with
+// no key.
+func CachePurgeJob(name, appUID, workspace, appNamespace string, store CacheStore, legacy bool, namespace, jobName string) (*batchv1.Job, error) {
+	id := identity.ForApp(name, workspace)
+	root := id.BuildCacheRoot(appUID)
 	if root == "" {
 		return nil, fmt.Errorf("build cache purge for %s: empty App UID", name)
+	}
+	if store.Secret == "" {
+		return nil, fmt.Errorf("build cache purge for %s: no key to purge with", name)
 	}
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)
@@ -527,6 +546,9 @@ func CachePurgeJob(name, appUID, workspace, appNamespace string, store CacheStor
 		{Name: "BEX_CACHE_URI", Value: store.uri(root)},
 		{Name: "BEX_CACHE_ENDPOINT", Value: store.Endpoint},
 		{Name: "AWS_EC2_METADATA_DISABLED", Value: "true"},
+	}
+	if old := id.LegacyBuildCacheRoot(appUID); legacy && old != "" {
+		env = append(env, corev1.EnvVar{Name: "BEX_LEGACY_CACHE_URI", Value: store.uri(old)})
 	}
 	if store.Region != "" {
 		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: store.Region})
@@ -545,7 +567,7 @@ func CachePurgeJob(name, appUID, workspace, appNamespace string, store CacheStor
 		Containers: []corev1.Container{{
 			Name:    "purge",
 			Image:   store.image(),
-			Command: []string{"sh", "-c", `aws --endpoint-url "$BEX_CACHE_ENDPOINT" s3 rm "$BEX_CACHE_URI" --recursive --only-show-errors`},
+			Command: []string{"sh", "-c", cachePurgeScript},
 			Env:     env,
 			EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 				LocalObjectReference: corev1.LocalObjectReference{Name: store.Secret},

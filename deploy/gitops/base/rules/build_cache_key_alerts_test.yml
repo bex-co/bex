@@ -1,0 +1,66 @@
+# A workspace waiting more than minutes for its own build-cache key warns, a
+# minter that cannot mint warns, and a key minted within the minute, or a
+# minter back within minutes, stays quiet.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a workspace waiting over ten minutes for its key fires
+    interval: 1m
+    input_series:
+      # The leader reports the longest wait; a standby replica reports 0.
+      - series: bex_build_cache_key_pending_seconds{job="bex-operator",instance="leader"}
+        values: 0+60x20
+      - series: bex_build_cache_key_pending_seconds{job="bex-operator",instance="standby"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BuildCacheKeyPending
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: BuildCacheKeyPending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A workspace has waited over 10 minutes for its build-cache key (its builds run uncached)"
+              description: "bex_build_cache_key_pending_seconds is how long the workspace that has waited longest for its own build-cache key has waited; its builds run clean meanwhile. Nothing has failed for tenants; their builds are only slower. The operator mints the keys from bex-system/bex-build-cache-minter: if BuildCacheMinterNotReady fires too, fix that first. Otherwise read the operator's build-cache-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep build-cache-credentials) for the failing IAM or Secret call. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+  - name: a key minted within the minute never fires
+    interval: 1m
+    input_series:
+      - series: bex_build_cache_key_pending_seconds{job="bex-operator",instance="leader"}
+        values: 0 45 0 0 30 0 0x15
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BuildCacheKeyPending
+        exp_alerts: []
+  - name: a minter that cannot mint fires after ten minutes
+    interval: 1m
+    input_series:
+      - series: bex_build_cache_minter_ready{job="bex-operator"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BuildCacheMinterNotReady
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BuildCacheMinterNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bex-operator
+            exp_annotations:
+              summary: "The workspace build-cache key minter cannot mint"
+              description: "bex-system/bex-build-cache-minter is missing, incomplete or unreadable, so the operator mints no workspace build-cache keys: a workspace whose key is missing or due builds uncached. Check it exists without printing it (kubectl -n bex-system get secret bex-build-cache-minter), then reinstall it with bash scripts/build-cache-s3-credentials.sh provision minter and prove it with verify minter. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+  - name: a ready minter, or one back within minutes, stays quiet
+    interval: 1m
+    input_series:
+      - series: bex_build_cache_minter_ready{job="bex-operator"}
+        values: 1x10 0x5 1x10
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: BuildCacheMinterNotReady
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: BuildCacheMinterNotReady
+        exp_alerts: []

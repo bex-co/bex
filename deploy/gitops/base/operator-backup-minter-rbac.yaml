@@ -4,9 +4,12 @@ metadata:
   name: bex-operator-backup-minter
   namespace: bex-system
 rules:
+  # The operator reads its two Wasabi key minters, each able only to mint
+  # keys of one kind: workspace backup keys, and workspace build-cache keys
+  # (scripts/build-cache-s3-credentials.sh provision minter).
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["bex-tenant-backup-minter"]
+    resourceNames: ["bex-tenant-backup-minter", "bex-build-cache-minter"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

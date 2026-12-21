@@ -166,7 +166,7 @@ func TestXDGCacheRidesOnlyANativeBuildsS3Cache(t *testing.T) {
 
 func TestXDGCacheArchiveIsThisAppLifetimesOwn(t *testing.T) {
 	o := xdgOpts()
-	const want = "s3://bex-build-cache/tea-w1/uid-hello/xdg-cache.tar.gz"
+	const want = "s3://bex-build-cache/bc-tea-w1/uid-hello/xdg-cache.tar.gz"
 	spec := s3Spec(o)
 	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if got := envValue(cachePhaseIn(&spec, name).Env, "BEX_XDG_URI"); got != want {
@@ -177,7 +177,7 @@ func TestXDGCacheArchiveIsThisAppLifetimesOwn(t *testing.T) {
 		}
 	}
 	// App deletion's purge removes the App's whole root, archive included.
-	job, err := CachePurgeJob(o.Name, o.AppUID, o.Workspace, "", o.CacheStore, "bex-build", "cache-purge-hello")
+	job, err := CachePurgeJob(o.Name, o.AppUID, o.Workspace, "", o.CacheStore, false, "bex-build", "cache-purge-hello")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func xdgPhases(t *testing.T, skip bool) (restoreOrPurge, save *corev1.Container)
 }
 
 func (r *cacheScriptRig) xdgStored() string {
-	return filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", xdgCacheObject)
+	return filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", xdgCacheObject)
 }
 
 // xdgOutcome is the archive's outcome line without its seconds, which vary.
@@ -505,7 +505,7 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 	r := newCacheScriptRig(t)
 	purge, _ := xdgPhases(t, true)
 	writeFile(t, r.xdgStored(), "archive")
-	r.writeLayout(filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache"))
+	r.writeLayout(filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache"))
 	if out, err := r.run(purge); err != nil {
 		t.Fatalf("purge: %v\n%s", err, out)
 	}

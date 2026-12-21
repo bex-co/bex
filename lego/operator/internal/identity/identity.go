@@ -114,18 +114,40 @@ func (id Identity) LegacyCacheRepo() string { return id.LegacyRepo() + "_cache" 
 // image repository.
 func (id Identity) LegacyPriorCacheRepo() string { return id.LegacyRepo() + "-cache" }
 
+// BuildCacheUser is the Wasabi IAM user whose key holds one workspace's build
+// caches, "bc-<workspace>", and so the top-level prefix those caches live
+// under: the user's policy reaches only "${aws:username}/" in the bucket
+// (infra/wasabi/build-cache-workspace-policy.json). Its "bc-" keeps it apart
+// from the workspace's backup user, which IAM's one account-wide namespace
+// names after the bare workspace.
+func BuildCacheUser(workspace string) string { return "bc-" + workspace }
+
 // BuildCacheRoot is the object-key prefix, with its trailing slash, that every
 // BEX_BUILD_CACHE=s3 cache of one App lifetime lives under (w9/m492):
-// "<workspace>/<app-uid>/", or "<app-uid>/" for an unlabeled App. It is keyed
-// by the App's UID rather than its name, so an App recreated under the same
-// name starts cold instead of inheriting a deleted App's layers, and deleting
-// the App removes exactly this prefix. Empty when the UID is.
+// "bc-<workspace>/<app-uid>/", or "<app-uid>/" for an unlabeled App. It is
+// keyed by the App's UID rather than its name, so an App recreated under the
+// same name starts cold instead of inheriting a deleted App's layers, and
+// deleting the App removes exactly this prefix. A workspace's caches share
+// its BuildCacheUser's prefix, the only one that workspace's own key reaches.
+// Empty when the UID is.
 func (id Identity) BuildCacheRoot(appUID string) string {
 	if appUID == "" {
 		return ""
 	}
 	if !id.Scoped() {
 		return appUID + "/"
+	}
+	return BuildCacheUser(id.Workspace) + "/" + appUID + "/"
+}
+
+// LegacyBuildCacheRoot is where BuildCacheRoot was before workspace keys,
+// "<workspace>/<app-uid>/". Nothing writes it any more; it exists so App
+// deletion can still remove it while the bucket-wide key that reaches it
+// remains, and the bucket's 30-day expiry removes the rest. Empty for an
+// unlabeled App, whose root never moved, and when the UID is empty.
+func (id Identity) LegacyBuildCacheRoot(appUID string) string {
+	if appUID == "" || !id.Scoped() {
+		return ""
 	}
 	return id.Workspace + "/" + appUID + "/"
 }

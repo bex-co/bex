@@ -159,16 +159,23 @@ func (r *TenantBackupCredentials) Start(ctx context.Context) error {
 	}
 }
 
-// errNoBackupMinter is a minter Secret that does not exist.
-var errNoBackupMinter = errors.New("backup minter Secret not found")
+// errNoMinter is a minter Secret that does not exist.
+var errNoMinter = errors.New("minter Secret not found")
 
-// minterIdentity reads the minter Secret: errNoBackupMinter when it does not
+// minterIdentity reads the minter Secret: errNoMinter when it does not
 // exist, another error when it cannot be read or cannot mint.
 func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Client, string, error) {
+	return wasabiMinter(ctx, r.Client, tenantBackupMinterName, r.iamHTTP)
+}
+
+// wasabiMinter reads the bex-system minter Secret called name: an IAM client
+// holding its key and the one managed policy it attaches. errNoMinter when the
+// Secret does not exist, another error when it cannot be read or cannot mint.
+func wasabiMinter(ctx context.Context, cl client.Client, name string, httpClient iam.HTTPClient) (*iam.Client, string, error) {
 	var minter corev1.Secret
-	err := r.Client.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: tenantBackupMinterName}, &minter)
+	err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: name}, &minter)
 	if apierrors.IsNotFound(err) {
-		return nil, "", errNoBackupMinter
+		return nil, "", errNoMinter
 	}
 	if err != nil {
 		return nil, "", err
@@ -176,10 +183,10 @@ func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Clie
 	endpoint, arn := string(minter.Data["IAM_ENDPOINT"]), string(minter.Data["POLICY_ARN"])
 	access, key := string(minter.Data[backupAccessKey]), string(minter.Data[backupSecretKey])
 	if endpoint != "https://iam.wasabisys.com" || arn == "" || access == "" || key == "" {
-		return nil, "", errors.New("backup minter Secret is incomplete or uses an unexpected IAM endpoint")
+		return nil, "", fmt.Errorf("%s Secret is incomplete or uses an unexpected IAM endpoint", name)
 	}
 	return iam.New(iam.Options{
-		Region: "us-east-1", BaseEndpoint: &endpoint, HTTPClient: r.iamHTTP,
+		Region: "us-east-1", BaseEndpoint: &endpoint, HTTPClient: httpClient,
 		Credentials: credentials.NewStaticCredentialsProvider(access, key, ""),
 	}), arn, nil
 }
@@ -190,7 +197,7 @@ func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Clie
 // projected Secrets it finds. Start never sweeps on one: its census is partial.
 func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, sweep bool, kicked map[string]bool) error {
 	identity, arn, err := r.minterIdentity(ctx)
-	if errors.Is(err, errNoBackupMinter) {
+	if errors.Is(err, errNoMinter) {
 		return nil
 	}
 	if err != nil {
@@ -271,7 +278,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 	rotation := namespace.Annotations[tenantBackupRotate]
 
 	user := aws.String(workspace)
-	keys, err := ensureWorkspaceBackupUser(ctx, identity, user, arn)
+	keys, err := ensureWorkspaceIAMUser(ctx, identity, user, arn)
 	if err != nil {
 		return err
 	}
@@ -288,7 +295,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 			return err
 		}
 		if len(keys) == 2 && emergency {
-			return deleteOtherBackupKeys(ctx, identity, user, keys, id)
+			return deleteOtherAccessKeys(ctx, identity, user, keys, id)
 		}
 		if len(keys) == 2 && now.Sub(*current.CreateDate) >= tenantBackupOverlap {
 			inFlight, err := r.postgresBackupInFlight(ctx, workspace)
@@ -296,7 +303,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 				return err
 			}
 			if !inFlight {
-				return deleteOtherBackupKeys(ctx, identity, user, keys, aws.ToString(current.AccessKeyId))
+				return deleteOtherAccessKeys(ctx, identity, user, keys, aws.ToString(current.AccessKeyId))
 			}
 		}
 		if now.Sub(*current.CreateDate) < tenantBackupRotation || len(keys) == 2 {
@@ -315,7 +322,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 		if keep == nil {
 			keep = &keys[0]
 		}
-		if err := deleteOtherBackupKeys(ctx, identity, user, keys, aws.ToString(keep.AccessKeyId)); err != nil {
+		if err := deleteOtherAccessKeys(ctx, identity, user, keys, aws.ToString(keep.AccessKeyId)); err != nil {
 			return err
 		}
 		keys = []iamtypes.AccessKeyMetadata{*keep}
@@ -336,12 +343,12 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 		return err
 	}
 	if emergency {
-		return deleteOtherBackupKeys(ctx, identity, user, keys, aws.ToString(created.AccessKey.AccessKeyId))
+		return deleteOtherAccessKeys(ctx, identity, user, keys, aws.ToString(created.AccessKey.AccessKeyId))
 	}
 	return nil
 }
 
-func ensureWorkspaceBackupUser(ctx context.Context, identity *iam.Client, user *string, arn string) ([]iamtypes.AccessKeyMetadata, error) {
+func ensureWorkspaceIAMUser(ctx context.Context, identity *iam.Client, user *string, arn string) ([]iamtypes.AccessKeyMetadata, error) {
 	current, err := identity.ListAccessKeys(ctx, &iam.ListAccessKeysInput{UserName: user})
 	if _, missing := errors.AsType[*iamtypes.NoSuchEntityException](err); missing {
 		if _, err := identity.CreateUser(ctx, &iam.CreateUserInput{UserName: user}); err != nil {
@@ -351,7 +358,7 @@ func ensureWorkspaceBackupUser(ctx context.Context, identity *iam.Client, user *
 	} else if err != nil {
 		return nil, err
 	}
-	return current.AccessKeyMetadata, ensureBackupPolicyAttached(ctx, identity, user, arn)
+	return current.AccessKeyMetadata, ensureIAMPolicyAttached(ctx, identity, user, arn)
 }
 
 func (r *TenantBackupCredentials) projectedSecrets(ctx context.Context, namespace string, names []string) ([]corev1.Secret, error) {
@@ -434,7 +441,7 @@ func (r *TenantBackupCredentials) projectKey(ctx context.Context, secrets []core
 	return nil
 }
 
-func ensureBackupPolicyAttached(ctx context.Context, identity *iam.Client, user *string, arn string) error {
+func ensureIAMPolicyAttached(ctx context.Context, identity *iam.Client, user *string, arn string) error {
 	policies, err := identity.ListAttachedUserPolicies(ctx, &iam.ListAttachedUserPoliciesInput{UserName: user})
 	if err != nil {
 		return err
@@ -449,7 +456,7 @@ func ensureBackupPolicyAttached(ctx context.Context, identity *iam.Client, user 
 	return err
 }
 
-func deleteOtherBackupKeys(ctx context.Context, identity *iam.Client, user *string, keys []iamtypes.AccessKeyMetadata, keep string) error {
+func deleteOtherAccessKeys(ctx context.Context, identity *iam.Client, user *string, keys []iamtypes.AccessKeyMetadata, keep string) error {
 	for _, key := range keys {
 		if aws.ToString(key.AccessKeyId) == keep {
 			continue
@@ -528,8 +535,17 @@ func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity
 	if err != nil || len(secrets) > 0 {
 		return err
 	}
-	user := aws.String(workspace)
+	return deleteWorkspaceIAMUser(ctx, identity, aws.String(workspace), arn)
+}
+
+// deleteWorkspaceIAMUser deletes a minted workspace user: its keys, its one
+// policy, then the user. It refuses a user carrying any other policy, which
+// no minter attached, and a user already gone is deleted.
+func deleteWorkspaceIAMUser(ctx context.Context, identity *iam.Client, user *string, arn string) error {
 	policies, err := identity.ListAttachedUserPolicies(ctx, &iam.ListAttachedUserPoliciesInput{UserName: user})
+	if _, missing := errors.AsType[*iamtypes.NoSuchEntityException](err); missing {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -542,7 +558,7 @@ func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity
 	if err != nil {
 		return err
 	}
-	if err := deleteOtherBackupKeys(ctx, identity, user, keys.AccessKeyMetadata, ""); err != nil {
+	if err := deleteOtherAccessKeys(ctx, identity, user, keys.AccessKeyMetadata, ""); err != nil {
 		return err
 	}
 	if len(policies.AttachedPolicies) > 0 {

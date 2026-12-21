@@ -545,8 +545,13 @@ type AppReconciler struct {
 	BuildCache bool
 	// BuildCacheStore is BEX_BUILD_CACHE=s3's object store (w9/m492). Unset
 	// keeps the cache in the registry. When set, deleting a source-built App
-	// also deletes its <workspace>/<app-uid>/ prefix there.
+	// also deletes its bc-<workspace>/<app-uid>/ prefix there.
 	BuildCacheStore build.CacheStore
+	// BuildCacheKeys, when set (BEX_BUILD_CACHE_KEYS=workspace), makes every
+	// build and purge hold its workspace's own key, minted by it, in place of
+	// BuildCacheStore's bucket-wide Secret. A build whose workspace has no key
+	// yet runs uncached and asks for one.
+	BuildCacheKeys *BuildCacheCredentials
 	// cacheTrial bounds BuildCache for a production trial: a hard deadline plus
 	// push-latency and push-failure stop rules the operator enforces itself
 	// (.pm/w7/047). Nil means unbounded, which is what every test and every
@@ -1506,7 +1511,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		PullSecret:           buildRegistryPullSecret,
 		RegistryConfig:       usesBuildRegistryConfig(app, builder),
 		BuildCache:           r.buildCacheAllowed(),
-		CacheStore:           r.BuildCacheStore,
+		CacheStore:           r.buildCacheStore(ctx, app, buildClient, buildNs),
 		// bex's own image stores an S3 cache (cmd/cache-save); unresolved,
 		// such builds run uncached.
 		CacheSaveImage:       r.BackupHelperImage,
@@ -1824,6 +1829,35 @@ func (r *AppReconciler) buildCacheAllowed() bool {
 	allowed := r.cacheTrial.allow(time.Now())
 	publishBuildCacheEnabled(allowed)
 	return allowed
+}
+
+// buildCacheStore is the store an App's build holds a key to: the bucket-wide
+// Secret, or, where workspaces hold their own keys, its workspace's, which
+// reaches only that workspace's prefix. A workspace whose key is not minted
+// yet, or that cannot hold one, gets no Secret, so its build runs uncached:
+// the cache only ever costs a build speed. The minter is asked for the key at
+// once, so the next build holds it.
+func (r *AppReconciler) buildCacheStore(ctx context.Context, app *appv1alpha1.App, cl client.Client, namespace string) build.CacheStore {
+	store := r.BuildCacheStore
+	if r.BuildCacheKeys == nil || !store.Configured() {
+		return store
+	}
+	store.Secret = ""
+	workspace := app.Labels[labelWorkspace]
+	if !buildCacheKeyed(workspace) {
+		return store
+	}
+	var secret corev1.Secret
+	err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: BuildCacheSecretName(workspace)}, &secret)
+	if err == nil && buildCacheKeyUsable(&secret) {
+		store.Secret = secret.Name
+		return store
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		logf.FromContext(ctx).Error(err, "reading the workspace build-cache key; this build runs uncached", "workspace", workspace)
+	}
+	r.BuildCacheKeys.Kick(workspace)
+	return store
 }
 
 // buildCap is one admission scope: which builds it covers, how many may run at
@@ -9936,17 +9970,34 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 // backend (whose cache repository leaves with the App's image repository), is
 // done at once. A missing credential fails closed, as the static purge does:
 // the App's layers would otherwise outlive it, and nothing else would say so.
+//
+// Where workspaces hold their own keys, the purge holds the App's workspace's
+// key, which reaches only the App's current root: its root from before
+// workspace keys is left to the bucket's 30-day expiry, and an App with no
+// workspace, which no workspace key ever cached, is done at once. Until then
+// the bucket-wide key purges both roots.
 func (r *AppReconciler) reclaimBuildCache(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client) (bool, error) {
 	if !r.BuildCache || !r.BuildCacheStore.Configured() || app.Spec.Repo == "" {
 		return true, nil
 	}
+	store := r.BuildCacheStore
+	workspace := app.Labels[labelWorkspace]
+	if r.BuildCacheKeys != nil {
+		if !buildCacheKeyed(workspace) {
+			return true, nil
+		}
+		store.Secret = BuildCacheSecretName(workspace)
+	}
 	if app.Annotations[annotBuildCachePurgeComplete] != string(app.UID) {
-		if err := validateAWSCredentialSecret(ctx, cl, namespace, r.BuildCacheStore.Secret); err != nil {
+		if err := validateAWSCredentialSecret(ctx, cl, namespace, store.Secret); err != nil {
+			if r.BuildCacheKeys != nil {
+				r.BuildCacheKeys.Kick(workspace)
+			}
 			return false, fmt.Errorf("build cache store %w", err)
 		}
 	}
-	job, err := build.CachePurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace], app.Namespace,
-		r.BuildCacheStore, namespace, cleanupJobName(buildCachePurgeJobPrefix, app.Name, app.UID))
+	job, err := build.CachePurgeJob(app.Name, string(app.UID), workspace, app.Namespace,
+		store, r.BuildCacheKeys == nil, namespace, cleanupJobName(buildCachePurgeJobPrefix, app.Name, app.UID))
 	if err != nil {
 		return false, err
 	}

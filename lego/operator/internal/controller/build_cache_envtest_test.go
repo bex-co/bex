@@ -49,9 +49,17 @@ var _ = Describe("build cache dispatch", func() {
 		cache, clearCache bool
 		store             build.CacheStore
 		buildSource       bool
+		// workspace places the App in a workspace of its own; keys makes
+		// builds hold their workspace's own key.
+		workspace string
+		keys      *BuildCacheCredentials
 	}
 	dispatchWith := func(name string, o dispatchOpts) *batchv1.Job {
 		ctx := context.Background()
+		ns := ns
+		if o.workspace != "" {
+			ns = o.workspace
+		}
 		_ = k8sClient.Create(ctx, &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{Name: ns},
 		}) // AlreadyExists is fine across specs
@@ -62,7 +70,7 @@ var _ = Describe("build cache dispatch", func() {
 		app := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: ns,
-				Labels:      map[string]string{labelWorkspace: "tea-w1"},
+				Labels:      map[string]string{labelWorkspace: ns},
 				Annotations: anns,
 			},
 			Spec: appv1alpha1.AppSpec{
@@ -82,7 +90,7 @@ var _ = Describe("build cache dispatch", func() {
 		r := &AppReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 			Registry: "zot.test:5000", BuildCache: o.cache, BuildCacheStore: o.store,
-			BackupHelperImage: "ghcr.io/bex-co/bex:test",
+			BuildCacheKeys: o.keys, BackupHelperImage: "ghcr.io/bex-co/bex:test",
 		}
 		nn := types.NamespacedName{Name: name, Namespace: ns}
 		// Several passes: the build is only dispatched once the App has settled
@@ -201,13 +209,56 @@ var _ = Describe("build cache dispatch", func() {
 		Expect(k8sClient.Get(context.Background(), types.NamespacedName{Name: "cache-s3-app", Namespace: ns}, &app)).To(Succeed())
 		// The App lifetime's own prefix, in its workspace's column.
 		for _, c := range []*corev1.Container{check, restore, save} {
-			Expect(envOf(c, "BEX_CACHE_URI")).To(Equal("s3://bex-build-cache/tea-w1/" + string(app.UID) + "/layer-cache/"))
+			Expect(envOf(c, "BEX_CACHE_URI")).To(Equal("s3://bex-build-cache/bc-tea-w1/" + string(app.UID) + "/layer-cache/"))
 			Expect(c.EnvFrom).To(HaveLen(1))
 			Expect(c.EnvFrom[0].SecretRef.Name).To(Equal("bex-build-cache-s3"))
 			Expect(c.EnvFrom[0].SecretRef.Optional).NotTo(BeNil())
 			Expect(*c.EnvFrom[0].SecretRef.Optional).To(BeTrue())
 		}
 		Expect(phase(spec, "buildkit").EnvFrom).To(BeEmpty())
+	})
+
+	It("gives each workspace's build its own key, and builds a workspace without one uncached", func() {
+		const keyed, keyless = "tea-0000000000000000000k", "tea-0000000000000000000l"
+		ctx := context.Background()
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: keyed}})).To(Succeed())
+		key := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: BuildCacheSecretName(keyed), Namespace: keyed},
+			Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("ws-access"), "AWS_SECRET_ACCESS_KEY": []byte("ws-secret")},
+		}
+		Expect(k8sClient.Create(ctx, key)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, key) })
+
+		// The bucket-wide Secret is still named, as during a switch-over: no
+		// build may hold it once workspaces hold their own keys.
+		keys := &BuildCacheCredentials{}
+		job := dispatchWith("cache-key-app", dispatchOpts{cache: true, store: s3Store, workspace: keyed, keys: keys})
+		spec := job.Spec.Template.Spec
+		var app appv1alpha1.App
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "cache-key-app", Namespace: keyed}, &app)).To(Succeed())
+		for _, name := range []string{"cache-check", "cache-restore", "cache-save"} {
+			c := phase(spec, name)
+			Expect(c).NotTo(BeNil(), name)
+			Expect(envOf(c, "BEX_CACHE_URI")).To(Equal("s3://bex-build-cache/bc-" + keyed + "/" + string(app.UID) + "/layer-cache/"))
+			Expect(c.EnvFrom).To(HaveLen(1))
+			Expect(c.EnvFrom[0].SecretRef.Name).To(Equal(BuildCacheSecretName(keyed)))
+		}
+		for _, cs := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+			for _, c := range cs {
+				for _, from := range c.EnvFrom {
+					if from.SecretRef != nil {
+						Expect(from.SecretRef.Name).NotTo(Equal("bex-build-cache-s3"), c.Name)
+					}
+				}
+			}
+		}
+
+		uncached := dispatchWith("cache-keyless-app", dispatchOpts{cache: true, store: s3Store, workspace: keyless, keys: keys})
+		spec = uncached.Spec.Template.Spec
+		for _, name := range []string{"cache-check", "cache-restore", "cache-purge", "cache-save"} {
+			Expect(phase(spec, name)).To(BeNil(), name)
+		}
+		Expect(keys.kickQueue()).To(Receive(Equal(keyless)))
 	})
 
 	It("gives a Build Source carrier the same S3 phases and purges them on a clear-cache release", func() {

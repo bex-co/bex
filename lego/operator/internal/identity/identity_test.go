@@ -176,7 +176,7 @@ func TestCacheRepoIsNeverAnAppsImageRepository(t *testing.T) {
 // UID, in its workspace's column, so recreation starts cold and deletion
 // removes exactly that root.
 func TestBuildCacheRootIsOneAppLifetime(t *testing.T) {
-	if got := ForApp("web", "tea-x").BuildCacheRoot("uid-1"); got != "tea-x/uid-1/" {
+	if got := ForApp("web", "tea-x").BuildCacheRoot("uid-1"); got != "bc-tea-x/uid-1/" {
 		t.Errorf("scoped root = %q", got)
 	}
 	if got := ForApp("web", "").BuildCacheRoot("uid-1"); got != "uid-1/" {
@@ -188,6 +188,33 @@ func TestBuildCacheRootIsOneAppLifetime(t *testing.T) {
 	// An empty UID would make the root the workspace, or the whole bucket.
 	if got := ForApp("web", "tea-x").BuildCacheRoot(""); got != "" {
 		t.Errorf("empty UID root = %q, want none", got)
+	}
+}
+
+// A workspace's caches live under the one prefix its own key reaches
+// (${aws:username}/ in infra/wasabi/build-cache-workspace-policy.json), which
+// is neither another workspace's nor the layout the bucket-wide key wrote.
+func TestBuildCacheRootIsTheWorkspaceKeysOwnPrefix(t *testing.T) {
+	const workspace = "tea-00000000000000000001"
+	root := ForApp("web", workspace).BuildCacheRoot("uid-1")
+	if !strings.HasPrefix(root, BuildCacheUser(workspace)+"/") {
+		t.Errorf("root %q lies outside its workspace key's prefix %q", root, BuildCacheUser(workspace)+"/")
+	}
+	if BuildCacheUser(workspace) == workspace {
+		t.Error("the build-cache user shares the workspace backup user's name")
+	}
+	other := ForApp("web", "tea-00000000000000000002").BuildCacheRoot("uid-1")
+	if strings.HasPrefix(other, BuildCacheUser(workspace)+"/") {
+		t.Errorf("another workspace's root %q lies under %q", other, BuildCacheUser(workspace)+"/")
+	}
+	if got := ForApp("web", workspace).LegacyBuildCacheRoot("uid-1"); got != workspace+"/uid-1/" {
+		t.Errorf("legacy root = %q", got)
+	}
+	if got := ForApp("web", "").LegacyBuildCacheRoot("uid-1"); got != "" {
+		t.Errorf("an unlabeled App's root never moved, yet its legacy root = %q", got)
+	}
+	if got := ForApp("web", workspace).LegacyBuildCacheRoot(""); got != "" {
+		t.Errorf("empty UID legacy root = %q, want none", got)
 	}
 }
 

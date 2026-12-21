@@ -1146,6 +1146,29 @@ groups:
           summary: "{{ $value | humanize }} S3 build-cache transfers failed in 30 minutes (builds are running uncached)"
           description: "cache-restore, cache-purge or cache-save could not reach the bex-build-cache bucket, so builds fell back to building clean. Nothing has failed for tenants; their builds are only slower. Check that the bex-build/bex-build-cache-s3 Secret exists, then run scripts/build-cache-s3-credentials.sh verify against the cluster, then Wasabi's status. bex_build_cache_phase_seconds_count by phase and kind shows which direction, and which cache (the layer cache or a native build's $XDG_CACHE_HOME archive), is failing. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
 
+      # Workspace build-cache keys (docs/ADR060 D3, the credential
+      # boundary). With BEX_BUILD_CACHE_KEYS=workspace every build holds
+      # its own workspace's key, which the operator mints within seconds of
+      # a build finding none. Until it does, that workspace's builds run
+      # uncached, so a failing minter shows only as builds quietly getting
+      # slower, and nothing else says so.
+      - alert: BuildCacheKeyPending
+        expr: max(bex_build_cache_key_pending_seconds) > 600
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A workspace has waited over 10 minutes for its build-cache key (its builds run uncached)"
+          description: "bex_build_cache_key_pending_seconds is how long the workspace that has waited longest for its own build-cache key has waited; its builds run clean meanwhile. Nothing has failed for tenants; their builds are only slower. The operator mints the keys from bex-system/bex-build-cache-minter: if BuildCacheMinterNotReady fires too, fix that first. Otherwise read the operator's build-cache-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep build-cache-credentials) for the failing IAM or Secret call. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+      - alert: BuildCacheMinterNotReady
+        expr: bex_build_cache_minter_ready == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The workspace build-cache key minter cannot mint"
+          description: "bex-system/bex-build-cache-minter is missing, incomplete or unreadable, so the operator mints no workspace build-cache keys: a workspace whose key is missing or due builds uncached. Check it exists without printing it (kubectl -n bex-system get secret bex-build-cache-minter), then reinstall it with bash scripts/build-cache-s3-credentials.sh provision minter and prove it with verify minter. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+
       # Build-toolchain freshness (docs/ADR060 D7, w4/m86). Readiness
       # and age are distinct: a Ready builder can still be a stale
       # pin, and a recently reviewed pin can still be unready.
