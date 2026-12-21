@@ -401,19 +401,20 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 
 - **Why.** One PromQL evaluation runs on about one core, so a 500m limit makes a long read (a month-to-date bandwidth figure, a 30-day chart) take about twice as long as the query needs. On 2026-12-14 the `prometheus-server` container was throttled in 5.4% of its CFS periods over 7 days, and in 12.6% during an hour of such reads.
 - **Why two.** One long read then leaves a core for scrapes, rules and a second read, and a `cx33` platform node (4 vCPU) keeps two for its other pods. A limit reserves nothing, so it cannot leave the pod unschedulable.
-- **Why 100m.** It is the server's mean use on the slower platform processor, measured on production at 2026-12-21T07:15Z over the 2.97 days of history the rebuilt server held (not the 7 days first planned):
+- **Why 100m.** It is the server's mean use on the slower platform processor, measured on production on 2026-12-21 over the 3 days of history the rebuilt server held (not the 7 days first planned):
 
   | Node processor, limit | Measured | Mean | p95 | Peak | CFS periods throttled |
   | --- | --- | --- | --- | --- | --- |
   | AMD EPYC Rome, 500m | 69 h | 43m | 53m | 409m | 34,689 of 2,063,327 (1.7%) |
   | Intel Skylake, 2 cores | 1 h 7 min | 98m | 118m | 148m | 0 of 37,692 |
-  | Intel Skylake, 2 cores | 48 min | 98m | 129m | 253m | 5 of 27,063, all in its first minute |
+  | Intel Skylake, 2 cores | 1 h 5 min | 95m | 119m | 258m | 6 of 37,280 |
+  | AMD EPYC Rome, 2 cores, the 100m request | first 10 min | 44m | 61m | 67m | 1 of 5,335 |
 
-  Use is the 1-minute rate of `container_cpu_usage_seconds_total`. The rows are three consecutive pods.
+  Use is the 1-minute rate of `container_cpu_usage_seconds_total`. The rows are four consecutive pods.
 
-- **One node type, two processors.** All three platform nodes are `cx33`, but `/proc/cpuinfo` shows EPYC Rome on two and Skylake on the third. The server took in as many samples and evaluated as many rules an hour before the move as after it, and each rule evaluation took twice as long after. The same restart gave it the second core, so the two effects are not measured apart. The pod can land on any of the three, so the request covers the slower one.
+- **One node type, two processors.** All three platform nodes are `cx33`, but `/proc/cpuinfo` shows EPYC Rome on two and Skylake on the third. The same scrapes, rules and queries cost about twice the CPU on Skylake. The second core is not the cause: back on EPYC with two cores, the server uses what it did there with half of one. The pod can land on any of the three, so the request covers the slower one.
 - **It fits every platform node.** Each allocates 4,000m and had 2,044m, 2,609m and 3,479m unrequested, so the one `Recreate` pod cannot be left unschedulable by CPU.
-- **Two cores are enough.** Under that limit the server was throttled only while it started.
+- **Two cores are enough.** Under that limit 7 of 80,307 periods were throttled.
 - **Rollout.** Changing either value replaces the pod once: Prometheus-backed charts and alerts pause while the server replays its WAL.
 
 **kube-state-metrics exports only what something reads (w27/m1135, 2026-12-20).** On 2026-12-14 it was the largest scrape job, 43,803 of production's 95,871 head series, and nothing in the repository read 38,021 of them. Most grew with every tenant namespace (`kube_resourcequota` alone held about 30 a namespace). `kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml` now names the 30 metrics that have a reader.

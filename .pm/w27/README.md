@@ -10,9 +10,9 @@
 ## Inbox
 
 - [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
-- [ ] **002** — [Prometheus gets the CPU a long metrics read needs](002.md) (~30m; the 2-core limit runs on production and the 100m CPU request ships with this line; next: confirm the pod after Argo's sync, then close) ← w27/m1133's first task, the one its triage kept, 2026-12-20. Before w27/m1134/t004, which needs only the limit
 
 ## Closed
 
 - [x] **m1133** — [The Response Times and Requests charts read pre-aggregated series, so every plan's metrics window loads](done/m1133/README.md) (7 tasks) — **SUPERSEDED 2026-12-20 by w22/m1206**, nothing run: production's charts read these metrics from the request log in Loki, not from the Prometheus histogram the milestone would pre-aggregate
 - [x] **003** — [`TenantPostgresBaseBackupStale` can never fire: `bex_cnpg_cluster_info` has no series](done/003.md) (~40m) ← found by w27/m1135 on 2026-12-20, running the pinned kube-state-metrics with the rendered configuration — **DONE 2026-12-20** (`4e3e74394a`): production exports one series per Cluster (10 of 10), the alert is live and inactive, and it leaves suspended databases out
+- [x] **002** — [Prometheus gets the CPU a long metrics read needs](done/002.md) (~30m) ← w27/m1133's first task, the one its triage kept, 2026-12-20 — **DONE 2026-12-21** (`d33be544d6`, `29040aa5eb`): production's `prometheus-server` runs with a 100m request and a 2-core limit; 7 of 80,307 CFS periods throttled under it, against 1.7% before

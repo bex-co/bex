@@ -9,7 +9,7 @@ Checked on `89635b41e9`, by reading the code. Production was not read: `scripts/
 - **The premise is wrong.** The charts do not read Traefik's Prometheus histogram. With `BEX_LOKI_URL` set, as `lego/operator/config/api/deployment.yaml` sets it, `requestMetric` (`lego/backend/internal/metrics/service.go`) answers every `http_requests` and `http_latency` read from the request log in Loki: counts since w4/m119, latency since w4/605 (2026-11-13). The Prometheus query runs only when the Loki read fails. The 83 s, 25.3 s and 7.3 s below are real timings of a query the charts do not send.
 - **The recorded series would bring back two fixed bugs.** `increase()` over Traefik's counter extrapolates, so counts are inexact (w4/m119), and its histogram misses a Free service's cold-start wake (w4/605).
 - **The real problem has an owner.** w22/m1176 put the charts' Loki reads on a cacheable query (`e65ee82b85`, 2026-12-15); `metrics` p95 over the next 20 hours was 0.226 s, against point 6's 2.9 s. [w22/m1206](../../../w22/blocked/m1206/README.md) takes the slow long windows, by per-minute series recorded from the request log or a warmed cache, and rules out Traefik's histogram by name.
-- **What survives:** t001, Prometheus's 500m CPU limit, which bandwidth reads do meet. It is now [w27/002](../../002.md).
+- **What survives:** t001, Prometheus's 500m CPU limit, which bandwidth reads do meet. It is now [w27/002](../002.md).
 
 ## Tasks (in order)
 
