@@ -29,7 +29,7 @@ Total: **7 tasks, ~4h35m**.
 
 Checked on `89635b41e9`: the serial loops, the month-long completed-hours subquery and the window-wide health checks are all still there, and bandwidth has no request-log source, so these reads do reach Prometheus.
 
-- **Dependency:** t004 waits for [w27/002](../002.md), which carries on [w27/m1133](../done/m1133/README.md)'s CPU task.
+- **Dependency:** t004 waits for [w27/002](../blocked/002.md), which carries on [w27/m1133](../done/m1133/README.md)'s CPU task.
 - **t002 covers a web service's three sources only.** A Postgres's or Key Value's proxy is judged by `targetHealth`, one pod at a time with drained and new-pod terms over the whole window (w6/155). That does not split by hour, and no measurement shows it slow: such a read has one source.
 - **The 2026-12-14 baseline is from before the 2026-12-18 production rebuild.** t004 takes a new one before its pin. It needs the `HCLOUD_TOKEN` issued after the rebuild, and a 30-day chart needs 30 days of history: if the rebuilt Prometheus started empty, time the longest window it holds and say so.
 
