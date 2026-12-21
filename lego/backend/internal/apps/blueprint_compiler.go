@@ -75,6 +75,9 @@ type BlueprintSource struct {
 	// Blueprint that enables no preview environment declares: accepted with
 	// no effect, each earning a warning notice (w32/032, w4/810).
 	inertPreviewFields []string
+	// booleanText maps each YAML boolean's JSON Pointer to its authored
+	// text, which it becomes where the schema wants a string (w8-routine/469).
+	booleanText map[string]string
 }
 
 var renderBlueprintSchemaOnce = sync.OnceValues(compileRenderBlueprintSchema)
@@ -108,8 +111,8 @@ func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourc
 			Message: "the reviewed Render Blueprint schema could not be loaded",
 		}}
 	}
-	if err := schema.Validate(source.Value); err != nil {
-		problems = append(problems, blueprintSchemaProblems(err, source, source.Value)...)
+	if err := validateBlueprintSchema(schema, source); err != nil {
+		problems = append(problems, blueprintSchemaProblems(err, source)...)
 	}
 	problems = append(problems, blueprintCapabilityProblems(source, registry)...)
 	for i := range problems {
@@ -945,9 +948,9 @@ func parseBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourceP
 	if len(document.Content) != 1 {
 		return source, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_EMPTY", Path: "#", Message: "Blueprint must contain one YAML document"}}
 	}
-	budget := &blueprintWalkBudget{keys: map[string]BlueprintSourceLocation{}}
+	budget := &blueprintWalkBudget{keys: map[string]BlueprintSourceLocation{}, booleans: map[string]string{}}
 	value, problems := yamlNodeToBlueprintValue(document.Content[0], nil, source.Locations, 0, budget)
-	source.Value, source.keyLocations = value, budget.keys
+	source.Value, source.keyLocations, source.booleanText = value, budget.keys, budget.booleans
 	return source, problems
 }
 
@@ -995,9 +998,11 @@ type blueprintWalkBudget struct {
 	nodes     int
 	resources int
 	bailed    bool
-	// keys records each mapping key's position under its entry's pointer.
-	// Keys are already charged as nodes, so the node budget bounds it.
-	keys map[string]BlueprintSourceLocation
+	// keys records each mapping key's position under its entry's pointer,
+	// and booleans each boolean scalar's authored text under its pointer.
+	// Both are already charged as nodes, so the node budget bounds them.
+	keys     map[string]BlueprintSourceLocation
+	booleans map[string]string
 }
 
 // fail marks the walk bailed — every later yamlNodeToBlueprintValue call
@@ -1167,7 +1172,11 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 		if len(node.Value) > blueprintMaxScalarBytes {
 			return nil, budget.fail("BLUEPRINT_YAML_SCALAR_SIZE", pointer, fmt.Sprintf("Blueprint scalar values are limited to %d bytes", blueprintMaxScalarBytes), node)
 		}
-		return blueprintJSONScalar(node, pointer)
+		value, problems := blueprintJSONScalar(node, pointer)
+		if _, boolean := value.(bool); boolean {
+			budget.booleans[pointer] = node.Value
+		}
+		return value, problems
 	default:
 		return nil, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_NODE", Path: pointer, Message: "Blueprint contains an unsupported YAML node", Line: node.Line, Column: node.Column}}
 	}
@@ -1445,44 +1454,100 @@ func addBlueprintExtension(document, extension map[string]any) error {
 	return nil
 }
 
-func blueprintSchemaProblems(err error, source *BlueprintSource, instance any) []BlueprintSourceProblem {
+// validateBlueprintSchema validates source against the pinned schema. Render
+// reads an unquoted true or false as its text wherever its schema wants a
+// string, as go-yaml decodes one into a string field (w8-routine/469): each
+// boolean the schema refuses for wanting a string becomes its authored text,
+// and the document is validated again until no refusal names one. A field
+// the schema types boolean never fails, so it keeps the boolean; an enum
+// string field then fails its enum with the enum's message.
+func validateBlueprintSchema(schema *jsonschema.Schema, source *BlueprintSource) error {
+	for {
+		err := schema.Validate(source.Value)
+		var validation *jsonschema.ValidationError
+		if !errors.As(err, &validation) || !source.textBooleansWantingStrings(validation) {
+			return err
+		}
+	}
+}
+
+// textBooleansWantingStrings replaces each boolean that validation refuses
+// for wanting a string with its authored text, and reports whether it
+// replaced any. Each replacement leaves one boolean fewer, so the loop above
+// ends.
+func (source *BlueprintSource) textBooleansWantingStrings(validation *jsonschema.ValidationError) bool {
+	replaced := false
+	visitBlueprintSchemaLeaves(validation, source.Value, func(leaf *jsonschema.ValidationError) {
+		refusal, ok := leaf.ErrorKind.(*kind.Type)
+		if !ok || refusal.Got != "boolean" || !slices.Contains(refusal.Want, "string") || len(leaf.InstanceLocation) == 0 {
+			return
+		}
+		text, ok := source.booleanText[source.authoredPath(renderSchemaPointer(leaf.InstanceLocation))]
+		if !ok {
+			return
+		}
+		location := leaf.InstanceLocation
+		switch parent := blueprintInstanceAt(source.Value, location[:len(location)-1]).(type) {
+		case map[string]any:
+			parent[location[len(location)-1]] = text
+			replaced = true
+		case []any:
+			if index, err := strconv.Atoi(location[len(location)-1]); err == nil && index >= 0 && index < len(parent) {
+				parent[index] = text
+				replaced = true
+			}
+		}
+	})
+	return replaced
+}
+
+func blueprintSchemaProblems(err error, source *BlueprintSource) []BlueprintSourceProblem {
 	var validation *jsonschema.ValidationError
 	if !errors.As(err, &validation) {
 		return []BlueprintSourceProblem{{Code: "BLUEPRINT_SCHEMA_INVALID", Path: "#", Message: "Blueprint does not satisfy the reviewed Render schema"}}
 	}
 	var problems []BlueprintSourceProblem
-	appendBlueprintSchemaProblems(validation, source, instance, &problems)
+	visitBlueprintSchemaLeaves(validation, source.Value, func(leaf *jsonschema.ValidationError) {
+		problems = append(problems, blueprintSchemaLeafProblems(leaf, source)...)
+	})
 	return problems
 }
 
-func appendBlueprintSchemaProblems(validation *jsonschema.ValidationError, source *BlueprintSource, instance any, problems *[]BlueprintSourceProblem) {
-	if len(validation.Causes) > 0 {
-		// A failed anyOf reports every alternative. Report the branch the
-		// instance actually declared (type/runtime const, or which env-var
-		// key is present). Leaf count is last resort: it prefers the
-		// shallowest failure and otherwise names an unrelated kind.
-		if _, isAnyOf := validation.ErrorKind.(*kind.AnyOf); isAnyOf && len(validation.Causes) > 1 {
-			branchInstance := blueprintInstanceAt(instance, validation.InstanceLocation)
-			cause := selectBlueprintAnyOfCause(validation.Causes, branchInstance)
-			// An unknown service type matches no branch, so the closest one
-			// is arbitrary; its other leaves (redisServer's required
-			// ipAllowList) would point at the wrong fix. Report only the
-			// type, as Render does (w32/002).
-			if typeLeaf := blueprintUnknownServiceTypeLeaf(cause, validation.InstanceLocation, branchInstance); typeLeaf != nil {
-				cause = typeLeaf
-			}
-			appendBlueprintSchemaProblems(cause, source, instance, problems)
-			return
-		}
-		for _, cause := range validation.Causes {
-			appendBlueprintSchemaProblems(cause, source, instance, problems)
-		}
+// visitBlueprintSchemaLeaves calls leaf on each leaf refusal under
+// validation that the compiler reports.
+func visitBlueprintSchemaLeaves(validation *jsonschema.ValidationError, instance any, leaf func(*jsonschema.ValidationError)) {
+	if len(validation.Causes) == 0 {
+		leaf(validation)
 		return
 	}
+	// A failed anyOf reports every alternative. Report the branch the
+	// instance actually declared (type/runtime const, or which env-var key is
+	// present). Leaf count is last resort: it prefers the shallowest failure
+	// and otherwise names an unrelated kind.
+	if _, isAnyOf := validation.ErrorKind.(*kind.AnyOf); isAnyOf && len(validation.Causes) > 1 {
+		branchInstance := blueprintInstanceAt(instance, validation.InstanceLocation)
+		cause := selectBlueprintAnyOfCause(validation.Causes, branchInstance)
+		// An unknown service type matches no branch, so the closest one is
+		// arbitrary; its other leaves (redisServer's required ipAllowList)
+		// would point at the wrong fix. Report only the type, as Render does
+		// (w32/002).
+		if typeLeaf := blueprintUnknownServiceTypeLeaf(cause, validation.InstanceLocation, branchInstance); typeLeaf != nil {
+			cause = typeLeaf
+		}
+		visitBlueprintSchemaLeaves(cause, instance, leaf)
+		return
+	}
+	for _, cause := range validation.Causes {
+		visitBlueprintSchemaLeaves(cause, instance, leaf)
+	}
+}
+
+func blueprintSchemaLeafProblems(validation *jsonschema.ValidationError, source *BlueprintSource) []BlueprintSourceProblem {
 	// Each unknown property is its own problem at its key, not its value
 	// (w4/632). The validator names a mapping's unknown keys in Go map order,
 	// so one problem per key is also what keeps the output stable (w8/365).
 	if additional, ok := validation.ErrorKind.(*kind.AdditionalProperties); ok {
+		problems := make([]BlueprintSourceProblem, 0, len(additional.Properties))
 		for _, key := range additional.Properties {
 			leaf := *validation
 			leaf.ErrorKind = &kind.AdditionalProperties{Properties: []string{key}}
@@ -1491,9 +1556,9 @@ func appendBlueprintSchemaProblems(validation *jsonschema.ValidationError, sourc
 			if !ok {
 				location = lookupBlueprintLocation(path, source.Locations)
 			}
-			*problems = append(*problems, BlueprintSourceProblem{Code: "BLUEPRINT_SCHEMA_INVALID", Path: path, Message: leaf.Error(), Line: location.Line, Column: location.Column})
+			problems = append(problems, BlueprintSourceProblem{Code: "BLUEPRINT_SCHEMA_INVALID", Path: path, Message: leaf.Error(), Line: location.Line, Column: location.Column})
 		}
-		return
+		return problems
 	}
 	path := renderSchemaPointer(validation.InstanceLocation)
 	// Only cronPlan lacks free among the service plan enums. A free cron is
@@ -1501,14 +1566,14 @@ func appendBlueprintSchemaProblems(validation *jsonschema.ValidationError, sourc
 	// instead, so a file with several of them reports each in one run
 	// (w8/241); this stage would stop at the first.
 	if got, ok := blueprintSchemaGotValue(validation.ErrorKind); ok && got == "free" && blueprintServicePlanLocation(validation.InstanceLocation) {
-		return
+		return nil
 	}
 	location := lookupBlueprintLocation(path, source.Locations)
 	message := "Blueprint does not satisfy the reviewed Render schema"
 	if validation.ErrorKind != nil {
 		message = blueprintSchemaLeafMessage(validation)
 	}
-	*problems = append(*problems, BlueprintSourceProblem{Code: "BLUEPRINT_SCHEMA_INVALID", Path: path, Message: message, Line: location.Line, Column: location.Column})
+	return []BlueprintSourceProblem{{Code: "BLUEPRINT_SCHEMA_INVALID", Path: path, Message: message, Line: location.Line, Column: location.Column}}
 }
 
 // blueprintServiceTypeValues is the union of services[] discriminators.
