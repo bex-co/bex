@@ -203,8 +203,24 @@ func (h *transparentHarness) noDial(t *testing.T) {
 	}
 }
 
-// requests is the broker's request count for one entry and outcome.
-func (h *transparentHarness) requests(t *testing.T, entry, outcome string) float64 {
+// requests is the broker's request count for one entry and outcome, once it
+// reaches want or five seconds pass. The broker counts a request after it has
+// written the response, so a client holding the response may read the count
+// before the broker records it.
+func (h *transparentHarness) requests(t *testing.T, entry, outcome string, want float64) float64 {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n := h.requestCount(t, entry, outcome)
+		if n >= want || time.Now().After(deadline) {
+			return n
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// requestCount is the broker's request count for one entry and outcome now.
+func (h *transparentHarness) requestCount(t *testing.T, entry, outcome string) float64 {
 	t.Helper()
 	families, err := h.registry.Gather()
 	if err != nil {
@@ -258,7 +274,7 @@ func TestTransparentInjectsForTheSNIHostAtTheOriginalDestination(t *testing.T) {
 	if addr := h.dialed(t); addr != transparentDst {
 		t.Fatalf("dialed %s, want the original destination %s", addr, transparentDst)
 	}
-	if n := h.requests(t, entryTransparent, outcomeInjected); n != 1 {
+	if n := h.requests(t, entryTransparent, outcomeInjected, 1); n != 1 {
 		t.Fatalf("transparent injected requests = %v, want 1", n)
 	}
 }
@@ -341,7 +357,7 @@ func TestTransparentWithoutSNI(t *testing.T) {
 	if _, err := io.ReadFull(br, got); err != nil || string(got) != "ping" {
 		t.Fatalf("tunnel echoed %q, %v", got, err)
 	}
-	if n := h.requests(t, entryTransparent, outcomePassthrough); n != 1 {
+	if n := h.requests(t, entryTransparent, outcomePassthrough, 1); n != 1 {
 		t.Fatalf("transparent passthrough requests = %v, want 1", n)
 	}
 
