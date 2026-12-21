@@ -1,6 +1,6 @@
 # w3-routine · m748 — PostgreSQL 19 for new databases, as on Render: created on every surface, 18 stays the default, and no in-place upgrade to 19 yet
 
-**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** todo (t001–t009 done; the user chose A on 2026-12-14: DoD 2's three paid checks, then t010 closes it)
+**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** blocked (t001–t009 done; DoD 2's three paid checks, which the user chose on 2026-12-14 (A), wait for [w6/305](../../../w6/blocked/305.md): on production no Postgres has a backup store, so a paid 19 cannot back up, recover or export, and never starts; then t010 closes it)
 
 ## Tasks (in order)
 
@@ -30,7 +30,7 @@
 
 Each task file has its own result. In short:
 
-- **The image (t001):** `ghcr.io/bex-co/bex-operator:19.0-postgres-818bc30a95…@sha256:0997ea11f60a85f082a4ca2e2cd8c763a5b5728f238fe5673fd08e5cefcd8605`, from `pg-operand-image.yml` run 47182854656, gated on arm64 and natively on amd64. PostgreSQL 19.0 on CloudNativePG's bookworm base, with 18's extension list less `pg_duckdb`, and no TimescaleDB ([ADR092 § D1, PostgreSQL 19](../../../docs/ADR092-postgres-extension-supply.md#d1--one-bex-built-operand-image-per-major)).
+- **The image (t001):** `ghcr.io/bex-co/bex-operator:19.0-postgres-818bc30a95…@sha256:0997ea11f60a85f082a4ca2e2cd8c763a5b5728f238fe5673fd08e5cefcd8605`, from `pg-operand-image.yml` run 47182854656, gated on arm64 and natively on amd64. PostgreSQL 19.0 on CloudNativePG's bookworm base, with 18's extension list less `pg_duckdb`, and no TimescaleDB ([ADR092 § D1, PostgreSQL 19](../../../../docs/ADR092-postgres-extension-supply.md#d1--one-bex-built-operand-image-per-major)).
 - **`pg_duckdb` is held out of 19, found here.** The first image (run 47169268162) carried pg_duckdb 1.2.2, upstream's only release for 19, passed the gate on both architectures and was never adopted: on real CloudNativePG, one query through DuckDB left `pg_stat_statements` unreadable for the whole database under `pg_stat_statements.track = all`, which bex sets on every cluster. `818bc30a95` took it out of the recipe and the operator's 19 projection; `w3-routine/187` owns bringing it back.
 - **The operator (t002):** `bexOperandImages` pins that digest. A 19 preloads `pg_stat_statements`, `pg_ivm` and `pgaudit`, with `pgextwlist` as its connection preload. An unversioned Database still runs 18.
 - **bex-api (t003):** create on 19 over REST, GraphQL, MCP and a Blueprint; 18 when no version is named; an in-place upgrade to 19 refused in one sentence everywhere. The REST request gate, which held a create to Render's pinned `postgresVersion` enum, accepts 19, and three allowlist entries excuse `version: "19"` in responses until Render's OpenAPI lists it.
@@ -105,7 +105,7 @@ Either way t010 then closes the milestone.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3-routine`, 2026-12-02, item 3, filed by `/pmx 1,2,3,4 to w3-routine`. Render's side, read 2026-12-02: the changelog entry "PostgreSQL 19 is available for new Render Postgres databases" (tagged New); postgresql-creating-connecting ("Major versions 13 through 19 are available for all new instances"); postgresql-upgrading; postgresql-extensions; and the `render.yaml` schema's `postgresMajorVersion` enum, which gained `"19"`. bex's side: `supportedPostgresVersions` ends at 18 (`lego/backend/internal/postgres/service.go:49`), as do the CRD enum and the dashboard's list.
-- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and one of the parity cores [ADR018](../../../docs/ADR018-render-parity.md)'s headline names; [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and one of the parity cores [ADR018](../../../../docs/ADR018-render-parity.md)'s headline names; [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** someone moving from Render with `postgresMajorVersion: "19"` in `render.yaml`, or choosing 19 in the create form, gets a 19 database instead of a refusal listing 13–18.
 - **Why now:** Render announced it on 2026-12-02 and its Blueprint schema accepts `"19"` since the same day, so a file Render accepts is refused by bex from that day on. `w3-routine/m746` re-pins that schema and needs this owner for its interim refusal.
 - **Render parity task included:** the change is on REST, GraphQL, MCP, the dashboard and Blueprints.
@@ -126,7 +126,30 @@ Either way t010 then closes the milestone.
 ## Unblock (2026-12-14, `/pm`): the user's paid-walk decision
 
 - **Affected:** t010 (DoD 2's three checks).
-- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
+- **Source:** explicit user decision, 2026-12-14, answering `/pm-brainstorm one aspect of render parity` item 1 ("同意，上限 $1"): a worker may create disposable paid resources for a production walk only in `bex-canary`, at most $1 in all at list price per walk (a cron job's minimum month charge included), deleted within 2 hours and each checked gone (`404`), with no workspace plan or payment-method change. [w4/850](../../../w4/done/850.md) writes the rule into `.claude/skills/loopx/worker.md`.
 - **Chosen:** option A: one disposable `basic-256mb` 19 in `bex-canary` for about an hour (a few cents), with the copy its recovery makes and pgAdmin's `starter` service; the worker walks the backup and recover-to-new, the export and its import, and pgAdmin, then deletes them all.
 - **Remaining gates:** none that needs a person; production already carries `d5284ca7c0`.
 - **Next:** the worker runs the walk as written, records each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total under the public-board rules, and closes the milestone when its definition of done holds.
+
+## Paid walk attempt (2026-12-21, `/loopx w3-routine`): parked on w6/305
+
+- **What ran.** As the QA user (`scripts/qa-login.sh`) in `bex-canary`, which held no Postgres, with a run-minted API key through `scripts/qa-mcp.py`: REST `POST /v1/postgres` with `plan: basic_256mb`, `version: "19"`, `diskSizeGB: 1` answered 201 for `qa-20261221-m748-pg19-paid` (disposable, `dpg-dckbjbaagd3s738ulof0`, `basic-256mb`, 1 GB, region `frankfurt`).
+- **What it read.** From its first second (05:31:31Z) to the last poll before the delete (05:33:39Z), GraphQL `database` read `status: unavailable`, `statusReasonCode: BackupStoreUnavailable` ("The database's backup storage could not be set up.") and `backupsEnabled: false`.
+  - REST `GET /v1/postgres/{id}/recovery` read `recoveryStatus: NOT_AVAILABLE`, and GraphQL `databaseRecoveryInfo` read `enabled: false` with no window and no backups.
+  - REST `POST /v1/postgres/{id}/export` answered 400 `bad_request`: `"dpg-dckbjbaagd3s738ulof0" has no backup store; exports are unavailable`.
+- **Why it is not the major.** This is [w6/305](../../../w6/blocked/305.md), seen the day before on a new 18 `basic-256mb` in `bex-canary` and on the four Postgres in bex's own `bex` workspace. As w6/305 found, the operator stops at `reconcileTenantBackupStore` before it creates a Database's cluster, so no new paid Postgres starts on production, for any major. The walk stopped there, and no pgAdmin service was created, because none of the three checks can run:
+  - a backup and recover-to-new needs a base backup;
+  - an export needs the backup store;
+  - pgAdmin needs a database it can reach.
+- **Cleanup and cost.** `DELETE` answered 204 at 05:33:52Z, `GET` answered 404, and the workspace's `GET /v1/postgres` read `[]`. The run key was revoked and the session logged out (`qa-login.sh --logout`).
+  - The one fixture lived 147 s (about 2.5 minutes).
+  - List price: `basic-256mb` compute $0.00023 plus 1 GB of storage capacity $0.00001, under $0.001 in all.
+- **Production access.** `bash scripts/ops/fetch-app-kubeconfig.sh` still exits 56 here, as in w6/305. So the cluster was not read, and nothing could be fixed from this checkout.
+- **Remaining gate:** w6/305. The user provides production access with the credentials issued after the 2026-12-18 rebuild (w6/305's BLOCKED line). A worker then restores the tenant backup store (`default/bex-db-backup-s3` and `default/bex-tenant-postgres`). That gate needs a person, so it is not a pin gate.
+- **Next for the worker, once a new paid Postgres in `bex-canary` reads no `BackupStoreUnavailable`:** run option A as written above.
+  1. Create one disposable `basic-256mb` 19 and read its external URL.
+  2. Write a row, then wait for the first base backup, plus the ten minutes Render requires before a restore time.
+  3. Recover to a new instance and read the row.
+  4. Export, and import the export into a fresh 19 with a 19 `pg_restore`, such as the one in the adopted operand image.
+  5. Open pgAdmin.
+  6. Delete everything, check each is gone (404), record the costs, then t010.
