@@ -287,7 +287,7 @@ func TestBandwidthSourcesSplitsADatastoreAsNAT(t *testing.T) {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body)
 	}
 	sentMiB := 6.0 * (16 << 10) / (1 << 20)
-	want := []bandwidthSourcePoint{{hourOf(0), 0}, {hourOf(1), 0}, {hourOf(2), sentMiB}}
+	want := []bandwidthSourcePoint{{hourOf(2), sentMiB}}
 	var sources []string
 	for _, series := range body.Data {
 		sources = append(sources, series.Labels.TrafficSource)

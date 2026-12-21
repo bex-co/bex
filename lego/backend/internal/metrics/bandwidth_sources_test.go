@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -77,9 +78,6 @@ func getBandwidthSources(t *testing.T, svc *Service, query url.Values) sourcePoi
 		}
 		out[series.Labels.TrafficSource] = series.Values
 	}
-	if len(out) != len(bandwidthTrafficSources) {
-		t.Fatalf("sources = %v, want one series per traffic source", out)
-	}
 	return out
 }
 
@@ -104,8 +102,10 @@ func sourcesService(app *appv1alpha1.App) *Service {
 	return svc
 }
 
-// w8/190, w8/414: Render's hourly breakdown, one source-narrowed read each, in
-// MiB, stamped on whole UTC hours, the hour in progress included.
+// w8/190, w8/414, w6/300: Render's hourly breakdown, one source-narrowed read
+// each, in MiB, stamped on whole UTC hours, the hour in progress included. A
+// source that sent nothing (websocket and nat here) has no series, and an
+// hour with no traffic no point, as on Render's live API (2026-12-21).
 func TestBandwidthSourcesStampsWholeHoursFromTheirStart(t *testing.T) {
 	sentMiB := 6.0 * (16 << 10) / (1 << 20)
 	for _, tc := range []struct {
@@ -115,17 +115,15 @@ func TestBandwidthSourcesStampsWholeHoursFromTheirStart(t *testing.T) {
 		want       []bandwidthSourcePoint
 	}{
 		{"a window ending now", "2026-11-23T00:00:00Z", "2026-11-23T02:11:06Z", time.Time{},
-			[]bandwidthSourcePoint{{hourOf(0), 0}, {hourOf(1), 0}, {hourOf(2), sentMiB}}},
+			[]bandwidthSourcePoint{{hourOf(2), sentMiB}}},
 		{"a service created this hour", "2026-11-23T00:00:00Z", "2026-11-23T02:11:06Z", time.Date(2026, 11, 23, 2, 2, 37, 0, time.UTC),
 			[]bandwidthSourcePoint{{hourOf(2), sentMiB}}},
-		{"a start off the hour", "2026-11-23T01:30:00Z", "2026-11-23T02:11:06Z", time.Time{},
-			[]bandwidthSourcePoint{{hourOf(1), 0}, {hourOf(2), sentMiB}}},
 		{"a window ending after now", "2026-11-23T00:00:00Z", "2026-11-23T06:00:00Z", time.Time{},
-			[]bandwidthSourcePoint{{hourOf(0), 0}, {hourOf(1), 0}, {hourOf(2), sentMiB}}},
+			[]bandwidthSourcePoint{{hourOf(2), sentMiB}}},
 		{"no window", "", "", time.Time{},
-			[]bandwidthSourcePoint{{hourOf(1), 0}, {hourOf(2), sentMiB}}},
-		{"a window wholly after now", "2026-11-23T04:00:00Z", "2026-11-23T06:00:00Z", time.Time{},
-			[]bandwidthSourcePoint{}},
+			[]bandwidthSourcePoint{{hourOf(2), sentMiB}}},
+		{"a window wholly after now", "2026-11-23T04:00:00Z", "2026-11-23T06:00:00Z", time.Time{}, nil},
+		{"hours with no traffic", "2026-11-23T00:00:00Z", "2026-11-23T01:30:00Z", time.Time{}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := sampleApp("web")
@@ -136,22 +134,69 @@ func TestBandwidthSourcesStampsWholeHoursFromTheirStart(t *testing.T) {
 				query.Set("endTime", tc.end)
 			}
 			got := getBandwidthSources(t, sourcesService(app), query)
-			for source, want := range map[string][]bandwidthSourcePoint{"total": tc.want, "http": tc.want} {
-				if !slices.Equal(got[source], want) {
-					t.Errorf("%s = %v, want %v", source, got[source], want)
-				}
+			wantSources := []string{"http", "total"}
+			if tc.want == nil {
+				wantSources = []string{}
 			}
-			for source, points := range got {
-				for _, p := range points {
-					if p.Timestamp%3600 != 0 || p.Timestamp > sourcesNow.Unix() {
-						t.Errorf("%s stamps %s: not a whole UTC hour at or before now", source, time.Unix(p.Timestamp, 0).UTC())
-					}
-					if (source == "websocket" || source == "nat") && p.Value != 0 {
-						t.Errorf("%s = %v at %d, but sent nothing", source, p.Value, p.Timestamp)
-					}
+			if sources := slices.Sorted(maps.Keys(got)); !slices.Equal(sources, wantSources) {
+				t.Errorf("sources = %v, want %v", sources, wantSources)
+			}
+			for _, source := range wantSources {
+				if !slices.Equal(got[source], tc.want) {
+					t.Errorf("%s = %v, want %v", source, got[source], tc.want)
 				}
 			}
 		})
+	}
+}
+
+// Render answers the UTC hours that begin within [startTime, endTime], each
+// holding its whole hour (read live 2026-12-21, w6/300): a start off the hour
+// leaves out the hour it falls in, an end on the hour keeps the hour it
+// begins, and a window no hour begins in answers [].
+func TestBandwidthSourcesAnswersTheHoursThatBeginInTheWindow(t *testing.T) {
+	sent := map[time.Time]float64{}
+	for _, at := range []string{"2026-11-23T00:20:00Z", "2026-11-23T01:40:00Z", "2026-11-23T02:03:00Z"} {
+		when, _ := time.Parse(time.RFC3339, at)
+		sent[when] = 16 << 10
+	}
+	svc := newService(nil, promLikeBandwidth(sourcesNow, sent), sampleApp("web"))
+	svc.Clock = func() time.Time { return sourcesNow }
+	const hourMiB = 16.0 / 1024
+	for _, tc := range []struct {
+		name       string
+		start, end string
+		hours      []int
+	}{
+		{"whole hours", "2026-11-23T00:00:00Z", "2026-11-23T02:11:06Z", []int{0, 1, 2}},
+		{"a start off the hour", "2026-11-23T00:20:00Z", "2026-11-23T02:11:06Z", []int{1, 2}},
+		{"an end on the hour", "2026-11-23T00:00:00Z", "2026-11-23T01:00:00Z", []int{0, 1}},
+		{"an end off the hour", "2026-11-23T00:00:00Z", "2026-11-23T01:30:00Z", []int{0, 1}},
+		{"no hour begins in it", "2026-11-23T00:10:00Z", "2026-11-23T00:50:00Z", nil},
+		{"no window", "", "", []int{2}},
+	} {
+		query := url.Values{"resource": {"web"}}
+		if tc.start != "" {
+			query.Set("startTime", tc.start)
+			query.Set("endTime", tc.end)
+		}
+		rec := serveREST(svc, "/v1/metrics/bandwidth-sources?"+query.Encode())
+		if tc.hours == nil {
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+				t.Errorf("%s: %d %s, want 200 []", tc.name, rec.Code, rec.Body)
+			}
+			continue
+		}
+		want := []bandwidthSourcePoint{}
+		for _, h := range tc.hours {
+			want = append(want, bandwidthSourcePoint{hourOf(h), hourMiB})
+		}
+		got := getBandwidthSources(t, svc, query)
+		for _, source := range []string{"total", "http"} {
+			if !slices.Equal(got[source], want) {
+				t.Errorf("%s: %s = %v, want %v", tc.name, source, got[source], want)
+			}
+		}
 	}
 }
 
@@ -195,7 +240,8 @@ func TestBandwidthSourcesCapAppliesToTheRequestedWindow(t *testing.T) {
 	window := func(span time.Duration) url.Values {
 		return url.Values{"resource": {"web"}, "startTime": {sourcesNow.Add(-span).Format(time.RFC3339)}, "endTime": {sourcesNow.Format(time.RFC3339)}}
 	}
-	wantStart := sourcesNow.Add(-720 * time.Hour).Truncate(time.Hour)
+	// The first hour that begins in the capped window.
+	wantStart := sourcesNow.Add(-720 * time.Hour).Add(time.Hour - 1).Truncate(time.Hour)
 	for _, span := range []time.Duration{720 * time.Hour, 721 * time.Hour, 60 * 24 * time.Hour} {
 		reads = nil
 		getBandwidthSources(t, svc, window(span))

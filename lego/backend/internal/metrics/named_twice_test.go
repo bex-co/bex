@@ -125,8 +125,9 @@ func TestGetMetricsByNameAnswersTheServiceID(t *testing.T) {
 }
 
 // w37/m923 (w34-routine/414): bandwidth-sources reads a service named by its
-// id and its name once, four series and not eight, and labels every series
-// with the service's id, the name alone included.
+// id and its name once, four reads and not eight, answering the two sources
+// that carried traffic (w6/300), and labels every series with the service's
+// id, the name alone included.
 func TestBandwidthSourcesLabelsTheServiceID(t *testing.T) {
 	const id = managedAppID
 	app := sampleApp("web")
@@ -153,8 +154,8 @@ func TestBandwidthSourcesLabelsTheServiceID(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if len(body.Data) != len(bandwidthTrafficSources) || reads != len(bandwidthTrafficSources) {
-			t.Errorf("bandwidth-sources %v = %d series after %d reads, want %d of each", resources, len(body.Data), reads, len(bandwidthTrafficSources))
+		if len(body.Data) != 2 || reads != len(bandwidthTrafficSources) {
+			t.Errorf("bandwidth-sources %v = %d series after %d reads, want total and http after %d", resources, len(body.Data), reads, len(bandwidthTrafficSources))
 		}
 		for _, series := range body.Data {
 			if series.Labels.Resource != id {

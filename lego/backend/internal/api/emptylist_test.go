@@ -97,6 +97,8 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/http-requests", path: "/v1/metrics/http-requests?resource=web", withApp: true},
 	{route: "GET /v1/metrics/http-latency", path: "/v1/metrics/http-latency?resource=web", withApp: true},
 	{route: "GET /v1/metrics/bandwidth", path: "/v1/metrics/bandwidth?resource=web", withApp: true},
+	// A source with no traffic has no series (w6/300).
+	{route: "GET /v1/metrics/bandwidth-sources", path: "/v1/metrics/bandwidth-sources?resource=web", withApp: true},
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/db-connections", path: "/v1/metrics/db-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/postgres-database-size", path: "/v1/metrics/postgres-database-size?resource=pg1", withApp: true},
@@ -216,7 +218,6 @@ var unreachableArrayRoutes = map[string]string{
 	"GET /v1/postgres/{id}/parameter-overrides":          "live datastore connection; make([]ParameterOverrideView, 0, …) (postgres/insights.go)",
 	"GET /v1/metrics/kv-memory":                          "resolves a Key Value through the live datastore path this fixture cannot satisfy; shares metrics.toRenderMetrics with the proven series routes",
 	"GET /v1/metrics/kv-connections":                     "same Key Value resolution; same toRenderMetrics",
-	"GET /v1/metrics/bandwidth-sources":                  "answers a {data: [...]} object, not a bare array (w8/190)",
 
 	// ADR111: repository environment builds.
 	"GET /v1/agent-repo-environments/{owner}/{repo}/builds": "the agent_repo_environment_builds table (Service.RepoBuilds); make([]RepoEnvironmentBuild, 0, …) (agentsessions/repo_environment_builds.go RepoEnvironmentBuilds)",

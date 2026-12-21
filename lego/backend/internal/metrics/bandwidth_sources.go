@@ -40,7 +40,14 @@ import (
 //	privatelink does not exist in bex and is omitted, as the spec allows
 //	total      every source summed (the all-sources bandwidth read)
 //
-// Values are MiB per hour, the unit of the month-to-date figures (MonthToDateBandwidth).
+// The answer is the series array every /metrics read answers (w2/m1156), as
+// Render's live API answers it (w6/300): MiB per hour, as the month-to-date
+// figures count them (MonthToDateBandwidth), a point for each hour with
+// traffic, and a series for each source with any.
+
+// bandwidthSourcesUnit is the unit Render's live bandwidth-sources answers, and
+// its /metrics/bandwidth too (read 2026-12-21).
+const bandwidthSourcesUnit = "mb"
 
 // bandwidthSourcesSince is when Render's traffic-source data begins; an earlier
 // window is a 400, as Render's spec says.
@@ -193,11 +200,24 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Metric = MetricBandwidth
+	// Render answers the UTC hours that begin within [startTime, endTime],
+	// each holding its whole hour, the one in progress so far: a start off the
+	// hour leaves out the hour it falls in, and an end on the hour keeps the
+	// hour it begins (read live 2026-12-21, w6/300). When no hour begins in
+	// the window, the read still runs, to authorize the resource, and answers
+	// nothing.
+	first := q.Start.UTC().Add(time.Hour - 1).Truncate(time.Hour)
+	last := q.End.UTC().Truncate(time.Hour)
 	read := q
-	read.Start, read.End, read.Resolution = hourlyRead(q.Start, q.End, now)
+	read.Start, read.End, read.Resolution = hourlyRead(first, last.Add(time.Hour), now)
 	// The widened reads skip Metrics' cap, so they name its verb themselves.
 	ctx := core.WithAuditVerb(r.Context(), AuditVerbMetrics)
 	out := []renderMetricSeries{}
+	answer := func(res, source string, series []MetricSeries) {
+		if ser := bandwidthSourcesFor(res, source, read.Start, last, read.Resolution, series); len(ser.Values) > 0 {
+			out = append(out, ser)
+		}
+	}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
 		if isDatastoreResource(res) {
@@ -212,7 +232,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, source := range []string{"total", trafficSourceNAT} {
-				out = append(out, bandwidthSourcesFor(res, source, read.Start, read.Resolution, series))
+				answer(res, source, series)
 			}
 			continue
 		}
@@ -227,14 +247,15 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 				core.WriteErr(w, err)
 				return
 			}
-			out = append(out, bandwidthSourcesFor(res, source.render, read.Start, read.Resolution, series))
+			answer(res, source.render, series)
 		}
 	}
 	core.WriteJSON(w, http.StatusOK, out)
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
-// spans the UTC hours [start, end) touches, from the first one's start to the
+// spans the UTC hours [start, end) touches (bandwidth-sources passes whole
+// hours, the ones Render answers), from the first one's start to the
 // last one's end, and stops at now: the hour in progress is read so far. The
 // step is bandwidthStep's, the one /metrics/bandwidth reads a window at, and
 // divides an hour.
@@ -261,20 +282,24 @@ func hourlyRead(start, end, now time.Time) (from, to time.Time, step time.Durati
 }
 
 // bandwidthSourcesFor folds one source's stepped read into Render's hourly MiB
-// points. Each point holds the step that ends at its timestamp, so its bytes
-// belong to the UTC hour that step began in, and the point for an hour is
-// stamped with the hour's start, as Render's example stamps whole hours
-// (1709856000, 1709859600). The read's first point holds the step before from
-// and is dropped. An hour with no point at all (before the service existed)
-// has no entry; an hour with no traffic reads 0.
-func bandwidthSourcesFor(resource, trafficSource string, from time.Time, step time.Duration, series []MetricSeries) renderMetricSeries {
-	hours := bandwidthHourTotals(from, step, series)
+// points for the hours from first through last. Each point holds the step that
+// ends at its timestamp, so its bytes belong to the UTC hour that step began
+// in, and the point for an hour is stamped with the hour's start, as Render
+// stamps them. The read's first point holds the step before first and is
+// dropped. An hour with no traffic has no point, as on Render, whose series
+// skip such hours (w6/300); with none in any hour, the series has no values
+// and the caller leaves it out.
+func bandwidthSourcesFor(resource, trafficSource string, first, last time.Time, step time.Duration, series []MetricSeries) renderMetricSeries {
+	hours := bandwidthHourTotals(first, step, series)
 	out := renderMetricSeries{
 		Labels: []renderMetricLabel{{Field: LabelResource, Value: resource}, {Field: LabelTrafficSource, Value: trafficSource}},
-		Unit:   "MB",
+		Unit:   bandwidthSourcesUnit,
 		Values: make([]renderMetricValue, 0, len(hours)),
 	}
 	for _, hour := range slices.Sorted(maps.Keys(hours)) {
+		if hour > last.Unix() || hours[hour] == 0 {
+			continue
+		}
 		out.Values = append(out.Values, renderMetricValue{
 			Timestamp: time.Unix(hour, 0).UTC().Format(time.RFC3339),
 			Value:     hours[hour] / bytesPerMiB,
