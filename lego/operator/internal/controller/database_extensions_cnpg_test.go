@@ -557,10 +557,14 @@ func (m *operandMove) verifyDuckdb(analytics string) {
 	if got := tableSchema("duckdb_tx_custom"); got != "duckdb_custom" {
 		t.Fatalf("duckdb_tx_custom schema = %q, want duckdb_custom", got)
 	}
-	if got := m.run("SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.opcname = 'duckdb_unresolved_type_hash_ops'"); got != "public" {
-		t.Fatalf("duckdb_unresolved_type_hash_ops schema = %q, want public", got)
+	// Since pg_duckdb 1.2.0 the control file names no schema
+	// (duckdb/pg_duckdb#1023), so the extension installs into the first schema
+	// of the caller's search_path and its operator class goes with it.
+	if got := m.run("SELECT extnamespace::regnamespace || ' ' || (SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace" +
+		" WHERE o.opcname = 'duckdb_unresolved_type_hash_ops') FROM pg_extension WHERE extname = 'pg_duckdb'"); got != "duckdb_custom duckdb_custom" {
+		t.Fatalf("pg_duckdb and duckdb_unresolved_type_hash_ops schemas = %q, want both duckdb_custom", got)
 	}
-	m.run("DROP SCHEMA duckdb_custom CASCADE; DROP EXTENSION pg_duckdb;")
+	m.run("DROP EXTENSION pg_duckdb; DROP SCHEMA duckdb_custom CASCADE;")
 	out = m.run("BEGIN; CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE duckdb_tx_default (x int); COMMIT;")
 	if !strings.Contains(out, `"$user", public`) {
 		t.Fatalf("default search_path inside single-transaction CREATE EXTENSION pg_duckdb = %q, want '\"$user\", public'", out)
@@ -579,7 +583,7 @@ func (m *operandMove) verifyDuckdb(analytics string) {
 		if !strings.Contains(out, totals) {
 			t.Fatalf("run %d of the original pg_duckdb analytics = %q, want the totals %q", run, out, totals)
 		}
-		if !strings.Contains(out, "Custom Scan (DuckDBScan)") || duckdbOperatorRows(out, "HASH_GROUP_BY") != "3" || duckdbOperatorRows(out, "TABLE_SCAN") != "5" {
+		if !strings.Contains(out, "Custom Scan (DuckDBScan)") || duckdbOperatorRows(out, "Hash Group By") != "3" || duckdbOperatorRows(out, "Table Scan") != "5" {
 			t.Fatalf("run %d: DuckDB did not group the 5 rows into 3 itself: %q", run, out)
 		}
 	}
@@ -848,16 +852,51 @@ func TestSimilarityCasesAreTheFindings(t *testing.T) {
 	}
 }
 
+// TestDuckdbOperatorRowsReadsDuckDB2Plans: the plan pg_duckdb 1.2.3 prints for
+// testdata/duckdb-analytics.sql through psql -At (18.7, 2026-12-20).
+func TestDuckdbOperatorRowsReadsDuckDB2Plans(t *testing.T) {
+	const plan = `Custom Scan (DuckDBScan) (actual rows=0.00 loops=1)
+  DuckDB Execution Plan:
+
+╭─ Explain Analyze ─────────╮
+│ 0 rows                0µs │
+╰─────────────┰─────────────╯
+╭─ Hash Group By ───────────╮
+│ Groups: #0                │
+│ Aggregates: count_star(), │
+│             sum(#1)       │
+│ 3 rows                0µs │
+╰─────────────┒┎────────────╯
+╭─ Projection ┚┖────────────╮
+│ Projections: region,      │
+│              amount       │
+│ 5 rows                0µs │
+╰─────────────┒┎────────────╯
+╭─ Table Scan ┚┖────────────╮
+│ Table: orders             │
+│ Projections: region,      │
+│              amount       │
+│ 5 rows             10.0ms │
+╰───────────────────────────╯`
+	for op, want := range map[string]string{"Hash Group By": "3", "Table Scan": "5", "Explain Analyze": "0", "Hash Join": ""} {
+		if got := duckdbOperatorRows(plan, op); got != want {
+			t.Errorf("duckdbOperatorRows(plan, %q) = %q, want %q", op, got, want)
+		}
+	}
+}
+
 // duckdbOperatorRows is the row count DuckDB's EXPLAIN ANALYZE reports for the
-// first operator named op in its plan, "" when the plan has none.
+// first operator named op in its plan, "" when the plan has none. DuckDB 2.0
+// (pg_duckdb 1.2) titles each box with the operator ("Hash Group By") and
+// ends it with "│ <n> rows <time> │".
 func duckdbOperatorRows(plan, op string) string {
 	_, after, ok := strings.Cut(plan, op)
 	if !ok {
 		return ""
 	}
-	for field := range strings.SplitSeq(after, "\n") {
-		if rows, ok := strings.CutSuffix(strings.Trim(field, "│ "), " rows"); ok {
-			return rows
+	for line := range strings.SplitSeq(after, "\n") {
+		if fields := strings.Fields(strings.Trim(line, "│ ")); len(fields) >= 2 && fields[1] == "rows" {
+			return fields[0]
 		}
 	}
 	return ""

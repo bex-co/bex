@@ -93,13 +93,24 @@ import (
 // its digest below is still 52df93d108's, built without the library, so its
 // clusters keep their projection (operandsWithoutPgDuckdb) until a 19 digest
 // built from that recipe is adopted.
+//
+// 16, 17 and 18 re-adopted 2026-12-20 (w8-routine/236) from
+// pg-operand-image.yml run 50735910875 (f52e1cb7cf), gated on both architectures
+// with pg_stat_statements.track = all: pg_duckdb v1.2.3 keeps a DuckDB scan's
+// query text alive for pg_stat_statements (duckdb/pg_duckdb#1153) and plans
+// its Postgres scans through planner(), so they no longer segfault next to
+// TimescaleDB (#845). PostGIS and pg_similarity move to newer Debian revisions
+// of the same versions. 13-15 and 19 keep their 52df93d108 digests and do not
+// restart. Every managed cluster on 16-18 restarts once (no preload hold).
+// Rollback: the 87830964c5 digests for 16 (d2db88f2…), 17 (8f35b567…) and 18
+// (1ce647f9…), one more restart.
 var bexOperandImages = map[string]string{
 	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:22cd1c153bbc5fa8b8ff6f1f21528a98f7e079092e07881255500662e44f8181",
 	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:ca387e66e53b2341e2ce2b853d5dc023324a483407c906c417355f996c3e34b4",
 	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:eff50cbf7fbc9339632007ee0cf88b9419c7e6a62b8e52e14bc880c2ba26ab25",
-	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:d2db88f295d3f51f9a7b9341e1d56a76c877fab309c6d8aebcc798a779030434",
-	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:8f35b5675fefb3ed0b5f14447009abf7597c18453f5aec3b5516771512855afa",
-	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:1ce647f936316afa2a849927d684fbc7f2fa37f9a321504f62983cef36863932",
+	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:1ecfff5cdc294801e94091d47c0d8c0b2f9e5794eda9b73667df6bda4546f38b",
+	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:ab9e9a71b5eef857514e3736c2d50364d973afeeb8e666e4ed01671e59442edc",
+	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:f86e57c02b136aaf118956fdeef539abf55cbfd0a92f76b94c861eb0729257b3",
 	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:081e9a99dc1d05905a7f4f9c6539444e23821365ec2734b878ed2142b3094171",
 }
 
@@ -352,9 +363,9 @@ func carriesTimescaledb(major string) bool {
 // sequences and views before its table access method, so pg_duckdb 1.1.1
 // takes them for DuckDB tables and refuses the restore's transaction as a
 // mixed write ("Writing to DuckDB and Postgres tables in the same transaction
-// block is not supported", duckdb/pg_duckdb#1074, open). The setting is
-// PGC_USERSET, so any role can already set it for its own session; the
-// Cluster carries it only while an upgrade is pending, which is when the
+// block is not supported", duckdb/pg_duckdb#1074, still open at v1.2.3). The
+// setting is PGC_USERSET, so any role can already set it for its own session;
+// the Cluster carries it only while an upgrade is pending, which is when the
 // upgrade Job writes the new server's configuration, and drops it with the
 // target's own settings before the target's instance starts.
 const pgUpgradeMixedTransactions = "duckdb.unsafe_allow_mixed_transactions"
