@@ -248,6 +248,11 @@ func (z *operatorZot) push(t *testing.T, dir, app string, image testImage) {
 		"-e", "DOCKER_CONFIG=" + dockerConfigMount, "--entrypoint", "sh", defaultPushImage,
 		"-c", nativePushNarration, pushContainer,
 	}, skopeoCopyArgs(o, "oci-archive:"+outputMount+"/image.tar", "docker://"+o.ImageRef(), "--retry-times", "3")...)
+	// Pulled apart from the run, or docker's own pull progress, which names
+	// digests, would be read as the push's log on a host without the image.
+	if out, err := exec.Command("docker", "pull", "-q", defaultPushImage).CombinedOutput(); err != nil {
+		t.Fatalf("pull the push image: %v\n%s", err, out)
+	}
 	got, err := exec.Command("docker", args...).CombinedOutput()
 	if err != nil || !strings.Contains(string(got), "Uploaded in") {
 		t.Fatalf("push of %s: %v\n%s", app, err, got)
