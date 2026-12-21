@@ -1,6 +1,6 @@
 # w6 · m1152 — A Postgres tenant gets the 100 connections Render sells: the server runs `max_connections` 103, from each database's next restart
 
-**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** blocked (t001–t004, t008 and t009 done in `a68cfa5802`; t005 walked on dev-6 except its `basic-256mb` session check, which waits for [w6/m1156](../../m1156/README.md); t006 step 3 passed on production on 2026-12-21 (pin `0d34442c686a`), and its probe waits for w6/m1156; t007's code readings are recorded and its live ones come with t006)
+**Worker:** worker6 **Goal:** each Postgres runs Render's configured `max_connections`, the plan's connection limit plus PostgreSQL's three superuser-reserved slots (103 on every current plan), so a tenant holds the plan's 100 less only bex's own sessions, not 96. A running database takes the new figure only at a restart it already takes. **Status:** blocked (t001–t004, t008 and t009 done in `a68cfa5802`; t005 walked on dev-6 except its `basic-256mb` session check, which waits for [w6/m1156](../../done/m1156/README.md); t006 step 3 passed on production on 2026-12-21 (pin `0d34442c686a`), and its probe waits for w6/m1156; t007's code readings are recorded and its live ones come with t006)
 
 ## Tasks (in order)
 
@@ -49,4 +49,11 @@
 - **Affected:** w6/m1152 t006 step 3.
 - **Source:** verified evidence. The newest `chore(deploy): pin platform images to 0d34442c686a` (`c7f5635c2a`) carries `a68cfa5802`: `git merge-base --is-ancestor a68cfa5802 0d34442c686a` succeeds. Deploy run 50739943273 put the operator on that pin, its `operator-pins.sh operator` step passing at 07:17Z.
 - **Gate cleared:** `pin must carry a68cfa5802`. t006 step 3 then passed (recorded in [t006](t006.md)): no existing database restarted for the rollout.
-- **Parked again (2026-12-21):** t005 step 3 and t006 steps 1, 2 and 4 still need a `basic-256mb` that holds 100 tenant sessions. Remaining gate: [w6/m1156](../../m1156/README.md) done (worker6). Then walk t005 step 3 on dev-6 and t006's `bex-canary` probe, t007 records the live readings, and t010 closes.
+- **Parked again (2026-12-21):** t005 step 3 and t006 steps 1, 2 and 4 still need a `basic-256mb` that holds 100 tenant sessions. Remaining gate: [w6/m1156](../../done/m1156/README.md) done (worker6). Then walk t005 step 3 on dev-6 and t006's `bex-canary` probe, t007 records the live readings, and t010 closes.
+
+## Unblock record (2026-12-21, w6/m1156)
+
+- **Affected:** w6/m1152 t005 step 3, t006 steps 1, 2 and 4.
+- **Source:** verified evidence. [w6/m1156](../../done/m1156/README.md) is done: a new `free` or `basic-256mb` runs in a 512 Mi container (`tiers.PostgresTier.ContainerMemory`) with `shared_buffers` still 64MB, and a running one keeps 256 Mi until a restart it takes anyway. On dev-6 on 2026-12-21 a new `basic-256mb` on 103, with warm `shared_buffers`, held 100 of 110 tenant TLS sessions for 60 s with no restart and `oom_kill` 0, and the other 10 read SQLSTATE 53300 ([w6/m1156/t004](../../done/m1156/done/t004.md)).
+- **Remaining gate:** pin must carry `86270fa815`, w6/m1156's operator commit, for t006's `bex-canary` probe on a new `basic-256mb`. t005 step 3 may cite w6/m1156/t004, which walked it on dev-6 with this milestone's code.
+- **Next:** record t005 step 3, run t006 steps 1, 2 and 4 on production once the pin carries the commit, then t007 and t010.
