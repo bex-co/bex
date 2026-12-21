@@ -190,6 +190,18 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database / add-user validation for a name the managed PostgreSQL service reserves (postgres, template0/1, streaming_replica, public, none, pg_*, cnpg_*)",
   },
+  "databases.fieldRoleReservedForDatadog": {
+    message:
+      "「{name}」は Datadog モニタリング用に予約されています。別の名前を選んでください。",
+    description:
+      "Create-database / add-user validation for datadog, the role Datadog monitoring's agent reads the database as (w6/m1097, w6/290)",
+  },
+  "databases.fieldRoleReservedByPlatform": {
+    message:
+      "「{name}」はプラットフォームの予約語です。別の名前を選んでください。",
+    description:
+      "Add-user validation for primaryuser and render, which Render's add-user form refuses for a new credential (w6/290)",
+  },
   "databases.fieldPhysicalNameError": {
     message:
       "小文字の英字、数字、アンダースコアを合わせて 63 文字以内で、英字またはアンダースコアで始まる名前を使用してください。",
@@ -1329,6 +1341,11 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "ユーザー名（任意）",
     description:
       "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
+  },
+  "databases.accessCredentialNameTooLong": {
+    message: "ユーザー名は {max} 文字以内にしてください。",
+    description:
+      "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
   },
   "databases.accessCredentialDelete": {
     message: "{name} を削除",

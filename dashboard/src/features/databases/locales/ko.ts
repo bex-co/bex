@@ -189,6 +189,17 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database / add-user validation for a name the managed PostgreSQL service reserves (postgres, template0/1, streaming_replica, public, none, pg_*, cnpg_*)",
   },
+  "databases.fieldRoleReservedForDatadog": {
+    message:
+      "“{name}”은(는) Datadog 모니터링용으로 예약되어 있습니다. 다른 이름을 선택하세요.",
+    description:
+      "Create-database / add-user validation for datadog, the role Datadog monitoring's agent reads the database as (w6/m1097, w6/290)",
+  },
+  "databases.fieldRoleReservedByPlatform": {
+    message: "“{name}”은(는) 플랫폼 예약어입니다. 다른 이름을 선택하세요.",
+    description:
+      "Add-user validation for primaryuser and render, which Render's add-user form refuses for a new credential (w6/290)",
+  },
   "databases.fieldPhysicalNameError": {
     message:
       "소문자, 숫자, 밑줄만 사용해 63자 이하로 입력하고, 문자 또는 밑줄로 시작하세요.",
@@ -1319,6 +1330,11 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "사용자 이름(선택 사항)",
     description:
       "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
+  },
+  "databases.accessCredentialNameTooLong": {
+    message: "사용자 이름은 {max}자를 넘을 수 없습니다.",
+    description:
+      "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
   },
   "databases.accessCredentialDelete": {
     message: "{name} 삭제",

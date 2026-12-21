@@ -504,12 +504,13 @@ func parameterOverridesRetiredError() error {
 	)
 }
 
-// reservedIdentifierError refuses a name PostgreSQL owns (w4/m170), naming the
-// field so every surface can point at it without echoing arbitrary caller input.
-func reservedIdentifierError(field string) error {
+// reservedIdentifierError refuses a reserved name (w4/m170), saying whom it is
+// reserved by or for and naming the field, so every surface can point at it
+// without echoing arbitrary caller input.
+func reservedIdentifierError(field, reservedBy string) error {
 	return core.NewBadRequestError(
 		"POSTGRES_IDENTIFIER_RESERVED",
-		fmt.Sprintf("%s is reserved by PostgreSQL; choose another name", field),
+		fmt.Sprintf("%s is reserved %s; choose another name", field, reservedBy),
 		map[string]any{"field": field},
 	)
 }
@@ -529,18 +530,29 @@ func ValidateDatabaseIdentifier(field, name string) error {
 // as Render refuses it for a new database's user (w6/m1097).
 func ValidateRoleIdentifier(field, name string) error {
 	if name == appv1alpha1.DatadogMonitorRole {
-		return core.NewBadRequestError(
-			"POSTGRES_IDENTIFIER_RESERVED",
-			fmt.Sprintf("%s is reserved for Datadog monitoring; choose another name", field),
-			map[string]any{"field": field},
-		)
+		return reservedIdentifierError(field, "for Datadog monitoring")
 	}
 	return validatePhysicalIdentifier(field, name, appv1alpha1.ReservedPostgresRole)
 }
 
+// platformReservedUsernames are the usernames Render's add-user form refuses
+// beyond PostgreSQL's and Datadog monitoring's (its plan-picker-utils bundle,
+// w6/290). They bind a new credential only: Render's create form refuses just
+// postgres for a new database's user, so an owner may take them.
+var platformReservedUsernames = []string{"primaryuser", "render"}
+
+// validateCredentialUsername is ValidateRoleIdentifier for a new credential's
+// username, which also may not be one of platformReservedUsernames.
+func validateCredentialUsername(field, name string) error {
+	if slices.Contains(platformReservedUsernames, name) {
+		return reservedIdentifierError(field, "by the platform")
+	}
+	return ValidateRoleIdentifier(field, name)
+}
+
 func validatePhysicalIdentifier(field, name string, reserved func(string) bool) error {
 	if reserved(name) {
-		return reservedIdentifierError(field)
+		return reservedIdentifierError(field, "by PostgreSQL")
 	}
 	if !appv1alpha1.ValidPostgresIdentifier(name) {
 		return core.NewBadRequestError(

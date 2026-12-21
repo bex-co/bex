@@ -319,7 +319,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := RefuseRecoveryFailed(d); err != nil {
 		return CreateUserResult{}, nil, err
 	}
-	if err := ValidateRoleIdentifier(field, role); err != nil {
+	if err := validateCredentialUsername(field, role); err != nil {
 		return CreateUserResult{}, nil, err
 	}
 	if err := checkPostgresUserAvailable(d, role); err != nil {

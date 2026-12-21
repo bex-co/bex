@@ -249,6 +249,35 @@ describe("useCreateDatabase", () => {
     );
   });
 
+  // w6/290: datadog is Datadog monitoring's, not PostgreSQL's.
+  it("words a refused datadog owner for Datadog monitoring", async () => {
+    const mutate = vi.fn().mockRejectedValue(
+      new CombinedGraphQLErrors({
+        data: null,
+        errors: [
+          {
+            message:
+              "databaseUser is reserved for Datadog monitoring; choose another name",
+            extensions: {
+              code: "POSTGRES_IDENTIFIER_RESERVED",
+              field: "databaseUser",
+            },
+          },
+        ],
+      }),
+    );
+    mockUseMutation.mockReturnValue([mutate]);
+
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(async () => {
+      await result.current.create({ ...input, databaseUser: "datadog" });
+    });
+
+    expect(toastError).toHaveBeenCalledWith(
+      "“datadog” is reserved for Datadog monitoring. Choose another name.",
+    );
+  });
+
   // The conflict branch must be additive: a non-conflict, non-cap-limit error
   // still falls through to the generic toast unchanged.
   it("falls through to the generic toast for a non-conflict error", async () => {

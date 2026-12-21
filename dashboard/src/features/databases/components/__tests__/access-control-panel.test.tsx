@@ -277,6 +277,42 @@ describe("AccessControlPanel credentials", () => {
     expect(add).toBeEnabled();
   });
 
+  // w6/290: Render's add-user form refuses datadog, primaryuser and render,
+  // and a username over 50 characters; the panel says who reserves a name.
+  it.each([
+    [
+      "datadog",
+      "“datadog” is reserved for Datadog monitoring. Choose another name.",
+    ],
+    ["render", "“render” is reserved by the platform. Choose another name."],
+    [
+      "primaryuser",
+      "“primaryuser” is reserved by the platform. Choose another name.",
+    ],
+    ["a".repeat(51), "Username cannot be more than 50 characters."],
+  ])(
+    "refuses %j before submit as Render's add-user form does",
+    async (typed, message) => {
+      const user = userEvent.setup();
+      renderPanel();
+      const name = screen.getByRole("textbox", {
+        name: "New credential username",
+      });
+      await user.type(name, typed);
+      const add = screen.getByRole("button", {
+        name: "New default credential",
+      });
+      expect(add).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      expect(name).toHaveAttribute("aria-invalid", "true");
+
+      await user.clear(name);
+      await user.type(name, "a".repeat(50));
+      expect(add).toBeEnabled();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
   it("names the allowlist inputs", () => {
     renderPanel();
     expect(

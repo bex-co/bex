@@ -43,7 +43,7 @@ const ALLOWED: Record<string, string> = {
     READ,
   'features/deploys/hooks/use-deploys.ts: toast.error(t("deploys.listLoadMoreError"))':
     READ,
-  'features/databases/hooks/use-create-database.ts: toast.error(t("databases.fieldPhysicalNameReserved",{name}))':
+  "features/databases/hooks/use-create-database.ts: toast.error(t(reservedRoleMessageKey[by],{name}))":
     DEDICATED,
   'features/databases/hooks/use-rename-database.ts: toast.error(t("databases.nameConflict"))':
     DEDICATED,

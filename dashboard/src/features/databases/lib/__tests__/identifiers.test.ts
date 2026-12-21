@@ -5,6 +5,7 @@ import {
   isReservedPostgresDatabaseName,
   isReservedPostgresRole,
   isValidPostgresIdentifier,
+  reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
 import { readRepoVectors, repeated } from "@/test/repo-vectors";
 
@@ -17,6 +18,7 @@ const VECTORS = readRepoVectors<{
   repeat?: number;
   valid: boolean;
   reservedRole: boolean;
+  credentialReservedBy?: "postgres" | "datadog" | "platform";
   reservedDatabase: boolean;
 }>("lego/types/v1alpha1/testdata/postgres-identifiers.json");
 
@@ -39,6 +41,30 @@ describe("the shared Postgres identifier vectors", () => {
       expect(isReservedPostgresDatabaseName(name)).toBe(reservedDatabase);
     },
   );
+});
+
+// w6/290: the form names who reserves a role bex-api refuses, from the table
+// bex-api's TestCredentialUsernamesFollowTheSharedTable reads: a new credential
+// refuses Render's add-user names, while an owner may still be primaryuser or
+// render, as Render's create form refuses only postgres.
+describe("reservedRoleOwner", () => {
+  it.each(
+    VECTORS.filter((v) => v.valid && v.repeat == null).map(
+      (v) => [v.name, v.credentialReservedBy ?? null] as const,
+    ),
+  )("%j as a new credential: reserved by %s", (name, by) => {
+    expect(reservedRoleOwner(name, "credential")).toBe(by);
+    expect(reservedRoleOwner(name, "owner")).toBe(
+      by === "platform" ? null : by,
+    );
+  });
+
+  it("covers every owner the table names", () => {
+    const owners = new Set(VECTORS.map((v) => v.credentialReservedBy));
+    expect(owners).toEqual(
+      new Set([undefined, "postgres", "datadog", "platform"]),
+    );
+  });
 });
 
 // w6/197: a credential created with no username gets one, as on Render.

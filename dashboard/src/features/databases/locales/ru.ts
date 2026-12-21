@@ -191,6 +191,17 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database / add-user validation for a name the managed PostgreSQL service reserves (postgres, template0/1, streaming_replica, public, none, pg_*, cnpg_*)",
   },
+  "databases.fieldRoleReservedForDatadog": {
+    message:
+      "«{name}» зарезервировано для мониторинга Datadog. Выберите другое имя.",
+    description:
+      "Create-database / add-user validation for datadog, the role Datadog monitoring's agent reads the database as (w6/m1097, w6/290)",
+  },
+  "databases.fieldRoleReservedByPlatform": {
+    message: "«{name}» зарезервировано платформой. Выберите другое имя.",
+    description:
+      "Add-user validation for primaryuser and render, which Render's add-user form refuses for a new credential (w6/290)",
+  },
   "databases.fieldPhysicalNameError": {
     message:
       "Используйте до 63 строчных букв, цифр и символов подчёркивания; имя должно начинаться с буквы или подчёркивания.",
@@ -1366,6 +1377,11 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Имя пользователя (необязательно)",
     description:
       "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
+  },
+  "databases.accessCredentialNameTooLong": {
+    message: "Имя пользователя не может быть длиннее {max} символов.",
+    description:
+      "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
   },
   "databases.accessCredentialDelete": {
     message: "Удалить {name}",

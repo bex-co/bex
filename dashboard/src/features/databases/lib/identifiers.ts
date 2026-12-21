@@ -1,4 +1,5 @@
 import { randomHex } from "@/features/databases/lib/admin-apps";
+import type { en } from "@/i18n";
 
 /** Matches the backend/CRD's safe unquoted PostgreSQL identifier contract. */
 export function isValidPostgresIdentifier(value: string): boolean {
@@ -26,6 +27,41 @@ export function isReservedPostgresRole(value: string): boolean {
     value.startsWith("cnpg_")
   );
 }
+
+/** Who reserves a role name bex-api refuses, so the form can say so. */
+export type ReservedRoleOwner = "postgres" | "datadog" | "platform";
+
+/**
+ * Who reserves `value` as a new database's user (`"owner"`) or a new
+ * credential's username (`"credential"`), or null when it is free (mirrors
+ * bex-api's ValidateRoleIdentifier and validateCredentialUsername, pinned by
+ * the shared table's credentialReservedBy column): PostgreSQL's and CNPG's
+ * roles, `datadog`, Datadog monitoring's role, and, for a credential only,
+ * `primaryuser` and `render`, which Render's add-user form refuses while its
+ * create form lets an owner take them (w6/290).
+ */
+export function reservedRoleOwner(
+  value: string,
+  use: "owner" | "credential",
+): ReservedRoleOwner | null {
+  if (isReservedPostgresRole(value)) return "postgres";
+  if (value === "datadog") return "datadog";
+  if (use === "credential" && ["primaryuser", "render"].includes(value)) {
+    return "platform";
+  }
+  return null;
+}
+
+/** The message naming who reserves a refused role name. */
+export const reservedRoleMessageKey = {
+  postgres: "databases.fieldPhysicalNameReserved",
+  datadog: "databases.fieldRoleReservedForDatadog",
+  platform: "databases.fieldRoleReservedByPlatform",
+} as const satisfies Record<ReservedRoleOwner, keyof typeof en>;
+
+/** The longest username Render's add-user form takes (w6/290). bex-api takes
+ *  PostgreSQL's 63 bytes, as Render's API documents no limit. */
+export const MAX_TYPED_CREDENTIAL_USERNAME = 50;
 
 /**
  * The username a new credential gets when none is typed, as Render generates

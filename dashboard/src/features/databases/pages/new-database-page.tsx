@@ -38,8 +38,9 @@ import {
 } from "@/features/databases/lib/versions";
 import {
   isReservedPostgresDatabaseName,
-  isReservedPostgresRole,
   isValidPostgresIdentifier,
+  reservedRoleMessageKey,
+  reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { CreateDataCenterField } from "@/common/components/create-data-center-field";
@@ -143,13 +144,13 @@ export function NewDatabasePage({
   const nameValid = isValidLabel(name);
   const showNameError = name.length > 0 && !nameValid;
   const databaseNameReserved = isReservedPostgresDatabaseName(databaseName);
-  const databaseUserReserved = isReservedPostgresRole(databaseUser);
+  const databaseUserReservedBy = reservedRoleOwner(databaseUser, "owner");
   const databaseNameValid =
     databaseName === "" ||
     (isValidPostgresIdentifier(databaseName) && !databaseNameReserved);
   const databaseUserValid =
     databaseUser === "" ||
-    (isValidPostgresIdentifier(databaseUser) && !databaseUserReserved);
+    (isValidPostgresIdentifier(databaseUser) && databaseUserReservedBy == null);
   const diskFloor = selectedPlan?.storageGB ?? 1;
   const diskCeiling = selectedPlan?.maxStorageGB;
   // A plan whose floor is its ceiling (Free: 1 GB) has a fixed disk: say so in
@@ -286,8 +287,8 @@ export function NewDatabasePage({
             error={
               databaseUserValid
                 ? undefined
-                : databaseUserReserved
-                  ? t("databases.fieldPhysicalNameReserved", {
+                : databaseUserReservedBy != null
+                  ? t(reservedRoleMessageKey[databaseUserReservedBy], {
                       name: databaseUser,
                     })
                   : t("databases.fieldPhysicalNameError")

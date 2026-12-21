@@ -22,8 +22,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAccessControl } from "@/features/databases/hooks/use-access-control";
 import {
+  MAX_TYPED_CREDENTIAL_USERNAME,
   generatedCredentialUsername,
-  isReservedPostgresRole,
+  reservedRoleMessageKey,
+  reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -162,7 +164,7 @@ function CredentialsSection({
     useCapabilityGate("canCreate");
   const manageReason = createReason ?? disabledReason;
   const manageDisabled = createDenied || disabledReason != null;
-  const reservedId = useId();
+  const problemId = useId();
   const [name, setName] = useState("");
   // Retiring a login breaks every client on it at once, so Delete asks first,
   // as the page's other destructive controls do (w4/551). The name outlives
@@ -171,8 +173,18 @@ function CredentialsSection({
   const [confirming, setConfirming] = useState(false);
 
   // A reserved role wedged the database's reconcile (w4/m170); bex-api refuses
-  // it too, but say so before the click.
-  const reserved = isReservedPostgresRole(name.trim());
+  // it too, but say so before the click, naming who reserves it (w6/290).
+  // Render's add-user form also takes at most 50 characters.
+  const typed = name.trim();
+  const reservedBy = reservedRoleOwner(typed, "credential");
+  const problem =
+    reservedBy != null
+      ? t(reservedRoleMessageKey[reservedBy], { name: typed })
+      : typed.length > MAX_TYPED_CREDENTIAL_USERNAME
+        ? t("databases.accessCredentialNameTooLong", {
+            max: MAX_TYPED_CREDENTIAL_USERNAME,
+          })
+        : null;
 
   // The username is optional, as on Render: left blank, one is generated
   // from the owner role, and the new row and the toast name it (w6/197).
@@ -180,7 +192,7 @@ function CredentialsSection({
   // on the new defaultUser, so its old URLs (pooled ones too) need a fresh
   // Reveal (w5/m1056).
   async function create() {
-    const username = name.trim() || generatedCredentialUsername(databaseUser);
+    const username = typed || generatedCredentialUsername(databaseUser);
     if (await access.createCredential(username)) {
       setName("");
       onChanged();
@@ -243,8 +255,8 @@ function CredentialsSection({
           onChange={(e) => setName(e.target.value)}
           placeholder={t("databases.accessCredentialNamePlaceholder")}
           aria-label={t("databases.accessCredentialName")}
-          aria-invalid={reserved}
-          aria-describedby={reserved ? reservedId : undefined}
+          aria-invalid={problem != null}
+          aria-describedby={problem != null ? problemId : undefined}
           disabled={manageDisabled}
           className="max-w-xs"
         />
@@ -253,7 +265,9 @@ function CredentialsSection({
             variant="outline"
             size="sm"
             onClick={() => void create()}
-            disabled={manageDisabled || reserved || access.creatingCredential}
+            disabled={
+              manageDisabled || problem != null || access.creatingCredential
+            }
           >
             {access.creatingCredential ? (
               <Loader2 className="animate-spin" />
@@ -264,9 +278,9 @@ function CredentialsSection({
           </Button>
         </PermissionTooltip>
       </div>
-      {reserved ? (
-        <p id={reservedId} role="alert" className="text-sm text-destructive">
-          {t("databases.fieldPhysicalNameReserved", { name: name.trim() })}
+      {problem != null ? (
+        <p id={problemId} role="alert" className="text-sm text-destructive">
+          {problem}
         </p>
       ) : null}
       <ConfirmDialog

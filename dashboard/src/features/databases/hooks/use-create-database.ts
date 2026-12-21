@@ -12,6 +12,10 @@ import {
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
+import {
+  reservedRoleMessageKey,
+  reservedRoleOwner,
+} from "@/features/databases/lib/identifiers";
 
 /** The create form's collected values (Render's create-form subset bex serves). */
 export interface CreateDatabaseInput {
@@ -115,8 +119,9 @@ export function useCreateDatabase(): UseCreateDatabaseResult {
         return id;
       } catch (err) {
         if (isPaymentOnboardingCancelled(err)) return null;
-        // A name PostgreSQL owns is refused by code, whichever field held it
-        // (w5/m118), and worded in the user's language.
+        // A reserved name is refused by code, whichever field held it
+        // (w5/m118), and worded in the user's language for whoever reserves
+        // it: PostgreSQL, or Datadog monitoring for datadog (w6/290).
         const reserved = graphQLErrorExtensions(
           err,
           "POSTGRES_IDENTIFIER_RESERVED",
@@ -127,11 +132,10 @@ export function useCreateDatabase(): UseCreateDatabaseResult {
           setCapLimitUpgrade(freeMessage === null);
           setCapLimit(capMessage);
         } else if (reserved) {
-          const name =
-            reserved["field"] === "databaseName"
-              ? input.databaseName
-              : input.databaseUser;
-          toast.error(t("databases.fieldPhysicalNameReserved", { name }));
+          const user = reserved["field"] !== "databaseName";
+          const name = user ? input.databaseUser : input.databaseName;
+          const by = (user && reservedRoleOwner(name, "owner")) || "postgres";
+          toast.error(t(reservedRoleMessageKey[by], { name }));
         } else {
           toast.error(
             placementErrorMessage(

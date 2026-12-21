@@ -194,6 +194,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database / add-user validation for a name the managed PostgreSQL service reserves (postgres, template0/1, streaming_replica, public, none, pg_*, cnpg_*)",
   },
+  "databases.fieldRoleReservedForDatadog": {
+    message: "“{name}” 已保留给 Datadog 监控使用，请换一个名称。",
+    description:
+      "Create-database / add-user validation for datadog, the role Datadog monitoring's agent reads the database as (w6/m1097, w6/290)",
+  },
+  "databases.fieldRoleReservedByPlatform": {
+    message: "“{name}” 是平台保留的名称，请换一个名称。",
+    description:
+      "Add-user validation for primaryuser and render, which Render's add-user form refuses for a new credential (w6/290)",
+  },
   "databases.fieldPhysicalNameError": {
     message: "请使用最多 63 个小写字母、数字和下划线，并以字母或下划线开头。",
     description: "Create-database physical PostgreSQL identifier validation",
@@ -1297,6 +1307,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "用户名（可选）",
     description:
       "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
+  },
+  "databases.accessCredentialNameTooLong": {
+    message: "用户名不能超过 {max} 个字符。",
+    description:
+      "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
   },
   "databases.accessCredentialDelete": {
     message: "删除 {name}",

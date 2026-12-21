@@ -80,6 +80,39 @@ describe("useAccessControl createCredential", () => {
     );
   });
 
+  // w6/290: a name PostgreSQL does not own is worded for whoever does.
+  it.each([
+    [
+      "datadog",
+      "“datadog” is reserved for Datadog monitoring. Choose another name.",
+    ],
+    ["render", "“render” is reserved by the platform. Choose another name."],
+    [
+      "primaryuser",
+      "“primaryuser” is reserved by the platform. Choose another name.",
+    ],
+  ])("words a refused %s for whoever reserves it", async (name, message) => {
+    createCredentialMut.mockRejectedValue(
+      new CombinedGraphQLErrors({
+        data: null,
+        errors: [
+          {
+            message: "username is reserved; choose another name",
+            extensions: {
+              code: "POSTGRES_IDENTIFIER_RESERVED",
+              field: "username",
+            },
+          },
+        ],
+      }),
+    );
+    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    await act(async () => {
+      await result.current.createCredential(name);
+    });
+    expect(toastError).toHaveBeenCalledWith(message);
+  });
+
   // w5/m265: Render's create sends `username` and echoes no password.
   it("sends Render's username and stores the answered list", async () => {
     const list = [

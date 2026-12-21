@@ -17,6 +17,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
+import {
+  reservedRoleMessageKey,
+  reservedRoleOwner,
+} from "@/features/databases/lib/identifiers";
 
 /**
  * Reads + edits a database's access controls: the external-endpoint IP allowlist
@@ -113,7 +117,12 @@ export function useAccessControl(id: string) {
       } catch (e) {
         toast.error(
           hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
-            ? t("databases.fieldPhysicalNameReserved", { name })
+            ? t(
+                reservedRoleMessageKey[
+                  reservedRoleOwner(name, "credential") ?? "postgres"
+                ],
+                { name },
+              )
             : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t),
         );
         return false;

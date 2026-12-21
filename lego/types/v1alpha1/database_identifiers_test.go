@@ -26,7 +26,9 @@ import (
 // postgresIdentifierVectorsPath is the one table of Postgres identifiers: the
 // operator's TestManagedRolesNeverProjectReservedRoles and the dashboard's
 // identifiers test read the same file, and these predicates are its source of
-// truth (w5/m118).
+// truth (w5/m118). Its credentialReservedBy column, the names a new credential
+// may not take, is bex-api's (TestCredentialUsernamesFollowTheSharedTable,
+// w6/290).
 const postgresIdentifierVectorsPath = "testdata/postgres-identifiers.json"
 
 func TestPostgresIdentifierVectors(t *testing.T) {

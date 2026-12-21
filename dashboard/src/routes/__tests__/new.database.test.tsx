@@ -262,6 +262,24 @@ describe("NewDatabasePage", () => {
       screen.getByText(i18n.t("common.createBlockedFields")),
     ).toBeInTheDocument();
 
+    // w6/290: datadog is Datadog monitoring's, and Render's own usernames,
+    // refused for a new credential, are a database user Render's create
+    // form accepts.
+    await user.clear(screen.getByLabelText("User"));
+    await user.type(screen.getByLabelText("User"), "datadog");
+    expect(
+      screen.getByText(
+        "“datadog” is reserved for Datadog monitoring. Choose another name.",
+      ),
+    ).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    for (const owner of ["render", "primaryuser"]) {
+      await user.clear(screen.getByLabelText("User"));
+      await user.type(screen.getByLabelText("User"), owner);
+      expect(screen.queryByText(/is reserved/)).toBeNull();
+      expect(submit).toBeEnabled();
+    }
+
     await user.clear(screen.getByLabelText("User"));
     await user.type(screen.getByLabelText("Database"), "template1");
     expect(
