@@ -354,6 +354,18 @@ jobs:
             -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem \
             -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
           timeout 90 bash -c 'until docker exec backend-test-postgres pg_isready -U postgres -h 127.0.0.1; do sleep 2; done'
+      # TestRecoveredRotatedRolesRealPostgresIntegration dumps a database, and
+      # pg_dump refuses a server newer than itself: the runner's own is 16.
+      - name: put the server image's pg_dump first in PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat >"$RUNNER_TEMP/bin/pg_dump" <<'EOF'
+          #!/bin/sh
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp --entrypoint pg_dump \
+            postgres:17@sha256:e2fddda1fea39c634dccdae58dba5448eb3efb85aaa4054cf45cbed28f35d296 "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/pg_dump"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # TestLokiRequestMetricsClipToWindowOnLoki runs the request-metrics LogQL in
       # the pinned Loki engine (w4/m175; 3.6.7 is production's version). Started
       # first so its ~20 s warm-up overlaps setup; readiness is awaited before go test.
