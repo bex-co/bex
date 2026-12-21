@@ -972,6 +972,12 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Backups aren't enabled for this plan, so recovery isn't available. Upgrade to a plan with backups to enable point-in-time recovery.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "Backups are unavailable because this database's backup storage could not be set up, so recovery isn't available right now.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message: "Could not read recovery information. Please try again.",
     description: "Recovery panel state when backup metadata could not be read",

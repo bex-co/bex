@@ -66,6 +66,7 @@ function RouteComponent() {
             id={database.id}
             databaseName={database.databaseName}
             backupsEnabled={database.backupsEnabled}
+            statusReasonCode={database.statusReasonCode}
             initialRestoreOpen={restore === true}
             onRestoreClose={clearRestore}
           />

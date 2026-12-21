@@ -297,6 +297,40 @@ describe("RecoveryPanel restore window", () => {
     ).not.toBeInTheDocument();
   });
 
+  // A paid plan whose backup storage failed has no backups either, but its
+  // plan is not why: production's BackupStoreUnavailable (w6/305).
+  it("blames the backup storage, not the plan, when the store could not be set up", () => {
+    state.info = {
+      enabled: false,
+      earliestRecoveryTime: null,
+      latestRecoveryTime: null,
+      backups: [],
+      retention: null,
+      recoveryPlans: [],
+    };
+
+    const { rerender } = render(
+      <RecoveryPanel id="db" statusReasonCode="BackupStoreUnavailable" />,
+    );
+
+    expect(
+      screen.getByText(
+        "Backups are unavailable because this database's backup storage could not be set up, so recovery isn't available right now.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Backups aren't enabled for this plan/),
+    ).not.toBeInTheDocument();
+
+    rerender(<RecoveryPanel id="db" statusReasonCode={null} />);
+    expect(
+      screen.getByText(/Backups aren't enabled for this plan/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/backup storage could not be set up/),
+    ).not.toBeInTheDocument();
+  });
+
   // Render's `/d/<id>/recovery/new/database` lands on Recovery with
   // `?restore=true` (w3/148): opens the dialog automatically once the window
   // is established, with a valid upper bound, and notifies on close.

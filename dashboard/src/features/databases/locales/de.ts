@@ -976,6 +976,12 @@ const deDatabases: Record<string, TranslationEntry> = {
       "Backups sind für diesen Tarif nicht aktiviert, daher ist keine Wiederherstellung verfügbar. Wechsle auf einen Tarif mit Backups, um Point-in-Time-Recovery zu aktivieren.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "Backups sind nicht verfügbar, weil der Backup-Speicher dieser Datenbank nicht eingerichtet werden konnte, daher ist gerade keine Wiederherstellung möglich.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message:
       "Wiederherstellungsinformationen konnten nicht gelesen werden. Bitte versuche es erneut.",

@@ -944,6 +944,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
       "当前套餐未启用备份，无法恢复。升级到含备份的套餐以启用时间点恢复。",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message: "无法设置此数据库的备份存储，因此备份不可用，目前无法恢复。",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message: "无法读取恢复信息，请重试。",
     description: "Recovery panel state when backup metadata could not be read",

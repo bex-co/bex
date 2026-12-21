@@ -968,6 +968,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "このプランではバックアップが有効になっていないため、リカバリは利用できません。ポイントインタイムリカバリを有効にするには、バックアップ付きのプランにアップグレードしてください。",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "このデータベースのバックアップストレージを設定できなかったため、バックアップは利用できません。現在リカバリは利用できません。",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message: "リカバリ情報を読み取れませんでした。もう一度お試しください。",
     description: "Recovery panel state when backup metadata could not be read",

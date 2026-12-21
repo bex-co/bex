@@ -34,6 +34,12 @@ export const STORAGE_FULL_REASON = "POSTGRES_STORAGE_FULL";
 export const STORAGE_FULL_UNAVAILABLE_REASON =
   "POSTGRES_STORAGE_FULL_UNAVAILABLE";
 
+/**
+ * The operator's Ready reason when a paid database's backup storage could not
+ * be set up, so it has no backups although its plan includes them (w6/305).
+ */
+export const BACKUP_STORE_UNAVAILABLE_REASON = "BackupStoreUnavailable";
+
 /** The reasons a suspended database names beside its status. */
 const SUSPENDED_REASONS: ReadonlySet<string> = new Set([
   FREE_EXPIRED_REASON,
@@ -62,7 +68,8 @@ const STATUS_REASON_LABEL: Record<string, keyof typeof en> = {
   StorageShrinkRejected: "databases.statusReasonStorageShrinkRejected",
   RecoveryUnavailable: "databases.statusReasonRecoveryUnavailable",
   RecoveryFailed: "databases.statusReasonRecoveryFailed",
-  BackupStoreUnavailable: "databases.statusReasonBackupStoreUnavailable",
+  [BACKUP_STORE_UNAVAILABLE_REASON]:
+    "databases.statusReasonBackupStoreUnavailable",
   ScheduledBackupFailed: "databases.statusReasonScheduledBackupFailed",
   ScheduledBackupCleanupFailed:
     "databases.statusReasonScheduledBackupCleanupFailed",

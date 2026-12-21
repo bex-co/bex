@@ -969,6 +969,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "Os backups não estão ativados neste plano, então a recuperação não está disponível. Faça upgrade para um plano com backups para ativar a recuperação point-in-time.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "Os backups não estão disponíveis porque o armazenamento de backups deste banco de dados não pôde ser configurado, então a recuperação não está disponível no momento.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message:
       "Não foi possível ler as informações de recuperação. Tente novamente.",

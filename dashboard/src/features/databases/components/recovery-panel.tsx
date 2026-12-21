@@ -61,17 +61,21 @@ import {
   restoreTarget,
 } from "@/features/databases/lib/restore-time";
 import { exportExceedsStorageLimit } from "@/features/databases/lib/storage";
+import { BACKUP_STORE_UNAVAILABLE_REASON } from "@/features/databases/lib/labels";
 
 /**
  * The database detail's Recovery section (Render's Recovery tab): the PITR
  * window + backup list, an on-demand export trigger, and a restore-to-new-
  * instance flow. When the plan has no backups the panel renders a disabled
- * state rather than hiding — recovery is unavailable, not broken.
+ * state rather than hiding — recovery is unavailable, not broken. When the
+ * plan has backups but their storage failed, it says so instead of naming the
+ * plan.
  */
 export function RecoveryPanel({
   id,
   databaseName,
   backupsEnabled,
+  statusReasonCode,
   initialRestoreOpen = false,
   onRestoreClose,
 }: {
@@ -87,6 +91,11 @@ export function RecoveryPanel({
    * skeleton takes the shape the panel resolves to.
    */
   backupsEnabled?: boolean | null;
+  /**
+   * The database's statusReasonCode. A paid plan whose backup storage could
+   * not be set up has no backups either, but its plan is not why (w6/305).
+   */
+  statusReasonCode?: string | null;
   /**
    * Open the restore-to-new-instance dialog on arrival (Render's
    * `/d/<id>/recovery/new/database`, w3/148), once the database's recovery
@@ -195,7 +204,11 @@ export function RecoveryPanel({
           </p>
         ) : !info.enabled ? (
           <p className="text-sm text-muted-foreground">
-            {t("databases.recoveryDisabled")}
+            {t(
+              statusReasonCode === BACKUP_STORE_UNAVAILABLE_REASON
+                ? "databases.recoveryStoreUnavailable"
+                : "databases.recoveryDisabled",
+            )}
           </p>
         ) : (
           <>

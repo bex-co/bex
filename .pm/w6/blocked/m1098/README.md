@@ -1,6 +1,6 @@
 # w6 · m1098 — The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do
 
-**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** blocked (t001–t003, t005 and t006 done; t004 walked New Postgres and the Datadog API Key switch's add and remove on production; its Customize Recovery walk waits for [w6/305](../../305.md))
+**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** blocked (t001–t003, t005 and t006 done; t004 walked New Postgres and the Datadog API Key switch's add and remove on production; its Customize Recovery walk waits for [w6/305](../305.md))
 
 ## Tasks (in order)
 
@@ -50,4 +50,4 @@ Verified: production's newest pin `391bac72e236` (`03a110d488`) carries `dac1eea
 ## Parked 2026-12-20
 
 - **Walked (t004 step 2):** on production pin `391bac72e236`, as the QA user in `bex-canary` at 1440 px and 390 px, New Postgres created a disposable `basic-256mb` with a placeholder key that read Configured, and the switch removed and added the key in Render's words. Nothing new differs from Render; the database was deleted after 7 minutes.
-- **Gate:** Customize Recovery needs a Postgres with a recovery window, and production has none. A new database and the four `bex` databases all read `statusReasonCode: BackupStoreUnavailable` with `databaseRecoveryInfo.enabled: false` ([w6/305](../../305.md)). Once w6/305 is fixed on production, t004 creates a disposable paid Postgres in `bex-canary`, waits for its first base backup, walks Restore › Copy Existing Settings: No › Customize Recovery with a placeholder key and site at 1440 px and 390 px, checks the recovered database reads Configured, deletes both, and t007 closes.
+- **Gate:** Customize Recovery needs a Postgres with a recovery window, and production has none. A new database and the four `bex` databases all read `statusReasonCode: BackupStoreUnavailable` with `databaseRecoveryInfo.enabled: false` ([w6/305](../305.md)). Once w6/305 is fixed on production, t004 creates a disposable paid Postgres in `bex-canary`, waits for its first base backup, walks Restore › Copy Existing Settings: No › Customize Recovery with a placeholder key and site at 1440 px and 390 px, checks the recovered database reads Configured, deletes both, and t007 closes.

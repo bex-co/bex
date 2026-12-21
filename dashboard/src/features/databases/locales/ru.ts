@@ -969,6 +969,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Для этого тарифа резервное копирование не включено, поэтому восстановление недоступно. Перейдите на тариф с резервными копиями, чтобы включить восстановление на момент времени.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "Резервные копии недоступны, так как не удалось настроить хранилище резервных копий этой базы данных, поэтому восстановление сейчас недоступно.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message:
       "Не удалось прочитать данные о восстановлении. Попробуйте ещё раз.",

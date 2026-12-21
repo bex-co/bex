@@ -961,6 +961,12 @@ const koDatabases: Record<string, TranslationEntry> = {
       "이 요금제에서는 백업이 활성화되어 있지 않아 복구를 사용할 수 없습니다. 특정 시점 복구를 사용하려면 백업이 포함된 요금제로 업그레이드하세요.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "이 데이터베이스의 백업 스토리지를 설정할 수 없어 백업을 사용할 수 없으므로, 지금은 복구를 사용할 수 없습니다.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message: "복구 정보를 읽을 수 없습니다. 다시 시도하세요.",
     description: "Recovery panel state when backup metadata could not be read",

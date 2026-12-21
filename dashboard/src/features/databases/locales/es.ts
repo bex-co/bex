@@ -972,6 +972,12 @@ const esDatabases: Record<string, TranslationEntry> = {
       "Las copias de seguridad no están habilitadas para este plan, por lo que la recuperación no está disponible. Cambia a un plan con copias de seguridad para habilitar la recuperación a un punto en el tiempo.",
     description: "Recovery panel state when the plan has no backups",
   },
+  "databases.recoveryStoreUnavailable": {
+    message:
+      "Las copias de seguridad no están disponibles porque no se pudo configurar el almacenamiento de copias de seguridad de esta base de datos, por lo que la recuperación no está disponible por ahora.",
+    description:
+      "Recovery panel state when the plan includes backups but the database's backup storage could not be set up (statusReasonCode BackupStoreUnavailable, w6/305)",
+  },
   "databases.recoveryUnavailable": {
     message:
       "No se pudo leer la información de recuperación. Inténtalo de nuevo.",
