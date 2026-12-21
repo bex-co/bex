@@ -980,6 +980,44 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error
 	return box, err
 }
 
+// validateCreateSource judges a create's snapshot/build selection: at most
+// one source, named one way, in the id/name shapes those spellings need.
+// Pure reads of the request — the refusals restoreSource and createImage
+// used to judge from inside, after resolving the group. create runs it
+// before the payment and billing gates, so an invalid selection answers
+// its own 400 on any payment state and the resolvers behind the gates
+// only ever look up a well-formed selection.
+func validateCreateSource(req CreateRequest) error {
+	switch {
+	case req.SnapshotID != "" && req.SnapshotName != "":
+		return core.NewBadRequestError(CodeSandboxSnapshotInvalid, "name a snapshot by snapshotId or by snapshotName, not both",
+			map[string]any{"fields": []string{"snapshotId", "snapshotName"}})
+	case (req.SnapshotID != "" || req.SnapshotName != "") && (req.BuildID != "" || req.BuildName != ""):
+		return core.NewBadRequestError(CodeSandboxSnapshotInvalid, "start a sandbox from a snapshot or from an image, not both",
+			map[string]any{"fields": []string{"snapshotId", "snapshotName", "buildId", "buildName"}})
+	}
+	if req.SnapshotID != "" {
+		if err := validateSnapshotID(req.SnapshotID); err != nil {
+			return err
+		}
+	}
+	if req.SnapshotName != "" {
+		if err := validateSnapshotName(req.SnapshotName, "snapshotName"); err != nil {
+			return err
+		}
+	}
+	if req.BuildID != "" && req.BuildName != "" {
+		return core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
+			map[string]any{"fields": []string{"buildId", "buildName"}})
+	}
+	if req.BuildID != "" {
+		if err := validateBuildID(req.BuildID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) create(ctx context.Context, req CreateRequest, started time.Time) (Sandbox, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
@@ -1008,6 +1046,53 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 		}
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	// Pure validation of the request as sent, before the payment and billing
+	// gates judge it — and before the snapshot/build resolvers below read
+	// anything: those resolvers resolve (and for the default group, create)
+	// the group and read the store and registry, lookups and side effects
+	// that stay behind the gates, as group admission's already do
+	// (create_gate_order_test.go). The source-selection refusals were buried
+	// inside restoreSource and createImage, after their group resolution;
+	// they are pure reads of the request, so they answer here on their own
+	// merits. The resolution block after the resolvers re-judges the
+	// inherited snapshot defaults, which only the resolvers can supply.
+	if err := validateCreateSource(req); err != nil {
+		return Sandbox{}, err
+	}
+	if req.Plan != "" && !ValidPlan(req.Plan) {
+		return Sandbox{}, invalidPlan(req.Plan)
+	}
+	if err := validateRegion(req.Region); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := resolveTimeout(req.TimeoutSeconds); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := resolveIdleTimeout(req.IdleTimeoutSeconds); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := normalizeNetworkPolicy(req.NetworkPolicy); err != nil {
+		return Sandbox{}, err
+	}
+	if err := validateSandboxName(req.Name); err != nil {
+		return Sandbox{}, err
+	}
+	if err := validateSandboxEnv(req.Env); err != nil {
+		return Sandbox{}, err
+	}
+	// The template's existence is judged by the resolution block below, not
+	// here: restoreSource's agent-session access gate is an authorization
+	// check on the snapshot being restored, and it must answer before body
+	// validation for a snapshot create, as it did when the resolvers ran
+	// first.
+	// Every pure validation of the request as sent has passed; the payment
+	// and billing gates judge before the snapshot/build resolvers resolve
+	// or create a group or read the store — as both resume verbs already
+	// judge billing before admitResume — so a refused create changes
+	// nothing: no default group ensured, no slot taken, no image read.
+	if err := s.requireCreateGates(ctx, ws); err != nil {
+		return Sandbox{}, err
+	}
 	// A snapshot's source sets what the request leaves out, so it is resolved
 	// before anything is defaulted.
 	restored, restoredImage, err := s.restoreSource(ctx, ws, req)
@@ -1081,13 +1166,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	// source's whole root filesystem.
 	if restoredImage != "" {
 		tmpl.Image = restoredImage
-	}
-	// Every pure validation has passed; the payment and billing gates judge
-	// before group admission resolves or creates a group, takes a slot, or
-	// lists live sandboxes — as both resume verbs already judge billing
-	// before admitResume — so a refused create changes nothing.
-	if err := s.requireCreateGates(ctx, ws); err != nil {
-		return Sandbox{}, err
 	}
 	// Mint the tenant-facing id here: OpenSandbox accepts no client-supplied id,
 	// so bex stamps its own and carries it as durable metadata (metadataPublicID).

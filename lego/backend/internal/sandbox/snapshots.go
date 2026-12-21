@@ -759,14 +759,8 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	if err := s.requireSnapshots(); err != nil {
 		return nil, "", err
 	}
-	switch {
-	case req.SnapshotID != "" && req.SnapshotName != "":
-		return nil, "", core.NewBadRequestError(CodeSandboxSnapshotInvalid, "name a snapshot by snapshotId or by snapshotName, not both",
-			map[string]any{"fields": []string{"snapshotId", "snapshotName"}})
-	case req.BuildID != "" || req.BuildName != "":
-		return nil, "", core.NewBadRequestError(CodeSandboxSnapshotInvalid, "start a sandbox from a snapshot or from an image, not both",
-			map[string]any{"fields": []string{"snapshotId", "snapshotName", "buildId", "buildName"}})
-	}
+	// The selection's shape was judged by validateCreateSource before the
+	// gates; only the lookup remains here.
 	group, err := s.resolveGroup(ctx, workspace, req.SandboxGroupID)
 	if err != nil {
 		return nil, "", err
@@ -774,17 +768,11 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	now := s.Now()
 	var snap store.SandboxSnapshot
 	if req.SnapshotID != "" {
-		if err := validateSnapshotID(req.SnapshotID); err != nil {
-			return nil, "", err
-		}
 		snap, err = s.Snapshots.Store.SandboxSnapshot(ctx, workspace, group.ID, req.SnapshotID, now)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, "", snapshotNotFound(req.SnapshotID)
 		}
 	} else {
-		if err := validateSnapshotName(req.SnapshotName, "snapshotName"); err != nil {
-			return nil, "", err
-		}
 		snap, err = s.Snapshots.Store.NewestAvailableSandboxSnapshot(ctx, workspace, group.ID, req.SnapshotName, now)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, "", s.noAvailableSnapshot(ctx, workspace, group.ID, req.SnapshotName, now)

@@ -1021,19 +1021,14 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	if err := s.requireImages(); err != nil {
 		return "", nil, err
 	}
-	if buildID != "" && buildName != "" {
-		return "", nil, core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
-			map[string]any{"fields": []string{"buildId", "buildName"}})
-	}
+	// The selection's shape was judged by validateCreateSource before the
+	// gates; only the lookup remains here.
 	group, err := s.resolveGroup(ctx, workspace, groupID)
 	if err != nil {
 		return "", nil, err
 	}
 	var b store.SandboxBuild
 	if buildID != "" {
-		if err := validateBuildID(buildID); err != nil {
-			return "", nil, err
-		}
 		b, err = s.Images.Store.SandboxBuild(ctx, workspace, group.ID, buildID)
 		if errors.Is(err, store.ErrNotFound) {
 			return "", nil, buildNotFound(buildID)
