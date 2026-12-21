@@ -399,7 +399,13 @@ jobs:
             quay.io/openbao/openbao:2.5.5@sha256:6150c4a6b62067db6141c8da7a6a6b5763f4f47c315343d0c848b40fecdfd452 \
             server -dev -dev-listen-address=0.0.0.0:8200
           timeout 60 bash -c 'until curl -sf http://localhost:8200/v1/sys/health; do sleep 2; done'
-      - name: install promtool # TestInstanceSecondsQueryOnPrometheus runs the billing query in Prometheus's engine (w5/m111); same 3.13 LTS line as the production server and gitops.yml
+      # TestInstanceSecondsQueryOnPrometheus runs the billing query in
+      # Prometheus's engine (w5/m111), and
+      # TestRecordedRequestReadsMatchLokiOnPinnedStores writes recorded
+      # request-log minutes to a Prometheus server with its remote-write
+      # receiver on and reads them back (w22/m1206): the 3.13 LTS line of the
+      # production server and gitops.yml.
+      - name: install promtool and start Prometheus
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -411,10 +417,19 @@ jobs:
             https://github.com/prometheus/prometheus/releases/download/v3.13.5/prometheus-3.13.5.linux-arm64.tar.gz \
             e705357ffa5b3189e98bf145d044364d75dd994470c706a07731292932b2ee0f \
             "$RUNNER_TEMP/prometheus.tar.gz"
-          tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" prometheus-3.13.5.linux-arm64/promtool
+          tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" \
+            prometheus-3.13.5.linux-arm64/promtool prometheus-3.13.5.linux-arm64/prometheus
           install -m755 -D "$RUNNER_TEMP/prometheus-3.13.5.linux-arm64/promtool" \
             "$RUNNER_TEMP/bin/promtool"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          printf 'global: {}\n' >"$RUNNER_TEMP/prometheus.yml"
+          nohup "$RUNNER_TEMP/prometheus-3.13.5.linux-arm64/prometheus" \
+            --config.file="$RUNNER_TEMP/prometheus.yml" \
+            --storage.tsdb.path="$RUNNER_TEMP/prometheus-data" \
+            --web.listen-address=127.0.0.1:9090 \
+            --web.enable-remote-write-receiver \
+            >"$RUNNER_TEMP/prometheus.log" 2>&1 &
+          timeout 60 bash -c 'until curl -sf http://127.0.0.1:9090/-/ready; do sleep 1; done'
       - name: wait for Loki
         run: timeout 90 bash -c 'until curl -sf http://localhost:3100/ready; do sleep 2; done'
       # Every Render-shaped /v1 response the internal/api and internal/apps
@@ -451,6 +466,7 @@ jobs:
           BEX_TEST_OPENBAO_KV_URL: http://localhost:8200
           BEX_TEST_OPENBAO_KV_TOKEN: backend-test-only
           BEX_TEST_LOKI_URL: http://localhost:3100
+          BEX_TEST_PROM_URL: http://127.0.0.1:9090
           # This job provisions every dependency above (and promtool): a test
           # that would skip for want of one fails here instead (testenv.Skip,
           # w5/m112), so the job can't quietly stop running it.

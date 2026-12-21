@@ -2423,6 +2423,18 @@ fi
 # window, 30 days, under a size cap the fill alert stays ahead of.
 echo "==> production Prometheus keeps Render's longest metrics window (w7/m427)"
 METRICS_RETENTION_APPS="$tmp/prod-apps.yaml" bash scripts/metrics-retention-guard.sh || fail=1
+
+# Recorded request-log series (w22/m1206): bex-api's recorder remote-writes
+# each minute's request-line counts and latency buckets to production
+# Prometheus, so its receiver stays on; and the receiver writes whatever
+# reaches it, so monitoring admits only itself and bex-system.
+echo "==> production Prometheus receives the recorded request-log series, from bex-system and monitoring only (w22/m1206)"
+prom_flags="$(yq -N 'select(.kind == "Application" and .metadata.name == "prometheus") | .spec.source.helm.values' "$tmp/prod-apps.yaml" | yq -o=json -I=0 '.server.extraFlags')"
+[ "$prom_flags" = '["web.enable-lifecycle","web.enable-remote-write-receiver"]' ] \
+  || { echo "FAIL: production Prometheus's server.extraFlags are $prom_flags; bex-api's request-log recorder needs web.enable-remote-write-receiver (and the chart's own web.enable-lifecycle); change prometheus.yaml, this guard and ADR010 § Recorded request-log series together (w22/m1206)" >&2; fail=1; }
+monitoring_peers="$(yq ea -o=json -I=0 '[select(.kind == "NetworkPolicy" and .metadata.name == "deny-tenant-ingress" and .metadata.namespace == "monitoring")] | map([.spec.podSelector, .spec.ingress[].from[].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]])' deploy/gitops/base/network-policies.yaml)"
+[ "$monitoring_peers" = '[[{},"monitoring","bex-system"]]' ] \
+  || { echo "FAIL: monitoring's deny-tenant-ingress must admit only monitoring and bex-system to every pod ($monitoring_peers): Prometheus's remote-write receiver keeps whatever any peer writes (w22/m1206)" >&2; fail=1; }
 bash scripts/metrics-retention-guard.test.sh || fail=1
 
 # Operator day-to-day RBAC guard (w7/m37, docs/ADR019-infra-credentials.md): the

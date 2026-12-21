@@ -893,8 +893,8 @@ touch "$tmp/disk-heals"
 BEX_TEST_OWNER_PID=42424 PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk-heal.err" \
   || fail "check_postgres_disk did not recover after gc freed space: $(cat "$tmp/disk-heal.err")"
 grep -q 'rm -f -v bex-test-dead0001-postgres' "$tmp/disk.log" || fail "low-disk gc did not reap the dead container: $(cat "$tmp/disk.log")"
-[ "$(grep -c -- '^run -d ' "$tmp/disk.log")" -eq 4 ] || fail "expected 4 service containers started: $(cat "$tmp/disk.log")"
-for svc in postgres openbao openfga loki; do
+[ "$(grep -c -- '^run -d ' "$tmp/disk.log")" -eq 5 ] || fail "expected 5 service containers started: $(cat "$tmp/disk.log")"
+for svc in postgres openbao openfga loki prometheus; do
   grep -qE "^run -d --name bex-test-[0-9a-f]+-${svc} --label bex\.test-deps=1 --label bex\.test-root=${root} --label bex\.test-owner-pid=42424 " "$tmp/disk.log" \
     || fail "$svc container is missing required bex.test-* labels: $(cat "$tmp/disk.log")"
 done

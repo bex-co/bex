@@ -766,6 +766,14 @@ func main() {
 	// Crash-loop suspension (w2/m253): a service failing to start and become
 	// healthy for 24h is suspended (stuck_crashlooping) and its owners emailed.
 	go srv.CrashLoop.Run(ctx)
+	// Request-log recorder (w22/m1206): each minute's request lines per
+	// service, counted and bucketed by latency, written to Prometheus so a
+	// request or latency chart reads the minutes it covers there instead of
+	// scanning Loki. Needs both stores; every replica records, and
+	// Prometheus keeps each minute once.
+	if cfg.LokiURL != "" && cfg.PromURL != "" {
+		go (&metrics.RequestLogRecorder{Loki: cfg.LokiURL, Write: strings.TrimRight(cfg.PromURL, "/") + "/api/v1/write"}).Run(ctx)
+	}
 	// One-off jobs (w6/m998): record each job's run from its AppJob, so its
 	// start and end are kept for billing even when nobody reads it. No-op
 	// store-less.
@@ -945,7 +953,10 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 		// Host/path-filtered request metrics and path-filter suggestions are
 		// served from the same Traefik access log in Loki (w5/m58, w34/m587) —
 		// the only store with a per-request host/path axis; unset => 503.
-		deps.RequestLogMetrics = metrics.NewLokiRequestMetricsSource(lokiURL, nil)
+		// With Prometheus too, an unfiltered count or latency reads the
+		// minutes the request-log recorder (below) covers from there
+		// (w22/m1206).
+		deps.RequestLogMetrics = metrics.NewRecordedRequestMetricsSource(lokiURL, cfg.PromURL, nil)
 		deps.PathFilterSuggestions = metrics.NewLokiPathFilterSuggestionsSource(lokiURL, nil)
 		deps.HTTPFilterValues = metrics.NewLokiHTTPFilterValuesSource(lokiURL, nil)
 		// Lock-delayed queries are counted from the Postgres log lines

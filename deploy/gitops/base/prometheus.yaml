@@ -338,6 +338,16 @@ spec:
           image:
             repository: quay.io/prometheus/prometheus
             tag: v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+          # The chart's own web.enable-lifecycle, and the remote-write receiver
+          # (w22/m1206): bex-api's request-log recorder writes each minute's
+          # request-line counts and latency buckets to /api/v1/write, and the
+          # request and latency charts read the minutes they cover from here
+          # (docs/ADR010-observability.md § Recorded request-log series). Only
+          # monitoring and bex-system reach this pod (deny-tenant-ingress in
+          # network-policies.yaml), the same pods that may already reload it.
+          extraFlags:
+            - web.enable-lifecycle
+            - web.enable-remote-write-receiver
           # Retention bounds stored history, not the memory required to replay
           # the WAL and evaluate queries. The production overlay owns its larger
           # memory budget; this baseline keeps the local stack small.

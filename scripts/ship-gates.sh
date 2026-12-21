@@ -932,7 +932,7 @@ run_backend_checks() (
   # A developer's cluster and provisioned services must never reach the
   # parallel tests. An overlooked integration test should fail loudly.
   unset KUBECONFIG BEX_TEST_DB_URI BEX_TEST_OPENFGA_URL BEX_TEST_LOKI_URL \
-    BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN
+    BEX_TEST_PROM_URL BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN
   export GOWORK=off BEX_TEST_REQUIRE_DEPS=1
   while read -r phase args; do
     case "$phase" in

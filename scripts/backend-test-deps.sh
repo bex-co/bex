@@ -2,8 +2,9 @@
 # backend-test-deps.sh — the backend suite's real dependencies, locally.
 #
 # Runs the Postgres 17, OpenFGA (seeded with the bex store and authz model),
-# OpenBao and Loki that .github/workflows/backend-test.yml runs — the very
-# digests, read from that workflow so the two cannot drift — so `go test ./...`
+# OpenBao, Loki and Prometheus that .github/workflows/backend-test.yml runs —
+# the very digests, read from that workflow so the two cannot drift, and
+# Prometheus's 3.13.5 — so `go test ./...`
 # in lego/backend runs the integration tests instead of skipping them (w5/m112).
 # Containers are named per checkout and Docker picks their host ports, so they
 # never collide with a dev-N stack or with another worktree's run. Every `up`
@@ -46,7 +47,8 @@ prefix="bex-test-$key"
 shim_dir="${TMPDIR:-/tmp}/$prefix/bin"
 owner_pid=${BEX_TEST_OWNER_PID:-$$}
 bao_token=backend-test-only
-# Used only when the host has no promtool: CI's 3.13.5 LTS line, digest-pinned.
+# The Prometheus server, and promtool when the host has none: CI's 3.13.5 LTS
+# line, digest-pinned.
 promtool_image=prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
 
 pin() { # the first <pattern>@sha256 digest in backend-test.yml
@@ -160,16 +162,22 @@ up() {
     -- server -dev -dev-listen-address=0.0.0.0:8200
   start "$prefix-openfga" "$fga_image" -e OPENFGA_DATASTORE_ENGINE=memory -p 127.0.0.1::8080 -- run
   start "$prefix-loki" "$loki_image" -p 127.0.0.1::3100 -- -config.file=/etc/loki/local-config.yaml
+  # The remote-write receiver takes the recorded request-log minutes
+  # (w22/m1206), as production's does.
+  start "$prefix-prometheus" "$promtool_image" -p 127.0.0.1::9090 -- --config.file=/etc/prometheus/prometheus.yml \
+    --storage.tsdb.path=/prometheus --web.enable-remote-write-receiver
 
   # Over TCP: the image's init-time server listens only on its unix socket.
   wait_for postgres docker exec "$prefix-postgres" pg_isready -h 127.0.0.1 -U postgres
-  local fga bao loki
+  local fga bao loki prom
   fga="http://127.0.0.1:$(port "$prefix-openfga" 8080)"
   bao="http://127.0.0.1:$(port "$prefix-openbao" 8200)"
   loki="http://127.0.0.1:$(port "$prefix-loki" 3100)"
+  prom="http://127.0.0.1:$(port "$prefix-prometheus" 9090)"
   wait_for openfga curl -sf "$fga/healthz"
   wait_for openbao curl -sf "$bao/v1/sys/health"
   wait_for loki curl -sf "$loki/ready"
+  wait_for prometheus curl -sf "$prom/-/ready"
   local store_id
   store_id=$(curl -sf -X POST "$fga/stores" -H 'Content-Type: application/json' -d '{"name":"bex"}' | jq -r '.id')
   curl -sf -X POST "$fga/stores/$store_id/authorization-models" \
@@ -206,7 +214,8 @@ EOF
 }
 
 print_env() {
-  running "$prefix-postgres" && running "$prefix-openfga" && running "$prefix-openbao" && running "$prefix-loki" || {
+  running "$prefix-postgres" && running "$prefix-openfga" && running "$prefix-openbao" && running "$prefix-loki" &&
+    running "$prefix-prometheus" || {
     echo "backend-test-deps: not up; run: bash scripts/backend-test-deps.sh up" >&2
     exit 1
   }
@@ -216,6 +225,7 @@ export BEX_TEST_OPENFGA_URL='http://127.0.0.1:$(port "$prefix-openfga" 8080)'
 export BEX_TEST_OPENBAO_KV_URL='http://127.0.0.1:$(port "$prefix-openbao" 8200)'
 export BEX_TEST_OPENBAO_KV_TOKEN='$bao_token'
 export BEX_TEST_LOKI_URL='http://127.0.0.1:$(port "$prefix-loki" 3100)'
+export BEX_TEST_PROM_URL='http://127.0.0.1:$(port "$prefix-prometheus" 9090)'
 EOF
   # The suite writes rule files into its tempdirs, and the shim mounts them.
   if [ "$(uname -s)" = Darwin ]; then
@@ -227,7 +237,7 @@ EOF
 }
 
 down() {
-  docker rm -f -v "$prefix-postgres" "$prefix-openfga" "$prefix-openbao" "$prefix-loki" >/dev/null 2>&1 || true
+  docker rm -f -v "$prefix-postgres" "$prefix-openfga" "$prefix-openbao" "$prefix-loki" "$prefix-prometheus" >/dev/null 2>&1 || true
   rm -rf "${TMPDIR:-/tmp}/$prefix"
 }
 

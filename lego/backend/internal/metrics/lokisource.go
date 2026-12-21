@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -48,43 +49,71 @@ import (
 // (histogram_quantile over *_seconds_bucket).
 const lokiLatencyNanoDivisor = "1000000000"
 
-// NewLokiRequestMetricsSource returns the production RequestLogMetrics source,
-// backed by a LogQL metric query_range over the App's request-log streams. base
-// is BEX_LOKI_URL; hc nil => http.DefaultClient (mirrors NewLokiSource). The
+// NewLokiRequestMetricsSource returns a RequestLogMetrics source backed by a
+// LogQL metric query_range over the App's request-log streams. base is
+// BEX_LOKI_URL; hc nil => http.DefaultClient (mirrors NewLokiSource). The
 // service sends it every http_requests and http_latency read it can serve: a
 // host/path filter or a per-host breakdown, and the unfiltered count and
 // latency too (w4/m119, w4/605). Any other metric yields no series rather than
 // an error.
 func NewLokiRequestMetricsSource(base string, hc *http.Client) RequestMetricsSource {
+	return NewRecordedRequestMetricsSource(base, "", hc)
+}
+
+// NewRecordedRequestMetricsSource returns the production RequestLogMetrics
+// source: NewLokiRequestMetricsSource's, except that a read the recorded
+// series can answer (recordedQualifies) reads the whole buckets they cover
+// from Prometheus at prom (BEX_PROM_URL), and only the rest from Loki
+// (w22/m1206). A failed recorded read is read from Loki alone. An empty prom
+// reads Loki alone.
+func NewRecordedRequestMetricsSource(loki, prom string, hc *http.Client) RequestMetricsSource {
+	return newRecordedRequestMetricsSource(loki, prom, hc, nil)
+}
+
+// newRecordedRequestMetricsSource reads the recorded series a recorder with
+// this scope (RequestLogRecorder.scope) writes.
+func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope map[string]string) RequestMetricsSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
-	base = strings.TrimRight(base, "/")
+	loki = strings.TrimRight(loki, "/")
+	recorded := newRecordedReader(hc, loki, prom, scope)
 	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
 		reads := lokiRequestReads(req)
 		if len(reads) == 0 {
 			return []MetricSeries{}, nil
 		}
-		series, err := lokiReadAll(ctx, hc, base, reads, stepSeconds(req.Resolution))
+		if prom != "" && len(reads) > 1 && recordedQualifies(req) {
+			series, err := recorded.read(ctx, req, reads)
+			if err == nil {
+				return relabelRequestLogSeries(series), nil
+			}
+			log.Printf("metrics: recorded request-log %s for %s/%s failed, reading Loki: %v", req.Metric, req.Namespace, req.App, err)
+		}
+		series, err := lokiReadAll(ctx, hc, loki, reads, stepSeconds(req.Resolution))
 		if err != nil {
 			return nil, err
 		}
-		// Relabel the store's `status` group label onto Prometheus's `code`
-		// vocabulary so a host/path-filtered group-by series legends identically
-		// to the unfiltered Prometheus one, and a host breakdown's extracted
-		// request host onto Render's `host`.
-		for i := range series {
-			if v, ok := series[i].Labels["status"]; ok {
-				delete(series[i].Labels, "status")
-				series[i].Labels["code"] = v
-			}
-			if v, ok := series[i].Labels[lokiLabelRequestHost]; ok {
-				delete(series[i].Labels, lokiLabelRequestHost)
-				series[i].Labels[groupByHost] = v
-			}
-		}
-		return series, nil
+		return relabelRequestLogSeries(series), nil
 	}
+}
+
+// relabelRequestLogSeries moves the store's `status` group label onto
+// Prometheus's `code` vocabulary so a host/path-filtered group-by series
+// legends identically to the unfiltered Prometheus one, and a host
+// breakdown's extracted request host onto Render's `host`.
+func relabelRequestLogSeries(series []MetricSeries) []MetricSeries {
+	for i := range series {
+		if v, ok := series[i].Labels["status"]; ok {
+			delete(series[i].Labels, "status")
+			series[i].Labels["code"] = v
+		}
+		if v, ok := series[i].Labels[lokiLabelRequestHost]; ok {
+			delete(series[i].Labels, lokiLabelRequestHost)
+			series[i].Labels[groupByHost] = v
+		}
+	}
+	return series
 }
 
 // lokiRead is one LogQL metric query_range of a request read: the query and

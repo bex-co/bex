@@ -1,18 +1,18 @@
 # w22 · m1206 — The busiest service's 7-day request and latency charts answer within 10 s opened together cold, and its 12-hour pair within 1.5 s
 
-**Worker:** worker22 **Goal:** a service's Network card answers its first, cold read at every range without Loki scanning the whole window. The busiest request-log service's 7-day requests and p90 latency charts both answer within 10 s when read together cold, where the latency read took 31.1 s, past GraphQL's 25 s. Its 12-hour pair answers within 1.5 s, where it took 1.9 to 3.1 s. **Status:** todo
+**Worker:** worker22 **Goal:** a service's Network card answers its first, cold read at every range without Loki scanning the whole window. The busiest request-log service's 7-day requests and p90 latency charts both answer within 10 s when read together cold, where the latency read took 31.1 s, past GraphQL's 25 s. Its 12-hour pair answers within 1.5 s, where it took 1.9 to 3.1 s. **Status:** in progress (t001, t002, t003, t006 and t007 done; t004 and t005 need production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Answer the Render parity question and choose the mechanism — per-minute counts and latency buckets recorded from the request log, or a warmed results cache | 1h15m | — |
-| [t002](t002.md) | Record each service's per-minute request count and latency buckets from the request log, with a marker that tells a missed minute from a quiet one | 1h30m | t001 |
-| [t003](t003.md) | bex-api reads an unfiltered request or latency chart from the recorded series where they cover its window, and from Loki for the rest | 2h | t002 |
+| [t001](done/t001.md) | Answer the Render parity question and choose the mechanism — per-minute counts and latency buckets recorded from the request log, or a warmed results cache — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Record each service's per-minute request count and latency buckets from the request log in bex-api, with a marker that tells a missed minute from a quiet one — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | bex-api reads an unfiltered request or latency chart from the recorded series where they cover its window, and from Loki for the rest — **DONE** | 2h | t002 |
 | [t004](t004.md) | Production — the busiest service's 12-hour and 7-day pairs read together cold, and the recorded values against Loki's | 45m | t003 |
 | [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
 Total: **8 tasks, ~7h05m**.
@@ -20,7 +20,7 @@ Total: **8 tasks, ~7h05m**.
 ## Definition of done
 
 1. A test pins the mechanism t001 chooses and fails with it removed. For recorded series, the tests also pin that:
-   - a covered unfiltered read sends Loki no query;
+   - a covered unfiltered read sends Loki no whole-bucket query, only its two clipped edge reads of a step of lines each (amended by t001's decision: a recorded minute cannot be cut at the window's edge);
    - a bucket before the series begin, or one with a minute the marker lacks, is read from Loki, never as zero;
    - a host or path filter and the host breakdown still read Loki;
    - counts equal Loki's `count_over_time` on the same lines bucket for bucket, on pinned Loki.
@@ -59,6 +59,16 @@ Total: **8 tasks, ~7h05m**.
   - More CPU for Loki. Its 4-core node has 90% of its memory requested, and one read alone already uses its 3 cores.
   - Traefik's Prometheus histogram for unfiltered latency: it misses a Free service's cold-start wake (w4/605).
 - **If t001 picks B,** it rewrites t002 and t003 to B before they start and keeps the definition of done.
+
+## Decision
+
+**Option A, recorded by bex-api, not by Loki's ruler (t001, 2026-12-20).** Evidence in [t001](done/t001.md); the design is [ADR010 § Recorded request-log series](../../../docs/ADR010-observability.md#recorded-request-log-series-w22m1206-2026-12-20).
+
+- **Render.** Its Total Requests and Response Times read one point a day at 7, 14 and 30 days (request resolution 86,400 s; 240 s up to 12 hours, 1,800 s up to 2 days). Its percentile method cannot be read without an account ([metrics-page.md § Request and latency reads at a week](../../../docs/render-artifacts/metrics-page.md#request-and-latency-reads-at-a-week-w22m1206-2026-12-20)). bex's service page reads about 120 points instead: filed as [108](../108.md), not changed here.
+- **Why not the ruler.** Loki 3.6.7 evaluates a rule group at the minute plus an offset hashed from its name (26.7 s locally), so its minutes do not sum to a chart's buckets, and it drops `query_offset`, so a line later than the evaluation is never counted. bex-api's `RequestLogRecorder` instead reads each whole minute 15 minutes after it ends, service by service (Loki's 500-series limit), and remote-writes its counts, latency buckets and a marker in one request. Loki's configuration is unchanged; Prometheus turns on its remote-write receiver and restarts once.
+- **Buckets and bound.** 125 latency buckets at 2^(1/4) ratios from 61 µs to 36.4 hours. A percentile is estimated inside its buckets the way `quantile_over_time` interpolates: within 19% of it plus 61 µs, typically 0.4% to 2.4% for a 5-minute bucket. That is definition of done point 3's bound; a percentile past the last bucket is read from Loki.
+- **Edges.** The two clipped edge buckets stay on Loki (definition of done point 1 amended): at most one step of lines each, about 26,000 lines for the busiest service at 7 days.
+- **Local figures.** With 7 days of recorded minutes at the busiest service's rate, the 7-day count and p90 answered in 0.16 and 0.17 s together cold, the 12-hour pair in 0.02 s.
 
 ## Source + Goal linkage
 

@@ -1,0 +1,370 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/snappy"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+// w22/m1206: the request-log recorder writes each minute's line counts and
+// latency buckets, with the minute's marker, in one remote-write request, and
+// only once every read of the minute has answered.
+
+// decodeWriteRequest is the inverse of encodeWriteRequest, as Prometheus's
+// receiver parses a prometheus.WriteRequest.
+func decodeWriteRequest(t *testing.T, b []byte) []writeSample {
+	t.Helper()
+	fields := func(b []byte, each func(num protowire.Number, typ protowire.Type, b []byte) int) {
+		for len(b) > 0 {
+			num, typ, n := protowire.ConsumeTag(b)
+			if n < 0 {
+				t.Fatalf("bad tag: %v", protowire.ParseError(n))
+			}
+			b = b[n:]
+			n = each(num, typ, b)
+			if n < 0 {
+				t.Fatalf("bad field %d: %v", num, protowire.ParseError(n))
+			}
+			b = b[n:]
+		}
+	}
+	var out []writeSample
+	fields(b, func(num protowire.Number, typ protowire.Type, b []byte) int {
+		ts, n := protowire.ConsumeBytes(b)
+		if num != 1 || typ != protowire.BytesType {
+			t.Fatalf("WriteRequest field %d type %d, want timeseries (1, bytes)", num, typ)
+		}
+		s := writeSample{Labels: map[string]string{}}
+		var names []string
+		samples := 0
+		fields(ts, func(num protowire.Number, typ protowire.Type, b []byte) int {
+			v, n := protowire.ConsumeBytes(b)
+			switch num {
+			case 1:
+				var name, value string
+				fields(v, func(num protowire.Number, _ protowire.Type, b []byte) int {
+					str, n := protowire.ConsumeString(b)
+					if num == 1 {
+						name = str
+					} else {
+						value = str
+					}
+					return n
+				})
+				names = append(names, name)
+				s.Labels[name] = value
+			case 2:
+				samples++
+				fields(v, func(num protowire.Number, _ protowire.Type, b []byte) int {
+					if num == 1 {
+						bits, n := protowire.ConsumeFixed64(b)
+						s.Value = math.Float64frombits(bits)
+						return n
+					}
+					ms, n := protowire.ConsumeVarint(b)
+					s.TimestampMs = int64(ms)
+					return n
+				})
+			default:
+				t.Fatalf("TimeSeries field %d", num)
+			}
+			return n
+		})
+		if !slices.IsSorted(names) {
+			t.Errorf("labels %v are not sorted by name, which the receiver requires", names)
+		}
+		if samples != 1 {
+			t.Errorf("series %v carries %d samples, want 1", s.Labels, samples)
+		}
+		out = append(out, s)
+		return n
+	})
+	return out
+}
+
+func TestEncodeWriteRequestRoundTrips(t *testing.T) {
+	in := []writeSample{
+		{Labels: map[string]string{"__name__": recordedMinuteSeries}, Value: 1, TimestampMs: 1797830400000},
+		{Labels: map[string]string{"__name__": recordedLatencySeries, "namespace": "tea-a", "app": "web", "status": "200", "bucket": "0.25"}, Value: 0.5, TimestampMs: 1797830400000},
+	}
+	if got := decodeWriteRequest(t, encodeWriteRequest(in)); fmt.Sprint(got) != fmt.Sprint(in) {
+		t.Fatalf("decoded %v, want %v", got, in)
+	}
+}
+
+// fakeRecorderStores is a Loki answering the recorder's instant queries and a
+// remote-write receiver keeping what it was sent.
+type fakeRecorderStores struct {
+	mu      sync.Mutex
+	queries []string
+	writes  [][]writeSample
+	// answer is a query's vector result, or "" for a 500.
+	answer func(query string) string
+	// writeStatus is the receiver's answer; 0 means 204.
+	writeStatus int
+}
+
+func (f *fakeRecorderStores) start(t *testing.T) (loki, write string) {
+	lokiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		f.mu.Lock()
+		f.queries = append(f.queries, q)
+		f.mu.Unlock()
+		body := f.answer(q)
+		switch {
+		case body == "":
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case strings.HasPrefix(body, "series limit"):
+			http.Error(w, "maximum number of series (500) reached for a single query; consider reducing query cardinality", http.StatusBadRequest)
+		default:
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[`+body+`]}}`)
+		}
+	}))
+	t.Cleanup(lokiSrv.Close)
+	writeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		raw, err := snappy.Decode(nil, body)
+		if err != nil || r.Header.Get("Content-Encoding") != "snappy" || r.Header.Get("Content-Type") != "application/x-protobuf" {
+			http.Error(w, "not a remote-write request", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.writes = append(f.writes, decodeWriteRequest(t, raw))
+		status := f.writeStatus
+		f.mu.Unlock()
+		if status == 0 {
+			status = http.StatusNoContent
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(writeSrv.Close)
+	return lokiSrv.URL, writeSrv.URL + "/api/v1/write"
+}
+
+func vectorSample(value string, labels ...string) string {
+	var pairs []string
+	for i := 0; i+1 < len(labels); i += 2 {
+		pairs = append(pairs, fmt.Sprintf("%q:%q", labels[i], labels[i+1]))
+	}
+	return fmt.Sprintf(`{"metric":{%s},"value":[1797830400,%q]}`, strings.Join(pairs, ","), value)
+}
+
+// twoServices answers as a Loki holding one minute of two services' lines.
+func twoServices(q string) string {
+	switch {
+	case q == recordedServicesQuery:
+		return vectorSample("5", "namespace", "tea-a", "app", "web") + "," + vectorSample("1", "namespace", "tea-b", "app", "api")
+	case q == recordedLinesQuery("tea-a", "web"):
+		return vectorSample("4", "status", "200", "method", "GET") + "," + vectorSample("1", "status", "500", "method", "POST")
+	case q == recordedLinesQuery("tea-b", "api"):
+		return vectorSample("1", "status", "200", "method", "GET")
+	case q == recordedLatencyQuery("tea-a", "web", ""):
+		return vectorSample("3", "status", "200", "bucket", "0.25") + "," + vectorSample("1", "status", "200", "bucket", recordedNoLatency) + "," + vectorSample("1", "status", "500", "bucket", recordedOverflowBucket)
+	case q == recordedLatencyQuery("tea-b", "api", ""):
+		return vectorSample("1", "status", "200", "bucket", "0.0625")
+	}
+	return ""
+}
+
+func TestRecordMinuteWritesEveryServiceAndTheMarkerInOneRequest(t *testing.T) {
+	f := &fakeRecorderStores{answer: twoServices}
+	loki, write := f.start(t)
+	end := time.Unix(1797830400, 0)
+	if err := (&RequestLogRecorder{Loki: loki, Write: write}).RecordMinute(context.Background(), end); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.writes) != 1 {
+		t.Fatalf("%d remote-write requests, want 1", len(f.writes))
+	}
+	got := map[string]float64{}
+	for _, s := range f.writes[0] {
+		if s.TimestampMs != end.UnixMilli() {
+			t.Errorf("sample %v stamped %d, want the minute's end %d", s.Labels, s.TimestampMs, end.UnixMilli())
+		}
+		got[labelSetKey(s.Labels)] = s.Value
+	}
+	want := map[string]float64{}
+	for _, s := range []writeSample{
+		{Labels: map[string]string{"__name__": recordedMinuteSeries}, Value: 1},
+		{Labels: map[string]string{"__name__": recordedLinesSeries, "namespace": "tea-a", "app": "web", "status": "200", "method": "GET"}, Value: 4},
+		{Labels: map[string]string{"__name__": recordedLinesSeries, "namespace": "tea-a", "app": "web", "status": "500", "method": "POST"}, Value: 1},
+		{Labels: map[string]string{"__name__": recordedLinesSeries, "namespace": "tea-b", "app": "api", "status": "200", "method": "GET"}, Value: 1},
+		// The line without a latency is counted above but has no bucket.
+		{Labels: map[string]string{"__name__": recordedLatencySeries, "namespace": "tea-a", "app": "web", "status": "200", "bucket": "0.25"}, Value: 3},
+		{Labels: map[string]string{"__name__": recordedLatencySeries, "namespace": "tea-a", "app": "web", "status": "500", "bucket": recordedOverflowBucket}, Value: 1},
+		{Labels: map[string]string{"__name__": recordedLatencySeries, "namespace": "tea-b", "app": "api", "status": "200", "bucket": "0.0625"}, Value: 1},
+	} {
+		want[labelSetKey(s.Labels)] = s.Value
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("wrote\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestRecordMinuteReadsLatencyPerStatusPastLokisSeriesLimit(t *testing.T) {
+	f := &fakeRecorderStores{answer: func(q string) string {
+		switch q {
+		case recordedLatencyQuery("tea-a", "web", ""):
+			return "series limit"
+		case recordedLatencyQuery("tea-a", "web", "200"):
+			return vectorSample("3", "status", "200", "bucket", "0.25")
+		case recordedLatencyQuery("tea-a", "web", "500"):
+			return vectorSample("1", "status", "500", "bucket", "2")
+		}
+		return twoServices(q)
+	}}
+	loki, write := f.start(t)
+	if err := (&RequestLogRecorder{Loki: loki, Write: write}).RecordMinute(context.Background(), time.Unix(1797830400, 0)); err != nil {
+		t.Fatal(err)
+	}
+	var buckets []string
+	for _, s := range f.writes[0] {
+		if s.Labels["__name__"] == recordedLatencySeries && s.Labels["app"] == "web" {
+			buckets = append(buckets, s.Labels["status"]+"/"+s.Labels["bucket"])
+		}
+	}
+	slices.Sort(buckets)
+	if want := []string{"200/0.25", "500/2"}; !slices.Equal(buckets, want) {
+		t.Errorf("web's latency buckets %v, want %v read status by status", buckets, want)
+	}
+}
+
+func TestRecordDue(t *testing.T) {
+	base := time.Unix(1797830400, 0) // a minute boundary
+	cases := []struct {
+		name        string
+		now         time.Time
+		next        time.Time
+		failQuery   string
+		writeStatus int
+		wantNext    time.Time
+		wantWrites  []time.Time
+	}{
+		{
+			name: "records every due minute in order",
+			now:  base.Add(DefaultRequestLogRecordDelay + 2*time.Minute + 30*time.Second),
+			next: base, wantNext: base.Add(3 * time.Minute),
+			wantWrites: []time.Time{base, base.Add(time.Minute), base.Add(2 * time.Minute)},
+		},
+		{
+			name: "a minute not yet Delay old waits",
+			now:  base.Add(DefaultRequestLogRecordDelay - time.Second),
+			next: base, wantNext: base,
+		},
+		{
+			name:      "a failed read writes nothing and retries the minute",
+			now:       base.Add(DefaultRequestLogRecordDelay + 2*time.Minute),
+			next:      base,
+			failQuery: recordedLatencyQuery("tea-b", "api", ""),
+			wantNext:  base,
+		},
+		{
+			name:        "a write the receiver refuses moves on",
+			now:         base.Add(DefaultRequestLogRecordDelay + time.Minute),
+			next:        base,
+			writeStatus: http.StatusBadRequest,
+			wantNext:    base.Add(2 * time.Minute),
+			wantWrites:  []time.Time{base, base.Add(time.Minute)},
+		},
+		{
+			name:        "a write that fails otherwise retries the minute",
+			now:         base.Add(DefaultRequestLogRecordDelay + time.Minute),
+			next:        base,
+			writeStatus: http.StatusServiceUnavailable,
+			wantNext:    base,
+			wantWrites:  []time.Time{base},
+		},
+		{
+			name: "minutes past their grace are skipped, never written; the rest are recorded",
+			now:  base.Add(DefaultRequestLogRecordDelay + DefaultRequestLogRecordGrace + 2*time.Minute + 30*time.Second),
+			next: base, wantNext: base.Add(DefaultRequestLogRecordGrace + 3*time.Minute),
+			wantWrites: minutes(base.Add(3*time.Minute), base.Add(DefaultRequestLogRecordGrace+2*time.Minute)),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeRecorderStores{writeStatus: tc.writeStatus, answer: func(q string) string {
+				if q == tc.failQuery {
+					return ""
+				}
+				return twoServices(q)
+			}}
+			loki, write := f.start(t)
+			r := &RequestLogRecorder{Loki: loki, Write: write, Now: func() time.Time { return tc.now }}
+			if got := r.RecordDue(context.Background(), tc.next); !got.Equal(tc.wantNext) {
+				t.Errorf("next = %s, want %s", got.UTC(), tc.wantNext.UTC())
+			}
+			var wrote []time.Time
+			for _, w := range f.writes {
+				for _, s := range w {
+					if s.Labels["__name__"] == recordedMinuteSeries {
+						wrote = append(wrote, time.UnixMilli(s.TimestampMs))
+					}
+				}
+			}
+			if fmt.Sprint(wrote) != fmt.Sprint(tc.wantWrites) {
+				t.Errorf("wrote the minutes %v, want %v", wrote, tc.wantWrites)
+			}
+		})
+	}
+}
+
+// minutes are the minute ends from first to last.
+func minutes(first, last time.Time) []time.Time {
+	var out []time.Time
+	for m := first; !m.After(last); m = m.Add(time.Minute) {
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestRecordedLatencyTemplateMatchesBounds(t *testing.T) {
+	if n := len(recordedLatencyBounds); n != 125 {
+		t.Fatalf("%d latency bounds, want 125", n)
+	}
+	if lo, hi := recordedLatencyBounds[0], recordedLatencyBounds[len(recordedLatencyBounds)-1]; lo != 61035 || hi != 131072000000000 {
+		t.Errorf("bounds run from %d to %d ns, want 61035 (2^-14 s) to 131072000000000 (2^17 s)", lo, hi)
+	}
+	for i := 1; i < len(recordedLatencyBounds); i++ {
+		ratio := float64(recordedLatencyBounds[i]) / float64(recordedLatencyBounds[i-1])
+		if math.Abs(ratio-recordedBucketRatio) > 1e-4 {
+			t.Errorf("bound %d is %g times the one below it, want %g", i, ratio, recordedBucketRatio)
+		}
+	}
+	// Every bound's name appears once in the template, in order.
+	at := 0
+	for _, ns := range recordedLatencyBounds {
+		i := strings.Index(recordedLatencyTemplate[at:], fmt.Sprintf(" le $v %d }}%s{{", ns, recordedBucketName(ns)))
+		if i < 0 {
+			t.Fatalf("template has no bucket for %d ns after offset %d", ns, at)
+		}
+		at += i + 1
+	}
+}
