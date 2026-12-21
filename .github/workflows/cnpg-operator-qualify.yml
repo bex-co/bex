@@ -33,7 +33,8 @@ name: CloudNativePG operator qualification (kind)
 # qualifies that build before the commit that pins it; tests narrows or widens
 # the tests run (scripts/cnpg-operator-qualify.sh BEX_CNPG_QUALIFY_TEST); major
 # picks the operand they run on (BEX_CNPG_MAJORS, 18 on a push, which also
-# exercises pg_similarity since w3/m806; 19 omits pg_similarity and pg_duckdb).
+# exercises pg_similarity since w3/m806; 19 omits pg_similarity, and carries
+# pg_duckdb since w3-routine/m834).
 
 on:
   pull_request:
@@ -93,7 +94,7 @@ on:
         type: string
         default: ""
       major:
-        description: "the PostgreSQL major whose pinned operand the tests run on (13-18 carry pg_similarity; 19 omits pg_similarity and pg_duckdb)"
+        description: "the PostgreSQL major whose pinned operand the tests run on (13-18 carry pg_similarity; 16-19 carry pg_duckdb)"
         type: choice
         options: ["18", "13", "14", "15", "16", "17", "19"]
         default: "18"
