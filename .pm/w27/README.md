@@ -9,12 +9,12 @@
 
 ## Inbox
 
-- [ ] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](001.md) (~45m) ← from the same brainstorm, item 5, verified on `origin/main` `39c9e63788` and production
 - [ ] **004** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](004.md) (~1h) ← found by w27/m1134/t004 on production, 2026-12-21
 - [ ] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](005.md) (~45m) ← found by w27/001, 2026-12-21
 
 ## Closed
 
+- [x] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](done/001.md) (~45m) ← from the `/pm-brainstorm` of 2026-12-14, item 5 — **DONE 2026-12-21** (`b5ae16bd00`): each workspace's push reads its token on its own, and production's Prometheus has `bex_metrics_exporter_points_sent_total`
 - [x] **m1133** — [The Response Times and Requests charts read pre-aggregated series, so every plan's metrics window loads](done/m1133/README.md) (7 tasks) — **SUPERSEDED 2026-12-20 by w22/m1206**, nothing run: production's charts read these metrics from the request log in Loki, not from the Prometheus histogram the milestone would pre-aggregate
 - [x] **003** — [`TenantPostgresBaseBackupStale` can never fire: `bex_cnpg_cluster_info` has no series](done/003.md) (~40m) ← found by w27/m1135 on 2026-12-20, running the pinned kube-state-metrics with the rendered configuration — **DONE 2026-12-20** (`4e3e74394a`): production exports one series per Cluster (10 of 10), the alert is live and inactive, and it leaves suspended databases out
 - [x] **002** — [Prometheus gets the CPU a long metrics read needs](done/002.md) (~30m) ← w27/m1133's first task, the one its triage kept, 2026-12-20 — **DONE 2026-12-21** (`d33be544d6`, `29040aa5eb`): production's `prometheus-server` runs with a 100m request and a 2-core limit; 7 of 80,307 CFS periods throttled under it, against 1.7% before
