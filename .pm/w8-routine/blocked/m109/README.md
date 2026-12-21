@@ -1,18 +1,18 @@
 # w8-routine · m109 — Make documented DuckDB analytics usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use the documented PostgreSQL16+ DuckDB capability. **Status:** blocked (2026-12-20) — t002–t005 done; t006's read shipped and closes on its green `cnpg-operator-qualify` run. pg_duckdb v1.2.3 carries `ec90a4e31f` (#1153), and w8-routine/236 built 16–18 on it and adopted them (`f52e1cb7cf`, `024a83863d`); waits for production's pin to carry `024a83863d`, then t007's hosted run and t001's superuser reset, which needs production access
+**Worker:** worker8 **Goal:** ordinary applications can use the documented PostgreSQL16+ DuckDB capability. **Status:** blocked (2026-12-21) — t002–t006 done; production runs pg_duckdb v1.2.3 (pin `c7652b19a3c4` carries `024a83863d`) and t007's second hosted run passed. Left: t001's superuser reset of the databases 1.1.1 broke, which needs production access, then t007 closes the milestone
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Supply a compatible pinned managed-Postgres DuckDB package](t001.md) — **BLOCKED** (v1.2.3 is adopted; left: the superuser reset of the databases 1.1.1 broke, once production runs it) | 65m | — |
+| t001 | [Supply a compatible pinned managed-Postgres DuckDB package](t001.md) — **BLOCKED** (v1.2.3 is adopted and in production; left: the superuser reset of the databases 1.1.1 broke, which needs production access) | 65m | — |
 | t002 | [Reconcile DuckDB preload and ordinary application usability](done/t002.md) — **DONE** (carried by w21/m584) | 50m | t001 |
 | t003 | [Audit shared database lifecycle and other extension suppliers](done/t003.md) — **DONE** | 40m | t002 |
 | t004 | [Verify Render parity across database authoring surfaces](done/t004.md) — **DONE** | 25m | t003 |
 | t005 | [Simplify managed DuckDB delivery](done/t005.md) — **DONE** | 15m | t004 |
-| t006 | [Test real managed analytics and missing-package regressions](t006.md) — the statement-text read shipped (`8f4a1a6a06`); closes on its green `cnpg-operator-qualify` run | 75m | t004 |
-| t007 | [Accept fresh native analytics and close milestone](t007.md) — first hosted run 2026-12-04; the second waits for the pin | 20m | t005, t006 |
+| t006 | [Test real managed analytics and missing-package regressions](done/t006.md) — **DONE** (`8f4a1a6a06`, run 50757758325 green on both architectures) | 75m | t004 |
+| t007 | [Accept fresh native analytics and close milestone](t007.md) — hosted runs 2026-12-04 and 2026-12-21; the second passed on 1.2.3; closes after t001's reset | 20m | t005, t006 |
 
 **Total:**7 tasks/290m.
 
@@ -79,3 +79,17 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
 - **Gate:** production's pin must carry `024a83863d`. Then:
   - t007, as the QA user in `bex-canary`: both unchanged clients' fresh Free runs again on pg_duckdb 1.2.3, with every statement text read and Top Queries answering 200 after the DuckDB scans; each database deleted and checked 404.
   - t001: a superuser `pg_stat_statements_reset()` on each 16–18 instance whose texts 1.1.1 left unreadable (t001 has the commands). That needs production access, which waits on the user as for w8-routine/236: `bash scripts/ops/fetch-app-kubeconfig.sh` stops at `HCLOUD_TOKEN is required`. If the token is still missing when the pin gate clears, record t007 and park on the token alone.
+
+## Unblock record — 2026-12-21 (`/loopx w8-routine`, the pin gate cleared)
+
+- **Affected IDs:** w8-routine/m109. **Source:** verified evidence, not a user decision.
+- **Finding.** Production's pin `c7652b19a3c4` carries `024a83863d` (`git merge-base --is-ancestor 024a83863d c7652b19a3c4`), so 16–18 serve the `f52e1cb7cf` digests: fresh Free 16 and 18 databases read `pg_duckdb` 1.2.3.
+- **t006 done.** `cnpg-operator-qualify.yml` run 50757758325 passed on arm64 and amd64 at `8f4a1a6a06`, with `verifyDuckdb`'s statement-text read on the adopted 18 operand.
+- **t007's second hosted run passed.** As the QA user in `bex-canary`, both unchanged clients (bex v0.9.0, Render CLI v2.44.0) ran the finding's command and the analytics on a custom-names 16 upgraded to 18 and a default-names 18. Every statement text read and Top Queries answered 200 after each client's DuckDB scans, the 200,000-group scan included. Both databases were deleted and answered 404.
+
+## Park record — 2026-12-21 (`/loopx w8-routine`)
+
+- **Affected IDs:** w8-routine/m109. **Source:** verified evidence, not a user decision.
+- **Gate: production access, which needs the user** (`/unblock w8-routine`), as for w5/m988. In this checkout `bash scripts/ops/fetch-app-kubeconfig.sh` stops at `HCLOUD_TOKEN is required`, and w5/m988 records that the restored token alone is not enough: the control planes refuse `~/.ssh/bex`, so the rebuild's SSH key and host-key pin are needed too.
+- **Next:** t001's superuser reset (the loop in t001: read every text on each 16–18 instance, standbys included, and reset only where the read fails; record the counts, not the names; a second pass resets none). Then t007 closes the milestone, since its hosted acceptance already holds.
+
