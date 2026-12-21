@@ -38,10 +38,14 @@ export function isCronShellEligible(
     | null
     | undefined,
 ): boolean {
+  // Paid is bex-api's sshPaidPlan/PaidPlan: a known free plan and "" (an
+  // untiered App's omitted plan on the wire) are both not paid, and null
+  // (plan not read yet) is not known paid either.
   return (
     service?.type === "cron_job" &&
     !service.suspended &&
     service.plan != null &&
+    service.plan !== "" &&
     service.plan !== "free"
   );
 }
@@ -157,6 +161,7 @@ export function shellAccess(
         : SSH_TYPES.has(service.type) &&
           !suspended &&
           plan != null &&
+          plan !== "" &&
           plan !== "free";
   if (eligible) {
     const cron = service.type === "cron_job";

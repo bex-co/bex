@@ -269,6 +269,9 @@ describe("reservedPortWarning", () => {
     expect(reservedPortWarning(d("live"), "free")).toBeNull();
     expect(reservedPortWarning(d("update_in_progress"), "starter")).toBeNull();
     expect(reservedPortWarning(d("update_in_progress"), null)).toBeNull();
+    // Render's banner names "free compute plans": an untiered service ("" on
+    // the wire, null in older fixtures) is not a plan named Free.
+    expect(reservedPortWarning(d("update_in_progress"), "")).toBeNull();
     expect(
       reservedPortWarning(deploy({ status: "update_failed" }), "free"),
     ).toBeNull();
