@@ -54,6 +54,9 @@ listen_addresses = ''
 unix_socket_directories = '/tmp'
 # CloudNativePG's default; wal2json's logical slots need it.
 wal_level = logical
+# The operator's, for query insights (database_controller.go): nested
+# statements are recorded too, pg_duckdb's internal scans among them.
+pg_stat_statements.track = all
 EOF
 # Production's projection, with production's allowlist.
 sh "$scripts/config.sh" "$major" "$admitted" app 256 >>"$data/postgresql.conf"
@@ -105,6 +108,16 @@ expect() { # want sql
   local got
   got="$(as app appdb "$2")"
   [ "$got" = "$1" ] || fail "'$2' = '$got', want '$1'"
+}
+# Every statement text pg_stat_statements holds still reads, as Top Queries
+# reads them. A pg_duckdb scan recorded with freed text (duckdb/pg_duckdb#1150,
+# fixed in v1.2.3 by #1153) makes this fail with invalid byte sequence for
+# encoding "UTF8", for every role, until a superuser resets the statistics.
+statement_texts_read() { # after
+  local out
+  out="$(as app appdb "SELECT count(*) > 0 AND bool_and(octet_length(query) >= 0) FROM pg_stat_statements WHERE query IS NOT NULL" 2>&1)" ||
+    fail "pg_stat_statements texts did not read after $1: $out"
+  [ "$out" = t ] || fail "pg_stat_statements held no readable text after $1: $out"
 }
 
 # CloudNativePG creates pg_stat_statements as the superuser in every database
@@ -230,28 +243,34 @@ if has pg_duckdb; then
     fail "custom search_path across CREATE EXTENSION pg_duckdb = '$out', want two lines of 'custom, public'"
   [ "$(as app duckdb_custom_path "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 't_custom'")" = custom ] ||
     fail "table t_custom did not land in custom schema"
-  [ "$(as app duckdb_custom_path "SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.opcname = 'duckdb_unresolved_type_hash_ops'")" = public ] ||
-    fail "duckdb_unresolved_type_hash_ops did not land in public"
-  # DuckDB execution runs in a database without TimescaleDB. pg_duckdb plans
-  # its Postgres scans with standard_planner(), skipping the planner hook that
-  # sets up TimescaleDB's per-query state, so with both extensions in one
-  # database the scan segfaults inside ts_classify_relation (duckdb/pg_duckdb#845,
-  # open upstream; ADR092 records the limitation, w8/236 the follow-up).
-  super "CREATE DATABASE duckdb_scans OWNER app"
-  as app duckdb_scans 'CREATE EXTENSION pg_duckdb' >/dev/null
-  as app duckdb_scans 'CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v' >/dev/null
-  [ "$(as app duckdb_scans 'SET duckdb.force_execution = true; SELECT sum(v) FROM duck_values')" = 5000050000 ] ||
+  # Since v1.2.0 (duckdb/pg_duckdb#1023) the control file names no schema, so
+  # the extension goes to the first schema of the caller's search_path, as
+  # PostgreSQL installs any such extension, and the script's last search_path
+  # (@extschema@, w3/m808) puts the operator class there with it.
+  [ "$(as app duckdb_custom_path "SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'pg_duckdb'")" = custom ] ||
+    fail "pg_duckdb did not install into the first schema of search_path"
+  [ "$(as app duckdb_custom_path "SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.opcname = 'duckdb_unresolved_type_hash_ops'")" = custom ] ||
+    fail "duckdb_unresolved_type_hash_ops did not land in the extension's schema"
+  [ "$(as app duckdb_tx "SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'pg_duckdb'")" = public ] ||
+    fail "pg_duckdb did not install into public under the default search_path"
+  # DuckDB scans run in appdb, next to TimescaleDB (on 16-18). pg_duckdb
+  # before v1.2.1 planned them with standard_planner(), skipping the planner
+  # hook that sets up TimescaleDB's per-query state, and the backend segfaulted
+  # inside ts_classify_relation (duckdb/pg_duckdb#845, w8/236).
+  as app appdb 'CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v' >/dev/null
+  [ "$(as app appdb 'SET duckdb.force_execution = true; SELECT sum(v) FROM duck_values')" = 5000050000 ] ||
     fail 'forced DuckDB scan returned the wrong sum'
-  refused other duckdb_scans 'SET duckdb.force_execution = true; SELECT sum(g) FROM generate_series(1,10) g' 'permission denied\|not allowed'
+  statement_texts_read 'a forced DuckDB scan'
+  refused other appdb 'SET duckdb.force_execution = true; SELECT sum(g) FROM generate_series(1,10) g' 'permission denied\|not allowed'
   # Both instances live inside the same actual Free-plan cgroup. Observe only
   # these two controlled sessions after a real forced DuckDB scan.
-  PGAPPNAME=operand-scan-a as app duckdb_scans 'SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values; SET duckdb.force_execution=false; SELECT pg_sleep(5)' >"$work/scan-a" &
+  PGAPPNAME=operand-scan-a as app appdb 'SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values; SET duckdb.force_execution=false; SELECT pg_sleep(5)' >"$work/scan-a" &
   scan_a=$!
-  PGAPPNAME=operand-scan-b as app duckdb_scans 'SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values; SET duckdb.force_execution=false; SELECT pg_sleep(5)' >"$work/scan-b" &
+  PGAPPNAME=operand-scan-b as app appdb 'SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values; SET duckdb.force_execution=false; SELECT pg_sleep(5)' >"$work/scan-b" &
   scan_b=$!
   backends=''
   for ((attempt=0; attempt<100; attempt++)); do
-    backends="$(as app duckdb_scans "SELECT pid FROM pg_stat_activity WHERE application_name IN ('operand-scan-a','operand-scan-b') AND wait_event='PgSleep'")"
+    backends="$(as app appdb "SELECT pid FROM pg_stat_activity WHERE application_name IN ('operand-scan-a','operand-scan-b') AND wait_event='PgSleep'")"
     [ "$(wc -w <<<"$backends")" -ne 2 ] || break
     sleep 0.1
   done
@@ -263,6 +282,8 @@ if has pg_duckdb; then
   wait "$scan_a"; wait "$scan_b"
   grep -qx 5000050000 "$work/scan-a"
   grep -qx 5000050000 "$work/scan-b"
+  statement_texts_read 'two concurrent DuckDB scans'
+  as app appdb 'DROP TABLE duck_values' >/dev/null
 fi
 if has pg_partman; then
   as app appdb "CREATE TABLE events (id bigint, at timestamptz NOT NULL) PARTITION BY RANGE (at)" >/dev/null
@@ -458,6 +479,12 @@ if has timescaledb; then
   as app appdb "CREATE TABLE metrics (at timestamptz NOT NULL, v float8);
     SELECT create_hypertable('metrics', 'at'); INSERT INTO metrics VALUES (now(), 1), (now() - interval '9 days', 2)" >/dev/null
   expect 2 "SELECT count(*) FROM metrics"
+  if has pg_duckdb; then
+    # DuckDB scans the hypertable's chunks through TimescaleDB's planner hook
+    # (duckdb/pg_duckdb#845, w8/236).
+    expect "2|3" "SET duckdb.force_execution = true; SELECT count(*), sum(v)::int FROM metrics"
+    statement_texts_read 'a forced DuckDB scan of a hypertable'
+  fi
   # Property 3: Community (TSL) features stay unavailable. The owner cannot
   # switch the license, and the image carries no TSL module even for a
   # superuser who does.

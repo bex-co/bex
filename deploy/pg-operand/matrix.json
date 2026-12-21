@@ -221,7 +221,7 @@
   },
   "16": {
     "base": "ghcr.io/cloudnative-pg/postgresql:16.16-system-bookworm@sha256:f8e727e663ecffc14b906abb40000b7a00b31f3d546f4efe78f8e1c4839d8645",
-    "duckdb": "docker.io/pgduckdb/pgduckdb:16-v1.1.1@sha256:9bb4eb571fc424a62a2640983efc87214230d0b3ae834d2661803badf7f76b52",
+    "duckdb": "docker.io/pgduckdb/pgduckdb:16-v1.2.3@sha256:617f380b81df0368f11e13a9eeb2ca1529f66c2e1b56c83499877c003b26dcbd",
     "packages": "postgis-3 postgis-tiger-geocoder partman pg-ivm similarity timescaledb repack wal2json pgextwlist",
     "extensions": [
       "postgis",
@@ -301,7 +301,7 @@
   },
   "17": {
     "base": "ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:2b71f805acb6744c3d8d82c29256ee6e0580ea49e7a14e8e99b321a21c674439",
-    "duckdb": "docker.io/pgduckdb/pgduckdb:17-v1.1.1@sha256:302d06d005b6b26512ed68f3d752842641c3c36504d18e8a76e60e3354e00d22",
+    "duckdb": "docker.io/pgduckdb/pgduckdb:17-v1.2.3@sha256:57411de0fa2166e1d2a10c9dc5921d098f20cfcaa0a7a511b6acbd7aadfac1b1",
     "packages": "postgis-3 postgis-tiger-geocoder partman pg-ivm similarity timescaledb repack wal2json pgextwlist",
     "extensions": [
       "postgis",
@@ -377,7 +377,7 @@
   },
   "18": {
     "base": "ghcr.io/cloudnative-pg/postgresql:18.7-system-bookworm@sha256:5774670ec4a849c08d14f9db34320dff32a1a5f4ad6d41601ac492966ded3ad9",
-    "duckdb": "docker.io/pgduckdb/pgduckdb:18-v1.1.1@sha256:44c88eb9207971af1d7f9804a37429b1bb36f413cd8d7118c81e1288ddde85d1",
+    "duckdb": "docker.io/pgduckdb/pgduckdb:18-v1.2.3@sha256:515797cd8728efa5fb5a291aaec3a4e8ceaf225923479c5563c2dbf121f6fa09",
     "packages": "postgis-3 postgis-tiger-geocoder partman pg-ivm similarity timescaledb repack wal2json pgextwlist",
     "extensions": [
       "postgis",
