@@ -51,12 +51,15 @@ export function aclBearing(e: EnvironmentView): boolean {
   );
 }
 
-const ALLOW_ALL = ["0.0.0.0/0", "::/0"];
-
-/** An allow-list restricts unless some entry admits every address. */
+/**
+ * An allow-list restricts unless some entry admits every IPv4 address, as
+ * bex-api's `EnvironmentACLBearing` reads it: `0.0.0.0/0` is the only entry
+ * that opens the list (datastore enforcement widens it to `::/0`), so `::/0`
+ * alone or beside a narrow IPv4 range still bears an ACL.
+ */
 function restrictsInbound(e: EnvironmentView): boolean {
-  return !e.ipAllowListEntries.some((entry) =>
-    ALLOW_ALL.includes(entry.cidrBlock),
+  return !e.ipAllowListEntries.some(
+    (entry) => entry.cidrBlock === "0.0.0.0/0",
   );
 }
 

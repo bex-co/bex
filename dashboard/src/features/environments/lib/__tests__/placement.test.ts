@@ -28,6 +28,38 @@ describe("aclBearing", () => {
   it("ignores the seeded allow-all default", () => {
     expect(aclBearing(env({}))).toBe(false);
   });
+  // bex-api's EnvironmentACLBearing opens only on 0.0.0.0/0 (it admits every
+  // IPv4 source and datastore enforcement widens it to ::/0); ::/0 alone or
+  // beside a narrow IPv4 range still keeps IPv4 sources out, so it bears.
+  it("counts a ::/0-only list and ::/0 beside a narrow IPv4 range", () => {
+    expect(
+      aclBearing(
+        env({ ipAllowListEntries: [{ cidrBlock: "::/0", description: "" }] }),
+      ),
+    ).toBe(true);
+    expect(
+      aclBearing(
+        env({
+          ipAllowListEntries: [
+            { cidrBlock: "::/0", description: "" },
+            { cidrBlock: "10.0.0.0/8", description: "" },
+          ],
+        }),
+      ),
+    ).toBe(true);
+  });
+  it("opens on 0.0.0.0/0 even beside a narrower entry, as bex-api does", () => {
+    expect(
+      aclBearing(
+        env({
+          ipAllowListEntries: [
+            { cidrBlock: "0.0.0.0/0", description: "" },
+            { cidrBlock: "10.0.0.0/8", description: "" },
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
   it("counts an emptied (deny-all) list and a narrowing list", () => {
     expect(aclBearing(env({ ipAllowListEntries: [] }))).toBe(true);
     expect(
