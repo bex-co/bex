@@ -80,8 +80,7 @@ func (s *Service) searchSnapshotsFetched(ctx context.Context, group store.Sandbo
 		sn := snapshotView(row)
 		if matchesIDOrName(search, sn.ID, sn.Name) &&
 			(q.SourceSandboxID == "" || sn.SourceSandboxID == q.SourceSandboxID) &&
-			(q.CreatedAfter == nil || !sn.RequestedAt.Before(*q.CreatedAfter)) &&
-			(q.CreatedBefore == nil || sn.RequestedAt.Before(*q.CreatedBefore)) {
+			inExclusiveWindow(sn.RequestedAt, q.CreatedAfter, q.CreatedBefore) {
 			out = append(out, sn)
 		}
 	}
