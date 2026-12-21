@@ -2015,8 +2015,8 @@ obs_routes="$(yq -N 'select(.kind == "IngressRoute") |
    (.spec.routes | length), .spec.routes[0].match,
    (.spec.routes[0].middlewares | map(.name) | join(","))] | join("|")' <<<"$obs_edge" | sed '/^$/d' | sort)"
 obs_form='Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)|grafana-local-login-refused'
-want_obs_routes="monitoring|web|-|1|$obs_form
-monitoring|websecure|grafana-public-tls|1|$obs_form"
+want_obs_routes="monitoring|websecure|grafana-public-tls|1|$obs_form
+monitoring|web|-|1|$obs_form"
 [ "$obs_routes" = "$want_obs_routes" ] \
   || { echo "FAIL: the obs.bex.co login-form routes are '$obs_routes' (want one refusing route on web and on websecure: '$want_obs_routes')" >&2; fail=1; }
 obs_source="$(yq -N 'select(.kind == "Application" and .metadata.name == "grafana") |
