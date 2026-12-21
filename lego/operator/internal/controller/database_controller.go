@@ -690,6 +690,9 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		// the workspace compute quota does not charge it (w2/m247). An existing
 		// Cluster may withhold it until its Pods roll anyway (clusterPodsRoll).
 		"priorityClassName": appv1alpha1.DatastorePriorityClassName,
+		// A deleted instance ends its open sessions after this, so a pooled
+		// primary hands over within Render's 30 s (w6/288).
+		"smartShutdownTimeout": smartShutdownTimeoutSeconds,
 	}
 	// A single-instance Cluster gets no PodDisruptionBudget. CNPG's default
 	// per-primary PDB allows zero disruptions, so it blocks every node drain

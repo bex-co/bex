@@ -148,11 +148,11 @@ func readReplicaBasebackup(primary map[string]any) map[string]any {
 }
 
 // readReplicaClusterSpec is the CNPG Cluster .spec of one replica: a single
-// instance with the primary's image, plan, storage, PostgreSQL settings and
-// labels, cloned with pg_basebackup and streaming from the primary's -rw
-// Service as streaming_replica, with the primary's replication client
-// certificate, verifying the primary's server CA (CNPG's own replication
-// uses verify-ca: database_public_tls.go).
+// instance with the primary's image, plan, storage, shutdown timeout,
+// PostgreSQL settings and labels, cloned with pg_basebackup and streaming from
+// the primary's -rw Service as streaming_replica, with the primary's
+// replication client certificate, verifying the primary's server CA (CNPG's
+// own replication uses verify-ca: database_public_tls.go).
 //
 // Its server certificate chains to the root clients already trust for the
 // primary: a public database's issued certificate, which names every replica
@@ -202,7 +202,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		}},
 		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, replica), db.Spec.Pooler)},
 	}
-	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring"} {
+	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring", "smartShutdownTimeout"} {
 		if value, ok := primary[key]; ok {
 			spec[key] = runtime.DeepCopyJSONValue(value)
 		}

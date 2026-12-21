@@ -33,6 +33,18 @@ import (
 // dev-6: ADR009 § Failover.
 const haFailoverDelaySeconds int64 = 25
 
+// smartShutdownTimeoutSeconds is CNPG's spec.smartShutdownTimeout on every
+// Cluster: how long an instance whose Pod is deleted (an eviction, a resize, a
+// restart) lets its open sessions finish before a fast shutdown ends them.
+// CNPG's 180 s default held a deleted HA primary for three minutes whenever a
+// client pool or PgBouncer kept a session open, and the standby could not take
+// the primary lease until it stopped, so the failover took about 190 s
+// instead of Render's 30 (w6/288). Ten seconds lets a running transaction
+// commit and leaves the old primary stopped well inside
+// haFailoverDelaySeconds. The instance manager reads it from the Cluster at
+// shutdown, so changing it rolls no Pod. Measured on dev-6: ADR009 § Failover.
+const smartShutdownTimeoutSeconds int64 = 10
+
 // databaseInstanceCount is the primary Cluster's instances: the plan's, and a
 // standby with HA. Read replicas are clusters of their own
 // (database_replicas.go), so the HA standby is the only standby CNPG can

@@ -21,6 +21,7 @@ import (
 	"reflect"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -47,6 +48,31 @@ func TestOnlyAStandbyWaitsBeforeFailover(t *testing.T) {
 	}
 }
 
+// TestADeletedInstanceEndsOpenSessionsBeforeTheFailover (w6/288): a deleted
+// HA primary keeps the primary lease until PostgreSQL stops, and CNPG's 180 s
+// smart shutdown waits that long for any session a pool or PgBouncer holds.
+// Every Cluster, primary or read replica, with a standby or without, ends its
+// open sessions after smartShutdownTimeoutSeconds, short enough that the old
+// primary has stopped before CNPG's failover delay runs out.
+func TestADeletedInstanceEndsOpenSessionsBeforeTheFailover(t *testing.T) {
+	// The old primary's fast shutdown took about 5 s on production (ADR009 §
+	// Failover), and it must end inside the failover delay.
+	if smartShutdownTimeoutSeconds+5 >= haFailoverDelaySeconds {
+		t.Fatalf("smart shutdown %d s + a 5 s fast shutdown outlasts the %d s failover delay", smartShutdownTimeoutSeconds, haFailoverDelaySeconds)
+	}
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-x", Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-4gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+	for _, ha := range []bool{false, true} {
+		primary := cnpgClusterSpec(failoverClusterParams(t, ha))
+		if got := primary["smartShutdownTimeout"]; got != smartShutdownTimeoutSeconds {
+			t.Errorf("HA %v: primary smartShutdownTimeout = %v, want %d", ha, got, smartShutdownTimeoutSeconds)
+		}
+		if got := readReplicaClusterSpec(db, "a", primary, nil)["smartShutdownTimeout"]; got != smartShutdownTimeoutSeconds {
+			t.Errorf("HA %v: read replica smartShutdownTimeout = %v, want %d", ha, got, smartShutdownTimeoutSeconds)
+		}
+	}
+}
+
 // TestPrimaryClusterServesNoReadService (w6/m1094): no Service reaches an HA
 // standby, as on Render. The primary Cluster keeps its private host and
 // disables CNPG's `-ro` (the standby) and `-r` (any instance), whether or not
@@ -69,15 +95,17 @@ func TestPrimaryClusterServesNoReadService(t *testing.T) {
 	}
 }
 
-// TestExistingHAClusterAdoptsFailoverDelayInPlace (w6/m1094): an HA Cluster
-// projected before the delay, holding CNPG's defaulted failoverDelay 0 and
-// its default read Services, takes the delay and drops the Services on the
-// next pass without a Pod roll. A second pass writes nothing, and turning HA
-// off withdraws the delay so CNPG's default applies again.
+// TestExistingHAClusterAdoptsFailoverDelayInPlace (w6/m1094, w6/288): an HA
+// Cluster projected before the delay, holding CNPG's defaulted failoverDelay 0,
+// smartShutdownTimeout 180 and its default read Services, takes the delay and
+// the shorter smart shutdown and drops the Services on the next pass without a
+// Pod roll. A second pass writes nothing, and turning HA off withdraws the
+// delay so CNPG's default applies again, and keeps the smart shutdown.
 func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	ha := cnpgClusterSpec(failoverClusterParams(t, true))
 	before := runtime.DeepCopyJSONValue(ha).(map[string]any)
 	delete(before, "failoverDelay")
+	delete(before, "smartShutdownTimeout")
 	unstructured.RemoveNestedField(before, "managed", "services", "disabledDefaultServices")
 
 	cluster := &unstructured.Unstructured{Object: map[string]any{}}
@@ -89,8 +117,11 @@ func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	if err := unstructured.SetNestedField(cluster.Object, int64(0), "spec", "failoverDelay"); err != nil {
 		t.Fatal(err)
 	}
+	if err := unstructured.SetNestedField(cluster.Object, int64(180), "spec", "smartShutdownTimeout"); err != nil {
+		t.Fatal(err)
+	}
 	if clusterPodsRoll(cluster, ha, false, "") {
-		t.Fatal("the delay and the disabled Services were treated as a Pod roll")
+		t.Fatal("the delay, the smart shutdown and the disabled Services were treated as a Pod roll")
 	}
 
 	if err := projectUnstructuredSpec(cluster, ha); err != nil {
@@ -98,6 +129,9 @@ func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	}
 	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "failoverDelay"); got != haFailoverDelaySeconds {
 		t.Fatalf("live failoverDelay = %d, want %d", got, haFailoverDelaySeconds)
+	}
+	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "smartShutdownTimeout"); got != smartShutdownTimeoutSeconds {
+		t.Fatalf("live smartShutdownTimeout = %d, want %d", got, smartShutdownTimeoutSeconds)
 	}
 	if got, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "managed", "services", "disabledDefaultServices"); !reflect.DeepEqual(got, []string{"ro", "r"}) {
 		t.Fatalf("live disabledDefaultServices = %v, want [ro r]", got)
@@ -123,5 +157,8 @@ func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
 	}
 	if v, found, _ := unstructured.NestedFieldNoCopy(cluster.Object, "spec", "failoverDelay"); found {
 		t.Fatalf("turning HA off left failoverDelay = %v, want it withdrawn", v)
+	}
+	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "smartShutdownTimeout"); got != smartShutdownTimeoutSeconds {
+		t.Fatalf("turning HA off left smartShutdownTimeout = %d, want %d", got, smartShutdownTimeoutSeconds)
 	}
 }
