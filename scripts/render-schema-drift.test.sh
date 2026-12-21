@@ -71,26 +71,29 @@ jq -r '.paths | to_entries[] | .key as $path | .value | keys[]
 sed -nE 's/^\| *`((GET|POST|PUT|PATCH|DELETE) [^`]+)` *\|.*/\1/p' "$client_ops" | sort -u >"$sandbox/ledger-operations"
 [[ -s "$sandbox/ledger-operations" ]] || { echo "FAIL: no operation rows in $client_ops" >&2; exit 1; }
 # The CLI's client sends one of its operations in oapi-codegen's own words
-# (verbatim from render-oss/cli v2.40.0), so the parser is held to the real shape.
-real_shape_operation="DELETE /sandboxes/{sandboxId}/ports/{port}"
+# (verbatim from render-oss/cli v2.44.0, 63b32e5557), so the parser is held to
+# the real shape: two path parameters and a query. It must stay a client-only
+# row, as the sandbox ports operation it replaced did until the pinned OpenAPI
+# published it.
+real_shape_operation="GET /objects/{ownerId}/{region}"
 grep -qxF "$real_shape_operation" "$sandbox/ledger-operations" || { echo "FAIL: $real_shape_operation has no row in $client_ops; pick another verbatim function" >&2; exit 1; }
 {
   sort -u "$sandbox/spec-operations" "$sandbox/ledger-operations" | grep -vxF "$real_shape_operation" | fake_client
   cat <<'GO'
-// NewHideSandboxPortRequest constructs an http.Request for the HideSandboxPort method
-func NewHideSandboxPortRequest(server string, sandboxId externalRef17.SandboxId, port int, params *HideSandboxPortParams) (*http.Request, error) {
+// NewListObjectsRequest constructs an http.Request for the ListObjects method
+func NewListObjectsRequest(server string, ownerId OwnerIdPathParam, region RegionPathParam, params *ListObjectsParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "sandboxId", sandboxId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ownerId", ownerId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "port", port, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "region", region, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +103,7 @@ func NewHideSandboxPortRequest(server string, sandboxId externalRef17.SandboxId,
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/sandboxes/%s/ports/%s", pathParam0, pathParam1)
+	operationPath := fmt.Sprintf("/objects/%s/%s", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -111,12 +114,29 @@ func NewHideSandboxPortRequest(server string, sandboxId externalRef17.SandboxId,
 	}
 
 	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
 		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
-		if params.OwnerId != nil {
+		if params.Cursor != nil {
 
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ownerId", *params.OwnerId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -132,7 +152,7 @@ func NewHideSandboxPortRequest(server string, sandboxId externalRef17.SandboxId,
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
