@@ -4,8 +4,16 @@
 // consumers read through resourceDecision/isExecutable, which fail closed on
 // any mismatch. Snapshots refresh on the m139 access generation: a new
 // identity/workspace/access generation must never gate on stale decisions.
+//
+// Freshness (the grants' 30s window, capability-policy): a snapshot is
+// stamped when its answer lands and read only while fresh. The hook re-asks
+// 5s BEFORE expiry and keeps returning the last fresh snapshot while that
+// same-binding re-ask is in flight, so a healthy answer never flickers; a
+// failed re-ask goes unavailable only once the window has passed. A
+// generation, workspace, or resource change rebinds at once — the previous
+// snapshot never gates the new target, not even briefly.
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import type { DocumentNode } from "graphql";
 import {
@@ -16,7 +24,9 @@ import {
 } from "@/generated-graphql";
 import { useCapabilities } from "../capabilities-provider";
 import { useWorkspace } from "../../workspaces/workspace-provider";
+import { CAPABILITY_FRESHNESS_MS } from "../capability-policy";
 import {
+  resourceSnapshotIsFresh,
   toResourceSnapshot,
   type ResourceActionSnapshot,
 } from "../resource-actions";
@@ -37,6 +47,38 @@ type RawRow = {
   precondition?: string | null;
 };
 
+// Re-ask this long before the freshness window lapses (the grants provider
+// polls at FRESHNESS-5s the same way), leaving a round-trip of slack.
+const RENEW_BEFORE_EXPIRY_MS = 5_000;
+const RETRY_AFTER_FAILURE_MS = 5_000;
+
+function rowsToSnapshot(
+  workspaceId: string,
+  resourceId: string,
+  rows: readonly RawRow[],
+  receivedAt: number,
+): ResourceActionSnapshot {
+  return toResourceSnapshot(
+    workspaceId,
+    resourceId,
+    rows.flatMap((row) =>
+      row.action && row.outcome
+        ? [
+            {
+              action: row.action,
+              outcome: row.outcome,
+              reason: row.reason ?? null,
+              precondition: row.precondition ?? null,
+            },
+          ]
+        : [],
+    ),
+    receivedAt,
+  );
+}
+
+type BoundSnapshot = { key: string; snapshot: ResourceActionSnapshot };
+
 function useProjection(
   document: DocumentNode,
   variables: Record<string, string>,
@@ -54,10 +96,21 @@ function useProjection(
     notifyOnNetworkStatusChange: true,
   });
 
+  // The binding this screen's decisions answer for: access generation,
+  // workspace, and resource. Any change invalidates the bound snapshot.
+  const generation = capabilities.generation;
+  const key = `${generation}|${workspaceId ?? ""}|${resourceId ?? ""}`;
+  const [bound, setBound] = useState<BoundSnapshot | null>(null);
+  const [clock, setClock] = useState(Date.now);
+  const boundRef = useRef<BoundSnapshot | null>(null);
+  boundRef.current = bound;
+  const variablesRef = useRef(variables);
+  variablesRef.current = variables;
+  const [renewals, setRenewals] = useState(0);
+
   // m139 dispatch gate: access/identity/workspace transitions invalidate
   // every projected decision. Refetch for the new generation; the snapshot
   // below stays bound to the previous workspace until the fresh answer lands.
-  const generation = capabilities.generation;
   useEffect(() => {
     if (workspaceId !== null && resourceId !== null) {
       void query.refetch(variables).catch(() => undefined);
@@ -70,42 +123,84 @@ function useProjection(
       await query.refetch(variables);
     } catch {
       // Fail closed: a failed recheck leaves the previous snapshot in place
-      // for display, but callers refresh alongside their data queries, so the
-      // next render re-derives from current server state regardless.
+      // for display until its freshness window lapses, then unavailable.
     }
   };
+
+  // Stamp the bound snapshot when an answer lands: not loading, rows present,
+  // and not a failed re-ask against an existing bound snapshot (that would
+  // repaint the old answer as fresh). A first partial answer (errorPolicy
+  // "all" rows beside an error) stamps, as the render below readies it.
+  const rows = select(query.data);
+  const stampReady = !query.loading && rows !== undefined && rows !== null;
+  useEffect(() => {
+    if (!stampReady || workspaceId === null || resourceId === null) return;
+    if (query.error && boundRef.current?.key === key) return;
+    const receivedAt = Date.now();
+    boundRef.current = {
+      key,
+      snapshot: rowsToSnapshot(workspaceId, resourceId, rows, receivedAt),
+    };
+    setBound(boundRef.current);
+    setClock(receivedAt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stampReady, query.loading, query.error, query.data, key]);
+
+  // Renew before expiry, on the bound snapshot's own clock. A failed re-ask
+  // retries after a pause; the freshness gate goes unavailable only when the
+  // window itself has passed without a successful answer.
+  const live = bound?.key === key ? bound.snapshot : null;
+  useEffect(() => {
+    if (!live || workspaceId === null || resourceId === null) return;
+    const delay = Math.max(
+      RETRY_AFTER_FAILURE_MS,
+      live.receivedAt +
+        (CAPABILITY_FRESHNESS_MS - RENEW_BEFORE_EXPIRY_MS) -
+        Date.now(),
+    );
+    const timer = setTimeout(() => {
+      void query
+        .refetch(variablesRef.current)
+        .catch(() => undefined)
+        .finally(() => setRenewals((n) => n + 1));
+    }, delay);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, key, renewals]);
+
+  // Flip to the expiry render even when nothing else re-renders (the grants
+  // provider's clock, same shape): at receivedAt+FRESHNESS the bound answer
+  // stops gating and the stale branch below answers unavailable.
+  useEffect(() => {
+    if (!live) return;
+    const timeout = setTimeout(
+      () => setClock(Date.now()),
+      Math.max(0, live.receivedAt + CAPABILITY_FRESHNESS_MS - Date.now()),
+    );
+    return () => clearTimeout(timeout);
+  }, [live]);
+
   if (workspaceId === null || resourceId === null)
     return { status: "checking", refresh };
+  // A fresh bound snapshot answers even while a same-binding re-ask is in
+  // flight (query.loading): the last confirmed answer stays on screen, as
+  // the grants provider keeps its poll answer. Only a binding change (new
+  // generation/workspace/resource) drops to checking below.
+  if (live && resourceSnapshotIsFresh(live, clock))
+    return { status: "ready", refresh, snapshot: live };
   // Only a completed response for the CURRENT variables binds. Cached rows
   // from a previous target (or a previous workspace) in flight must never
   // gate this target's controls — fail closed until the fresh answer lands.
   if (query.loading) return { status: "checking", refresh };
-  if (query.error && select(query.data) === undefined) {
+  if (query.error && rows === undefined)
     return { status: "unavailable", refresh };
-  }
-  const rows = select(query.data);
-  if (rows) {
-    return {
-      status: "ready",
-      refresh,
-      snapshot: toResourceSnapshot(
-        workspaceId,
-        resourceId,
-        rows.flatMap((row) =>
-          row.action && row.outcome
-            ? [
-                {
-                  action: row.action,
-                  outcome: row.outcome,
-                  reason: row.reason ?? null,
-                  precondition: row.precondition ?? null,
-                },
-              ]
-            : [],
-        ),
-      ),
-    };
-  }
+  // The bound answer went stale and the re-ask did not renew it: past the
+  // window a failed recheck is unavailable, never the old snapshot.
+  if (live) return { status: "unavailable", refresh };
+  // A completed answer with no bound snapshot yet stamps in the effect above
+  // on this same commit and reads ready next render; checking until then is
+  // the same first-load frame loading just showed.
+  if (rows) return { status: "checking", refresh };
   if (query.error) return { status: "unavailable", refresh };
   return { status: "checking", refresh };
 }

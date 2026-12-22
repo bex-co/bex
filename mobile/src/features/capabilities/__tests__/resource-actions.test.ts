@@ -1,13 +1,17 @@
 import {
+  blockedPrecondition,
   blockedReasonKey,
   decisionDenied,
   decisionReady,
+  isExecutable,
   presentAction,
   resourceDecision,
+  resourceSnapshotIsFresh,
   toResourceSnapshot,
   type ResourceActionId,
   type ResourceActionSnapshot,
 } from "../resource-actions";
+import { CAPABILITY_FRESHNESS_MS } from "../capability-policy";
 
 const snapshot = (
   decisions: {
@@ -50,6 +54,52 @@ describe("resource-action policy (w6/m141/t001)", () => {
     // Absent actions are never ready.
     expect(decide(state, "rollback")).toBe(null);
     expect(decisionReady(decide(state, "rollback"))).toBe(false);
+  });
+
+  it("fails closed on a stale snapshot, as grants do (ADR087)", () => {
+    const receivedAt = 1_000_000;
+    const state = toResourceSnapshot(
+      "tea-a",
+      "srv-one",
+      [
+        {
+          action: "restart",
+          outcome: "allowed",
+          reason: null,
+          precondition: null,
+        },
+        {
+          action: "resume",
+          outcome: "allowed",
+          reason: null,
+          precondition: "free_hours_exhausted",
+        },
+      ],
+      receivedAt,
+    );
+    const freshNow = receivedAt + CAPABILITY_FRESHNESS_MS - 1;
+    const staleNow = receivedAt + CAPABILITY_FRESHNESS_MS;
+    expect(resourceSnapshotIsFresh(state, freshNow)).toBe(true);
+    expect(resourceSnapshotIsFresh(state, staleNow)).toBe(false);
+    // A receipt time in the future is not fresh either.
+    expect(resourceSnapshotIsFresh(state, receivedAt - 1)).toBe(false);
+    expect(
+      resourceDecision(state, "tea-a", "srv-one", "restart", freshNow),
+    ).not.toBe(null);
+    expect(
+      resourceDecision(state, "tea-a", "srv-one", "restart", staleNow),
+    ).toBe(null);
+    expect(isExecutable(state, "tea-a", "srv-one", "restart", staleNow)).toBe(
+      false,
+    );
+    expect(
+      blockedPrecondition(state, "tea-a", "srv-one", "resume", staleNow),
+    ).toBe("");
+    expect(
+      presentAction(
+        resourceDecision(state, "tea-a", "srv-one", "restart", staleNow),
+      ),
+    ).toEqual({ kind: "hidden" });
   });
 
   it("never reuses a decision for another resource or workspace", () => {

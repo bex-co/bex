@@ -8,6 +8,8 @@
 // whose own guards still run at dispatch. A snapshot never substitutes for the
 // verb's live check.
 
+import { CAPABILITY_FRESHNESS_MS } from "./capability-policy";
+
 export const RESOURCE_ACTION_IDS = [
   "restart",
   "suspend",
@@ -129,16 +131,34 @@ export function toResourceSnapshot(
   return { workspaceId, resourceId, receivedAt, decisions };
 }
 
+// resourceSnapshotIsFresh is the same receipt-time window grants enforce
+// (capability-policy snapshotIsFresh): a snapshot older than
+// CAPABILITY_FRESHNESS_MS — or stamped in the future by a rolled-back clock —
+// answers nothing. The hook re-asks before expiry so a healthy answer never
+// lapses; only a failed re-ask past the window reads stale.
+export function resourceSnapshotIsFresh(
+  snapshot: ResourceActionSnapshot,
+  now = Date.now(),
+): boolean {
+  return (
+    now >= snapshot.receivedAt &&
+    now - snapshot.receivedAt < CAPABILITY_FRESHNESS_MS
+  );
+}
+
 // resourceDecision is the ONLY read: a decision for this exact
-// workspace+resource+action, or null. A snapshot from another workspace, for
-// another resource, or without this action answers nothing — fail closed.
+// workspace+resource+action from a fresh snapshot, or null. A snapshot from
+// another workspace, for another resource, without this action, or past its
+// freshness window answers nothing — fail closed.
 export function resourceDecision(
   snapshot: ResourceActionSnapshot | null,
   workspaceId: string | null,
   resourceId: string,
   action: ResourceActionId,
+  now = Date.now(),
 ): ResourceActionDecision | null {
   if (!snapshot || workspaceId === null) return null;
+  if (!resourceSnapshotIsFresh(snapshot, now)) return null;
   if (snapshot.workspaceId !== workspaceId) return null;
   if (snapshot.resourceId !== resourceId) return null;
   return snapshot.decisions[action] ?? null;
@@ -164,6 +184,7 @@ export function isExecutable(
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): boolean {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return false;
@@ -175,6 +196,7 @@ export function isExecutable(
       workspaceId,
       resourceId,
       action as ResourceActionId,
+      now,
     ),
   );
 }
@@ -188,6 +210,7 @@ export function blockedPrecondition(
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): "" | (typeof RESOURCE_PRECONDITIONS)[number] {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return "";
@@ -198,6 +221,7 @@ export function blockedPrecondition(
     workspaceId,
     resourceId,
     action as ResourceActionId,
+    now,
   );
   return decision !== null && decision.outcome === "allowed"
     ? decision.precondition
