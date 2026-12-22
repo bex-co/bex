@@ -17,6 +17,7 @@ limitations under the License.
 package envgroups
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -61,11 +62,13 @@ type moveEnvGroupArgs struct {
 	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"target Environment id; omit to move to workspace scope"`
 }
 
+// cloneEnvGroupArgs names the destination apart from workspaceId, which binds
+// the call to the source group's workspace before the handler runs.
 type cloneEnvGroupArgs struct {
-	ID            string `json:"id" jsonschema:"source env group id (evg-...)"`
-	Name          string `json:"name" jsonschema:"new group name"`
-	OwnerID       string `json:"ownerId,omitempty" jsonschema:"optional authorized target workspace id; defaults to the active workspace"`
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"optional target Environment id"`
+	ID                string `json:"id" jsonschema:"source env group id (evg-...)"`
+	Name              string `json:"name" jsonschema:"new group name"`
+	TargetWorkspaceID string `json:"targetWorkspaceId,omitempty" jsonschema:"optional destination workspace id (tea-...) you can create env groups in; omit to clone into the source group's workspace. workspaceId names the source group's workspace"`
+	EnvironmentID     string `json:"environmentId,omitempty" jsonschema:"optional Environment id in the destination workspace"`
 }
 
 type setEnvGroupVarsArgs struct {
@@ -246,14 +249,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "clone_env_group",
 		Title:       "Clone environment group",
-		Description: "Clone variables and secret files server-side into a new group in the selected workspace without copying service links or returning values.",
+		Description: "Clone variables and secret files server-side into a new group in the same workspace, or in targetWorkspaceId, without copying service links or returning values.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
-		ownerID := in.OwnerID
-		if ownerID == "" {
-			ownerID = core.NamedWorkspace(ctx)
-		}
 		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CloneEnvGroup(ctx, in.ID, CloneEnvGroupRequest{
-			Name: in.Name, OwnerID: ownerID, EnvironmentID: in.EnvironmentID,
+			Name: in.Name, OwnerID: cmp.Or(in.TargetWorkspaceID, core.NamedWorkspace(ctx)), EnvironmentID: in.EnvironmentID,
 		})))
 	})
 

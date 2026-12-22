@@ -233,7 +233,7 @@ func toolStringArgs(schema any) []string {
 	var out []string
 	for name, p := range props {
 		switch name {
-		case "workspaceId", "ownerId", "ownerID":
+		case "workspaceId", "ownerId", "ownerID", "targetWorkspaceId":
 			continue
 		}
 		if pm, ok := p.(map[string]any); ok && pm["type"] == "string" {
