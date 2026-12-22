@@ -1,6 +1,6 @@
 # w1 · m1202 — A standby drops a primary whose node died while the standby was still connecting, so CloudNativePG promotes it with nobody's help
 
-**Worker:** worker1 **Goal:** the `primary_conninfo` CloudNativePG writes for every standby carries TCP keepalives, so a WAL receiver whose primary's node is gone ends within about 10 s at every stage of its connection, and the failover that waits for it goes ahead. **Status:** in progress (t001–t004 done)
+**Worker:** worker1 **Goal:** the `primary_conninfo` CloudNativePG writes for every standby carries TCP keepalives, so a WAL receiver whose primary's node is gone ends within about 10 s at every stage of its connection, and the failover that waits for it goes ahead. **Status:** done (2026-12-22 UTC)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | [t002](done/t002.md) | Patch 0006: the instance manager writes keepalives into `primary_conninfo`, and into no connection its own Go code opens — **DONE** | 1h | — |
 | [t003](done/t003.md) | Drill on a local multi-node cluster: the stall on `bex.7`, then an unaided promotion on the patched build — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | Publish build `bex.8`, qualify it as a candidate on both architectures, and pin it — **DONE** | 45m | t003 |
-| [t005](t005.md) | Production: every standby streams with keepalives, with no PostgreSQL restart | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t001, t005 |
-| [t007](t007.md) | Test coverage | 20m | t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t005](done/t005.md) | Production: every standby streams with keepalives, with no PostgreSQL restart — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t001, t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~4h50m**.
 
@@ -51,12 +51,12 @@ Total: **8 tasks, ~4h50m**.
 
 - **Keepalives in `primary_conninfo`, from bex's CloudNativePG build.** `primary_conninfo` is a fixed parameter a Cluster cannot set, and `STANDBY_TCP_USER_TIMEOUT` sets only the timeout that already fails to fire. A `net.ipv4.tcp_keepalive_time` pod sysctl through `spec.podSecurityContext` would also work, but it changes the Pod spec and so replaces every instance's Pod.
 - **Written where the file is written, not in `GetPrimaryConnInfo`.** That function also feeds the manager's Go connections (`PrimaryConnectionPool`, `WaitForPrimaryAvailable`, the WAL archive check). `keepalives_idle` is a libpq keyword and not a server setting: pgx sends keywords it does not know to the server as settings, which refuses the connection (`tcp_user_timeout` passes only because PostgreSQL has a setting of that name). `UpdateReplicaConfiguration` (`pkg/management/postgres/configuration.go:259`) is the one place standbys, designated primaries, joins, restores and demotions all go through.
-- **What this does not shorten.** A node whose processes are frozen while its kernel still answers acknowledges keepalives, so its receiver ends only once the node fence has powered the server off ([runbook](../../../docs/runbooks/node-fence.md)). The time CloudNativePG takes to start a failover is [w6/m1094](../../w6/blocked/m1094/README.md)'s question.
+- **What this does not shorten.** A node whose processes are frozen while its kernel still answers acknowledges keepalives, so its receiver ends only once the node fence has powered the server off ([runbook](../../../../docs/runbooks/node-fence.md)). The time CloudNativePG takes to start a failover is [w6/m1094](../../../w6/blocked/m1094/README.md)'s question.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w1/289](../done/289.md), filed from [w1/m700](../done/m700/README.md)'s production walk (§ Production outage during the walk, 2026-12-15).
-- **Goal linkage:** pillar 1 ([ADR008](../../../docs/ADR008-vision.md)). Sign-in and authorization sit on these databases, and tenant HA Postgres is sold as surviving the loss of its primary's node.
+- **Source:** promoted from inbox note [w1/289](../289.md), filed from [w1/m700](../m700/README.md)'s production walk (§ Production outage during the walk, 2026-12-15).
+- **Goal linkage:** pillar 1 ([ADR008](../../../../docs/ADR008-vision.md)). Sign-in and authorization sit on these databases, and tenant HA Postgres is sold as surviving the loss of its primary's node.
 - **Expected outcome:** losing the node under an HA primary costs the normal failover time and needs nobody.
 - **Why now:** the next platform node loss can take sign-in down until a person kills a process by hand, and three platform databases are exposed.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard field, semantic or error shape changes.
