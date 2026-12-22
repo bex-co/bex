@@ -171,6 +171,6 @@ Total: **8 tasks, ~4h40m**.
 
   - **Over the bar, with an item already:** w22/104 (on its mean and its share), w22/107 and w22/106. Their fixes reached production with pin `c7652b19a3c4` (2026-12-21T13:57Z; migrations 0429 and 0430 built their indexes at 14:02:14Z). So these rows are mostly the old SQL, and each item's own gate reads its new statement over 24 hours.
   - **No longer over the bar:** w22/105. Its old statement averaged 40.20 ms here (83.42 ms on 2026-12-15) and took 5.5% of the total. The item stays open for its own reading of the new statement.
-  - **Over the bar and filed now:** two statements outside the top 10, both on their mean. [w22/109](../../blocked/109.md) is the disk meter's cursor (`-7793574199392659468`, 185 calls, mean 52.45 ms). [w22/110](../../110.md) is the billing emitter's quarantine pass (`5634133943886528129`, 134 calls, mean 63.75 ms).
+  - **Over the bar and filed now:** two statements outside the top 10, both on their mean. [w22/109](../../blocked/109.md) is the disk meter's cursor (`-7793574199392659468`, 185 calls, mean 52.45 ms). [w22/110](../../blocked/110.md) is the billing emitter's quarantine pass (`5634133943886528129`, 134 calls, mean 63.75 ms).
   - **Set aside, not bex-api's:** 15 statements over 50 ms run once each by hand as `postgres` after the rebuild (the slowest is the `DO` block above, 19,686.5 ms), and the three `CREATE INDEX` statements of migrations 0429 and 0430 (65 to 86 ms, once each).
 - **Closed:** definition of done points 1 to 4 hold. Point 1 is t003's test, unchanged since 2026-12-15.
