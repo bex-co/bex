@@ -40,6 +40,15 @@
 #   * user and local-stack tokens (RENDER_API_KEY, BEX_API_TOKEN, CP_TOKEN, ...)
 #     are not production-class names and stay out of scope (w3/m472 t003).
 #
+# It also fails on any `--from-literal` outside a ConfigMap: `kubectl create
+# secret ... --from-literal=KEY=VALUE` puts the value in kubectl's argv, and
+# every value of a Secret is a secret, whatever its name (the disk-snapshot age
+# key went that way, 2026-12-22). Pass it as --from-file or --from-env-file
+# (mode 600), or as secret_manifest ... | kubectl apply -f -
+# (scripts/ops/lib/secret-install.sh). A ConfigMap on the same line passes, and
+# so do the two local-cluster harnesses, scripts/dev-env.sh and
+# scripts/mock-cluster.sh, whose Secrets hold random development values.
+#
 # Usage: bash scripts/secret-argv-validate.sh [<tree-ish>]
 #   no argument  the working tree's tracked files (CI, local runs)
 #   <tree-ish>   that commit's files; scripts/ship-gates.sh passes HEAD, so a
@@ -121,7 +130,25 @@ if [ -n "$minted" ]; then
   done < <(awk -F '\t' '{ if ($1 in v) v[$1] = v[$1] "|" $2; else v[$1] = $2 } END { for (f in v) print f "\t" v[f] }' <<< "$minted")
 fi
 hits="$(awk 'NF && !seen[$0]++' <<< "$hits")"
-[ -n "$hits" ] || exit 0
+# The flag with its argument, joined by = or a space; this file's own mentions have neither.
+literal="$(grep_sh '--from-literal(=|[[:space:]]+["$A-Za-z0-9_])' '*.sh' \
+  ':(exclude)scripts/dev-env.sh' ':(exclude)scripts/mock-cluster.sh' |
+  awk '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); if (text !~ /configmap/) print }')"
+[ -n "$hits" ] || [ -n "$literal" ] || exit 0
+
+if [ -n "$literal" ]; then
+  echo "FAIL: a Secret value is passed to kubectl as --from-literal, where ps shows it to every local user:" >&2
+  printf '%s\n' "$literal" | cut -c1-200 | sed 's/^/  /' >&2
+  cat >&2 << 'EOF'
+
+Pass it as a file instead: --from-file=KEY=<a file in a 0700 directory>, or
+--from-env-file=<a mode-600 file>, or build the manifest with
+  source scripts/ops/lib/secret-install.sh
+  secret_manifest <namespace> <name> Opaque KEY "$value" | kubectl apply -f -
+EOF
+  [ -n "$hits" ] || exit 1
+  echo >&2
+fi
 
 echo "FAIL: a production credential is passed on a command line, where ps shows it to every local user:" >&2
 printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/  /' >&2

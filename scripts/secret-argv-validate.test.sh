@@ -22,6 +22,7 @@ bao='BAO_ROOT''_TOKEN'
 s3='TF_STATE_SECRET''_KEY'
 boot='BEX_BOOTSTRAP_CLIENT''_SECRET'
 mint='bex_hydra_token''_request'
+fl='--from-''literal'
 
 repo="$work/repo"
 mkdir -p "$repo/scripts/lib" "$repo/scripts/ops/lib"
@@ -60,6 +61,16 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
 printf 'curl -H "Authorization: Bearer $boot_bearer" http://localhost\n' > "$repo/scripts/other.sh"
 # The helper is the one place allowed to build the header, whatever it names.
 printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/ops/lib/curl-auth.sh"
+# A Secret value as a file, a ConfigMap's --from-literal, and the two local-cluster
+# harnesses' random development Secrets all pass.
+{
+  printf 'kubectl create secret generic s --from-file=private="$dir/private" --dry-run=client -o yaml\n'
+  printf 'kubectl create secret generic s --from-env-file="$env_file" --dry-run=client -o yaml\n'
+  printf 'kubectl -n "$ns" create configmap bex-ssh %s=host="$host" --dry-run=client -o yaml\n' "$fl"
+} > "$repo/scripts/kube-clean.sh"
+printf 'kubectl create secret generic kratos %s=dsn="$(dsn)" \\\n  %s=cookie="$(openssl rand -hex 16)"\n' "$fl" "$fl" \
+  > "$repo/scripts/dev-env.sh"
+printf 'kubectl create secret generic bex %s=token="$token"\n' "$fl" > "$repo/scripts/mock-cluster.sh"
 git -C "$repo" add -A
 git -C "$repo" commit -qm clean
 
@@ -128,6 +139,16 @@ expect_hit "a minted bearer sent in -H" \
 expect_hit "a minted bearer sent in -H above the mint" \
   "$(printf 'curl -H "Authorization: Bearer ${T}" "$api"\nT="$({ %s %s bex-bootstrap "$url" || true; } | jq -r .access_token)"' "$mint" "$boot")"
 
+# Any Secret value as --from-literal, whatever its name: the pre-2026-12-22
+# disk-snapshot-secret.sh age key (continued lines), seal-secret.sh's argument
+# array, and the space-separated form.
+expect_hit "a Secret value as a literal flag on a continued line" \
+  "$(printf '"${KUBE[@]}" -n "$ns" create secret generic disk-age \\\n  %s=private="$private" \\\n  --dry-run=client -o yaml' "$fl")" 4
+expect_hit "a Secret value as a literal flag in an argument array" \
+  "$(printf 'args+=(%s="$kv")' "$fl")"
+expect_hit "a Secret value as a literal flag and a separate argument" \
+  "$(printf 'kubectl create secret generic s %s key="$value"' "$fl")"
+
 # With a tree-ish, only that commit decides: an uncommitted violation does not
 # fail HEAD, a committed one does even after the working tree is fixed.
 printf 'curl -H "Authorization: Bearer $%s" x\n' "$hc" > "$repo/scripts/late.sh"
@@ -150,4 +171,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument"
+echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument, and a Secret value as kubectl --from-literal"

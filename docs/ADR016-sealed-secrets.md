@@ -33,12 +33,12 @@ The static, bex-operated credentials the deploy workflows currently create imper
 
 ```sh
 # encrypt one credential against the LIVE cluster's controller and commit the result
-scripts/seal-secret.sh default hetzner hcloud="$HCLOUD_TOKEN" \
+scripts/seal-secret.sh default hetzner --env hcloud=HCLOUD_TOKEN \
   > deploy/gitops/base/sealed/hetzner.sealedsecret.yaml
 git add deploy/gitops/base/sealed/hetzner.sealedsecret.yaml   # the plaintext is never on disk
 ```
 
-`scripts/seal-secret.sh` builds an ephemeral Secret with `kubectl … --dry-run=client` and pipes it straight into `kubeseal` — the plaintext value never touches disk or logs. Add the sealed manifest to the gitops base (a `sealed/` kustomize child) and drop the corresponding imperative `kubectl create secret` step from the workflow. A SealedSecret is **cluster-specific**: re-seal after a controller key rotation or a from-scratch cluster rebuild.
+`scripts/seal-secret.sh` builds the Secret in the shell (`scripts/ops/lib/secret-install.sh`) and pipes it straight into `kubeseal` — the plaintext value never touches disk, logs or a command line, provided it comes in as `--env KEY=VAR` (read from the environment variable `VAR`) rather than as a `KEY=VALUE` argument, which `ps` shows to every local user. Add the sealed manifest to the gitops base (a `sealed/` kustomize child) and drop the corresponding imperative `kubectl create secret` step from the workflow. A SealedSecret is **cluster-specific**: re-seal after a controller key rotation or a from-scratch cluster rebuild.
 
 ## Disaster recovery — back up the sealing key
 

@@ -841,10 +841,10 @@ The receiver is an **email** on the SendGrid relay bex already runs (the w4/m12 
 ```sh
 # imperative (the SendGrid API key already under .env / GH-secrets custody):
 kubectl create secret generic alertmanager-smtp -n monitoring \
-  --from-literal=smtp-password="$BEX_SMTP_PASSWORD"
+  --from-file=smtp-password=<(printf '%s' "$BEX_SMTP_PASSWORD")   # off kubectl's argv
 
 # or seal it into a committable SealedSecret (docs/ADR016-sealed-secrets.md):
-scripts/seal-secret.sh monitoring alertmanager-smtp smtp-password="$BEX_SMTP_PASSWORD" \
+scripts/seal-secret.sh monitoring alertmanager-smtp --env smtp-password=BEX_SMTP_PASSWORD \
   > deploy/gitops/base/sealed/alertmanager-smtp.sealedsecret.yaml  # then add to base kustomization
 ```
 

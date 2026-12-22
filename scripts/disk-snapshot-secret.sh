@@ -276,15 +276,18 @@ ensure_age_keypair() {
   # and handing the whole file to the restore Job fails with "parse identity:
   # malformed secret key: mixed case" — the comments are the mixed case. Found
   # by the w1/m87/t004 drill, after a snapshot had already been taken.
+  # The key goes to kubectl as a file in the 0700 directory, never as a
+  # --from-literal argument, which every local user could read with ps.
   local private
   private="$(grep -o 'AGE-SECRET-KEY-[A-Z0-9]*' "$keyfile" | head -1)"
   [ -n "$private" ] || { echo "error: could not read the generated private key" >&2; exit 1; }
+  printf '%s' "$private" >"$keydir/private"
+  unset private
   for ns in "$namespace" "$apps_namespace" $(tenant_namespaces); do
     "${KUBE[@]}" -n "$ns" create secret generic "$age_secret_name" \
-      --from-literal=private="$private" \
+      --from-file=private="$keydir/private" \
       --dry-run=client -o yaml | "${KUBE[@]}" apply -f - >/dev/null
   done
-  unset private
   rm -rf "$keydir"
   trap - EXIT
   echo "installed $namespace/$age_secret_name (private half never printed)"
