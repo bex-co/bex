@@ -95,7 +95,8 @@ func TestBlueprintSyncWatchPG(t *testing.T) {
 	}
 	t.Cleanup(other.Close)
 	var access watchAccess
-	reader := &Service{Base: &core.Base{Workspace: writer.Workspace, Authz: &access}, Blueprints: store.NewPGStore(other)}
+	routed := make(chan store.BlueprintSyncChange, 64)
+	reader := &Service{Base: &core.Base{Workspace: writer.Workspace, Authz: &access}, Blueprints: routedSyncStore{store.NewPGStore(other), routed}}
 	mux := http.NewServeMux()
 	reader.RegisterREST(mux)
 	who, _ := core.IdentityFrom(ctx)
@@ -183,6 +184,11 @@ func TestBlueprintSyncWatchPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectBlueprintRefresh(t, history)
+	// Approval writes several rows, so that refresh can be a leftover of its
+	// own. Open the run's stream only once the run's admission has been routed:
+	// a later hint would leave the stream one refresh behind to the end, and
+	// the leftover would read as an update sent after access was lost.
+	awaitRouted(t, routed, run.ID)
 	progress := openBlueprintWatch(t, url+"&syncId="+ids.BlueprintSyncPublicID(run.ID))
 	if err := st.RecordBlueprintSyncPlan(ctx, run.ID, []byte(`[{"operation":"create","kind":"service","name":"first"},{"operation":"create","kind":"service","name":"second"}]`)); err != nil {
 		t.Fatal(err)
@@ -222,6 +228,37 @@ func TestBlueprintSyncWatchPG(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("watch didn't close on revocation")
+	}
+}
+
+// routedSyncStore reports each change once the reader's streams have it.
+type routedSyncStore struct {
+	*store.PGStore
+	routed chan<- store.BlueprintSyncChange
+}
+
+func (s routedSyncStore) ListenBlueprintSyncs(ctx context.Context, notify func(store.BlueprintSyncChange)) {
+	s.PGStore.ListenBlueprintSyncs(ctx, func(c store.BlueprintSyncChange) {
+		notify(c)
+		select {
+		case s.routed <- c:
+		case <-ctx.Done():
+		}
+	})
+}
+
+func awaitRouted(t *testing.T, routed <-chan store.BlueprintSyncChange, syncID string) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case c := <-routed:
+			if c.SyncID == syncID {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no change routed for %s", syncID)
+		}
 	}
 }
 
