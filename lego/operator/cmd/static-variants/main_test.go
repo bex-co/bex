@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/andybalholm/brotli"
@@ -354,7 +355,12 @@ func TestTheStepStopsCleanlyAtItsTimeBudget(t *testing.T) {
 func TestTheStepWritesNoManifestItCannotBeSureOf(t *testing.T) {
 	t.Run("a path that is not UTF-8", func(t *testing.T) {
 		d := newDirs(t)
-		writeFile(t, d.site, "caf\xe9.html", []byte("menu"))
+		// APFS (macOS) refuses the name, so no site built there holds one.
+		if err := os.WriteFile(filepath.Join(d.site, "caf\xe9.html"), []byte("menu"), 0o644); errors.Is(err, syscall.EILSEQ) {
+			t.Skip("this filesystem refuses a name that is not UTF-8")
+		} else if err != nil {
+			t.Fatal(err)
+		}
 		writeFile(t, d.site, "large.json", compressible(threshold+1))
 		if printed := d.runStep(t); printed != "" {
 			t.Errorf("the step printed %q, want nothing", printed)

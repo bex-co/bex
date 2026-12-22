@@ -476,8 +476,15 @@ func TestTheIndexChargeCoversItsMemory(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			c := newCache(1 << 30)
 			if mode == "filed" {
-				var err error
-				if c, err = newDiskCache(t.TempDir(), 1<<30, 1<<30); err != nil {
+				// A filed entry holds its file's path, which fileEntryOverhead
+				// charges at the length production's /var/cache/bex-static
+				// gives it; macOS's t.TempDir() is over twice as long.
+				dir, err := os.MkdirTemp("/tmp", "bex-static")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.RemoveAll(dir) })
+				if c, err = newDiskCache(dir, 1<<30, 1<<30); err != nil {
 					t.Fatal(err)
 				}
 			}
