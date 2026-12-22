@@ -427,7 +427,7 @@ func TestCronContainerStartEstimateMatchesAcrossRESTGraphQLAndMCP(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer cs.Close()
-	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_usage"})
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_usage", Arguments: map[string]any{"includeZeroCostDeleted": true}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP get_usage: err=%v result=%+v", err, result)
 	}

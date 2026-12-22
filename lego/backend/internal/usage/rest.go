@@ -56,7 +56,8 @@ type usageServiceEntry struct {
 }
 
 // usageResponse is the shared JSON envelope for GET /v1/usage and the MCP
-// get_usage tool — both surfaces answer identical JSON so diffing is trivial.
+// get_usage tool, which leaves zero-cost deleted resources out unless asked
+// (mcpUsageResponse).
 type usageResponse struct {
 	WorkspaceID   string                `json:"workspaceId"`
 	Period        string                `json:"period"` // "YYYY-MM"

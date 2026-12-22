@@ -540,6 +540,10 @@ The `usage` query is workspace-scoped — no `resourceId` argument needed. `peri
 
 `period` is optional (defaults to current month). Returns the same JSON envelope as REST.
 
+**Deleted resources that cost nothing (w34-routine/274, 2026-12-22).** A workspace that creates and deletes resources all month keeps a line for each, and on `bex-canary` 96% of a 1.5 MB answer was such lines. `get_usage` therefore leaves a deleted resource whose `costUsd` is `0.00` (or that has no line in the estimate) out of `services` and `estimatedCost.resources`, and adds `omittedDeletedResources { count, rows }`: how many were left out, and their usage rows added up by kind, tier and `unbilled`, so the answer's rows still sum to the workspace's usage. `includeZeroCostDeleted: true` lists them. Live resources, charged ones, and those bex cannot confirm are deleted are always listed. Totals, meters, included usage and `billing` are computed from every row first and do not change. REST and GraphQL keep every line, because their clients add the rows up.
+
+On all three surfaces a read lists only its own workspace's services, build sources, Postgres databases and Key Value instances to name the lines; only the metering loop lists the whole fleet.
+
 ## Authorization
 
 The `MonthToDate` verb checks `can_view` on the caller's workspace. A caller with no workspace relation is denied (HTTP 403 / GraphQL error / MCP error). A caller from another workspace cannot read a different workspace's data — the workspace is always resolved from the caller's own token.

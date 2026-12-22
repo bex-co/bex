@@ -879,7 +879,7 @@ func TestRetainedNamesAgreeAcrossAdapters(t *testing.T) {
 		t.Fatalf("MCP client connect: %v", err)
 	}
 	defer cs.Close()
-	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_usage"})
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_usage", Arguments: map[string]any{"includeZeroCostDeleted": true}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP get_usage: err=%v result=%+v", err, result)
 	}

@@ -61,6 +61,9 @@ type UsageStore interface {
 	ListApps(ctx context.Context) ([]store.App, error)
 	// Build source carriers (w2/m254): metered for their builds alone.
 	ListBuildSourceCarriers(ctx context.Context) ([]store.App, error)
+	// One workspace's services and carriers: a usage read names its own
+	// resources and lists nobody else's.
+	ListWorkspaceApps(ctx context.Context, tenantID string) ([]store.App, error)
 	// Deleted resources still owed their final hours (w4/m173).
 	ListRetiredUsageResources(ctx context.Context, since time.Time) ([]store.RetiredUsageResource, error)
 	PruneRetiredUsageResources(ctx context.Context, before time.Time) (int64, error)
@@ -562,43 +565,34 @@ func (s *Service) resolveServiceNames(ctx context.Context, tenantID string, svcs
 	if wanted[store.ResourceKindService] {
 		// A build source's builds bill under its own id (w2/m254), named
 		// like a service.
-		apps, err := s.Store.ListApps(ctx)
-		if err == nil {
-			var carriers []store.App
-			carriers, err = s.Store.ListBuildSourceCarriers(ctx)
-			apps = append(apps, carriers...)
-		}
+		apps, err := s.Store.ListWorkspaceApps(ctx, tenantID)
 		if err != nil {
 			log.Printf("usage: resolve names: list apps: %v", err)
 		} else {
 			known[store.ResourceKindService] = true
 			for _, app := range apps {
-				if app.TenantID == tenantID {
-					key := store.ResourceDisplayNameKey(store.ResourceKindService, app.ID)
-					live[key] = true
-					// The displayed name, not the immutable creation name: a
-					// renamed service bills under its current label, and
-					// recapturing app.Name here would overwrite the name
-					// SetAppDisplayName retained (w2/m96 t008 live finding).
-					names[key] = app.Name
-					if app.DisplayName != "" {
-						names[key] = app.DisplayName
-					}
+				key := store.ResourceDisplayNameKey(store.ResourceKindService, app.ID)
+				live[key] = true
+				// The displayed name, not the immutable creation name: a
+				// renamed service bills under its current label, and
+				// recapturing app.Name here would overwrite the name
+				// SetAppDisplayName retained (w2/m96 t008 live finding).
+				names[key] = app.Name
+				if app.DisplayName != "" {
+					names[key] = app.DisplayName
 				}
 			}
 		}
 	}
 	if s.Client != nil && (wanted[store.ResourceKindPostgres] || wanted[store.ResourceKindKeyValue]) {
-		if datastores, err := s.listDatastores(ctx); err != nil {
+		if datastores, err := s.listDatastores(ctx, client.MatchingLabels{core.LabelTenant: tenantID}); err != nil {
 			log.Printf("usage: resolve names: list datastores: %v", err)
 		} else {
 			known[store.ResourceKindPostgres], known[store.ResourceKindKeyValue] = true, true
 			for _, ds := range datastores {
-				if ds.TenantID == tenantID {
-					key := store.ResourceDisplayNameKey(ds.Kind, ds.ID)
-					live[key] = true
-					names[key] = ds.Display
-				}
+				key := store.ResourceDisplayNameKey(ds.Kind, ds.ID)
+				live[key] = true
+				names[key] = ds.Display
 			}
 		}
 	}
@@ -888,21 +882,22 @@ type datastoreEntry struct {
 	Through time.Time
 }
 
-// listDatastores returns all tenant-owned Database and KeyValue CRs via the k8s
-// client. Skips unlabeled CRs (not tenant-owned). Returns nil when the k8s
+// listDatastores returns the tenant-owned Database and KeyValue CRs opts select
+// (all of them without any) via the k8s client. Skips unlabeled CRs (not tenant-owned). Returns nil when the k8s
 // client is not wired.
 //
-// The lists are CLUSTER-WIDE: metering runs fleet-wide with no caller identity,
+// The lists are CLUSTER-WIDE, so a read for one workspace passes its tenant
+// label: metering runs fleet-wide with no caller identity,
 // and under ADR043 D8 each workspace's datastores sit in its own namespace, so
 // a namespace-scoped list would meter only the un-migrated ones — under-billing
 // silently, which is the worst failure mode this loop has.
-func (s *Service) listDatastores(ctx context.Context) ([]datastoreEntry, error) {
+func (s *Service) listDatastores(ctx context.Context, opts ...client.ListOption) ([]datastoreEntry, error) {
 	if s.Client == nil {
 		return nil, nil
 	}
 	var out []datastoreEntry
 	var dbs appv1alpha1.DatabaseList
-	if err := s.Client.List(ctx, &dbs); err != nil {
+	if err := s.Client.List(ctx, &dbs, opts...); err != nil {
 		return nil, fmt.Errorf("list databases: %w", err)
 	}
 	for _, d := range dbs.Items {
@@ -923,7 +918,7 @@ func (s *Service) listDatastores(ctx context.Context) ([]datastoreEntry, error) 
 		})
 	}
 	var kvs appv1alpha1.KeyValueList
-	if err := s.Client.List(ctx, &kvs); err != nil {
+	if err := s.Client.List(ctx, &kvs, opts...); err != nil {
 		return nil, fmt.Errorf("list keyvalues: %w", err)
 	}
 	for _, kv := range kvs.Items {

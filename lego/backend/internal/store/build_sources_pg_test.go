@@ -102,6 +102,17 @@ func TestBuildSourceCarrierRowsPG(t *testing.T) {
 	if !listedCarrier || listedService {
 		t.Errorf("ListBuildSourceCarriers carrier %v service %v, want only carriers", listedCarrier, listedService)
 	}
+	other, err := st.CreateWorkspace(ctx, "bsrc-other-"+stamp, store.PlanHobby, "bsrc-other-"+stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), other.ID) })
+	if _, err := st.CreateApp(ctx, store.App{TenantID: other.ID, Name: "web-" + stamp, Type: "web_service", Image: "nginx:1", Port: 10000, Replicas: 1, Tier: "starter"}); err != nil {
+		t.Fatal(err)
+	}
+	if own, err := st.ListWorkspaceApps(ctx, ws.ID); err != nil || len(own) != 2 || own[0].ID != carrier.ID || own[1].ID != web.ID {
+		t.Errorf("ListWorkspaceApps = %+v (err %v), want the workspace's carrier and service alone", own, err)
+	}
 	if n, err := st.CountBuildSourcesForTenant(ctx, ws.ID); err != nil || n != 1 {
 		t.Errorf("CountBuildSourcesForTenant = %d (err %v), want the one carrier", n, err)
 	}

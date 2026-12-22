@@ -427,6 +427,21 @@ func (m *memUsageStore) ListBuildSourceCarriers(context.Context) ([]store.App, e
 	return m.carriers, nil
 }
 
+func (m *memUsageStore) ListWorkspaceApps(_ context.Context, tenantID string) ([]store.App, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.appsErr != nil {
+		return nil, m.appsErr
+	}
+	var out []store.App
+	for _, app := range slices.Concat(m.apps, m.carriers) {
+		if app.TenantID == tenantID {
+			out = append(out, app)
+		}
+	}
+	return out, nil
+}
+
 func (m *memUsageStore) ListApps(_ context.Context) ([]store.App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

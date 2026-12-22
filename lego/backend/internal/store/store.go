@@ -1960,9 +1960,15 @@ func (s *PGStore) ListBuildSourceCarriers(ctx context.Context) ([]App, error) {
 	return s.listAppsWhere(ctx, buildSourcesOnly)
 }
 
-func (s *PGStore) listAppsWhere(ctx context.Context, where string) ([]App, error) {
+// ListWorkspaceApps lists one workspace's rows of both kinds, services and
+// build source carriers: everything of its that bills under an apps id.
+func (s *PGStore) ListWorkspaceApps(ctx context.Context, tenantID string) ([]App, error) {
+	return s.listAppsWhere(ctx, `a.tenant_id = $1`, tenantID)
+}
+
+func (s *PGStore) listAppsWhere(ctx context.Context, where string, args ...any) ([]App, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT `+appColumns+` FROM apps a WHERE `+where+` ORDER BY a.created_at`)
+		`SELECT `+appColumns+` FROM apps a WHERE `+where+` ORDER BY a.created_at`, args...)
 	if err != nil {
 		return nil, err
 	}

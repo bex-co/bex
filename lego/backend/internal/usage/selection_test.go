@@ -98,6 +98,11 @@ func (s countingUsageStore) ListApps(ctx context.Context) ([]store.App, error) {
 	return s.memUsageStore.ListApps(ctx)
 }
 
+func (s countingUsageStore) ListWorkspaceApps(ctx context.Context, ws string) ([]store.App, error) {
+	s.calls["workspaceApps"]++
+	return s.memUsageStore.ListWorkspaceApps(ctx, ws)
+}
+
 func (s countingUsageStore) ListBuildSourceCarriers(ctx context.Context) ([]store.App, error) {
 	s.calls["carriers"]++
 	return s.memUsageStore.ListBuildSourceCarriers(ctx)
@@ -129,7 +134,11 @@ type countingListClient struct {
 }
 
 func (c countingListClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	c.calls[strings.TrimPrefix(fmt.Sprintf("%T", list), "*v1alpha1.")]++
+	kind := strings.TrimPrefix(fmt.Sprintf("%T", list), "*v1alpha1.")
+	if selected := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector; selected == nil || selected.Empty() {
+		kind += " of every workspace"
+	}
+	c.calls[kind]++
 	return c.Client.List(ctx, list, opts...)
 }
 
@@ -223,7 +232,7 @@ func TestUsageReadDoesOnlyTheWorkItsFieldsNeed(t *testing.T) {
 		// Every shared piece of work once, asked for twice.
 		{"everything, twice", everySelection() + ` again: estimatedCost { totalUsd } more: billing { invoices { id } }`, map[string]int{
 			"rows": 1, "coverage": 1, "sandboxes": 1, "plan": 1, "stripe": 1, "domains": 1,
-			"apps": 1, "carriers": 1, "names": 1, "DatabaseList": 1, "KeyValueList": 1,
+			"workspaceApps": 1, "names": 1, "DatabaseList": 1, "KeyValueList": 1,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
