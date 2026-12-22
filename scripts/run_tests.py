@@ -47,25 +47,16 @@ ROOT = "scripts/"
 
 # Tests another job runs: test -> the workflow or script that runs it.
 ELSEWHERE = {
-    # gitops.yml, through gitops-validate.sh: they need its helm, kustomize and yq.
-    "scripts/analytics-bootstrap.test.sh": "scripts/gitops-validate.sh",
-    "scripts/capi-sandbox-bootstrap.test.sh": "scripts/gitops-validate.sh",
-    "scripts/capi-template-drift.test.sh": "scripts/gitops-validate.sh",
-    "scripts/datastore-dns-cloudflare.test.sh": "scripts/gitops-validate.sh",
-    "scripts/kratos-submit-limits-validate.test.sh": "scripts/gitops-validate.sh",
-    "scripts/metrics-retention-guard.test.sh": "scripts/gitops-validate.sh",
-    "scripts/obs-scrape-keep-check.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ops/helm-artifact.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ops/kratos-oidc-fragment.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ops/onbex-dns01-token-secret.test.sh": "scripts/gitops-validate.sh",
-    "scripts/private-ingress-deny-check.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ssh-activate.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ssh-dns-cloudflare.test.sh": "scripts/gitops-validate.sh",
-    "scripts/ssh-verify.test.sh": "scripts/gitops-validate.sh",
-    "scripts/test_alert_digest.py": "scripts/gitops-validate.sh",
     # A Helm-rendered scrape check gitops-validate.sh runs with arguments, not a unittest file.
     "scripts/test_platform_metrics.py": "scripts/gitops-validate.sh",
-    # gitops.yml's own steps: the render tools, and the analytics tests' pinned postgres:17.
+    # gitops.yml's own steps: the pinned render tools (yq, kustomize, promtool), and
+    # the analytics tests' pinned postgres:17.
+    "scripts/kratos-submit-limits-validate.test.sh": ".github/workflows/gitops.yml",
+    "scripts/metrics-retention-guard.test.sh": ".github/workflows/gitops.yml",
+    "scripts/obs-scrape-keep-check.test.sh": ".github/workflows/gitops.yml",
+    "scripts/ops/kratos-oidc-fragment.test.sh": ".github/workflows/gitops.yml",
+    "scripts/private-ingress-deny-check.test.sh": ".github/workflows/gitops.yml",
+    "scripts/test_alert_digest.py": ".github/workflows/gitops.yml",
     "scripts/argocd-daemonset-health.test.sh": ".github/workflows/gitops.yml",
     "scripts/etcd-backup-cert-guard.test.sh": ".github/workflows/gitops.yml",
     "scripts/gitops-hardening-guard.test.sh": ".github/workflows/gitops.yml",

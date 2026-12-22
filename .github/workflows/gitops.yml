@@ -256,3 +256,18 @@ jobs:
         run: bash scripts/gitops-hardening-guard.test.sh
       - name: etcd-backup host certificate guard self-test # proves the guard bites
         run: bash scripts/etcd-backup-cert-guard.test.sh
+      # These self-tests read manifests with the pinned yq, kustomize and
+      # promtool installed above; the guards' other self-tests run in
+      # scripts.yml (scripts/run_tests.py).
+      - name: Kratos submit-limit guard self-test # w7/m1091
+        run: bash scripts/kratos-submit-limits-validate.test.sh
+      - name: Kratos oidc.yaml fragment self-test # w7/m465, w7/m468
+        run: bash scripts/ops/kratos-oidc-fragment.test.sh
+      - name: scrape keep-list guard self-test # w6/122, w27/m1135
+        run: bash scripts/obs-scrape-keep-check.test.sh
+      - name: metrics retention guard self-test
+        run: bash scripts/metrics-retention-guard.test.sh
+      - name: private-ingress deny guard self-test # w6/m640, w8/m130
+        run: bash scripts/private-ingress-deny-check.test.sh
+      - name: warning digest schedule self-test # w10/m1181: at most once a Pacific day, at 08:00
+        run: python3 -B -m unittest scripts/test_alert_digest.py -v

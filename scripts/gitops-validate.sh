@@ -49,9 +49,6 @@ scalar() {
   return 0
 }
 
-echo "==> Helm artifact download recovery, checksum enforcement and mirror reuse"
-bash scripts/ops/helm-artifact.test.sh
-
 echo "==> privileged manifests and charts have immutable source identities"
 if grep -En 'repoURL: https://|chart:' deploy/gitops/base/*.yaml; then
   echo "FAIL: base Applications must not resolve live external Helm repositories" >&2
@@ -191,7 +188,6 @@ bash scripts/edge-proxyprotocol-validate.sh || fail=1
 
 echo "==> Kratos's self-service submits are budgeted per client at the edge (w7/m1091)"
 bash scripts/kratos-submit-limits-validate.sh || fail=1
-bash scripts/kratos-submit-limits-validate.test.sh >/dev/null || fail=1
 
 # Enabling PROXY protocol before header-capable proxy pods are Ready breaks both
 # datastore front doors. Terraform must apply a saved plan only after the same
@@ -264,31 +260,6 @@ for required in \
     fail=1
   }
 done
-
-echo "==> SSH activation safety gates"
-bash scripts/ssh-activate.test.sh || { echo "FAIL: SSH activation safety gates" >&2; fail=1; }
-
-echo "==> SSH Cloudflare DNS reconciliation safety gates"
-bash scripts/ssh-dns-cloudflare.test.sh || { echo "FAIL: SSH Cloudflare DNS reconciliation safety gates" >&2; fail=1; }
-
-echo "==> datastore Cloudflare DNS reconciliation safety gates"
-bash scripts/datastore-dns-cloudflare.test.sh || { echo "FAIL: datastore Cloudflare DNS reconciliation safety gates" >&2; fail=1; }
-
-bash scripts/capi-sandbox-bootstrap.test.sh || { echo "FAIL: sandbox pool gVisor bootstrap gate" >&2; fail=1; }
-
-bash scripts/capi-template-drift.test.sh || { echo "FAIL: CAPI template drift guard" >&2; fail=1; }
-
-echo "==> SSH verifier CLI safety gates"
-bash scripts/ssh-verify.test.sh || { echo "FAIL: SSH verifier CLI safety gates" >&2; fail=1; }
-
-echo "==> analytics reader SealedSecret custody contract"
-bash scripts/analytics-bootstrap.test.sh || { echo "FAIL: analytics reader SealedSecret custody contract" >&2; fail=1; }
-
-echo "==> onbex DNS-01 token installation safety gates"
-bash scripts/ops/onbex-dns01-token-secret.test.sh || { echo "FAIL: onbex DNS-01 token installation safety gates" >&2; fail=1; }
-
-echo "==> Kratos oidc.yaml fragment: social providers and the Google-login settings guard (w7/m465, w7/m468)"
-bash scripts/ops/kratos-oidc-fragment.test.sh || { echo "FAIL: Kratos oidc.yaml fragment" >&2; fail=1; }
 
 # Dex, Bitbucket's OIDC bridge (w7/m468, docs/ADR012-auth.md §10): committed
 # off (auth-secrets.sh scales it only while a Bitbucket pair is set, so Argo
@@ -2042,10 +2013,8 @@ fi
 # The Alertmanager config (w10/m1181): nothing loaded it before production
 # did. amtool is the version production runs (the prometheus chart's
 # alertmanager appVersion, v0.27.0; CI installs it beside promtool). Each tier
-# must reach its receiver, and the warning digest's schedule is replayed over a
-# year of Pacific time (one email a day at 08:00, both clock changes).
-echo "==> the warning digest sends at most once a Pacific day, at 08:00"
-python3 -B -m unittest scripts/test_alert_digest.py || fail=1
+# must reach its receiver (scripts/test_alert_digest.py replays the warning
+# digest's schedule over a year of Pacific time).
 if command -v amtool >/dev/null 2>&1; then
   echo "==> amtool check-config + routes test (Alertmanager config from prometheus.yaml)"
   yq '.spec.source.helm.values | from_yaml | .alertmanager.config' \
@@ -2080,7 +2049,6 @@ bash scripts/obs-coverage-check.sh || fail=1
 # keep-list (w27/m1135).
 echo "==> every bex_* series an alert reads, and every kube-state-metrics metric, is kept (w6/122)"
 bash scripts/obs-scrape-keep-check.sh || fail=1
-bash scripts/obs-scrape-keep-check.test.sh || fail=1
 
 # w5/m384 (ADR088 §3): obs.bex.co signs in through bex's OAuth only; the
 # break-glass admin signs in through a port-forward, which skips Traefik.
@@ -2585,7 +2553,6 @@ prom_flags="$(yq -N 'select(.kind == "Application" and .metadata.name == "promet
 monitoring_peers="$(yq ea -o=json -I=0 '[select(.kind == "NetworkPolicy" and .metadata.name == "deny-tenant-ingress" and .metadata.namespace == "monitoring")] | map([.spec.podSelector, .spec.ingress[].from[].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]])' deploy/gitops/base/network-policies.yaml)"
 [ "$monitoring_peers" = '[[{},"monitoring","bex-system"]]' ] \
   || { echo "FAIL: monitoring's deny-tenant-ingress must admit only monitoring and bex-system to every pod ($monitoring_peers): Prometheus's remote-write receiver keeps whatever any peer writes (w22/m1206)" >&2; fail=1; }
-bash scripts/metrics-retention-guard.test.sh || fail=1
 
 # Operator day-to-day RBAC guard (w7/m37, docs/ADR019-infra-credentials.md): the
 # scoped ClusterRole must NOT grant write verbs on cluster-administrative resources
@@ -2663,7 +2630,6 @@ if [ -f "$EGRESS" ]; then
 
   echo "==> $EGRESS send-only private-ingress deny refuses only workspace-labeled tenant sources (w6/m640, free web services w8/m130)"
   bash scripts/private-ingress-deny-check.sh "$EGRESS" || fail=1
-  bash scripts/private-ingress-deny-check.test.sh || fail=1
 
   # The allow is additive (enableDefaultDeny.egress=false strands no CNPG pod in
   # a namespace without default-deny), it reaches the API server only on 443
