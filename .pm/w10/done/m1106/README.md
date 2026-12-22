@@ -33,7 +33,7 @@ Total: **9 tasks, ~6h25m**.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 identity, workspaces & account](../../../../docs/ADR018/identity-workspaces-account.md) *Workspace members & roles*; [ADR024](../../../../docs/ADR024-members.md).
 - **Expected outcome:** an Admin hands over and steps down without asking a colleague; no role changes by a stray click.
 - **Why now:** the bundle settles the question w5/m101 left open, and the role select changes roles with no confirmation today.
-- **Coordination:** [w34-routine/269](../../../w34-routine/269.md) edits member removal and leave gates in `members/service.go`.
+- **Coordination:** [w34-routine/269](../../../w34-routine/blocked/269.md) edits member removal and leave gates in `members/service.go`.
 - **Render parity task:** included (t006): REST, GraphQL, MCP and the dashboard change.
 
 ## Closeout

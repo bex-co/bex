@@ -32,5 +32,5 @@ Total: **8 tasks, ~5h25m**.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 identity, workspaces & account](../../../../docs/ADR018/identity-workspaces-account.md) organizations; [ADR115](../../../../docs/ADR115-organizations.md).
 - **Expected outcome:** an Owner cannot remove a member or change an Owner by accident, and sees invites and their expiry as on Render.
 - **Why now:** removal from an organization takes the member out of every workspace in it, and today one click on a plain dialog does that.
-- **Coordination:** w10/m1105 t002 returns expired organization invites for the Invite expiry column; [w34-routine/269](../../../w34-routine/269.md) edits `RemoveFromOrganization` gates.
+- **Coordination:** w10/m1105 t002 returns expired organization invites for the Invite expiry column; [w34-routine/269](../../../w34-routine/blocked/269.md) edits `RemoveFromOrganization` gates.
 - **Render parity task:** included (t005): the dashboard changes; the API does not.

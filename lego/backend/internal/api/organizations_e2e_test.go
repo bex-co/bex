@@ -1111,6 +1111,36 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 		}
 	}
 
+	// Removing an org member is mint class on GraphQL and MCP
+	// (w34-routine/269): an Owner's connected app and an API key are refused
+	// and end nothing, and a platform client removes as a session does.
+	removeBob := fmt.Sprintf(`mutation { removeOrganizationMember(organizationId: %q, userId: %q) }`, orgID, bob.Subject)
+	removeBobArgs := map[string]any{"organizationId": orgID, "userId": bob.Subject}
+	app := through(alice, "claude", false)
+	if out := e.gql(app, removeBob); graphqlCode(out) != "FORBIDDEN" || !strings.Contains(fmt.Sprint(out["errors"]), connectedApp) {
+		t.Errorf("removeOrganizationMember through a connected app = %v, want FORBIDDEN %q", out, connectedApp)
+	}
+	e.mcpRefused(app, "remove_organization_member", removeBobArgs, connectedApp)
+	if out := e.gql(keyID, removeBob); out["errors"] == nil {
+		t.Errorf("removeOrganizationMember with an API key = %v, want a refusal", out)
+	}
+	if res := mcpCall(t, e.srv, keyID, "remove_organization_member", removeBobArgs); !res.IsError {
+		t.Errorf("remove_organization_member with an API key succeeded: %s", mcpText(res))
+	}
+	if _, err := e.st.GetOrganizationMember(ctx, orgID, bob.Subject); err != nil {
+		t.Fatalf("bob's org membership after refused removals: %v", err)
+	}
+	if _, err := e.st.GetTenantMember(ctx, openID, bob.Subject); err != nil {
+		t.Fatalf("bob's workspace membership after refused removals: %v", err)
+	}
+	e.ok(through(alice, "bex-cli", true), removeBob)
+	if m, err := e.st.GetOrganizationMember(ctx, orgID, bob.Subject); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bob's org membership after a platform client's removal = %+v %v, want none", m, err)
+	}
+	if m, err := e.st.GetTenantMember(ctx, openID, bob.Subject); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bob's workspace membership after a platform client's removal = %+v %v, want none", m, err)
+	}
+
 	// 8. Org-scoped MCP tools (list_organizations, get_organization, etc.)
 	// do not advertise a bogus workspaceId in tools/list, while join_workspace
 	// and join_workspace_as_admin keep their required workspaceId.
