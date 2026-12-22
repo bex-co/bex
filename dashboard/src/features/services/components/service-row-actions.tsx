@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
 import {
@@ -12,14 +12,15 @@ import { useResourceMoveController } from "@/features/projects/hooks/use-resourc
 import { toServiceRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
-import type { ServiceView, LifecycleAction } from "@/features/services/types";
-import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
+import type { LifecycleAction } from "@/features/services/types";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
-import { isCron, publiclyRoutable } from "@/features/services/lib/service-type";
 import { platformLocked, userSuspended } from "@/features/services/lib/status";
+import {
+  useSuspendServiceDialog,
+  type ServiceLifecycleControlProps,
+} from "@/features/services/hooks/use-suspend-service-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
@@ -28,10 +29,7 @@ import {
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import {
-  projectionReason,
-  type ResourceActionId,
-} from "@/features/capabilities/lib/resource-actions";
+import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 
 type RowLifecycleAction = Extract<LifecycleAction, "suspend" | "resume">;
 
@@ -39,30 +37,6 @@ const ACTION_LABEL: Record<RowLifecycleAction, keyof typeof en> = {
   suspend: "projects.rowActionSuspend",
   resume: "projects.rowActionResume",
 };
-
-function rowActionFor(action: ResourceActionId): RowLifecycleAction | null {
-  return action === "suspend" || action === "resume" ? action : null;
-}
-
-function suspendConfirmBodyKey(service: ServiceView): keyof typeof en {
-  if (isCron(service)) return "services.suspendCronDescription";
-  if (service.type === "static_site")
-    return "services.confirmSuspendBodyStatic";
-  return !publiclyRoutable(service.type)
-    ? "services.confirmSuspendBodyNoUrl"
-    : "services.confirmSuspendBody";
-}
-
-export interface ServiceRowActionsProps {
-  service: ServiceView;
-  /** The action in flight for this row, or null. Disables the control. */
-  pending: LifecycleAction | null;
-  onRun: (
-    action: LifecycleAction,
-    service: ServiceView,
-    confirmation?: string,
-  ) => Promise<ProtectedActionResult>;
-}
 
 /**
  * Render's service table row menu (`yxe`, w3/m721): Metrics and Settings,
@@ -74,12 +48,15 @@ export interface ServiceRowActionsProps {
  * adds the user's hold beside the platform's. A billing hold with no crash
  * loop beside it disables either, with no reason given, as Render's does
  * (w5/206). The header notice's Resume still resumes a crash loop.
+ *
+ * Suspend opens Settings' "Suspend <Type>" dialog with its sudo phrase, and
+ * Resume resumes on the click, as Render's row does (w1/292).
  */
 export function ServiceRowActions({
   service,
   pending,
   onRun,
-}: ServiceRowActionsProps) {
+}: ServiceLifecycleControlProps) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const serverActions = useServerActions(service.id, service.suspended);
@@ -100,45 +77,36 @@ export function ServiceRowActions({
       ? storedProtectedConfirm
       : null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const move = useResourceMoveController({
     onClosePanel: () => setMenuOpen(false),
   });
   const [checking, setChecking] = useState(false);
-  const busy = pending !== null || checking || move.busy;
 
   const lifecycleAction: RowLifecycleAction = userSuspended(service)
     ? "resume"
     : "suspend";
   const locked = platformLocked(service);
-  const boundAction = confirmBinding
-    ? rowActionFor(confirmBinding.action)
-    : null;
-  const suspendConfirmOpen = !protectedConfirm && boundAction === "suspend";
+  const reasonFor = (action: RowLifecycleAction) =>
+    projectionReason(serverActions, currentWorkspaceId, service.id, action, t);
+  const lifecycleReason = reasonFor(lifecycleAction);
+  const suspend = useSuspendServiceDialog({
+    service,
+    pending,
+    onRun,
+    // Not lifecycleReason: an open Suspend dialog outlives the item turning
+    // into Resume when someone else suspends the service.
+    permissionReason: reasonFor("suspend"),
+    returnFocusRef: menuTrigger,
+  });
+  const busy = suspend.busy || checking || move.busy;
 
-  function reasonFor(action: RowLifecycleAction): string | undefined {
-    return projectionReason(
-      serverActions,
-      currentWorkspaceId,
-      service.id,
-      action,
-      t,
-    );
-  }
-
-  // An open confirmation survives a routine permission refresh but cannot
-  // dispatch until access is fresh again (w4/m159). Once dispatched, the
-  // action's own success re-asks the projection (the state changed), so its
-  // new answer ("suspended") says nothing about the call in flight (w4/m578).
-  const confirmBlocked =
-    blockedReason ??
-    (suspendConfirmOpen && !busy ? reasonFor("suspend") : undefined);
-
-  function handleSelect(action: RowLifecycleAction) {
-    if (busy || locked || reasonFor(action)) return;
-    if (action === "suspend") {
-      openConfirm("suspend");
+  function handleSelect() {
+    if (busy || locked || lifecycleReason) return;
+    if (lifecycleAction === "suspend") {
+      suspend.openDialog();
     } else {
-      void runAction(openConfirm("resume"));
+      void runResume(openConfirm("resume"));
     }
   }
 
@@ -147,19 +115,18 @@ export function ServiceRowActions({
     setProtectedConfirm(null);
   }
 
-  async function runAction(
+  async function runResume(
     binding: ActionConfirmBinding | null,
     confirmation?: string,
   ) {
-    const action = binding ? rowActionFor(binding.action) : null;
-    if (!binding || !action || busy) return;
+    if (!binding || busy || binding.action !== "resume") return;
     setChecking(true);
     try {
       const { ok } = await recheckBeforeDispatch(binding);
       if (!ok) return;
       const result = confirmation
-        ? await onRun(action, service, confirmation)
-        : await onRun(action, service);
+        ? await onRun("resume", service, confirmation)
+        : await onRun("resume", service);
       // The mutation already ran: follow its result unless the context
       // changed. A protected re-prompt still rechecks before it dispatches.
       if (!isIntentCurrent(binding)) return;
@@ -173,13 +140,12 @@ export function ServiceRowActions({
     }
   }
 
-  const lifecycleReason = reasonFor(lifecycleAction);
-
   return (
     <>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={menuTrigger}
             variant="ghost"
             size="icon-sm"
             disabled={busy}
@@ -216,7 +182,7 @@ export function ServiceRowActions({
             disabled={busy || locked}
             permissionReason={lifecycleReason}
             variant={lifecycleAction === "suspend" ? "destructive" : "default"}
-            onSelect={() => handleSelect(lifecycleAction)}
+            onSelect={handleSelect}
           >
             {lifecycleAction === "suspend" ? <Pause /> : <Play />}
             {t(ACTION_LABEL[lifecycleAction])}
@@ -224,22 +190,7 @@ export function ServiceRowActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={suspendConfirmOpen}
-        onOpenChange={(open) => !open && closeConfirm()}
-        title={t("services.confirmSuspendTitle", { name: service.name })}
-        description={t(suspendConfirmBodyKey(service), { name: service.name })}
-        cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("projects.rowActionSuspend")}
-        pending={busy}
-        closeOnConfirm={false}
-        confirmDisabled={!!confirmBlocked}
-        onConfirm={() => {
-          void runAction(confirmBinding);
-        }}
-      >
-        <ConfirmGateStatus reason={confirmBlocked} />
-      </ConfirmDialog>
+      {suspend.dialog}
 
       <ProtectedConfirmationDialog
         key={
@@ -248,15 +199,13 @@ export function ServiceRowActions({
         open={protectedConfirm !== null}
         resourceName={service.name}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
-        actionLabel={
-          protectedConfirm && boundAction ? t(ACTION_LABEL[boundAction]) : ""
-        }
+        actionLabel={t(ACTION_LABEL.resume)}
         busy={busy}
         confirmDisabled={!!blockedReason}
         onOpenChange={(open) => !open && closeConfirm()}
         onConfirm={(confirmation) =>
           protectedConfirm
-            ? runAction(protectedConfirm.binding, confirmation)
+            ? runResume(protectedConfirm.binding, confirmation)
             : Promise.resolve()
         }
       >

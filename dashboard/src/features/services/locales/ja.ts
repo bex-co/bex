@@ -545,34 +545,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Row action: restart the service on the commit or image it is running",
   },
-  "services.confirmSuspendTitle": {
-    message: "{name} を一時停止しますか？",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "サービスはゼロにスケールダウンし、トラフィックの処理を停止します。URL と証明書は保持され、いつでも再開できます。",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message:
-      "サービスはゼロにスケールダウンし、実行を停止します。いつでも再開できます。",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "一時停止中、サイトは配信を停止し、503 を返します。URL と証明書は保持され、いつでも再開できます。",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "この Cron Job を一時停止すると、実行中のものはキャンセルされ、今後のスケジュール実行が停止します。いつでも再開できます。",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "{name} を再起動しますか？",
     description: "Restart confirmation dialog title",

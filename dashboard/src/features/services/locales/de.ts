@@ -550,34 +550,6 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Row action: restart the service on the commit or image it is running",
   },
-  "services.confirmSuspendTitle": {
-    message: "{name} pausieren?",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "Der Service wird auf null herunterskaliert und liefert keinen Traffic mehr aus. Seine URL und Zertifikate bleiben erhalten, und du kannst ihn jederzeit fortsetzen.",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message:
-      "Der Service wird auf null herunterskaliert und läuft nicht mehr. Du kannst ihn jederzeit fortsetzen.",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "Die Site liefert nichts mehr aus und antwortet während der Pause mit 503. Ihre URL und Zertifikate bleiben erhalten, und du kannst sie jederzeit fortsetzen.",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "Das Pausieren dieses Cron Jobs bricht einen laufenden Lauf ab und hält künftige geplante Läufe an. Du kannst ihn jederzeit fortsetzen.",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "{name} neu starten?",
     description: "Restart confirmation dialog title",

@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -17,6 +18,8 @@ export interface SudoCommandFieldProps {
   value: string;
   onValueChange: (value: string) => void;
   inputClassName?: string;
+  /** The input, for a dialog that focuses it on open. */
+  inputRef?: Ref<HTMLInputElement>;
   /** Focus the input on mount, as a page given over to the phrase does. */
   autoFocus?: boolean;
   /** Keep "Sudo Command" for screen readers only, as Render's org
@@ -41,6 +44,7 @@ export function SudoCommandField({
   value,
   onValueChange,
   inputClassName,
+  inputRef,
   autoFocus,
   hideLabel,
   disabled,
@@ -55,6 +59,7 @@ export function SudoCommandField({
         {t("common.sudoCommandLabel")}
       </Label>
       <Input
+        ref={inputRef}
         id={id}
         value={value}
         onChange={(e) => onValueChange(e.target.value)}

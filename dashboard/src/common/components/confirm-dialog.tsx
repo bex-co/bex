@@ -109,6 +109,12 @@ export interface ConfirmDialogProps {
    * element focused when the dialog opened (w4/408).
    */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * What takes focus on open instead of Cancel, such as a phrase field. An
+   * `autoFocus` field is not enough when a dropdown menu opens the dialog: the
+   * closing menu still traps focus, takes it back, and Cancel gets it (w1/292).
+   */
+  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -138,6 +144,7 @@ export function ConfirmDialog({
   contentClassName,
   closeOnConfirm = true,
   returnFocusRef,
+  initialFocusRef,
 }: ConfirmDialogProps) {
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
@@ -172,6 +179,11 @@ export function ConfirmDialog({
     openerRef.current = null;
     if (target?.isConnected) target.focus();
   };
+  const handleOpenAutoFocus = (event: Event) => {
+    if (!initialFocusRef?.current) return; // Radix focuses Cancel.
+    event.preventDefault();
+    initialFocusRef.current.focus();
+  };
   const gateOpen = phrase === undefined || typed === phrase;
 
   // Clearing on close means reopening never starts pre-armed with a phrase
@@ -184,6 +196,7 @@ export function ConfirmDialog({
   const body = (
     <AlertDialogContent
       className={contentClassName}
+      onOpenAutoFocus={handleOpenAutoFocus}
       onCloseAutoFocus={handleCloseAutoFocus}
     >
       {closeButtonLabel && (

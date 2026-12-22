@@ -531,33 +531,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "重启",
     description: "Row action: roll the service's pods",
   },
-  "services.confirmSuspendTitle": {
-    message: "暂停 {name}？",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "服务将缩容至零并停止处理流量。其 URL 与证书会保留，你可以随时恢复。",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message: "服务将缩容至零并停止运行，你可以随时恢复。",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "站点将停止服务，并在暂停期间返回 503。其 URL 与证书会保留，你可以随时恢复。",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "暂停此定时任务会取消正在进行的运行，并暂停后续的计划运行。你可以随时恢复。",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "重启 {name}？",
     description: "Restart confirmation dialog title",

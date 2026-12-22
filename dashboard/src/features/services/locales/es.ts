@@ -549,34 +549,6 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Row action: restart the service on the commit or image it is running",
   },
-  "services.confirmSuspendTitle": {
-    message: "¿Suspender {name}?",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "El servicio se reduce a cero y deja de atender tráfico. Su URL y sus certificados se conservan, y puedes reanudarlo en cualquier momento.",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message:
-      "El servicio se reduce a cero y deja de ejecutarse. Puedes reanudarlo en cualquier momento.",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "El sitio deja de servirse y responde 503 mientras esté suspendido. Su URL y sus certificados se conservan, y puedes reanudarlo en cualquier momento.",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "Suspender este Cron Job cancela la ejecución en curso y pausa las próximas ejecuciones programadas. Puedes reanudarlo en cualquier momento.",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "¿Reiniciar {name}?",
     description: "Restart confirmation dialog title",

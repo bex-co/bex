@@ -146,18 +146,15 @@ beforeEach(() => {
   });
 });
 
-// Settings' Suspend <Type> asks for the server's phrase in its own dialog
-// (w1/m1200), the services list's in a separate one.
+// Both surfaces open one Suspend <Type> dialog, which asks for the server's
+// phrase in place of Render's (w1/m1200, w1/292).
 describe.each([
   ["resource list", ServiceRowActions],
   ["settings", SuspendServiceRow],
 ] as const)("%s protected confirmation freshness", (surface, Component) => {
-  const settings = surface === "settings";
-  const suspendLabel = settings ? "Suspend Web Service" : "Suspend";
-  const resumeLabel = settings ? "Resume Web Service" : "Resume";
-  const protectedRole = settings ? "alertdialog" : "dialog";
+  const suspendLabel = "Suspend Web Service";
 
-  /** Open Suspend's confirmation and, in Settings, type Render's phrase. */
+  /** Open Suspend's confirmation and type Render's phrase. */
   async function openSuspend(user: ReturnType<typeof userEvent.setup>) {
     if (surface === "resource list") {
       await user.click(
@@ -168,12 +165,10 @@ describe.each([
       await user.click(screen.getByRole("button", { name: suspendLabel }));
     }
     const confirm = await screen.findByRole("alertdialog");
-    if (settings) {
-      await user.type(
-        within(confirm).getByLabelText("Sudo Command"),
-        "sudo suspend web service app",
-      );
-    }
+    await user.type(
+      within(confirm).getByLabelText("Sudo Command"),
+      "sudo suspend web service app",
+    );
     await user.click(
       within(confirm).getByRole("button", { name: suspendLabel }),
     );
@@ -189,15 +184,13 @@ describe.each([
       <Component service={service} pending={null} onRun={onRun} />,
     );
     await openSuspend(user);
-    const dialog = await screen.findByRole(protectedRole);
+    const dialog = await screen.findByRole("alertdialog");
     expect(onRun).toHaveBeenCalledExactlyOnceWith("suspend", service);
     const field = within(dialog).getByLabelText("Sudo Command");
-    // Settings' dialog clears what was typed for Render's phrase and asks
-    // for the server's in its place.
-    if (settings) {
-      expect(field).toHaveValue("");
-      expect(dialog).toHaveTextContent("sudo suspend service app");
-    }
+    // The dialog clears what was typed for Render's phrase and asks for the
+    // server's in its place.
+    expect(field).toHaveValue("");
+    expect(dialog).toHaveTextContent("sudo suspend service app");
     await user.type(field, "sudo suspend service app");
     return { user, onRun, dialog, ...view };
   }
@@ -218,7 +211,7 @@ describe.each([
       );
       expect(onRun).toHaveBeenCalledTimes(1);
       await waitFor(() =>
-        expect(screen.queryByRole(protectedRole)).not.toBeInTheDocument(),
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
       );
     },
   );
@@ -244,7 +237,7 @@ describe.each([
           onRun={onRun}
         />,
       );
-      expect(screen.queryByRole(protectedRole)).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
       expect(onRun).toHaveBeenCalledTimes(1);
     },
   );
@@ -301,7 +294,9 @@ describe.each([
         await user.click(screen.getByRole("button", { name: /^Actions for / }));
         await user.click(screen.getByRole("menuitem", { name: "Resume" }));
       } else {
-        await user.click(screen.getByRole("button", { name: resumeLabel }));
+        await user.click(
+          screen.getByRole("button", { name: "Resume Web Service" }),
+        );
       }
       // The fresh check ran and refused: nothing was dispatched.
       await waitFor(() => expect(apolloQuery).toHaveBeenCalled());
@@ -326,20 +321,19 @@ describe("ServiceRowActions", () => {
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Suspend" }));
-    const ordinaryConfirm = await screen.findByRole("alertdialog");
-    await user.click(
-      within(ordinaryConfirm).getByRole("button", { name: "Suspend" }),
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    const input = within(dialog).getByLabelText("Sudo Command");
+    const retry = within(dialog).getByRole("button", {
+      name: "Suspend Web Service",
+    });
+    await user.type(input, "sudo suspend web service app");
+    await user.click(retry);
 
     expect(onRun).toHaveBeenNthCalledWith(1, "suspend", service);
-    const protectedDialog = await screen.findByRole("dialog");
     expect(
-      within(protectedDialog).getByText("sudo suspend service app"),
+      await within(dialog).findByText("sudo suspend service app"),
     ).toBeInTheDocument();
-    const input = within(protectedDialog).getByLabelText("Sudo Command");
-    const retry = within(protectedDialog).getByRole("button", {
-      name: "Suspend",
-    });
+    expect(retry).toBeDisabled();
     await user.type(input, "sudo suspend service ap");
     expect(retry).toBeDisabled();
     await user.type(input, "p");
@@ -406,8 +400,12 @@ describe("ServiceRowActions", () => {
       expect(screen.queryByRole("menuitem", { name: "Resume" })).toBeNull();
       await user.click(screen.getByRole("menuitem", { name: "Suspend" }));
       const confirm = await screen.findByRole("alertdialog");
+      await user.type(
+        within(confirm).getByLabelText("Sudo Command"),
+        "sudo suspend web service app",
+      );
       await user.click(
-        within(confirm).getByRole("button", { name: "Suspend" }),
+        within(confirm).getByRole("button", { name: "Suspend Web Service" }),
       );
       expect(onRun).toHaveBeenCalledExactlyOnceWith("suspend", looping);
     });
@@ -513,7 +511,7 @@ describe("ServiceRowActions", () => {
     "%s: a dispatched Suspend's dialog reads no reason from the state it caused",
     async (surface, Component) => {
       const settings = surface === "settings";
-      const label = settings ? "Suspend Web Service" : "Suspend";
+      const label = "Suspend Web Service";
       const after = settings ? service : { ...service, suspended: true };
       const onRun = vi.fn(() => new Promise<ProtectedActionResult>(() => {}));
       const user = userEvent.setup();
@@ -527,12 +525,10 @@ describe("ServiceRowActions", () => {
         await user.click(screen.getByRole("button", { name: label }));
       }
       const dialog = await screen.findByRole("alertdialog");
-      if (settings) {
-        await user.type(
-          within(dialog).getByLabelText("Sudo Command"),
-          "sudo suspend web service app",
-        );
-      }
+      await user.type(
+        within(dialog).getByLabelText("Sudo Command"),
+        "sudo suspend web service app",
+      );
       await user.click(within(dialog).getByRole("button", { name: label }));
       await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
 
@@ -569,8 +565,8 @@ describe("ServiceRowActions", () => {
           "Unavailable while the service is suspended. Resume it first.",
         ),
       ).not.toBeInTheDocument();
-      // Settings' dialog is still the one in flight, not a vacuous pass.
-      if (settings) expect(screen.getByRole("alertdialog")).toBeVisible();
+      // The dialog is still the one in flight, not a vacuous pass.
+      expect(screen.getByRole("alertdialog")).toBeVisible();
     },
   );
 
@@ -657,71 +653,10 @@ describe("ServiceRowActions", () => {
   });
 });
 
-describe.each([
-  {
-    language: "en",
-    menu: /^Actions for /,
-    suspend: "Suspend",
-    cron: /cancels a run in progress and pauses future scheduled runs\. You can resume it at any time\./,
-    publicConfirm: /stops serving traffic\. Its URL and certificates are kept/,
-    staticConfirm:
-      /stops serving and answers 503 while suspended\. Its URL and certificates are kept/,
-    privateConfirm: /scales to zero and stops running/,
-  },
-  {
-    language: "zh",
-    menu: /的操作$/,
-    suspend: "暂停",
-    cron: /会取消正在进行的运行，并暂停后续的计划运行。你可以随时恢复。/,
-    publicConfirm: /停止处理流量。其 URL 与证书会保留/,
-    staticConfirm: /停止服务，并在暂停期间返回 503。其 URL 与证书会保留/,
-    privateConfirm: /缩容至零并停止运行/,
-  },
-])("resource list suspension descriptions ($language)", (copy) => {
-  beforeEach(async () => {
-    await i18n.changeLanguage(copy.language);
-  });
-
-  afterEach(async () => {
-    await i18n.changeLanguage("en");
-  });
-
-  async function openSuspend(target: ServiceView) {
-    const onRun = vi.fn().mockResolvedValue({ status: "success" });
-    const user = userEvent.setup();
-    render(<ServiceRowActions service={target} pending={null} onRun={onRun} />);
-    await user.click(screen.getByRole("button", { name: copy.menu }));
-    await user.click(screen.getByRole("menuitem", { name: copy.suspend }));
-    return { user, onRun, dialog: await screen.findByRole("alertdialog") };
-  }
-
-  it("explains schedule-only suspension and how to stop an active cron run", async () => {
-    const cron = { ...service, type: "cron_job" };
-    const { user, onRun, dialog } = await openSuspend(cron);
-
-    expect(within(dialog).getByText(copy.cron)).toBeInTheDocument();
-    await user.click(
-      within(dialog).getByRole("button", { name: copy.suspend }),
-    );
-    await waitFor(() => expect(onRun).toHaveBeenCalledWith("suspend", cron));
-    expect(onRun).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ["web_service", "publicConfirm"],
-    ["static_site", "staticConfirm"],
-    ["private_service", "privateConfirm"],
-    ["background_worker", "privateConfirm"],
-  ] as const)("keeps %s suspension semantics", async (type, confirmCopy) => {
-    const { dialog } = await openSuspend({ ...service, type });
-    expect(within(dialog).getByText(copy[confirmCopy])).toBeInTheDocument();
-    expect(screen.queryByText(copy.cron)).not.toBeInTheDocument();
-  });
-});
-
 // Settings' Delete or suspend group draws Render's Suspend <Type> and Resume
-// <Type> with no sentences: Suspend's dialog is Render's, held until its sudo
-// phrase is typed exactly, and Resume runs on the click (w1/m1200).
+// <Type> with no sentences (w1/m1200), and the services list's row menu says
+// Suspend or Resume (w1/292). Either Suspend opens Render's one dialog, held
+// until its sudo phrase is typed exactly, and Resume runs on the click.
 describe.each([
   {
     language: "en",
@@ -736,6 +671,9 @@ describe.each([
     resume: (type: string) => `Resume ${type}`,
     body: "Please confirm you would like to suspend app.",
     sudo: "Sudo Command",
+    menu: /^Actions for /,
+    rowSuspend: "Suspend",
+    rowResume: "Resume",
   },
   {
     language: "zh",
@@ -750,8 +688,11 @@ describe.each([
     resume: (type: string) => `恢复${type}`,
     body: "请确认要暂停 app。",
     sudo: "Sudo 命令",
+    menu: /的操作$/,
+    rowSuspend: "暂停",
+    rowResume: "恢复",
   },
-])("Settings' Suspend <Type> ($language)", (copy) => {
+])("Suspend <Type> ($language)", (copy) => {
   beforeEach(async () => {
     await i18n.changeLanguage(copy.language);
   });
@@ -761,14 +702,44 @@ describe.each([
   });
 
   // The phrase keeps Render's English type words in every language.
-  it.each([
+  const TYPES = [
     ["web_service", "web service"],
     ["static_site", "static site"],
     ["private_service", "private service"],
     ["background_worker", "background worker"],
     ["cron_job", "cron job"],
-  ] as const)(
-    "names a %s's button and dialog by its type and holds the confirm until `sudo suspend %s app`",
+  ] as const;
+
+  async function suspendsOnlyOnThePhrase(
+    user: ReturnType<typeof userEvent.setup>,
+    onRun: ReturnType<typeof vi.fn>,
+    target: ServiceView,
+    label: string,
+    words: string,
+  ) {
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("heading")).toHaveTextContent(label);
+    expect(dialog).toHaveTextContent(copy.body);
+    expect(within(dialog).getByText("app", { selector: "strong" }));
+    expect(dialog).toHaveTextContent(`sudo suspend ${words} app`);
+
+    const confirm = within(dialog).getByRole("button", { name: label });
+    const field = within(dialog).getByLabelText(copy.sudo);
+    expect(confirm).toBeDisabled();
+    await user.type(field, "sudo suspend app");
+    expect(confirm).toBeDisabled();
+    await user.clear(field);
+    await user.type(field, `sudo suspend ${words} app`);
+    expect(confirm).toBeEnabled();
+    expect(onRun).not.toHaveBeenCalled();
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(onRun).toHaveBeenCalledExactlyOnceWith("suspend", target),
+    );
+  }
+
+  it.each(TYPES)(
+    "names a %s's Settings button and dialog by its type and holds the confirm until `sudo suspend %s app`",
     async (type, words) => {
       const target = { ...service, type };
       const label = copy.suspend(copy.types[type]);
@@ -782,28 +753,57 @@ describe.each([
       const row = document.getElementById("suspend")!;
       expect(row).toHaveTextContent(new RegExp(`^${label}$`));
       await user.click(screen.getByRole("button", { name: label }));
-      const dialog = await screen.findByRole("alertdialog");
-      expect(within(dialog).getByRole("heading")).toHaveTextContent(label);
-      expect(dialog).toHaveTextContent(copy.body);
-      expect(within(dialog).getByText("app", { selector: "strong" }));
-      expect(dialog).toHaveTextContent(`sudo suspend ${words} app`);
-
-      const confirm = within(dialog).getByRole("button", { name: label });
-      const field = within(dialog).getByLabelText(copy.sudo);
-      expect(confirm).toBeDisabled();
-      await user.type(field, "sudo suspend app");
-      expect(confirm).toBeDisabled();
-      await user.clear(field);
-      await user.type(field, `sudo suspend ${words} app`);
-      expect(confirm).toBeEnabled();
-      await user.click(confirm);
-      await waitFor(() =>
-        expect(onRun).toHaveBeenCalledExactlyOnceWith("suspend", target),
-      );
+      await suspendsOnlyOnThePhrase(user, onRun, target, label, words);
     },
   );
 
-  it("resumes a suspended cron job on the click, with no dialog and no sentence", async () => {
+  it.each(TYPES)(
+    "opens the same dialog from a %s's row menu and holds the confirm until `sudo suspend %s app`",
+    async (type, words) => {
+      const target = { ...service, type };
+      const label = copy.suspend(copy.types[type]);
+      const onRun = vi.fn().mockResolvedValue({ status: "success" });
+      const user = userEvent.setup();
+      render(
+        <ServiceRowActions service={target} pending={null} onRun={onRun} />,
+      );
+
+      await user.click(screen.getByRole("button", { name: copy.menu }));
+      await user.click(screen.getByRole("menuitem", { name: copy.rowSuspend }));
+      await suspendsOnlyOnThePhrase(user, onRun, target, label, words);
+    },
+  );
+
+  it("focuses the phrase field from the row menu, and gives focus back to the menu's button on Cancel", async () => {
+    const user = userEvent.setup();
+    render(
+      <ServiceRowActions service={service} pending={null} onRun={vi.fn()} />,
+    );
+    const trigger = screen.getByRole("button", { name: copy.menu });
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: copy.rowSuspend }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByLabelText(copy.sudo)).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("resumes a suspended service from its row menu on the click, with no dialog", async () => {
+    const held = { ...service, suspended: true, manuallySuspended: true };
+    const onRun = vi.fn().mockResolvedValue({ status: "success" });
+    const user = userEvent.setup();
+    render(<ServiceRowActions service={held} pending={null} onRun={onRun} />);
+
+    await user.click(screen.getByRole("button", { name: copy.menu }));
+    await user.click(screen.getByRole("menuitem", { name: copy.rowResume }));
+    await waitFor(() =>
+      expect(onRun).toHaveBeenCalledExactlyOnceWith("resume", held),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("resumes a suspended cron job from Settings on the click, with no dialog and no sentence", async () => {
     const cron = { ...service, type: "cron_job", suspended: true };
     const label = copy.resume(copy.types.cron_job);
     const onRun = vi.fn().mockResolvedValue({ status: "success" });

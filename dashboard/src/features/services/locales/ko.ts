@@ -543,34 +543,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Row action: restart the service on the commit or image it is running",
   },
-  "services.confirmSuspendTitle": {
-    message: "{name} 서비스를 일시 중지하시겠습니까?",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "서비스가 0개로 축소되어 트래픽 처리를 중단합니다. URL과 인증서는 유지되며 언제든지 재개할 수 있습니다.",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message:
-      "서비스가 0개로 축소되어 실행을 중단합니다. 언제든지 재개할 수 있습니다.",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "일시 중지된 동안 사이트는 서비스를 중단하고 503으로 응답합니다. URL과 인증서는 유지되며 언제든지 재개할 수 있습니다.",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "이 Cron Job을 일시 중지하면 진행 중인 실행이 취소되고 이후 예약된 실행이 중단됩니다. 언제든지 재개할 수 있습니다.",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "{name} 서비스를 다시 시작하시겠습니까?",
     description: "Restart confirmation dialog title",

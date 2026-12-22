@@ -362,9 +362,7 @@ const consumers: Consumer[] = [
         screen.getByRole("button", { name: "Suspend Web Service" }),
       );
       await flush();
-      fireEvent.change(within(dialog()).getByLabelText("Sudo Command"), {
-        target: { value: "sudo suspend web service web" },
-      });
+      typeSuspendPhrase();
     },
   },
   {
@@ -380,7 +378,7 @@ const consumers: Consumer[] = [
   },
   {
     name: "row menu → Suspend (ServiceRowActions)",
-    confirmLabel: "Suspend",
+    confirmLabel: "Suspend Web Service",
     render: () => {
       onRun.mockReset().mockResolvedValue({ status: "success" });
       renderWithProvider(
@@ -388,7 +386,10 @@ const consumers: Consumer[] = [
       );
       return { dispatched: () => onRun.mock.calls.length };
     },
-    open: () => pickMenuItem(/^Actions for /, "Suspend"),
+    open: async () => {
+      await pickMenuItem(/^Actions for /, "Suspend");
+      typeSuspendPhrase();
+    },
   },
   {
     // Rollback confirms on its own page (w1/m646, deploy-rollback.test.tsx).
@@ -411,6 +412,12 @@ const consumers: Consumer[] = [
     },
   },
 ];
+
+function typeSuspendPhrase() {
+  fireEvent.change(within(dialog()).getByLabelText("Sudo Command"), {
+    target: { value: "sudo suspend web service web" },
+  });
+}
 
 function dialog() {
   return screen.getByRole("alertdialog");

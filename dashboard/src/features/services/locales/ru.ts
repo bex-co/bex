@@ -549,34 +549,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Row action: restart the service on the commit or image it is running",
   },
-  "services.confirmSuspendTitle": {
-    message: "Приостановить {name}?",
-    description: "Suspend confirmation dialog title",
-  },
-  "services.confirmSuspendBody": {
-    message:
-      "Сервис масштабируется до нуля и перестаёт обслуживать трафик. Его URL и сертификаты сохраняются, и вы можете возобновить его в любой момент.",
-    description:
-      "Suspend confirmation dialog body, for the types served at a public host",
-  },
-  "services.confirmSuspendBodyNoUrl": {
-    message:
-      "Сервис масштабируется до нуля и перестаёт работать. Вы можете возобновить его в любой момент.",
-    description:
-      "Suspend confirmation dialog body, for private services and background workers — neither has a public URL or certificates to keep",
-  },
-  "services.confirmSuspendBodyStatic": {
-    message:
-      "Пока сайт приостановлен, он не отдаёт содержимое и отвечает 503. Его URL и сертификаты сохраняются, и вы можете возобновить его в любой момент.",
-    description:
-      "Suspend confirmation dialog body for a static site, which has no instances to scale to zero (w4/380)",
-  },
-  "services.suspendCronDescription": {
-    message:
-      "Приостановка этого Cron Job отменяет текущий запуск и приостанавливает будущие запуски по расписанию. Вы можете возобновить его в любой момент.",
-    description:
-      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
-  },
   "services.confirmRestartTitle": {
     message: "Перезапустить {name}?",
     description: "Restart confirmation dialog title",
