@@ -464,6 +464,54 @@ func TestGitHubAPIRouteChecksAWriteBodyAsGitHubReadsIt(t *testing.T) {
 	}
 }
 
+// The names the route judges are matched exactly: a GraphQL request holds only
+// query, variables and operationName, and a review's event is spelled event.
+func TestGitHubAPIRouteMatchesBodyKeysExactly(t *testing.T) {
+	broker, repoURL, gh, seen := githubAPIHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "{}")
+	})
+	const (
+		reviewPath = "/repos/octo/repo/pulls/1/reviews"
+		typename   = `"mutation{__typename}"`
+		comment    = `"mutation{addComment(input:{subjectId:\"PR_1\",body:\"x\"}){clientMutationId}}"`
+		review     = `"mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}"`
+		commented  = `{"input":{"pullRequestId":"PR_1","event":"COMMENT"}}`
+	)
+	for _, bad := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/graphql", `{"query":` + comment + `,"QUERY":` + typename + `}`, http.StatusBadRequest},
+		{"/graphql", `{"QUERY":` + typename + `,"query":` + comment + `}`, http.StatusBadRequest},
+		{"/graphql", `{"QUERY":` + typename + `}`, http.StatusBadRequest},
+		{"/graphql", `{"query":` + review + `,"variables":` + commented + `,"VARIABLES":` + commented + `}`, http.StatusBadRequest},
+		{"/graphql", `{"VARIABLES":` + commented + `,"query":` + review + `,"variables":` + commented + `}`, http.StatusBadRequest},
+		{"/graphql", `{"query":` + review + `,"variables":` + commented + `,"variableſ":` + commented + `}`, http.StatusBadRequest},
+		{"/graphql", `{"query":` + typename + `,"operationname":"x"}`, http.StatusBadRequest},
+		{"/graphql", `{"query":` + review + `,"variables":{"input":{"event":"COMMENT","Event":"COMMENT"}}}`, http.StatusForbidden},
+		{reviewPath, `{"event":"COMMENT","EVENT":"COMMENT"}`, http.StatusForbidden},
+		{reviewPath, `{"EVENT":"COMMENT","event":"COMMENT"}`, http.StatusForbidden},
+		{reviewPath, `{"Event":"COMMENT"}`, http.StatusForbidden},
+	} {
+		if rec := githubAPIRequest(broker, http.MethodPost, repoURL+"/github-api"+bad.path, bad.body); rec.Code != bad.status {
+			t.Errorf("%s %s = %d %q, want %d", bad.path, bad.body, rec.Code, rec.Body.String(), bad.status)
+		}
+	}
+	if seen.calls != 0 || gh.apiWriteCalls != 0 || gh.apiCalls != 0 {
+		t.Fatalf("a refused body reached GitHub (upstream %d, mints %d/%d)", seen.calls, gh.apiCalls, gh.apiWriteCalls)
+	}
+	for i, good := range []struct{ path, body string }{
+		{"/graphql", `{"query":` + review + `,"variables":` + commented + `,"operationName":null}`},
+		{"/graphql", `{"operationName":"","variables":null,"query":` + comment + `}`},
+		{reviewPath, `{"event":"COMMENT","body":"x"}`},
+	} {
+		rec := githubAPIRequest(broker, http.MethodPost, repoURL+"/github-api"+good.path, good.body)
+		if rec.Code != http.StatusOK || seen.calls != i+1 || seen.body != good.body {
+			t.Fatalf("%s %s = %d %q (upstream %d, body %q), want it forwarded as sent", good.path, good.body, rec.Code, rec.Body.String(), seen.calls, seen.body)
+		}
+	}
+}
+
 // w10/033: a workflow dispatch, by id or file name, whose ref is the session
 // branch, by name or as refs/heads/<branch>, reaches GitHub as sent with the
 // write token, as `gh workflow run <workflow> --ref <branch>` sends it. Any

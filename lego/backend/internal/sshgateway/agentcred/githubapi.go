@@ -495,8 +495,14 @@ func dispatchesOnTheBranch(body []byte, branch string) bool {
 
 // notApproval admits a review input whose event is absent, null or anything
 // but APPROVE. An approval is refused: GitHub counts one by an App that has
-// write access toward a branch's required reviews.
+// write access toward a branch's required reviews. The key must be spelled
+// exactly event.
 func notApproval(input map[string]any) bool {
+	for name := range input {
+		if name != "event" && strings.EqualFold(name, "event") {
+			return false
+		}
+	}
 	event, present := input["event"]
 	if !present || event == nil {
 		return true
@@ -593,6 +599,34 @@ func otherRepositoryRefusal(repository string) string {
 	return "bex: gh in this session reads only " + repository + "; other repositories and GitHub API paths are not reachable from here."
 }
 
+// decodeGraphQLRequest reads the query and variables of a GraphQL request whose
+// keys are exactly query, variables and operationName, each at most once. It
+// decodes through a map, not a struct, because the names must match exactly.
+func decodeGraphQLRequest(raw []byte) (query string, variables map[string]any, ok bool) {
+	var fields map[string]json.RawMessage
+	if !uniqueKeyJSON(raw) || json.Unmarshal(raw, &fields) != nil {
+		return "", nil, false
+	}
+	var operationName string
+	for name, value := range fields {
+		var target any
+		switch name {
+		case "query":
+			target = &query
+		case "variables":
+			target = &variables
+		case "operationName":
+			target = &operationName
+		default:
+			return "", nil, false
+		}
+		if json.Unmarshal(value, target) != nil {
+			return "", nil, false
+		}
+	}
+	return query, variables, query != ""
+}
+
 // graphQLRefusal admits a GraphQL request only when every operation is a
 // query whose top-level fields read the session's repository (its owner and
 // name arguments, literal or variable, equal to it), a node by id, the rate
@@ -603,17 +637,11 @@ func otherRepositoryRefusal(repository string) string {
 // top level could hide any field, so it is refused. It answers whether the
 // request writes, or the status and message of its refusal.
 func graphQLRefusal(raw []byte, repository string) (bool, int, string) {
-	var request struct {
-		Query         string         `json:"query"`
-		Variables     map[string]any `json:"variables"`
-		OperationName string         `json:"operationName"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil || decoder.More() || request.Query == "" || !uniqueKeyJSON(raw) {
+	query, variables, ok := decodeGraphQLRequest(raw)
+	if !ok {
 		return false, http.StatusBadRequest, "bex: the GraphQL request must be one JSON object with a query, repeating no key"
 	}
-	document, err := parser.Parse(parser.ParseParams{Source: request.Query})
+	document, err := parser.Parse(parser.ParseParams{Source: query})
 	if err != nil {
 		return false, http.StatusBadRequest, "bex: the GraphQL query could not be parsed"
 	}
@@ -633,7 +661,7 @@ func graphQLRefusal(raw []byte, repository string) (bool, int, string) {
 			case ast.OperationTypeQuery:
 				for _, selection := range definition.SelectionSet.Selections {
 					field, ok := selection.(*ast.Field)
-					if !ok || !graphQLFieldAllowed(field, owner, name, request.Variables, defaults) {
+					if !ok || !graphQLFieldAllowed(field, owner, name, variables, defaults) {
 						return false, http.StatusForbidden, otherRepositoryRefusal(repository)
 					}
 				}
@@ -644,7 +672,7 @@ func graphQLRefusal(raw []byte, repository string) (bool, int, string) {
 					if ok && pullRequestStateMutations[field.Name.Value] {
 						return false, http.StatusForbidden, pullRequestStateRefusal(repository)
 					}
-					if !ok || !graphQLMutationAllowed(field, request.Variables, defaults) {
+					if !ok || !graphQLMutationAllowed(field, variables, defaults) {
 						return false, http.StatusForbidden, writeRefusal(repository)
 					}
 				}
