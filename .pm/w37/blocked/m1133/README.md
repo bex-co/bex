@@ -1,6 +1,6 @@
 # w37 · m1133 — Instrument `static-server` with Prometheus performance telemetry, alerts, and Grafana panels
 
-**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** todo (t001–t005 done)
+**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** blocked (t001–t005 done)
 
 ## Tasks (in order)
 
@@ -22,8 +22,14 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` static-hosting performance diagnosis (`0f1c35c17efe`, verified 2026-12-14); supersedes the Oct 2026 size-budget deferral in [w3-routine/m175/t003](../../w3-routine/blocked/m175/done/t003.md) now that `w3-routine/m177` extracted alerting rules into a ConfigMap (`prometheus.yaml` has ~711 KiB prod / ~684 KiB local headroom per `test_platform_metrics.py`).
-- **Goal linkage:** [ADR008](../../../docs/ADR008-vision.md) (keep origin-vs-edge SLIs honest as traffic grows) and [ADR088](../../../docs/ADR088-platform-observability-ui.md).
+- **Source:** `/pm-brainstorm` static-hosting performance diagnosis (`0f1c35c17efe`, verified 2026-12-14); supersedes the Oct 2026 size-budget deferral in [w3-routine/m175/t003](../../../w3-routine/blocked/m175/done/t003.md) now that `w3-routine/m177` extracted alerting rules into a ConfigMap (`prometheus.yaml` has ~711 KiB prod / ~684 KiB local headroom per `test_platform_metrics.py`).
+- **Goal linkage:** [ADR008](../../../../docs/ADR008-vision.md) (keep origin-vs-edge SLIs honest as traffic grows) and [ADR088](../../../../docs/ADR088-platform-observability-ui.md).
 - **Expected outcome:** Static hosting gains per-pod visibility matching `bex-objectgw` and `bex-s3gw`, enabling honest before/after production measurement of `w37/m1134`–`w37/m1137` and alerting on Wasabi origin faults or shared-capacity shedding.
 - **Why now:** `bex-static-server` is the only high-traffic public gateway without internal `:9090` telemetry; shipping metrics first prevents flying blind through the cache, hot-path, and manifest optimizations.
 - **Render parity:** Omitted — internal Prometheus telemetry, scrape config, alerts, and operator Grafana panels with no REST, GraphQL, MCP, or dashboard surface change; tenant HTTP behavior is unchanged.
+
+## Parked 2026-12-21
+
+t001–t005 shipped in `3128f2910b`. Every Definition of Done item that can be checked before a deploy holds: the `:9090`-only exposition in both modes, the closed labels, both fetch paths and every shed reason, the unchanged probe and Service, the scrape job, both alerts under `promtool test rules`, and the panels, with `scripts/obs-coverage-check.sh`, `scripts/obs-scrape-keep-check.sh`, `python3 scripts/test_platform_metrics.py`, `scripts/gitops-validate.sh` and `go test -race ./cmd/staticserver/... ./internal/staticserver/...` all green. Still open is t006's live check, which waits for production to run the commit.
+
+**Next (t006):** once production's pin carries `3128f2910b`, fetch the app kubeconfig (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`). On production Prometheus, check that `up{job="bex-static-server"}` reads 1 for each `bex-static-server` pod (two, by `pod`) and that `sum by (pod) (rate(bex_static_server_requests_total[5m]))` carries their traffic. Then check that `curl https://<a bex-canary static site>/metrics` still answers the site, not the exposition, and that the bex-api + gateways dashboard's static-server panels draw. Then close the milestone.
