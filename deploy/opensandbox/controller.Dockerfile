@@ -46,6 +46,12 @@ WORKDIR /src/opensandbox/kubernetes
 # handshake timeout failed a whole deploy build on 2026-10-04.
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 
+# The pinned upstream requires grpc-gateway v2.27.2, which has CVE-2026-37236
+# (CRITICAL, fixed in v2.29.0). The controller links it through Kubernetes'
+# tracing, so deploy.yml's CRITICAL gate refuses the image. Drop this once the
+# pinned upstream requires v2.29.0 or later.
+RUN n=0; until go get github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
+
 # Match Go's parallelism to the CI runner's CPU cap; see lego/Dockerfile.
 ARG GOMAXPROCS=4
 ENV GOMAXPROCS=${GOMAXPROCS}
