@@ -121,6 +121,8 @@ function GravatarOrMonogram({
     const forKey = `${key} ${size}`;
     let live = true;
     void gravatarHash(key).then(async (hash) => {
+      // Gone, or now for another email or size: ask Gravatar nothing.
+      if (!live) return;
       const src = gravatarUrl(hash, AVATAR_PIXELS[size], isRetinaScreen());
       if ((await hasGravatar(hash, src)) && live) {
         setLoaded({ for: forKey, hash, src });

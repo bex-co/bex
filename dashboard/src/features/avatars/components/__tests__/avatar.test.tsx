@@ -10,6 +10,7 @@ import {
   UserAvatar,
   WorkspaceAvatar,
 } from "@/features/avatars/components/avatar";
+import { gravatarHash } from "@/features/avatars/lib/avatar-utils";
 import { sha256Hex } from "@/common/lib/utils/sha256";
 import { stubGravatar } from "@/test/gravatar";
 
@@ -78,6 +79,34 @@ describe("UserAvatar", () => {
     render(<UserAvatar email="ada@example.com" />);
     await act(async () => {});
     expect(probes).toHaveLength(1);
+  });
+
+  // The hash settles after the avatar is gone: awaiting the same promise the
+  // avatar waits on runs its callback first, so a stale probe is in `probes`
+  // by the time the test reads it.
+  it("asks Gravatar nothing for an avatar unmounted before its hash settles", async () => {
+    answer(true);
+    const { unmount } = render(<UserAvatar email="grace@example.com" />);
+    unmount();
+    await act(async () => {
+      await gravatarHash("grace@example.com");
+    });
+    expect(probes).toEqual([]);
+  });
+
+  it("asks Gravatar only for the size it shows when the size changes before its hash settles", async () => {
+    answer(true);
+    const { rerender } = render(
+      <UserAvatar email="hopper@example.com" size="medium" />,
+    );
+    rerender(<UserAvatar email="hopper@example.com" size="large" />);
+    const hash = await sha256Hex("hopper@example.com");
+    const img = await screen.findByRole("img", {
+      name: "Gravatar for hopper@example.com",
+    });
+    const large = `https://en.gravatar.com/avatar/${hash}?s=32&r=x&d=404`;
+    expect(img).toHaveAttribute("src", large);
+    expect(probes).toEqual([large]);
   });
 });
 
