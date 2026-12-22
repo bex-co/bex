@@ -63,9 +63,12 @@ describe("the kinds bex-api declares", () => {
 });
 
 describe("the charge tree's labels", () => {
+  // Eight languages' catalogs, hundreds of modules each, go through the
+  // transform here: about 9s on its own on an arm64 dev host, so the default
+  // 10s hook budget timed it out whenever the host was busy (w37/035's gate).
   beforeAll(async () => {
     for (const lang of SUPPORTED_LANGUAGES) await ensureLanguage(lang);
-  });
+  }, 60_000);
 
   it("name every usage kind", () => {
     for (const [name, { value }] of usageKinds) {
