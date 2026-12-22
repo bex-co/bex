@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,15 @@ func appCaller(subject, clientID string) context.Context {
 		Subject: subject, Method: core.MethodOAuth2, Human: true, ClientID: clientID,
 		CanonicalScopes: core.ScopeCloudAgents, CloudAgentsToolset: true,
 	})
+}
+
+// adminAppCaller is appCaller with bex.write, which a workspace-admin verb
+// needs beside the admin's role.
+func adminAppCaller(subject, clientID string) context.Context {
+	ctx := appCaller(subject, clientID)
+	id, _ := core.IdentityFrom(ctx)
+	id.CanonicalScopes += " " + core.ScopeWrite
+	return core.WithIdentity(ctx, id)
 }
 
 func wantApp(t *testing.T, step string, got *store.AutomationApp, subject, clientID string) {
@@ -96,13 +106,13 @@ func TestAutomationRecordsTheAppThatSetItUp(t *testing.T) {
 
 	// An admin's app may resume another member's automation: the consent that
 	// counts is the admin's.
-	resume(appCaller("admin", app), created.ID)
+	resume(adminAppCaller("admin", app), created.ID)
 	wantApp(t, "an admin's app resumes", stored(created.ID), "admin", app)
 	resume(caller("dev"), created.ID)
 	wantApp(t, "a person resumes", stored(created.ID), "", "")
 
 	// A take-over, with and without the resume it carries.
-	if _, err := svc.TakeOverAgentAutomation(appCaller("admin", app), "tea-a", created.ID); err != nil {
+	if _, err := svc.TakeOverAgentAutomation(adminAppCaller("admin", app), "tea-a", created.ID); err != nil {
 		t.Fatal(err)
 	}
 	wantApp(t, "take-over through an app", stored(created.ID), "admin", app)
@@ -113,6 +123,51 @@ func TestAutomationRecordsTheAppThatSetItUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantApp(t, "a person takes over", stored(created.ID), "", "")
+}
+
+// An admin's token that holds only bex.cloud_agents runs automations as any
+// member's does. What only an admin may do, managing another member's
+// automation or choosing its gh, needs bex.write and changes nothing without it.
+func TestCloudAgentsScopeLeavesAdminAutomationWritesToWriteScope(t *testing.T) {
+	st := newFakeAutomations()
+	svc, _ := automationTestService("tea-a", st)
+	admin, ctx := appCaller("admin", "app-one"), context.Background()
+	theirs, err := svc.CreateAgentAutomation(caller("dev"), "tea-a", automationInput("theirs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := svc.CreateAgentAutomation(admin, "tea-a", automationInput("own"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withGH := automationInput("with-gh")
+	withGH.Template.AgentConfig.GitHubCLI = ptr(false)
+
+	for name, call := range map[string]func(context.Context) error{
+		"take over": func(ctx context.Context) error {
+			_, err := svc.TakeOverAgentAutomation(ctx, "tea-a", theirs.ID)
+			return err
+		},
+		"pause another's": func(ctx context.Context) error {
+			_, err := svc.PauseAgentAutomation(ctx, "tea-a", theirs.ID)
+			return err
+		},
+		"delete another's": func(ctx context.Context) error { return svc.DeleteAgentAutomation(ctx, "tea-a", theirs.ID) },
+		"choose gh":        func(ctx context.Context) error { _, err := svc.CreateAgentAutomation(ctx, "tea-a", withGH); return err },
+	} {
+		if err := call(admin); !core.IsInsufficientScope(err) || !strings.Contains(err.Error(), core.ScopeWrite) {
+			t.Errorf("%s = %v, want a refusal requiring bex.write", name, err)
+		}
+	}
+	if row, err := st.GetAgentAutomation(ctx, theirs.ID); err != nil || row.CreatedBy != "dev" || !row.Enabled {
+		t.Fatalf("a refused write changed the automation: %+v, %v", row, err)
+	}
+	if _, err := svc.PauseAgentAutomation(admin, "tea-a", own.ID); err != nil {
+		t.Errorf("pausing the caller's own automation = %v, want it allowed", err)
+	}
+	if _, err := svc.CreateAgentAutomation(adminAppCaller("admin", "app-one"), "tea-a", withGH); err != nil {
+		t.Errorf("choosing gh with bex.write = %v, want it allowed", err)
+	}
 }
 
 func (e *schedEnv) endConsent(subject, clientID string) {

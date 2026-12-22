@@ -89,6 +89,16 @@ var relationCapability = map[string]string{
 	RelCanJoinAsAdmin:   ScopeWrite,
 }
 
+// cloudAgentsRelations are the relations bex.cloud_agents may stand in for on a
+// marked toolset call (ADR012, ADR094 D9): running and reading agent sessions.
+// A new relation stays out until it is added here.
+var cloudAgentsRelations = map[string]bool{
+	RelCanView:     true,
+	RelCanViewLogs: true,
+	RelCanOperate:  true,
+	RelCanCreate:   true,
+}
+
 // RelCanRelations is every RelCan… constant. Tests range over it so a new
 // relation cannot ship unmapped. The audit_events relation CHECK must list
 // exactly these (see TestAuditRelationCheckMatchesRelCan).
@@ -253,9 +263,10 @@ func (id Identity) RequireOpClass(class string) error {
 //
 // bex.cloud_agents is a narrowing, not a grant (ADR094 D9). A token that
 // requested it consented to the cloud-agents MCP toolset only, so the MCP seam
-// marks that call and it may stand in for the read/write capabilities those
-// tools' verbs map to. It never stands in for bex.sensitive, and OpenFGA still
-// decides every relation.
+// marks that call and it may stand in for the read/write capabilities of the
+// cloudAgentsRelations those tools' verbs check. A workspace-admin relation
+// keeps asking for bex.write, bex.sensitive is never satisfied, and OpenFGA
+// still decides every relation.
 func (id Identity) RequireCapability(relation string) error {
 	if id.CapabilityExempt() {
 		return nil
@@ -267,7 +278,7 @@ func (id Identity) RequireCapability(relation string) error {
 	if ContainsScope(id.CanonicalScopes, want) {
 		return nil
 	}
-	if id.CloudAgentsToolset && (want == ScopeRead || want == ScopeWrite) &&
+	if id.CloudAgentsToolset && cloudAgentsRelations[relation] &&
 		ContainsScope(id.CanonicalScopes, ScopeCloudAgents) {
 		return nil
 	}

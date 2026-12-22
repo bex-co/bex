@@ -109,7 +109,7 @@ A list carries the metadata only (name, description, triggers, enabled, version)
 - Members with `can_create` on the workspace list, read and use skills, the same relation as creating a session.
 - `can_manage` (admins) create, update and delete them. This mirrors Devin's "Manage Knowledge" permission and bex's model-key and secrets rules.
 - Reading versions needs `can_create` on the workspace, like reading the skill; no one can write one except by saving the skill.
-- The MCP read tools sit in the `bex.cloud_agents` scope; write tools need the workspace-admin scope used by the agent-environment tools.
+- The MCP read tools sit in the `bex.cloud_agents` scope; write tools need `bex.write`, the scope the agent-environment tools use, on `/mcp/cloud-agents` too.
 
 ### D4 — Explicit invocation on create and steer
 

@@ -157,7 +157,7 @@ If the previous run's session is still active, the new fire is recorded as `skip
 - Lists use the cursor/limit envelope and `StablePage` like every other bex list. `mine=true` is Devin's **Mine** tab.
 - `run` is an immediate, idempotent fire for testing. It is a normal run recorded with `fire_at = now()` and obeys D4–D7.
 - MCP annotations are set per tool: `list`, `get` and `list_runs` are read-only; `delete` is destructive; `run` is not idempotent.
-- Read tools sit in the `bex.cloud_agents` scope. Write tools need the same scope as `create_agent_session`, since they start sessions.
+- Read tools sit in the `bex.cloud_agents` scope. Write tools need the same scope as `create_agent_session`, since they start sessions. What only a workspace admin may do needs `bex.write`: take-over, pausing, resuming or deleting another member's automation, and choosing `githubCli` (w34-routine/235).
 
 ### D9 — Dashboard
 

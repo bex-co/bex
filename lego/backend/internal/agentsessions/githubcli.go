@@ -87,6 +87,13 @@ func (s *Service) refuseGitHubCLIBinding(ctx context.Context, workspaceID string
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
 		return err
 	}
+	// The probe below reads a missing capability as "not an admin", so a
+	// narrowed token is told first which scope the choice needs.
+	if id, ok := core.IdentityFrom(ctx); ok {
+		if err := id.RequireCapability(core.RelCanManage); err != nil {
+			return err
+		}
+	}
 	if isTrue(binding) {
 		env, err := s.workspaceEnvironment(ctx, workspaceID)
 		if err != nil {

@@ -104,9 +104,10 @@ type Identity struct {
 	// admitted through bex.cloud_agents on a cloud-agents MCP toolset tool. The
 	// MCP seam sets it after that scope satisfied the operation-class check, so
 	// RequireCapability can accept the same scope in place of bex.read /
-	// bex.write for the relation the tool's verb maps to. It never substitutes
-	// for bex.sensitive, never leaves the toolset, and never grants more than
-	// the caller's OpenFGA relations — the scope is a narrowing, not a grant.
+	// bex.write for the cloudAgentsRelations. It never substitutes for a
+	// workspace-admin relation's bex.write or for bex.sensitive, never leaves
+	// the toolset, and never grants more than the caller's OpenFGA relations —
+	// the scope is a narrowing, not a grant.
 	CloudAgentsToolset bool
 	// SignIn is how this credential's person signed in (docs/ADR012-auth.md
 	// §9b, w7/m465): a Kratos session's own methods, the bex_sign_in claim

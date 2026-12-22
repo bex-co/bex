@@ -67,7 +67,7 @@ Every read returns names only. No REST, GraphQL or MCP read, view, log line or e
 | Attach on create | `secretNames`, `secrets` | same | same | `can_create` |
 | Attach on steer | `secretNames`, `secrets` | same | same | `can_create` on the session |
 
-The three MCP tools are also in the `cloud-agents` toolset (ADR094). A session view shows the attached names as `secretNames`.
+The three MCP tools are also in the `cloud-agents` toolset (ADR094). The `bex.cloud_agents` scope covers the list; set and delete need `bex.write`. A session view shows the attached names as `secretNames`.
 
 Developers can list the names, because they need to know what they can attach. Only admins can set or delete a workspace secret. Attaching a secret is a `can_create` action, the same as starting the session it goes into.
 

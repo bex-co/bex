@@ -254,7 +254,7 @@ claude mcp add --transport http bex-cloud-agents https://api.bex.co/mcp/cloud-ag
 claude mcp add bex-cloud-agents -- api mcp-stdio --toolset cloud-agents   # or BEX_MCP_TOOLSET=cloud-agents
 ```
 
-**Consent.** Request the scope **`bex.cloud_agents`** (advertised in `scopes_supported`). It lets the token run cloud agents and nothing else: it satisfies the scope check for the toolset above only, never for services, databases or env vars, and OpenFGA still decides every call (the caller needs `can_create` to start a session). `bex.read` / `bex.write` keep working as before. Tokens stay audience-bound to the `BEX_OAUTH_RESOURCE` (`…/mcp`), which the MCP authorization spec lets a client accept for the deeper path; `/.well-known/oauth-protected-resource/mcp/cloud-agents` names that same resource.
+**Consent.** Request the scope **`bex.cloud_agents`** (advertised in `scopes_supported`). It lets the token run cloud agents and nothing else: it satisfies the scope check for the toolset above only, never for services, databases or env vars, nor for what only a workspace admin may do (writing agent secrets or skills, taking over an automation), which needs `bex.write`, and OpenFGA still decides every call (the caller needs `can_create` to start a session). `bex.read` / `bex.write` keep working as before. Tokens stay audience-bound to the `BEX_OAUTH_RESOURCE` (`…/mcp`), which the MCP authorization spec lets a client accept for the deeper path; `/.well-known/oauth-protected-resource/mcp/cloud-agents` names that same resource.
 
 **The loop.** The model should never poll:
 

@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -48,6 +51,40 @@ func TestCloudAgentsScopeCoversOnlyTheToolset(t *testing.T) {
 	}
 }
 
+// TestCloudAgentsScopeCoversNoAdminOnlyTool holds the scope to the toolset less
+// its workspace-admin tools: CloudAgentsAdminTools is exactly the toolset's
+// share of the Admin-only operations the verb sweep knows, so a new one cannot
+// join the toolset and ride bex.cloud_agents. bex.write still covers them all.
+func TestCloudAgentsScopeCoversNoAdminOnlyTool(t *testing.T) {
+	var admin []string
+	for _, op := range adminOnlyOperations() {
+		tool, isMCP := strings.CutPrefix(op, "MCP ")
+		if _, served := mcpToolsets[ToolsetCloudAgents][tool]; isMCP && served {
+			admin = append(admin, tool)
+		}
+	}
+	if listed := slices.Sorted(slices.Values(agentsessions.CloudAgentsAdminTools)); !slices.Equal(admin, listed) {
+		t.Fatalf("CloudAgentsAdminTools = %v, want the toolset's Admin-only tools %v", listed, admin)
+	}
+	srv := &Server{}
+	for tool := range mcpToolsets[ToolsetCloudAgents] {
+		op := "MCP " + tool
+		err := srv.requireScopeClass(core.WithIdentity(t.Context(), oauthID(core.ScopeCloudAgents)), op)
+		if !slices.Contains(admin, tool) {
+			if err != nil {
+				t.Errorf("%s with bex.cloud_agents = %v, want it covered", op, err)
+			}
+			continue
+		}
+		if !core.IsInsufficientScope(err) || !strings.Contains(err.Error(), core.ScopeWrite) {
+			t.Errorf("%s with bex.cloud_agents = %v, want a refusal requiring bex.write", op, err)
+		}
+		if err := srv.requireScopeClass(core.WithIdentity(t.Context(), oauthID(core.ScopeWrite)), op); err != nil {
+			t.Errorf("%s with bex.write = %v, want it covered", op, err)
+		}
+	}
+}
+
 // TestMCPCloudAgentsScopeReachesTheRelationGate pins the second half of ADR094
 // D9: the class gate lets bex.cloud_agents through for the toolset, and the MCP
 // seam must carry that same narrowing onto the context the service verb
@@ -65,6 +102,7 @@ func TestMCPCloudAgentsScopeReachesTheRelationGate(t *testing.T) {
 		{"write tool in the toolset", oauthID(core.ScopeCloudAgents), "create_agent_session", true},
 		{"read tool in the toolset", oauthID(core.ScopeCloudAgents), "get_agent_session", true},
 		{"caller-scoped toolset lookup", oauthID(core.ScopeCloudAgents), "list_workspaces", true},
+		{"admin tool in the toolset", oauthID(core.ScopeCloudAgents), "create_agent_skill", false},
 		{"tool outside the toolset", oauthID(core.ScopeCloudAgents), "update_service", false},
 		{"read token on a write tool", oauthID(core.ScopeRead), "create_agent_session", false},
 		{"write token keeps its own grant", oauthID(core.ScopeWrite), "create_agent_session", false},

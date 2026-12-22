@@ -25,6 +25,7 @@ import (
 
 	"github.com/graphql-go/graphql/language/ast"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -724,9 +725,10 @@ func mcpServiceIDArg(args json.RawMessage) string {
 }
 
 // cloudAgentsScopeCovers reports whether bex.cloud_agents (ADR094 D9) satisfies
-// op: only a read or write operation of the cloud-agents MCP toolset. It is a
-// capability narrowing, not a grant: OpenFGA still decides every verb, and a
-// sensitive or mint operation never rides this scope.
+// op: only a read or write operation of the cloud-agents MCP toolset, less its
+// workspace-admin tools, which need bex.write. It is a capability narrowing,
+// not a grant: OpenFGA still decides every verb, and a sensitive or mint
+// operation never rides this scope.
 func cloudAgentsScopeCovers(id core.Identity, op string) bool {
 	if class := gateScopeClass(op); class != core.OpClassRead && class != core.OpClassWrite {
 		return false
@@ -735,7 +737,7 @@ func cloudAgentsScopeCovers(id core.Identity, op string) bool {
 		return false
 	}
 	tool, isMCP := strings.CutPrefix(op, "MCP ")
-	if !isMCP {
+	if !isMCP || slices.Contains(agentsessions.CloudAgentsAdminTools, tool) {
 		return false
 	}
 	_, inToolset := mcpToolsets[ToolsetCloudAgents][tool]

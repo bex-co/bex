@@ -17,7 +17,7 @@ import (
 
 // CloudAgentsTools is the `cloud-agents` toolset (ADR094 D2): the task-shaped
 // subset an orchestrator or CI bot needs to delegate coding work, served alone
-// at /mcp/cloud-agents. Admin, archive and ticket tools stay on /mcp only.
+// at /mcp/cloud-agents. Environment, archive and ticket tools stay on /mcp only.
 
 var CloudAgentsTools = []string{
 	"get_agent_session_capabilities",
@@ -59,6 +59,18 @@ var CloudAgentsTools = []string{
 	"run_agent_automation",
 	"take_over_agent_automation",
 	"list_agent_automation_runs",
+}
+
+// CloudAgentsAdminTools are the CloudAgentsTools whose verb needs can_manage.
+// /mcp/cloud-agents serves them, but bex.cloud_agents does not cover them: an
+// OAuth token calls them with bex.write (ADR094 D9, ADR099 D3).
+var CloudAgentsAdminTools = []string{
+	"set_agent_secret",
+	"delete_agent_secret",
+	"create_agent_skill",
+	"update_agent_skill",
+	"delete_agent_skill",
+	"take_over_agent_automation",
 }
 
 type listArgs struct {

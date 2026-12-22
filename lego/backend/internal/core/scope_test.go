@@ -346,13 +346,14 @@ func TestOpenFGAStillRequiredAfterPassingScope(t *testing.T) {
 	}
 }
 
-// TestCloudAgentsToolsetMarkerStandsInForReadWriteOnly pins the relation-gate
-// half of ADR094 D9. The MCP seam may mark a cloud-agents toolset call so the
-// bex.read/bex.write requirement of the relation its verb maps to is satisfied
-// by bex.cloud_agents. bex.sensitive is never satisfied that way, an unmarked
+// TestCloudAgentsToolsetMarkerStandsInForSessionRelationsOnly pins the
+// relation-gate half of ADR094 D9. The MCP seam may mark a cloud-agents toolset
+// call so the bex.read/bex.write requirement of the four session relations is
+// satisfied by bex.cloud_agents. Every other relation, the workspace-admin and
+// bex.sensitive ones included, still names its own scope, an unmarked
 // token holding the scope gains nothing, and the marker alone (without the
 // scope on the token) is not a grant.
-func TestCloudAgentsToolsetMarkerStandsInForReadWriteOnly(t *testing.T) {
+func TestCloudAgentsToolsetMarkerStandsInForSessionRelationsOnly(t *testing.T) {
 	cloud := scopedHuman(ScopeCloudAgents, false)
 	marked := cloud
 	marked.CloudAgentsToolset = true
@@ -363,14 +364,14 @@ func TestCloudAgentsToolsetMarkerStandsInForReadWriteOnly(t *testing.T) {
 			t.Errorf("%s: unmarked bex.cloud_agents passed the relation gate", rel)
 		}
 		err := marked.RequireCapability(rel)
-		switch want {
-		case ScopeRead, ScopeWrite:
+		switch rel {
+		case RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate:
 			if err != nil {
 				t.Errorf("%s: marked cloud-agents call denied (%v), want allowed", rel, err)
 			}
 		default:
-			if err == nil {
-				t.Errorf("%s: marked cloud-agents call satisfied %s", rel, want)
+			if !IsInsufficientScope(err) || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: marked cloud-agents call = %v, want insufficient scope naming %s", rel, err, want)
 			}
 		}
 	}
