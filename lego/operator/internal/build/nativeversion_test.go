@@ -770,9 +770,10 @@ func TestNativeBuildJobRunsTheResolverAfterThePreparer(t *testing.T) {
 // Bun is an opt-in companion (w8/m71), resolved with Render's precedence; no
 // signal leaves the build without it.
 func TestResolveNativeBun(t *testing.T) {
-	// The default line's reviewed patch, read from the table so a refresh of
-	// the line needs no edit here.
+	// The lines' reviewed patches, read from the table so a refresh of a line
+	// needs no edit here.
 	bun14, _ := nativeBun.find("1.4")
+	bun15, _ := nativeBun.find("1.5")
 	for _, tc := range []struct {
 		name    string
 		env     map[string]string
@@ -785,31 +786,33 @@ func TestResolveNativeBun(t *testing.T) {
 		{"sweep306 BUN_VERSION", map[string]string{"BUN_VERSION": "1.3.4"}, nil, "1.3", "BUN_VERSION=1.3.4", "1.3.4", ""},
 		{"Render's elysiajs template (w8/315)", map[string]string{"BUN_VERSION": "1.3.0"}, nil, "1.3", "BUN_VERSION=1.3.0", "1.3.0", ""},
 		{"the reviewed patch", map[string]string{"BUN_VERSION": bun14.version}, nil, "1.4", "BUN_VERSION=" + bun14.version, "", ""},
-		{"Render's default line (w5/m144)", map[string]string{"BUN_VERSION": "1.4.3"}, nil, "1.4", "BUN_VERSION=1.4.3", "1.4.3", ""},
+		{"an older patch on its line", map[string]string{"BUN_VERSION": "1.4.3"}, nil, "1.4", "BUN_VERSION=1.4.3", "1.4.3", ""},
+		{"Render's default line (w5/m144, w8-routine/480)", map[string]string{"BUN_VERSION": bun15.version}, nil, "1.5", "BUN_VERSION=" + bun15.version, "", ""},
+		{"the 1.5 line (w8-routine/480)", map[string]string{"BUN_VERSION": "1.5"}, nil, "1.5", "BUN_VERSION=1.5", "", ""},
 		{"BUN_VERSION wins over the file", map[string]string{"BUN_VERSION": "1.2.20"}, map[string]string{".bun-version": "1.3.0\n"}, "1.2", "BUN_VERSION=1.2.20", "1.2.20", ""},
 		{".bun-version", nil, map[string]string{".bun-version": "# pinned\nv1.2.21\n"}, "1.2", ".bun-version", "1.2.21", ""},
 		{"bun-v prefix", map[string]string{"BUN_VERSION": "bun-v1.3.0"}, nil, "1.3", "BUN_VERSION=bun-v1.3.0", "1.3.0", ""},
 		{"a line", map[string]string{"BUN_VERSION": "1.3"}, nil, "1.3", "BUN_VERSION=1.3", "", ""},
-		{"bare major", map[string]string{"BUN_VERSION": "1"}, nil, "1.4", "BUN_VERSION=1", "", ""},
-		{"latest starts on the default line for live lookup (w3/129)", map[string]string{"BUN_VERSION": "latest"}, nil, "1.4", "BUN_VERSION=latest", "latest", ""},
-		{".bun-version latest", nil, map[string]string{".bun-version": "Latest\n"}, "1.4", ".bun-version", "latest", ""},
+		{"bare major", map[string]string{"BUN_VERSION": "1"}, nil, "1.5", "BUN_VERSION=1", "", ""},
+		{"latest starts on the default line for live lookup (w3/129)", map[string]string{"BUN_VERSION": "latest"}, nil, "1.5", "BUN_VERSION=latest", "latest", ""},
+		{".bun-version latest", nil, map[string]string{".bun-version": "Latest\n"}, "1.5", ".bun-version", "latest", ""},
 		{"range", map[string]string{"BUN_VERSION": "~1.2.0"}, nil, "1.2", "BUN_VERSION=~1.2.0", "", ""},
-		{"text lockfile", nil, map[string]string{"bun.lock": "{}"}, "1.4", "bun.lock", "", ""},
-		{"binary lockfile", nil, map[string]string{"bun.lockb": "\x00"}, "1.4", "bun.lockb", "", ""},
+		{"text lockfile", nil, map[string]string{"bun.lock": "{}"}, "1.5", "bun.lock", "", ""},
+		{"binary lockfile", nil, map[string]string{"bun.lockb": "\x00"}, "1.5", "bun.lockb", "", ""},
 		{"file wins over a lockfile", nil, map[string]string{".bun-version": "1.2", "bun.lock": "{}"}, "1.2", ".bun-version", "", ""},
-		{"canary (Render 2026-10-16) starts on the default line", map[string]string{"BUN_VERSION": "canary"}, nil, "1.4", "BUN_VERSION=canary", "canary", ""},
-		{".bun-version canary", nil, map[string]string{".bun-version": "Canary\n"}, "1.4", ".bun-version", "canary", ""},
+		{"canary (Render 2026-10-16) starts on the default line", map[string]string{"BUN_VERSION": "canary"}, nil, "1.5", "BUN_VERSION=canary", "canary", ""},
+		{".bun-version canary", nil, map[string]string{".bun-version": "Canary\n"}, "1.5", ".bun-version", "canary", ""},
 		{"no opt-in", map[string]string{"NODE_VERSION": "22"}, map[string]string{"package.json": "{}"}, "", "", "", ""},
 		// Render installs any exact Bun release (w8/372): one on no reviewed
 		// line starts on the default line's image, which the resolve phase
 		// swaps for its own or refuses by name.
-		{"sweep r23 BUN_VERSION=1.1.38", map[string]string{"BUN_VERSION": "1.1.38"}, nil, "1.4", "BUN_VERSION=1.1.38", "1.1.38", ""},
-		{".bun-version 1.0.36", nil, map[string]string{".bun-version": "1.0.36\n"}, "1.4", ".bun-version", "1.0.36", ""},
-		{"bun-v prefix on no reviewed line", map[string]string{"BUN_VERSION": "bun-v1.1.0"}, nil, "1.4", "BUN_VERSION=bun-v1.1.0", "1.1.0", ""},
-		{"a 0.x release", map[string]string{"BUN_VERSION": "0.8.1"}, nil, "1.4", "BUN_VERSION=0.8.1", "0.8.1", ""},
-		{"no such release waits for the registry", map[string]string{"BUN_VERSION": "9.9.9"}, nil, "1.4", "BUN_VERSION=9.9.9", "9.9.9", ""},
-		{"a line no review carries", map[string]string{"BUN_VERSION": "1.1"}, nil, "", "", "", "BUN_VERSION=1.1 is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)"},
-		{"a range no review carries", nil, map[string]string{".bun-version": "~1.1.0"}, "", "", "", `.bun-version "~1.1.0" is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)`},
+		{"sweep r23 BUN_VERSION=1.1.38", map[string]string{"BUN_VERSION": "1.1.38"}, nil, "1.5", "BUN_VERSION=1.1.38", "1.1.38", ""},
+		{".bun-version 1.0.36", nil, map[string]string{".bun-version": "1.0.36\n"}, "1.5", ".bun-version", "1.0.36", ""},
+		{"bun-v prefix on no reviewed line", map[string]string{"BUN_VERSION": "bun-v1.1.0"}, nil, "1.5", "BUN_VERSION=bun-v1.1.0", "1.1.0", ""},
+		{"a 0.x release", map[string]string{"BUN_VERSION": "0.8.1"}, nil, "1.5", "BUN_VERSION=0.8.1", "0.8.1", ""},
+		{"no such release waits for the registry", map[string]string{"BUN_VERSION": "9.9.9"}, nil, "1.5", "BUN_VERSION=9.9.9", "9.9.9", ""},
+		{"a line no review carries", map[string]string{"BUN_VERSION": "1.1"}, nil, "", "", "", "BUN_VERSION=1.1 is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, 1.5, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)"},
+		{"a range no review carries", nil, map[string]string{".bun-version": "~1.1.0"}, "", "", "", `.bun-version "~1.1.0" is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, 1.5, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			readFile := func(name string) ([]byte, bool) {
@@ -1051,9 +1054,9 @@ func TestResolveNativeBuildInstallsAnyBunRelease(t *testing.T) {
 	for _, tc := range []struct {
 		name, request, file, wantErr string
 	}{
-		{"BUN_VERSION", "9.9.9", "", "BUN_VERSION=9.9.9 is not a Bun release: no official image oven/bun:9.9.9 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)"},
-		{".bun-version", "", "v1.1.99\n", `.bun-version "v1.1.99" is not a Bun release: no official image oven/bun:1.1.99 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)`},
-		{"a version no tag can name", "1.1." + strings.Repeat("9", 200), "", "BUN_VERSION=1.1." + strings.Repeat("9", 104) + "… is not a Bun release: no official image oven/bun:1.1." + strings.Repeat("9", 116) + "… exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)"},
+		{"BUN_VERSION", "9.9.9", "", "BUN_VERSION=9.9.9 is not a Bun release: no official image oven/bun:9.9.9 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, 1.5, latest or canary)"},
+		{".bun-version", "", "v1.1.99\n", `.bun-version "v1.1.99" is not a Bun release: no official image oven/bun:1.1.99 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, 1.5, latest or canary)`},
+		{"a version no tag can name", "1.1." + strings.Repeat("9", 200), "", "BUN_VERSION=1.1." + strings.Repeat("9", 104) + "… is not a Bun release: no official image oven/bun:1.1." + strings.Repeat("9", 116) + "… exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, 1.5, latest or canary)"},
 	} {
 		t.Run("no such release from "+tc.name, func(t *testing.T) {
 			env, files := map[string]string{"BUN_VERSION": tc.request}, map[string]string{}
@@ -1101,7 +1104,7 @@ func TestResolveNativeBunDatedDefault(t *testing.T) {
 		}
 		return version
 	}
-	bun14, _ := nativeBun.find("1.4")
+	bun15, _ := nativeBun.find("1.5")
 	for _, tc := range []struct {
 		name    string
 		created time.Time
@@ -1111,6 +1114,9 @@ func TestResolveNativeBunDatedDefault(t *testing.T) {
 		exact   string
 		log     string
 	}{
+		{"since 2026-12-21: the 1.5 line (w8-routine/480)", at("2026-12-21T00:00:00Z"), nil, lock, "1.5", exact("1.5", "1.5.0"), "==> Using Bun version 1.5.0 (default)"},
+		{"a day later", at("2026-12-22T09:30:00Z"), nil, map[string]string{"bun.lockb": "\x00"}, "1.5", exact("1.5", "1.5.0"), "==> Using Bun version 1.5.0 (default)"},
+		{"the second before 2026-12-21", at("2026-12-20T23:59:59Z"), nil, lock, "1.4", exact("1.4", "1.4.5"), "==> Using Bun version 1.4.5 (default)"},
 		{"since 2026-11-20", at("2026-11-20T00:00:00Z"), nil, lock, "1.4", exact("1.4", "1.4.5"), "==> Using Bun version 1.4.5 (default)"},
 		{"the day before", at("2026-11-19T23:59:59Z"), nil, lock, "1.4", exact("1.4", "1.4.4"), "==> Using Bun version 1.4.4 (default)"},
 		{"binary lockfile", at("2026-11-21T08:59:23Z"), nil, map[string]string{"bun.lockb": "\x00"}, "1.4", exact("1.4", "1.4.5"), ""},
@@ -1119,12 +1125,13 @@ func TestResolveNativeBunDatedDefault(t *testing.T) {
 		{"2026-07-16 to 2026-09-09: the 1.3 line's patch", at("2026-08-01T00:00:00Z"), nil, lock, "1.3", exact("1.3", "1.3.14"), "==> Using Bun version 1.3.14 (default)"},
 		{"2025-12-08 to 2026-07-16", at("2026-01-01T00:00:00Z"), nil, lock, "1.3", exact("1.3", "1.3.4"), ""},
 		{"2025-08-18 to 2025-12-08", at("2025-08-18T00:00:00Z"), nil, lock, "1.2", exact("1.2", "1.2.20"), ""},
-		{"before 2025-08-18: 1.1.0 on no reviewed line (w8/372)", at("2025-01-01T00:00:00Z"), nil, lock, "1.4", "1.1.0", ""},
-		{"unknown age", time.Time{}, nil, lock, "1.4", "", "==> Using Bun version " + bun14.version + " (default)"},
+		{"before 2025-08-18: 1.1.0 on no reviewed line (w8/372)", at("2025-01-01T00:00:00Z"), nil, lock, "1.5", "1.1.0", ""},
+		{"unknown age: the default line's patch", time.Time{}, nil, lock, "1.5", "", "==> Using Bun version " + bun15.version + " (default)"},
 		{"an explicit BUN_VERSION=1.4.4 wins", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "1.4.4"}, lock, "1.4", exact("1.4", "1.4.4"), "==> Using Bun 1.4.4 (from BUN_VERSION=1.4.4)"},
+		{"an explicit BUN_VERSION=1.4.5 wins over 1.5.0", at("2026-12-21T00:00:00Z"), map[string]string{"BUN_VERSION": "1.4.5"}, lock, "1.4", exact("1.4", "1.4.5"), "==> Using Bun 1.4.5 (from BUN_VERSION=1.4.5)"},
 		{"a .bun-version line wins", at("2026-11-21T00:00:00Z"), nil, map[string]string{".bun-version": "1.3\n", "bun.lock": "{}"}, "1.3", "", ""},
-		{"latest", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "latest"}, lock, "1.4", "latest", ""},
-		{"canary", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "canary"}, lock, "1.4", "canary", ""},
+		{"latest", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "latest"}, lock, "1.5", "latest", ""},
+		{"canary", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "canary"}, lock, "1.5", "canary", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			readFile := func(name string) ([]byte, bool) {
@@ -1189,9 +1196,35 @@ func TestResolveNativeBuildPinsTheDatedDefaultBun(t *testing.T) {
 	}
 	bundle, dockerfile, src = writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
 	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, old, "node", bundle, dockerfile, src)
-	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image ||
-		shown(choices[1].Narration()) != "==> Using Bun version "+reviewed.version+" (default)"+bunDocs+"\n==> No official image oven/bun:1.1.0; using the reviewed Bun 1.4 image" {
-		t.Fatalf("pre-2025-08-18 missing tag choices = %+v, %v; want the reviewed %s, said", choices, err, reviewed.version)
+	fallback, _ := nativeBun.find(nativeBun.defaultLine)
+	if err != nil || len(choices) != 2 || choices[1].Image != fallback.image ||
+		shown(choices[1].Narration()) != "==> Using Bun version "+fallback.version+" (default)"+bunDocs+"\n==> No official image oven/bun:1.1.0; using the reviewed Bun "+nativeBun.defaultLine+" image" {
+		t.Fatalf("pre-2025-08-18 missing tag choices = %+v, %v; want the default line's reviewed %s, said", choices, err, fallback.version)
+	}
+}
+
+// w8-routine/480: a lockfile-only service created from 2026-12-21 installs
+// Render's 1.5.0: the 1.5 line's own image while 1.5.0 is its reviewed patch,
+// and oven/bun:1.5.0 pinned by digest once a refresh moves the line on.
+func TestResolveNativeBuildBun150(t *testing.T) {
+	o := nativeOptions()
+	o.Runtime = "node"
+	bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
+	created := time.Date(2026, time.December, 21, 23, 15, 56, 0, time.UTC)
+	exact := &fakeExact{digests: map[string]string{bunRepo + ":1.5.0": exactDigest}}
+	choices, err := ResolveNativeBuildExact(t.Context(), exact, created, "node", bundle, dockerfile, src)
+	image := "oven/bun:1.5.0@" + exactDigest
+	if reviewed, _ := nativeBun.find("1.5"); reviewed.version == "1.5.0" {
+		image = reviewed.image
+	}
+	if err != nil || len(choices) != 2 || choices[1].Image != image {
+		t.Fatalf("choices = %+v, %v; want Bun from %s", choices, err, image)
+	}
+	if got := shown(choices[1].Narration()); got != "==> Using Bun version 1.5.0 (default)"+bunDocs {
+		t.Errorf("narration = %q", got)
+	}
+	if df, _ := os.ReadFile(dockerfile); !strings.Contains(string(df), "COPY --link --from="+image+" /usr/local/bin/bun") {
+		t.Fatalf("Dockerfile does not copy Bun 1.5.0:\n%s", df)
 	}
 }
 

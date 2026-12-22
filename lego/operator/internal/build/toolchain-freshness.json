@@ -161,10 +161,21 @@
     {
       "id": "native-bun",
       "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.5",
+      "committed": "oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
+      "resolved_at": "2026-12-21T23:55:00Z",
+      "source": "Docker Hub reviewed 2026-12-21 (w8-routine/480): oven/bun:1.5 multi-arch index (linux/amd64 + linux/arm64), Bun 1.5.0 (org.opencontainers.image.version on both image configs; the same index as oven/bun:1.5.0), Render's default since 2026-12-21 and so the default line (w5/m144); its binary needs glibc 2.17 and runs on bookworm; binary copied into the native toolchain image (w8/m71)",
+      "files": [
+        "lego/operator/internal/build/native.go"
+      ]
+    },
+    {
+      "id": "native-bun-1-4",
+      "kind": "native-base",
       "upstream": "docker.io/oven/bun:1.4",
       "committed": "oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18",
       "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): oven/bun:1.4 multi-arch index (linux/amd64 + linux/arm64), Bun 1.4.5 (was 1.4.4; org.opencontainers.image.version on both image configs), Render's default line (w5/m144); binary copied into the native toolchain image (w8/m71)",
+      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): oven/bun:1.4 multi-arch index (linux/amd64 + linux/arm64), Bun 1.4.5 (was 1.4.4; org.opencontainers.image.version on both image configs), Render's default line until 2026-12-21 (w5/m144, w8-routine/480); binary copied into the native toolchain image (w8/m71)",
       "files": [
         "lego/operator/internal/build/native.go"
       ]

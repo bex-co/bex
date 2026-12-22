@@ -77,6 +77,7 @@ print("defaults", " ".join(f"{k}={v}" for k, v in sorted(page["defaults"].items(
 check "the real pages parse" 0 "" run_with "$fixtures" parse
 run_with "$fixtures" parse >"$sandbox/pages.json"
 check "Bun 1.4.5 from 2026-11-20" 0 "2026-11-20 1.4.5" rows "$sandbox/pages.json" bun-version
+check "Bun 1.5.0 from 2026-12-21 (w8-routine/480)" 0 "2026-12-21 1.5.0" rows "$sandbox/pages.json" bun-version
 check "Ruby 3.4.13 from 2026-11-19" 0 "2026-11-19 3.4.13" rows "$sandbox/pages.json" ruby-version
 check "uv 0.12.24 from 2026-10-12" 0 "2026-10-12 0.12.24" rows "$sandbox/pages.json" uv-version
 check "uv's oldest row is a Before row" 0 "before 2025-06-12 0.7.12" rows "$sandbox/pages.json" uv-version

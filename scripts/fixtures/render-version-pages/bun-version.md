@@ -5,7 +5,7 @@
 
 | Current default Bun version |
 | --- |
-| *`1.4.5`* Services created before *2026-11-20* have a different default version. [See below](<https://render.com/docs/bun-version.md#history-of-default-bun-versions>). |
+| *`1.5.0`* Services created before *2026-12-21* have a different default version. [See below](<https://render.com/docs/bun-version.md#history-of-default-bun-versions>). |
 
 > *To include Bun in your service's environment, you must do _at least one_ of the following:*
 >
@@ -23,14 +23,14 @@
 2. Add a file named `.bun-version` to the root of your repo. This file contains a single line with the version to use:
 
    ```
-   1.4.5
+   1.5.0
    ```
 
 ## Supported version values
 
 | Value | Description |
 | --- | --- |
-| A semantic version number (such as `1.4.5`) | Uses the exact Bun version specified for every deploy. Recommended for most services. |
+| A semantic version number (such as `1.5.0`) | Uses the exact Bun version specified for every deploy. Recommended for most services. |
 | `latest` | Uses the most recent [stable release](https://github.com/oven-sh/bun/releases) of Bun for every deploy. |
 | `canary` | Uses the most recent [canary build](https://bun.com/docs/installation#canary-builds) of Bun for every deploy. |
 
@@ -46,7 +46,8 @@ If you don't set a Bun version for your service, Render's default version depend
 
 | Service Creation Date | Default Bun Version |
 |---|---|
-| 2026-11-20 and later | `1.4.5` |
+| 2026-12-21 and later | `1.5.0` |
+| 2026-11-20 | `1.4.5` |
 | 2026-10-22 | `1.4.4` |
 | 2026-10-12 | `1.4.3` |
 | 2026-09-09 | `1.4.2` |

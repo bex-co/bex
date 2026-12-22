@@ -587,7 +587,7 @@ func ResolveNativeBun(created time.Time, env map[string]string, readFile func(st
 }
 
 // bunDefaults are Render's default Bun releases by service creation date,
-// oldest first (render.com/docs/bun-version, read 2026-11-21): what a service
+// oldest first (render.com/docs/bun-version, read 2026-12-21): what a service
 // that opts in by its lockfile alone builds on (w8/371). The first step is
 // Render's "Before 2025-08-18", which no reviewed line carries: it is
 // installed exactly from its own image (w8/372).
@@ -600,6 +600,7 @@ var bunDefaults = []toolchains.DatedDefault{
 	{From: time.Date(2026, time.October, 12, 0, 0, 0, 0, time.UTC), Version: "1.4.3"},
 	{From: time.Date(2026, time.October, 22, 0, 0, 0, 0, time.UTC), Version: "1.4.4"},
 	{From: time.Date(2026, time.November, 20, 0, 0, 0, 0, time.UTC), Version: "1.4.5"},
+	{From: time.Date(2026, time.December, 21, 0, 0, 0, 0, time.UTC), Version: "1.5.0"},
 }
 
 // datedBunDefault moves a lockfile-only Bun choice onto Render's default for a
