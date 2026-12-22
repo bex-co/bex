@@ -69,8 +69,8 @@
           "sandboxGroupId": "sbg-cph1rs3idesc73a2b2mg",
           "name": "python",
           "source": {
-            "repository": "docker.io",
-            "image": "library/python",
+            "repository": "docker.io/library",
+            "image": "python",
             "reference": "3.13"
           },
           "sourceDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

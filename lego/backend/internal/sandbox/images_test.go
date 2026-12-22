@@ -141,13 +141,36 @@ func (f *imageFixture) mustImport(t *testing.T, body string) Build {
 	return b
 }
 
+// A build's source reads as Render's contract, CLI and SDKs split it
+// (w8-routine/482): the registry and repository path, then the image's own
+// name. The rows are as the store keeps them, the registry and the whole path,
+// which is also how every build imported before the split was stored.
+func TestBuildViewSplitsTheSourceAsRender(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		ref                       string // what the import named
+		registry, path, reference string // as the store keeps it
+		repository, image         string // as every surface reads it
+	}{
+		{"python:3.13", "docker.io", "library/python", "3.13", "docker.io/library", "python"},
+		{"nginxinc/nginx-unprivileged:alpine-slim", "docker.io", "nginxinc/nginx-unprivileged", "alpine-slim", "docker.io/nginxinc", "nginx-unprivileged"},
+		{"ghcr.io/acme/tools/agent@" + digest, "ghcr.io", "acme/tools/agent", digest, "ghcr.io/acme/tools", "agent"},
+		{"registry.example.com/agent:1", "registry.example.com", "agent", "1", "registry.example.com", "agent"},
+	} {
+		got := buildView(store.SandboxBuild{SourceRepository: tc.registry, SourceImage: tc.path, SourceReference: tc.reference}).Source
+		if want := (BuildSource{Repository: tc.repository, Image: tc.image, Reference: tc.reference}); got != want {
+			t.Errorf("%s: source = %+v, want %+v", tc.ref, got, want)
+		}
+	}
+}
+
 func TestImportImageThenStartASandboxFromIt(t *testing.T) {
 	f := newImageFixture(t)
 	ref := hostOf(f.source) + "/library/py:3.13"
 	_, digest := pushImage(t, ref, linuxAMD64, 512)
 
 	b := f.mustImport(t, fmt.Sprintf(`{"name":"py","sourceImage":%q}`, ref))
-	if b.SourceDigest != digest || b.Source != (BuildSource{Repository: hostOf(f.source), Image: "library/py", Reference: "3.13"}) ||
+	if b.SourceDigest != digest || b.Source != (BuildSource{Repository: hostOf(f.source) + "/library", Image: "py", Reference: "3.13"}) ||
 		b.SandboxGroupID != f.group.ID || (b.Status != store.SandboxBuildPending && b.Status != store.SandboxBuildRunning) {
 		t.Fatalf("import = %+v, want source %s digest %s, pending or running", b, ref, digest)
 	}

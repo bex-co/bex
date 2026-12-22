@@ -83,7 +83,14 @@ func TestImageRoutesEmitTheCLIContractGolden(t *testing.T) {
 	gotBuild, _ := listed[0]["build"].(map[string]any)
 	sameShape(t, "list item", listed[0], golden.ListResponse[0])
 	sameShape(t, "list item build", gotBuild, wantBuild)
-	sameShape(t, "list item build source", gotBuild["source"].(map[string]any), wantBuild["source"].(map[string]any))
+	gotSource, wantSource := gotBuild["source"].(map[string]any), wantBuild["source"].(map[string]any)
+	sameShape(t, "list item build source", gotSource, wantSource)
+	// Render's split (w8-routine/482): the golden's docker.io is this
+	// fixture's registry, and the path and the image's own name are the same.
+	if want := hostOf(f.source) + strings.TrimPrefix(wantSource["repository"].(string), "docker.io"); gotSource["repository"] != want ||
+		gotSource["image"] != wantSource["image"] || gotSource["reference"] != wantSource["reference"] {
+		t.Errorf("list item build source = %v, want repository %s, image %v, reference %v", gotSource, want, wantSource["image"], wantSource["reference"])
+	}
 	if listed[0]["cursor"] != b.ID || gotBuild["id"] != b.ID || gotBuild["name"] != wantBuild["name"] || gotBuild["status"] != wantBuild["status"] {
 		t.Errorf("list item = %s, want build %s named %v, %v, as its own cursor", body, b.ID, wantBuild["name"], wantBuild["status"])
 	}

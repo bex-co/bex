@@ -291,8 +291,8 @@ function build(id: string, status: string, over: Record<string, unknown> = {}) {
     name: "runtime",
     source: {
       __typename: "SandboxImageSource" as const,
-      repository: "ghcr.io",
-      image: "acme/runtime",
+      repository: "ghcr.io/acme",
+      image: "runtime",
       reference: "v2",
     },
     sourceDigest: "sha256:" + "a".repeat(64),
@@ -313,8 +313,8 @@ describe("ImagesPage (w1/m658)", () => {
     const ok = build("sbb-0000000000000000000a", "succeeded", {
       source: {
         __typename: "SandboxImageSource",
-        repository: "ghcr.io",
-        image: "acme/runtime",
+        repository: "ghcr.io/acme",
+        image: "runtime",
         reference: "v1",
       },
     });

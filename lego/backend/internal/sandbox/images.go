@@ -147,8 +147,9 @@ type Build struct {
 	FinishedAt  *time.Time `json:"finishedAt"`
 }
 
-// BuildSource is the image a build converts: the registry, the image path in
-// it, and the tag or digest the caller named.
+// BuildSource is the image a build converts, split as Render's contract, CLI
+// and SDKs read it: the registry and repository path (`docker.io/library`),
+// the image's own name (`python`), and the tag or digest the caller named.
 type BuildSource struct {
 	Repository string `json:"repository"`
 	Image      string `json:"image"`
@@ -442,10 +443,23 @@ func buildNotFound(id string) error {
 func buildView(b store.SandboxBuild) Build {
 	return Build{
 		ID: b.ID, SandboxGroupID: b.SandboxGroupID, Name: b.Name,
-		Source:       BuildSource{Repository: b.SourceRepository, Image: b.SourceImage, Reference: b.SourceReference},
+		Source:       buildSource(b.SourceRepository, b.SourceImage, b.SourceReference),
 		SourceDigest: b.SourceDigest, Status: b.Status, FailureReason: b.FailureReason, FailureCode: failureCode(b),
 		CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt,
 	}
+}
+
+// buildSource is a stored source in Render's split (w8-routine/482). The store
+// keeps the registry and the image's whole path in it (`docker.io`,
+// `library/python`); everything before the path's last element joins the
+// registry as the repository, and that element is the image. Splitting on read
+// gives builds imported before the split the same answer, and a path of one
+// element keeps the registry alone (`registry.example.com`, `agent`).
+func buildSource(registry, path, reference string) BuildSource {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		registry, path = registry+"/"+path[:i], path[i+1:]
+	}
+	return BuildSource{Repository: registry, Image: path, Reference: reference}
 }
 
 // failureCode is a failed build's recorded code, or internal_error for one
@@ -498,7 +512,7 @@ func imageBytes(img v1.Image) (int64, error) {
 // resolvedSource is a source reference resolved to the digest an import
 // copies, pinned so a tag that moves during the copy does not change it.
 type resolvedSource struct {
-	source     BuildSource
+	source     BuildSource // as the store keeps it: the registry and the image's whole path (buildSource)
 	ref        name.Digest // repository@digest (an index's digest, when it is one)
 	image      v1.Hash     // the linux/amd64 image checked here, which the copy must write
 	size       int64       // the linux/amd64 image's compressed size, as its manifest declares
