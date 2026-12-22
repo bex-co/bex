@@ -95,6 +95,17 @@ const initialSnapshot: RecoverySnapshot = {
   error: null,
 };
 
+function sameSnapshot(a: RecoverySnapshot, b: RecoverySnapshot): boolean {
+  return (
+    a.phase === b.phase &&
+    a.reason === b.reason &&
+    a.attempt === b.attempt &&
+    a.retryInMs === b.retryInMs &&
+    a.lastSucceededAt === b.lastSucceededAt &&
+    Object.is(a.error, b.error)
+  );
+}
+
 /**
  * A transport-neutral single-flight recovery engine. Polling consumers provide
  * a refetch attempt; SSE consumers provide an attempt that resolves once a new
@@ -366,6 +377,8 @@ export class RecoveryCoordinator {
   }
 
   private publish(next: RecoverySnapshot): void {
+    // Listeners render, so an unchanged snapshot must not reach them.
+    if (sameSnapshot(this.snapshot, next)) return;
     this.snapshot = next;
     for (const listener of this.listeners) listener(next);
   }

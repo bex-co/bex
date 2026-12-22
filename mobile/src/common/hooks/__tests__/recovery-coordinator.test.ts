@@ -47,6 +47,26 @@ describe("RecoveryCoordinator", () => {
     expect(coordinator.getSnapshot().lastSucceededAt === null).toBe(false);
   });
 
+  it("tells its listeners about a wait once, however often it is repeated", async () => {
+    const coordinator = new RecoveryCoordinator({
+      initialEnvironment: activeOffline,
+      attempt: async () => {},
+    });
+    const phases: string[] = [];
+    coordinator.subscribe((snapshot) => phases.push(snapshot.phase));
+
+    coordinator.cancel();
+    await coordinator.request("poll");
+    await coordinator.request("poll");
+    coordinator.setEnvironment({ ...activeOffline });
+    coordinator.setEnvironment({ ...activeOffline });
+    expect(phases).toEqual(["waiting"]);
+
+    coordinator.setEnvironment(activeOnline);
+    await microtasks();
+    expect(phases).toEqual(["waiting", "running", "idle"]);
+  });
+
   it("aborts background work then recovers once on foreground", async () => {
     let attempts = 0;
     const coordinator = new RecoveryCoordinator({

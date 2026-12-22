@@ -328,13 +328,18 @@ test("mounted recovery serializes membership and distinguishes outage from denia
   }
 });
 
-async function fixture(content, notifications = false, initialStorage = []) {
+async function fixture(
+  content,
+  notifications = false,
+  initialStorage = [],
+  network = "online",
+) {
   storage.clear();
   for (const [key, value] of initialStorage) storage.set(key, value);
   notificationBadges.length = 0;
   announcements.length = 0;
   routes.length = 0;
-  connectivity = "online";
+  connectivity = network;
   AppState.currentState = "active";
   locale = "en";
   await dataBoundary.reset(null);
@@ -683,6 +688,40 @@ test("foreground retries failed startup membership before any protected request"
     await f.reply("MobileViewerCapabilities", capabilityData());
     assert.equal(f.observed.workspace.status, "ready");
     assert.equal(f.observed.access.allows("can_view"), true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a network that reports online after the workspaces arrive opens the app once", async (t) => {
+  // React only logs an effect that renders without end; make it a failure.
+  t.mock.method(console, "error", (message) => {
+    throw new Error(String(message));
+  });
+  const f = await fixture(undefined, false, [], "checking");
+  const recheck = async () => {
+    assert.deepEqual(
+      f.requests.map(({ operation }) => operation.operationName),
+      ["MobileWorkspaces"],
+    );
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.observed.access.allows("can_view"), true);
+  };
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    assert.equal(f.observed.workspace.status, "ready");
+    assert.equal(f.requests.length, 0);
+    await connection("online");
+    await recheck();
+    await connection("offline");
+    assert.equal(f.requests.length, 0);
+    await connection("online");
+    await recheck();
+    await appState("background");
+    await appState("active");
+    await recheck();
   } finally {
     await f.close();
   }
