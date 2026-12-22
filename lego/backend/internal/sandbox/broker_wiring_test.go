@@ -260,6 +260,7 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 			entry, env := cfg.Inject(context.Background(), policy, baseTmpl, map[string]string{
 				"USER_VAR":      "ok",
 				"SSL_CERT_FILE": "/opt/own/ca.pem",
+				"AWS_CA_BUNDLE": "/opt/own/aws.pem",
 			})
 			if len(entry) != 3 || entry[0] != "/bin/sh" || entry[1] != "-c" {
 				t.Fatalf("unexpected entrypoint: %v", entry)
@@ -267,12 +268,19 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 			if !strings.Contains(entry[2], string(bytes.TrimSpace(caPEM))) || !strings.Contains(entry[2], "exec sleep infinity") {
 				t.Fatalf("entrypoint missing CA bootstrap or original command: %s", entry[2])
 			}
+			// The eight TLS variables Render overrides during sandbox boot
+			// (render.com/docs/sandboxes-creating, read 2026-12-21); a value the
+			// caller provides at creation wins, as Render says it does.
 			wantEnv := map[string]string{
-				"SSL_CERT_FILE":       "/opt/own/ca.pem", // caller wins
-				"REQUESTS_CA_BUNDLE":  SandboxBrokerCABundleFile,
-				"CURL_CA_BUNDLE":      SandboxBrokerCABundleFile,
-				"NODE_EXTRA_CA_CERTS": SandboxBrokerCACertFile,
-				"USER_VAR":            "ok",
+				"SSL_CERT_FILE":                    "/opt/own/ca.pem",  // caller wins
+				"AWS_CA_BUNDLE":                    "/opt/own/aws.pem", // caller wins
+				"REQUESTS_CA_BUNDLE":               SandboxBrokerCABundleFile,
+				"CURL_CA_BUNDLE":                   SandboxBrokerCABundleFile,
+				"NODE_EXTRA_CA_CERTS":              SandboxBrokerCACertFile,
+				"PIP_CERT":                         SandboxBrokerCABundleFile,
+				"DENO_CERT":                        SandboxBrokerCABundleFile,
+				"GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": SandboxBrokerCABundleFile,
+				"USER_VAR":                         "ok",
 			}
 			for k, want := range wantEnv {
 				if env[k] != want {
@@ -326,8 +334,10 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 		if _, ok := env["HTTPS_PROXY"]; ok {
 			t.Fatalf("deny-all must not receive HTTPS_PROXY: %v", env)
 		}
-		if _, ok := env["SSL_CERT_FILE"]; ok {
-			t.Fatalf("deny-all must not receive SSL_CERT_FILE: %v", env)
+		for k := range brokerCAEnv() {
+			if _, ok := env[k]; ok {
+				t.Fatalf("deny-all must not receive %s: %v", k, env)
+			}
 		}
 	})
 

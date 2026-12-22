@@ -48,8 +48,7 @@ const (
 
 	// SandboxBrokerCABundleFile is the combined system public CAs + Sandbox
 	// Broker CA bundle materialized inside allow-all and allow-list
-	// /v1/sandboxes Pods (used by SSL_CERT_FILE, REQUESTS_CA_BUNDLE,
-	// CURL_CA_BUNDLE).
+	// /v1/sandboxes Pods (used by every CA variable but NODE_EXTRA_CA_CERTS).
 	SandboxBrokerCABundleFile = "/etc/bex/sandbox-broker-ca-bundle.crt"
 
 	defaultBrokerCACacheTTL = 5 * time.Minute
@@ -295,14 +294,27 @@ func (b *BrokerConfig) Inject(ctx context.Context, policy *NetworkPolicy, tmpl T
 		log.Printf("sandbox broker: skipping broker wiring for sandbox create (CA unavailable): %v", err)
 		return tmpl.Entrypoint, userEnv
 	}
-	merged := map[string]string{
-		"SSL_CERT_FILE":       SandboxBrokerCABundleFile,
-		"REQUESTS_CA_BUNDLE":  SandboxBrokerCABundleFile,
-		"CURL_CA_BUNDLE":      SandboxBrokerCABundleFile,
-		"NODE_EXTRA_CA_CERTS": SandboxBrokerCACertFile,
-	}
+	merged := brokerCAEnv()
 	maps.Copy(merged, userEnv)
 	return wrapEntrypointWithBrokerCA(tmpl.Entrypoint, caPEM), merged
+}
+
+// brokerCAEnv returns the TLS variables Render overrides during sandbox boot
+// (render.com/docs/sandboxes-creating, § Environment variables from a custom
+// image, read 2026-12-21): the CA alone for NODE_EXTRA_CA_CERTS, which Node
+// adds to its built-in roots, and the combined bundle for the rest, most of
+// which replace a client's roots (w4/859).
+func brokerCAEnv() map[string]string {
+	return map[string]string{
+		"SSL_CERT_FILE":                    SandboxBrokerCABundleFile,
+		"REQUESTS_CA_BUNDLE":               SandboxBrokerCABundleFile,
+		"CURL_CA_BUNDLE":                   SandboxBrokerCABundleFile,
+		"NODE_EXTRA_CA_CERTS":              SandboxBrokerCACertFile,
+		"AWS_CA_BUNDLE":                    SandboxBrokerCABundleFile,
+		"PIP_CERT":                         SandboxBrokerCABundleFile,
+		"DENO_CERT":                        SandboxBrokerCABundleFile,
+		"GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": SandboxBrokerCABundleFile,
+	}
 }
 
 // brokerCABootstrapScript returns an idempotent POSIX sh snippet that writes
