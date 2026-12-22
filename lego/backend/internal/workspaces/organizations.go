@@ -115,7 +115,8 @@ func parsePrivacy(privacy string) (string, error) {
 
 // parseRequiredPrivacy reads an explicit privacy argument: public or
 // invite_only (also hyphenated invite-only), either case, trimmed. Blank and
-// whitespace-only values are rejected with INVALID_PRIVACY.
+// whitespace-only values are rejected with INVALID_PRIVACY, which names the
+// field and never the value (w22/m1214).
 func parseRequiredPrivacy(privacy string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(privacy)) {
 	case core.PrivacyInviteOnly, "invite-only":
@@ -123,7 +124,7 @@ func parseRequiredPrivacy(privacy string) (string, error) {
 	case core.PrivacyPublic:
 		return core.PrivacyPublic, nil
 	}
-	return "", core.NewBadRequestError(core.CodeInvalidPrivacy, "privacy must be public or invite_only", map[string]any{"privacy": privacy})
+	return "", core.NewBadRequestError(core.CodeInvalidPrivacy, "privacy must be public or invite_only", map[string]any{"field": "privacy"})
 }
 
 func organizationView(o store.Organization, role string, workspaces []store.Tenant, memberOf map[string]bool) OrganizationView {

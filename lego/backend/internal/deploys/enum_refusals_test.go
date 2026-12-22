@@ -233,7 +233,7 @@ func TestTriggerRefusesAnExplicitEmptyEnumOnGraphQLAndMCP(t *testing.T) {
 	for _, adapter := range []string{"GraphQL", "MCP"} {
 		for arg, want := range map[string]string{
 			"deployMode": errUnknownDeployMode.Error(),
-			"clearCache": `bad request: unknown clearCache "" (valid: clear, do_not_clear)`,
+			"clearCache": errUnknownClearCache.Error(),
 		} {
 			t.Run(arg+"/"+adapter, func(t *testing.T) {
 				ds := newFakeStore()
@@ -285,7 +285,7 @@ func TestTriggerBuildRefusesAnExplicitEmptyClearCache(t *testing.T) {
 		}
 		return true, ""
 	}
-	const want = `bad request: unknown clearCache "" (valid: clear, do_not_clear)`
+	want := errUnknownClearCache.Error()
 	for _, adapter := range []string{"GraphQL", "MCP"} {
 		t.Run(adapter, func(t *testing.T) {
 			ds := newFakeStore()

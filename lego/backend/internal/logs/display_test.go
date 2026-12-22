@@ -175,8 +175,8 @@ func TestDisplayModeAcrossAdaptersKeepsRawBytesAndRawDefault(t *testing.T) {
 func TestUnknownTextModeIsANamedBadRequestOnEverySurface(t *testing.T) {
 	svc := newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z x"}}, sampleApp("web"), podFor("web", "web-1"))
 	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&text=x&textMode=regex")
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `unknown textMode \"regex\"`) {
-		t.Fatalf("REST = %d %s, want a 400 naming the mode", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "textMode must be one of raw|display") || strings.Contains(rec.Body.String(), "regex") {
+		t.Fatalf("REST = %d %s, want a 400 naming the field, not the value", rec.Code, rec.Body.String())
 	}
 	rec = serveREST(svc, http.MethodGet, "/v1/logs/subscribe?resource=web&textMode=Display")
 	if rec.Code != http.StatusBadRequest {

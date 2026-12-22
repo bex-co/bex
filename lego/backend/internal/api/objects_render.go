@@ -222,7 +222,9 @@ func objectsError(err error) error {
 	case errors.Is(err, objectstorage.ErrNotConfigured):
 		return core.NewNotFoundError(core.NotFoundCode, objectStorageNotOffered, nil)
 	case errors.As(err, &notOffered):
-		return core.NewBadRequestError("REGION_NOT_OFFERED", notOffered.Error(), map[string]any{"region": notOffered.Value})
+		// The field, not the value: the path segment may be anything
+		// (w34-routine/464).
+		return core.NewBadRequestError("REGION_NOT_OFFERED", notOffered.Error(), map[string]any{"field": "region"})
 	case errors.Is(err, objectstorage.ErrInvalidKey):
 		return core.NewBadRequestError("OBJECT_KEY_INVALID",
 			fmt.Sprintf("the object key is not valid: it must be 1 to %d bytes of UTF-8, must not start with /, and must have no . or .. segment, backslash or control character", objectstorage.MaxKeyBytes),

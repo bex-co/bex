@@ -138,7 +138,7 @@ func (s *Service) checkEmptyDatastoreRead(q DatastoreMetricQuery) error {
 	switch q.Kind {
 	case "", DatastoreDatabase, DatastoreKeyValue, DatastoreService:
 	default:
-		return errUnknownDatastoreKind(q.Kind)
+		return errUnknownDatastoreKind
 	}
 	q = q.normalized(s.Now())
 	if _, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {

@@ -452,7 +452,7 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 }
 
 // logQueryFromArgs maps the GraphQL filter args onto a LogQuery. An unknown type
-// or direction errors (naming the value) rather than widening the query silently —
+// or direction errors (naming the field) rather than widening the query silently —
 // the same contract the REST adapter enforces. The historical resolvers call it
 // after the scope resolves (and authorizes); the project-view branch calls it
 // first, as before.

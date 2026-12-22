@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -347,7 +348,7 @@ func (s *Service) GetExecution(ctx context.Context, sandboxID, executionID strin
 func (s *Service) executionRecord(ctx context.Context, h historyTarget, executionID string) (store.SandboxExecution, error) {
 	row, err := s.Executions.SandboxExecution(ctx, h.workspace, h.sandboxID, executionID)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.SandboxExecution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", map[string]any{"id": executionID})
+		return store.SandboxExecution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", idParams(ids.SandboxExecution, executionID))
 	}
 	return row, err
 }
@@ -393,7 +394,7 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 		// on both live and ended agent-session sandboxes.
 		return core.NewBadRequestError(CodeSandboxExecutionNotStoppable,
 			"Commands in an agent session's sandbox cannot be stopped with this endpoint.",
-			map[string]any{"id": executionID})
+			idParams(ids.SandboxExecution, executionID))
 	}
 	row, err := s.executionRecord(ctx, h, executionID)
 	if err != nil {

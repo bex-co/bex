@@ -196,7 +196,11 @@ func FilterScope(workspace string, all []Resource, req ScopeRequest, policy Scop
 		for _, id := range want {
 			r, ok := byID[id]
 			if !ok {
-				return ResolvedScope{}, fmt.Errorf("%w: resource %q does not belong to the requested scope", core.ErrBadRequest, id)
+				// The entry's index, never the id: an id that names
+				// nothing in scope may be anything pasted into the list
+				// (w34-routine/438). It counts the non-blank entries
+				// (ScopeRequest.Trimmed).
+				return ResolvedScope{}, core.BadEntry("resource", slices.Index(req.Resources, id), "does not belong to the requested scope")
 			}
 			selected = append(selected, r)
 		}

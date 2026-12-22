@@ -82,7 +82,7 @@ func (s *Service) RunAgentAutomationNow(ctx context.Context, ownerID, ref string
 	now := s.Now().UTC().Truncate(time.Microsecond)
 	run, inserted, err := s.Automations.InsertManualRun(ctx, row.ID, now, now, automationLease)
 	if errors.Is(err, store.ErrNotFound) {
-		return AgentAutomationRun{}, errAutomationNotFound(ref)
+		return AgentAutomationRun{}, errAutomationNotFound()
 	}
 	if err != nil {
 		return AgentAutomationRun{}, err

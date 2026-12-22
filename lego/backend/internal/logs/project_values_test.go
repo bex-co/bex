@@ -258,7 +258,7 @@ func TestProjectValuesRefusals(t *testing.T) {
 		{`project:"prj-observed", resource:"elsewhere", label:"instance"`, "does not belong to the requested scope"},
 		{`label:"instance"`, "logLabelValues requires resource or project"},
 		{`resource:"web", label:"instance", filterDocument:{filters: [], version: 1}`, "filterDocument applies to a project read"},
-		{`project:"prj-observed", label:"instance", filterDocument:{filters: [], version: 2}`, "version 2 is not supported"},
+		{`project:"prj-observed", label:"instance", filterDocument:{filters: [], version: 2}`, "filterDocument version must be 1"},
 		{`project:"prj-observed", label:"instance", type:"build"`, "a project log view reads type=app or type=request"},
 		{`project:"prj-missing", label:"instance"`, "not found"},
 	} {

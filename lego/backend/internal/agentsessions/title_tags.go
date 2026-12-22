@@ -2,6 +2,7 @@ package agentsessions
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -60,9 +61,9 @@ func normalizeTags(in []string) ([]string, error) {
 	}
 	seen := make(map[string]bool, len(in))
 	tags := make([]string, 0, len(in))
-	for _, tag := range in {
+	for i, tag := range in {
 		if !tagPattern.MatchString(tag) {
-			return nil, core.NewBadRequestError(tagsInvalidCode, "each tag must match [a-z0-9:_-]{1,64}", map[string]any{"field": "tags", "tag": tag})
+			return nil, core.NewBadRequestError(tagsInvalidCode, fmt.Sprintf("tags[%d] must match [a-z0-9:_-]{1,64}", i), map[string]any{"field": "tags", "index": i})
 		}
 		if !seen[tag] {
 			seen[tag] = true

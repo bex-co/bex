@@ -107,8 +107,8 @@ func errRepoEnvironmentsUnavailable() error {
 	return core.NewUnavailableError("AGENT_REPO_ENVIRONMENTS_UNAVAILABLE", "repository environments need the control-plane store, which this deployment does not configure", nil)
 }
 
-func errRepoEnvironmentNotFound(repo string) error {
-	return core.NewNotFoundError("AGENT_REPO_ENVIRONMENT_NOT_FOUND", "this repository has no environment", map[string]any{"repo": repo})
+func errRepoEnvironmentNotFound() error {
+	return core.NewNotFoundError("AGENT_REPO_ENVIRONMENT_NOT_FOUND", "this repository has no environment", nil)
 }
 
 func normalizeEnvironmentRepo(raw string) (string, error) {
@@ -129,11 +129,11 @@ func validateRepoSteps(field string, steps []RepoStep, maxSteps, maxRun int) err
 			return repoEnvironmentInvalid(field, "a name starts with a letter or digit and has at most 64 letters, digits, spaces, '.', '_' or '-'", map[string]any{"index": i})
 		}
 		if seen[step.Name] {
-			return repoEnvironmentInvalid(field, "a name appears twice", map[string]any{"name": step.Name})
+			return repoEnvironmentInvalid(field, "a name appears twice", map[string]any{"index": i})
 		}
 		seen[step.Name] = true
 		if len(step.Run) > maxRun || strings.TrimSpace(step.Run) == "" || !core.ValidEnvValue(step.Run) {
-			return repoEnvironmentInvalid(field, fmt.Sprintf("a command is 1 B to %d KiB with no NUL byte", maxRun>>10), map[string]any{"name": step.Name, "maxBytes": maxRun})
+			return repoEnvironmentInvalid(field, fmt.Sprintf("a command is 1 B to %d KiB with no NUL byte", maxRun>>10), map[string]any{"index": i, "maxBytes": maxRun})
 		}
 	}
 	return nil
@@ -244,7 +244,7 @@ func (s *Service) DeleteRepoEnvironment(ctx context.Context, ownerID, repo strin
 	}
 	if err := s.RepoEnvs.DeleteAgentRepoEnvironment(ctx, workspaceID, repo); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errRepoEnvironmentNotFound(repo)
+			return errRepoEnvironmentNotFound()
 		}
 		return core.HideCause(core.NewAgentSessionDependencyUnavailableError(), err)
 	}

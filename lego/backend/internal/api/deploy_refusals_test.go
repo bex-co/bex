@@ -80,7 +80,7 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 	const (
 		limit      = "limit must be an integer between 1 and 100"
 		deployMode = "deployMode must be one of deploy_only|build_and_deploy"
-		clearCache = `unknown clearCache "" (valid: clear, do_not_clear)`
+		clearCache = "clearCache must be one of clear|do_not_clear"
 	)
 	for _, tc := range []struct {
 		name, method, path, body, query, tool string

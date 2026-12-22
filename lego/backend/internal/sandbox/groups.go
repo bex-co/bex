@@ -245,12 +245,14 @@ func (s *Service) groupView(g store.SandboxGroup, groupCap int) Group {
 	}
 }
 
+// validateGroupID refuses an id that is not a sandbox group's by the shape one
+// has, never repeating what the caller sent (ADR006, w22/m1214).
 func validateGroupID(id string) error {
 	if kind, ok := ids.KindOf(id); ok && kind == ids.SandboxGroup {
 		return nil
 	}
 	return core.NewBadRequestError(CodeInvalidSandboxGroupID,
-		fmt.Sprintf("%q is not a well-formed sandbox group id; they look like %s-…", id, ids.SandboxGroup.Prefix()),
+		fmt.Sprintf("sandbox group id is not well-formed; they look like %s-…", ids.SandboxGroup.Prefix()),
 		map[string]any{"field": "sandboxGroupId"})
 }
 
@@ -283,7 +285,7 @@ func validateListCursor(q url.Values, kind ids.Kind) error {
 func checkListCursor(cursor string, kind ids.Kind) error {
 	if got, ok := ids.KindOf(cursor); cursor != "" && (!ok || got != kind) {
 		return core.NewBadRequestError(CodeInvalidCursor,
-			fmt.Sprintf("%q is not a cursor this list issued; they look like %s-…", cursor, kind.Prefix()),
+			fmt.Sprintf("cursor is not one this list issued; they look like %s-…", kind.Prefix()),
 			map[string]any{"field": "cursor"})
 	}
 	return nil
@@ -320,7 +322,7 @@ func (s *Service) validateGroupRegion(region string) error {
 		supported = append(supported, store.SandboxGroupRegion)
 	}
 	return core.NewBadRequestError(CodeSandboxGroupRegionInvalid,
-		fmt.Sprintf("sandbox groups run in %s only, got %q", s.region(), region),
+		fmt.Sprintf("sandbox groups run in %s only", s.region()),
 		map[string]any{"field": "region", "supported": supported})
 }
 

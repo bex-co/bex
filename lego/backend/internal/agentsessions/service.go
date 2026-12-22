@@ -527,7 +527,7 @@ func sessionObject(id string) string { return agentsession.SessionObject(id) }
 func validateSessionID(value string) error {
 	kind, ok := ids.KindOf(value)
 	if !ok || kind != ids.AgentSession {
-		return core.NewBadRequestError("AGENT_SESSION_ID_INVALID", "invalid agent session id", map[string]any{"id": value})
+		return core.NewBadRequestError("AGENT_SESSION_ID_INVALID", "invalid agent session id", nil)
 	}
 	return nil
 }
@@ -619,7 +619,7 @@ func (s *Service) validateTemplate(config *AgentConfig) error {
 		return nil
 	}
 	if templates := s.agentTemplates(); !hasTemplate(templates, config.Template) {
-		return templateRefusal("AGENT_SESSION_INPUT_INVALID", "agentConfig.template", config.Template, templates)
+		return templateRefusal("AGENT_SESSION_INPUT_INVALID", "agentConfig.template", templates)
 	}
 	return nil
 }
@@ -1309,12 +1309,12 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 		q.Archived = store.ArchivedInclude
 	default:
 		return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-			"archived must be one of false|true|all", map[string]any{"archived": req.Archived})
+			"archived must be one of false|true|all", map[string]any{"field": "archived"})
 	}
 	for _, phase := range req.Phases {
 		if !validPhases[phase] {
 			return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-				"unknown phase filter", map[string]any{"phase": phase})
+				"unknown phase filter", map[string]any{"field": "phase"})
 		}
 	}
 	q.Phases = req.Phases
@@ -1324,7 +1324,7 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 			phases, ok := phasesOfState(state)
 			if !ok {
 				return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-					"unknown state filter", map[string]any{"state": state})
+					"unknown state filter", map[string]any{"field": "state"})
 			}
 			fromStates = append(fromStates, phases...)
 		}
@@ -1340,7 +1340,7 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 	for _, state := range req.PRStates {
 		if state = strings.TrimSpace(state); !validPRStates[state] {
 			return store.AgentSessionListQuery{}, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-				"prState must be open, merged or closed", map[string]any{"prState": state})
+				"prState must be open, merged or closed", map[string]any{"field": "prState"})
 		}
 		q.PRStates = core.AppendListValue(q.PRStates, state)
 	}
@@ -1744,7 +1744,7 @@ func (s *Service) toolOutputFetched(ctx context.Context, sessionID string, turn 
 			return ToolOutput{}, mapStoreError(sessionID, err)
 		}
 		return ToolOutput{}, core.NewNotFoundError("AGENT_SESSION_TOOL_OUTPUT_NOT_FOUND", "no full output is stored for this tool call",
-			map[string]any{"id": sessionID, "turn": turn, "toolCallId": toolCallID})
+			map[string]any{"id": sessionID, "turn": turn})
 	}
 	return ToolOutput{SessionID: sessionID, Turn: turn, ToolCallID: toolCallID, Outputs: outputs}, nil
 }

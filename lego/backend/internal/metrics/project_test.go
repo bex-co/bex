@@ -265,7 +265,7 @@ func TestProjectMetricsGroupBy(t *testing.T) {
 	for _, tc := range []struct{ metric, groupBy, want string }{
 		{MetricHTTPLatency, ProjectGroupByNone, "do not add up"},
 		{MetricCPU, ProjectGroupByStatusCode, "applies only to http_requests"},
-		{MetricCPU, "SERVICE", "unknown groupBy"},
+		{MetricCPU, "SERVICE", "groupBy must be one of NONE|RESOURCE|STATUS_CODE"},
 	} {
 		_, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: tc.metric, GroupBy: tc.groupBy})
 		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.want) {

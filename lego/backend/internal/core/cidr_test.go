@@ -77,8 +77,9 @@ func TestAllowListSpecConversionsRoundTrip(t *testing.T) {
 }
 
 // TestValidateAllowListNamesTheBadEntry pins the failure mode: a malformed
-// CIDR is ErrBadRequest and the error names the offending value, while the
-// free-text description is never validated.
+// CIDR is ErrBadRequest and the error names the offending entry by its index,
+// never its value (w22/m1214), while the free-text description is never
+// validated.
 func TestValidateAllowListNamesTheBadEntry(t *testing.T) {
 	err := ValidateAllowList([]IPAllowListEntry{
 		{CIDRBlock: "10.0.0.0/8", Description: "fine"},
@@ -87,8 +88,8 @@ func TestValidateAllowListNamesTheBadEntry(t *testing.T) {
 	if !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("want ErrBadRequest, got %v", err)
 	}
-	if !strings.Contains(err.Error(), `"not-a-cidr"`) {
-		t.Fatalf("error must name the offending entry, got %q", err.Error())
+	if !strings.Contains(err.Error(), "ipAllowList[1]") || strings.Contains(err.Error(), "not-a-cidr") {
+		t.Fatalf("error must name the offending entry by index and not repeat it, got %q", err.Error())
 	}
 	if err := ValidateAllowList([]IPAllowListEntry{{CIDRBlock: "10.0.0.0/8", Description: "any text at all — never validated"}}); err != nil {
 		t.Fatalf("valid CIDR with free-text description must pass, got %v", err)

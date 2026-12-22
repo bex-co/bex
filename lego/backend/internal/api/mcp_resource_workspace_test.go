@@ -215,7 +215,7 @@ func TestMCPResourceWorkspaceCheckKeepsNotFoundAndForbidden(t *testing.T) {
 		{"a member without the view relation there", core.Identity{Subject: "blind", Method: "session", Human: true},
 			map[string]any{"serviceId": secondServiceID, "workspaceId": first.ID}, "not found"},
 		{"a non-member of the named workspace", core.Identity{Subject: "solo", Method: "session", Human: true},
-			map[string]any{"serviceId": secondServiceID, "workspaceId": second.ID}, "cannot access workspace " + second.ID},
+			map[string]any{"serviceId": secondServiceID, "workspaceId": second.ID}, "cannot access workspace"},
 		{"a service the caller names by name", core.Identity{Subject: "person", Method: "session", Human: true},
 			map[string]any{"serviceId": "second-web", "workspaceId": first.ID}, "not found"},
 		{"a Postgres id passed as serviceId", core.Identity{Subject: "person", Method: "session", Human: true},

@@ -197,13 +197,12 @@ func (s AutomationSchedule) compile() (*compiledSchedule, error) {
 		}
 	}
 
+	// The parser's error quotes the expression, which may be a secret put in
+	// the wrong field, so the refusal states the rule instead (w22/m1214).
 	parsed, err := automationCronParser.Parse(c.s.CronSpec())
-	if err != nil {
-		return nil, scheduleInvalid("cron", "cron must be a valid five-field expression: "+err.Error())
-	}
 	spec, ok := parsed.(*cron.SpecSchedule)
-	if !ok {
-		return nil, scheduleInvalid("cron", "cron must be a valid five-field expression")
+	if err != nil || !ok {
+		return nil, scheduleInvalid("cron", "cron must be a valid five-field expression: minute hour day-of-month month day-of-week")
 	}
 	c.spec = spec
 	return c, nil

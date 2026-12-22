@@ -69,7 +69,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if raw := q.Get("mine"); raw != "" {
 			if mine, err = strconv.ParseBool(raw); err != nil {
 				core.WriteErr(w, core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-					"mine must be true or false", map[string]any{"mine": raw}))
+					"mine must be true or false", map[string]any{"field": "mine"}))
 				return
 			}
 		}

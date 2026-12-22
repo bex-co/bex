@@ -279,12 +279,10 @@ func agentAvailabilityPatch(current store.AgentEnvironment, input EnvironmentInp
 	for id := range current.DataUseAcks {
 		acknowledged[id] = true
 	}
-	for _, agent := range input.AcknowledgeAgentDataUse {
+	for i, agent := range input.AcknowledgeAgentDataUse {
 		profile, ok := agentsession.LookupAgentProfile(agent)
 		if !ok || !profile.RequiresDataUseAcknowledgement {
-			return core.NewBadRequestError(AgentListInvalidCode,
-				fmt.Sprintf("acknowledgeAgentDataUse: %q is not an agent profile that needs a data-use acknowledgement", agent),
-				map[string]any{"field": "acknowledgeAgentDataUse", "agent": agent})
+			return agentEntryInvalid("acknowledgeAgentDataUse", i, "an agent profile that needs a data-use acknowledgement", dataUseProfiles())
 		}
 		if !acknowledged[profile.ID] {
 			patch.AcknowledgeDataUse = append(patch.AcknowledgeDataUse, profile.ID)
@@ -304,12 +302,10 @@ func agentAvailabilityPatch(current store.AgentEnvironment, input EnvironmentInp
 	if input.EnabledAgents != nil {
 		enabledAgents = *input.EnabledAgents
 	}
-	for _, agent := range enabledAgents {
+	for i, agent := range enabledAgents {
 		profile, ok := agentsession.LookupAgentProfile(agent)
 		if !ok {
-			return core.NewBadRequestError(AgentListInvalidCode,
-				fmt.Sprintf("enabledAgents: %q is not an agent profile", agent),
-				map[string]any{"field": "enabledAgents", "agent": agent})
+			return agentEntryInvalid("enabledAgents", i, "an agent profile", agentsession.AgentProfileIDs())
 		}
 		if profile.RequiresDataUseAcknowledgement && !acknowledged[profile.ID] {
 			return core.NewBadRequestError(DataUseUnacknowledgedCode,
@@ -326,6 +322,31 @@ func agentAvailabilityPatch(current store.AgentEnvironment, input EnvironmentInp
 	}
 	patch.DisabledAgents = &disabled
 	return nil
+}
+
+// agentEntryInvalid refuses entry index of an agent list, which must be kind,
+// naming the profiles that are (allowed) and never the entry itself: a value
+// in the wrong field may be a secret (ADR006, w22/m1214).
+func agentEntryInvalid(field string, index int, kind string, allowed []string) error {
+	msg := fmt.Sprintf("%s[%d] must be %s", field, index, kind)
+	if len(allowed) > 0 {
+		msg += ": one of " + strings.Join(allowed, "|")
+	} else {
+		msg += ", and there is none"
+	}
+	return core.NewBadRequestError(AgentListInvalidCode, msg, map[string]any{"field": field, "index": index})
+}
+
+// dataUseProfiles are the agent profiles whose model provider may train on
+// what their sessions send, so they need a data-use acknowledgement.
+func dataUseProfiles() []string {
+	var out []string
+	for _, id := range agentsession.AgentProfileIDs() {
+		if profile, _ := agentsession.LookupAgentProfile(id); profile.RequiresDataUseAcknowledgement {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // spendCapField is the wire name of the spend-cap override.
@@ -622,7 +643,7 @@ func validateEnvironmentInput(input EnvironmentInput, templates []sandbox.AgentT
 	if input.DefaultTemplate != nil {
 		name := strings.TrimSpace(*input.DefaultTemplate)
 		if name != "" && !hasTemplate(templates, name) {
-			return patch, templateRefusal(CodeEnvironmentTemplateInvalid, "defaultTemplate", name, templates)
+			return patch, templateRefusal(CodeEnvironmentTemplateInvalid, "defaultTemplate", templates)
 		}
 		patch.DefaultTemplate = &name
 	}
@@ -727,20 +748,21 @@ func modelOfferPatch(current store.AgentEnvironment, input EnvironmentInput, byo
 		return core.NewBadRequestError(ModelListInvalidCode, msg, map[string]any{"field": field})
 	}
 	if input.EnabledModels != nil {
-		invalid := func(msg, model string) error {
-			return core.NewBadRequestError(ModelListInvalidCode, msg,
-				map[string]any{"field": "enabledModels", "model": model, "models": catalog})
-		}
 		enabled := map[string]bool{}
-		for _, model := range *input.EnabledModels {
+		for i, model := range *input.EnabledModels {
 			model = strings.TrimSpace(model)
 			if !slices.Contains(catalog, model) {
-				return invalid(fmt.Sprintf("enabledModels: %q is not a platform catalog model; the catalog offers %s", model, strings.Join(catalog, ", ")), model)
+				// The entry is not repeated: it may be a secret (w22/m1214).
+				return core.NewBadRequestError(ModelListInvalidCode,
+					fmt.Sprintf("enabledModels[%d] is not a platform catalog model; the catalog offers %s", i, strings.Join(catalog, ", ")),
+					map[string]any{"field": "enabledModels", "index": i, "models": catalog})
 			}
 			enabled[model] = true
 		}
 		if !enabled[catalog[0]] {
-			return invalid(fmt.Sprintf("enabledModels must keep %s, the platform catalog's default, on", catalog[0]), catalog[0])
+			return core.NewBadRequestError(ModelListInvalidCode,
+				fmt.Sprintf("enabledModels must keep %s, the platform catalog's default, on", catalog[0]),
+				map[string]any{"field": "enabledModels", "model": catalog[0], "models": catalog})
 		}
 		disabled := []string{}
 		for _, model := range catalog {
@@ -789,12 +811,12 @@ func modelOfferPatch(current store.AgentEnvironment, input EnvironmentInput, byo
 func listedProviders(catalog, input []string) ([]string, error) {
 	offered := catalogProviders(catalog)
 	listed := map[string]bool{}
-	for _, provider := range input {
+	for i, provider := range input {
 		provider = strings.TrimSpace(provider)
 		if !slices.Contains(offered, provider) {
 			return nil, core.NewBadRequestError(ModelListInvalidCode,
-				fmt.Sprintf("enabledProviders: %q is not a provider of the platform catalog, whose providers are %s", provider, strings.Join(offered, ", ")),
-				map[string]any{"field": "enabledProviders", "provider": provider, "providers": offered})
+				fmt.Sprintf("enabledProviders[%d] is not a provider of the platform catalog, whose providers are %s", i, strings.Join(offered, ", ")),
+				map[string]any{"field": "enabledProviders", "index": i, "providers": offered})
 		}
 		listed[provider] = true
 	}
@@ -971,16 +993,17 @@ func hasTemplate(templates []sandbox.AgentTemplate, name string) bool {
 	return slices.ContainsFunc(templates, func(t sandbox.AgentTemplate) bool { return t.Name == name })
 }
 
-// templateRefusal refuses name in field, listing the templates with their
-// sizes so the caller can pick one.
-func templateRefusal(code, field, name string, templates []sandbox.AgentTemplate) error {
+// templateRefusal refuses a field naming no agent template, listing the
+// templates with their sizes so the caller can pick one. The name sent is not
+// repeated: a value in the wrong field may be a secret (w22/m1214).
+func templateRefusal(code, field string, templates []sandbox.AgentTemplate) error {
 	names, sizes := make([]string, len(templates)), make([]string, len(templates))
 	for i, t := range templates {
 		names[i], sizes[i] = t.Name, t.Name+" ("+t.Size()+")"
 	}
 	return core.NewBadRequestError(code,
-		fmt.Sprintf("%s %q is not an agent template; use one of %s", field, name, strings.Join(sizes, ", ")),
-		map[string]any{"field": field, "template": name, "templates": names})
+		fmt.Sprintf("%s is not an agent template; use one of %s", field, strings.Join(sizes, ", ")),
+		map[string]any{"field": field, "templates": names})
 }
 
 // sessionTemplate is the template a session of env's workspace that names
@@ -1168,13 +1191,18 @@ func ConvertLegacyModelLists(ctx context.Context, st LegacyModelListStore) (int6
 }
 
 // modelNotOfferedError refuses model in field, listing the models offered.
-// One the catalog has but the workspace's admins turned off says so.
+// One the catalog has but the workspace's admins turned off says so, and
+// names it: it is the catalog's. Any other is not repeated, since a value in
+// the wrong field may be a secret (w22/m1214).
 func modelNotOfferedError(code, field, model string, models []string) error {
-	msg := fmt.Sprintf("this workspace runs agents on the platform model route, which offers %s; %q is not one of them", strings.Join(models, ", "), model)
 	if inPlatformCatalog(model) {
-		msg = fmt.Sprintf("%s is turned off in this workspace, whose members may choose %s; a workspace admin can turn it on in Settings → Agents", model, strings.Join(models, ", "))
+		return core.NewBadRequestError(code,
+			fmt.Sprintf("%s is turned off in this workspace, whose members may choose %s; a workspace admin can turn it on in Settings → Agents", model, strings.Join(models, ", ")),
+			map[string]any{"field": field, "model": model, "models": models})
 	}
-	return core.NewBadRequestError(code, msg, map[string]any{"field": field, "model": model, "models": models})
+	return core.NewBadRequestError(code,
+		fmt.Sprintf("this workspace runs agents on the platform model route, which offers %s; %s is not one of them", strings.Join(models, ", "), field),
+		map[string]any{"field": field, "models": models})
 }
 
 // modelPinnedError refuses an explicit model other than the one a profile

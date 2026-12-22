@@ -155,7 +155,8 @@ func mountRefusal(code, message string, params map[string]any) error {
 // another, a
 // name by the name rule of a shared filesystem create, and an allowed mount
 // path. It returns the entries with each mount path cleaned, which is the
-// path mounted and the one a read answers.
+// path mounted and the one a read answers. A refusal names an entry by its
+// index, never by the name or path it holds (ADR006, w22/m1214).
 func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]SandboxSharedFilesystem, error) {
 	if len(mounts) == 0 {
 		return nil, nil
@@ -166,26 +167,26 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 			map[string]any{"max": maxSharedFilesystemMounts})
 	}
 	out := make([]SandboxSharedFilesystem, 0, len(mounts))
-	for _, m := range mounts {
+	for i, m := range mounts {
 		if !sharedFilesystemName.MatchString(m.Name) {
 			return nil, mountRefusal(CodeSharedFilesystemNameInvalid,
-				fmt.Sprintf("sharedFilesystems name %q (--shared-filesystem NAME:MOUNT_PATH) must be 1-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit", m.Name),
-				map[string]any{"maxLength": maxSharedFilesystemName})
+				fmt.Sprintf("sharedFilesystems[%d].name (--shared-filesystem NAME:MOUNT_PATH) must be 1-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit", i),
+				map[string]any{"index": i, "maxLength": maxSharedFilesystemName})
 		}
-		mountPath, err := cleanMountPath(m.MountPath)
+		mountPath, err := cleanMountPath(i, m.MountPath)
 		if err != nil {
 			return nil, err
 		}
-		for _, prev := range out {
+		for j, prev := range out {
 			if prev.Name == m.Name {
 				return nil, mountRefusal(CodeSharedFilesystemMountInvalid,
-					fmt.Sprintf("sharedFilesystems name %q (--shared-filesystem NAME:MOUNT_PATH) appears more than once; each shared filesystem is mounted once per sandbox", m.Name),
-					map[string]any{"name": m.Name})
+					fmt.Sprintf("sharedFilesystems[%d].name (--shared-filesystem NAME:MOUNT_PATH) repeats sharedFilesystems[%d].name; each shared filesystem is mounted once per sandbox", i, j),
+					map[string]any{"index": i, "otherIndex": j})
 			}
 			if within(mountPath, prev.MountPath) || within(prev.MountPath, mountPath) {
 				return nil, mountRefusal(CodeSharedFilesystemMountInvalid,
-					fmt.Sprintf("sharedFilesystems mountPath %q (--shared-filesystem NAME:MOUNT_PATH) equals or lies inside %q, or the reverse; no mount path may equal or lie inside another", mountPath, prev.MountPath),
-					map[string]any{"mountPath": mountPath, "otherMountPath": prev.MountPath})
+					fmt.Sprintf("sharedFilesystems[%d].mountPath (--shared-filesystem NAME:MOUNT_PATH) equals or lies inside sharedFilesystems[%d].mountPath, or the reverse; no mount path may equal or lie inside another", i, j),
+					map[string]any{"index": i, "otherIndex": j})
 			}
 		}
 		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: mountPath, ReadOnly: m.ReadOnly})
@@ -197,12 +198,12 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 // system directory or inside one. bex also refuses the runtime's own mounts
 // and control characters, which no mount point can hold. The path is cleaned
 // first (path.Clean), so `/data/` mounts at /data and no `..` reaches a
-// refused directory.
-func cleanMountPath(raw string) (string, error) {
+// refused directory. raw is sharedFilesystems[i].mountPath.
+func cleanMountPath(i int, raw string) (string, error) {
 	refuse := func(reason string) error {
 		return mountRefusal(CodeSharedFilesystemMountInvalid,
-			fmt.Sprintf("sharedFilesystems mountPath %q (--shared-filesystem NAME:MOUNT_PATH) %s", raw, reason),
-			map[string]any{"mountPath": raw})
+			fmt.Sprintf("sharedFilesystems[%d].mountPath (--shared-filesystem NAME:MOUNT_PATH) %s", i, reason),
+			map[string]any{"index": i})
 	}
 	if !strings.HasPrefix(raw, "/") {
 		return "", refuse("must be an absolute path")

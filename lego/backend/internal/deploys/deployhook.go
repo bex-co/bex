@@ -516,7 +516,7 @@ var hookFieldNames = strings.NewReplacer("commitId", "ref", "imageUrl", "imgURL"
 func inHookVocabulary(err error) error {
 	var coded *core.CodedError
 	if errors.As(err, &coded) && coded.Code == commitNotFoundCode {
-		return core.NewNotFoundError(coded.Code, coded.Error(), map[string]any{"ref": coded.Params["commitId"]})
+		return core.NewNotFoundError(coded.Code, hookFieldNames.Replace(coded.Error()), map[string]any{"field": "ref"})
 	}
 	if !errors.Is(err, core.ErrBadRequest) {
 		return err

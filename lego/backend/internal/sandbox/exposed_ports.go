@@ -23,8 +23,10 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -98,7 +100,7 @@ func portsUnavailable() error {
 // ingressNotFound is the 404 of a ports operation whose sandbox is not there
 // for the caller: missing, in another workspace, or terminated.
 func ingressNotFound(id string) error {
-	return core.NewNotFoundError(CodeSandboxIngressNotFound, "sandbox not found", map[string]any{"id": id})
+	return core.NewNotFoundError(CodeSandboxIngressNotFound, "sandbox not found", idParams(ids.Sandbox, id))
 }
 
 // portRoutingUnavailable is the 503 of a port write the store did not take.
@@ -163,9 +165,25 @@ func InvalidExposedPortsError(value any) error {
 }
 
 // portOutOfRange is the 400 for a port path or field that is not a port from
-// MinPort to MaxPort, quoting what the caller sent: a number, or a path
-// segment that is none.
+// MinPort to MaxPort. It quotes a number the caller sent (the pinned CLI's
+// "port 0 is outside the supported range", lego/cli/testdata/
+// sandbox-ports-contract.json), and nothing else: a path segment or a JSON
+// value that is no number may be a secret pasted into the wrong place
+// (ADR006, w22/m1214).
 func portOutOfRange(port any) error {
+	numeric := false
+	switch p := port.(type) {
+	case int, int64, float64:
+		numeric = true
+	case string:
+		_, err := strconv.Atoi(p)
+		numeric = err == nil
+	}
+	if !numeric {
+		return core.NewBadRequestError(CodeSandboxPortInvalid,
+			fmt.Sprintf("port must be an integer from %d to %d", sandboxhost.MinPort, sandboxhost.MaxPort),
+			map[string]any{"min": sandboxhost.MinPort, "max": sandboxhost.MaxPort})
+	}
 	return core.NewBadRequestError(CodeSandboxPortInvalid,
 		fmt.Sprintf("port %v is outside the supported range: use a port from %d to %d", port, sandboxhost.MinPort, sandboxhost.MaxPort),
 		map[string]any{"port": port, "min": sandboxhost.MinPort, "max": sandboxhost.MaxPort})
@@ -185,7 +203,7 @@ func createPorts(req []PortRequest) ([]int, error) {
 	for _, p := range req {
 		if p.Protocol != "" && p.Protocol != PortProtocolTCP {
 			return nil, core.NewBadRequestError(CodeSandboxPortInvalid,
-				fmt.Sprintf("port %d: protocol %q is not supported; only %q is", p.Port, p.Protocol, PortProtocolTCP),
+				fmt.Sprintf("port %d: protocol is not supported; only %q is", p.Port, PortProtocolTCP),
 				map[string]any{"field": "exposedPorts", "port": p.Port})
 		}
 		if err := validatePort(p.Port); err != nil {

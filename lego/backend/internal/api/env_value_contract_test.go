@@ -77,6 +77,9 @@ type contractOutcome struct {
 	refused bool
 	code    string
 	detail  string
+	// raw is every part of a refusal the caller reads: REST's whole body,
+	// GraphQL's errors with their extensions, MCP's text (w22/m1214).
+	raw string
 }
 
 // contractHarness is one composed server holding a service, a build source and
@@ -96,6 +99,9 @@ type contractHarness struct {
 	// sandboxes is the sandbox store behind the harness's sandbox groups.
 	sandboxes *conformSandboxStore
 	base      *core.Base
+	// anyStatus makes rest answer every refusal instead of failing on a status
+	// other than 400, for the marker census, which inspects 403s and 404s too.
+	anyStatus bool
 }
 
 // fixtureID is the id of the harness's fixture resource of a kind, created on
@@ -206,14 +212,14 @@ func (c *contractHarness) rest(method, path string, body any) contractOutcome {
 	if rec.Code < 300 {
 		return contractOutcome{}
 	}
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusBadRequest && !c.anyStatus {
 		c.t.Fatalf("%s %s %s = %d %s, want 2xx or 400", method, path, raw, rec.Code, rec.Body)
 	}
 	var answer struct {
 		Code string `json:"code"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &answer)
-	return contractOutcome{refused: true, code: answer.Code, detail: rec.Body.String()}
+	return contractOutcome{refused: true, code: answer.Code, detail: rec.Body.String(), raw: rec.Body.String()}
 }
 
 func (c *contractHarness) gql(query string, variables map[string]any) contractOutcome {
@@ -236,14 +242,15 @@ func (c *contractHarness) gql(query string, variables map[string]any) contractOu
 		return contractOutcome{}
 	}
 	code, _ := out.Errors[0].Extensions["code"].(string)
-	return contractOutcome{refused: true, code: code, detail: out.Errors[0].Message}
+	errs, _ := json.Marshal(out.Errors)
+	return contractOutcome{refused: true, code: code, detail: out.Errors[0].Message, raw: string(errs)}
 }
 
 func (c *contractHarness) tool(name string, args map[string]any) contractOutcome {
 	c.t.Helper()
 	res, err := c.mcp.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
-		return contractOutcome{refused: true, detail: err.Error()}
+		return contractOutcome{refused: true, detail: err.Error(), raw: err.Error()}
 	}
 	if !res.IsError {
 		return contractOutcome{}
@@ -258,7 +265,7 @@ func (c *contractHarness) tool(name string, args map[string]any) contractOutcome
 	if strings.Contains(text.String(), contractCode) {
 		code = contractCode
 	}
-	return contractOutcome{refused: true, code: code, detail: text.String()}
+	return contractOutcome{refused: true, code: code, detail: text.String(), raw: text.String()}
 }
 
 // snapshot is a deep copy of every map the secret store holds.

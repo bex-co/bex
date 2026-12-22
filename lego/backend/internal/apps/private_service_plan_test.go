@@ -159,8 +159,9 @@ func TestCronJobIsPaidOnly(t *testing.T) {
 // TestAMistypedPlanOnAPaidOnlyTypeIsNeverToldFree is w4/352: "FREE" or " free "
 // on a paid-only type was answered with the whole ladder, free included, and
 // following that hint met the paid-only refusal. A mistyped free is now that
-// refusal, and any other unknown plan names itself and lists only the type's
-// paid plans, on create and on plan change; a web service keeps the full list.
+// refusal, and any other unknown plan names the type, never the value
+// (w34-routine/437), and lists only the type's paid plans, on create and on
+// plan change; a web service keeps the full list.
 func TestAMistypedPlanOnAPaidOnlyTypeIsNeverToldFree(t *testing.T) {
 	ctx := context.Background()
 	for _, svcType := range []string{appv1alpha1.TypeCronJob, appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypePrivateService} {
@@ -168,7 +169,7 @@ func TestAMistypedPlanOnAPaidOnlyTypeIsNeverToldFree(t *testing.T) {
 			t.Run(svcType+"/"+plan, func(t *testing.T) {
 				want := "a " + svcType + " requires a paid plan; plan must be one of starter|"
 				if plan == "nope" {
-					want = `plan "nope" is not a ` + svcType + " plan; plan must be one of starter|"
+					want = "plan is not a " + svcType + " plan; plan must be one of starter|"
 				}
 				if _, err := normalizeTierForType(svcType, plan, ""); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "free|") {
 					t.Errorf("create with plan %q = %v, want %q and no free", plan, err, want)

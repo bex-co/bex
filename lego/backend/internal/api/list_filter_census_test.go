@@ -53,6 +53,9 @@ type answer struct {
 	refused bool
 	message string
 	status  string
+	// raw is every part of the refusal the caller reads: REST's whole body,
+	// GraphQL's errors with their extensions, MCP's text (w22/m1214).
+	raw string
 }
 
 func (a answer) String() string {
@@ -370,6 +373,17 @@ func (s *censusWorkspaceStore) ListTenantsForSubject(context.Context, string) ([
 	return slices.Clone(s.tenants), nil
 }
 
+// GetTenant finds one of the listed workspaces, for the dead-id marker census
+// that reads a workspace by an id that names none (w22/m1214).
+func (s *censusWorkspaceStore) GetTenant(_ context.Context, id string) (store.Tenant, error) {
+	for _, t := range s.tenants {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return store.Tenant{}, store.ErrNotFound
+}
+
 // twin is listTwins[op] with the placeholder ids replaced by the seeded rows.
 func (e *censusEnv) twin(op string) listTwin {
 	tw := listTwins[op]
@@ -427,7 +441,7 @@ func (e *censusEnv) rest(path string, q url.Values) answer {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	return answer{refused: true, status: fmt.Sprint(rec.Code), message: refusalSentence(body.Message)}
+	return answer{refused: true, status: fmt.Sprint(rec.Code), message: refusalSentence(body.Message), raw: rec.Body.String()}
 }
 
 func gqlLiteral(v any) string {
@@ -456,19 +470,24 @@ func (e *censusEnv) graphql(field string, args map[string]any) answer {
 	if len(res.Errors) == 0 {
 		return answer{}
 	}
-	return answer{refused: true, status: "gql", message: refusalSentence(res.Errors[0].Message)}
+	message := refusalSentence(res.Errors[0].Message)
+	// raw is what the server sends: its redaction of a parse error's value
+	// runs after execution.
+	errs, _ := json.Marshal(sanitizeGraphQLErrors(res.Errors, false))
+	return answer{refused: true, status: "gql", message: message, raw: string(errs)}
 }
 
 func (e *censusEnv) mcp(tool string, args map[string]any) answer {
 	e.t.Helper()
 	res, err := e.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		return answer{refused: true, status: "mcp-protocol", message: refusalSentence(err.Error())}
+		return answer{refused: true, status: "mcp-protocol", message: refusalSentence(err.Error()), raw: err.Error()}
 	}
 	if !res.IsError {
 		return answer{}
 	}
-	return answer{refused: true, status: "mcp", message: refusalSentence(rendertest.MCPText(e.t, res))}
+	text := rendertest.MCPText(e.t, res)
+	return answer{refused: true, status: "mcp", message: refusalSentence(text), raw: text}
 }
 
 // restFilterParams is the query parameters the pinned OpenAPI declares for op,

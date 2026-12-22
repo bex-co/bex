@@ -546,7 +546,7 @@ func (s *Service) resolveBuildDeployTargets(origCtx context.Context, carrier *ap
 		}
 		return targets, []SkippedBuildService{}, nil
 	default:
-		return nil, nil, fmt.Errorf("%w: unknown deploy.serviceScope %q", core.ErrBadRequest, scope)
+		return nil, nil, fmt.Errorf("%w: deploy.serviceScope must be one of %s, %s, %s", core.ErrBadRequest, BuildDeployScopeAutoDeployOnly, BuildDeployScopeNone, BuildDeployScopeCustom)
 	}
 }
 
@@ -783,7 +783,9 @@ func (s *Service) currentBuild(ctx context.Context, carrier *appv1alpha1.App) (*
 
 // chosenBuild resolves buildID as a succeeded build of carrier.
 func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, buildID string) (*sourceBuild, error) {
-	notFound := core.NewNotFoundError(buildNotFoundCode, fmt.Sprintf("build %s not found in this service's build source", buildID), map[string]any{"buildId": buildID})
+	// An unknown buildId is refused by field, never repeated (w22/m1214); a
+	// build that exists is named by its own stored id.
+	notFound := core.NewNotFoundError(buildNotFoundCode, "buildId names no build of this service's build source", map[string]any{"field": "buildId"})
 	deployID, ok := buildDeployID(buildID)
 	if !ok {
 		return nil, notFound
@@ -799,11 +801,12 @@ func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, bui
 	// resolved image the registry still holds. A pruned build is refused at
 	// once, like the rollback verb refuses it (w8/m156): the deploy would
 	// otherwise be accepted and fail at the pull minutes later, mid-rollout.
+	stored := BuildID(d.ID)
 	if !RollbackEligible(carrier, d) {
-		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s has not succeeded", buildID), map[string]any{"buildId": buildID})
+		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s has not succeeded", stored), map[string]any{"buildId": stored})
 	}
 	if !BuildStored(carrier, d) {
-		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s is no longer stored — only the build source's recent builds are kept; trigger a new build first", buildID), map[string]any{"buildId": buildID})
+		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s is no longer stored — only the build source's recent builds are kept; trigger a new build first", stored), map[string]any{"buildId": stored})
 	}
 	return &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: carrier.Name, Image: d.ResolvedImage}, id: buildID, commit: d.CommitInfo()}, nil
 }

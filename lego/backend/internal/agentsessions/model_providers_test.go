@@ -161,8 +161,8 @@ func TestEnabledProvidersRefusalsOnEverySurface(t *testing.T) {
 		inMessage string
 	}{
 		{"an unknown provider", map[string]any{"enabledProviders": []any{"anthropic", "openai"}}, false, false, func(p map[string]any) bool {
-			return p["provider"] == "openai" && slices.Equal(p["providers"].([]string), testProviders)
-		}, `"openai" is not a provider of the platform catalog, whose providers are deepseek, anthropic`},
+			return p["provider"] == nil && p["index"] == 1 && slices.Equal(p["providers"].([]string), testProviders)
+		}, `enabledProviders[1] is not a provider of the platform catalog, whose providers are deepseek, anthropic`},
 		{"an empty list", map[string]any{"enabledProviders": []any{}}, false, false, func(p map[string]any) bool {
 			return slices.Equal(p["providers"].([]string), testProviders)
 		}, "at least one of the platform catalog's providers"},

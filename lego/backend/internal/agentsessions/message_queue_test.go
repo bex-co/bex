@@ -154,8 +154,8 @@ func TestDispatcherKeepsAMessageItCouldNotStartAndRetriesIt(t *testing.T) {
 		{"no model key for the agent", core.NewBadRequestError(ModelKeyRequiredCode, "the codex agent needs this workspace's own model API key, which is not set", nil), "model API key"},
 		{"the agent is not available", core.NewBadRequestError(AgentUnavailableCode, "the muse agent is not available in this workspace", nil), "not available"},
 		{"the author has no second factor", core.NewWorkspaceTwoFactorRequiredError("tea-a"), "two-factor"},
-		{"a skill it names is gone", errSkillNotFound("lint"), "no workspace skill"},
-		{"a secret it names is gone", errSecretNotFound("API_TOKEN"), "no workspace agent secret"},
+		{"a skill it names is gone", errSkillNotFound(), "no workspace skill"},
+		{"a secret it names is gone", errSecretNotFound(), "no workspace agent secret"},
 		// The limits a workspace's spend and capacity set: the message waits, it
 		// is never dropped, and says which one holds it.
 		{"the live-sandbox limit", core.NewConflictError(codeLiveLimit, "this workspace already has 5 live agent-session sandboxes", nil), "live agent-session sandboxes"},

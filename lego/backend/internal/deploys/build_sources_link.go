@@ -147,7 +147,8 @@ func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesR
 	deployIDs = s.canonicalServiceIDs(ctx, deployIDs)
 	for _, sid := range deployIDs {
 		if !slices.Contains(serviceIDs, sid) {
-			return LinkServicesResult{}, fmt.Errorf("%w: deploy.serviceIds: service %s is not in serviceIds", core.ErrBadRequest, sid)
+			// The entry is not repeated: it may name nothing (w22/m1214).
+			return LinkServicesResult{}, fmt.Errorf("%w: deploy.serviceIds must name only services in serviceIds", core.ErrBadRequest)
 		}
 	}
 	// Render: "You must be authorized to trigger a deploy for each service

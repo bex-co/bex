@@ -41,7 +41,9 @@ func parseCPUAggregation(param, method string) (string, error) {
 	case cpuAggregationMax, cpuAggregationMin:
 		return m, nil
 	default:
-		return "", fmt.Errorf("%w: unknown %s %q (want AVG|MAX|MIN)", core.ErrBadRequest, param, method)
+		// The refusal names the parameter and its values, never the value
+		// sent, which may be a secret pasted into the wrong field (w22/m1214).
+		return "", fmt.Errorf("%w: %s must be one of AVG|MAX|MIN", core.ErrBadRequest, param)
 	}
 }
 
@@ -78,7 +80,7 @@ func checkGroupBy(metric, groupBy string) error {
 		}
 		return fmt.Errorf("%w: aggregateBy=%s applies only to http_requests and http_latency", core.ErrBadRequest, name)
 	default:
-		return fmt.Errorf("%w: unknown aggregateBy %q", core.ErrBadRequest, groupBy)
+		return fmt.Errorf("%w: aggregateBy must group by status code, method or host", core.ErrBadRequest)
 	}
 }
 

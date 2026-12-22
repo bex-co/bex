@@ -57,7 +57,7 @@ func CheckDatabaseAdmission(current *appv1alpha1.Database, desired appv1alpha1.D
 	}
 	tier, ok := tiers.Postgres.ByID(plan)
 	if !ok {
-		return UnsupportedPlanError(plan)
+		return UnsupportedPlanError()
 	}
 	if desired.StorageGB < 0 {
 		return core.NewBadRequestError("POSTGRES_STORAGE_INVALID", "diskSizeGB must not be negative", map[string]any{"field": "diskSizeGB"})
@@ -198,15 +198,11 @@ func UnknownPlanError() error {
 }
 
 // UnsupportedPlanError is a create's refusal of a plan no Postgres tier names,
-// UnknownPlanError coded POSTGRES_PLAN_UNSUPPORTED. Its params name plan unless
-// it is "": REST's schema gate answers it for a create, and never echoes a
-// submitted value (w32/121).
-func UnsupportedPlanError(plan string) error {
-	params := map[string]any{"field": "plan"}
-	if plan != "" {
-		params["plan"] = plan
-	}
-	return core.NewBadRequestError("POSTGRES_PLAN_UNSUPPORTED", planChoices(), params)
+// UnknownPlanError coded POSTGRES_PLAN_UNSUPPORTED. Its params name the field
+// and never the plan sent, which names no tier and may be a secret pasted into
+// the wrong field (w32/121, w22/m1214); REST's schema gate answers it too.
+func UnsupportedPlanError() error {
+	return core.NewBadRequestError("POSTGRES_PLAN_UNSUPPORTED", planChoices(), map[string]any{"field": "plan"})
 }
 
 func planChoices() string {

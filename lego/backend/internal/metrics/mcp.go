@@ -177,7 +177,7 @@ func requestGroupBy(param, by string) (string, error) {
 	case "host":
 		return groupByHost, nil
 	default:
-		return "", fmt.Errorf("%w: unknown %s %q (want statusCode|host)", core.ErrBadRequest, param, by)
+		return "", fmt.Errorf("%w: %s must be one of statusCode|host", core.ErrBadRequest, param)
 	}
 }
 
@@ -363,7 +363,7 @@ func (a getMetricsArgs) checkBeforeWorkspace() error {
 	}
 	for _, mt := range a.MetricTypes {
 		if !isMCPMetricType(mt) {
-			return mcpMetricsError(unknownMetricError{metric: metricIDFor(mt)}, mt)
+			return mcpMetricsError(unknownMetricError{}, mt)
 		}
 	}
 	if len(a.MetricTypes) == 0 {
@@ -438,7 +438,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if scoped && len(explicit) == 0 {
 			for _, mt := range in.MetricTypes {
 				if !isMCPMetricType(mt) {
-					return nil, nil, mcpMetricsError(unknownMetricError{metric: metricIDFor(mt)}, mt)
+					return nil, nil, mcpMetricsError(unknownMetricError{}, mt)
 				}
 			}
 		}
@@ -620,7 +620,9 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		Name:        "get_datastore_metrics",
 		Title:       "Get datastore metrics",
 		Description: "Get disk usage, disk activity and operations, cpu/memory (working set, resident set and page cache) and their limits, active-connections, replication and apply lag with the replica ID in host, database size, transaction ID exhaustion and its limit, logical replication slot activity, lag and retained WAL, database load by wait event, network activity, transaction volume, and lock-delayed queries and the seconds they waited (Postgres), and connections (Key Value) metrics for one managed Postgres (or one of its read replicas, by its id) or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
-		InputSchema: mcputil.InputSchema[getDatastoreMetricsArgs](),
+		InputSchema: mcputil.InputSchema[getDatastoreMetricsArgs](
+			mcputil.PropEnum("kind", DatastoreDatabase, DatastoreKeyValue, DatastoreService),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {
 			return nil, datastoreMetricsResult{}, errNoMetricTypes

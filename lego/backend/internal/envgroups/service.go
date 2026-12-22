@@ -623,9 +623,9 @@ func (s *Service) createEnvGroupAuthorized(ctx context.Context, req CreateEnvGro
 // replace-all semantics: the last declaration wins.
 func prepareCreateEnv(vars []CreateEnvVarInput) (map[string]string, error) {
 	env := make(map[string]string, len(vars))
-	for _, input := range vars {
+	for i, input := range vars {
 		key := strings.TrimSpace(input.Key)
-		if err := core.CheckEnvKey(key); err != nil {
+		if err := core.CheckEnvKeyAt(i, key); err != nil {
 			return nil, err
 		}
 		hasValue := input.ValueSet || input.Value != ""
@@ -684,14 +684,16 @@ func (s *Service) prepareCreateServices(
 	links := make([]string, 0, len(serviceIDs))
 	seen := make(map[string]struct{}, len(serviceIDs))
 	checkedEnv := make(map[string]bool)
-	for _, raw := range serviceIDs {
+	for i, raw := range serviceIDs {
 		serviceID := strings.TrimSpace(raw)
 		if serviceID == "" {
 			return nil, nil, fmt.Errorf("%w: serviceId is required", core.ErrBadRequest)
 		}
 		a, err := s.findCreateService(ctx, serviceID, workspace)
 		if err != nil {
-			return nil, nil, fmt.Errorf("serviceId %q: %w", serviceID, err)
+			// The entry's index, not the id: whatever was pasted there
+			// would come back in the error (w34-routine/443).
+			return nil, nil, fmt.Errorf("serviceIds[%d]: %w", i, err)
 		}
 		key := core.AppPublicID(a)
 		if _, ok := seen[key]; ok {
@@ -1263,9 +1265,9 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 		return nil, err
 	}
 	desired := make(map[string]EnvVarView, len(vars))
-	for _, v := range vars {
+	for i, v := range vars {
 		key := strings.TrimSpace(v.Key)
-		if err := core.CheckEnvKey(key); err != nil {
+		if err := core.CheckEnvKeyAt(i, key); err != nil {
 			return nil, err
 		}
 		v.Key = key

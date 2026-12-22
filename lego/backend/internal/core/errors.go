@@ -898,6 +898,14 @@ func SandboxGroupInEnvironmentNotDefault(id string) error {
 		map[string]any{"id": id})
 }
 
+// BadEntry is the 400 for one entry of a list argument: it names the list, the
+// entry's index and the rule ("eventTypes[2] must be one of a|b"), and never
+// repeats the entry's value, which may be a secret pasted into the wrong field
+// (ADR006 § A refusal names the field and what it accepts, w22/m1214).
+func BadEntry(field string, index int, rule string) error {
+	return fmt.Errorf("%w: %s[%d] %s", ErrBadRequest, field, index, rule)
+}
+
 // WorkspaceMemberForbidden refuses a project or environment membership write
 // that names a resource ID not belonging to workspaceID. It identifies the
 // offending slice index without reflecting arbitrary untrusted caller input

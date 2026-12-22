@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -367,7 +368,7 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
 	var err error
 	if !slices.Contains(projectMetricIDs, q.Metric) {
-		return ProjectMetrics{}, fmt.Errorf("%w: a project metrics view charts %v, not %q", core.ErrBadRequest, projectMetricIDs, q.Metric)
+		return ProjectMetrics{}, fmt.Errorf("%w: a project metrics view's metric must be one of %s", core.ErrBadRequest, strings.Join(projectMetricIDs, "|"))
 	}
 	groupBy, err := projectGroupBy(q.GroupBy, q.Metric)
 	if err != nil {
@@ -495,7 +496,7 @@ func projectGroupBy(groupBy, metric string) (string, error) {
 		}
 		return groupBy, nil
 	}
-	return "", fmt.Errorf("%w: unknown groupBy %q (want %s, %s or %s)", core.ErrBadRequest, groupBy, ProjectGroupByNone, ProjectGroupByResource, ProjectGroupByStatusCode)
+	return "", fmt.Errorf("%w: groupBy must be one of %s|%s|%s", core.ErrBadRequest, ProjectGroupByNone, ProjectGroupByResource, ProjectGroupByStatusCode)
 }
 
 // projectRead is one resource's part of a project read.

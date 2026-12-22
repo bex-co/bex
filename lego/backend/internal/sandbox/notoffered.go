@@ -56,5 +56,5 @@ func checkRunOperation(operation string) error {
 			fmt.Sprintf("%s (operation %q) are not available on bex yet: use the %q operation", feature, operation, ConnectOperationStream),
 			map[string]any{"operation": operation})
 	}
-	return fmt.Errorf("%w: unsupported run operation %q (only %q and %q are supported)", core.ErrBadRequest, operation, ConnectOperationStream, ConnectOperationSession)
+	return fmt.Errorf("%w: unsupported run operation (only %q and %q are supported)", core.ErrBadRequest, ConnectOperationStream, ConnectOperationSession)
 }

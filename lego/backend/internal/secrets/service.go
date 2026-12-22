@@ -737,10 +737,10 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 		return nil, err
 	}
 	env := make(map[string]string, len(vars))
-	for _, v := range vars {
+	for i, v := range vars {
 		key := strings.TrimSpace(v.Key)
-		if err := core.CheckEnvKey(key); err != nil {
-			// Names only in the error — never the value (docs/ADR013-secrets.md, t005).
+		if err := core.CheckEnvKeyAt(i, key); err != nil {
+			// The entry's index, never its name or value (docs/ADR013-secrets.md, t005, w22/m1214).
 			return nil, err
 		}
 		value, err := resolveValue(key, EnvVarWrite{Value: v.Value, ValueSet: v.ValueSet, GenerateValue: v.Generate})

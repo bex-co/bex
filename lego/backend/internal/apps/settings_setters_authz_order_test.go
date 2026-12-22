@@ -215,7 +215,7 @@ func TestSettingsSettersAuthorizeBeforeValidation(t *testing.T) {
 		{
 			name:    "SetIPAllowList/invalid-cidr",
 			verb:    core.AuditVerbSetIPAllowList,
-			wantBad: `"not-a-cidr" is not a valid CIDR`,
+			wantBad: "ipAllowList[0] is not a valid CIDR block",
 			callVerb: func(s *Service, ctx context.Context, id string) error {
 				_, err := s.SetIPAllowList(ctx, id, []core.IPAllowListEntry{{CIDRBlock: "not-a-cidr"}})
 				return err

@@ -141,8 +141,8 @@ func TestGraphQLCreateServiceRefusesAnUnknownEnvGroupBeforeWriting(t *testing.T)
 			}
 			res := graphql.Do(graphql.Params{Schema: mustSchema(t, svc), Context: ctx, RequestString: `mutation {
 				createService(name: "web", repo: "https://github.com/o/r", plan: "starter", envGroups: ["` + gid + `", "` + unknown + `"]` + dry + `) { id } }`})
-			if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, `env group "`+unknown+`" does not exist`) {
-				t.Fatalf("errors = %v, want the unknown group named", res.Errors)
+			if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, "envGroups[1] does not name an env group") || strings.Contains(res.Errors[0].Message, unknown) {
+				t.Fatalf("errors = %v, want envGroups[1] named by its index, not its id", res.Errors)
 			}
 			if len(st.appCreates) != 0 || counter.first != nil {
 				t.Fatalf("a refused create wrote a row (%d) or an App (%v)", len(st.appCreates), counter.first != nil)

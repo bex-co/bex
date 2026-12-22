@@ -279,7 +279,7 @@ func validateSnapshotID(id string) error {
 		return nil
 	}
 	return core.NewBadRequestError(CodeInvalidSnapshotID,
-		fmt.Sprintf("invalid snapshot ID %q; they look like %s-…", id, ids.SandboxSnapshot.Prefix()),
+		fmt.Sprintf("invalid snapshot ID; they look like %s-…", ids.SandboxSnapshot.Prefix()),
 		map[string]any{"field": "snapshotId"})
 }
 
@@ -319,7 +319,7 @@ func ValidateSnapshotListQuery(q url.Values) error {
 }
 
 func snapshotNotFound(id string) error {
-	return core.NewNotFoundError(CodeSnapshotNotFound, "sandbox snapshot not found in this sandbox group", map[string]any{"id": id})
+	return core.NewNotFoundError(CodeSnapshotNotFound, "sandbox snapshot not found in this sandbox group", idParams(ids.SandboxSnapshot, id))
 }
 
 func snapshotView(s store.SandboxSnapshot) Snapshot {
@@ -345,7 +345,7 @@ func snapshotTTL(req CreateSnapshotRequest, now time.Time) (int64, error) {
 			map[string]any{"field": "kind", "supported": []string{store.SandboxSnapshotFilesystem}})
 	default:
 		return 0, core.NewBadRequestError(CodeSandboxSnapshotInvalid,
-			fmt.Sprintf("%q is not a snapshot kind; use %s", req.Kind, store.SandboxSnapshotFilesystem),
+			fmt.Sprintf("unknown snapshot kind; use %s", store.SandboxSnapshotFilesystem),
 			map[string]any{"field": "kind", "supported": []string{store.SandboxSnapshotFilesystem}})
 	}
 	if req.Name != nil {
@@ -836,8 +836,9 @@ func (s *Service) noAvailableSnapshot(ctx context.Context, workspace, groupID, n
 		return store.MapError(err)
 	}
 	if len(named) == 0 {
-		return core.NewNotFoundError(CodeSnapshotNotFound, fmt.Sprintf("sandbox group %s has no snapshot named %q", groupID, name),
-			map[string]any{"snapshotName": name, "sandboxGroupId": groupID})
+		// The name names nothing, so it is not repeated (ADR006, w22/m1214).
+		return core.NewNotFoundError(CodeSnapshotNotFound, fmt.Sprintf("sandbox group %s has no snapshot with that snapshotName", groupID),
+			map[string]any{"field": "snapshotName", "sandboxGroupId": groupID})
 	}
 	if named[0].SourceAgentSessionID != "" {
 		if err := s.requireAgentSessionAccess(ctx, named[0].SourceAgentSessionID); err != nil {

@@ -1878,7 +1878,7 @@ func (s *Service) BlueprintFileFetcher() blueprintFetcher { return blueprintFetc
 // "" for the anonymous public-repo path. Shared by commit resolution and
 // content fetch so private and public repositories use the same revision
 // contract (w8/m36 t002).
-func (s *Service) blueprintToken(ctx context.Context, workspaceID, owner, repoURL string) (string, error) {
+func (s *Service) blueprintToken(ctx context.Context, workspaceID, owner string) (string, error) {
 	var token string
 	if s.configured() {
 		var err error
@@ -1889,20 +1889,25 @@ func (s *Service) blueprintToken(ctx context.Context, workspaceID, owner, repoUR
 	if token == "" {
 		// Anonymous fetch for public repos — re-use the client's base URL.
 		if s.GitHub == nil {
-			return "", fmt.Errorf("%w: GitHub App not configured; cannot fetch blueprint file from %q", core.ErrBadRequest, repoURL)
+			return "", fmt.Errorf("%w: GitHub App not configured; cannot fetch blueprint file", core.ErrBadRequest)
 		}
 	}
 	return token, nil
 }
+
+// ErrNotOwnerRepoURL refuses a Blueprint repository URL that names no
+// owner/repo. It states the rule and never the URL, whose userinfo or path
+// can hold a token pasted into the wrong field (ADR006, w34-routine/484).
+var ErrNotOwnerRepoURL = fmt.Errorf("%w: repo must be an owner/repo URL", core.ErrBadRequest)
 
 // blueprintRepoToken parses the repo URL and mints the workspace token for its
 // owner — the shared preamble of commit resolution and content fetch.
 func (s *Service) blueprintRepoToken(ctx context.Context, workspaceID, repoURL string) (owner, repo, token string, err error) {
 	owner, repo, ok := ownerRepo(repoURL)
 	if !ok {
-		return "", "", "", fmt.Errorf("%w: repo URL %q is not an owner/repo URL", core.ErrBadRequest, repoURL)
+		return "", "", "", ErrNotOwnerRepoURL
 	}
-	token, err = s.blueprintToken(ctx, workspaceID, owner, repoURL)
+	token, err = s.blueprintToken(ctx, workspaceID, owner)
 	if err != nil {
 		return "", "", "", err
 	}

@@ -1285,7 +1285,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	var requestedVersion string
 	if req.Version != nil {
 		if !postgresVersionKnown(*req.Version) {
-			return PostgresView{}, UnknownVersionError(*req.Version)
+			return PostgresView{}, UnknownVersionError()
 		}
 		requestedVersion = *req.Version
 	}
@@ -1952,7 +1952,7 @@ func (patch PostgresPatch) validate() error {
 		}
 	}
 	if patch.Version != nil && !postgresVersionKnown(*patch.Version) {
-		return UnknownVersionError(*patch.Version)
+		return UnknownVersionError()
 	}
 	if patch.DiskSizeGB != nil && *patch.DiskSizeGB <= 0 {
 		return fmt.Errorf("%w: diskSizeGB must be greater than zero", core.ErrBadRequest)
@@ -2711,7 +2711,7 @@ func UnsupportedVersionMessage(_ string) string {
 // UnknownVersionError refuses a PostgreSQL version bex cannot provision,
 // naming the ones it can. REST's request gate answers it too, in place of its
 // own schema message, so the three surfaces refuse in the same words.
-func UnknownVersionError(_ string) error {
+func UnknownVersionError() error {
 	return core.NewBadRequestError(
 		"POSTGRES_VERSION_UNKNOWN",
 		UnsupportedVersionMessage(""),
@@ -2830,7 +2830,7 @@ func (s *Service) validateVersionUpgrade(ctx context.Context, d *appv1alpha1.Dat
 // target below the in-place floor or above the ceiling.
 func checkVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 	if !postgresVersionKnown(target) {
-		return UnknownVersionError(target)
+		return UnknownVersionError()
 	}
 	if db.Spec.Suspended {
 		return core.NewConflictError(

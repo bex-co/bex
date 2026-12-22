@@ -62,9 +62,12 @@ func renderRegistry(host string) string {
 	return ""
 }
 
+// checkRenderRegistry refuses a registry outside Render's enum, naming the
+// field and the enum but not the value: a token pasted into the wrong field
+// would come back in the error (w34-routine/430).
 func checkRenderRegistry(field, registry string) error {
 	if !slices.Contains(renderRegistries, registry) {
-		return fmt.Errorf("%w: %s must be one of %s (got %q)", core.ErrBadRequest, field, strings.Join(renderRegistries, ", "), registry)
+		return fmt.Errorf("%w: %s must be one of %s", core.ErrBadRequest, field, strings.Join(renderRegistries, ", "))
 	}
 	return nil
 }
@@ -89,7 +92,21 @@ func createHost(registry, host string) (string, error) {
 		return "", err
 	}
 	if got := renderRegistry(host); got != registry {
-		return "", fmt.Errorf("%w: registry %s does not match host %q", core.ErrBadRequest, registry, strings.TrimSpace(host))
+		// registry passed the enum check; host is the caller's and stays out.
+		return "", fmt.Errorf("%w: registry %s does not match host; %s takes %s", core.ErrBadRequest, registry, registry, registryHostRule(registry))
 	}
 	return host, nil
+}
+
+// registryHostRule names the hosts an enum value covers, as renderRegistry
+// maps them, so a mismatch says what host would fit without repeating the
+// one the caller sent.
+func registryHostRule(registry string) string {
+	switch registry {
+	case "GOOGLE_ARTIFACT":
+		return "gcr.io, a *.gcr.io host or a *-docker.pkg.dev host"
+	case "AWS_ECR":
+		return "an <account>.dkr.ecr.<region>.amazonaws.com host"
+	}
+	return renderRegistryHosts[registry]
 }

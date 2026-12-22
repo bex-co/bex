@@ -123,8 +123,11 @@ func (s *Service) credentialGroup(ctx context.Context, groupID, rel string) (con
 	return ctx, g, err
 }
 
-func credentialNotFound(credID string) error {
-	return core.NewNotFoundError(CodeSandboxCredentialNotFound, "sandbox group credential not found", map[string]any{"id": credID})
+// credentialNotFound carries no id: a credential's id is a name its creator
+// chose, so one that names nothing could be anything the caller pasted
+// (ADR006, w22/m1214).
+func credentialNotFound() error {
+	return core.NewNotFoundError(CodeSandboxCredentialNotFound, "sandbox group credential not found", nil)
 }
 
 func credentialVersionNotFound(versionID int64) error {
@@ -134,7 +137,7 @@ func credentialVersionNotFound(versionID int64) error {
 func mapCredentialStoreErr(err error, credID string, versionID int64) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return credentialNotFound(credID)
+		return credentialNotFound()
 	case errors.Is(err, store.ErrSandboxCredentialVersionNotFound):
 		return credentialVersionNotFound(versionID)
 	case errors.Is(err, store.ErrSandboxCredentialExists):

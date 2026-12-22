@@ -327,8 +327,8 @@ func TestCreateEnvGroupInvalidServiceLeavesZeroSideEffects(t *testing.T) {
 		SecretFiles: []SecretFileView{{Name: "ca.pem", Content: "CERT"}},
 		ServiceIDs:  []string{"missing-service"},
 	})
-	if !errors.Is(err, core.ErrNotFound) || !strings.Contains(err.Error(), `serviceId "missing-service"`) {
-		t.Fatalf("invalid serviceId error = %v, want named ErrNotFound", err)
+	if !errors.Is(err, core.ErrNotFound) || !strings.Contains(err.Error(), "serviceIds[0]") || strings.Contains(err.Error(), "missing-service") {
+		t.Fatalf("invalid serviceId error = %v, want ErrNotFound naming serviceIds[0] but not the id", err)
 	}
 	if ids, listErr := store.List(testCtx(), "env-groups"); listErr != nil || len(ids) != 0 {
 		t.Fatalf("validation failure left groups: ids=%v err=%v store=%v", ids, listErr, store.m)
@@ -436,10 +436,10 @@ func TestCreateEnvGroupRefusesCrossWorkspaceServiceWithoutOrphan(t *testing.T) {
 	_, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
 		Name: "alpha-shared", OwnerID: "tea-a", ServiceIDs: []string{"bravo-web"},
 	})
-	// Round-7 F8: the by-name denial reports absence — the named serviceId
-	// context stays in the message, but a name probe learns nothing.
-	if !errors.Is(err, core.ErrNotFound) || !strings.Contains(err.Error(), "bravo-web") {
-		t.Fatalf("cross-workspace serviceId error = %v, want named ErrNotFound", err)
+	// Round-7 F8: the by-name denial reports absence, so a name probe learns
+	// nothing; the message names the entry, not the id (w34-routine/443).
+	if !errors.Is(err, core.ErrNotFound) || !strings.Contains(err.Error(), "serviceIds[0]") || strings.Contains(err.Error(), "bravo-web") {
+		t.Fatalf("cross-workspace serviceId error = %v, want ErrNotFound naming serviceIds[0] but not the id", err)
 	}
 	if ids, _ := store.List(ctx, "env-groups"); len(ids) != 0 {
 		t.Fatalf("cross-workspace refusal left groups: %v", ids)

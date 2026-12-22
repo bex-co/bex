@@ -518,14 +518,16 @@ func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func() e
 // has deploy history.
 func appStoreID(a *appv1alpha1.App) string { return a.Labels[store.LabelAppID] }
 
-// errUnknownDeployStatus and errUnknownDeployMode refuse a value outside
-// Render's deployStatus and DeployMode enums in the words REST's request gate
-// answers for an enum parameter, its values in the pinned OpenAPI's order
-// (render-public-api-1.json), so GraphQL and MCP refuse what REST refuses
-// instead of listing nothing or running a full build and deploy (w37/m978).
+// errUnknownDeployStatus, errUnknownDeployMode and errUnknownClearCache refuse
+// a value outside Render's deployStatus, DeployMode and clearCache enums in
+// the words REST's request gate answers for an enum parameter, its values in
+// the pinned OpenAPI's order (render-public-api-1.json), so GraphQL and MCP
+// refuse what REST refuses instead of listing nothing or running a full build
+// and deploy (w37/m978). None repeats the value sent (w22/m1214).
 var (
 	errUnknownDeployStatus = fmt.Errorf("%w: status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed", core.ErrBadRequest)
 	errUnknownDeployMode   = fmt.Errorf("%w: deployMode must be one of deploy_only|build_and_deploy", core.ErrBadRequest)
+	errUnknownClearCache   = fmt.Errorf("%w: clearCache must be one of clear|do_not_clear", core.ErrBadRequest)
 )
 
 // ListFilter is the neutral shape the REST/GraphQL/MCP adapters translate
@@ -1130,12 +1132,12 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 // refusal of a deployMode or clearCache string outside Render's enums: REST's
 // request gate answers them in place of its own "invalid request body at
 // /<field>", so REST, GraphQL and MCP refuse a typo in the same words
-// (w37/m978). clearCacheArg's mcputil.BoolOrEnum words the second alike.
+// (w37/m978). clearCacheArg answers the second for any string too. Neither
+// repeats the value, which may be a secret pasted into the wrong field
+// (w22/m1214).
 func UnknownDeployModeError() error { return errUnknownDeployMode }
 
-func UnknownClearCacheError(value string) error {
-	return fmt.Errorf("%w: unknown clearCache %q (valid: clear, do_not_clear)", core.ErrBadRequest, value)
-}
+func UnknownClearCacheError() error { return errUnknownClearCache }
 
 // clearCacheArg is a trigger's clearCache: Render's MCP boolean, or its REST
 // clear|do_not_clear, with anything else refused, an explicit "" from GraphQL
@@ -1146,6 +1148,9 @@ func UnknownClearCacheError(value string) error {
 // Render's handler refuses clearCache before it reads the workspace
 // (pkg/deploy/tools.go triggerDeploy, w37/m971).
 func clearCacheArg(raw any) (string, error) {
+	if v, ok := raw.(string); ok && v != "clear" && v != "do_not_clear" {
+		return "", errUnknownClearCache
+	}
 	return mcputil.BoolOrEnum("clearCache", raw, "clear", "do_not_clear")
 }
 
@@ -1180,14 +1185,16 @@ func sameImageRepository(configured, requested string) error {
 		// than let it disable the rule.
 		return fmt.Errorf("%w: imageUrl cannot be checked against the service's configured image; fix the image in settings first", core.ErrBadRequest)
 	}
+	// The refusals name the service's own image and never the caller's,
+	// which may carry a secret pasted into the wrong field (w22/m1214).
 	got, err := store.ImageRepository(requested)
 	if err != nil {
-		return fmt.Errorf("%w: imageUrl: %v", core.ErrBadRequest, err)
+		return fmt.Errorf("%w: imageUrl must be an image reference (host/repository with a tag or digest)", core.ErrBadRequest)
 	}
 	if got != want {
-		return fmt.Errorf("%w: imageUrl must use the service's configured image %s (got %s); "+
+		return fmt.Errorf("%w: imageUrl must use the service's configured image %s; "+
 			"only the tag or digest can change per deploy — change the image in settings to switch repositories",
-			core.ErrBadRequest, want, got)
+			core.ErrBadRequest, want)
 	}
 	return nil
 }
@@ -1251,8 +1258,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		if core.IsBuildSource(a) {
 			repository = "the build source's repository"
 		}
+		// The refusal names the field, not the commit sent (w22/m1214).
 		return DeployView{}, core.NewNotFoundError(commitNotFoundCode,
-			fmt.Sprintf("commit %q was not found in %s", p.CommitID, repository), map[string]any{"commitId": p.CommitID})
+			"commitId names no commit in "+repository, map[string]any{"field": "commitId"})
 	}
 	appID := appStoreID(a)
 	// A service linked to a build source ships the source's current build

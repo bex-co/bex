@@ -305,7 +305,7 @@ func mapQueueError(record store.AgentSession, err error) error {
 
 func validateQueuedMessageID(value string) error {
 	if kind, ok := ids.KindOf(value); !ok || kind != ids.AgentQueuedMessage {
-		return core.NewBadRequestError("AGENT_QUEUED_MESSAGE_ID_INVALID", "invalid queued message id", map[string]any{"id": value})
+		return core.NewBadRequestError("AGENT_QUEUED_MESSAGE_ID_INVALID", "invalid queued message id", nil)
 	}
 	return nil
 }

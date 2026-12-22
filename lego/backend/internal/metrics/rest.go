@@ -149,15 +149,17 @@ func datastoreKindFor(resource string) string {
 }
 
 // activeConnectionsMetric is Render's active-connections for a datastore kind:
-// Postgres backends, or Key Value clients.
-func activeConnectionsMetric(kind, resource string) (string, error) {
+// Postgres backends, or Key Value clients. The refusal names the prefixes the
+// read accepts and not the resource sent (w22/m1214); resource stays in the
+// signature metricFor shares with the other datastore reads.
+func activeConnectionsMetric(kind, _ string) (string, error) {
 	switch kind {
 	case DatastoreDatabase:
 		return MetricDBConnections, nil
 	case DatastoreKeyValue:
 		return MetricKVConnections, nil
 	default:
-		return "", fmt.Errorf("%w: active connections need a Postgres (dpg-) or Key Value (red-) resource, not %q", core.ErrBadRequest, resource)
+		return "", fmt.Errorf("%w: active connections need a Postgres (dpg-) or Key Value (red-) resource", core.ErrBadRequest)
 	}
 }
 
@@ -239,7 +241,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 		return nil, err
 	}
 	if !isAppMetric(q.Metric) {
-		return nil, unknownMetricError{metric: q.Metric}
+		return nil, unknownMetricError{}
 	}
 	// No datastore metric has a per-request status axis, so any statusCode
 	// filter is refused before any store — like the service read's refusal.
@@ -576,7 +578,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			switch kind {
 			case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
 			default:
-				core.WriteErr(w, errUnknownDatastoreKind(kind))
+				core.WriteErr(w, errUnknownDatastoreKind)
 				return
 			}
 		}

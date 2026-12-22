@@ -471,8 +471,8 @@ describe("AutomationForm model", () => {
     const onSave = vi.fn(async () => {
       throw codedGraphQLError(
         "AGENT_SESSION_MODEL_NOT_OFFERED",
-        { field: "agentConfig.model", model: "gpt-x" },
-        'this workspace runs agents on the platform model route, which offers a, b; "gpt-x" is not one of them',
+        { field: "agentConfig.model" },
+        "this workspace runs agents on the platform model route, which offers a, b; agentConfig.model is not one of them",
       );
     });
     const { user } = setup(onSave);
@@ -481,7 +481,9 @@ describe("AutomationForm model", () => {
     await user.type(model, "gpt-x");
     await user.click(screen.getByRole("button", { name: "Create automation" }));
     await waitFor(() => expect(model).toHaveAttribute("aria-invalid", "true"));
-    expect(model).toHaveAccessibleDescription(/"gpt-x" is not one of them/);
+    expect(model).toHaveAccessibleDescription(
+      /agentConfig\.model is not one of them/,
+    );
   });
 });
 
@@ -631,10 +633,9 @@ describe("AutomationForm sandbox", () => {
         "AGENT_SESSION_INPUT_INVALID",
         {
           field: "agentConfig.template",
-          template: "agent-8c-16g",
           templates: ["agent", "agent-4c-8g"],
         },
-        'agentConfig.template "agent-8c-16g" is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)',
+        "agentConfig.template is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)",
       );
     });
     const { user } = setup(onSave);

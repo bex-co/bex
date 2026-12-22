@@ -320,7 +320,7 @@ func TestGraphQLUpdateSourceValidationRejectsConflictingOrInvalidFields(t *testi
 	for _, tc := range []struct {
 		name, query, want string
 	}{
-		{"unknown runtime", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", runtime: "cobol", deploy: true) { id } }`, "unsupported runtime"},
+		{"unknown runtime", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", runtime: "cobol", deploy: true) { id } }`, "runtime must be one of"},
 		{"native missing commands", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", runtime: "node", deploy: true) { id } }`, "requires startCommand"},
 		{"publishPath on web", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", publishPath: "dist", deploy: true) { id } }`, "static_site"},
 		{"both startCommand and command", `mutation { setRepo(id: "web", repo: "https://github.com/acme/a", startCommand: "a", command: "b", deploy: true) { id } }`, "cannot set both startCommand and command"},

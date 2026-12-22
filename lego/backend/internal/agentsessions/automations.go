@@ -269,8 +269,10 @@ func automationInvalid(field, msg string) error {
 	return core.NewBadRequestError(CodeAutomationInvalid, msg, map[string]any{"field": field})
 }
 
-func errAutomationNotFound(ref string) error {
-	return core.NewNotFoundError(CodeAutomationNotFound, "no workspace automation has this id or name", map[string]any{"automation": ref})
+// errAutomationNotFound answers the kind of thing the caller's reference
+// should have named, never the reference (w22/m1214).
+func errAutomationNotFound() error {
+	return core.NewNotFoundError(CodeAutomationNotFound, "no workspace automation has this id or name", nil)
 }
 
 func errAutomationConflict(msg string) error {
@@ -614,7 +616,7 @@ func (s *Service) DeleteAgentAutomation(ctx context.Context, ownerID, ref string
 	}
 	if err := s.Automations.DeleteAgentAutomation(ctx, row.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errAutomationNotFound(ref)
+			return errAutomationNotFound()
 		}
 		return err
 	}
@@ -733,7 +735,7 @@ func (s *Service) automationResult(ctx context.Context, row store.AgentAutomatio
 	case errors.Is(err, store.ErrConflict):
 		return AgentAutomation{}, errAutomationConflict("the workspace already has an automation with this name")
 	case errors.Is(err, store.ErrNotFound):
-		return AgentAutomation{}, errAutomationNotFound(ref)
+		return AgentAutomation{}, errAutomationNotFound()
 	case err != nil:
 		return AgentAutomation{}, err
 	}
@@ -802,10 +804,10 @@ func (s *Service) scopeAutomation(ctx context.Context, ownerID, ref, relation, t
 	case validAutomationName(ref):
 		row, err = s.Automations.GetAgentAutomationByName(ctx, workspaceID, ref)
 	default:
-		return store.AgentAutomation{}, "", errAutomationNotFound(ref)
+		return store.AgentAutomation{}, "", errAutomationNotFound()
 	}
 	if errors.Is(err, store.ErrNotFound) || (err == nil && row.WorkspaceID != workspaceID) {
-		return store.AgentAutomation{}, "", errAutomationNotFound(ref)
+		return store.AgentAutomation{}, "", errAutomationNotFound()
 	}
 	return row, workspaceID, err
 }

@@ -138,8 +138,10 @@ func skillLimitError(msg string, limit int) error {
 
 const codeSkillNotFound = "AGENT_SKILL_NOT_FOUND"
 
-func errSkillNotFound(ref string) error {
-	return core.NewNotFoundError(codeSkillNotFound, "no workspace skill has this id or name", map[string]any{"skill": ref})
+// errSkillNotFound answers the kind of thing ref should have named, never ref
+// itself: a value in the wrong field may be a secret (w22/m1214).
+func errSkillNotFound() error {
+	return core.NewNotFoundError(codeSkillNotFound, "no workspace skill has this id or name", nil)
 }
 
 func errSkillConflict(msg string) error {
@@ -312,7 +314,7 @@ func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in 
 	case errors.Is(err, store.ErrConflict):
 		return AgentSkill{}, errSkillConflict("the workspace already has a skill with this name")
 	case errors.Is(err, store.ErrNotFound):
-		return AgentSkill{}, errSkillNotFound(ref)
+		return AgentSkill{}, errSkillNotFound()
 	case err != nil:
 		return AgentSkill{}, err
 	}
@@ -337,7 +339,7 @@ func (s *Service) DeleteAgentSkill(ctx context.Context, ownerID, ref string) err
 	}
 	if err := s.Skills.DeleteAgentSkill(ctx, row.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errSkillNotFound(ref)
+			return errSkillNotFound()
 		}
 		return err
 	}
@@ -391,10 +393,10 @@ func (s *Service) scopeSkillAs(ctx context.Context, ownerID, ref, relation, targ
 	case validSkillName(ref):
 		row, err = s.Skills.GetAgentSkillByName(ctx, workspaceID, ref)
 	default:
-		return store.AgentSkill{}, errSkillNotFound(ref)
+		return store.AgentSkill{}, errSkillNotFound()
 	}
 	if errors.Is(err, store.ErrNotFound) || (err == nil && row.WorkspaceID != workspaceID) {
-		return store.AgentSkill{}, errSkillNotFound(ref)
+		return store.AgentSkill{}, errSkillNotFound()
 	}
 	return row, err
 }
@@ -531,10 +533,11 @@ func (s *Service) resolveSkillInvocations(ctx context.Context, workspaceID strin
 		return nil, errSkillsUnavailable()
 	}
 	out := make([]store.TurnSkill, 0, len(in))
-	for _, inv := range in {
+	for i, inv := range in {
 		row, err := s.Skills.GetAgentSkillByName(ctx, workspaceID, inv.Name)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && !row.Enabled) {
-			return nil, errSkillNotFound(inv.Name)
+			return nil, core.NewNotFoundError(codeSkillNotFound, "no workspace skill has this id or name",
+				map[string]any{"field": "skills", "index": i})
 		}
 		if err != nil {
 			return nil, err

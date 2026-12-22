@@ -153,7 +153,7 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 					continue
 				}
 				if surface == "graphql" && (tt.metric == MetricDatabaseReplicationSlotActive || tt.metric == MetricDatabaseLoad) {
-					if !strings.Contains(got.err, "unknown datastore metrics name") {
+					if !strings.Contains(got.err, "name must be one of") {
 						t.Errorf("GraphQL metric %s = %+v, want the unknown-metric refusal", tt.metric, got)
 					}
 					continue

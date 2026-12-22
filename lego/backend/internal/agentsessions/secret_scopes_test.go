@@ -214,7 +214,7 @@ func TestRescopingAMissingSecretIsNotFound(t *testing.T) {
 			Params  map[string]any `json:"params"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if rec.Code != http.StatusNotFound || body.Code != "AGENT_SECRET_NOT_FOUND" || body.Message != "no workspace agent secret has this name" || body.Params["name"] != name {
+		if rec.Code != http.StatusNotFound || body.Code != "AGENT_SECRET_NOT_FOUND" || body.Message != "no workspace agent secret has this name" || body.Params != nil || strings.Contains(rec.Body.String(), name) {
 			t.Fatalf("rescope of %s = %d %s", name, rec.Code, rec.Body.String())
 		}
 		if scopes.upserts != before || len(keys.data) != 0 {

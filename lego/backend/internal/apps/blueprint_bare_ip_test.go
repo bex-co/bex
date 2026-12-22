@@ -48,9 +48,9 @@ func TestManifestAllowEntriesAcceptsBareAddresses(t *testing.T) {
 		}
 	}
 	for source, wantErr := range map[string]string{
-		"not-an-ip":      `"not-an-ip" is not a valid CIDR`,
-		"203.0.113.0/99": `"203.0.113.0/99" is not a valid CIDR`,
-		"fe80::1%eth0":   `"fe80::1%eth0" is not a valid CIDR`,
+		"not-an-ip":      "ipAllowList[0] is not a valid CIDR block",
+		"203.0.113.0/99": "ipAllowList[0] is not a valid CIDR block",
+		"fe80::1%eth0":   "ipAllowList[0] is not a valid CIDR block",
 		" ":              "without a source",
 	} {
 		if _, err := manifestAllowEntries([]bexIPEntry{{Source: source}}, "key-value", "thunder"); err == nil || !strings.Contains(err.Error(), wantErr) {

@@ -145,7 +145,7 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 	case MetricDatabaseLoad:
 		return promPostgresLoadQuery(req, cluster), unitUnitless, nil
 	default:
-		return "", "", fmt.Errorf("%w: unknown Postgres gauge %q", core.ErrBadRequest, req.Metric)
+		return "", "", fmt.Errorf("%w: unknown Postgres gauge", core.ErrBadRequest)
 	}
 }
 

@@ -348,7 +348,7 @@ describe("SessionDetailHeader", () => {
 
   it("keeps the editor open with the server's reason when a tag is refused", async () => {
     setTagsMock.mockRejectedValue(
-      new Error("each tag must match [a-z0-9:_-]{1,64}"),
+      new Error("tags[0] must match [a-z0-9:_-]{1,64}"),
     );
     render(<SessionDetailHeader session={view({ tags: [] })} />);
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));

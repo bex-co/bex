@@ -101,8 +101,9 @@ func TestInitialGroupIDsKeepWorkspaceAndEnvironmentBoundaries(t *testing.T) {
 			if !errors.Is(err, tc.want) || called {
 				t.Fatalf("link: called=%v err=%v, want %v", called, err, tc.want)
 			}
-			if errors.Is(tc.want, core.ErrBadRequest) && !strings.Contains(err.Error(), `env group "`+ref+`" does not exist`) {
-				t.Fatalf("refusal %q does not name the id as missing", err)
+			// The refusal names the entry, never the id (w34-routine/443).
+			if errors.Is(tc.want, core.ErrBadRequest) && (!strings.Contains(err.Error(), "envGroups[0] does not name an env group") || strings.Contains(err.Error(), ref)) {
+				t.Fatalf("refusal %q does not name the entry as missing without its id", err)
 			}
 			if links, err := linksOf(svc, group.ID); err != nil || len(links) != 0 {
 				t.Fatalf("refused link left membership %v (%v)", links, err)

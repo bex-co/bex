@@ -385,14 +385,17 @@ func (s *Service) challengeTarget(app *appv1alpha1.App) string {
 }
 
 // wildcardsAvailable refuses a wildcard host on a platform with no ACME
-// delegation zone, where its certificate could never be issued.
+// delegation zone, where its certificate could never be issued. The refusal
+// names no host (w34-routine/450): a Blueprint locates it at its first
+// wildcard entry (blueprintDomainIndex), the first one this refuses.
 func (s *Service) wildcardsAvailable(host string) error {
 	if appv1alpha1.IsWildcardHost(host) && s.ACMEDelegationZone == "" {
-		return core.NewBadRequestError("CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE",
-			fmt.Sprintf("wildcard custom domains are not available on this platform yet: %q", host), map[string]any{"hostname": host})
+		return core.NewBadRequestError("CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE", wildcardsUnavailableRefusal, nil)
 	}
 	return nil
 }
+
+const wildcardsUnavailableRefusal = "wildcard custom domains are not available on this platform yet"
 
 // ParseACMEDelegationZone reads BEX_ACME_DELEGATION_ZONE, a single concrete
 // zone held to the custom-domain hostname rule.
@@ -559,16 +562,16 @@ func canonicalHostname(raw string) (string, error) {
 	host := normalizeHostname(raw)
 	base, _ := wildcardBase(host)
 	if strings.Contains(base, "*") {
-		return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q: a wildcard is a single leading *. label, as in *.example.com", raw))
+		return "", errInvalidHostname("a wildcard is a single leading *. label, as in *.example.com")
 	}
 	if base == "" || len(validation.IsDNS1123Subdomain(base)) != 0 {
-		return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q", raw))
+		return "", errInvalidHostname("a hostname is dot-separated labels of letters, digits and hyphens, each starting and ending with a letter or digit, at most 253 characters in all, as in www.example.com")
 	}
 	// A custom domain is a DNS name under a public suffix: an IP literal
 	// ("127.0.0.1" passes the DNS-1123 check) or a single label ("localhost")
 	// could never verify and only yields nonsense DNS instructions (w4/190).
 	if net.ParseIP(base) != nil || !strings.Contains(base, ".") {
-		return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q: use a fully qualified domain name", raw))
+		return "", errInvalidHostname("use a fully qualified domain name, as in www.example.com")
 	}
 	return host, nil
 }
@@ -597,23 +600,37 @@ func claimableHostname(raw string) (string, error) {
 	labels := strings.Split(base, ".")
 	for _, label := range labels {
 		if len(label) > validation.DNS1123LabelMaxLength {
-			return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q: each label must be at most %d characters", raw, validation.DNS1123LabelMaxLength))
+			return "", errInvalidHostname(fmt.Sprintf("each label must be at most %d characters", validation.DNS1123LabelMaxLength))
 		}
 	}
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
-		return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q: the top-level domain cannot be numeric", raw))
+		return "", errInvalidHostname("the top-level domain cannot be numeric")
 	}
 	if registrableDomain(base) == "" {
-		return "", errInvalidHostname(raw, fmt.Sprintf("invalid hostname %q: it is a public suffix; use a domain registered under it", raw))
+		return "", errInvalidHostname("it is a public suffix; use a domain registered under it")
 	}
 	return host, nil
 }
 
 // errInvalidHostname refuses a custom domain that is not a hostname bex can
 // serve; errReservedHostname one the platform owns. Both are coded so a client
-// branches on the code, not the wording (w5/m118).
-func errInvalidHostname(host, msg string) error {
-	return core.NewBadRequestError("CUSTOM_DOMAIN_INVALID", msg, map[string]any{"hostname": host})
+// branches on the code, not the wording (w5/m118). The dashboard shows this
+// refusal's message as it is, so it states the rule the name broke, and never
+// the name, which may be anything pasted into the field (w34-routine/450).
+func errInvalidHostname(rule string) error {
+	return core.NewBadRequestError(customDomainInvalidCode, "invalid hostname: "+rule, nil)
+}
+
+const customDomainInvalidCode = "CUSTOM_DOMAIN_INVALID"
+
+// errInvalidHostnameAt is errInvalidHostname for the entry at index of a
+// domains list, whose first refusal answers for the whole list.
+func errInvalidHostnameAt(index int, err error) error {
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != customDomainInvalidCode {
+		return err
+	}
+	return core.NewBadRequestError(customDomainInvalidCode, fmt.Sprintf("domains[%d]: %s", index, coded.Error()), nil)
 }
 
 func errReservedHostname(host string) error {

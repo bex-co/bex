@@ -93,6 +93,14 @@ func credBadRequest(field, msg string) error {
 	return core.NewBadRequestError(CodeSandboxCredentialInvalid, msg, map[string]any{"field": field})
 }
 
+// credEntryBadRequest refuses one entry of a list field by its index and the
+// rule it breaks ("paths[2] must be …"), never by its value, which may be a
+// secret pasted into the wrong field (ADR006, w22/m1214).
+func credEntryBadRequest(field string, index int, rule string) error {
+	return core.NewBadRequestError(CodeSandboxCredentialInvalid, fmt.Sprintf("%s[%d] %s", field, index, rule),
+		map[string]any{"field": field, "index": index})
+}
+
 // ValidateCredentialID enforces Render's credential ID rules:
 // ^[A-Za-z0-9._~-]+$, minLength 1, case-sensitive, forbidding ".", "..", and "rnd-*".
 func ValidateCredentialID(id string) error {
@@ -172,10 +180,10 @@ func NormalizeCredentialMethods(methods []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(methods))
 	seen := make(map[string]struct{}, len(methods))
-	for _, m := range methods {
+	for i, m := range methods {
 		up := strings.ToUpper(m)
 		if _, ok := supportedCredentialMethods[up]; !ok {
-			return nil, credBadRequest("methods", fmt.Sprintf("unsupported HTTP method %q; use GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS", m))
+			return nil, credEntryBadRequest("methods", i, "is not a supported HTTP method; use GET, HEAD, POST, PUT, PATCH, DELETE, or OPTIONS")
 		}
 		if _, dup := seen[up]; dup {
 			continue
@@ -197,8 +205,8 @@ func NormalizeCredentialPaths(paths []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(paths))
 	seen := make(map[string]struct{}, len(paths))
-	for _, p := range paths {
-		if err := validateCredentialPathPattern(p); err != nil {
+	for i, p := range paths {
+		if err := validateCredentialPathPattern(i, p); err != nil {
 			return nil, err
 		}
 		if _, dup := seen[p]; dup {
@@ -211,22 +219,23 @@ func NormalizeCredentialPaths(paths []string) ([]string, error) {
 	return out, nil
 }
 
-func validateCredentialPathPattern(p string) error {
+// validateCredentialPathPattern checks paths[i], p.
+func validateCredentialPathPattern(i int, p string) error {
 	if p == "" || p[0] != '/' {
-		return credBadRequest("paths", "each path pattern must be an absolute path starting with /")
+		return credEntryBadRequest("paths", i, "must be an absolute path starting with /")
 	}
 	if strings.ContainsAny(p, "?#\\") {
-		return credBadRequest("paths", "path patterns do not support query strings, fragments, or escaping")
+		return credEntryBadRequest("paths", i, "must not contain ?, # or \\: path patterns do not support query strings, fragments, or escaping")
 	}
 	if strings.ContainsFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
-		return credBadRequest("paths", "path patterns must not contain whitespace or control characters")
+		return credEntryBadRequest("paths", i, "must not contain whitespace or control characters")
 	}
 	if p == "/" {
 		return nil
 	}
 	for _, seg := range strings.Split(p[1:], "/") {
 		if strings.Contains(seg, "*") && seg != "*" && seg != "**" {
-			return credBadRequest("paths", fmt.Sprintf("wildcard in path pattern %q must occupy a whole segment (* or **)", p))
+			return credEntryBadRequest("paths", i, "has a wildcard that does not occupy a whole segment; a wildcard is a segment of its own (* or **)")
 		}
 	}
 	return nil
@@ -245,7 +254,7 @@ func ValidateCredentialInjection(inj *GroupCredentialInjection, secretValue stri
 		}
 		lower := strings.ToLower(inj.Name)
 		if _, forbidden := forbiddenCredentialHeaders[lower]; forbidden || strings.HasPrefix(lower, "x-forwarded-") {
-			return store.SandboxCredentialInjection{}, credBadRequest("injection.name", fmt.Sprintf("header %q controls routing or connection behavior and cannot be injected", inj.Name))
+			return store.SandboxCredentialInjection{}, credBadRequest("injection.name", "injection.name is a header that controls routing or connection behavior (Host, Connection, X-Forwarded-*, …) and cannot be injected")
 		}
 	case CredentialInjectionBasic:
 		if inj.Name != "" {

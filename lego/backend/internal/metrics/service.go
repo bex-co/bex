@@ -263,11 +263,12 @@ func (e quantileRangeError) Unwrap() error { return core.ErrBadRequest }
 
 // unknownMetricError wraps core.ErrBadRequest for unrecognized metric names
 // so MCP get_metrics can emit Render's exact bare refusal sentence after
-// resource authorization while REST and GraphQL keep their existing message.
-type unknownMetricError struct{ metric string }
+// resource authorization while REST and GraphQL keep their own message, which
+// names the metrics a read accepts and never the one sent (w22/m1214).
+type unknownMetricError struct{}
 
-func (e unknownMetricError) Error() string {
-	return fmt.Sprintf("%s: unknown metric %q", core.ErrBadRequest, e.metric)
+func (unknownMetricError) Error() string {
+	return fmt.Sprintf("%s: metric must be one of %s", core.ErrBadRequest, strings.Join(appMetricIDs, "|"))
 }
 
 func (e unknownMetricError) Unwrap() error { return core.ErrBadRequest }
@@ -277,14 +278,15 @@ func (e unknownMetricError) Unwrap() error { return core.ErrBadRequest }
 // than answering its own units with a 200 (w34-routine/154).
 var errPercentageNotApplicable = fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
 
+// appMetricIDs are the metrics Metrics reads for a service.
+var appMetricIDs = []string{
+	MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
+	MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency,
+	MetricBandwidth, MetricCPUTarget, MetricMemoryTarget,
+}
+
 func isAppMetric(metric string) bool {
-	switch metric {
-	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
-		MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency,
-		MetricBandwidth, MetricCPUTarget, MetricMemoryTarget:
-		return true
-	}
-	return false
+	return slices.Contains(appMetricIDs, metric)
 }
 
 // checkQuantileRange refuses a latency percentile outside [0, 1]: above 1
@@ -776,7 +778,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	// An unknown metric is refused before a window the service or its plan
 	// holds nothing in answers empty below (w34-routine/153).
 	if !isAppMetric(q.Metric) {
-		return nil, unknownMetricError{metric: q.Metric}
+		return nil, unknownMetricError{}
 	}
 	// Both plan gates pass the pure validation above, so an invalid read
 	// answers its own 400 on any plan and only a valid one meets them:
@@ -825,7 +827,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	case MetricCPUTarget, MetricMemoryTarget:
 		series = autoscaleTargetMetric(app, q, s.Now())
 	default:
-		return nil, unknownMetricError{metric: q.Metric}
+		return nil, unknownMetricError{}
 	}
 	if err != nil {
 		return nil, err
@@ -1977,9 +1979,9 @@ func checkOutputFilters(fields []string) (needsStatusCode, needsHost bool, err e
 		return false, false, fmt.Errorf("%w: outputFilters accepts at most %d entries", core.ErrBadRequest, maxMetricsOutputFilters)
 	}
 	seen := make(map[string]struct{}, len(fields))
-	for _, field := range fields {
+	for i, field := range fields {
 		if _, ok := seen[field]; ok {
-			return false, false, fmt.Errorf("%w: outputFilters contains duplicate %q", core.ErrBadRequest, field)
+			return false, false, core.BadEntry("outputFilters", i, "repeats an earlier entry")
 		}
 		seen[field] = struct{}{}
 		switch field {

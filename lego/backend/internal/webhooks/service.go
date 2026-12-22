@@ -1037,7 +1037,7 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 	// The endpoint is found before the key is judged: a missing one is the
 	// 404 the queued resend answers, whatever else is wrong (w34-routine/233).
 	if _, err := s.Store.GetWebhookEndpoint(ctx, tenantID, endpointID); errors.Is(err, store.ErrNotFound) {
-		return DeliveryView{}, endpointNotFound(endpointID)
+		return DeliveryView{}, endpointNotFound()
 	} else if err != nil {
 		return DeliveryView{}, err
 	}
@@ -1061,7 +1061,7 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrWebhookEndpointNotFound):
-			return DeliveryView{}, endpointNotFound(endpointID)
+			return DeliveryView{}, endpointNotFound()
 		case errors.Is(err, store.ErrWebhookEndpointDisabled):
 			return DeliveryView{}, core.NewConflictError(WebhookEndpointDisabledCode,
 				"enable the webhook endpoint before resending a delivery", map[string]any{"id": endpointID})
@@ -1070,7 +1070,7 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 				"a pending delivery cannot be resent", map[string]any{"id": sourceAttemptID})
 		case errors.Is(err, store.ErrNotFound):
 			return DeliveryView{}, core.NewNotFoundError(WebhookDeliveryNotFoundCode,
-				"webhook delivery not found", map[string]any{"id": sourceAttemptID})
+				"webhook delivery not found", nil)
 		default:
 			return DeliveryView{}, err
 		}
@@ -1294,13 +1294,15 @@ func normalizeEventTypes(types []string) ([]string, error) {
 		return []string{}, nil
 	}
 	asked := make(map[string]bool, len(types))
-	for _, t := range types {
+	for i, t := range types {
 		if canonical, ok := legacyEventTypeAliases[t]; ok {
 			t = canonical
 		}
 		if !slices.Contains(subscribableEventTypes, t) {
+			// The entry's index, not its value: an API key pasted into the
+			// list would come back in the error (w34-routine/433).
 			return nil, core.NewBadRequestError(WebhookEventFilterInvalidCode,
-				fmt.Sprintf("unknown event type %q", t), map[string]any{"field": "eventTypes"})
+				fmt.Sprintf("eventTypes[%d] is not a webhook event type", i), map[string]any{"field": "eventTypes"})
 		}
 		asked[t] = true
 	}
@@ -1316,9 +1318,10 @@ func normalizeEventTypes(types []string) ([]string, error) {
 // mapStoreErr maps the store's ErrNotFound onto core.ErrNotFound so the
 // adapters' shared error mapping applies (the registrycreds pattern).
 // endpointNotFound is a resend's 404 for an endpoint the workspace does not
-// have.
-func endpointNotFound(id string) error {
-	return core.NewNotFoundError(WebhookEndpointNotFoundCode, "webhook endpoint not found", map[string]any{"id": id})
+// have. It carries no id: the caller's id names nothing, and repeating it
+// in params would hand back whatever was pasted there (w34-routine/469).
+func endpointNotFound() error {
+	return core.NewNotFoundError(WebhookEndpointNotFoundCode, "webhook endpoint not found", nil)
 }
 
 func mapStoreErr(err error) error {

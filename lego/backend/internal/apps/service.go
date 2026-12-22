@@ -1295,16 +1295,17 @@ func normalizeBuildFilter(in *BuildFilterView) (*appv1alpha1.BuildFilterSpec, er
 
 // cleanGlobs trims and validates one buildFilter list, dropping empty entries and
 // rejecting a malformed or over-long glob at the API boundary (so the webhook
-// matcher never sees a pattern it can't compile).
+// matcher never sees a pattern it can't compile). A refusal names the entry's
+// index in the caller's list, never the pattern (w34-routine/437).
 func cleanGlobs(field string, globs []string) ([]string, error) {
 	var out []string
-	for _, g := range globs {
+	for i, g := range globs {
 		g = strings.TrimSpace(g)
 		if g == "" {
 			continue
 		}
 		if !store.ValidGlob(g) {
-			return nil, fmt.Errorf("%w: buildFilter.%s has an invalid glob pattern %q", core.ErrBadRequest, field, g)
+			return nil, core.BadEntry("buildFilter."+field, i, "is not a valid glob pattern")
 		}
 		out = append(out, g)
 	}
@@ -3050,7 +3051,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	if len(req.SecretFiles) > 0 {
 		for i := range req.SecretFiles {
 			req.SecretFiles[i].Name = strings.TrimSpace(req.SecretFiles[i].Name)
-			if err := core.CheckSecretFileName(req.SecretFiles[i].Name); err != nil {
+			if err := core.CheckSecretFileNameAt(i, req.SecretFiles[i].Name); err != nil {
 				return AppView{}, err
 			}
 		}
@@ -3500,8 +3501,10 @@ func checkSpecEnv(env []appv1alpha1.EnvVar) error {
 	for _, item := range env {
 		// A name every later env write refuses is refused at create too
 		// (w8/027): stored, it became a var no verb could edit or delete.
-		if !core.ValidEnvKey(item.Name) {
-			return core.CheckEnvKey(item.Name)
+		// No index: the spec's list is assembled from several sources, so
+		// its position is not the caller's envVars[i].
+		if err := core.CheckEnvKey(item.Name); err != nil {
+			return err
 		}
 		if err := core.CheckEnvValue(item.Name, item.Value); err != nil {
 			return err
@@ -4920,7 +4923,7 @@ func resolveBuildStrategy(svcType string, req CreateRequest) (string, string, er
 		builder = "auto"
 	default:
 		if !blueprintNativeRuntime(runtime) {
-			return "", "", fmt.Errorf("%w: unsupported runtime %q", core.ErrBadRequest, runtime)
+			return "", "", fmt.Errorf("%w: runtime must be one of %s", core.ErrBadRequest, strings.Join(append([]string{"docker", "image"}, nativeRuntimes...), "|"))
 		}
 		if !req.repoBacked() {
 			return "", "", fmt.Errorf("%w: native runtime %s requires repo", core.ErrBadRequest, runtime)
@@ -4982,10 +4985,10 @@ func applyOptionalCreateSpec(spec *appv1alpha1.AppSpec, svcType string, req Crea
 func canonicalHosts(raw []string) ([]string, error) {
 	hosts := make([]string, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
-	for _, r := range raw {
+	for i, r := range raw {
 		h, err := claimableHostname(r)
 		if err != nil {
-			return nil, err
+			return nil, errInvalidHostnameAt(i, err)
 		}
 		if _, ok := seen[h]; ok {
 			continue
@@ -5412,7 +5415,7 @@ func errUnknownPlanForType(svcType, plan string) error {
 	if strings.EqualFold(strings.TrimSpace(plan), "free") {
 		return errFreePlanForType(svcType)
 	}
-	return fmt.Errorf("%w: plan %q is not a %s plan; plan must be one of %s", core.ErrBadRequest, plan, svcType, strings.Join(paidRenderPlans(), "|"))
+	return fmt.Errorf("%w: plan is not a %s plan; plan must be one of %s", core.ErrBadRequest, svcType, strings.Join(paidRenderPlans(), "|"))
 }
 
 // redeploy bumps spec.restartedAt to force the operator to roll a new revision

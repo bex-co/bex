@@ -104,7 +104,12 @@ func TestMCPSelectWorkspaceRefusals(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"ownerID": other.ID}, "cannot access workspace " + other.ID + ": "},
+		// Render's sentence names a workspace id; the fake store's "tea-N"
+		// has no id's shape, so it is not repeated, nor is a marker
+		// (w34-routine/226).
+		{map[string]any{"ownerID": "tea-d0000000000000000000"}, "cannot access workspace tea-d0000000000000000000: "},
+		{map[string]any{"ownerID": other.ID}, "cannot access workspace: "},
+		{map[string]any{"ownerID": "SECRET-MARKER-7f3a"}, "cannot access workspace: "},
 		{map[string]any{"ownerID": ""}, "cannot access workspace : "},
 		{map[string]any{}, "required parameter not present: ownerID"},
 		{map[string]any{"ownerID": 7}, "parameter ownerID is not of expected type: string"},

@@ -131,7 +131,7 @@ func parsePublicBlueprintSource(repoURL string) (publicBlueprintSource, error) {
 	// GitLab reserves "-" for its routes (/-/raw/, /-/tree/), so no project
 	// path holds it; Bitbucket's is exactly workspace/repo.
 	if len(segments) < 2 || (host == "bitbucket.org" && len(segments) != 2) || slices.Contains(segments, "-") {
-		return publicBlueprintSource{}, fmt.Errorf("%w: repo URL %q is not an owner/repo URL", core.ErrBadRequest, repoURL)
+		return publicBlueprintSource{}, ErrNotOwnerRepoURL
 	}
 	return publicBlueprintSource{host: host, advertisement: advertisement, rawPrefix: "https://" + host + escaped + infix, path: strings.Join(segments, "/")}, nil
 }

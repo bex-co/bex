@@ -297,15 +297,16 @@ func TestNormalizeTypes(t *testing.T) {
 			t.Errorf("NormalizeTypes(%v) = %v, want %v", c.in, got, c.want)
 		}
 	}
-	// The error is a bad request (400), naming the offending value.
+	// The error is a bad request (400) naming the field and its values, never
+	// the value sent (w22/m1214).
 	_, err := NormalizeTypes([]string{"bogus"})
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "bogus") {
-		t.Errorf("unknown type must be a bad request naming the value, got %v", err)
+	if !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), "bogus") || !strings.Contains(err.Error(), "type must be one of app|request|build|predeploy|sandbox") {
+		t.Errorf("unknown type must be a bad request naming the field, got %v", err)
 	}
-	// An unknown value after "all" is the same bad request, naming the value.
+	// An unknown value after "all" is the same bad request.
 	_, err = NormalizeTypes([]string{"all", "BOGUS"})
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "BOGUS") {
-		t.Errorf("unknown type after all must be a bad request naming the value, got %v", err)
+	if !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), "BOGUS") || !strings.Contains(err.Error(), "type must be one of") {
+		t.Errorf("unknown type after all must be a bad request naming the field, got %v", err)
 	}
 	// Predeploy mixed with a widening token carries LogQuery.validate's
 	// exclusivity refusal, whichever token widened it.

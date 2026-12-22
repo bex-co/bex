@@ -163,18 +163,20 @@ func envFromArgs(raw any) (map[string]string, error) {
 		return nil, nil
 	}
 	env := make(map[string]string, len(list))
-	for _, item := range list {
+	// A refusal names the entry by its index: its key is not yet checked
+	// against the key rule, and may be anything (ADR006, w22/m1214).
+	for i, item := range list {
 		m, _ := item.(map[string]any)
 		key, _ := m["key"].(string)
 		if generate, _ := m["generateValue"].(bool); generate {
 			return nil, core.NewBadRequestError(CodeSandboxEnvInvalid,
-				fmt.Sprintf("environment variable %q: generateValue is not supported for sandboxes; pass a value", key),
-				map[string]any{"field": "env", "name": key})
+				fmt.Sprintf("env[%d].generateValue is not supported for sandboxes; pass a value", i),
+				map[string]any{"field": "env", "index": i})
 		}
 		if _, dup := env[key]; dup {
 			return nil, core.NewBadRequestError(CodeSandboxEnvInvalid,
-				fmt.Sprintf("environment variable %q is given more than once", key),
-				map[string]any{"field": "env", "name": key})
+				fmt.Sprintf("env[%d].key is given more than once; give each key once", i),
+				map[string]any{"field": "env", "index": i})
 		}
 		env[key], _ = m["value"].(string)
 	}

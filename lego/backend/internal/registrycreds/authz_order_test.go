@@ -151,11 +151,13 @@ func TestRegistryCredAdaptersAuthorizeBeforeJudgingArguments(t *testing.T) {
 		raw, _ := json.Marshal(result)
 		return string(raw)
 	}
-	mcpCreate := map[string]any{"registry": "NOPE", "host": "ghcr.io", "username": "u", "authToken": "t"}
-	if body := mcpCall(reader, "create_registry_credential", mcpCreate); strings.Contains(body, "must be one of") {
+	// MCP's schema refuses a registry outside the enum before any handler
+	// (w34-routine/430), so the verb judges a host that does not fit it.
+	mcpCreate := map[string]any{"registry": "GITHUB", "host": "docker.io", "username": "u", "authToken": "t"}
+	if body := mcpCall(reader, "create_registry_credential", mcpCreate); strings.Contains(body, "does not match") {
 		t.Errorf("MCP create registry: denied caller read the argument's 400 (%s), want the authz refusal", body)
 	}
-	if body := mcpCall(admin, "create_registry_credential", mcpCreate); !strings.Contains(body, "must be one of") {
+	if body := mcpCall(admin, "create_registry_credential", mcpCreate); !strings.Contains(body, "does not match") {
 		t.Errorf("MCP create registry: authorized caller = %s, want the registry 400 unchanged", body)
 	}
 	mcpUpdate := map[string]any{"id": id, "expiresAt": "bogus"}

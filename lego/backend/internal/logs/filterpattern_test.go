@@ -71,8 +71,10 @@ func TestInvalidFilterRegexIsANamedBadRequest(t *testing.T) {
 			t.Errorf("%s: err = %v, want a bad request", name, err)
 		}
 	}
-	if err := (LogQuery{Search: []string{"/(/"}}).validate(); err == nil || !strings.Contains(err.Error(), "text") || !strings.Contains(err.Error(), "/(/") {
-		t.Errorf("error %v must name the filter and value", err)
+	// The refusal names the filter and RE2's objection, never the value:
+	// regexp's own error quotes the expression (w34-routine/436).
+	if err := (LogQuery{Search: []string{"/(/"}}).validate(); err == nil || err.Error() != "bad request: invalid text filter: a /…/ value must be an RE2 regular expression (missing closing ))" {
+		t.Errorf("error %v must name the filter and the rule", err)
 	}
 	if err := (LogQuery{Search: []string{"GET*200", "/a.b/"}, Path: []string{"*", "/^x$/"}}).validate(); err != nil {
 		t.Errorf("valid patterns refused: %v", err)

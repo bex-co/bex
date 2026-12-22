@@ -1395,14 +1395,14 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-key-value":      keyValueEnumRefusals,
 	"update-key-value":      keyValueEnumRefusals,
 	"create-postgres": {
-		"plan": refusePlan(func() error { return postgres.UnsupportedPlanError("") }),
+		"plan": refuseUnknownString(postgres.UnsupportedPlanError),
 		// A version outside the enum is the Service's refusal, which lists
 		// the majors to choose from, as GraphQL and MCP answer it (w3/m748).
 		"version": refuseUnknownString(postgres.UnknownVersionError),
 	},
-	"update-postgres": {"plan": refusePlan(postgres.UnknownPlanError)},
+	"update-postgres": {"plan": refuseUnknownString(postgres.UnknownPlanError)},
 	"create-deploy": {
-		"deployMode": refuseUnknownString(func(string) error { return deploys.UnknownDeployModeError() }),
+		"deployMode": refuseUnknownString(deploys.UnknownDeployModeError),
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
 	},
 	"trigger-build-source-build": {"clearCache": refuseUnknownString(deploys.UnknownClearCacheError)},
@@ -1420,21 +1420,16 @@ var invalidPortRefusal = map[string]renderOperationRefusal{
 var keyValueEnumRefusals = map[string]renderOperationRefusal{
 	"maxmemoryPolicy": refuseUnknownString(keyvalue.UnknownMaxmemoryPolicyError),
 	"persistenceMode": refuseUnknownString(keyvalue.UnknownPersistenceModeError),
-	"plan":            refusePlan(keyvalue.UnknownPlanError),
-}
-
-// refusePlan is refuseUnknownString for a plan, whose refusal names no
-// submitted value, as the gate never does.
-func refusePlan(unknown func() error) renderOperationRefusal {
-	return refuseUnknownString(func(string) error { return unknown() })
+	"plan":            refuseUnknownString(keyvalue.UnknownPlanError),
 }
 
 // refuseUnknownString answers a string outside the enum with the Service's
-// refusal of it. A value that is not a string keeps the gate's message.
-func refuseUnknownString(unknown func(value string) error) renderOperationRefusal {
+// refusal, which names the field and the values it accepts and never the one
+// sent (w22/m1214). A value that is not a string keeps the gate's message.
+func refuseUnknownString(unknown func() error) renderOperationRefusal {
 	return renderOperationRefusal{constraint: "enum", refuse: func(message string, value any) error {
-		if s, ok := value.(string); ok {
-			return unknown(s)
+		if _, ok := value.(string); ok {
+			return unknown()
 		}
 		return fmt.Errorf("%w: %s", core.ErrBadRequest, message)
 	}}

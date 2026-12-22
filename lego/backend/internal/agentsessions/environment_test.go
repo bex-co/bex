@@ -318,7 +318,8 @@ func TestEnvironmentValidationErrorsOnEverySurface(t *testing.T) {
 	_, err := routed.UpdateEnvironment(caller("admin"), "tea-pinned", EnvironmentInput{DefaultModel: ptr("claude-sonnet-4-5")})
 	var coded *core.CodedError
 	if !isCode(err, CodeEnvironmentModelNotOffered) || !errors.As(err, &coded) ||
-		coded.Params["field"] != "defaultModel" || coded.Params["model"] != "claude-sonnet-4-5" || !slices.Equal(coded.Params["models"].([]string), testCatalog) {
+		coded.Params["field"] != "defaultModel" || coded.Params["model"] != nil || !slices.Equal(coded.Params["models"].([]string), testCatalog) ||
+		strings.Contains(coded.Error(), "claude-sonnet-4-5") {
 		t.Fatalf("default model outside the catalog = %v, want %s with the offered models", err, CodeEnvironmentModelNotOffered)
 	}
 	for _, model := range testCatalog {
@@ -770,8 +771,9 @@ func TestPlatformRouteCatalogAtCreateAndSteer(t *testing.T) {
 		t.Fatalf("create with a model outside the catalog = %v, want %s", err, CodeSessionModelNotOffered)
 	}
 	var coded *core.CodedError
-	if errors.As(err, &coded); coded.Params["field"] != "agentConfig.model" || coded.Params["model"] != "anthropic/claude-sonnet-4.5" ||
-		!slices.Equal(coded.Params["models"].([]string), testCatalog) {
+	// A model outside the catalog is not repeated (w22/m1214).
+	if errors.As(err, &coded); coded.Params["field"] != "agentConfig.model" || coded.Params["model"] != nil ||
+		!slices.Equal(coded.Params["models"].([]string), testCatalog) || strings.Contains(coded.Error(), "anthropic/claude-sonnet-4.5") {
 		t.Fatalf("refusal params = %v", coded.Params)
 	}
 	if lifecycle.created != 0 {

@@ -95,8 +95,8 @@ func TestParseRefusesByName(t *testing.T) {
 	for _, tc := range []struct {
 		viewType, raw, want string
 	}{
-		{"WORKFLOW_RUNS", `{"filters": [], "version": 1}`, `unknown saved search type "WORKFLOW_RUNS"`},
-		{TypeApplicationLogs, `{"filters": [], "version": 2}`, "version 2 is not supported"},
+		{"WORKFLOW_RUNS", `{"filters": [], "version": 1}`, "type must be one of APPLICATION_LOGS|METRICS|REQUEST_LOGS"},
+		{TypeApplicationLogs, `{"filters": [], "version": 2}`, "filterDocument version must be 1"},
 		{TypeApplicationLogs, `{"version": 1, "extra": true}`, `unknown field "extra"`},
 		{TypeApplicationLogs, `{"version": 1} {}`, "trailing data"},
 		{TypeApplicationLogs, `[]`, "not a filter document"},
@@ -104,26 +104,26 @@ func TestParseRefusesByName(t *testing.T) {
 		{TypeRequestLogs, `{"filters": [{"field": "TEXT", "operator": "IS", "values": ["x"]}], "version": 1}`, `filter field "TEXT_SEARCH" is not a field of a REQUEST_LOGS view`},
 		{TypeMetrics, `{"filters": [{"field": "LEVEL", "operator": "IS", "values": ["error"]}], "version": 1}`, `filter field "LEVEL" is not a field of a METRICS view`},
 		{TypeApplicationLogs, `{"filters": [{"field": "LEVEL", "operator": "IS", "values": ["error"]}, {"field": "LEVEL", "operator": "IS", "values": ["info"]}], "version": 1}`, `"LEVEL" appears more than once`},
-		{TypeApplicationLogs, `{"filters": [{"field": "LEVEL", "operator": "MATCHES", "values": ["error"]}], "version": 1}`, `unknown operator "MATCHES"`},
+		{TypeApplicationLogs, `{"filters": [{"field": "LEVEL", "operator": "MATCHES", "values": ["error"]}], "version": 1}`, `"LEVEL" has an unknown operator (want one of [CONTAINS IS IS_NOT])`},
 		{TypeApplicationLogs, `{"filters": [{"field": "LEVEL", "operator": "CONTAINS", "values": ["error"]}], "version": 1}`, `"LEVEL" does not support operator CONTAINS`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "IS", "values": ["timeout"]}], "version": 1}`, `"TEXT_SEARCH" does not support operator IS`},
 		{TypeRequestLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["x"]}], "version": 1}`, `filter field "TEXT_SEARCH" is not a field of a REQUEST_LOGS view`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT", "operator": "IS", "values": ["a"]}, {"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["b"]}], "version": 1}`, `"TEXT_SEARCH" appears more than once`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["4h"]}], "timeRange": {"relative": "1h"}, "version": 1}`, `"TIME_RANGE" appears more than once, or beside timeRange`},
-		{TypeApplicationLogs, `{"filters": [], "timeRange": {"relative": "90d"}, "version": 1}`, `timeRange.relative has an invalid value "90d"`},
+		{TypeApplicationLogs, `{"filters": [], "timeRange": {"relative": "90d"}, "version": 1}`, "timeRange.relative must be one of 30m|1h|4h|12h|24h|2d|7d|14d|30d"},
 		{TypeApplicationLogs, `{"filters": [], "timeRange": {"relative": "4h", "absolute": "x"}, "version": 1}`, `unknown field "absolute"`},
 		{TypeMetrics, `{"filters": [], "display": ["RESOURCE"], "version": 1}`, "display must be a JSON object"},
 		{TypeMetrics, `{"filters": [], "display": {"groupBy": "\u0000"}, "version": 1}`, "display must be a JSON object of valid text"},
 		{TypeMetrics, `{"filters": [], "display": {"groupBy": "` + strings.Repeat("x", maxDisplayBytes) + `"}, "version": 1}`, "at most 4096 bytes"},
 		// The two display options the page reads take Render's values only
 		// (w2/m854); the rest of display stays unread.
-		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "BOGUS", "rootTasksOnly": true}, "version": 1}`, `display.requestGroupBy has an invalid value "BOGUS" (want one of [NONE RESOURCE STATUS_CODE])`},
-		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "HOST"}, "version": 1}`, `display.requestGroupBy has an invalid value "HOST"`},
-		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "resource"}, "version": 1}`, `display.requestGroupBy has an invalid value "resource"`},
-		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": "MEDIAN"}, "version": 1}`, `display.aggregationMethod has an invalid value "MEDIAN" (want one of [AVG MAX MIN NONE QUANTILE SUM])`},
-		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": 3}, "version": 1}`, `display.aggregationMethod has an invalid value 3`},
-		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": null}, "version": 1}`, `display.aggregationMethod has an invalid value null`},
-		{TypeApplicationLogs, `{"filters": [], "display": {"aggregationMethod": "AVERAGE"}, "version": 1}`, `display.aggregationMethod has an invalid value "AVERAGE"`},
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "BOGUS", "rootTasksOnly": true}, "version": 1}`, "display.requestGroupBy must be one of NONE|RESOURCE|STATUS_CODE"},
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "HOST"}, "version": 1}`, "display.requestGroupBy must be one of"},
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "resource"}, "version": 1}`, "display.requestGroupBy must be one of"},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": "MEDIAN"}, "version": 1}`, "display.aggregationMethod must be one of AVG|MAX|MIN|NONE|QUANTILE|SUM"},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": 3}, "version": 1}`, "display.aggregationMethod must be one of"},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": null}, "version": 1}`, "display.aggregationMethod must be one of"},
+		{TypeApplicationLogs, `{"filters": [], "display": {"aggregationMethod": "AVERAGE"}, "version": 1}`, "display.aggregationMethod must be one of"},
 		{TypeApplicationLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS_NOT", "values": ["` + env + `"]}], "version": 1}`, `"ENVIRONMENT" does not support operator IS_NOT`},
 		{TypeRequestLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS_NOT", "values": ["` + env + `"]}], "version": 1}`, `"ENVIRONMENT" does not support operator IS_NOT`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "IS_NOT", "values": ["timeout"]}], "version": 1}`, `"TEXT_SEARCH" does not support operator IS_NOT`},
@@ -132,10 +132,10 @@ func TestParseRefusesByName(t *testing.T) {
 		{TypeMetrics, `{"filters": [{"field": "TIME_RANGE", "operator": "IS_NOT", "values": ["4h"]}], "version": 1}`, `"TIME_RANGE" does not support operator IS_NOT`},
 		{TypeApplicationLogs, `{"filters": [{"field": "LEVEL", "operator": "IS", "values": []}], "version": 1}`, `"LEVEL" needs at least one value`},
 		{TypeApplicationLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS", "values": ["` + env + `", "` + env + `"]}], "version": 1}`, `"ENVIRONMENT" takes exactly one value`},
-		{TypeApplicationLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS", "values": ["prj-c185th5c2rvvnhbfiltg"]}], "version": 1}`, `"ENVIRONMENT" has an invalid value`},
-		{TypeApplicationLogs, `{"filters": [{"field": "RESOURCE", "operator": "IS", "values": ["evg-c185th5c2rvvnhbfiltg"]}], "version": 1}`, `"RESOURCE" has an invalid value`},
-		{TypeApplicationLogs, `{"filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["STATIC_SITE"]}], "version": 1}`, `"RESOURCE_TYPE" has an invalid value "STATIC_SITE"`},
-		{TypeApplicationLogs, `{"filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["90d"]}], "version": 1}`, `timeRange.relative has an invalid value "90d"`},
+		{TypeApplicationLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS", "values": ["prj-c185th5c2rvvnhbfiltg"]}], "version": 1}`, `"ENVIRONMENT" has an invalid value: values[0] must be an environment id (evm-)`},
+		{TypeApplicationLogs, `{"filters": [{"field": "RESOURCE", "operator": "IS", "values": ["evg-c185th5c2rvvnhbfiltg"]}], "version": 1}`, `"RESOURCE" has an invalid value: values[0] must be a service, Postgres or Key Value id`},
+		{TypeApplicationLogs, `{"filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["STATIC_SITE"]}], "version": 1}`, `"RESOURCE_TYPE" has an invalid value: values[0] must be one of server|cron_job|postgres|redis`},
+		{TypeApplicationLogs, `{"filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["90d"]}], "version": 1}`, "timeRange.relative must be one of"},
 		{TypeApplicationLogs, `{"filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["4h", "1h"]}], "version": 1}`, `"TIME_RANGE" takes exactly one value`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": [""]}], "version": 1}`, `"TEXT_SEARCH" has an empty, invalid or over-long value`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["` + strings.Repeat("x", maxValueBytes+1) + `"]}], "version": 1}`, `"TEXT_SEARCH" has an empty, invalid or over-long value`},
@@ -288,7 +288,8 @@ func TestScopeSelectsWhatAViewReads(t *testing.T) {
 }
 
 // A view's document holds Render's Resource Type spelling, bex's earlier one
-// read as Render's (w2/088), and an unknown one is refused by name (w2/m852).
+// read as Render's (w2/088), and an unknown one is refused by its index and
+// Render's spellings, never by the value (w2/m852, w22/m1214).
 func TestResourceTypeSpellings(t *testing.T) {
 	doc, err := Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "CRON_JOB", "POSTGRES", "redis"]}]}`), TypeMetrics)
 	if err != nil {
@@ -298,8 +299,8 @@ func TestResourceTypeSpellings(t *testing.T) {
 		t.Errorf("values = %v, want Render's spelling", values)
 	}
 	_, err = Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["Server"]}]}`), TypeMetrics)
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `invalid value "Server"`) {
-		t.Errorf("a miscased type = %v, want refused by name", err)
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "values[0] must be one of server|cron_job|postgres|redis") || strings.Contains(err.Error(), "Server") {
+		t.Errorf("a miscased type = %v, want refused by index", err)
 	}
 	for v, want := range map[string]string{"server": "server", "SERVICE": "server", "cron_job": "cron_job", "CRON_JOB": "cron_job", "postgres": "postgres", "POSTGRES": "postgres", "redis": "redis", "KEY_VALUE": "redis"} {
 		if got, ok := CanonicalResourceType(v); !ok || got != want {

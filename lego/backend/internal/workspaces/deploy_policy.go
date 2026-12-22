@@ -99,7 +99,7 @@ func (s *Service) SetOverlappingDeployPolicy(ctx context.Context, ownerID, polic
 	}
 	if policy != store.OverlapWait && policy != store.OverlapOverride {
 		return WorkspaceView{}, core.NewBadRequestError("INVALID_OVERLAPPING_DEPLOY_POLICY",
-			`overlappingDeployPolicy must be "wait" or "override"`, map[string]any{"policy": policy})
+			`overlappingDeployPolicy must be "wait" or "override"`, map[string]any{"field": "policy"})
 	}
 	st, ok := s.Store.(deployPolicyStore)
 	if !ok {

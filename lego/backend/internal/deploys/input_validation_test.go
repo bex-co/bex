@@ -42,8 +42,8 @@ func TestTriggerInputRefusalsAcrossAdapters(t *testing.T) {
 		{"short digest", "imageUrl", "nginx@sha256:deadbeef", "image digest is invalid"},
 		{"private registry", "imageUrl", "127.0.0.1:5000/web:v1", "private or reserved"},
 		{"internal registry", "imageUrl", "registry.default.svc/web:v1", "not a public registry"},
-		{"other repository", "imageUrl", "docker.io/library/nginx:1.27", "configured image docker.io/library/web (got docker.io/library/nginx)"},
-		{"other registry", "imageUrl", "ghcr.io/library/web:v1", "configured image docker.io/library/web (got ghcr.io/library/web)"},
+		{"other repository", "imageUrl", "docker.io/library/nginx:1.27", "configured image docker.io/library/web; only the tag or digest can change"},
+		{"other registry", "imageUrl", "ghcr.io/library/web:v1", "configured image docker.io/library/web; only the tag or digest can change"},
 		{"malformed reference", "imageUrl", "docker.io/library/web:not a tag", "image reference is malformed"},
 	} {
 		for _, adapter := range []string{"REST", "GraphQL", "MCP", "deploy hook"} {

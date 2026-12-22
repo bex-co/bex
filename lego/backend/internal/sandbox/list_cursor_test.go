@@ -135,10 +135,15 @@ func TestSandboxListsRefuseACursorTheyDidNotIssueOnEverySurface(t *testing.T) {
 		}
 		for _, cursor := range []string{"not-a-cursor", otherKind} {
 			t.Run(list.name+" "+cursor, func(t *testing.T) {
-				wantMessage := fmt.Sprintf("%q is not a cursor this list issued; they look like %s-…", cursor, list.kind.Prefix())
+				wantMessage := fmt.Sprintf("cursor is not one this list issued; they look like %s-…", list.kind.Prefix())
 				code, body := f.rest(t, list.restPath+"&cursor="+cursor)
 				if code != http.StatusBadRequest || errCode(body) != CodeInvalidCursor || !strings.Contains(body, jsonEscaped(wantMessage)) {
 					t.Errorf("REST = %d %s, want 400 %s %q", code, body, CodeInvalidCursor, wantMessage)
+				}
+				// The refusal states the rule and never repeats the cursor
+				// (ADR006, w22/m1214).
+				if strings.Contains(body, cursor) {
+					t.Errorf("REST refusal %s repeats the cursor %q", body, cursor)
 				}
 				if out := gql.run(list.gqlField, fmt.Sprintf(`{ %s(%scursor: %q) { id } }`, list.gqlField, list.gqlArgs, cursor), nil); out.Code != CodeInvalidCursor {
 					t.Errorf("GraphQL = %+v, want %s", out, CodeInvalidCursor)

@@ -157,8 +157,8 @@ func errRepoEnvironmentBuildsUnavailable() error {
 	return core.NewUnavailableError("AGENT_REPO_ENVIRONMENT_BUILDS_UNAVAILABLE", "repository environment builds need the control-plane store and agent sandboxes, which this deployment does not configure", nil)
 }
 
-func errRepoEnvironmentBuildNotFound(id string) error {
-	return core.NewNotFoundError("AGENT_REPO_ENVIRONMENT_BUILD_NOT_FOUND", "repository environment build not found", map[string]any{"id": id})
+func errRepoEnvironmentBuildNotFound() error {
+	return core.NewNotFoundError("AGENT_REPO_ENVIRONMENT_BUILD_NOT_FOUND", "repository environment build not found", nil)
 }
 
 // buildsEnabled reports whether builds can run here.
@@ -226,13 +226,13 @@ func (s *Service) RepoEnvironmentBuild(ctx context.Context, ownerID, buildID str
 		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildsUnavailable()
 	}
 	if !agentsession.IsBuildPrincipal(buildID) {
-		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildNotFound(buildID)
+		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildNotFound()
 	}
 	if row.ID == "" {
 		row, err = s.RepoBuilds.GetAgentRepoEnvironmentBuild(ctx, buildID)
 	}
 	if errors.Is(err, store.ErrNotFound) || (err == nil && row.WorkspaceID != workspaceID) {
-		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildNotFound(buildID)
+		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildNotFound()
 	}
 	if err != nil {
 		return RepoEnvironmentBuild{}, core.HideCause(core.NewAgentSessionDependencyUnavailableError(), err)
@@ -266,7 +266,7 @@ func (s *Service) BuildRepoEnvironment(ctx context.Context, ownerID, repo string
 	var rate *store.AgentRepoEnvironmentBuildRateError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return RepoEnvironmentBuild{}, errRepoEnvironmentNotFound(repo)
+		return RepoEnvironmentBuild{}, errRepoEnvironmentNotFound()
 	case errors.Is(err, store.ErrAgentRepoEnvironmentNothingToBuild):
 		return RepoEnvironmentBuild{}, core.NewBadRequestError("AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD",
 			"this repository's environment has no setup steps, so there is nothing to build", map[string]any{"repo": repo})

@@ -190,6 +190,36 @@ describe("saveErrorFrom", () => {
     expect(saveErrorFrom(codedGraphQLError("FORBIDDEN")).field).toBe("form");
   });
 
+  it("names the model and template this save sent, which the refusal does not repeat", () => {
+    const sent = { defaultModel: "x/y", defaultTemplate: "box-huge" };
+    expect(
+      saveErrorFrom(
+        codedGraphQLError("AGENT_ENVIRONMENT_MODEL_NOT_OFFERED", {
+          field: "defaultModel",
+          models: ["a/b"],
+        }),
+        sent,
+      ),
+    ).toEqual({
+      field: "model",
+      key: "agentEnvironment.modelNotOfferedError",
+      params: { model: "x/y" },
+    });
+    expect(
+      saveErrorFrom(
+        codedGraphQLError("AGENT_ENVIRONMENT_TEMPLATE_INVALID", {
+          field: "defaultTemplate",
+          templates: ["box-small"],
+        }),
+        sent,
+      ),
+    ).toEqual({
+      field: "template",
+      key: "agentEnvironment.templateInvalidError",
+      params: { template: "box-huge", templates: "box-small" },
+    });
+  });
+
   it("falls back to the server's message, else generic copy", () => {
     expect(saveErrorFrom(uncodedGraphQLError("nope"))).toEqual({
       field: "form",

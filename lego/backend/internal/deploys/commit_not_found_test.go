@@ -44,7 +44,7 @@ func TestTriggerRefusesACommitTheRepositoryDoesNotHave(t *testing.T) {
 	if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &coded) || coded.Code != commitNotFoundCode {
 		t.Fatalf("Trigger = %v, want a coded 404 %s", err, commitNotFoundCode)
 	}
-	if want := `commit "0123456789abcdef0123456789abcdef01234567" was not found in the service's linked repository`; err.Error() != want {
+	if want := "commitId names no commit in the service's linked repository"; err.Error() != want {
 		t.Errorf("refusal = %q, want %q", err, want)
 	}
 	if list, _ := ds.ListDeploys(context.Background(), "srv-1", store.DeployFilter{}); len(list) != 0 {
@@ -64,9 +64,11 @@ func TestTriggerRefusesACommitTheRepositoryDoesNotHave(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), commitNotFoundCode) {
 		t.Errorf("hook with an unknown ref = %d %s, want 404 %s", rec.Code, rec.Body.String(), commitNotFoundCode)
 	}
-	// It names the parameter the hook was called with.
-	if !strings.Contains(rec.Body.String(), `"params":{"ref":"0123456"}`) {
-		t.Errorf("hook refusal %s should name the ref parameter", rec.Body.String())
+	// It names the parameter the hook was called with, and not the value
+	// (w22/m1214).
+	if body := rec.Body.String(); !strings.Contains(body, "ref names no commit") ||
+		!strings.Contains(body, `"params":{"field":"ref"}`) || strings.Contains(body, "0123456") {
+		t.Errorf("hook refusal %s should name the ref parameter and not its value", body)
 	}
 }
 

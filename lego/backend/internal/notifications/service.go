@@ -761,7 +761,7 @@ func (s *Service) GetPushSettings(ctx context.Context) (PushSettingsView, error)
 	if err := json.Unmarshal(row.PushPolicy, &view); err != nil {
 		return PushSettingsView{}, fmt.Errorf("notification push policy: %w", err)
 	}
-	dropRetiredDeliveryEvents(&view)
+	upgradeStoredPushPolicy(&view)
 	return normalizePushSettings(view)
 }
 
@@ -815,19 +815,22 @@ func normalizePushSettings(view PushSettingsView) (PushSettingsView, error) {
 	if view.MaxDeferralSeconds <= 0 || view.MaxDeferralSeconds > int(MaximumDeliveryDeferral/time.Second) {
 		return PushSettingsView{}, badPushPolicy("maxDeferralSeconds must be within (0,%d]", int(MaximumDeliveryDeferral/time.Second))
 	}
-	events, err := normalizeDeliveryEventList(view.Events)
+	events, err := normalizeDeliveryEventList("events", view.Events)
 	if err != nil {
 		return PushSettingsView{}, err
 	}
 	view.Events = events
+	if !validDeliveryUrgency(view.MinimumUrgency) {
+		return PushSettingsView{}, badPushPolicy("minimumUrgency %s", deliveryUrgencyRule)
+	}
 	if len(view.WorkingHours) > maxPushPolicyRanges || len(view.QuietHours) > maxPushPolicyRanges {
 		return PushSettingsView{}, badPushPolicy("workingHours and quietHours may contain at most %d ranges each", maxPushPolicyRanges)
 	}
-	view.WorkingHours, err = normalizeClockRangeViews(view.WorkingHours)
+	view.WorkingHours, err = normalizeClockRangeViews("workingHours", view.WorkingHours)
 	if err != nil {
 		return PushSettingsView{}, err
 	}
-	view.QuietHours, err = normalizeClockRangeViews(view.QuietHours)
+	view.QuietHours, err = normalizeClockRangeViews("quietHours", view.QuietHours)
 	if err != nil {
 		return PushSettingsView{}, err
 	}
@@ -848,14 +851,14 @@ func normalizePushSettings(view PushSettingsView) (PushSettingsView, error) {
 			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].serviceId must be an opaque srv- or crn- id", index)
 		}
 		if seenServices[override.ServiceID] {
-			return PushSettingsView{}, badPushPolicy("serviceOverrides repeats serviceId %q", override.ServiceID)
+			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].serviceId is already in an earlier override", index)
 		}
 		seenServices[override.ServiceID] = true
 		if override.MinimumUrgency != nil && !validDeliveryUrgency(*override.MinimumUrgency) {
-			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].minimumUrgency is invalid", index)
+			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].minimumUrgency %s", index, deliveryUrgencyRule)
 		}
 		if override.Events != nil {
-			normalized, eventErr := normalizeDeliveryEventList(*override.Events)
+			normalized, eventErr := normalizeDeliveryEventList(fmt.Sprintf("serviceOverrides[%d].events", index), *override.Events)
 			if eventErr != nil {
 				return PushSettingsView{}, eventErr
 			}
@@ -901,11 +904,11 @@ func (view PushSettingsView) deliveryPolicy() (DeliveryPolicy, error) {
 	for _, event := range view.Events {
 		events[event] = true
 	}
-	working, err := deliveryClockRanges(view.WorkingHours)
+	working, err := deliveryClockRanges("workingHours", view.WorkingHours)
 	if err != nil {
 		return DeliveryPolicy{}, err
 	}
-	quiet, err := deliveryClockRanges(view.QuietHours)
+	quiet, err := deliveryClockRanges("quietHours", view.QuietHours)
 	if err != nil {
 		return DeliveryPolicy{}, err
 	}
@@ -938,14 +941,22 @@ func (view PushSettingsView) deliveryPolicy() (DeliveryPolicy, error) {
 	return policy, nil
 }
 
-func normalizeDeliveryEventList(events []DeliveryEvent) ([]DeliveryEvent, error) {
+// The refusals below name the field, the entry's index and what it accepts,
+// never the entry, which may be a secret pasted into the wrong field
+// (w34-routine/483).
+
+func normalizeDeliveryEventList(field string, events []DeliveryEvent) ([]DeliveryEvent, error) {
 	if len(events) > len(orderedDeliveryEvents) {
-		return nil, badPushPolicy("events may contain at most %d entries", len(orderedDeliveryEvents))
+		return nil, badPushPolicy("%s may contain at most %d entries", field, len(orderedDeliveryEvents))
 	}
 	selected := make(map[DeliveryEvent]bool, len(events))
-	for _, event := range events {
+	for i, event := range events {
 		if !validDeliveryEvent(event) {
-			return nil, badPushPolicy("unknown event %q", event)
+			names := make([]string, len(orderedDeliveryEvents))
+			for j, known := range orderedDeliveryEvents {
+				names[j] = string(known)
+			}
+			return nil, badPushPolicy("%s[%d] must be one of %s", field, i, strings.Join(names, "|"))
 		}
 		selected[event] = true
 	}
@@ -958,16 +969,22 @@ func normalizeDeliveryEventList(events []DeliveryEvent) ([]DeliveryEvent, error)
 	return result, nil
 }
 
-func normalizeClockRangeViews(ranges []PushClockRangeView) ([]PushClockRangeView, error) {
+func normalizeClockRangeViews(field string, ranges []PushClockRangeView) ([]PushClockRangeView, error) {
 	result := make([]PushClockRangeView, len(ranges))
 	for i, item := range ranges {
 		item.Start = strings.TrimSpace(item.Start)
 		item.End = strings.TrimSpace(item.End)
+		if _, err := parseClockMinute(item.Start); err != nil {
+			return nil, badPushPolicy("%s[%d].start must be a 24-hour HH:MM time", field, i)
+		}
+		if _, err := parseClockMinute(item.End); err != nil {
+			return nil, badPushPolicy("%s[%d].end must be a 24-hour HH:MM time", field, i)
+		}
 		seen := map[string]bool{}
-		for _, raw := range item.Weekdays {
+		for j, raw := range item.Weekdays {
 			day := strings.ToLower(strings.TrimSpace(raw))
 			if _, ok := weekdayNumber(day); !ok {
-				return nil, badPushPolicy("clock range %d has invalid weekday %q", i, raw)
+				return nil, badWeekday(field, i, j)
 			}
 			seen[day] = true
 		}
@@ -982,20 +999,28 @@ func normalizeClockRangeViews(ranges []PushClockRangeView) ([]PushClockRangeView
 	return result, nil
 }
 
-func deliveryClockRanges(views []PushClockRangeView) ([]DeliveryClockRange, error) {
+func deliveryClockRanges(field string, views []PushClockRangeView) ([]DeliveryClockRange, error) {
 	ranges := make([]DeliveryClockRange, 0, len(views))
-	for _, view := range views {
+	for i, view := range views {
 		weekdays := make([]time.Weekday, 0, len(view.Weekdays))
-		for _, name := range view.Weekdays {
+		for j, name := range view.Weekdays {
 			weekday, ok := weekdayNumber(name)
 			if !ok {
-				return nil, badPushPolicy("invalid weekday %q", name)
+				return nil, badWeekday(field, i, j)
 			}
 			weekdays = append(weekdays, weekday)
 		}
 		ranges = append(ranges, DeliveryClockRange{Weekdays: weekdays, Start: view.Start, End: view.End})
 	}
 	return ranges, nil
+}
+
+func badWeekday(field string, rangeIndex, dayIndex int) error {
+	names := make([]string, len(orderedWeekdays))
+	for i, weekday := range orderedWeekdays {
+		names[i] = weekday.name
+	}
+	return badPushPolicy("%s[%d].weekdays[%d] must be one of %s", field, rangeIndex, dayIndex, strings.Join(names, "|"))
 }
 
 func weekdayNumber(name string) (time.Weekday, bool) {

@@ -286,13 +286,15 @@ func persistenceModeKnown(value string) bool {
 // UnknownMaxmemoryPolicyError / UnknownPersistenceModeError are the 400 for a
 // value neither spelling names, listing Render's spellings (w32/051). Create and
 // update answer them on every surface, and REST's schema gate, which refuses
-// the value before the handler, answers the same.
-func UnknownMaxmemoryPolicyError(value string) error {
-	return unknownSettingError("maxmemoryPolicy", value, validMaxmemoryPolicies)
+// the value before the handler, answers the same. Like UnknownPlanError they
+// never repeat the value, which may be a secret pasted into the wrong field
+// (w22/m1214).
+func UnknownMaxmemoryPolicyError() error {
+	return unknownSettingError("maxmemoryPolicy", validMaxmemoryPolicies)
 }
 
-func UnknownPersistenceModeError(value string) error {
-	return unknownSettingError("persistenceMode", value, validPersistenceModes)
+func UnknownPersistenceModeError() error {
+	return unknownSettingError("persistenceMode", validPersistenceModes)
 }
 
 // UnknownPlanError is the 400 for a plan no Key Value tier names, listing the
@@ -310,8 +312,8 @@ func UnknownPlanError() error {
 	return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(plans, "|"))
 }
 
-func unknownSettingError(field, value string, valid []string) error {
-	return fmt.Errorf("%w: unknown %s %q (valid: %s)", core.ErrBadRequest, field, value, strings.Join(valid, " | "))
+func unknownSettingError(field string, valid []string) error {
+	return fmt.Errorf("%w: %s must be one of %s", core.ErrBadRequest, field, strings.Join(valid, "|"))
 }
 
 // kvStatus maps bex's KeyValue phase onto a Render-shaped keyValueStatus
@@ -793,7 +795,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	maxmemoryPolicy := renderToCRD(req.MaxmemoryPolicy)
 	if req.MaxmemoryPolicy != "" && !maxmemoryPolicyKnown(req.MaxmemoryPolicy) {
-		return KeyValueView{}, UnknownMaxmemoryPolicyError(req.MaxmemoryPolicy)
+		return KeyValueView{}, UnknownMaxmemoryPolicyError()
 	}
 	if maxmemoryPolicy == "" {
 		// Mirror KeyValueSpec.MaxmemoryPolicy's +kubebuilder:default=allkeys-lru
@@ -804,7 +806,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	persistenceMode := renderToCRD(req.PersistenceMode)
 	if req.PersistenceMode != "" && !persistenceModeKnown(req.PersistenceMode) {
-		return KeyValueView{}, UnknownPersistenceModeError(req.PersistenceMode)
+		return KeyValueView{}, UnknownPersistenceModeError()
 	}
 	tenantID, tenantOK := s.Tenant(ctx)
 	if err := s.ensureKeyValueNameAvailable(ctx, tenantID, req.Name, ""); err != nil {
@@ -1490,10 +1492,10 @@ func (patch KeyValuePatch) validate() error {
 		}
 	}
 	if patch.MaxmemoryPolicy != nil && !maxmemoryPolicyKnown(*patch.MaxmemoryPolicy) {
-		return UnknownMaxmemoryPolicyError(*patch.MaxmemoryPolicy)
+		return UnknownMaxmemoryPolicyError()
 	}
 	if patch.PersistenceMode != nil && !persistenceModeKnown(*patch.PersistenceMode) {
-		return UnknownPersistenceModeError(*patch.PersistenceMode)
+		return UnknownPersistenceModeError()
 	}
 	if patch.IPAllowList != nil {
 		if err := core.ValidateAllowList(*patch.IPAllowList); err != nil {

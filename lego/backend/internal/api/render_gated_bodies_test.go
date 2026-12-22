@@ -223,20 +223,24 @@ func TestKeyValueEnumsAcceptBothSeparatorsOverREST(t *testing.T) {
 		t.Fatalf("patched = %+v, want journal_snapshot and volatile_ttl", patched)
 	}
 	// A value neither spelling names is refused with the Service's own 400,
-	// which lists Render's spellings (w32/051): the gate named only the field.
-	const policies = "noeviction | allkeys_lru | allkeys_lfu | volatile_lru | volatile_lfu | allkeys_random | volatile_random | volatile_ttl"
+	// which lists Render's spellings (w32/051) and not the value sent
+	// (w22/m1214): the gate named only the field.
+	const (
+		policies = "maxmemoryPolicy must be one of noeviction|allkeys_lru|allkeys_lfu|volatile_lru|volatile_lfu|allkeys_random|volatile_random|volatile_ttl"
+		modes    = "persistenceMode must be one of journal_snapshot|snapshot|off"
+	)
 	for _, tc := range []struct{ method, path, body, want string }{
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","maxmemoryPolicy":"bogus-w8-139"}`,
-			`bad request: unknown maxmemoryPolicy "bogus-w8-139" (valid: ` + policies + `)`},
+			"bad request: " + policies},
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","persistenceMode":"journal-bogus"}`,
-			`bad request: unknown persistenceMode "journal-bogus" (valid: journal_snapshot | snapshot | off)`},
+			"bad request: " + modes},
 		{http.MethodPatch, "/v1/key-value/" + created.ID, `{"persistenceMode":"aof"}`,
-			`bad request: unknown persistenceMode "aof" (valid: journal_snapshot | snapshot | off)`},
+			"bad request: " + modes},
 		{http.MethodPatch, "/v1/key-value/" + created.ID, `{"maxmemoryPolicy":"lru"}`,
-			`bad request: unknown maxmemoryPolicy "lru" (valid: ` + policies + `)`},
+			"bad request: " + policies},
 		// Render's legacy /v1/redis routes validate as the key-value operations.
 		{http.MethodPatch, "/v1/redis/" + created.ID, `{"persistenceMode":""}`,
-			`bad request: unknown persistenceMode "" (valid: journal_snapshot | snapshot | off)`},
+			"bad request: " + modes},
 		// A value that is not a string keeps the gate's pointer.
 		{http.MethodPost, "/v1/key-value", `{"name":"kvb","ownerId":"default","plan":"free","persistenceMode":5}`,
 			`bad request: invalid request body at /persistenceMode`},

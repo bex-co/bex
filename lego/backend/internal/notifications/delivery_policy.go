@@ -317,7 +317,7 @@ func compileDeliveryPolicy(policy DeliveryPolicy) (compiledDeliveryPolicy, error
 			return compiledDeliveryPolicy{}, invalidPolicyf("unknown channel %q", channel)
 		}
 		if !validDeliveryUrgency(cfg.MinimumUrgency) {
-			return compiledDeliveryPolicy{}, invalidPolicyf("channel %q has unknown minimum urgency %q", channel, cfg.MinimumUrgency)
+			return compiledDeliveryPolicy{}, invalidPolicyf("channel %s minimum urgency %s", channel, deliveryUrgencyRule)
 		}
 		if err := validateDeliveryEvents(cfg.Events); err != nil {
 			return compiledDeliveryPolicy{}, err
@@ -329,10 +329,10 @@ func compileDeliveryPolicy(policy DeliveryPolicy) (compiledDeliveryPolicy, error
 		}
 		for channel, override := range service.Channels {
 			if !validDeliveryChannel(channel) {
-				return compiledDeliveryPolicy{}, invalidPolicyf("service %q has unknown channel %q", serviceID, channel)
+				return compiledDeliveryPolicy{}, invalidPolicyf("service override has an unknown channel")
 			}
 			if override.MinimumUrgency != nil && !validDeliveryUrgency(*override.MinimumUrgency) {
-				return compiledDeliveryPolicy{}, invalidPolicyf("service %q has unknown minimum urgency %q", serviceID, *override.MinimumUrgency)
+				return compiledDeliveryPolicy{}, invalidPolicyf("service override minimum urgency %s", deliveryUrgencyRule)
 			}
 			if err := validateDeliveryEvents(override.Events); err != nil {
 				return compiledDeliveryPolicy{}, err
@@ -345,7 +345,8 @@ func compileDeliveryPolicy(policy DeliveryPolicy) (compiledDeliveryPolicy, error
 	}
 	location, err := loadLocation(zone)
 	if err != nil {
-		return compiledDeliveryPolicy{}, invalidPolicyf("timezone %q: %v", zone, err)
+		// Neither the zone nor time's error, which quotes it (w34-routine/483).
+		return compiledDeliveryPolicy{}, invalidPolicyf("timeZone must be an IANA time zone, such as America/New_York")
 	}
 	if policy.Schedule.MaxDeferral <= 0 || policy.Schedule.MaxDeferral > MaximumDeliveryDeferral {
 		return compiledDeliveryPolicy{}, invalidPolicyf("max deferral must be within (0,%s]", MaximumDeliveryDeferral)
@@ -393,16 +394,27 @@ func compileClockRanges(ranges []DeliveryClockRange) ([]compiledClockRange, erro
 	return compiled, nil
 }
 
+// parseClockMinute reads a 24-hour "HH:MM" as minutes past midnight: exactly
+// two digits, a colon and two digits. fmt.Sscanf read "09:0a" and "+9:+0" as
+// 09:00 (w34-routine/483). Its refusal states the rule, never the value.
 func parseClockMinute(value string) (int, error) {
-	if len(value) != 5 || value[2] != ':' {
-		return 0, invalidPolicyf("clock %q must use HH:MM", value)
+	if len(value) != 5 || value[2] != ':' || !isDigit(value[0]) || !isDigit(value[1]) || !isDigit(value[3]) || !isDigit(value[4]) {
+		return 0, errClockRule
 	}
-	var hour, minute int
-	if _, err := fmt.Sscanf(value, "%02d:%02d", &hour, &minute); err != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
-		return 0, invalidPolicyf("clock %q must use a valid 24-hour time", value)
+	hour := int(value[0]-'0')*10 + int(value[1]-'0')
+	minute := int(value[3]-'0')*10 + int(value[4]-'0')
+	if hour > 23 || minute > 59 {
+		return 0, errClockRule
 	}
 	return hour*60 + minute, nil
 }
+
+var errClockRule = invalidPolicyf("clock must be a 24-hour HH:MM time")
+
+func isDigit(b byte) bool { return '0' <= b && b <= '9' }
+
+// deliveryUrgencyRule is what a minimum urgency accepts.
+const deliveryUrgencyRule = "must be one of " + string(DeliveryUrgencyRoutine) + "|" + string(DeliveryUrgencyImportant) + "|" + string(DeliveryUrgencyCritical)
 
 func validateDeliveryInput(input DeliveryInput) error {
 	if !validDeliveryChannel(input.Channel) {
@@ -459,6 +471,34 @@ var validDeliveryEvents = func() map[DeliveryEvent]bool {
 
 func validDeliveryEvent(event DeliveryEvent) bool {
 	return validDeliveryEvents[event]
+}
+
+// upgradeStoredPushPolicy brings a stored policy to what this build's write
+// path accepts before a read path (GetPushSettings, storedPushDeliveryPolicy)
+// normalizes it, so a row a past build saved keeps reading as it did.
+func upgradeStoredPushPolicy(view *PushSettingsView) {
+	dropRetiredDeliveryEvents(view)
+	for _, ranges := range [][]PushClockRangeView{view.WorkingHours, view.QuietHours} {
+		for i := range ranges {
+			ranges[i].Start, ranges[i].End = legacyClock(ranges[i].Start), legacyClock(ranges[i].End)
+		}
+	}
+}
+
+// legacyClock is the HH:MM a stored clock read as before parseClockMinute was
+// made strict (w34-routine/483): fmt.Sscanf("%02d:%02d") over any five bytes
+// with a colon third, which saved "09:0a" and "+9:+0" as 09:00. A clock that
+// parser refused too comes back unchanged, for normalization to refuse.
+func legacyClock(value string) string {
+	clock := strings.TrimSpace(value)
+	if len(clock) != 5 || clock[2] != ':' {
+		return value
+	}
+	var hour, minute int
+	if _, err := fmt.Sscanf(clock, "%02d:%02d", &hour, &minute); err != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return value
+	}
+	return fmt.Sprintf("%02d:%02d", hour, minute)
 }
 
 // dropRetiredDeliveryEvents strips event values a past build accepted into a

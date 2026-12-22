@@ -278,12 +278,12 @@ func TestProjectReadRefusals(t *testing.T) {
 		{`project:"prj-observed", resource:"web", filterDocument:{filters: [], version: 1}`, "filterDocument cannot be combined"},
 		{`resource:"web", filterDocument:{filters: [], version: 1}`, "filterDocument applies to a project read"},
 		{`project:"prj-observed", type:"build"`, "a project log view reads type=app or type=request"},
-		{`project:"prj-observed", filterDocument:{filters: [], version: 2}`, "version 2 is not supported"},
+		{`project:"prj-observed", filterDocument:{filters: [], version: 2}`, "filterDocument version must be 1"},
 		{`project:"prj-observed", filterDocument:{filters: [{field: "METHOD", operator: "IS", values: ["GET"]}], version: 1}`, `filter field "METHOD" is not a field of a APPLICATION_LOGS view`},
 		{`project:"prj-observed", filterDocument:{filters: [{field: "TEXT_SEARCH", operator: "IS_NOT", values: ["error"]}], version: 1}`, `"TEXT_SEARCH" does not support operator IS_NOT`},
 		{`project:"prj-observed", filterDocument:{filters: [{field: "TEXT", operator: "IS_NOT", values: ["error"]}], version: 1}`, `"TEXT_SEARCH" does not support operator IS_NOT`},
 		{`project:"prj-observed", text:"x", filterDocument:{filters: [{field: "TEXT_SEARCH", operator: "CONTAINS", values: ["y"]}], version: 1}`, "the view already filters on TEXT_SEARCH"},
-		{`project:"prj-observed", filterDocument:{filters: [], version: 1, timeRange: {relative: "90d"}}`, `timeRange.relative has an invalid value "90d"`},
+		{`project:"prj-observed", filterDocument:{filters: [], version: 1, timeRange: {relative: "90d"}}`, "timeRange.relative must be one of 30m|1h|4h|12h|24h|2d|7d|14d|30d"},
 		{`project:"prj-observed", filterDocument:{filters: [{field: "ENVIRONMENT", operator: "IS_NOT", values: ["evm-c185th5c2rvvnhbfiltg"]}], version: 1}`, `"ENVIRONMENT" does not support operator IS_NOT`},
 		{`project:"prj-observed", filterDocument:{filters: [{field: "TIME_RANGE", operator: "IS_NOT", values: ["4h"]}], version: 1}`, `"TIME_RANGE" does not support operator IS_NOT`},
 		{`project:"prj-observed", level:["error"], filterDocument:{filters: [{field: "LEVEL", operator: "IS", values: ["warning"]}], version: 1}`, "the view already filters on LEVEL"},
@@ -407,7 +407,7 @@ func TestProjectTailRefusesBeforeStreaming(t *testing.T) {
 		t.Fatalf("over the cap => %d %s", rec.Code, rec.Body.String())
 	}
 	rec = subscribeProject(t, svc, url.Values{"project": {"prj-observed"}, "filterDocument": {`{"filters":[],"version":3}`}}, time.Second)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "version 3") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "filterDocument version must be 1") {
 		t.Fatalf("bad document => %d %s", rec.Code, rec.Body.String())
 	}
 	rec = subscribeProject(t, svc, url.Values{"project": {"prj-observed"}, "filterDocument": {`{"filters":[],"version":1}`}, "resource": {"web"}}, time.Second)

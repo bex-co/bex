@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -50,10 +51,12 @@ const (
 const CodeInvalidLoginMethod = "INVALID_LOGIN_METHOD"
 
 // ParseLoginMethods reads a set from its wire names, in any order and with
-// repeats. An unknown name, or "saml-sso", is a 400 naming it.
+// repeats. "saml-sso" is a 400 naming it; an unknown name is a 400 naming its
+// index in loginMethods, never the name, which may be anything pasted into the
+// list (w22/m1214).
 func ParseLoginMethods(names []string) (LoginMethods, error) {
 	var m LoginMethods
-	for _, name := range names {
+	for i, name := range names {
 		switch name {
 		case LoginMethodNamePassword:
 			m |= LoginMethodPassword
@@ -64,7 +67,7 @@ func ParseLoginMethods(names []string) (LoginMethods, error) {
 				"saml-sso is not offered: SAML single sign-on is not available on bex", map[string]any{"loginMethod": name})
 		default:
 			return 0, NewBadRequestError(CodeInvalidLoginMethod,
-				"unknown login method "+name+": must be pwd or google", map[string]any{"loginMethod": name})
+				fmt.Sprintf("loginMethods[%d] must be %s or %s", i, LoginMethodNamePassword, LoginMethodNameGoogle), nil)
 		}
 	}
 	return m, nil

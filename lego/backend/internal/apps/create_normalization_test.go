@@ -379,7 +379,7 @@ func TestSpecFromCreateNormalizationErrors(t *testing.T) {
 			name:    "invalid buildFilter glob",
 			svcType: appv1alpha1.TypeWebService,
 			req:     CreateRequest{BuildFilter: &BuildFilterView{Paths: []string{"["}}},
-			wantErr: `bad request: buildFilter.paths has an invalid glob pattern "["`,
+			wantErr: "bad request: buildFilter.paths[0] is not a valid glob pattern",
 		},
 		{
 			name:    "maintenanceMode uri not absolute",
@@ -421,7 +421,7 @@ func TestSpecFromCreateNormalizationErrors(t *testing.T) {
 			name:    "invalid ip allowlist entry",
 			svcType: appv1alpha1.TypeWebService,
 			req:     CreateRequest{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "not-a-cidr"}}},
-			wantErr: `bad request: "not-a-cidr" is not a valid CIDR`,
+			wantErr: "bad request: ipAllowList[0] is not a valid CIDR block, such as 203.0.113.0/24",
 		},
 	}
 	for _, tc := range cases {

@@ -66,14 +66,16 @@ func SortedKeys(m map[string]string) []string {
 // through, which the store accepted and the projection then refused (w5/m118),
 // and a name over 253 characters wedged a service's environment (w4/m168).
 type configKeyKind struct {
-	noun, code, field string
+	// list is the field a request lists these names in, with field the
+	// entry's own: envVars[i].key, secretFiles[i].name.
+	noun, code, list, field string
 	// rule, when set, is the wording a refusal names instead of Kubernetes'.
 	rule string
 }
 
 var (
-	envVarKey     = configKeyKind{noun: "environment variable", code: "ENVIRONMENT_VARIABLE_INVALID", field: "key", rule: EnvKeyRule}
-	secretFileKey = configKeyKind{noun: "secret file", code: "SECRET_FILE_INVALID", field: "name", rule: SecretFileNameRule}
+	envVarKey     = configKeyKind{noun: "environment variable", code: "ENVIRONMENT_VARIABLE_INVALID", list: "envVars", field: "key", rule: EnvKeyRule}
+	secretFileKey = configKeyKind{noun: "secret file", code: "SECRET_FILE_INVALID", list: "secretFiles", field: "name", rule: SecretFileNameRule}
 )
 
 // EnvKeyRule is the one wording of what an environment variable may be named:
@@ -104,13 +106,28 @@ func (k configKeyKind) problem(key string) string {
 	return strings.Join(errs, "; ")
 }
 
-// refuse is the coded 400 for a key problem rejects, naming the rule it broke.
-// An over-long key is not echoed: the length is the whole story.
+// refuse is the coded 400 for a key problem rejects, naming the rule it broke
+// and never the key: a name refused is often a value pasted into the wrong
+// field, a `KEY=value` line or a token (ADR006 § A refusal names the field and
+// what it accepts, w22/m1214). An over-long key's length is the whole story.
 func (k configKeyKind) refuse(key string) error {
+	return NewBadRequestError(k.code, k.refusal(key), k.params())
+}
+
+// refuseAt is refuse for the entry at index i of a list: since the refusal
+// never repeats the name, it names the entry instead (`envVars[2].key: …`) and
+// carries params.index (w22/m1214).
+func (k configKeyKind) refuseAt(i int, key string) error {
+	params := k.params()
+	params["index"] = i
+	return NewBadRequestError(k.code, fmt.Sprintf("%s[%d].%s: %s", k.list, i, k.field, k.refusal(key)), params)
+}
+
+func (k configKeyKind) refusal(key string) string {
 	if len(key) > validation.DNS1123SubdomainMaxLength {
-		return NewBadRequestError(k.code, fmt.Sprintf("%s name is longer than %d characters", k.noun, validation.DNS1123SubdomainMaxLength), k.params())
+		return fmt.Sprintf("%s name is longer than %d characters", k.noun, validation.DNS1123SubdomainMaxLength)
 	}
-	return NewBadRequestError(k.code, fmt.Sprintf("invalid %s name %q: %s", k.noun, key, k.problem(key)), k.params())
+	return fmt.Sprintf("invalid %s name: %s", k.noun, k.problem(key))
 }
 
 // projectionRefused is the coded 400 for a write Kubernetes refused to project
@@ -148,8 +165,18 @@ func ValidEnvKey(k string) bool {
 // (w5/m149).
 func CheckEnvKey(k string) error {
 	if !ValidEnvKey(k) {
-		// Names only in the error — never the value (docs/ADR013-secrets.md).
+		// Neither the name nor its value in the error (docs/ADR013-secrets.md,
+		// ADR006 § A refusal names the field and what it accepts).
 		return envVarKey.refuse(k)
+	}
+	return nil
+}
+
+// CheckEnvKeyAt is CheckEnvKey for the entry at index i of a list of
+// variables, whose refusal names the entry: envVars[i].key.
+func CheckEnvKeyAt(i int, k string) error {
+	if !ValidEnvKey(k) {
+		return envVarKey.refuseAt(i, k)
 	}
 	return nil
 }
@@ -217,6 +244,15 @@ func ValidSecretFileName(name string) bool {
 func CheckSecretFileName(name string) error {
 	if !ValidSecretFileName(name) {
 		return secretFileKey.refuse(name)
+	}
+	return nil
+}
+
+// CheckSecretFileNameAt is CheckSecretFileName for the entry at index i of a
+// list of files, whose refusal names the entry: secretFiles[i].name.
+func CheckSecretFileNameAt(i int, name string) error {
+	if !ValidSecretFileName(name) {
+		return secretFileKey.refuseAt(i, name)
 	}
 	return nil
 }

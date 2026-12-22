@@ -475,7 +475,8 @@ func TestREST_CreateEnvGroupInvalidServiceIsNamed404WithNoOrphan(t *testing.T) {
 		t.Fatal(err)
 	}
 	message, _ := body["message"].(string)
-	if body["id"] != "not_found" || !strings.Contains(message, `serviceId "srv-missing"`) {
+	// Named by its index, not its id (w34-routine/443).
+	if body["id"] != "not_found" || !strings.Contains(message, "serviceIds[0]") || strings.Contains(w.Body.String(), "srv-missing") {
 		t.Fatalf("named Render error envelope: %v", body)
 	}
 	if ids, _ := store.List(testCtx(), "env-groups"); len(ids) != 0 {

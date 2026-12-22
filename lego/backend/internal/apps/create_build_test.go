@@ -53,7 +53,7 @@ func TestResolveBuildStrategy(t *testing.T) {
 		{name: "native runtime without commands", req: CreateRequest{Runtime: "rust", Repo: repoReq.Repo}, wantErr: "native runtime rust requires startCommand"},
 		// Render builds a native service with no build command (w6/m782).
 		{name: "native runtime without a build command", req: CreateRequest{Runtime: "rust", Repo: repoReq.Repo, StartCommand: "./x"}, wantBuilder: "native", wantRuntime: "rust"},
-		{name: "unsupported runtime", req: CreateRequest{Runtime: "cobol"}, wantErr: `unsupported runtime "cobol"`},
+		{name: "unsupported runtime", req: CreateRequest{Runtime: "cobol"}, wantErr: "runtime must be one of docker|image|elixir|go|node|python|ruby|rust"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

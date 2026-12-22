@@ -134,8 +134,10 @@ func isAttachmentID(id string) bool {
 	return ok && kind == ids.AgentAttachment
 }
 
-func attachmentNotFound(id string) error {
-	return core.NewNotFoundError("AGENT_ATTACHMENT_NOT_FOUND", "agent attachment not found", map[string]any{"id": id})
+// attachmentNotFound answers the kind of thing the id should have named,
+// never the id, which may be any text the caller sent (w22/m1214).
+func attachmentNotFound() error {
+	return core.NewNotFoundError("AGENT_ATTACHMENT_NOT_FOUND", "agent attachment not found", nil)
 }
 
 // UploadAttachment streams one file into the attachments bucket and records it
@@ -319,12 +321,12 @@ func (s *Service) readableAttachment(ctx context.Context, id, relation string) (
 		}
 	}
 	if workspace, ok := s.Tenant(ctx); row.ID == "" || !ok || workspace != row.WorkspaceID {
-		return store.AgentAttachment{}, attachmentNotFound(id)
+		return store.AgentAttachment{}, attachmentNotFound()
 	}
 	if row.SessionID != "" {
 		if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(row.SessionID)); err != nil {
 			if errors.Is(err, core.ErrForbidden) {
-				return store.AgentAttachment{}, attachmentNotFound(id)
+				return store.AgentAttachment{}, attachmentNotFound()
 			}
 			return store.AgentAttachment{}, err
 		}
@@ -335,7 +337,7 @@ func (s *Service) readableAttachment(ctx context.Context, id, relation string) (
 		return store.AgentAttachment{}, err
 	}
 	if !owned {
-		return store.AgentAttachment{}, attachmentNotFound(id)
+		return store.AgentAttachment{}, attachmentNotFound()
 	}
 	return row, nil
 }
@@ -492,7 +494,7 @@ func (s *Service) DeleteAttachment(ctx context.Context, id string) error {
 	}
 	if err := s.AttachmentRows.RetireAgentAttachment(ctx, id, true); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return attachmentNotFound(id)
+			return attachmentNotFound()
 		}
 		return err
 	}
@@ -514,7 +516,7 @@ func (s *Service) validateAttachmentIDs(list []string) error {
 	}
 	for i, id := range list {
 		if !isAttachmentID(id) || slices.Contains(list[:i], id) {
-			return core.NewBadRequestError("AGENT_ATTACHMENT_INVALID", "attachmentIds must be distinct attachment ids", map[string]any{"id": id})
+			return core.NewBadRequestError("AGENT_ATTACHMENT_INVALID", "attachmentIds must be distinct attachment ids", map[string]any{"field": "attachmentIds", "index": i})
 		}
 	}
 	return nil

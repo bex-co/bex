@@ -174,7 +174,8 @@ func TestEnabledModelsRefusalsOnEverySurface(t *testing.T) {
 	}{
 		{"default off", []string{catalogSonnet, catalogOpus}, false, catalogDefault},
 		{"empty list", []string{}, false, catalogDefault},
-		{"outside the catalog", []string{catalogDefault, "anthropic/claude-sonnet-4.5"}, false, "anthropic/claude-sonnet-4.5"},
+		// A model outside the catalog is not repeated; its index is (w22/m1214).
+		{"outside the catalog", []string{catalogDefault, "anthropic/claude-sonnet-4.5"}, false, nil},
 		{"own key", []string{catalogDefault}, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +194,10 @@ func TestEnabledModelsRefusalsOnEverySurface(t *testing.T) {
 			}
 			if tc.model != nil && !slices.Equal(coded.Params["models"].([]string), testCatalog) {
 				t.Fatalf("params models = %v, want the catalog", coded.Params["models"])
+			}
+			if tc.name == "outside the catalog" && (coded.Params["index"] != 1 || strings.Contains(coded.Error(), "claude-sonnet-4.5") ||
+				!strings.Contains(coded.Error(), "enabledModels[1] is not a platform catalog model")) {
+				t.Fatalf("refusal = %q %v, want enabledModels[1] named and the model not repeated", coded.Error(), coded.Params)
 			}
 
 			body, _ := json.Marshal(map[string]any{"enabledModels": tc.models})

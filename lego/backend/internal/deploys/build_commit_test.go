@@ -257,7 +257,7 @@ func TestTriggerBuildRefusesAnUnknownCommitBeforeAnyWrite(t *testing.T) {
 	if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &coded) || coded.Code != commitNotFoundCode {
 		t.Fatalf("TriggerBuild = %v, want a coded 404 %s", err, commitNotFoundCode)
 	}
-	if want := `commit "deadbee" was not found in the build source's repository`; err.Error() != want {
+	if want := "commitId names no commit in the build source's repository"; err.Error() != want {
 		t.Errorf("refusal = %q, want %q", err, want)
 	}
 	if n := len(ds.byApp[bdsID]) + len(ds.byApp[manualID]); n != 0 {

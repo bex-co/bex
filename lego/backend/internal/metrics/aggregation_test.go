@@ -304,9 +304,9 @@ func TestGroupByTheMetricLacksIsRefused(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, resource, aggregateBy, want string }{
 		// An unknown value used to be dropped, on any metric.
-		{"CPU", "web", `"BOGUS"`, `unknown aggregateBy "BOGUS"`},
-		{"HTTP_REQUESTS", "web", `"BOGUS"`, `unknown aggregateBy "BOGUS"`},
-		{"CPU", pgID, `"bogus"`, `unknown aggregateBy "bogus"`},
+		{"CPU", "web", `"BOGUS"`, `aggregateBy[0] must be one of RESOURCE|INSTANCE|STATUS_CODE|METHOD|HOST`},
+		{"HTTP_REQUESTS", "web", `"STATUS_CODE", "BOGUS"`, `aggregateBy[1] must be one of`},
+		{"CPU", pgID, `"bogus"`, `aggregateBy[0] must be one of`},
 		// One request breakdown per read: the second used to replace the first.
 		{"HTTP_REQUESTS", "web", `"STATUS_CODE", "HOST"`, "not two"},
 		// The datastore-only reads have no host axis either.
@@ -335,7 +335,7 @@ func TestGroupByTheMetricLacksIsRefused(t *testing.T) {
 		}
 	}
 	// A breakdown no parser names yet is refused, never read ungrouped.
-	if err := checkGroupBy(MetricHTTPRequests, "instance"); err == nil || !strings.Contains(err.Error(), `unknown aggregateBy "instance"`) {
+	if err := checkGroupBy(MetricHTTPRequests, "instance"); err == nil || !strings.Contains(err.Error(), "aggregateBy must group by status code, method or host") {
 		t.Errorf("checkGroupBy(http_requests, instance) = %v, want the unknown refusal", err)
 	}
 }

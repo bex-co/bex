@@ -255,9 +255,18 @@ func datastoreLimitMetric(metric string) (string, bool) {
 
 var errDatastoreMetricInapplicable = errors.New("is not served for")
 
-// errUnknownDatastoreKind refuses a `kind` that names no datastore.
-func errUnknownDatastoreKind(kind string) error {
-	return fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
+// errUnknownDatastoreKind refuses a `kind` that names no datastore by the
+// kinds it accepts, never the one sent (w22/m1214).
+var errUnknownDatastoreKind = fmt.Errorf("%w: kind must be one of %s|%s|%s", core.ErrBadRequest, DatastoreDatabase, DatastoreKeyValue, DatastoreService)
+
+// metricNamed is how a refusal names a read's metric: by its id when it is
+// one bex reads, and not at all otherwise, as an unknown value may be a secret
+// pasted into the wrong field (w22/m1214).
+func metricNamed(metric string) string {
+	if isDatastoreMetric(metric) || isAppMetric(metric) {
+		return fmt.Sprintf("metric %q", metric)
+	}
+	return "this metric"
 }
 
 func isDatastoreMetric(metric string) bool {
@@ -652,7 +661,7 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		switch q.Metric {
 		case MetricDisk, MetricDiskCapacity, MetricDiskActivity, MetricDiskOperations:
 		default:
-			return nil, fmt.Errorf("%w: metric %q is not valid for a service resource; only disk, disk_capacity, disk_activity and disk_operations are", core.ErrBadRequest, q.Metric)
+			return nil, fmt.Errorf("%w: %s is not valid for a service resource; only disk, disk_capacity, disk_activity and disk_operations are", core.ErrBadRequest, metricNamed(q.Metric))
 		}
 		// A service without a disk has no claim to measure: it answers empty
 		// below, once the query itself is valid (w34-routine/153).
@@ -675,7 +684,7 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
 			return nil, err
 		}
-		return nil, errUnknownDatastoreKind(q.Kind)
+		return nil, errUnknownDatastoreKind
 	}
 
 	q = q.normalized(s.Now())
@@ -684,7 +693,8 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		return nil, err
 	}
 	if !isDatastoreMetric(q.Metric) {
-		return nil, fmt.Errorf("%w: metric %q %w %s %s", core.ErrBadRequest, q.Metric, errDatastoreMetricInapplicable, datastoreNoun(q.Kind), q.Resource)
+		// The resource named is the one authorized above, by its own id.
+		return nil, fmt.Errorf("%w: %s %w %s %s", core.ErrBadRequest, metricNamed(q.Metric), errDatastoreMetricInapplicable, datastoreNoun(q.Kind), resourceID)
 	}
 	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
 	if q.Percentage && !canPercentage {

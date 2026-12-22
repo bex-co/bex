@@ -184,7 +184,7 @@ func TestRequestLogsValidateAndScopeBeforePlan(t *testing.T) {
 				t.Run(read.name, func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 					defer cancel()
-					if err := read.run(ctx, bad); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "unknown textMode") {
+					if err := read.run(ctx, bad); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "textMode must be one of") {
 						t.Fatalf("invalid filters = %v, want textMode validation", err)
 					}
 					err := read.run(ctx, q)

@@ -101,6 +101,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "create_registry_credential",
 		Title:       "Create registry credential",
 		Description: "Store a credential for a private external image registry (Docker Hub, GHCR, GitLab Container Registry, ECR, etc.), so a create_web_service call whose image references that host can pull successfully. bex extension — Render's own MCP server has no registry-credential tools.",
+		// The enum refuses a bad registry in the schema, whose refusal the
+		// server redacts, so the value is never repeated (w34-routine/430).
+		InputSchema: mcputil.InputSchema[createCredentialArgs](mcputil.PropEnum("registry", renderRegistries...)),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
 		v, err := s.Create(ctx, CreateRequest{
 			OwnerID: core.NamedWorkspace(ctx), Name: in.Name, Registry: in.Registry, Host: in.Host,

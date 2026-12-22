@@ -31,17 +31,19 @@ import (
 // TestUnknownKeyValueSettingsListRenderSpellings pins w32/051: a create or an
 // update whose maxmemoryPolicy or persistenceMode neither spelling names answers
 // 400 listing Render's spellings, the values Render's API and the pinned Render
-// CLI accept, never the CRD's hyphenated ones (`journal-snapshot`). REST, MCP and
-// GraphQL answer the same sentence. REST's schema gate, which refuses the value
-// first on the composed stack, is pinned in internal/api.
+// CLI accept, never the CRD's hyphenated ones (`journal-snapshot`), nor the
+// value sent (w22/m1214). REST and GraphQL answer the same sentence; MCP's
+// create and update schemas refuse the value first (w34-routine/432). REST's
+// schema gate, which refuses the value first on the composed stack, is pinned
+// in internal/api.
 func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 	const (
-		policies = "noeviction | allkeys_lru | allkeys_lfu | volatile_lru | volatile_lfu | allkeys_random | volatile_random | volatile_ttl"
-		modes    = "journal_snapshot | snapshot | off"
+		policies = "noeviction|allkeys_lru|allkeys_lfu|volatile_lru|volatile_lfu|allkeys_random|volatile_random|volatile_ttl"
+		modes    = "journal_snapshot|snapshot|off"
 	)
 	settings := []struct{ field, value, want string }{
-		{"persistenceMode", "aof", `unknown persistenceMode "aof" (valid: ` + modes + `)`},
-		{"maxmemoryPolicy", "lru", `unknown maxmemoryPolicy "lru" (valid: ` + policies + `)`},
+		{"persistenceMode", "aof", "persistenceMode must be one of " + modes},
+		{"maxmemoryPolicy", "lru", "maxmemoryPolicy must be one of " + policies},
 	}
 	restRefusal := func(t *testing.T, method, path string, body map[string]string) string {
 		t.Helper()
@@ -109,8 +111,11 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 		for _, setting := range settings {
 			t.Run(surface+"/"+setting.field, func(t *testing.T) {
 				got := refuse(t, setting.field, setting.value)
-				if surface == "MCP create_key_value" {
-					// create_key_value enforces Render's enum at the MCP JSON Schema boundary (w5/m600).
+				schemaGated := strings.HasPrefix(surface, "MCP ")
+				if schemaGated {
+					// create_key_value (w5/m600) and update_key_value
+					// (w34-routine/432) enforce Render's enum at the MCP JSON
+					// Schema boundary.
 					expected := validPersistenceModes
 					if setting.field == "maxmemoryPolicy" {
 						expected = validMaxmemoryPolicies
@@ -126,12 +131,12 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 				} else if !strings.Contains(got, setting.want) {
 					t.Errorf("refusal = %q, want it to contain %q", got, setting.want)
 				}
-				// The MCP create schema admits both separators (w31/376: the
+				// The MCP schemas admit both separators (w31/376: the
 				// Service accepts hyphenated values, as Render's own
 				// Blueprint schema spells them), so the SDK's enum listing
 				// names the hyphenated siblings too. Every service-level
 				// sentence still lists Render's spellings only.
-				if surface != "MCP create_key_value" &&
+				if !schemaGated &&
 					(strings.Contains(got, "journal-snapshot") || strings.Contains(got, "allkeys-lru")) {
 					t.Errorf("refusal = %q lists the CRD's hyphenated spellings", got)
 				}

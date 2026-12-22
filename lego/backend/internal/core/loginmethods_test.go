@@ -45,11 +45,19 @@ func TestLoginMethodsParseToRendersSortedNames(t *testing.T) {
 			t.Fatalf("LoginMethodsFromStrings(%v) = %v, want %v", m.Strings(), back, m)
 		}
 	}
-	for _, bad := range []string{"saml-sso", "github", "PWD", ""} {
+	// saml-sso is named; any other name is refused by its index alone
+	// (w22/m1214).
+	_, err := ParseLoginMethods([]string{"google", "saml-sso"})
+	var coded *CodedError
+	if !errors.Is(err, ErrBadRequest) || !errors.As(err, &coded) || coded.Code != CodeInvalidLoginMethod || coded.Params["loginMethod"] != "saml-sso" {
+		t.Fatalf("ParseLoginMethods(saml-sso) = %v, want 400 %s naming it", err, CodeInvalidLoginMethod)
+	}
+	for _, bad := range []string{"github", "PWD", ""} {
 		_, err := ParseLoginMethods([]string{"google", bad})
 		var coded *CodedError
-		if !errors.Is(err, ErrBadRequest) || !errors.As(err, &coded) || coded.Code != CodeInvalidLoginMethod || coded.Params["loginMethod"] != bad {
-			t.Fatalf("ParseLoginMethods(%q) = %v, want 400 %s naming it", bad, err, CodeInvalidLoginMethod)
+		if !errors.Is(err, ErrBadRequest) || !errors.As(err, &coded) || coded.Code != CodeInvalidLoginMethod ||
+			coded.Params != nil || err.Error() != "loginMethods[1] must be pwd or google" {
+			t.Fatalf("ParseLoginMethods(%q) = %v %v, want 400 %s naming loginMethods[1]", bad, err, coded.Params, CodeInvalidLoginMethod)
 		}
 	}
 }

@@ -314,8 +314,10 @@ func TestEnvVars_Errors(t *testing.T) {
 		if !errors.Is(err, core.ErrBadRequest) {
 			t.Fatalf("want ErrBadRequest, got %v", err)
 		}
-		if !strings.Contains(err.Error(), "BAD KEY") || strings.Contains(err.Error(), "topsecret") {
-			t.Errorf("error should name the key, never the value: %v", err)
+		// A refused name is named by its rule, not repeated: it may be a
+		// value pasted into the key field (w34-routine/470, w22/m1214).
+		if !strings.Contains(err.Error(), "invalid environment variable name: use ") || strings.Contains(err.Error(), "BAD KEY") || strings.Contains(err.Error(), "topsecret") {
+			t.Errorf("error should name the rule, never the key or the value: %v", err)
 		}
 		if _, ok := store.m[envPath("web")]; ok {
 			t.Error("invalid write should not have stored anything")

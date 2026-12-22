@@ -1240,10 +1240,11 @@ func TestCreateTakesARegisteredAgentTemplateAndRefusesAnyOther(t *testing.T) {
 			coded.Params["field"] != "agentConfig.template" || !reflect.DeepEqual(coded.Params["templates"], []string{"agent", "agent-4c-8g"}) {
 			t.Fatalf("create on %q = %#v, want AGENT_SESSION_INPUT_INVALID on agentConfig.template", name, err)
 		}
-		if coded.Params["template"] != name {
-			t.Fatalf("refusal params = %v, want the refused template %q", coded.Params, name)
+		// The template sent is not repeated (w22/m1214).
+		if _, ok := coded.Params["template"]; ok {
+			t.Fatalf("refusal params = %v, want no template", coded.Params)
 		}
-		if want := fmt.Sprintf("agentConfig.template %q is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)", name); coded.Error() != want {
+		if want := "agentConfig.template is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)"; coded.Error() != want {
 			t.Fatalf("refusal = %q, want %q", coded.Error(), want)
 		}
 	}

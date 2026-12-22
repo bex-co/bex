@@ -468,7 +468,8 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 	var rawDoc any
 	if raw := v.Get("filterDocument"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &rawDoc); err != nil {
-			core.WriteErr(w, fmt.Errorf("%w: filterDocument is not JSON: %v", core.ErrBadRequest, err))
+			// encoding/json's error quotes the input (w22/m1214).
+			core.WriteErr(w, fmt.Errorf("%w: filterDocument is not JSON", core.ErrBadRequest))
 			return
 		}
 	}

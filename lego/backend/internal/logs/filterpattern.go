@@ -17,8 +17,10 @@ limitations under the License.
 package logs
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -46,7 +48,7 @@ func regexFilterBody(v string) (string, bool) {
 }
 
 // validateFilterPatterns refuses a filter value that is too long or a regex
-// that does not compile, naming the filter and the value, instead of letting
+// that does not compile, naming the filter and the rule, instead of letting
 // the search silently match nothing.
 func (q LogQuery) validateFilterPatterns() error {
 	for _, f := range []struct {
@@ -62,12 +64,25 @@ func (q LogQuery) validateFilterPatterns() error {
 			}
 			if body, ok := regexFilterBody(v); ok {
 				if _, err := regexp.Compile(body); err != nil {
-					return fmt.Errorf("%w: invalid %s filter %q: %v", core.ErrBadRequest, f.name, v, err)
+					return regexRefusal(f.name, err)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// regexRefusal is the 400 for a `/…/` filter value that does not compile. It
+// names the filter and what RE2 objected to (syntax.ErrorCode, a fixed
+// phrase such as "missing closing ]"), never the value: regexp's own error
+// quotes the expression, which may be a secret pasted into the filter
+// (w34-routine/436, w22/m1214).
+func regexRefusal(filter string, err error) error {
+	var synErr *syntax.Error
+	if errors.As(err, &synErr) {
+		return fmt.Errorf("%w: invalid %s filter: a /…/ value must be an RE2 regular expression (%s)", core.ErrBadRequest, filter, synErr.Code)
+	}
+	return fmt.Errorf("%w: invalid %s filter: a /…/ value must be an RE2 regular expression", core.ErrBadRequest, filter)
 }
 
 // textMatcher compiles one normalized `text` term. Regexes run on the message

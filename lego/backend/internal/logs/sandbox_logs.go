@@ -362,13 +362,20 @@ func (s *Service) querySandboxLogs(ctx context.Context, q LogQuery) ([]LogEntry,
 }
 
 // sandboxLogLabelValues discovers a sandbox group's level and type values.
+// The label is judged after the key's grant and before the group resolves,
+// as sandboxTarget judges the filters, so an unsupported label reads the same
+// 400 whether the group exists or not (w34-routine/452); the refusal names
+// the labels a group carries, never the one sent.
 func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
-	target, err := s.sandboxTarget(ctx, &q)
-	if err != nil {
+	if err := s.requireSandboxLogsGrant(ctx); err != nil {
 		return nil, err
 	}
 	if !slices.Contains(sandboxLogLabels, label) {
-		return nil, fmt.Errorf("%w: sandbox log label %q is unsupported (want %s)", core.ErrBadRequest, label, strings.Join(sandboxLogLabels, "|"))
+		return nil, fmt.Errorf("%w: label must be one of %s for a sandbox group (sbg-)", core.ErrBadRequest, strings.Join(sandboxLogLabels, "|"))
+	}
+	target, err := s.sandboxTarget(ctx, &q)
+	if err != nil {
+		return nil, err
 	}
 	if len(q.sandboxes) == 0 {
 		return []string{}, nil

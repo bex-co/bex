@@ -47,11 +47,15 @@ var Regions = []Region{Oregon, Frankfurt}
 // does not serve; callers answer it with HTTP 400 (ADR112 D1).
 var ErrRegionNotOffered = errors.New("region is not offered")
 
-// RegionNotOfferedError names the value that is not served.
+// RegionNotOfferedError is a region or location constraint bex does not
+// serve. Value is what was asked for, for the code that handles the error;
+// Error names the regions bex has and never repeats Value, which a caller may
+// have pasted anything into, on REST and in an S3 error alike
+// (w34-routine/464).
 type RegionNotOfferedError struct{ Value string }
 
 func (e *RegionNotOfferedError) Error() string {
-	return fmt.Sprintf("region %q is not offered; bex object storage has %s", e.Value, joinRegions())
+	return fmt.Sprintf("region is not offered; bex object storage has %s", joinRegions())
 }
 
 func (e *RegionNotOfferedError) Unwrap() error { return ErrRegionNotOffered }

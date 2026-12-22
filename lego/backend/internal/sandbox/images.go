@@ -432,12 +432,12 @@ func validateBuildID(id string) error {
 		return nil
 	}
 	return core.NewBadRequestError(CodeSandboxImageInvalid,
-		fmt.Sprintf("invalid build ID %q; they look like %s-…", id, ids.SandboxBuild.Prefix()),
+		fmt.Sprintf("invalid build ID; they look like %s-…", ids.SandboxBuild.Prefix()),
 		map[string]any{"field": "buildId"})
 }
 
 func buildNotFound(id string) error {
-	return core.NewNotFoundError(CodeBuildNotFound, "sandbox image not found in this sandbox group", map[string]any{"id": id})
+	return core.NewNotFoundError(CodeBuildNotFound, "sandbox image not found in this sandbox group", idParams(ids.SandboxBuild, id))
 }
 
 func buildView(b store.SandboxBuild) Build {
@@ -534,8 +534,12 @@ type resolvedSource struct {
 func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryCredential) (resolvedSource, error) {
 	parsed, err := name.ParseReference(strings.TrimSpace(ref))
 	if err != nil {
+		// The parser's error quotes its input, which may be a secret pasted
+		// into the wrong field; the refusal states the rule instead (ADR006,
+		// w22/m1214).
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("sourceImage %q is not an image reference: %v", ref, err), map[string]any{"field": "sourceImage"})
+			"sourceImage is not an image reference; name one as REGISTRY/REPOSITORY[:TAG|@DIGEST], such as docker.io/library/python:3.12",
+			map[string]any{"field": "sourceImage"})
 	}
 	// Never the sandbox registry itself (w5/m383): for a source on the sink's
 	// host the write mounts blobs across repositories with the importer's
@@ -1143,8 +1147,9 @@ func (s *Service) noSucceededBuild(ctx context.Context, workspace, groupID, name
 		return store.MapError(err)
 	}
 	if len(builds) == 0 {
-		return core.NewNotFoundError(CodeBuildNotFound, fmt.Sprintf("sandbox group %s has no image named %q", groupID, name),
-			map[string]any{"buildName": name, "sandboxGroupId": groupID})
+		// The name names nothing, so it is not repeated (ADR006, w22/m1214).
+		return core.NewNotFoundError(CodeBuildNotFound, fmt.Sprintf("sandbox group %s has no image with that buildName", groupID),
+			map[string]any{"field": "buildName", "sandboxGroupId": groupID})
 	}
 	newest := builds[0]
 	return core.NewConflictError(CodeBuildNotSucceeded,

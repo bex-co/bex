@@ -130,7 +130,7 @@ func validateSecretName(field, name string) error {
 	upper := strings.ToUpper(name)
 	if slices.Contains(reservedSecretNames, upper) || slices.ContainsFunc(reservedSecretPrefixes, func(p string) bool { return strings.HasPrefix(upper, p) }) {
 		return core.NewBadRequestError("AGENT_SECRET_NAME_RESERVED",
-			"the platform sets this env var, so a secret cannot use the name", map[string]any{"field": field, "name": name})
+			"the platform sets this env var, so a secret cannot use the name", map[string]any{"field": field})
 	}
 	return nil
 }
@@ -180,8 +180,10 @@ func secretLimitError(msg string, limit int) error {
 
 const codeSecretNotFound = "AGENT_SECRET_NOT_FOUND"
 
-func errSecretNotFound(name string) error {
-	return core.NewNotFoundError(codeSecretNotFound, "no workspace agent secret has this name", map[string]any{"name": name})
+// errSecretNotFound answers the kind of thing the name should have named,
+// never the name (w22/m1214).
+func errSecretNotFound() error {
+	return core.NewNotFoundError(codeSecretNotFound, "no workspace agent secret has this name", nil)
 }
 
 func errSecretsUnavailable() error {
@@ -281,7 +283,7 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 	// A scope with no value rescopes an existing secret (ADR098 D9), so a
 	// name the workspace has no secret for is not found, as delete says.
 	if !exists && in.Value == "" && in.Scope != nil {
-		return AgentSecret{}, errSecretNotFound(name)
+		return AgentSecret{}, errSecretNotFound()
 	}
 	if !exists && len(names) >= maxWorkspaceAgentSecrets {
 		return AgentSecret{}, secretLimitError(fmt.Sprintf("a workspace holds at most %d agent secrets", maxWorkspaceAgentSecrets), maxWorkspaceAgentSecrets)
@@ -421,7 +423,7 @@ func (s *Service) DeleteAgentSecret(ctx context.Context, ownerID, name string) e
 		return err
 	}
 	if !slices.Contains(names, name) {
-		return errSecretNotFound(name)
+		return errSecretNotFound()
 	}
 	// Which repository to rebuild is read before the scope row goes. A failed
 	// read costs only that rebuild: it never stops a secret being revoked.
@@ -480,7 +482,7 @@ func validateSecretInput(refs []string, inline []SecretInput) error {
 			return err
 		}
 	}
-	for _, in := range inline {
+	for i, in := range inline {
 		if err := validateSecretName("secrets.name", in.Name); err != nil {
 			return err
 		}
@@ -488,7 +490,7 @@ func validateSecretInput(refs []string, inline []SecretInput) error {
 			return err
 		}
 		if seen[in.Name] {
-			return core.NewBadRequestError("AGENT_SECRET_DUPLICATE", "an inline secret name appears twice", map[string]any{"name": in.Name})
+			return core.NewBadRequestError("AGENT_SECRET_DUPLICATE", "an inline secret name appears twice", map[string]any{"field": "secrets", "index": i})
 		}
 		seen[in.Name] = true
 	}
@@ -525,9 +527,10 @@ func (s *Service) attachSecrets(ctx context.Context, workspaceID string, prior [
 			return sessionSecrets{}, err
 		}
 	}
-	for _, name := range in.SecretNames {
+	for i, name := range in.SecretNames {
 		if _, ok := out.inline[name]; !ok && !slices.Contains(stored, name) {
-			return sessionSecrets{}, errSecretNotFound(name)
+			return sessionSecrets{}, core.NewNotFoundError(codeSecretNotFound, "no workspace agent secret has this name",
+				map[string]any{"field": "secretNames", "index": i})
 		}
 	}
 	total := 0

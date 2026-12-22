@@ -514,7 +514,8 @@ func (p tailPace) due(tick int) bool {
 // `direction` or log `type`. It runs inside the verbs (before normalized(), which
 // coerces), so the refusal is the service's, not each adapter's: a fourth caller
 // cannot forget it, and all three surfaces refuse identically. core.ErrBadRequest
-// maps to 400 (adapters name the offending value in the message).
+// maps to 400; a refusal names the field and what it accepts, never the value
+// sent (w22/m1214).
 func (q LogQuery) validate() error {
 	if err := core.ValidateInclusiveQueryRange(q.Since, q.End); err != nil {
 		return err
@@ -522,15 +523,15 @@ func (q LogQuery) validate() error {
 	if _, err := core.ParseDirection(q.Direction); err != nil {
 		return err
 	}
-	if q.TextMode != "" && q.TextMode != TextModeRaw && q.TextMode != TextModeDisplay {
-		return fmt.Errorf("%w: unknown textMode %q (want %s|%s)", core.ErrBadRequest, q.TextMode, TextModeRaw, TextModeDisplay)
+	if _, err := core.ParseEnum("textMode", q.TextMode, TextModeRaw, TextModeDisplay); err != nil {
+		return err
 	}
 	if err := q.validateFilterPatterns(); err != nil {
 		return err
 	}
 	for _, t := range q.Types {
-		if t != LogTypeApp && t != LogTypeRequest && t != LogTypeBuild && t != LogTypePreDeploy && t != LogTypeSandbox {
-			return fmt.Errorf("%w: unknown log type %q (want %s|%s|%s|%s|%s)", core.ErrBadRequest, t, LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy, LogTypeSandbox)
+		if !slices.Contains(logTypes, t) {
+			return errUnknownLogType
 		}
 	}
 	// Pre-deploy logs are a distinct live source (the step Job's pod, w1/m33),
@@ -1080,7 +1081,7 @@ func NormalizeTypes(types []string) ([]string, error) {
 		case LogTypeSandbox:
 			out = append(out, LogTypeSandbox)
 		default:
-			return nil, fmt.Errorf("%w: unknown log type %q (want app|request|build|predeploy|sandbox)", core.ErrBadRequest, t)
+			return nil, errUnknownLogType
 		}
 	}
 	out = slices.Compact(slices.Sorted(slices.Values(out)))
@@ -1092,6 +1093,13 @@ func NormalizeTypes(types []string) ([]string, error) {
 	}
 	return out, nil
 }
+
+// logTypes are the canonical log types, in the order a refusal names them.
+var logTypes = []string{LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy, LogTypeSandbox}
+
+// errUnknownLogType is the 400 for a `type` value outside logTypes: it names
+// the vocabulary, never the value sent (w34-routine/429, w22/m1214).
+var errUnknownLogType = fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(logTypes, "|"))
 
 // scopeQueryTypes maps raw `type` filter values for a pre-authorization scope
 // resolution (resolveLogScope's Keep and sandbox checks): Render's alias and
@@ -1660,7 +1668,7 @@ func (q *LogQuery) compileLevelFilter() error {
 	}
 	filter, err := regexp.Compile(labelValuePattern(q.storedLevels()))
 	if err != nil {
-		return fmt.Errorf("%w: invalid level filter: %v", core.ErrBadRequest, err)
+		return regexRefusal("level", err)
 	}
 	q.levelFilter = filter
 	return nil

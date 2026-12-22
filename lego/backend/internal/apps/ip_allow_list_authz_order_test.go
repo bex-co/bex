@@ -82,7 +82,7 @@ func TestSetIPAllowListAuthorizesBeforeJudgingCIDRs(t *testing.T) {
 		}{
 			{"neither argument", `mutation { setServiceIpAllowList(id: "web") { id } }`, "needs entries or cidrs"},
 			{"conflicting forms", `mutation { setServiceIpAllowList(id: "web", cidrs: ["203.0.113.0/24"], entries: [{cidrBlock: "10.0.0.0/8"}]) { id } }`, "conflicting"},
-			{"invalid CIDR", `mutation { setServiceIpAllowList(id: "web", cidrs: ["not-a-cidr"]) { id } }`, "not-a-cidr"},
+			{"invalid CIDR", `mutation { setServiceIpAllowList(id: "web", cidrs: ["not-a-cidr"]) { id } }`, "is not a valid CIDR block"},
 		}
 
 		newSvc := func(authz core.Checker) (*Service, *captureAuditSink) {

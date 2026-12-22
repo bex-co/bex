@@ -53,13 +53,13 @@ func (s *Service) CheckInitialEnvGroupIDs(ctx context.Context, ids []string, a *
 	return err
 }
 
-// initialGroupLookup finds one initial group in the acting workspace, or
-// answers why it cannot be linked.
-type initialGroupLookup func(ctx context.Context, ref string, a *appv1alpha1.App) (store.EnvGroup, error)
+// initialGroupLookup finds one initial group, the index'th the create names,
+// in the acting workspace, or answers why it cannot be linked.
+type initialGroupLookup func(ctx context.Context, index int, ref string, a *appv1alpha1.App) (store.EnvGroup, error)
 
 // initialGroupByName is a Blueprint's lookup: the name in the acting
 // workspace, then the group's own scoped authorization.
-func (s *Service) initialGroupByName(ctx context.Context, name string, _ *appv1alpha1.App) (store.EnvGroup, error) {
+func (s *Service) initialGroupByName(ctx context.Context, _ int, name string, _ *appv1alpha1.App) (store.EnvGroup, error) {
 	g, found, err := s.findGroupByName(ctx, name)
 	if err != nil {
 		return store.EnvGroup{}, err
@@ -70,11 +70,13 @@ func (s *Service) initialGroupByName(ctx context.Context, name string, _ *appv1a
 	return s.fetchGroup(ctx, core.RelCanCreate, g.ID)
 }
 
-// initialGroupByID is the create form's lookup. A group of another workspace
-// reads as one that does not exist, before any authorization, so the answer
-// says nothing about another workspace's ids.
-func (s *Service) initialGroupByID(ctx context.Context, gid string, a *appv1alpha1.App) (store.EnvGroup, error) {
-	missing := fmt.Errorf("%w: env group %q does not exist", core.ErrBadRequest, gid)
+// initialGroupByID is the create form's lookup (GraphQL createService's
+// envGroups). A group of another workspace reads as one that does not exist,
+// before any authorization, so the answer says nothing about another
+// workspace's ids. It names the entry's index, not the id, which could be
+// anything pasted there (w34-routine/443).
+func (s *Service) initialGroupByID(ctx context.Context, index int, gid string, a *appv1alpha1.App) (store.EnvGroup, error) {
+	missing := core.BadEntry("envGroups", index, "does not name an env group in this workspace")
 	if !id.WellFormed(gid) {
 		return store.EnvGroup{}, missing
 	}
@@ -110,10 +112,10 @@ func (s *Service) resolveInitialGroups(ctx context.Context, refs []string, looku
 	}
 	service := core.AppPublicID(a)
 	groups := make([]initialGroup, 0, len(refs))
-	for _, ref := range refs {
+	for i, ref := range refs {
 		// Reuse the normal group's scoped authorization, with a fresh sensitive
 		// check before even an already-linked membership can be accepted.
-		g, err := lookup(ctx, ref, a)
+		g, err := lookup(ctx, i, ref, a)
 		if err != nil {
 			return nil, err
 		}

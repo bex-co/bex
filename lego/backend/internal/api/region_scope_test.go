@@ -890,10 +890,11 @@ func TestDatastoreNamedResourcesRespectKindAndBareNames(t *testing.T) {
 	// Mismatched kind=database with two cross-region services => 404.
 	conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=database&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusNotFound)
 
-	// Invalid kind=bogus with two cross-region services => 400 unknown datastore kind.
+	// Invalid kind=bogus with two cross-region services => 400 naming the
+	// kinds, and not the one sent (w22/m1214).
 	w := conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=bogus&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "unknown datastore kind") || !strings.Contains(w.Body.String(), "bogus") {
-		t.Fatalf("kind=bogus on services = %s, want unknown datastore kind", w.Body.String())
+	if !strings.Contains(w.Body.String(), "kind must be one of database|keyvalue|service") || strings.Contains(w.Body.String(), "bogus") {
+		t.Fatalf("kind=bogus on services = %s, want the kinds named and not the value", w.Body.String())
 	}
 
 	// active-connections with two cross-region services => 400 active connections refusal.

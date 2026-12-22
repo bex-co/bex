@@ -393,8 +393,13 @@ func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) 
 	if errors.As(err, &coded) && coded.Code == github.CodeBlueprintHostUnsupported {
 		return BlueprintFetchRepoNotFound, coded.Error()
 	}
-	// approvedBlueprintPath's refusals are the only ErrBadRequest that reaches
-	// here, and they are about the caller's path, not the repository.
+	// A URL that names no owner/repo is about the repository, not the path,
+	// and is refused as a host bex reads nothing from is (w34-routine/484).
+	if errors.Is(err, github.ErrNotOwnerRepoURL) {
+		return BlueprintFetchRepoNotFound, strings.TrimPrefix(github.ErrNotOwnerRepoURL.Error(), "bad request: ")
+	}
+	// What ErrBadRequest is left is approvedBlueprintPath's, about the
+	// caller's path, not the repository.
 	if errors.Is(err, core.ErrBadRequest) {
 		message := err.Error()
 		if after, ok := strings.CutPrefix(message, "bad request: "); ok {
@@ -1246,14 +1251,31 @@ func blueprintStaticRulePointer(resource BlueprintResourceIR, msg string) (strin
 	return pointer, true
 }
 
-var blueprintQuotedRE = regexp.MustCompile(`"([^"]+)"`)
+var (
+	blueprintQuotedRE      = regexp.MustCompile(`"([^"]+)"`)
+	blueprintDomainEntryRE = regexp.MustCompile(`\bdomains\[(\d+)\]: `)
+)
 
 // blueprintDomainIndex resolves a hostname refusal to the domains entry it
-// quotes (w8/055) — compared case- and trailing-dot-insensitively, as hosts
+// names by index, as an invalid hostname is named (w34-routine/450), to the
+// first wildcard entry for a platform with no wildcards, or else to the entry
+// it quotes (w8/055) — compared case- and trailing-dot-insensitively, as hosts
 // are canonicalized before the check that quotes them. Falls back to matching
 // an entry whose auto-paired www<->apex sibling is quoted (w22/m830).
 func blueprintDomainIndex(resource BlueprintResourceIR, msg string) (int, bool) {
 	domains, _ := resource.Fields["domains"].Value.([]any)
+	if match := blueprintDomainEntryRE.FindStringSubmatch(msg); match != nil {
+		if i, err := strconv.Atoi(match[1]); err == nil && i < len(domains) {
+			return i, true
+		}
+	}
+	if strings.Contains(msg, wildcardsUnavailableRefusal) {
+		for i, raw := range domains {
+			if host, _ := raw.(string); appv1alpha1.IsWildcardHost(normalizeHostname(host)) {
+				return i, true
+			}
+		}
+	}
 	matches := blueprintQuotedRE.FindAllStringSubmatch(msg, -1)
 	find := func(pred func(host, quoted string) bool) (int, bool) {
 		for _, match := range matches {

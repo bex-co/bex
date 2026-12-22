@@ -298,7 +298,7 @@ func TestConnectRunRefusesTheOperationsBexDoesNotServeByName(t *testing.T) {
 
 	resp, out := f.mint(t, "/v1/sandboxes/os-1/runs/attach/token?ownerId=tea-a", c.Command)
 	if msg, _ := out["message"].(string); resp.StatusCode != http.StatusBadRequest || out["code"] != nil ||
-		!strings.Contains(msg, `unsupported run operation "attach"`) {
+		!strings.Contains(msg, "unsupported run operation") || strings.Contains(msg, "attach") {
 		t.Errorf("attach = %d %v, want the uncoded bad request", resp.StatusCode, out)
 	}
 	if f.executor.calls.Load() != 0 {

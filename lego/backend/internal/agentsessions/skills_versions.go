@@ -70,9 +70,9 @@ type AgentSkillVersionList struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
-func errSkillVersionNotFound(ref string, version int) error {
+func errSkillVersionNotFound(version int) error {
 	return core.NewNotFoundError("AGENT_SKILL_VERSION_NOT_FOUND", "the skill has no such version (it may have been dropped by the 200-version retention)",
-		map[string]any{"skill": ref, "version": version})
+		map[string]any{"version": version})
 }
 
 // skillSaveMessage is the generated commit-like message of a save.
@@ -194,7 +194,7 @@ func (s *Service) agentSkillVersionFetched(ctx context.Context, row store.AgentS
 	}
 	stored, err := s.Skills.GetAgentSkillVersion(ctx, row.ID, version)
 	if errors.Is(err, store.ErrNotFound) {
-		return AgentSkillVersion{}, errSkillVersionNotFound(ref, version)
+		return AgentSkillVersion{}, errSkillVersionNotFound(version)
 	}
 	if err != nil {
 		return AgentSkillVersion{}, err

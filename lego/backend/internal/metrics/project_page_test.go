@@ -363,7 +363,7 @@ func TestMetricsResourceTypeAndFilterDocumentScope(t *testing.T) {
 	for _, tc := range []struct {
 		name, filters, extra, want string
 	}{
-		{"unknown type", project + `, {"field": "RESOURCE_TYPE", "values": ["worker"]}`, "", `filters.RESOURCE_TYPE has an unknown value "worker" (want server, cron_job, postgres, redis)`},
+		{"unknown type", project + `, {"field": "RESOURCE_TYPE", "values": ["worker"]}`, "", "filters.RESOURCE_TYPE values must be one of server|cron_job|postgres|redis"},
 		{"type without a project", `{"field": "RESOURCE", "values": ["` + pageIDs["web"] + `"]}, {"field": "RESOURCE_TYPE", "values": ["server"]}`, "", "narrow a PROJECT or ENVIRONMENT read"},
 		{"document without a project", `{"field": "RESOURCE", "values": ["` + pageIDs["web"] + `"]}`, `, "filterDocument": {"version": 1, "filters": []}`, "narrow a PROJECT or ENVIRONMENT read"},
 		{"another environment", project + `, {"field": "ENVIRONMENT", "values": ["` + projectEnv + `"]}`,
@@ -448,7 +448,7 @@ func TestGraphQLAggregationMethodIsRendersDashboards(t *testing.T) {
 	}
 	for input, want := range map[string]string{
 		`"name": "CPU", "aggregationMethod": "QUANTILE"`:                                "aggregationMethod QUANTILE applies only to HTTP_LATENCY",
-		`"name": "CPU", "aggregationMethod": "P99"`:                                     `unknown aggregationMethod "P99"`,
+		`"name": "CPU", "aggregationMethod": "P99"`:                                     "aggregationMethod must be one of NONE|MIN|AVG|MAX|SUM|QUANTILE",
 		`"name": "CPU", "aggregationMethod": "MIN", "aggregateAllMethod": "MAX"`:        "aggregationMethod MIN and aggregateAllMethod MAX disagree",
 		`"name": "CPU_LIMIT", "aggregationMethod": "NONE", "aggregateAllMethod": "MAX"`: "",
 	} {

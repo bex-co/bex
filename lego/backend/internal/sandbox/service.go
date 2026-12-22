@@ -382,7 +382,7 @@ func normalizeNetworkPolicy(policy *NetworkPolicy) (*NetworkPolicy, error) {
 	if policy.Type != "" && policy.Default != "" && policy.Type != policy.Default {
 		return nil, core.NewBadRequestError(
 			sessionegress.CodeSandboxPolicyInvalid,
-			fmt.Sprintf("sandbox networkPolicy.type %q and its alias networkPolicy.default %q disagree", policy.Type, policy.Default),
+			"sandbox networkPolicy.type and its alias networkPolicy.default disagree; send one of them",
 			map[string]any{"field": "networkPolicy.type"},
 		)
 	}
@@ -407,11 +407,11 @@ func normalizeNetworkPolicy(policy *NetworkPolicy) (*NetworkPolicy, error) {
 		return &NetworkPolicy{Default: kind}, nil
 	case NetworkPolicyAllowList:
 		domains := make([]string, 0, len(policy.Rules))
-		for _, rule := range policy.Rules {
+		for i, rule := range policy.Rules {
 			if rule.Protocol != "" && rule.Protocol != NetworkPolicyProtocolHTTPS {
 				return nil, core.NewBadRequestError(sessionegress.CodeSandboxPolicyInvalid,
-					fmt.Sprintf("sandbox networkPolicy rule protocol %q is unsupported; only %q is accepted", rule.Protocol, NetworkPolicyProtocolHTTPS),
-					map[string]any{"field": "networkPolicy.rules", "reason": "protocol", "domain": rule.Domain})
+					fmt.Sprintf("sandbox networkPolicy.rules[%d].protocol is unsupported; only %q is accepted", i, NetworkPolicyProtocolHTTPS),
+					map[string]any{"field": "networkPolicy.rules", "reason": "protocol", "index": i})
 			}
 			domains = append(domains, rule.Domain)
 		}
@@ -422,7 +422,7 @@ func normalizeNetworkPolicy(policy *NetworkPolicy) (*NetworkPolicy, error) {
 		return &NetworkPolicy{Default: NetworkPolicyAllowList, Rules: policyRules(canonical)}, nil
 	}
 	return nil, core.NewBadRequestError(sessionegress.CodeSandboxPolicyInvalid,
-		fmt.Sprintf("sandbox networkPolicy.type %q is not one of %s", kind, strings.Join(supportedNetworkPolicies, ", ")),
+		"sandbox networkPolicy.type must be one of "+strings.Join(supportedNetworkPolicies, ", "),
 		map[string]any{"field": "networkPolicy.type", "supported": supportedNetworkPolicies})
 }
 
@@ -531,7 +531,9 @@ func InvalidSandboxNameError() error {
 // invalidPlan is Render's invalid_sandbox_plan refusal: the message lists the
 // accepted plans, and says why for a Render plan bex has no node for.
 func invalidPlan(plan Plan) error {
-	why := fmt.Sprintf("unknown sandbox plan %q", plan)
+	// An unknown plan is not repeated (ADR006, w22/m1214); one of Render's
+	// plans bex has no node for is one of a closed set, and named.
+	why := "unknown sandbox plan"
 	if size, ok := plansWithoutNode[plan]; ok {
 		why = fmt.Sprintf("sandbox plan %q is not available on bex yet: it needs %s, and bex has no sandbox node of that size", plan, size)
 	}
@@ -590,7 +592,34 @@ func (s *Service) sandboxMetadata(ctx context.Context, workspace, template strin
 }
 
 func sandboxNotFound(id string) error {
-	return core.NewNotFoundError("SANDBOX_NOT_FOUND", "sandbox not found", map[string]any{"id": id})
+	return core.NewNotFoundError("SANDBOX_NOT_FOUND", "sandbox not found", idParams(ids.Sandbox, id))
+}
+
+// unknownTemplate refuses a template a create cannot start from by naming the
+// ones it can, never repeating what the caller sent (ADR006, w22/m1214).
+func (s *Service) unknownTemplate() error {
+	var names []string
+	for name, t := range s.Templates {
+		if !t.SessionOnly {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("%w: unknown template", core.ErrBadRequest)
+	}
+	slices.Sort(names)
+	return fmt.Errorf("%w: unknown template; use one of %s", core.ErrBadRequest, strings.Join(names, ", "))
+}
+
+// idParams is a not-found refusal's params: the id looked up when it is a
+// well-formed id of the kind looked up, and none otherwise, so a value pasted
+// into an id argument never comes back in a REST body's params or a GraphQL
+// error's extensions (ADR006, w22/m1214).
+func idParams(kind ids.Kind, id string) map[string]any {
+	if got, ok := ids.KindOf(id); ok && got == kind {
+		return map[string]any{"id": id}
+	}
+	return nil
 }
 
 // CodeSandboxCapacityLimit is the stable machine code the capacity refusal
@@ -1069,7 +1098,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	}
 	tmpl, ok := s.Templates[name]
 	if !ok || tmpl.SessionOnly {
-		return Sandbox{}, fmt.Errorf("%w: unknown template %q", core.ErrBadRequest, name)
+		return Sandbox{}, s.unknownTemplate()
 	}
 	// A plan the caller names is the sandbox's size, as on Render; an omitted
 	// plan keeps the template's registered size (the default plan only labels).

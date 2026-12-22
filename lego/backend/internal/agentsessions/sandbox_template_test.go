@@ -127,11 +127,11 @@ func TestTheEnvironmentRefusesADefaultThatIsNotAnAgentTemplate(t *testing.T) {
 	_, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{DefaultTemplate: ptr("base")})
 	var coded *core.CodedError
 	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != CodeEnvironmentTemplateInvalid ||
-		coded.Params["field"] != "defaultTemplate" || coded.Params["template"] != "base" ||
+		coded.Params["field"] != "defaultTemplate" || coded.Params["template"] != nil ||
 		!reflect.DeepEqual(coded.Params["templates"], []string{"agent", "agent-4c-8g"}) {
 		t.Fatalf("default base = %#v, want %s on defaultTemplate listing the templates", err, CodeEnvironmentTemplateInvalid)
 	}
-	if want := `defaultTemplate "base" is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)`; coded.Error() != want {
+	if want := `defaultTemplate is not an agent template; use one of agent (2 CPU, 4 GB), agent-4c-8g (4 CPU, 8 GB)`; coded.Error() != want {
 		t.Fatalf("refusal = %q, want %q", coded.Error(), want)
 	}
 	if env, err := svc.Environment(caller("admin"), "tea-a"); err != nil || env.UpdatedAt != nil || env.DefaultTemplate != "agent" {

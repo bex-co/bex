@@ -28,17 +28,17 @@ import (
 	"github.com/bex-co/bex/lego/types/tiers"
 )
 
-// mcpKeyValuePlans is create_key_value's advertised plan enum: every catalog
-// Valkey tier, Render's size-named plan aliases, and the Blueprint space
-// spellings the Service accepts (CanonicalID) — one source
+// mcpKeyValuePlans is create_key_value's and update_key_value's advertised
+// plan enum: every catalog Valkey tier, Render's size-named plan aliases, and
+// the Blueprint space spellings the Service accepts (CanonicalID) — one source
 // (tiers.SpaceVariants) with the REST gate, so the two cannot drift apart.
 var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans, tiers.SpaceVariants(tiers.Valkey.IDs()))
 
-// mcpMaxmemoryPolicies / mcpPersistenceModes are create_key_value's advertised
-// setting enums: the Service accepts either separator (renderToCRD), as do
-// REST's gate, GraphQL and update_key_value, so the create schema admits the
-// hyphenated spellings Render's own Blueprint schema uses instead of refusing
-// them before the verb runs.
+// mcpMaxmemoryPolicies / mcpPersistenceModes are create_key_value's and
+// update_key_value's advertised setting enums: the Service accepts either
+// separator (renderToCRD), as do REST's gate and GraphQL, so the schemas admit
+// the hyphenated spellings Render's own Blueprint schema uses instead of
+// refusing them before the verb runs.
 var mcpMaxmemoryPolicies = mcputil.MergeEnums(validMaxmemoryPolicies, hyphenatedSpellings(validMaxmemoryPolicies))
 var mcpPersistenceModes = mcputil.MergeEnums(validPersistenceModes, hyphenatedSpellings(validPersistenceModes))
 
@@ -214,6 +214,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "update_key_value",
 		Title:       "Update Key Value instance",
 		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (stores created since w8/m134 switch TLS at runtime and never restart for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the answer, as on REST and get_key_value): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. This tool replaces the retired set_key_value_maxmemory_policy / set_key_value_ip_allow_list (w1/m71) and rename_key_value / update_key_value_plan (w1/m74); the REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
+		// The same enums create_key_value advertises: SDK validation refuses
+		// a value outside them by property, never repeating it (w34-routine/432).
+		InputSchema: mcputil.InputSchema[updateKeyValueArgs](
+			mcputil.PropEnum("maxmemoryPolicy", mcpMaxmemoryPolicies...),
+			mcputil.PropEnum("persistenceMode", mcpPersistenceModes...),
+			mcputil.PropEnum("plan", mcpKeyValuePlans...),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		patch := KeyValuePatch{
 			Name:             in.Name,

@@ -66,7 +66,9 @@ func canonicalRegistryHost(raw string) (string, error) {
 	host = strings.TrimRight(host, "/")
 	host = foldRegistryHost(host)
 	if host == "" || !registryHostPattern.MatchString(host) {
-		return "", fmt.Errorf("%w: host must be a registry host such as ghcr.io or registry.example.com:5000, without a path (got %q)", core.ErrBadRequest, strings.TrimSpace(raw))
+		// The value stays out: it may be a token pasted into the wrong field
+		// (w34-routine/430).
+		return "", fmt.Errorf("%w: host must be a registry host such as ghcr.io or registry.example.com:5000, without a path", core.ErrBadRequest)
 	}
 	return host, nil
 }

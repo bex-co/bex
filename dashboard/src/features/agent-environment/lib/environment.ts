@@ -204,9 +204,14 @@ export type SaveError =
 /**
  * Maps a failed save onto a field by the server's stable code
  * (`graphQLErrorCode`), never its wording. Unknown failures become a
- * form-level error with the server's message as the fallback.
+ * form-level error with the server's message as the fallback. A refusal
+ * does not repeat the value it refused (ADR006, w22/m1214), so the model
+ * and template it names are the ones this save sent.
  */
-export function saveErrorFrom(err: unknown): SaveError {
+export function saveErrorFrom(
+  err: unknown,
+  sent: AgentEnvironmentInput = {},
+): SaveError {
   if (CombinedGraphQLErrors.is(err)) {
     for (const item of err.errors) {
       const ext = (item.extensions ?? {}) as Record<string, unknown>;
@@ -227,7 +232,7 @@ export function saveErrorFrom(err: unknown): SaveError {
           return {
             field: "model",
             key: "agentEnvironment.modelNotOfferedError",
-            params: { model: str("model") ?? "" },
+            params: { model: str("model") ?? sent.defaultModel ?? "" },
           };
         case "AGENT_ENVIRONMENT_TEMPLATE_INVALID": {
           // The refusal lists the registered templates (w10/m519).
@@ -240,7 +245,7 @@ export function saveErrorFrom(err: unknown): SaveError {
             field: "template",
             key: "agentEnvironment.templateInvalidError",
             params: {
-              template: str("template") ?? "",
+              template: str("template") ?? sent.defaultTemplate ?? "",
               templates: templates.join(", "),
             },
           };

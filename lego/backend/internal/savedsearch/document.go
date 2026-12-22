@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -202,16 +203,37 @@ func Default() Document { return Document{Filters: []Filter{}, Version: Version}
 // ValidType reports whether t is a view type bex serves.
 func ValidType(t string) bool { return slices.Contains(Types, t) }
 
+// CheckType refuses a view type bex does not serve, naming the types it does
+// and never the one sent (w22/m1214).
+func CheckType(t string) error {
+	if ValidType(t) {
+		return nil
+	}
+	return fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(Types, "|"))
+}
+
+// knownField reports whether f is a filter field some view type takes: a
+// name from Render's closed field enum, which a refusal may repeat.
+func knownField(f string) bool {
+	for _, fields := range fieldsByType {
+		if slices.Contains(fields, f) {
+			return true
+		}
+	}
+	return false
+}
+
 // Parse decodes and validates a filter document for a view of type viewType,
 // in Render's shape and spellings or bex's earlier ones, and returns it in
 // Render's.
-// Every refusal is core.ErrBadRequest naming what it objects to.
+// Every refusal is core.ErrBadRequest naming what it objects to: a field, the
+// rule or the values it accepts, never a value the caller sent (w22/m1214).
 func Parse(raw []byte, viewType string) (Document, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var doc Document
 	if err := dec.Decode(&doc); err != nil {
-		return Document{}, fmt.Errorf("%w: filterDocument is not a filter document: %v", core.ErrBadRequest, err)
+		return Document{}, notADocument(err)
 	}
 	if dec.More() {
 		return Document{}, fmt.Errorf("%w: filterDocument is not a filter document: trailing data", core.ErrBadRequest)
@@ -230,6 +252,17 @@ func Parse(raw []byte, viewType string) (Document, error) {
 		return Document{}, err
 	}
 	return doc, doc.Validate(viewType)
+}
+
+// notADocument is the 400 for a document encoding/json refused. The
+// decoder's own error quotes the input, so only what core.SafeJSONDecodeError
+// keeps is named: an identifier-shaped unknown or mistyped field.
+func notADocument(err error) error {
+	detail, ok := strings.CutPrefix(core.SafeJSONDecodeError(err).Error(), "request body contains ")
+	if !ok {
+		return fmt.Errorf("%w: filterDocument is not a filter document", core.ErrBadRequest)
+	}
+	return fmt.Errorf("%w: filterDocument is not a filter document: %s", core.ErrBadRequest, detail)
 }
 
 // upgrade rewrites bex's earlier spellings into Render's: a TEXT row is
@@ -259,7 +292,7 @@ func (d *Document) upgrade() error {
 			case d.TimeRange != nil:
 				return fmt.Errorf("%w: filter field %q appears more than once, or beside timeRange", core.ErrBadRequest, f.Field)
 			case f.Operator != OpIs:
-				return fmt.Errorf("%w: filter field %q does not support operator %s", core.ErrBadRequest, f.Field, f.Operator)
+				return f.operatorRefusal()
 			case len(f.Values) != 1:
 				return fmt.Errorf("%w: filter field %q takes exactly one value", core.ErrBadRequest, f.Field)
 			}
@@ -277,7 +310,7 @@ func (d *Document) upgrade() error {
 func ParseValue(v any, viewType string) (Document, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return Document{}, fmt.Errorf("%w: filterDocument is not a filter document: %v", core.ErrBadRequest, err)
+		return Document{}, fmt.Errorf("%w: filterDocument is not a filter document", core.ErrBadRequest)
 	}
 	return Parse(raw, viewType)
 }
@@ -286,15 +319,15 @@ func ParseValue(v any, viewType string) (Document, error) {
 // operator and its values, the time range's preset and the display options'
 // bounds. A field appears at most once.
 func (d Document) Validate(viewType string) error {
-	allowed, ok := fieldsByType[viewType]
-	if !ok {
-		return fmt.Errorf("%w: unknown saved search type %q (want one of %v)", core.ErrBadRequest, viewType, Types)
+	if err := CheckType(viewType); err != nil {
+		return err
 	}
+	allowed := fieldsByType[viewType]
 	if d.Version != Version {
-		return fmt.Errorf("%w: filterDocument version %d is not supported (want %d)", core.ErrBadRequest, d.Version, Version)
+		return fmt.Errorf("%w: filterDocument version must be %d", core.ErrBadRequest, Version)
 	}
 	if d.TimeRange != nil && !slices.Contains(timeRanges, d.TimeRange.Relative) {
-		return fmt.Errorf("%w: timeRange.relative has an invalid value %q (want one of %v)", core.ErrBadRequest, d.TimeRange.Relative, timeRanges)
+		return fmt.Errorf("%w: timeRange.relative must be one of %s", core.ErrBadRequest, strings.Join(timeRanges, "|"))
 	}
 	if d.Display != nil {
 		display, ok := displayObject(d.Display)
@@ -308,7 +341,13 @@ func (d Document) Validate(viewType string) error {
 	seen := map[string]bool{}
 	for _, f := range d.Filters {
 		if !slices.Contains(allowed, f.Field) {
-			return fmt.Errorf("%w: filter field %q is not a field of a %s view (want one of %v)", core.ErrBadRequest, f.Field, viewType, allowed)
+			// A field of another view type is named; any other name is
+			// not, as it may be anything pasted into the document.
+			subject := "a filter field"
+			if knownField(f.Field) {
+				subject = fmt.Sprintf("filter field %q", f.Field)
+			}
+			return fmt.Errorf("%w: %s is not a field of a %s view (want one of %v)", core.ErrBadRequest, subject, viewType, allowed)
 		}
 		if seen[f.Field] {
 			return fmt.Errorf("%w: filter field %q appears more than once", core.ErrBadRequest, f.Field)
@@ -321,12 +360,18 @@ func (d Document) Validate(viewType string) error {
 	return nil
 }
 
-func (f Filter) validate() error {
+// operatorRefusal is the 400 for an operator f's field does not take. An
+// operator outside Render's three is not repeated, as it may be anything.
+func (f Filter) operatorRefusal() error {
 	if !slices.Contains(operators, f.Operator) {
-		return fmt.Errorf("%w: filter field %q has unknown operator %q (want one of %v)", core.ErrBadRequest, f.Field, f.Operator, operators)
+		return fmt.Errorf("%w: filter field %q has an unknown operator (want one of %v)", core.ErrBadRequest, f.Field, operators)
 	}
+	return fmt.Errorf("%w: filter field %q does not support operator %s", core.ErrBadRequest, f.Field, f.Operator)
+}
+
+func (f Filter) validate() error {
 	if !slices.Contains(fieldOperators(f.Field), f.Operator) {
-		return fmt.Errorf("%w: filter field %q does not support operator %s", core.ErrBadRequest, f.Field, f.Operator)
+		return f.operatorRefusal()
 	}
 	if len(f.Values) == 0 {
 		return fmt.Errorf("%w: filter field %q needs at least one value", core.ErrBadRequest, f.Field)
@@ -337,31 +382,37 @@ func (f Filter) validate() error {
 	if f.Field == FieldEnvironment && len(f.Values) != 1 {
 		return fmt.Errorf("%w: filter field %q takes exactly one value", core.ErrBadRequest, f.Field)
 	}
-	for _, v := range f.Values {
+	for i, v := range f.Values {
 		if v == "" || len(v) > maxValueBytes || !core.ValidText(v) {
 			return fmt.Errorf("%w: filter field %q has an empty, invalid or over-long value", core.ErrBadRequest, f.Field)
 		}
-		if err := f.validateValue(v); err != nil {
+		if err := f.validateValue(i, v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (f Filter) validateValue(v string) error {
-	ok := true
+// validateValue refuses the i-th value of f when its field cannot take it,
+// naming the index and what the field takes, never the value.
+func (f Filter) validateValue(i int, v string) error {
+	var rule string
 	switch f.Field {
 	case FieldEnvironment:
-		kind, known := ids.KindOf(ids.EnvironmentPublicID(v))
-		ok = known && kind == ids.Environment
+		if kind, known := ids.KindOf(ids.EnvironmentPublicID(v)); !known || kind != ids.Environment {
+			rule = "must be an environment id (evm-)"
+		}
 	case FieldResource:
-		kind, known := ids.KindOf(v)
-		ok = known && (ids.IsServiceKind(kind) || kind == ids.Postgres || kind == ids.KeyValue)
+		if kind, known := ids.KindOf(v); !known || !(ids.IsServiceKind(kind) || kind == ids.Postgres || kind == ids.KeyValue) {
+			rule = "must be a service, Postgres or Key Value id"
+		}
 	case FieldResourceType:
-		_, ok = CanonicalResourceType(v)
+		if _, ok := CanonicalResourceType(v); !ok {
+			rule = "must be one of " + strings.Join(RenderResourceTypes, "|")
+		}
 	}
-	if !ok {
-		return fmt.Errorf("%w: filter field %q has an invalid value %q", core.ErrBadRequest, f.Field, v)
+	if rule != "" {
+		return fmt.Errorf("%w: filter field %q has an invalid value: values[%d] %s", core.ErrBadRequest, f.Field, i, rule)
 	}
 	return nil
 }
@@ -397,7 +448,8 @@ var displayChoices = []struct {
 }
 
 // validateDisplayChoices refuses a display option bex reads whose value is
-// not one of Render's, naming it (`display.requestGroupBy`).
+// not one of Render's, naming the option (`display.requestGroupBy`) and its
+// values, never the value written.
 func validateDisplayChoices(display map[string]any) error {
 	for _, choice := range displayChoices {
 		v, present := display[choice.key]
@@ -407,8 +459,7 @@ func validateDisplayChoices(display map[string]any) error {
 		if s, ok := v.(string); ok && slices.Contains(choice.values, s) {
 			continue
 		}
-		written, _ := json.Marshal(v)
-		return fmt.Errorf("%w: display.%s has an invalid value %s (want one of %v)", core.ErrBadRequest, choice.key, written, choice.values)
+		return fmt.Errorf("%w: display.%s must be one of %s", core.ErrBadRequest, choice.key, strings.Join(choice.values, "|"))
 	}
 	return nil
 }

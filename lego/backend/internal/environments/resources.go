@@ -76,11 +76,11 @@ type resourceKinds struct{ services, databases, keyValues, envGroups, sandboxGro
 
 func classifyResources(resourceIDs []string) (resourceKinds, error) {
 	var out resourceKinds
-	for _, id := range resourceIDs {
+	for i, id := range resourceIDs {
 		kind, ok := ids.KindOf(id)
 		switch {
 		case !ok:
-			return out, notAResource(id)
+			return out, notAResource(i)
 		case ids.IsServiceKind(kind):
 			out.services = append(out.services, id)
 		case kind == ids.Postgres:
@@ -92,14 +92,16 @@ func classifyResources(resourceIDs []string) (resourceKinds, error) {
 		case kind == ids.SandboxGroup:
 			out.sandboxGroups = append(out.sandboxGroups, id)
 		default:
-			return out, notAResource(id)
+			return out, notAResource(i)
 		}
 	}
 	return out, nil
 }
 
-func notAResource(id string) error {
-	return fmt.Errorf("%w: %q is not a service, Postgres, Key Value, environment group or sandbox group id", core.ErrBadRequest, id)
+// notAResource names the entry's index, not its value, which could be
+// anything pasted there (w34-routine/443).
+func notAResource(index int) error {
+	return core.BadEntry("resourceIds", index, "is not a service, Postgres, Key Value, environment group or sandbox group id")
 }
 
 // requireSandboxGroups refuses, before any member changes, a sandbox group id

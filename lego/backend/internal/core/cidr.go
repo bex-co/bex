@@ -40,9 +40,9 @@ func ValidateCIDRs(cidrs []string) error {
 	if len(cidrs) > MaxAllowListEntries {
 		return fmt.Errorf("%w: ipAllowList has %d entries; the limit is %d", ErrBadRequest, len(cidrs), MaxAllowListEntries)
 	}
-	for _, c := range cidrs {
+	for i, c := range cidrs {
 		if _, err := netip.ParsePrefix(c); err != nil {
-			return fmt.Errorf("%w: %q is not a valid CIDR", ErrBadRequest, c)
+			return BadEntry("ipAllowList", i, "is not a valid CIDR block, such as 203.0.113.0/24")
 		}
 	}
 	return nil

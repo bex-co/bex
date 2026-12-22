@@ -295,3 +295,33 @@ func TestPushSettingsStoredRetiredEventIsDropped(t *testing.T) {
 		t.Fatalf("write error = %v, want ErrBadRequest", err)
 	}
 }
+
+// A clock the lenient parser saved before w34-routine/483 still reads, as the
+// time it read as then; a write that sends it is refused.
+func TestPushSettingsStoredLegacyClockStillReads(t *testing.T) {
+	st := newFakeStore()
+	stored := `{"enabled":true,"events":["deploy_failed"],"minimumUrgency":"important","timeZone":"UTC",` +
+		`"workingHours":[{"weekdays":["monday"],"start":"09:0a","end":"17:00"}],` +
+		`"quietHours":[{"weekdays":["tuesday"],"start":"+9:+0","end":"18:30"}],"maxDeferralSeconds":3600,"serviceOverrides":[]}`
+	st.rows[[2]string{"tea-a", "alice"}] = store.NotificationSettings{
+		ID: "ntf-fake", TenantID: "tea-a", Subject: "alice", PushPolicy: json.RawMessage(stored),
+	}
+	svc := newTestService(st, fakeWorkspace{"alice": "tea-a"}, nil, nil)
+
+	got, err := svc.GetPushSettings(pushContext("alice"))
+	if err != nil {
+		t.Fatalf("a stored legacy clock must still read: %v", err)
+	}
+	if got.WorkingHours[0].Start != "09:00" || got.QuietHours[0].Start != "09:00" || got.QuietHours[0].End != "18:30" {
+		t.Fatalf("clocks = %+v / %+v, want 09:00 as the old parser read them", got.WorkingHours, got.QuietHours)
+	}
+	if _, err := storedPushDeliveryPolicy(json.RawMessage(stored)); err != nil {
+		t.Fatalf("worker must still compile a stored legacy clock: %v", err)
+	}
+
+	write := clonePushSettings(defaultPushSettings)
+	write.WorkingHours = []PushClockRangeView{{Weekdays: []string{"monday"}, Start: "09:0a", End: "17:00"}}
+	if _, err := svc.UpdatePushSettings(pushContext("alice"), write); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("write error = %v, want ErrBadRequest", err)
+	}
+}

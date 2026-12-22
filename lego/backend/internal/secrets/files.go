@@ -352,7 +352,7 @@ func (s *Service) SeedSecretFiles(ctx context.Context, service string, initial [
 	}
 	for i := range initial {
 		initial[i].Name = strings.TrimSpace(initial[i].Name)
-		if err := core.CheckSecretFileName(initial[i].Name); err != nil {
+		if err := core.CheckSecretFileNameAt(i, initial[i].Name); err != nil {
 			return err
 		}
 	}
@@ -588,9 +588,9 @@ func (s *Service) createFiles(initial []core.SecretFile) (map[string]string, err
 		return nil, core.ErrSecretsUnavailable
 	}
 	files := make(map[string]string, len(initial))
-	for _, f := range initial {
+	for i, f := range initial {
 		name := strings.TrimSpace(f.Name)
-		if err := core.CheckSecretFileName(name); err != nil {
+		if err := core.CheckSecretFileNameAt(i, name); err != nil {
 			return nil, err
 		}
 		files[name] = f.Content

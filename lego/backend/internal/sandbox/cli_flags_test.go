@@ -156,8 +156,8 @@ func TestPublicCreateRefusesASessionOnlyTemplate(t *testing.T) {
 	svc := refusingUpstream(t)
 	svc.Templates["agent"] = Template{Image: "agent:1", Entrypoint: []string{"bex-agent-driver"}, SessionOnly: true}
 	_, err := svc.Create(callerCtx(), CreateRequest{Template: "agent"})
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `unknown template "agent"`) {
-		t.Fatalf("public create of a session-only template = %v, want 400 unknown template", err)
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "unknown template") || strings.Contains(err.Error(), "agent") {
+		t.Fatalf("public create of a session-only template = %v, want 400 unknown template, naming neither it nor any session-only template", err)
 	}
 }
 
@@ -227,8 +227,8 @@ func TestOmittedPlanIsRendersDefault(t *testing.T) {
 func TestUnknownPlanIsRefusedWithTheAcceptedNames(t *testing.T) {
 	_, err := refusingUpstream(t).Create(callerCtx(), CreateRequest{Template: "node", Plan: "2c-2g"})
 	wantCode(t, err, "invalid_sandbox_plan")
-	if !strings.Contains(err.Error(), `unknown sandbox plan "2c-2g"`) {
-		t.Errorf("message %q does not call the plan unknown", err.Error())
+	if !strings.Contains(err.Error(), "unknown sandbox plan;") || strings.Contains(err.Error(), "2c-2g") {
+		t.Errorf("message %q does not call the plan unknown, or repeats it (ADR006, w22/m1214)", err.Error())
 	}
 	for _, name := range []string{"1c-2g", "2c-4g", "4c-8g", "8c-16g", "starter", "standard", "pro"} {
 		if !strings.Contains(err.Error(), name) {

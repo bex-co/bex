@@ -120,12 +120,10 @@ func (s *Service) authorizedSavedSearch(ctx context.Context, relation, id string
 	return st, row, nil
 }
 
-// checkViewType refuses a type that is not a view type bex serves.
+// checkViewType refuses a type that is not a view type bex serves, naming the
+// types it serves and never the one sent (w34-routine/438).
 func checkViewType(searchType string) error {
-	if savedsearch.ValidType(searchType) {
-		return nil
-	}
-	return fmt.Errorf("%w: unknown saved search type %q (want one of %v)", core.ErrBadRequest, searchType, savedsearch.Types)
+	return savedsearch.CheckType(searchType)
 }
 
 // savedSearchView is a stored view as the API serves it, its document in
@@ -215,6 +213,10 @@ func (s *Service) UpdateSavedSearch(ctx context.Context, id string, edit SavedSe
 		return SavedSearchView{}, err
 	}
 	if edit.Type != "" && edit.Type != row.Type {
+		// Only a type bex serves is repeated in the refusal (w34-routine/438).
+		if err := checkViewType(edit.Type); err != nil {
+			return SavedSearchView{}, err
+		}
 		return SavedSearchView{}, fmt.Errorf("%w: a view's type cannot change (it is %s); create a %s view instead", core.ErrBadRequest, row.Type, edit.Type)
 	}
 	name := row.Name
@@ -352,6 +354,11 @@ func (s *Service) ProjectLogResources(ctx context.Context, projectID string) (st
 	return s.ProjectScopeResources(ctx, projectID, "")
 }
 
+// errEnvironmentOutsideProject refuses an environment that is not one of the
+// project's. It names neither id: the environment may be anything pasted into
+// the field (w22/m1214).
+var errEnvironmentOutsideProject = fmt.Errorf("%w: environment does not belong to the project", core.ErrBadRequest)
+
 // ProjectScopeResources resolves the resources of a project, an environment,
 // or an environment within a project for Render's project-scoped logs and
 // metrics reads (w4/m596). An unknown project or environment returns 404 to a
@@ -411,7 +418,7 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 				return "", nil, err
 			}
 			if env.ProjectID != p.ID {
-				return "", nil, fmt.Errorf("%w: environment %q does not belong to project %q", core.ErrBadRequest, pubEnv, p.ID)
+				return "", nil, errEnvironmentOutsideProject
 			}
 		} else if lister, ok := s.Store.(projectEnvironmentLister); ok {
 			envs, err := lister.ListEnvironmentsForProjects(ctx, []string{p.ID})
@@ -426,7 +433,7 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 				}
 			}
 			if !found {
-				return "", nil, fmt.Errorf("%w: environment %q does not belong to project %q", core.ErrBadRequest, pubEnv, p.ID)
+				return "", nil, errEnvironmentOutsideProject
 			}
 		}
 	}

@@ -145,15 +145,15 @@ func (s *Service) inheritSecrets(ctx context.Context, parent store.AgentSession,
 	if len(in.Secrets) > 0 {
 		return SessionSecretsInput{}, core.NewBadRequestError(ChildSecretNotInheritedCode,
 			"a child session cannot take inline secrets; it inherits its parent's secrets and may only narrow them with secretNames",
-			map[string]any{"field": "secrets", "name": in.Secrets[0].Name})
+			map[string]any{"field": "secrets"})
 	}
 	selected := parent.SecretNames
 	if in.SecretNames != nil {
-		for _, name := range in.SecretNames {
+		for i, name := range in.SecretNames {
 			if !slices.Contains(parent.SecretNames, name) {
 				return SessionSecretsInput{}, core.NewBadRequestError(ChildSecretNotInheritedCode,
-					fmt.Sprintf("secret %q is not one of the parent session's secrets; a child can use a subset of them, never more", name),
-					map[string]any{"field": "secretNames", "name": name})
+					fmt.Sprintf("secretNames[%d] is not one of the parent session's secrets; a child can use a subset of them, never more", i),
+					map[string]any{"field": "secretNames", "index": i})
 			}
 		}
 		selected = in.SecretNames
@@ -398,12 +398,12 @@ func validateLineageFilters(q store.AgentSessionListQuery) error {
 	if q.ParentSessionID != "" {
 		if err := validateSessionID(q.ParentSessionID); err != nil {
 			return core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-				"parentSessionId must be an agent session id (ags-…)", map[string]any{"parentSessionId": q.ParentSessionID})
+				"parentSessionId must be an agent session id (ags-…)", map[string]any{"field": "parentSessionId"})
 		}
 	}
 	if q.AutomationID != "" && !isAutomationID(q.AutomationID) {
 		return core.NewBadRequestError("AGENT_SESSION_FILTER_INVALID",
-			"automationId must be an agent automation id (aut-…)", map[string]any{"automationId": q.AutomationID})
+			"automationId must be an agent automation id (aut-…)", map[string]any{"field": "automationId"})
 	}
 	return nil
 }

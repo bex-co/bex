@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -939,7 +940,7 @@ func gqlScopeNarrowing(env string, types []string, rawDoc any) (func(savedsearch
 	if len(types) > 0 {
 		for _, v := range types {
 			if _, ok := savedsearch.CanonicalResourceType(v); !ok {
-				return nil, fmt.Errorf("%w: filters.%s has an unknown value %q (want %s)", core.ErrBadRequest, filterFieldResourceType, v, strings.Join(savedsearch.RenderResourceTypes, ", "))
+				return nil, fmt.Errorf("%w: filters.%s values must be one of %s", core.ErrBadRequest, filterFieldResourceType, strings.Join(savedsearch.RenderResourceTypes, "|"))
 			}
 		}
 		docs = append(docs, savedsearch.Document{Version: savedsearch.Version, Filters: []savedsearch.Filter{
@@ -976,7 +977,7 @@ func gqlScopeNarrowing(env string, types []string, rawDoc any) (func(savedsearch
 func checkDocumentAgrees(doc savedsearch.Document, env string, types []string) error {
 	if docEnv, _ := doc.Values(savedsearch.FieldEnvironment); env != "" && len(docEnv) > 0 &&
 		ids.EnvironmentPublicID(docEnv[0]) != ids.EnvironmentPublicID(env) {
-		return fmt.Errorf("%w: filters.%s %q and filterDocument's %s %q name different environments", core.ErrBadRequest, filterFieldEnvironment, env, savedsearch.FieldEnvironment, docEnv[0])
+		return fmt.Errorf("%w: filters.%s and filterDocument's %s name different environments", core.ErrBadRequest, filterFieldEnvironment, savedsearch.FieldEnvironment)
 	}
 	docTypes, negated := doc.Values(savedsearch.FieldResourceType)
 	if len(types) == 0 || len(docTypes) == 0 {
@@ -988,7 +989,7 @@ func checkDocumentAgrees(doc savedsearch.Document, env string, types []string) e
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: filters.%s %v and filterDocument's %s keep no resource type in common", core.ErrBadRequest, filterFieldResourceType, types, savedsearch.FieldResourceType)
+	return fmt.Errorf("%w: filters.%s and filterDocument's %s keep no resource type in common", core.ErrBadRequest, filterFieldResourceType, savedsearch.FieldResourceType)
 }
 
 // gqlMetricsQuery is one GraphQL `metrics` read: its scope, the read each
@@ -1012,7 +1013,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	name, _ := input["name"].(string)
 	metric, ok := renderMetricNames[name]
 	if !ok {
-		return gqlMetricsQuery{}, fmt.Errorf("%w: unknown metrics name %q", core.ErrBadRequest, name)
+		return gqlMetricsQuery{}, unknownNameError(renderMetricNames)
 	}
 	q := MetricQuery{Metric: metric}
 	if pct, ok := input["percentage"].(bool); ok {
@@ -1067,7 +1068,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 		return gqlMetricsQuery{}, err
 	}
 	in := gqlMetricsQuery{scope: scopeReq, byTrafficSource: name == "ENRICHED_BANDWIDTH"}
-	for _, v := range gqlutil.StringList(input["aggregateBy"]) {
+	for i, v := range gqlutil.StringList(input["aggregateBy"]) {
 		var groupBy string
 		switch field := strings.ToUpper(v); field {
 		case filterFieldResource:
@@ -1096,7 +1097,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 		default:
 			// An unknown value used to be dropped, answering the ungrouped
 			// series with a 200 (w34-routine/280).
-			return gqlMetricsQuery{}, fmt.Errorf("%w: unknown aggregateBy %q (want %s, %s, %s, %s or %s)", core.ErrBadRequest, v, filterFieldResource, filterFieldInstance, filterFieldStatusCode, filterFieldMethod, filterFieldHost)
+			return gqlMetricsQuery{}, core.BadEntry("aggregateBy", i, fmt.Sprintf("must be one of %s|%s|%s|%s|%s", filterFieldResource, filterFieldInstance, filterFieldStatusCode, filterFieldMethod, filterFieldHost))
 		}
 		// A read groups by one request field: a second one used to replace
 		// the first without a word.
@@ -1135,7 +1136,7 @@ func gqlAggregation(method string, q *MetricQuery) error {
 			return fmt.Errorf("%w: aggregationMethod %s applies only to HTTP_LATENCY", core.ErrBadRequest, aggregationQuantile)
 		}
 	default:
-		return fmt.Errorf("%w: unknown aggregationMethod %q (want NONE, MIN, AVG, MAX, SUM or QUANTILE)", core.ErrBadRequest, method)
+		return fmt.Errorf("%w: aggregationMethod must be one of NONE|MIN|AVG|MAX|SUM|QUANTILE", core.ErrBadRequest)
 	}
 	return nil
 }
@@ -1150,7 +1151,7 @@ func projectMetricsQueryFromArgs(raw any) (ProjectMetricQuery, error) {
 	name, _ := input["name"].(string)
 	metric, ok := renderMetricNames[name]
 	if !ok {
-		return ProjectMetricQuery{}, fmt.Errorf("%w: unknown metrics name %q", core.ErrBadRequest, name)
+		return ProjectMetricQuery{}, unknownNameError(renderMetricNames)
 	}
 	q := ProjectMetricQuery{FilterDocument: input["filterDocument"], Metric: metric}
 	q.Project, _ = input["project"].(string)
@@ -1162,6 +1163,13 @@ func projectMetricsQueryFromArgs(raw any) (ProjectMetricQuery, error) {
 	}
 	q.Quantiles = parameterQuantiles(input)
 	return q, nil
+}
+
+// unknownNameError refuses a query's name by the names it accepts, in order,
+// never the one sent, which may be a secret pasted into the wrong field
+// (w22/m1214).
+func unknownNameError(names map[string]string) error {
+	return fmt.Errorf("%w: name must be one of %s", core.ErrBadRequest, strings.Join(slices.Sorted(maps.Keys(names)), "|"))
 }
 
 // datastoreMetricsQueryInputFromArgs maps datastoreMetrics' input onto a
@@ -1179,7 +1187,7 @@ func datastoreMetricsQueryInputFromArgs(raw any) (DatastoreMetricQuery, error) {
 	name, _ := input["name"].(string)
 	metric, ok := datastoreMetricNames[strings.ToUpper(name)]
 	if !ok {
-		return DatastoreMetricQuery{}, fmt.Errorf("%w: unknown datastore metrics name %q", core.ErrBadRequest, name)
+		return DatastoreMetricQuery{}, unknownNameError(datastoreMetricNames)
 	}
 	rawKind, _ := input["kind"].(string)
 	kind := strings.ToLower(strings.TrimSpace(rawKind))

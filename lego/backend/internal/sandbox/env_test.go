@@ -179,7 +179,7 @@ func TestValidateSandboxEnv(t *testing.T) {
 		{"256 KB across names and values", spread(256 * 1024), ""},
 		{"one byte over 256 KB", spread(256*1024 + 1), "the limit is 262144"},
 		{"empty name", map[string]string{"": "1"}, "invalid environment variable name"},
-		{"equals sign", map[string]string{"A=B": "1"}, `invalid environment variable name "A=B"`},
+		{"equals sign", map[string]string{"A=B": "1"}, "invalid environment variable name"},
 		{"dotted name, as Render's templates use", map[string]string{"discovery.type": "single-node"}, ""},
 		{"NUL in a value", map[string]string{"BIN": "a\x00b"}, "NUL byte"},
 		{"one entry over execve's limit", map[string]string{"HUGE": strings.Repeat("a", 131072)}, "too large"},
@@ -220,7 +220,7 @@ func TestValidateSandboxEnv(t *testing.T) {
 }
 
 // GraphQL's `[{key, value}]` form adds two refusals of its own: a generated
-// value and a repeated key.
+// value and a repeated key. Each names the entry by its index.
 func TestGraphQLEnvArgs(t *testing.T) {
 	env, err := envFromArgs([]any{
 		map[string]any{"key": "A", "value": "1"},
@@ -232,12 +232,15 @@ func TestGraphQLEnvArgs(t *testing.T) {
 	if env, err := envFromArgs(nil); env != nil || err != nil {
 		t.Fatalf("omitted env = %v, %v", env, err)
 	}
-	for name, raw := range map[string][]any{
-		"generateValue": {map[string]any{"key": "A", "generateValue": true}},
-		"repeated key":  {map[string]any{"key": "A", "value": "1"}, map[string]any{"key": "A", "value": "2"}},
+	for name, tc := range map[string]struct {
+		raw   []any
+		entry string
+	}{
+		"generateValue": {[]any{map[string]any{"key": "A", "generateValue": true}}, "env[0]"},
+		"repeated key":  {[]any{map[string]any{"key": "A", "value": "1"}, map[string]any{"key": "A", "value": "2"}}, "env[1]"},
 	} {
-		if _, err := envFromArgs(raw); err == nil || !strings.Contains(err.Error(), `"A"`) {
-			t.Errorf("%s: err = %v, want a refusal naming A", name, err)
+		if _, err := envFromArgs(tc.raw); err == nil || !strings.Contains(err.Error(), tc.entry) {
+			t.Errorf("%s: err = %v, want a refusal naming %s", name, err, tc.entry)
 		}
 	}
 }

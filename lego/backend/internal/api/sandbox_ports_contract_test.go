@@ -471,7 +471,7 @@ func TestCreateSandboxRefusesMalformedExposedPortsWithInvalidPort(t *testing.T) 
 	}
 	for _, tc := range []struct{ name, ports, message string }{
 		{"eleven ports", "[" + strings.Join(eleven, ",") + "]", "at most 10 ports; 11 were given"},
-		{"udp", `[{"protocol":"udp","port":8080}]`, `protocol "udp" is not supported`},
+		{"udp", `[{"protocol":"udp","port":8080}]`, `port 8080: protocol is not supported; only "tcp" is`},
 		{"a missing port", `[{"protocol":"tcp"}]`, "port 0 is outside the supported range"},
 		{"port 0", `[{"protocol":"tcp","port":0}]`, "port 0 is outside the supported range"},
 		{"port 65536", `[{"protocol":"tcp","port":65536}]`, "port 65536 is outside the supported range"},

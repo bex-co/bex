@@ -720,16 +720,21 @@ func (o mcpWorkspaceGate) canAccessCallWorkspace(ctx context.Context, workspaceI
 // the caller must be able to act in it, or the call answers "cannot access
 // workspace <id>: …" (render-mcp-server pkg/workspace/tools.go Resolve,
 // pkg/owner/tools.go selectWorkspace). An empty id names none, and none is
-// found.
+// found. Only an argument shaped as a workspace id is repeated: anything else,
+// a secret pasted into the wrong field say, reads "cannot access workspace: …"
+// (ADR006, w34-routine/226).
 func (o mcpWorkspaceGate) canAccessWorkspace(ctx context.Context, workspaceID string) error {
 	err := core.ErrNotFound
 	if workspaceID != "" {
 		err = o.base.ValidateNamedWorkspace(core.WithWorkspace(ctx, workspaceID))
 	}
-	if err != nil {
+	if err == nil {
+		return nil
+	}
+	if kind, ok := ids.KindOf(workspaceID); workspaceID == "" || (ok && kind == ids.Workspace) {
 		return fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)
 	}
-	return nil
+	return fmt.Errorf("cannot access workspace: %w", err)
 }
 
 // requireNamedResource is Render's resource check for a call that names a

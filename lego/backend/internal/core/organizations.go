@@ -225,9 +225,11 @@ const OrganizationBillingLimit = 2
 
 // NewOrganizationNotFoundError is the one answer for an org that does not
 // exist and for one the caller is not in (403, an ErrForbidden), so an org id
-// reveals nothing to someone outside it.
-func NewOrganizationNotFoundError(orgID string) *CodedError {
-	return NewForbiddenError(CodeOrganizationNotFound, "organization not found, or you are not in it", map[string]any{"organizationId": orgID})
+// reveals nothing to someone outside it. The id the caller sent is not
+// repeated, in the message or in params: an id that names no org the caller
+// is in may be anything pasted into the field (w22/m1214).
+func NewOrganizationNotFoundError(_ string) *CodedError {
+	return NewForbiddenError(CodeOrganizationNotFound, "organization not found, or you are not in it", nil)
 }
 
 // NewOrganizationPlanOnPrimaryError refuses a plan change on a secondary

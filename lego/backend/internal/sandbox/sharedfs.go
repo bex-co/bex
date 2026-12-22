@@ -196,7 +196,7 @@ func (s *Service) ListSharedFilesystems(ctx context.Context, ownerID string) ([]
 }
 
 func sharedFilesystemNotFound(id string) error {
-	return core.NewNotFoundError(CodeSharedFilesystemNotFound, "shared filesystem not found", map[string]any{"id": id})
+	return core.NewNotFoundError(CodeSharedFilesystemNotFound, "shared filesystem not found", idParams(ids.SharedFilesystem, id))
 }
 
 // scopeSharedFilesystem resolves the workspace a delete acts in: an explicit

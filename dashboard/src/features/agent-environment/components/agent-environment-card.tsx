@@ -187,7 +187,7 @@ function AgentEnvironmentForm({
       setDraft(draftFrom(next));
       toast.success(t("agentEnvironment.saved"));
     } catch (err) {
-      setServerError(saveErrorFrom(err));
+      setServerError(saveErrorFrom(err, patch));
     }
   }
 
