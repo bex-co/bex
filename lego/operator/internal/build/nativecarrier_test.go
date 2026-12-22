@@ -260,3 +260,27 @@ func TestTheCarrierNamesNoBase(t *testing.T) {
 		}
 	}
 }
+
+// Every Node line a static site resolves to keeps the carrier whole: one
+// named build stage on the line's base, the stages the line brings ahead of
+// it (a legacy line's source-built runtime, pnpm), and the carrier last.
+func TestEveryNodeLineResolvesToTheCarrier(t *testing.T) {
+	for _, line := range []string{"14", "16", "18", "20", "22", "24", "26"} {
+		t.Run(line, func(t *testing.T) {
+			o := carrierOptions("dist")
+			df := resolvedDockerfileFrom(t, o, map[string]string{"NODE_VERSION": line}, nil)
+			build := strings.Index(df, nativeStaticBuildAlias+"\n")
+			carrier := strings.Index(df, "\nFROM "+nativePreparerImage+"\n")
+			if strings.Count(df, nativeStaticBuildAlias+"\n") != 1 || build < 0 || carrier < build ||
+				!strings.HasSuffix(df, "COPY --from=static-build /opt/bex/static-out/ /\n") {
+				t.Fatalf("Node %s's recipe lost the carrier:\n%s", line, df)
+			}
+			if strings.Contains(df[carrier+1:], "\nFROM ") {
+				t.Fatalf("Node %s's recipe has a stage after the carrier:\n%s", line, df)
+			}
+			if !carriesStaticSite(df) {
+				t.Fatalf("Node %s's resolved recipe does not read as the carrier", line)
+			}
+		})
+	}
+}
