@@ -54,4 +54,4 @@
   - one for `plan` and `update` next steps in every format on both paths;
   - stale-workspace cases for the root paths.
 - **Parity:** help, next steps and errors differ from Render's CLI only by the branding rewrite. REST, GraphQL and MCP agree on the walk's Blueprint, except for GraphQL's whole-second times ([w6/308](../../308.md)).
-- **Deviation:** the drift clause of the first definition-of-done line held at v2.44.0 (w2/m1158, 2026-12-15). Render released v2.45.0 on 2026-12-17, so the script now reports that release, which is [w6/307](../../307.md).
+- **Deviation:** the drift clause of the first definition-of-done line held at v2.44.0 (w2/m1158, 2026-12-15). Render released v2.45.0 on 2026-12-17, so the script now reports that release, which is [w6/307](../../done/307.md).
