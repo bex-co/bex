@@ -1,6 +1,6 @@
 # w3-routine · m748 — PostgreSQL 19 for new databases, as on Render: created on every surface, 18 stays the default, and no in-place upgrade to 19 yet
 
-**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** blocked (t001–t009 done; DoD 2's three paid checks, which the user chose on 2026-12-14 (A), wait for [w6/305](../../../w6/blocked/305.md): on production no Postgres has a backup store, so a paid 19 cannot back up, recover or export, and never starts; then t010 closes it)
+**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** blocked (t001–t009 done; DoD 2's three paid checks, which the user chose on 2026-12-14 (A), wait for [w6/305](../../../w6/done/305.md): on production no Postgres has a backup store, so a paid 19 cannot back up, recover or export, and never starts; then t010 closes it)
 
 ## Tasks (in order)
 
@@ -137,7 +137,7 @@ Either way t010 then closes the milestone.
 - **What it read.** From its first second (05:31:31Z) to the last poll before the delete (05:33:39Z), GraphQL `database` read `status: unavailable`, `statusReasonCode: BackupStoreUnavailable` ("The database's backup storage could not be set up.") and `backupsEnabled: false`.
   - REST `GET /v1/postgres/{id}/recovery` read `recoveryStatus: NOT_AVAILABLE`, and GraphQL `databaseRecoveryInfo` read `enabled: false` with no window and no backups.
   - REST `POST /v1/postgres/{id}/export` answered 400 `bad_request`: `"dpg-dckbjbaagd3s738ulof0" has no backup store; exports are unavailable`.
-- **Why it is not the major.** This is [w6/305](../../../w6/blocked/305.md), seen the day before on a new 18 `basic-256mb` in `bex-canary` and on the four Postgres in bex's own `bex` workspace. As w6/305 found, the operator stops at `reconcileTenantBackupStore` before it creates a Database's cluster, so no new paid Postgres starts on production, for any major. The walk stopped there, and no pgAdmin service was created, because none of the three checks can run:
+- **Why it is not the major.** This is [w6/305](../../../w6/done/305.md), seen the day before on a new 18 `basic-256mb` in `bex-canary` and on the four Postgres in bex's own `bex` workspace. As w6/305 found, the operator stops at `reconcileTenantBackupStore` before it creates a Database's cluster, so no new paid Postgres starts on production, for any major. The walk stopped there, and no pgAdmin service was created, because none of the three checks can run:
   - a backup and recover-to-new needs a base backup;
   - an export needs the backup store;
   - pgAdmin needs a database it can reach.
