@@ -215,8 +215,8 @@ func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resourc
 }
 
 // datastoreAppMetricInWindow is datastoreAppMetric past the window's check and
-// BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': bandwidthSources
-// reads the whole hours a capped window touches (w8/414).
+// BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': graphQLBandwidth
+// reads a datastore's egress over a window it has already checked and capped.
 func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	return s.datastoreAppMetricRead(ctx, q, resource, false)
 }

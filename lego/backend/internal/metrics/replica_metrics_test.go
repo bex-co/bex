@@ -265,10 +265,11 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 }
 
 // w6/261: pg-sni-proxy meters a read replica's egress under its id, so its
-// bandwidth is its own series on every surface, as Render gives each replica
-// its own Bandwidth chart, and its Postgres's read, the one its bill reads,
-// counts its replicas' too (egressquery.Datastore).
-func TestAReadReplicasBandwidthIsItsOwnOnEverySurface(t *testing.T) {
+// bandwidth is its own series on GraphQL, as Render gives each replica its
+// own Bandwidth chart, and its Postgres's read, the one its bill reads,
+// counts its replicas' too (egressquery.Datastore). Render's REST bandwidth
+// reads answer no Postgres, a replica included (w6/318).
+func TestAReadReplicasBandwidthIsItsOwn(t *testing.T) {
 	db := sampleDatabase(replicaPrimaryID, true)
 	db.Labels = map[string]string{core.LabelTenant: "tea-a"}
 	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: replicaName}, {Name: "west"}}
@@ -295,30 +296,19 @@ func TestAReadReplicasBandwidthIsItsOwnOnEverySurface(t *testing.T) {
 	}
 
 	rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+replicaID)
-	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || labelValue(got[0].Labels, LabelResource) != replicaID {
-		t.Errorf("REST bandwidth for a replica = %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not found: service: `+replicaID+`"`) {
+		t.Errorf("REST bandwidth for a replica = %d %s, want Render's 404 for an id that is not a service", rec.Code, rec.Body)
 	}
 	svc.Clock = func() time.Time { return sourcesNow }
 	rec = serveREST(svc, "/v1/metrics/bandwidth-sources?"+url.Values{
 		"resource": {replicaID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"},
 	}.Encode())
-	var sources bandwidthSourcesBody
-	if err := json.Unmarshal(rec.Body.Bytes(), &sources); rec.Code != http.StatusOK || err != nil || len(sources.Data) != 2 ||
-		sources.Data[0].Labels.Resource != replicaID || sources.Data[1].Labels.TrafficSource != trafficSourceNAT {
-		t.Errorf("REST bandwidth-sources for a replica = %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("REST bandwidth-sources for a replica = %d %s, want []", rec.Code, rec.Body)
 	}
-	cs := mcpSession(t, svc)
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
-		"resourceId": replicaID, "metricTypes": []string{"bandwidth_usage"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := decodeGetMetrics(t, res).series(); len(s) != 1 || s[0].label(LabelResource) != replicaID {
-		t.Errorf("MCP bandwidth_usage for a replica = %+v", s)
-	}
-	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+core.ReadReplicaID(replicaPrimaryID, "gone")); rec.Code != http.StatusNotFound {
-		t.Errorf("REST bandwidth for an unknown replica = %d, want 404", rec.Code)
+	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+core.ReadReplicaID(replicaPrimaryID, "gone")); rec.Code != http.StatusNotFound ||
+		strings.Contains(rec.Body.String(), "service:") {
+		t.Errorf("REST bandwidth for an unknown replica = %d %s, want the plain 404", rec.Code, rec.Body)
 	}
 
 	// Its month to date is its own egress. It bills on its Postgres's usage

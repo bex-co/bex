@@ -35,8 +35,7 @@ import (
 //
 //	http       Traefik's response bytes
 //	websocket  the WebSocket meter
-//	nat        direct egress (Render's NAT gateway; the egress meter), and
-//	           all of a Postgres's or Key Value's (its public proxy's, w6/m868)
+//	nat        direct egress (Render's NAT gateway; the egress meter)
 //	privatelink does not exist in bex and is omitted, as the spec allows
 //	total      every source summed (the all-sources bandwidth read)
 //
@@ -47,6 +46,12 @@ import (
 //
 // Render's GET /metrics/bandwidth answers the same hours: its values are
 // bandwidth-sources' total, hour by hour (read 2026-12-22, w6/317).
+//
+// Neither REST read answers a Postgres or Key Value (read live 2026-12-22,
+// w6/318): /metrics/bandwidth refuses one as not a service
+// (bandwidthNotAService), and bandwidth-sources answers it no series, even
+// within the hour after its database sent traffic. Its egress stays on
+// GraphQL, which Render's datastore Network Metrics card reads.
 
 // bandwidthUnit is the unit Render's live bandwidth-sources and
 // /metrics/bandwidth answer (read 2026-12-21 and 2026-12-22).
@@ -222,19 +227,8 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {
-			// A datastore's egress is one source, nat, so its total and its
-			// nat series are the same read (w6/m868).
-			series, err := s.datastoreAppMetricInWindow(ctx, read, res)
-			if err != nil {
-				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-					continue
-				}
-				core.WriteErr(w, err)
-				return
-			}
-			for _, source := range []string{"total", trafficSourceNAT} {
-				answer(res, source, series)
-			}
+			// Authorized above, and answered no series, as Render answers a
+			// Postgres that sent traffic within the hour (w6/318).
 			continue
 		}
 		read.App = res
@@ -336,6 +330,12 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
+	for _, res := range resolved.IDs {
+		if err := bandwidthOfAService(res); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+	}
 	if len(resolved.IDs) == 0 {
 		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, read); err != nil {
 			core.WriteErr(w, err)
@@ -360,7 +360,26 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, http.StatusOK, out)
 }
 
-// hourlyBandwidth is one resource's /metrics/bandwidth series over read's
+// bandwidthNotAService is Render's /metrics/bandwidth answer to a Postgres or
+// Key Value the caller can read: the read looks every id up as a service, so
+// it is a 404 naming the store, wherever it sits among the ids and after the
+// window is judged (read live 2026-12-22, w6/318). An id that exists nowhere
+// keeps its own 404, which authorization answers first.
+type bandwidthNotAService struct{ id string }
+
+func (e bandwidthNotAService) Error() string { return "not found: service: " + e.id }
+
+func (e bandwidthNotAService) Unwrap() error { return core.ErrNotFound }
+
+// bandwidthOfAService refuses a REST bandwidth read of a datastore id.
+func bandwidthOfAService(res string) error {
+	if core.IsDatastoreResource(res) {
+		return bandwidthNotAService{id: res}
+	}
+	return nil
+}
+
+// hourlyBandwidth is one service's /metrics/bandwidth series over read's
 // hours through last, REST's and MCP get_metrics' bandwidth_usage, which
 // Render's MCP server forwards from REST (render-mcp-server
 // pkg/metrics/repo.go getBandwidthUsage). Render labels it with the service
@@ -370,14 +389,8 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 func (s *Service) hourlyBandwidth(ctx context.Context, read MetricQuery, last time.Time, res string) (renderMetricSeries, error) {
 	// The widened read skips Metrics' cap, so it names its verb itself.
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
-	var series []MetricSeries
-	var err error
-	if core.IsDatastoreResource(res) {
-		series, err = s.datastoreAppMetricInWindow(ctx, read, res)
-	} else {
-		read.App, read.BandwidthSource = res, ""
-		series, err = s.metricsInWindow(ctx, read)
-	}
+	read.App, read.BandwidthSource = res, ""
+	series, err := s.metricsInWindow(ctx, read)
 	if err != nil {
 		return renderMetricSeries{}, err
 	}

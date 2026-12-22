@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -38,6 +37,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -240,8 +240,9 @@ func TestEnrichedBandwidthKeepsOnlyTheTypesAServiceHas(t *testing.T) {
 
 // A Postgres's or Key Value's bandwidth is its public proxy's egress, the
 // counter and matchers billing meters (usage's egressquery.Datastore call),
-// answered on GraphQL, REST and MCP alike, and all of it is Service-Initiated.
-func TestDatastoreBandwidthIsItsProxyEgressOnEverySurface(t *testing.T) {
+// and all of it is Service-Initiated. GraphQL answers it, as Render's
+// datastore Network Metrics card reads it.
+func TestDatastoreBandwidthIsItsProxyEgressOnGraphQL(t *testing.T) {
 	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
 	svc, queries := egressService(t, sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
 
@@ -259,45 +260,74 @@ func TestDatastoreBandwidthIsItsProxyEgressOnEverySurface(t *testing.T) {
 	if !slices.Contains(queries(), metered) {
 		t.Errorf("Postgres reads = %q, want the metered proxy counter %q", queries(), metered)
 	}
+}
 
-	rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+kvID)
-	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || got[0].Unit != bandwidthUnit || len(got[0].Values) == 0 ||
-		labelValue(got[0].Labels, LabelResource) != kvID {
-		t.Errorf("REST bandwidth on a Key Value = %d %s, want its hourly series", rec.Code, rec.Body)
+// Render's REST bandwidth reads answer no Postgres or Key Value (read live
+// 2026-12-22, w6/318). /metrics/bandwidth refuses one as an id that is not a
+// service, wherever it sits among the ids and after the window is judged, and
+// MCP's bandwidth_usage, which Render's server forwards from REST, fails with
+// that status. bandwidth-sources answers it no series, as Render answered a
+// Postgres in the hour after it sent 8 MiB over its external URL.
+func TestRESTBandwidthAnswersNoDatastore(t *testing.T) {
+	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
+	svc, queries := egressService(t, sampleApp("web"), ingressFor("web", "web", "web.onbex.co"),
+		sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
+	svc.Clock = func() time.Time { return sourcesNow }
+	const window = "&startTime=2026-11-23T00:00:00Z&endTime=2026-11-23T02:11:06Z"
+	message := func(rec *httptest.ResponseRecorder) string {
+		var body struct{ Message string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return body.Message
+	}
+
+	for path, store := range map[string]string{
+		"/v1/metrics/bandwidth?resource=" + pgID:                            pgID,
+		"/v1/metrics/bandwidth?resource=" + kvID + window:                   kvID,
+		"/v1/metrics/bandwidth?resource=web&resource=" + pgID + window:      pgID,
+		"/v1/metrics/bandwidth?resource=" + kvID + "&resource=web" + window: kvID,
+	} {
+		rec := serveREST(svc, path)
+		if rec.Code != http.StatusNotFound || message(rec) != "not found: service: "+store {
+			t.Errorf("%s = %d %s, want Render's 404 %q", path, rec.Code, rec.Body, "not found: service: "+store)
+		}
+	}
+	if read := queries(); len(read) != 0 {
+		t.Errorf("the refused reads queried Prometheus: %q", read)
+	}
+	// Render judges the window first, and an id that exists nowhere keeps
+	// its own 404.
+	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+pgID+"&endTime=2020-01-01T00:00:00Z"); rec.Code != http.StatusBadRequest {
+		t.Errorf("an empty window on a Postgres = %d %s, want its 400", rec.Code, rec.Body)
+	}
+	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource=dpg-zzzzzzzzzzzzzzzzzzzz"); rec.Code != http.StatusNotFound ||
+		strings.Contains(message(rec), "service:") {
+		t.Errorf("an unknown Postgres = %d %s, want the plain 404", rec.Code, rec.Body)
+	}
+
+	rec := serveREST(svc, "/v1/metrics/bandwidth-sources?resource="+pgID+window)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("bandwidth-sources on a Postgres = %d %s, want []", rec.Code, rec.Body)
+	}
+	rec = serveREST(svc, "/v1/metrics/bandwidth-sources?resource="+kvID+"&resource=web"+window)
+	got := seriesFrom(t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || len(got) == 0 {
+		t.Fatalf("bandwidth-sources on a Key Value and a service = %d %s, want the service's series", rec.Code, rec.Body)
+	}
+	for _, series := range got {
+		if res := labelValue(series.Labels, LabelResource); res == kvID || res == pgID {
+			t.Errorf("bandwidth-sources answered a series for %s: %+v", res, series)
+		}
 	}
 
 	cs := mcpSession(t, svc)
-	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "get_metrics", Arguments: map[string]any{"resourceId": pgID, "metricTypes": []string{"bandwidth_usage"}},
-	})
-	if err != nil || result.IsError {
-		t.Fatalf("MCP bandwidth_usage on a Postgres = %+v, %v", result, err)
-	}
-}
-
-// REST bandwidth-sources answers a datastore with its total and its nat
-// series, one read: Render's breakdown has no other type for it.
-func TestBandwidthSourcesSplitsADatastoreAsNAT(t *testing.T) {
-	const pgID = "dpg-c185th5c2rvvnhbfiltg"
-	svc := newService(nil, promLikeBandwidth(sourcesNow, sourcesSent), sampleDatabase(pgID, false))
-	svc.Clock = func() time.Time { return sourcesNow }
-	query := url.Values{"resource": {pgID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"}}
-	rec := serveREST(svc, "/v1/metrics/bandwidth-sources?"+query.Encode())
-	var body bandwidthSourcesBody
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
-		t.Fatalf("status = %d %s", rec.Code, rec.Body)
-	}
-	sentMiB := 6.0 * (16 << 10) / (1 << 20)
-	want := []bandwidthSourcePoint{{hourOf(2), sentMiB}}
-	var sources []string
-	for _, series := range body.Data {
-		sources = append(sources, series.Labels.TrafficSource)
-		if series.Labels.Resource != pgID || !slices.Equal(series.Values, want) {
-			t.Errorf("%s = %+v, want %v", series.Labels.TrafficSource, series, want)
+	const want = "failed to get metrics: failed to fetch bandwidth_usage metrics: bandwidth usage metrics API returned status 404"
+	for _, id := range []string{pgID, kvID} {
+		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "get_metrics", Arguments: map[string]any{"resourceId": id, "metricTypes": []string{"bandwidth_usage"}},
+		})
+		if err != nil || !result.IsError || rendertest.MCPText(t, result) != want {
+			t.Errorf("MCP bandwidth_usage on %s = %+v, %v, want the tool error %q", id, result, err, want)
 		}
-	}
-	if !slices.Equal(sources, []string{"total", "nat"}) {
-		t.Errorf("sources = %v, want total and nat", sources)
 	}
 }
 

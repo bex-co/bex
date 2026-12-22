@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -565,15 +564,15 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 // TestRenderAppMetricPathsAnswerForDatastores is w8/061 and w1/m180: Render
 // scopes its cpu/memory/... paths to Postgres and Key Value too. cpu, memory
 // and their limits answer from the datastore's own container (a Key Value's
-// memory is its kv_memory series), bandwidth from its public proxy's egress
-// (w6/m868); every other datastore pair is a coded refusal naming the metric,
-// and only a missing id is 404.
+// memory is its kv_memory series); bandwidth is Render's 404 for an id that
+// is not a service (w6/318); every other datastore pair is a coded refusal
+// naming the metric, and a missing id is 404.
 func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 	const kvID, pgID = "red-c185th5c2rvvnhbfiltg", "dpg-c185th5c2rvvnhbfiltg"
 	svc := newService(nil, nil, sampleKeyValue(kvID), sampleDatabase(pgID, false))
-	var egress []RequestMetricsRequest
-	svc.RequestMetrics = func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
-		egress = append(egress, req)
+	egressReads := 0
+	svc.RequestMetrics = func(context.Context, RequestMetricsRequest) ([]MetricSeries, error) {
+		egressReads++
 		return []MetricSeries{{Labels: map[string]string{}, Points: []MetricPoint{{Value: 512}}}}, nil
 	}
 	var asked KeyValueStatsRequest
@@ -590,13 +589,19 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 		t.Fatalf("Key Value memory = %d %s (asked %+v), want the kv_memory series", rec.Code, rec.Body, asked)
 	}
 
-	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true, "bandwidth": true}
+	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true}
 	for seg := range metricPaths {
 		for _, id := range []string{kvID, pgID} {
 			if seg == "memory" && id == kvID {
 				continue
 			}
 			rec := serveREST(svc, "/v1/metrics/"+seg+"?resource="+id)
+			if seg == "bandwidth" {
+				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not found: service: `+id+`"`) {
+					t.Errorf("bandwidth on %s = %d %s, want Render's 404 for an id that is not a service", id, rec.Code, rec.Body)
+				}
+				continue
+			}
 			if served[seg] {
 				if rec.Code != http.StatusOK || len(seriesFrom(t, rec.Body.Bytes())) != 1 {
 					t.Errorf("%s on %s = %d %s, want the datastore container's series", seg, id, rec.Code, rec.Body)
@@ -609,16 +614,8 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 		}
 	}
 
-	// Bandwidth reads the datastore's own proxy egress, never a service's.
-	kinds := map[string]string{}
-	for _, req := range egress {
-		kinds[req.AppID] = req.DatastoreKind
-		if req.Metric != MetricBandwidth || len(req.Routers) != 0 {
-			t.Errorf("datastore bandwidth request %+v, want a bandwidth read with no routers", req)
-		}
-	}
-	if want := map[string]string{kvID: "key_value", pgID: "postgres"}; !maps.Equal(kinds, want) {
-		t.Errorf("datastore bandwidth reads = %v, want %v", kinds, want)
+	if egressReads != 0 {
+		t.Errorf("the datastore paths read egress %d times, want none", egressReads)
 	}
 
 	for _, id := range []string{"red-zzzzzzzzzzzzzzzzzzzz", "dpg-zzzzzzzzzzzzzzzzzzzz"} {

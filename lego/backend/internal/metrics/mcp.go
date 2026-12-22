@@ -241,6 +241,9 @@ func (s *Service) mcpBandwidth(ctx context.Context, q MetricQuery, resource stri
 	if err != nil {
 		return nil, err
 	}
+	if err := bandwidthOfAService(resource); err != nil {
+		return nil, err
+	}
 	series, err := s.hourlyBandwidth(ctx, read, last, resource)
 	if err != nil {
 		return nil, err
@@ -263,9 +266,10 @@ var errNoResourceID = core.BadRequestSentence("resourceId parameter error: requi
 // pkg/metrics/tools.go's exact valid-types order for unknown metricType refusals.
 const renderMCPMetricTypesList = "cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"
 
-// mcpMetricsError maps post-authz unknown-metric and quantile-range errors to
-// pinned render-mcp-server's exact bare sentences (pkg/metrics/tools.go,
-// w31/517), leaving authorization errors and every other refusal untouched.
+// mcpMetricsError maps post-authz unknown-metric, quantile-range and
+// datastore-bandwidth errors to pinned render-mcp-server's exact sentences
+// (pkg/metrics/tools.go, w31/517), leaving authorization errors and every
+// other refusal untouched.
 func mcpMetricsError(err error, metricType string) error {
 	var qe quantileRangeError
 	if errors.As(err, &qe) {
@@ -274,6 +278,12 @@ func mcpMetricsError(err error, metricType string) error {
 	var ue unknownMetricError
 	if errors.As(err, &ue) {
 		return core.BadRequestSentence(fmt.Sprintf("invalid metric type: %s. Must be one of: %s", metricType, renderMCPMetricTypesList))
+	}
+	if errors.As(err, new(bandwidthNotAService)) {
+		// Render's server forwards REST's 404 as its status alone, and the
+		// whole call fails (pkg/metrics/repo.go getBandwidthUsage and
+		// GetMetrics, tools.go, w6/318).
+		return core.NotFoundSentence(fmt.Sprintf("failed to get metrics: failed to fetch %s metrics: bandwidth usage metrics API returned status 404", metricType))
 	}
 	return err
 }

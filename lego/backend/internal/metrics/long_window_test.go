@@ -200,14 +200,14 @@ func bandwidthReads(t *testing.T, plan string) (*Service, *[]RequestMetricsReque
 // so the one-minute default made every window past about seven and a half
 // days a 400 that told the caller to raise a parameter it cannot send. A
 // bandwidth read that names no step now reads at the finest step dividing an
-// hour that fits the point budget, on every surface, for a service and a
-// Postgres alike; a step the caller names is read as named.
+// hour that fits the point budget, on every surface, for a service and, on
+// GraphQL, a Postgres alike; a step the caller names is read as named.
 func TestBandwidthPicksItsStepServerSide(t *testing.T) {
 	window := func(span time.Duration) string {
 		return url.Values{"startTime": {rfc(retentionNow.Add(-span))}, "endTime": {rfc(retentionNow)}}.Encode()
 	}
-	gqlWindow := func(span time.Duration, extra string) string {
-		return `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "BANDWIDTH", start: "` + rfc(retentionNow.Add(-span)) + `", end: "` + rfc(retentionNow) + `"` + extra + `}) { series { unit } } }`
+	gqlWindow := func(resource string, span time.Duration, extra string) string {
+		return `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + resource + `"]}], name: "BANDWIDTH", start: "` + rfc(retentionNow.Add(-span)) + `", end: "` + rfc(retentionNow) + `"` + extra + `}) { series { unit } } }`
 	}
 	mcpWindow := func(span time.Duration, step int) map[string]any {
 		args := map[string]any{"resourceId": "web", "metricTypes": []string{"bandwidth_usage"}, "startTime": rfc(retentionNow.Add(-span)), "endTime": rfc(retentionNow)}
@@ -235,8 +235,8 @@ func TestBandwidthPicksItsStepServerSide(t *testing.T) {
 		{"REST 30 days on Scale", "scale", func(t *testing.T, svc *Service) {
 			restOK(t, svc, "/v1/metrics/bandwidth?resource=web&"+window(30*retentionDay))
 		}, retentionNow.Add(-30 * retentionDay), 4 * time.Minute},
-		{"REST Postgres 30 days on Scale", "scale", func(t *testing.T, svc *Service) {
-			restOK(t, svc, "/v1/metrics/bandwidth?resource="+longPG+"&"+window(30*retentionDay))
+		{"GraphQL Postgres 30 days on Scale", "scale", func(t *testing.T, svc *Service) {
+			gqlOK(t, svc, gqlWindow(longPG, 30*retentionDay, ""))
 		}, retentionNow.Add(-30 * retentionDay), 4 * time.Minute},
 		// The step comes from the capped window, not the plan's, so Hobby's
 		// 7 days sit on Scale's grid.
@@ -244,10 +244,10 @@ func TestBandwidthPicksItsStepServerSide(t *testing.T) {
 			restOK(t, svc, "/v1/metrics/bandwidth?resource=web&"+window(60*retentionDay))
 		}, retentionNow.Add(-7 * retentionDay), 4 * time.Minute},
 		{"GraphQL 30 days on Scale", "scale", func(t *testing.T, svc *Service) {
-			gqlOK(t, svc, gqlWindow(30*retentionDay, ""))
+			gqlOK(t, svc, gqlWindow("web", 30*retentionDay, ""))
 		}, retentionNow.Add(-30 * retentionDay), 4 * time.Minute},
 		{"GraphQL named step", "pro", func(t *testing.T, svc *Service) {
-			gqlOK(t, svc, gqlWindow(14*retentionDay, ", resolution: 600"))
+			gqlOK(t, svc, gqlWindow("web", 14*retentionDay, ", resolution: 600"))
 		}, retentionNow.Add(-14 * retentionDay), 10 * time.Minute},
 		{"MCP 14 days on Pro", "pro", func(t *testing.T, svc *Service) {
 			mcpOK(t, svc, "get_metrics", mcpWindow(14*retentionDay, 0))
