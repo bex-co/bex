@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Unit test for scripts/ops/operator-pins.sh (w6/m470): the write-back keeps an SNI
-# proxy pin only when proxy-pin answers that its binary is byte-identical,
-# moves it on every other answer, and the wait expects each DaemonSet's own
-# pinned image. The operator mode (w5/196) waits for Argo's rollout of the
+# proxy pin, and the static server's (w37/m1136), only when proxy-pin answers
+# that its binary is byte-identical, moves it on every other answer, and the
+# wait expects each DaemonSet's own pinned image. The static-server mode waits
+# for the Deployment's rollout only when its pin moved. The operator mode (w5/196) waits for Argo's rollout of the
 # pinned digest and restarts the operator only when that rollout does not
 # converge or an input it reads at start changed. A failed wait prints both
 # proxies' state and nothing a public log must not carry, and still fails
@@ -26,7 +27,7 @@ fail() {
 }
 
 # bex.yaml as deploy/gitops/base/bex.yaml carries it.
-manifest() { # <controller ref> <kv digest> <pg digest>
+manifest() { # <controller ref> <kv digest> <pg digest> <static-server digest>
   cat <<EOF
 spec:
   source:
@@ -35,13 +36,14 @@ spec:
         - controller=${IMAGE}$1
         - kv-sni-proxy=${IMAGE}@$2
         - pg-sni-proxy=${IMAGE}@$3
+        - static-server=${IMAGE}@$4
   destination:
     namespace: bex-system
 EOF
 }
 
 # A fake proxy-pin: records its arguments, then answers per -file from
-# $FAKE_ANSWER_<KV|PG> (a digest, "current", "candidate", or "fail").
+# $FAKE_ANSWER_<KV|PG|SS> (a digest, "current", "candidate", or "fail").
 cat >"$tmp/proxy-pin" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CALLS"
@@ -56,6 +58,7 @@ done
 case "$file" in
   /kv-sni-proxy) answer="$FAKE_ANSWER_KV" ;;
   /pg-sni-proxy) answer="$FAKE_ANSWER_PG" ;;
+  /staticserver) answer="$FAKE_ANSWER_SS" ;;
 esac
 case "$answer" in
   current) echo "kept: $file unchanged" >&2; echo "$current" ;;
@@ -66,15 +69,15 @@ esac
 EOF
 chmod +x "$tmp/proxy-pin"
 
-# write_case <label> <kv answer> <pg answer> <want kv digest> <want pg digest> [proxy-pin path]
+# write_case <label> <kv answer> <pg answer> <static-server answer> <want kv digest> <want pg digest> <want static-server digest> [proxy-pin path]
 # Runs the write-back on a fresh bex.yaml pinned to OLD and checks the diff:
-# controller always moves; each SNI pin lands where it should, and nothing else.
+# controller always moves; each held pin lands where it should, and nothing else.
 write_case() {
-  local label="$1" kv="$2" pg="$3" want_kv="$4" want_pg="$5" pin="${6-$tmp/proxy-pin}"
-  manifest "@$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
-  manifest "@$NEW" "$want_kv" "$want_pg" >"$tmp/want.yaml"
+  local label="$1" kv="$2" pg="$3" ss="$4" want_kv="$5" want_pg="$6" want_ss="$7" pin="${8-$tmp/proxy-pin}"
+  manifest "@$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
+  manifest "@$NEW" "$want_kv" "$want_pg" "$want_ss" >"$tmp/want.yaml"
   : >"$tmp/env" && : >"$tmp/calls"
-  if ! FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
+  if ! FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_ANSWER_SS="$ss" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >"$tmp/out" 2>&1; then
     fail "$label: the write-back failed: $(cat "$tmp/out")"
     return
@@ -86,7 +89,8 @@ write_case() {
   fi
   local want_env="OPERATOR_IMAGE=${IMAGE}@${NEW}
 KV_SNI_PROXY_IMAGE=${IMAGE}@${want_kv}
-PG_SNI_PROXY_IMAGE=${IMAGE}@${want_pg}"
+PG_SNI_PROXY_IMAGE=${IMAGE}@${want_pg}
+STATIC_SERVER_IMAGE=${IMAGE}@${want_ss}"
   if [ "$(cat "$tmp/env")" != "$want_env" ]; then
     fail "$label: GITHUB_ENV is '$(cat "$tmp/env")', want '$want_env'"
     return
@@ -94,32 +98,37 @@ PG_SNI_PROXY_IMAGE=${IMAGE}@${want_pg}"
   echo "ok: $label"
 }
 
-write_case "both binaries identical: only controller= moves" current current "$OLD" "$OLD"
-write_case "both binaries changed: all three move" candidate candidate "$NEW" "$NEW"
-write_case "only kv-sni-proxy identical: only its pin stays" current candidate "$OLD" "$NEW"
-write_case "only pg-sni-proxy identical: only its pin stays" candidate current "$NEW" "$OLD"
-write_case "proxy-pin fails: all three move" fail fail "$NEW" "$NEW"
-write_case "proxy-pin answers a third digest: all three move" \
-  "sha256:$(printf 'c%.0s' {1..64})" "sha256:$(printf 'c%.0s' {1..64})" "$NEW" "$NEW"
-write_case "proxy-pin answers garbage: all three move" "not a digest" "" "$NEW" "$NEW"
-write_case "no proxy-pin (it did not build): all three move" current current "$NEW" "$NEW" ""
-write_case "a proxy-pin path that does not exist: all three move" current current "$NEW" "$NEW" "$tmp/missing"
+third="sha256:$(printf 'c%.0s' {1..64})"
+write_case "every binary identical: only controller= moves" current current current "$OLD" "$OLD" "$OLD"
+write_case "every binary changed: all four move" candidate candidate candidate "$NEW" "$NEW" "$NEW"
+write_case "only kv-sni-proxy identical: only its pin stays" current candidate candidate "$OLD" "$NEW" "$NEW"
+write_case "only pg-sni-proxy identical: only its pin stays" candidate current candidate "$NEW" "$OLD" "$NEW"
+write_case "only /staticserver identical: only static-server= stays" candidate candidate current "$NEW" "$NEW" "$OLD"
+write_case "only /staticserver changed: static-server= moves alone" current current candidate "$OLD" "$OLD" "$NEW"
+write_case "proxy-pin fails: all four move" fail fail fail "$NEW" "$NEW" "$NEW"
+write_case "proxy-pin fails for /staticserver only: only static-server= moves" current current fail "$OLD" "$OLD" "$NEW"
+write_case "proxy-pin answers a third digest: all four move" "$third" "$third" "$third" "$NEW" "$NEW" "$NEW"
+write_case "proxy-pin answers garbage: all four move" "not a digest" "" "garbage" "$NEW" "$NEW" "$NEW"
+write_case "no proxy-pin (it did not build): all four move" current current current "$NEW" "$NEW" "$NEW" ""
+write_case "a proxy-pin path that does not exist: all four move" current current current "$NEW" "$NEW" "$NEW" "$tmp/missing"
 
-# proxy-pin compares production's platform for each proxy's own file, the
-# current pin against the new digest.
-manifest "@$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml" && : >"$tmp/calls"
-FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+# proxy-pin compares production's platform for each pin's own file, the
+# current pin against the new digest: the static server's is /staticserver,
+# as lego/Dockerfile names it, not /static-server.
+manifest "@$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml" && : >"$tmp/calls"
+FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
   "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1
 want_calls="-image $IMAGE -current $OLD -candidate $NEW -file /kv-sni-proxy -platform linux/amd64
--image $IMAGE -current $OLD -candidate $NEW -file /pg-sni-proxy -platform linux/amd64"
+-image $IMAGE -current $OLD -candidate $NEW -file /pg-sni-proxy -platform linux/amd64
+-image $IMAGE -current $OLD -candidate $NEW -file /staticserver -platform linux/amd64"
 if [ "$(cat "$tmp/calls")" = "$want_calls" ]; then
-  echo "ok: proxy-pin compares each proxy's file for linux/amd64"
+  echo "ok: proxy-pin compares each pin's file for linux/amd64"
 else
   fail "proxy-pin was called as '$(cat "$tmp/calls")', want '$want_calls'"
 fi
 
 # A re-run whose pins are already the new digest reads nothing.
-manifest "@$NEW" "$NEW" "$NEW" >"$tmp/bex.yaml" && cp "$tmp/bex.yaml" "$tmp/want.yaml" && : >"$tmp/calls"
+manifest "@$NEW" "$NEW" "$NEW" "$NEW" >"$tmp/bex.yaml" && cp "$tmp/bex.yaml" "$tmp/want.yaml" && : >"$tmp/calls"
 if FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 &&
   diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null && [ ! -s "$tmp/calls" ]; then
   echo "ok: pins already on the new digest stay, with no comparison"
@@ -128,9 +137,9 @@ else
 fi
 
 # The bootstrap controller tag (w1/m7 t002) still pins.
-manifest ":latest" "$OLD" "$OLD" >"$tmp/bex.yaml"
-manifest "@$NEW" "$OLD" "$OLD" >"$tmp/want.yaml"
-if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+manifest ":latest" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
+manifest "@$NEW" "$OLD" "$OLD" "$OLD" >"$tmp/want.yaml"
+if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
   "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 && diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null; then
   echo "ok: a bootstrap controller tag pins to the digest"
 else
@@ -140,19 +149,25 @@ fi
 # Shapes the write-back cannot pin fail the step instead of pinning the wrong line.
 refuse() { # <label> <bex.yaml content> [digest]
   printf '%s\n' "$2" >"$tmp/bex.yaml"
-  if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+  if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "${3:-$NEW}" >"$tmp/out" 2>&1; then
     fail "$1: the write-back succeeded"
   else
     echo "ok: $1 fails"
   fi
 }
-refuse "a missing kv-sni-proxy pin" "$(manifest "@$OLD" "$OLD" "$OLD" | grep -v kv-sni-proxy)"
-refuse "a repeated pg-sni-proxy pin" "$(manifest "@$OLD" "$OLD" "$OLD"; echo "        - pg-sni-proxy=${IMAGE}@${OLD}")"
-refuse "an SNI pin held by tag" "$(manifest "@$OLD" "$OLD" "$OLD" | sed "s#kv-sni-proxy=${IMAGE}@${OLD}#kv-sni-proxy=${IMAGE}:latest#")"
-refuse "an SNI pin on another image" "$(manifest "@$OLD" "$OLD" "$OLD" | sed "s#pg-sni-proxy=${IMAGE}#pg-sni-proxy=ghcr.io/bex-co/other#")"
-refuse "a missing controller pin" "$(manifest "@$OLD" "$OLD" "$OLD" | grep -v controller=)"
-refuse "an invalid build digest" "$(manifest "@$OLD" "$OLD" "$OLD")" "sha256:abc"
+pinned="$(manifest "@$OLD" "$OLD" "$OLD" "$OLD")"
+refuse "a missing kv-sni-proxy pin" "$(grep -v kv-sni-proxy <<<"$pinned")"
+refuse "a repeated pg-sni-proxy pin" "$pinned
+        - pg-sni-proxy=${IMAGE}@${OLD}"
+refuse "an SNI pin held by tag" "$(sed "s#kv-sni-proxy=${IMAGE}@${OLD}#kv-sni-proxy=${IMAGE}:latest#" <<<"$pinned")"
+refuse "an SNI pin on another image" "$(sed "s#pg-sni-proxy=${IMAGE}#pg-sni-proxy=ghcr.io/bex-co/other#" <<<"$pinned")"
+refuse "a missing static-server pin" "$(grep -v static-server= <<<"$pinned")"
+refuse "a repeated static-server pin" "$pinned
+        - static-server=${IMAGE}@${NEW}"
+refuse "a static-server pin held by tag" "$(sed "s#static-server=${IMAGE}@${OLD}#static-server=${IMAGE}:latest#" <<<"$pinned")"
+refuse "a missing controller pin" "$(grep -v controller= <<<"$pinned")"
+refuse "an invalid build digest" "$pinned" "sha256:abc"
 
 # --- wait --------------------------------------------------------------------
 # A fake kubectl over $FAKE_K8S:
@@ -766,6 +781,78 @@ op_setup "$pinned" - '{"initContainers":[{"name":"init","env":[{"name":"T","valu
     "env":[{"name":"C","valueFrom":{"configMapKeyRef":{"name":"cfg","key":"c"}}},{"name":"Z","valueFrom":{"secretKeyRef":{"name":"zeta","key":"z"}}}]}]}'
 printf 'u1:1' >"$tmp/op/configmap_cfg" && printf 'u2:2' >"$tmp/op/secret_alpha" && printf 'u3:3' >"$tmp/op/secret_zeta"
 op_case "env, envFrom and init containers all count as start inputs" 0 1 "configmap/cfg=u1:1,secret/alpha=u2:2,secret/zeta=u3:3"
+
+# --- static-server (w37/m1136) -----------------------------------------------
+# A fake kubectl for bex-static-server, all state under $FAKE_SS:
+#   image (+ image.next after image.after polls)  the static-server container's template image
+#   rollout-rc                                    the exit code of `rollout status` (default 0)
+# Every call is appended to $FAKE_SS/calls.
+mkdir -p "$tmp/ssbin"
+cat >"$tmp/ssbin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_SS/calls"
+case "$*" in
+  '-n bex-system get deployment bex-static-server -o jsonpath={.spec.template.spec.containers[?(@.name=="static-server")].image}')
+    if [ -f "$FAKE_SS/image.next" ]; then
+      polls=$(($(cat "$FAKE_SS/image.polls" 2>/dev/null || echo 0) + 1))
+      echo "$polls" >"$FAKE_SS/image.polls"
+      [ "$polls" -le "$(cat "$FAKE_SS/image.after")" ] || mv "$FAKE_SS/image.next" "$FAKE_SS/image"
+    fi
+    cat "$FAKE_SS/image" 2>/dev/null || exit 1
+    ;;
+  "-n bex-system rollout status deployment/bex-static-server --timeout=300s")
+    exit "$(cat "$FAKE_SS/rollout-rc" 2>/dev/null || echo 0)"
+    ;;
+  *) echo "unexpected kubectl $*" >&2; exit 2 ;;
+esac
+EOF
+chmod +x "$tmp/ssbin/kubectl"
+
+# ss_case <label> <want rc> <operator pin> <static-server pin> <running image> [rollout rc] [image.next after N polls]
+# Runs the static-server mode; the template's image moves to the static
+# server's pin after N polls when given.
+ss_case() {
+  local label="$1" want="$2" got=0
+  rm -rf "$tmp/ss" && mkdir "$tmp/ss" && : >"$tmp/ss/calls"
+  printf '%s' "$5" >"$tmp/ss/image"
+  [ -z "${6:-}" ] || printf '%s' "$6" >"$tmp/ss/rollout-rc"
+  if [ -n "${7:-}" ]; then
+    printf '%s' "$4" >"$tmp/ss/image.next" && echo "$7" >"$tmp/ss/image.after"
+  fi
+  PATH="$tmp/ssbin:$PATH" FAKE_SS="$tmp/ss" OPERATOR_IMAGE="$3" STATIC_SERVER_IMAGE="$4" \
+    STATIC_SERVER_WAIT_SECONDS=2 STATIC_SERVER_POLL_SECONDS=0.1 "$SCRIPT" static-server >"$tmp/out" 2>&1 || got=$?
+  if [ "$got" -ne "$want" ]; then
+    fail "$label: exit $got, want $want: $(cat "$tmp/out")"
+    return 1
+  fi
+  echo "ok: $label (exit $got)"
+}
+ss_rollouts() { grep -c '^-n bex-system rollout status ' "$tmp/ss/calls" || true; }
+
+# Held: the Deployment names controller= (before config/staticserver took its
+# own placeholder) or the held pin; either way nothing is read.
+if ss_case "a held pin waits for nothing while the Deployment still runs controller=" 0 "$pinned" "$previous" "$pinned" &&
+  [ ! -s "$tmp/ss/calls" ] && grep -qxF "bex-static-server: its pin is held at ${OLD}: no roll to wait for" "$tmp/out"; then
+  echo "ok: a held pin reads nothing and says it is held"
+else
+  fail "a held pin read the cluster or did not say it is held: $(cat "$tmp/ss/calls") $(cat "$tmp/out")"
+fi
+ss_case "a held pin waits for nothing on the held image either" 0 "$pinned" "$previous" "$previous" || true
+if ss_case "a moved pin waits for Argo to put it in the template, then for the rollout" 0 "$pinned" "$pinned" "$previous" "" 3 &&
+  [ "$(ss_rollouts)" = 1 ]; then
+  echo "ok: a moved pin awaits one rollout"
+else
+  fail "a moved pin did not await one rollout: $(cat "$tmp/ss/calls")"
+fi
+if ss_case "a moved pin Argo never puts in the template fails before any rollout" 1 "$pinned" "$pinned" "$previous" &&
+  [ "$(ss_rollouts)" = 0 ] && grep -qxF "bex-static-server image is ${previous}, want ${pinned}" "$tmp/out"; then
+  echo "ok: a timed-out wait names the Deployment, its image and the pin"
+else
+  fail "a timed-out image wait rolled out or did not say why: $(cat "$tmp/out")"
+fi
+ss_case "a rollout that does not finish fails the deploy" 1 "$pinned" "$pinned" "$pinned" 1 || true
+ss_case "no pin recorded for the static server fails at once" 1 "$pinned" "" "$pinned" || true
+ss_case "no pin recorded for the operator fails at once" 1 "" "$pinned" "$pinned" || true
 
 if [ "$fails" -eq 0 ]; then
   echo "PASS: operator-pins.sh"

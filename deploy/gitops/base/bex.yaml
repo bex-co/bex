@@ -19,9 +19,14 @@
 # the new digest only when that image's /kv-sni-proxy (or /pg-sni-proxy) differs from
 # the pinned one's, and keeps it otherwise, so a deploy that leaves the proxy's code
 # alone rolls no proxy pod and closes no external Key Value or Postgres connection.
-# A held digest runs byte-identical bytes, and any doubt moves the pin. Keep each pin
-# on one line in this exact `name=image@sha256:` shape: deploy.yml and
-# scripts/ops/deploy-superseded.sh match all three generated fields here.
+# A held digest runs byte-identical bytes, and any doubt moves the pin.
+#
+# STATIC SERVER PIN (w37/m1136, docs/ADR029-static-sites.md): bex-static-server's
+# pin moves the same way, only when the image's /staticserver differs, so a deploy
+# that leaves the static server's code alone rolls neither replica and keeps their
+# caches. Keep each pin on one line in this exact `name=image@sha256:` shape:
+# deploy.yml and scripts/ops/deploy-superseded.sh match all four generated fields
+# here.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -40,6 +45,7 @@ spec:
         - controller=ghcr.io/bex-co/bex-operator@sha256:edeee51416f02d577e964f73ee4306fc8ff9d5948d70a1648d459dbdda444a11
         - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:8b04c87ca2fe6741ab4e50de3b1cf8005cdb854e991a8a1601a1408809506fbb
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:adc568b5a07e5077711978d2d9921fde3f173bbbb1562523b280f6265dac9769
+        - static-server=ghcr.io/bex-co/bex-operator@sha256:edeee51416f02d577e964f73ee4306fc8ff9d5948d70a1648d459dbdda444a11
   destination:
     server: https://kubernetes.default.svc
     namespace: bex-system

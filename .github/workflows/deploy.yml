@@ -842,12 +842,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # w6/m470: the write-back keeps each SNI proxy's pin while its binary is
-      # byte-identical in the new image, which lego/operator/cmd/proxy-pin reads
-      # out of GHCR for linux/amd64. Built from this run's commit, before the
-      # write-back rebases. A failure in either step only means both proxies
-      # move to the new digest, as every deploy did before, so neither can fail
-      # the deploy (scripts/ops/operator-pins.sh treats a missing command as doubt).
+      # w6/m470: the write-back keeps each SNI proxy's pin, and since
+      # w37/m1136 the static server's, while its binary is byte-identical in
+      # the new image, which lego/operator/cmd/proxy-pin reads out of GHCR for
+      # linux/amd64. Built from this run's commit, before the write-back
+      # rebases. A failure in either step only means every held pin moves to
+      # the new digest, as every deploy did before, so neither can fail the
+      # deploy (scripts/ops/operator-pins.sh treats a missing command as doubt).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         continue-on-error: true
         with:
@@ -870,9 +871,10 @@ jobs:
       # @sha256 digests docker just pushed, and commit them back to main. Argo then deploys
       # a content-addressed, immutable reference — no more :latest in the running spec.
       # `[skip ci]` keeps this commit from re-triggering deploy.yml (it touches deploy/gitops/**).
-      # The two SNI proxy pins in bex.yaml are held while their binary is unchanged
-      # (scripts/ops/operator-pins.sh, w6/m470): a held image runs the same bytes, any
-      # doubt moves the pin, and the wait below expects whichever digest was pinned.
+      # The two SNI proxy pins in bex.yaml, and the static server's (w37/m1136), are
+      # held while their binary is unchanged (scripts/ops/operator-pins.sh, w6/m470):
+      # a held image runs the same bytes, any doubt moves the pin, and the waits below
+      # expect whichever digest was pinned.
       - name: pin image digests in GitOps (write-back)
         env:
           PROXY_PIN: ${{ steps.proxy_pin.outputs.path }}
@@ -910,13 +912,15 @@ jobs:
           import sys
 
           revisions = sys.argv[1:]
-          # bex.yaml carries three generated digests (w6/m470): the operator's
-          # and the two SNI proxies' own pins, each matched exactly once.
+          # bex.yaml carries four generated digests: the operator's, the two
+          # SNI proxies' own pins (w6/m470) and the static server's
+          # (w37/m1136), each matched exactly once.
           generated = {
               "deploy/gitops/base/bex.yaml": (
                   r"(?m)^(\s+- controller=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- kv-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- pg-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
+                  r"(?m)^(\s+- static-server=[^@\n]+@sha256:)[0-9a-f]{64}$",
               ),
               "deploy/gitops/base/dashboard.yaml": (
                   r"(?m)^(\s+- dashboard=[^@\n]+@sha256:)[0-9a-f]{64}$",
@@ -957,8 +961,9 @@ jobs:
                 exit 1
               fi
             done
-            # controller= moves to OP_DIGEST; each SNI proxy pin moves only when
-            # its binary changed, and records the image the wait step expects.
+            # controller= moves to OP_DIGEST; each SNI proxy pin and the static
+            # server's move only when their binary changed, and record the image
+            # the wait steps expect.
             : >"$pin_env"
             GITHUB_ENV="$pin_env" bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
             sed -Ei "s#(dashboard=${DASHBOARD_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${DASH_DIGEST}#" \
@@ -1507,6 +1512,17 @@ jobs:
         timeout-minutes: 12
         # KV_SNI_PROXY_IMAGE and PG_SNI_PROXY_IMAGE come from the write-back.
         run: bash scripts/ops/operator-pins.sh wait
+
+      # The write-back moves the static server's pin only when /staticserver
+      # changed (w37/m1136). Then Argo rolls both replicas onto it, each new one
+      # Ready before an old one drains, and a replica that cannot start fails
+      # the deploy here. A held pin rolls no pod, so its caches stay warm and
+      # this step waits for nothing.
+      - name: wait for the static server
+        if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && needs.build.outputs.operator_digest != '' && env.SUPERSEDED != 'true' }}
+        timeout-minutes: 16
+        # STATIC_SERVER_IMAGE and OPERATOR_IMAGE come from the write-back.
+        run: bash scripts/ops/operator-pins.sh static-server
 
       # --- 6. roll the dashboard onto the freshly-pushed image ---
       # Same mutable-:latest caveat as step 5 (deploy/gitops/base/dashboard.yaml).

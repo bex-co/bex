@@ -238,6 +238,21 @@ if grep -nE 'rollout restart .*(deploy|deployment)/bex-controller-manager' .gith
   echo "FAIL: deploy workflow restarts the operator after Argo rolled its pin; use scripts/ops/operator-pins.sh operator (w5/196)" >&2
   fail=1
 fi
+# w37/m1136: the write-back holds the static server's pin with the SNI
+# proxies', reading the file lego/Dockerfile names /staticserver, and the
+# deploy waits for its rollout whenever the pin moved.
+grep -qF 'bash scripts/ops/operator-pins.sh static-server' .github/workflows/deploy.yml || {
+  echo "FAIL: deploy workflow no longer waits for the static server's pin (scripts/ops/operator-pins.sh static-server, w37/m1136)" >&2
+  fail=1
+}
+for required in \
+  'held=(kv-sni-proxy pg-sni-proxy static-server)' \
+  'static-server) echo /staticserver ;;'; do
+  grep -qF -- "$required" scripts/ops/operator-pins.sh || {
+    echo "FAIL: scripts/ops/operator-pins.sh no longer holds the static server's pin by its binary: $required (w37/m1136)" >&2
+    fail=1
+  }
+done
 for required in \
   'for proxy in pg-sni-proxy kv-sni-proxy; do' \
   '>>"$GITHUB_ENV"' \
@@ -1782,8 +1797,8 @@ fi
 # controller= again, and the deploy's wait for the held digest would time out.
 echo "==> each SNI proxy DaemonSet takes its own operator pin (w6/m470)"
 operator_pins="$(yq -N 'select(.kind == "Application" and .metadata.name == "bex-operator") | .spec.source.kustomize.images[] | sub("=.*"; "")' deploy/gitops/base/bex.yaml | paste -sd, -)"
-if [ "$operator_pins" != controller,kv-sni-proxy,pg-sni-proxy ]; then
-  echo "FAIL: deploy/gitops/base/bex.yaml pins '$operator_pins', want controller,kv-sni-proxy,pg-sni-proxy" >&2
+if [ "$operator_pins" != controller,kv-sni-proxy,pg-sni-proxy,static-server ]; then
+  echo "FAIL: deploy/gitops/base/bex.yaml pins '$operator_pins', want controller,kv-sni-proxy,pg-sni-proxy,static-server" >&2
   fail=1
 fi
 mkdir -p "$tmp/sni-pins/overlay"

@@ -8,8 +8,9 @@
 # codes below that mention "the pre-build check" describe that history.
 #
 # "Deploy-triggering" = any change under the production-input path filter,
-# EXCLUDING the seven generated image-digest fields (in five files; bex.yaml
-# carries the operator's and both SNI proxies' pins, w6/m470) — a preceding
+# EXCLUDING the eight generated image-digest fields (in five files; bex.yaml
+# carries the operator's, both SNI proxies' and the static server's pins,
+# w6/m470, w37/m1136) — a preceding
 # run's [skip ci] digest write-back is NOT a supersession. Match .github/deploy-paths,
 # including its CLI exclusion: CLI-only commits are not deployable.
 #
@@ -111,12 +112,14 @@ import sys
 
 revisions = sys.argv[1:]
 # Each file's generated fields, each matched exactly once. bex.yaml carries
-# three (w6/m470): the operator's pin and each SNI proxy's own.
+# four: the operator's pin and each SNI proxy's own (w6/m470), and the static
+# server's (w37/m1136).
 generated = {
     "deploy/gitops/base/bex.yaml": (
         r"(?m)^(\s+- controller=[^@\n]+@sha256:)[0-9a-f]{64}$",
         r"(?m)^(\s+- kv-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
         r"(?m)^(\s+- pg-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
+        r"(?m)^(\s+- static-server=[^@\n]+@sha256:)[0-9a-f]{64}$",
     ),
     "deploy/gitops/base/dashboard.yaml": (
         r"(?m)^(\s+- dashboard=[^@\n]+@sha256:)[0-9a-f]{64}$",
