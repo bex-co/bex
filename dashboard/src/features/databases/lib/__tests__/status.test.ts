@@ -6,7 +6,7 @@ import {
   deriveStatus,
   isConverging,
   computeStats,
-  sqlConsoleBlock,
+  databaseQueryBlock,
 } from "@/features/databases/lib/status";
 import { platformLocked } from "@/features/services/lib/status";
 import { statusLabel } from "@/features/databases/lib/labels";
@@ -405,7 +405,7 @@ describe("recovery statuses (w6/m731)", () => {
     expect(deriveStatus(db)).toEqual({ key: "recovering", variant: "outline" });
     expect(statusLabel(db)).toBe("databases.statusRecovering");
     expect(isConverging(db)).toBe(true);
-    expect(sqlConsoleBlock(deriveStatus(db).key)).toBe("recovering");
+    expect(databaseQueryBlock(deriveStatus(db).key)).toBe("recovering");
   });
 
   it("reads Render's Recovery Failed as a failure that stops polling", () => {
@@ -418,12 +418,12 @@ describe("recovery statuses (w6/m731)", () => {
     expect(isConverging(db)).toBe(false);
     // A failed recovery never becomes available, so the console says so
     // instead of sending SQL to a cluster that does not exist (w6/203).
-    expect(sqlConsoleBlock(deriveStatus(db).key)).toBe("recoveryFailed");
+    expect(databaseQueryBlock(deriveStatus(db).key)).toBe("recoveryFailed");
   });
 
   it("leaves an unavailable database's SQL to the server, which may recover", () => {
     const db = { status: "unavailable", suspended: "not_suspended" };
-    expect(sqlConsoleBlock(deriveStatus(db).key)).toBeNull();
+    expect(databaseQueryBlock(deriveStatus(db).key)).toBeNull();
   });
 
   it("lets suspension win over a recovery status", () => {
@@ -455,16 +455,16 @@ describe("computeStats", () => {
   });
 });
 
-describe("sqlConsoleBlock (w4/177)", () => {
+describe("databaseQueryBlock (w4/177)", () => {
   it("blocks only the known not-serving lifecycle states", () => {
-    expect(sqlConsoleBlock("suspended")).toBe("suspended");
-    expect(sqlConsoleBlock("creating")).toBe("creating");
-    expect(sqlConsoleBlock("upgrading")).toBe("upgrading");
-    expect(sqlConsoleBlock("restarting")).toBe("restarting");
+    expect(databaseQueryBlock("suspended")).toBe("suspended");
+    expect(databaseQueryBlock("creating")).toBe("creating");
+    expect(databaseQueryBlock("upgrading")).toBe("upgrading");
+    expect(databaseQueryBlock("restarting")).toBe("restarting");
     // Available runs; unavailable/unknown are left to the server's answer.
-    expect(sqlConsoleBlock("available")).toBeNull();
-    expect(sqlConsoleBlock("unavailable")).toBeNull();
-    expect(sqlConsoleBlock("unknown")).toBeNull();
+    expect(databaseQueryBlock("available")).toBeNull();
+    expect(databaseQueryBlock("unavailable")).toBeNull();
+    expect(databaseQueryBlock("unknown")).toBeNull();
   });
 });
 

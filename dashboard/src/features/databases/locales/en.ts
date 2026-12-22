@@ -2004,8 +2004,41 @@ const enDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
-    message: "Unavailable — the database may still be provisioning.",
-    description: "Insights sub-section error state",
+    message: "Unavailable — this data could not be read.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
+    message: "This database is suspended. Resume it to see its insights.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "This database is still being created. Insights appear once it is Available.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "This database is still being recovered. Insights appear once it is Available.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "This database's recovery failed, so it has no insights. Delete it and start a new recovery from the source database.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "An offline PostgreSQL upgrade is running. Insights return once the database is Available.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "This database is restarting. Insights appear once it is Available.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "Storage",

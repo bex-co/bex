@@ -2027,9 +2027,42 @@ const ptDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
+    message: "Indisponível — não foi possível ler estes dados.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
     message:
-      "Indisponível — o banco de dados pode ainda estar sendo provisionado.",
-    description: "Insights sub-section error state",
+      "Este banco de dados está suspenso. Retome-o para ver seus insights.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "Este banco de dados ainda está sendo criado. Os insights aparecem quando ele estiver Disponível.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "Este banco de dados ainda está sendo recuperado. Os insights aparecem quando ele estiver Disponível.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "A recuperação deste banco de dados falhou, então ele não tem insights. Exclua-o e inicie uma nova recuperação a partir do banco de dados de origem.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "Uma atualização offline do PostgreSQL está em andamento. Os insights voltam quando o banco de dados estiver Disponível.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "Este banco de dados está reiniciando. Os insights aparecem quando ele estiver Disponível.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "Armazenamento",

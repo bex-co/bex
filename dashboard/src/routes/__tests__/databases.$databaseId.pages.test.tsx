@@ -157,7 +157,8 @@ vi.mock("@/features/databases/components/connection-info-panel", () => ({
 vi.mock("@/features/databases/components/access-control-panel", () => ({
   AccessControlPanel: card("access-control"),
 }));
-// The console's marker carries the reason it holds SQL (w6/203).
+// The console's marker carries the reason it holds SQL (w6/203), and Insights'
+// the reason it reads nothing (w42-routine/005).
 vi.mock("@/features/databases/components/sql-console", () => ({
   SQLConsole: ({ blocked }: { blocked?: string | null }) => (
     <div data-card="sql-console" data-blocked={blocked ?? undefined} />
@@ -179,7 +180,9 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", () => ({
   },
 }));
 vi.mock("@/features/databases/components/insights-panel", () => ({
-  InsightsPanel: card("insights"),
+  InsightsPanel: ({ blocked }: { blocked?: string | null }) => (
+    <div data-card="insights" data-blocked={blocked ?? undefined} />
+  ),
 }));
 vi.mock("@/features/databases/components/database-plan-section", () => ({
   DatabasePlanSection: card("plan"),
@@ -631,6 +634,24 @@ describe("a failed recovery's Info page (w6/203)", () => {
     ).toBe("recoveryFailed");
     expect(screen.getByText("PostgreSQL 18 is available.")).toBeVisible();
   });
+
+  it.each([
+    ["config_restart", "restarting"],
+    ["available", undefined],
+  ])(
+    "tells Insights why a %s database answers nothing",
+    async (status, why) => {
+      db.status = status;
+      db.statusReasonCode = null;
+      await renderDatabasePages(ROUTES, "/databases/dpg-main/metrics");
+
+      await waitFor(() => expect(cards()).toEqual(["metrics", "insights"]));
+      expect(
+        document.querySelector<HTMLElement>("[data-card=insights]")!.dataset
+          .blocked,
+      ).toBe(why);
+    },
+  );
 
   it("lets an available database's console run", async () => {
     db.status = "available";

@@ -1964,9 +1964,42 @@ const koDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
+    message: "사용할 수 없음 — 이 데이터를 읽지 못했습니다.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
     message:
-      "사용할 수 없음 — 데이터베이스가 아직 프로비저닝 중일 수 있습니다.",
-    description: "Insights sub-section error state",
+      "이 데이터베이스는 일시 중지되었습니다. 인사이트를 보려면 재개하세요.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "이 데이터베이스는 아직 생성 중입니다. 사용 가능 상태가 되면 인사이트가 표시됩니다.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "이 데이터베이스는 아직 복구 중입니다. 사용 가능 상태가 되면 인사이트가 표시됩니다.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "이 데이터베이스는 복구에 실패하여 인사이트가 없습니다. 삭제한 후 원본 데이터베이스에서 새 복구를 시작하세요.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "오프라인 PostgreSQL 업그레이드가 실행 중입니다. 데이터베이스가 사용 가능 상태가 되면 인사이트가 다시 표시됩니다.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "이 데이터베이스는 다시 시작 중입니다. 사용 가능 상태가 되면 인사이트가 표시됩니다.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "스토리지",

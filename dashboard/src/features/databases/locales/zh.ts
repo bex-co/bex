@@ -1923,8 +1923,37 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
-    message: "不可用 — 数据库可能仍在配置中。",
-    description: "Insights sub-section error state",
+    message: "不可用 — 无法读取这些数据。",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
+    message: "此数据库已暂停。恢复后即可查看洞察。",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message: "此数据库仍在创建中。状态变为“可用”后将显示洞察。",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message: "此数据库仍在恢复中。状态变为“可用”后将显示洞察。",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "此数据库的恢复失败，没有洞察数据。请删除它，然后从源数据库重新发起恢复。",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message: "正在进行离线 PostgreSQL 升级。数据库恢复“可用”后将再次显示洞察。",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message: "此数据库正在重启。状态变为“可用”后将显示洞察。",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "存储",

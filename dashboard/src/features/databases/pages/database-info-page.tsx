@@ -8,7 +8,10 @@ import { DatabaseDangerActions } from "@/features/databases/components/database-
 import { DatastoreLogStreamSections } from "@/features/observability/components/datastore-log-stream-sections";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { useMovedAnchorRedirect } from "@/features/databases/lib/database-pages";
-import { deriveStatus, sqlConsoleBlock } from "@/features/databases/lib/status";
+import {
+  deriveStatus,
+  databaseQueryBlock,
+} from "@/features/databases/lib/status";
 import { ReadReplicaInfoPage } from "@/features/databases/pages/read-replica-info-page";
 
 const AccessControlPanel = lazy(() =>
@@ -101,7 +104,7 @@ function PrimaryInfoPage() {
             <SQLConsole
               key={`sql-${database.id}`}
               id={database.id}
-              blocked={sqlConsoleBlock(deriveStatus(database).key)}
+              blocked={databaseQueryBlock(deriveStatus(database).key)}
             />
           </Suspense>
         </DeferredMount>

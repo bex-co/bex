@@ -29,7 +29,7 @@ import {
   isReadOnlySQL,
   SQL_HISTORY_PREFIX,
 } from "@/features/databases/lib/sql";
-import type { SQLConsoleBlock } from "@/features/databases/lib/status";
+import type { DatabaseQueryBlock } from "@/features/databases/lib/status";
 
 const RESULT_PAGE_SIZE = 50;
 const HISTORY_LIMIT = 20;
@@ -40,7 +40,7 @@ const BLOCK_MESSAGE = {
   creating: "databases.sqlCreating",
   upgrading: "databases.sqlUpgrading",
   restarting: "databases.sqlRestarting",
-} as const satisfies Record<SQLConsoleBlock, string>;
+} as const satisfies Record<DatabaseQueryBlock, string>;
 
 /**
  * While `blocked` is set, Run, the keyboard shortcut and an already-open write
@@ -54,7 +54,7 @@ export function SQLConsole({
   blocked = null,
 }: {
   id: string;
-  blocked?: SQLConsoleBlock | null;
+  blocked?: DatabaseQueryBlock | null;
 }) {
   const { t } = useTranslations();
   const { execute, loading } = useExecuteDatabaseQuery(id);

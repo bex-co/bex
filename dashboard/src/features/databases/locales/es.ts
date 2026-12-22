@@ -2033,9 +2033,42 @@ const esDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
+    message: "No disponible: no se pudieron leer estos datos.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
     message:
-      "No disponible: puede que la base de datos aún se esté aprovisionando.",
-    description: "Insights sub-section error state",
+      "Esta base de datos está suspendida. Reanúdala para ver sus estadísticas.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "Esta base de datos aún se está creando. Las estadísticas aparecerán cuando esté Disponible.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "Esta base de datos aún se está recuperando. Las estadísticas aparecerán cuando esté Disponible.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "La recuperación de esta base de datos falló, así que no tiene estadísticas. Elimínala e inicia una nueva recuperación desde la base de datos de origen.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "Se está ejecutando una actualización de PostgreSQL sin conexión. Las estadísticas volverán cuando la base de datos esté Disponible.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "Esta base de datos se está reiniciando. Las estadísticas aparecerán cuando esté Disponible.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "Almacenamiento",

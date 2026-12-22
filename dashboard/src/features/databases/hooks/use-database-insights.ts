@@ -14,9 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useMemo } from "react";
-import { useQuery } from "@apollo/client/react";
+import { useEffect, useMemo } from "react";
+import { useApolloClient, useQuery } from "@apollo/client/react";
 import {
+  DatabaseDocument,
   DatabaseProcessesDocument,
   DatabaseTopQueriesDocument,
   DatabaseSizesDocument,
@@ -35,8 +36,16 @@ import {
  * All five queries run concurrently on mount; each has its own loading/error
  * state so a partial failure (e.g. pg_stat_statements not installed → empty
  * top-queries) doesn't block the others from rendering.
+ *
+ * `paused` holds the reads the database itself has to answer while it runs no
+ * queries; lifting it reads them at once. The declared parameters come from
+ * its spec, so they are read either way.
  */
-export function useDatabaseInsights(id: string) {
+export function useDatabaseInsights(
+  id: string,
+  { paused = false }: { paused?: boolean } = {},
+) {
+  const client = useApolloClient();
   // One cadence for every panel, so each tick's reads leave in one batch
   // (w36/m1148).
   const live = {
@@ -46,11 +55,37 @@ export function useDatabaseInsights(id: string) {
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   } as const;
-  const processes = useQuery(DatabaseProcessesDocument, live);
-  const topQueries = useQuery(DatabaseTopQueriesDocument, live);
-  const sizes = useQuery(DatabaseSizesDocument, live);
-  const tableScans = useQuery(DatabaseTableScansDocument, live);
-  const parameterOverrides = useQuery(DatabaseParameterOverridesDocument, live);
+  const answered = { ...live, skip: paused };
+  const processes = useQuery(DatabaseProcessesDocument, answered);
+  const topQueries = useQuery(DatabaseTopQueriesDocument, answered);
+  const sizes = useQuery(DatabaseSizesDocument, answered);
+  const tableScans = useQuery(DatabaseTableScansDocument, answered);
+  const parameterOverrides = useQuery(
+    DatabaseParameterOverridesDocument,
+    answered,
+  );
+
+  // A database suspended or restarted elsewhere refuses these reads before the
+  // page's own poll learns why, so a failure re-reads its status at once.
+  const failed = Boolean(
+    processes.error ??
+    topQueries.error ??
+    sizes.error ??
+    tableScans.error ??
+    parameterOverrides.error,
+  );
+  useEffect(() => {
+    if (!failed) return;
+    client
+      .query({
+        query: DatabaseDocument,
+        variables: { id },
+        fetchPolicy: "network-only",
+        errorPolicy: "all",
+      })
+      // The page's own read reports an outage.
+      .catch(() => {});
+  }, [client, failed, id]);
 
   // The DECLARED overrides (Database.spec.parameters) — read-only since
   // parameterOverrides was retired (w2/066); a database that declared some

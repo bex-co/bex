@@ -2045,8 +2045,42 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
-    message: "Недоступно: возможно, база данных ещё создаётся.",
-    description: "Insights sub-section error state",
+    message: "Недоступно: не удалось прочитать эти данные.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
+    message:
+      "Эта база данных приостановлена. Возобновите её, чтобы увидеть аналитику.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "Эта база данных ещё создаётся. Аналитика появится, когда она станет доступной.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "Эта база данных ещё восстанавливается. Аналитика появится, когда она станет доступной.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "Восстановление этой базы данных не удалось, поэтому аналитики нет. Удалите её и запустите новое восстановление из исходной базы данных.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "Выполняется офлайн-обновление PostgreSQL. Аналитика вернётся, когда база данных станет доступной.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "Эта база данных перезапускается. Аналитика появится, когда она станет доступной.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "Хранилище",

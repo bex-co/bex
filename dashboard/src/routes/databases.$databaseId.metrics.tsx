@@ -21,6 +21,10 @@ import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-databas
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import {
+  databaseQueryBlock,
+  deriveStatus,
+} from "@/features/databases/lib/status";
+import {
   readReplicaId,
   readReplicaPrimaryId,
 } from "@/features/databases/lib/read-replicas";
@@ -95,7 +99,10 @@ function RouteComponent() {
       <section id="insights" className="scroll-mt-6">
         <DeferredMount hashId="insights" minHeight={360}>
           <Suspense fallback={<CardSkeleton rows={4} />}>
-            <InsightsPanel id={database.id} />
+            <InsightsPanel
+              id={database.id}
+              blocked={databaseQueryBlock(deriveStatus(database).key)}
+            />
           </Suspense>
         </DeferredMount>
       </section>

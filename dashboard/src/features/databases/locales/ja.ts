@@ -1975,9 +1975,42 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
+    message: "利用できません — このデータを読み取れませんでした。",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
     message:
-      "利用できません — データベースがまだプロビジョニング中の可能性があります。",
-    description: "Insights sub-section error state",
+      "このデータベースは一時停止中です。インサイトを表示するには再開してください。",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "このデータベースはまだ作成中です。利用可能になるとインサイトが表示されます。",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "このデータベースはまだリカバリ中です。利用可能になるとインサイトが表示されます。",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "このデータベースはリカバリに失敗したため、インサイトはありません。削除してから、ソースデータベースで新しいリカバリを開始してください。",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "PostgreSQL のオフラインアップグレードを実行中です。データベースが利用可能になると、インサイトが再び表示されます。",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "このデータベースは再起動中です。利用可能になるとインサイトが表示されます。",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "ストレージ",

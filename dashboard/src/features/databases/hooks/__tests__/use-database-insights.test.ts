@@ -29,6 +29,7 @@ import { useDatabaseInsights } from "@/features/databases/hooks/use-database-ins
 const mockUseQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useQuery: (...args: unknown[]) => mockUseQuery(...args),
+  useApolloClient: () => ({}),
 }));
 
 describe("useDatabaseInsights parameter reads", () => {

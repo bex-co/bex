@@ -2022,9 +2022,42 @@ const deDatabases: Record<string, TranslationEntry> = {
     description: "Accessible label for the insights refresh button",
   },
   "databases.insightsUnavailable": {
+    message: "Nicht verfügbar – diese Daten konnten nicht gelesen werden.",
+    description:
+      "Insights sub-section error state: the read failed although the database should answer",
+  },
+  "databases.insightsSuspended": {
     message:
-      "Nicht verfügbar – die Datenbank wird möglicherweise noch bereitgestellt.",
-    description: "Insights sub-section error state",
+      "Diese Datenbank ist pausiert. Setze sie fort, um ihre Einblicke zu sehen.",
+    description: "Insights notice while the database is suspended",
+  },
+  "databases.insightsCreating": {
+    message:
+      "Diese Datenbank wird noch erstellt. Einblicke erscheinen, sobald sie verfügbar ist.",
+    description: "Insights notice while the database is being created",
+  },
+  "databases.insightsRecovering": {
+    message:
+      "Diese Datenbank wird noch wiederhergestellt. Einblicke erscheinen, sobald sie verfügbar ist.",
+    description:
+      "Insights notice while a point-in-time recovery restores its backup",
+  },
+  "databases.insightsRecoveryFailed": {
+    message:
+      "Die Wiederherstellung dieser Datenbank ist fehlgeschlagen, daher gibt es keine Einblicke. Lösche sie und starte eine neue Wiederherstellung aus der Quelldatenbank.",
+    description:
+      "Insights notice on a failed point-in-time recovery, which stays failed until it is deleted",
+  },
+  "databases.insightsUpgrading": {
+    message:
+      "Ein Offline-Upgrade von PostgreSQL läuft. Einblicke erscheinen wieder, sobald die Datenbank verfügbar ist.",
+    description: "Insights notice while the database is upgrading offline",
+  },
+  "databases.insightsRestarting": {
+    message:
+      "Diese Datenbank wird neu gestartet. Einblicke erscheinen, sobald sie verfügbar ist.",
+    description:
+      "Insights notice while the database is restarting, which includes a resume",
   },
   "databases.insightsSizeTitle": {
     message: "Speicher",
