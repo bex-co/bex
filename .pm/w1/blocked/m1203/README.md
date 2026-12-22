@@ -1,19 +1,19 @@
 # w1 · m1203 — A service's port is set only through `PORT` on REST, GraphQL and MCP too, as on Render
 
-**Worker:** worker1 **Goal:** no API surface takes an explicit port, every refusal says to set `PORT`, and a service that already has a configured port keeps serving on it. **Status:** todo
+**Worker:** worker1 **Goal:** no API surface takes an explicit port, every refusal says to set `PORT`, and a service that already has a configured port keeps serving on it. **Status:** blocked: t001–t004 and t006–t008 are done; the production check (t005) waits: pin must carry `1bbafa8467`
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Drill: a configured port keeps serving with no write, and `PORT` overrides it, for a native, a Docker private and a web image service | 45m | — |
-| [t002](t002.md) | REST, GraphQL and MCP refuse an explicit port with one named 400 | 1h15m | t001 |
-| [t003](t003.md) | Blueprint export of a configured-port service names `PORT`, and a reserved port can still be corrected | 45m | t002 |
-| [t004](t004.md) | Tool descriptions, the CLI's skills pack, three scripts and four records say `PORT` | 45m | t002, t003 |
+| [t001](done/t001.md) | Drill: a configured port keeps serving with no write, and `PORT` overrides it, for a native, a Docker private and a web image service — **DONE** | 45m | — |
+| [t002](done/t002.md) | REST, GraphQL and MCP refuse an explicit port with one named 400 — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Blueprint export of a configured-port service names `PORT`, and a reserved port can still be corrected — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Tool descriptions, the CLI's skills pack, three scripts and four records say `PORT` — **DONE** | 45m | t002, t003 |
 | [t005](t005.md) | Production check in `bex-canary` | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t004 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t004 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t005, t007, t008 |
 
 Total: **9 tasks, about 5h45m**.
@@ -35,8 +35,8 @@ Total: **9 tasks, about 5h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w1/291](../done/291.md), filed from [w1/m1128](../done/m1128/README.md) t005 (Render parity).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render's API and `render.yaml` have no port field; a service sets `PORT` ([render.com/docs/web-services](https://render.com/docs/web-services)).
+- **Source:** promoted from inbox note [w1/291](../../done/291.md), filed from [w1/m1128](../../done/m1128/README.md) t005 (Render parity).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render's API and `render.yaml` have no port field; a service sets `PORT` ([render.com/docs/web-services](https://render.com/docs/web-services)).
 - **Expected outcome:** one way to set a port on every surface, and one unsigned divergence fewer in ADR018.
 - **Why now:** the dashboard stopped sending a port in w1/m1128, so the API fields are the last writers. Each new configured-port service is one more to keep compatible.
 - **Render parity included:** three API surfaces change what they accept.
