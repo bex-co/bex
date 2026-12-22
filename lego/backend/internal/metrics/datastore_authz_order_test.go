@@ -63,7 +63,7 @@ func TestDatastoreAndFilterMetricsAuthorizeBeforeArgValidation(t *testing.T) {
 		"/v1/metrics/active-connections?project=prj-x&resolutionSeconds=",
 		"/v1/metrics/filters/application?project=prj-x&startTime=bogus",
 		"/v1/metrics/filters/http?project=prj-x&resolutionSeconds=1",
-		"/v1/metrics/filters/path?project=prj-x&startTime=bogus",
+		"/v1/metrics/filters/path?project=prj-x&statusCode=bogus",
 	}
 
 	for _, path := range badArgPaths {

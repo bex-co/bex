@@ -137,17 +137,14 @@ var renderCommaListQueryCompatibility = map[string][]string{
 	"list-events": {"type"},
 }
 
-// renderRestoredQueryCompatibility names query parameters Render's 2026-12-14
-// document dropped from an operation (round 14, w2/m1156): list-path-filter-values
-// lost startTime, endTime and resolutionSeconds, which its siblings
-// list-application-filter-values and list-http-filter-values kept, and its
-// description now says it reads "the most recent 5000 log lines". Nothing in
-// Render's changelog, SDKs or CLI says the window is retired, and an old
-// client still sends it, so bex keeps accepting all three until a live read
-// shows Render refusing them. Each is copied from /metrics/cpu's path-level
-// parameters.
-var renderRestoredQueryCompatibility = map[string][]string{
-	"list-path-filter-values": {"startTime", "endTime", "resolutionSeconds"},
+// renderLiveQueryRefusals names query parameters the pinned document declares
+// on an operation that Render's live API refuses as undeclared. Unlike the
+// compatibility maps, it narrows the document, and only to what a dated live
+// read of Render showed. list-http-filter-values takes `service` and answers
+// `resource` with 400 "invalid filter parameter: resource is not a valid
+// field" (w6/327, read 2026-12-22), though its siblings take both.
+var renderLiveQueryRefusals = map[string][]string{
+	"list-http-filter-values": {"resource"},
 }
 
 var renderOptionalParameterCompatibility = map[string][]string{
@@ -180,11 +177,12 @@ var renderOptionalParameterCompatibility = map[string][]string{
 //
 // Every override here must be a strict SUPERSET of the pattern it replaces —
 // enforced by TestRenderPathParameterOverridesOnlyWiden. That is the invariant
-// the whole file already keeps (each of the other three maps only relaxes),
-// and it is what makes this a compatibility concession rather than a quiet
-// narrowing of Render's contract: a client holding a real Render-shaped id
-// still gets it through the gate and gets an honest 404 from the store, not a
-// syntax error about an id shape Render itself documents.
+// every compatibility map in this file keeps (each of the others only
+// relaxes; renderLiveQueryRefusals is not one), and it is what makes this a
+// compatibility concession rather than a quiet narrowing of Render's contract:
+// a client holding a real Render-shaped id still gets it through the gate and
+// gets an honest 404 from the store, not a syntax error about an id shape
+// Render itself documents.
 var renderPathParameterPatternCompatibility = map[string]map[string]string{
 	"retrieve-blueprint":   {"blueprintId": renderBlueprintIDPattern},
 	"update-blueprint":     {"blueprintId": renderBlueprintIDPattern},
@@ -602,33 +600,25 @@ func (c *renderOpenAPIContract) joinExplodeFalseQuery(route *routers.Route, vali
 	}
 }
 
-// restoreQueryParameters adds to a path item each named query parameter it lacks,
-// taking the declaration from /metrics/cpu's path-level parameters.
-func restoreQueryParameters(doc *openapi3.T, item *openapi3.PathItem, names []string) {
-	source := doc.Paths.Find("/metrics/cpu")
-	if source == nil {
+// dropQueryParameters removes each named query parameter from an operation and
+// its path item, so the strict query gate refuses it as undeclared. The slices
+// are cloned first: their refs are components other operations share.
+func dropQueryParameters(item *openapi3.PathItem, operation *openapi3.Operation, names []string) {
+	if len(names) == 0 {
 		return
 	}
-	for _, name := range names {
-		has := func(refs openapi3.Parameters) int {
-			return slices.IndexFunc(refs, func(p *openapi3.ParameterRef) bool {
-				return p != nil && p.Value != nil && p.Value.In == openapi3.ParameterInQuery && p.Value.Name == name
-			})
-		}
-		if has(item.Parameters) >= 0 {
-			continue
-		}
-		if i := has(source.Parameters); i >= 0 {
-			item.Parameters = append(item.Parameters, source.Parameters[i])
-		}
+	named := func(p *openapi3.ParameterRef) bool {
+		return p != nil && p.Value != nil && p.Value.In == openapi3.ParameterInQuery && slices.Contains(names, p.Value.Name)
 	}
+	item.Parameters = slices.DeleteFunc(slices.Clone(item.Parameters), named)
+	operation.Parameters = slices.DeleteFunc(slices.Clone(operation.Parameters), named)
 }
 
 func applyRenderCompatibility(doc *openapi3.T) {
 	for _, item := range doc.Paths.Map() {
 		for _, operation := range item.Operations() {
 			operationID := compatOperationID(operation.OperationID)
-			restoreQueryParameters(doc, item, renderRestoredQueryCompatibility[operationID])
+			dropQueryParameters(item, operation, renderLiveQueryRefusals[operationID])
 			optional := renderOptionalParameterCompatibility[operationID]
 			patterns := renderPathParameterPatternCompatibility[operationID]
 			commaLists := renderCommaListQueryCompatibility[operationID]
@@ -1089,7 +1079,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
-		core.WriteErrStatus(w, http.StatusBadRequest, unsupportedQueryMessage(unknown, route.Operation.OperationID))
+		core.WriteErrStatus(w, http.StatusBadRequest, unsupportedQueryMessage(unknown, route))
 		return
 	}
 	operationID := compatOperationID(route.Operation.OperationID)
@@ -1305,14 +1295,20 @@ const (
 // unsupportedQueryMessage names the undeclared query parameters. The names are
 // caller-supplied, so each is truncated and %q-quoted (escaping control
 // characters), and only the first few are listed.
-func unsupportedQueryMessage(unknown []string, operationID string) string {
+//
+// A /metrics read answers Render's own sentence instead, which names one
+// parameter bare: every /metrics path Render serves says "invalid filter
+// parameter: foo is not a valid field" (w6/327, read 2026-12-22). With several,
+// Render names one at random; bex names the first in sorted order.
+func unsupportedQueryMessage(unknown []string, route *routers.Route) string {
+	if strings.HasPrefix(route.Path, "/metrics/") {
+		quoted := quoteQueryName(unknown[0])
+		return fmt.Sprintf("invalid filter parameter: %s is not a valid field", quoted[1:len(quoted)-1])
+	}
 	named := unknown[:min(len(unknown), maxNamedUnknownQuery)]
 	quoted := make([]string, 0, len(named))
 	for _, name := range named {
-		if len(name) > maxUnknownQueryNameLen {
-			name = strings.ToValidUTF8(name[:maxUnknownQueryNameLen], "") + "…"
-		}
-		quoted = append(quoted, fmt.Sprintf("%q", name))
+		quoted = append(quoted, quoteQueryName(name))
 	}
 	list := strings.Join(quoted, ", ")
 	if extra := len(unknown) - len(quoted); extra > 0 {
@@ -1322,7 +1318,15 @@ func unsupportedQueryMessage(unknown []string, operationID string) string {
 	if len(unknown) > 1 {
 		noun = "parameters"
 	}
-	return fmt.Sprintf("unsupported query %s %s for %s", noun, list, operationID)
+	return fmt.Sprintf("unsupported query %s %s for %s", noun, list, route.Operation.OperationID)
+}
+
+// quoteQueryName truncates a caller-supplied parameter name and %q-quotes it.
+func quoteQueryName(name string) string {
+	if len(name) > maxUnknownQueryNameLen {
+		name = strings.ToValidUTF8(name[:maxUnknownQueryNameLen], "") + "…"
+	}
+	return fmt.Sprintf("%q", name)
 }
 
 // renderValidationErrorCodes names the machine code a refused value of a

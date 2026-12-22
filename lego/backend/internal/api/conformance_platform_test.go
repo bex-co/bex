@@ -1142,8 +1142,8 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 		conformDo(t, h, http.MethodGet, "/v1/metrics/"+path+"?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	}
 	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/application?resource="+webID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
-	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/http?resource="+webID+"&startTime="+start+"&endTime="+end+"&host=metrics-web.onbex.co&statusCode=200", "", http.StatusOK)
-	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/path?resource="+webID+"&startTime="+start+"&endTime="+end+"&host=metrics-web.onbex.co&statusCode=200&path=/api/*", "", http.StatusOK)
+	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/http?service="+webID+"&startTime="+start+"&endTime="+end+"&host=metrics-web.onbex.co&statusCode=200", "", http.StatusOK)
+	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/path?resource="+webID+"&host=metrics-web.onbex.co&statusCode=200&path=/api/*", "", http.StatusOK)
 }
 
 type conformNonceStore struct{}

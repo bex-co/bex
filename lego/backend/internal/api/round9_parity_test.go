@@ -342,7 +342,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 		"/v1/metrics/replication-lag?project=" + prjID,
 		"/v1/metrics/filters/application?project=" + prjID + "&startTime=" + start + "&endTime=" + end,
 		"/v1/metrics/filters/http?project=" + prjID + "&startTime=" + start + "&endTime=" + end,
-		"/v1/metrics/filters/path?project=" + prjID + "&startTime=" + start + "&endTime=" + end,
+		"/v1/metrics/filters/path?project=" + prjID,
 	} {
 		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
 	}

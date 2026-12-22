@@ -168,7 +168,7 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		"/v1/metrics/active-connections?resource=" + missingKV + "&startTime=bogus",
 		"/v1/metrics/filters/application?resource=" + missingSrv + "&startTime=bogus",
 		"/v1/metrics/filters/http?resource=" + missingSrv + "&resolutionSeconds=1",
-		"/v1/metrics/filters/path?resource=" + missingSrv + "&startTime=bogus",
+		"/v1/metrics/filters/path?resource=" + missingSrv + "&statusCode=bogus",
 		"/v1/metrics/bandwidth-sources?resource=" + missingSrv + "&startTime=bogus",
 		"/v1/metrics/bandwidth-sources?resource=" + missingSrv + "&startTime=2020-01-01T00:00:00Z",
 	}
@@ -187,7 +187,7 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		"/v1/metrics/disk?resource=" + ownPG + "&kind=bogus&startTime=bogus",
 		"/v1/metrics/filters/application?resource=" + ownSrv + "&startTime=bogus",
 		"/v1/metrics/filters/http?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/filters/path?resource=" + ownSrv + "&startTime=bogus",
+		"/v1/metrics/filters/path?resource=" + ownSrv + "&statusCode=bogus",
 		"/v1/metrics/bandwidth-sources?resource=" + ownSrv + "&startTime=bogus",
 		"/v1/metrics/cpu?project=prj-x&region=mars&startTime=bogus",
 	}
@@ -337,7 +337,7 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		"/v1/metrics/active-connections?resource=" + ownPG + "&startTime=bogus",
 		"/v1/metrics/filters/application?resource=" + ownSrv + "&startTime=bogus",
 		"/v1/metrics/filters/http?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/filters/path?resource=" + ownSrv + "&startTime=bogus",
+		"/v1/metrics/filters/path?resource=" + ownSrv + "&statusCode=bogus",
 		"/v1/metrics/bandwidth-sources?resource=" + ownSrv + "&startTime=bogus",
 		"/v1/metrics/cpu?project=prj-x&region=mars",
 	} {

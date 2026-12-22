@@ -101,6 +101,26 @@ func TestOmittedStartOpensAnHourBeforeNow(t *testing.T) {
 	}
 }
 
+// Render's filters/path takes no window (its REST gate refuses startTime,
+// endTime and resolutionSeconds, w6/327), so its read covers the hour before
+// now.
+func TestRESTPathFiltersReadTheHourBeforeNow(t *testing.T) {
+	now := fixedClock()
+	var got PathFilterSuggestionsRequest
+	svc := newService(nil, nil, sampleApp("web"))
+	svc.PathFilterSuggestionsSource = func(_ context.Context, req PathFilterSuggestionsRequest) ([]string, error) {
+		got = req
+		return []string{"/api/*"}, nil
+	}
+	rec := serveREST(svc, "/v1/metrics/filters/path?resource=web")
+	if rec.Code != http.StatusOK || rec.Body.String() != `["/api/*"]`+"\n" {
+		t.Fatalf("filters/path = %d %q, want 200 [\"/api/*\"]", rec.Code, rec.Body.String())
+	}
+	if !got.Start.Equal(now.Add(-defaultMetricSpan)) || !got.End.Equal(now) {
+		t.Errorf("filters/path read [%s, %s], want [%s, %s]", got.Start, got.End, now.Add(-defaultMetricSpan), now)
+	}
+}
+
 // An empty or inverted window, as asked or once the omitted bounds are
 // filled, is Render's 400 "end time must be after start time" on every
 // /metrics read, the floor of bandwidth-sources included (w6/316).

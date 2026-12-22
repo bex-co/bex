@@ -61,7 +61,7 @@ func TestAFailedRouterLookupAnswersWithoutItsText(t *testing.T) {
 	for _, path := range []string{
 		"/v1/metrics/bandwidth?resource=web",
 		"/v1/metrics/http-requests?resource=site",
-		"/v1/metrics/filters/http?resource=site",
+		"/v1/metrics/filters/http?service=site",
 	} {
 		internalError.onREST(t, h, http.MethodGet, path, "")
 	}

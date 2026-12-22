@@ -636,8 +636,8 @@ func TestMetricsPercentageQueryThroughComposedServer(t *testing.T) {
 		}
 	}
 	w := do(t, h, http.MethodGet, "/v1/metrics/cpu?resource=srv-x&bogusParam=1", testToken, "")
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported query parameter") {
-		t.Fatalf("unknown param = %d, want 400 unsupported query parameter: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid filter parameter: bogusParam is not a valid field") {
+		t.Fatalf("unknown param = %d, want 400 invalid filter parameter: %s", w.Code, w.Body.String())
 	}
 }
 

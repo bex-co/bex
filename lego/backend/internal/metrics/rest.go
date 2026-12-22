@@ -360,8 +360,11 @@ func (s *Service) applicationFilters(w http.ResponseWriter, r *http.Request) {
 }
 
 // httpFilters is Render's "List queryable status codes and host values",
-// honoring repeatable resource/service, project/environment/region,
-// startTime/endTime, and host/statusCode cross-filtering (w34/m588, w4/m596).
+// honoring repeatable service, project/environment/region, startTime/endTime,
+// and host/statusCode cross-filtering (w34/m588, w4/m596). Render's live API
+// refuses `resource` here, and so does the REST gate (renderLiveQueryRefusals,
+// w6/327). Render lists the two filters in either order from one request to
+// the next; bex always answers statusCode first.
 func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	values, ok := s.filterValues(w, r, true, nonEmptyValues(v["host"]), nonEmptyValues(v["statusCode"]), filterFieldStatusCode, filterFieldHost)
@@ -378,12 +381,14 @@ func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
 // returns deduplicated, bounded path suggestions derived from the most recent
 // 5,000 matching Traefik access-log lines in Loki across one or more
 // authorized resources or a project/environment scope (w34/m587, w4/m596).
-// Empty results always serialize as [].
+// Empty results always serialize as []. It takes no window: Render's live API
+// refuses startTime, endTime and resolutionSeconds here, and so does the REST
+// gate (w6/327), so the read covers the default hour before now.
 func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) before the time window is
-	// judged, like metricQuery: an unauthorized caller reads 403/404,
-	// never a 400 naming which argument was wrong.
+	// The scope resolves (and authorizes) before the filters are judged,
+	// like metricQuery: an unauthorized caller reads 403/404, never a 400
+	// naming which argument was wrong.
 	scopeReq := metricScopeFromQuery(v)
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(true))
 	if err != nil {
@@ -398,11 +403,6 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	start, end, _, err := parseTimeWindow(v)
-	if err != nil {
-		core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	resources := resolved.IDs
 	if resolved.Scoped && len(scopeReq.Resources) == 0 {
 		if resources, err = s.readableMetricResourceIDs(r.Context(), resolved.Resources); err != nil {
@@ -412,8 +412,6 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	}
 	q := PathFilterSuggestionsQuery{
 		Apps:        resources,
-		Start:       start,
-		End:         end,
 		Hosts:       nonEmptyValues(v["host"]),
 		StatusCodes: nonEmptyValues(v["statusCode"]),
 		Paths:       nonEmptyValues(v["path"]),

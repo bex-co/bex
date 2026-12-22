@@ -494,7 +494,7 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 		"/v1/metrics/disk-usage?" + twoRegions,
 		"/v1/metrics/bandwidth-sources?" + twoRegions,
 		"/v1/metrics/filters/application?" + twoRegions,
-		"/v1/metrics/filters/path?" + twoRegions,
+		"/v1/metrics/filters/path?resource=" + oregonID + "&resource=" + frankfurtID,
 		"/v1/logs?" + oneRegion,
 		"/v1/logs/values?label=instance&" + oneRegion,
 		"/v1/metrics/cpu?" + oneRegion,
@@ -714,7 +714,7 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 		"/v1/metrics/http-requests?project=" + prjID + window,
 		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt" + window,
 		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt&resource=" + staticID + window,
-		"/v1/metrics/filters/path?project=" + prjID + window,
+		"/v1/metrics/filters/path?project=" + prjID,
 	} {
 		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
 	}
@@ -726,7 +726,7 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 		"/v1/metrics/http-requests?" + named(staticID, frankfurtID),
 		"/v1/metrics/disk-usage?" + named(staticID, frankfurtID),
 		"/v1/metrics/filters/application?" + named(staticID, frankfurtID),
-		"/v1/metrics/filters/path?" + named(staticID, frankfurtID),
+		"/v1/metrics/filters/path?resource=" + staticID + "&resource=" + frankfurtID,
 		"/v1/logs?" + named(imageBDSID, frankfurtID),
 		"/v1/logs/values?label=instance&" + named(imageBDSID, frankfurtID),
 	} {

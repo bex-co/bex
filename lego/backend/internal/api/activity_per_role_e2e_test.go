@@ -248,7 +248,7 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			"GET /v1/metrics/cpu":          rest(id, http.MethodGet, "/v1/metrics/cpu?resource="+web, ""),
 			"GET /v1/metrics/cpu project":  rest(id, http.MethodGet, "/v1/metrics/cpu?project="+project.ID, ""),
 			"GET /v1/metrics/disk-usage":   rest(id, http.MethodGet, "/v1/metrics/disk-usage?resource="+dbID, ""),
-			"GET /v1/metrics/filters/http": rest(id, http.MethodGet, "/v1/metrics/filters/http?resource="+web, ""),
+			"GET /v1/metrics/filters/http": rest(id, http.MethodGet, "/v1/metrics/filters/http?service="+web, ""),
 			"GET cron runs":                rest(id, http.MethodGet, "/v1/cron-jobs/"+cron.Service.ID+"/runs", ""),
 		}
 		gqlReads := map[string]map[string]any{

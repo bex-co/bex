@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -84,17 +85,17 @@ var renderMetricsParamVerdicts = map[string]map[string]string{
 		"resource":          metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
 	},
+	// Render's live API refuses `resource` here though its document declares
+	// it (renderLiveQueryRefusals, w6/327), so the walk names the service.
 	"/metrics/filters/http": {
 		"startTime": metricsParamServed, "endTime": metricsParamServed,
 		"resolutionSeconds": "ignored: HTTP filter discovery reads label values and access-log streams over the window rather than stepped buckets",
-		"resource":          metricsParamServed, "service": metricsParamServed,
-		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
+		"service":           metricsParamServed,
+		"project":           metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
 		"host": metricsParamServed, "statusCode": metricsParamServed,
 	},
 	"/metrics/filters/path": {
-		"startTime": metricsParamServed, "endTime": metricsParamServed,
-		"resolutionSeconds": "ignored: path suggestions scan raw access-log lines rather than stepped buckets",
-		"resource":          metricsParamServed, "service": metricsParamServed,
+		"resource": metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
 		"host": metricsParamServed, "statusCode": metricsParamServed, "path": metricsParamServed,
 	},
@@ -138,6 +139,16 @@ var renderMetricsDatastorePaths = map[string]bool{
 	"/metrics/postgres-replication-slot-retained-wal":   true,
 	"/metrics/postgres-transaction-id-exhaustion":       true,
 	"/metrics/postgres-transaction-id-exhaustion-limit": true,
+}
+
+// renderMetricsScope is the parameter a walk names its sample resource with:
+// `resource`, or `service` where the operation takes only that (filters/http,
+// renderLiveQueryRefusals).
+func renderMetricsScope(item *openapi3.PathItem) string {
+	if item.Parameters.GetByInAndName("query", "resource") == nil && item.Get.Parameters.GetByInAndName("query", "resource") == nil {
+		return "service"
+	}
+	return "resource"
 }
 
 func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
@@ -198,12 +209,12 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 		if renderMetricsDatastorePaths[path] {
 			resource = "dpg-c185th5c2rvvnhbfiltg"
 		}
+		scope := renderMetricsScope(item)
 		for name := range specParams {
-			q := url.Values{"resource": {resource}}
+			q := url.Values{scope: {resource}}
 			switch name {
-			case "resource":
-			case "service":
-				q = url.Values{"service": {resource}}
+			case "resource", "service":
+				q = url.Values{name: {resource}}
 			case "project":
 				q = url.Values{"project": {renderMetricsParamSamples["project"]}}
 			case "environment":
@@ -219,7 +230,7 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 			if rec.Code == http.StatusNotFound && strings.HasPrefix(body, "404 page not found") {
 				t.Errorf("GET %s = bare 404", target)
 			}
-			if strings.Contains(body, "unsupported query parameter") {
+			if strings.Contains(body, "is not a valid field") {
 				t.Errorf("GET %s refused Render's documented %q as unsupported", target, name)
 			}
 			// The verdict must match what the server does. The sample resource does
@@ -234,6 +245,56 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 			case refusal:
 				t.Errorf("GET %s = %d %s, but %q is recorded as %q", target, rec.Code, body, name, verdict)
 			}
+		}
+	}
+}
+
+// w6/327: what Render's live filter reads refuse, read 2026-12-22 on the
+// reference account's running web service. filters/path takes no window,
+// filters/http takes `service` and not `resource`, and every /metrics read
+// answers a parameter it does not take with one sentence naming it.
+func TestRenderMetricsFilterReadsRefuseWhatRenderRefuses(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	const srv = "srv-c185th5c2rvvnhbfiltg"
+	window := "&startTime=2026-12-22T14:00:00Z&endTime=2026-12-22T15:00:00Z"
+
+	for _, tc := range []struct{ query, named string }{
+		{"/metrics/filters/path?resource=" + srv + "&startTime=2026-12-22T14:00:00Z", "startTime"},
+		{"/metrics/filters/path?resource=" + srv + "&endTime=2026-12-22T15:00:00Z", "endTime"},
+		{"/metrics/filters/path?service=" + srv + "&resolutionSeconds=60", "resolutionSeconds"},
+		{"/metrics/filters/http?resource=" + srv, "resource"},
+		{"/metrics/filters/http?service=" + srv + "&resource=" + srv, "resource"},
+		{"/metrics/filters/http?service=" + srv + "&path=/x", "path"},
+		{"/metrics/filters/application?resource=" + srv + "&host=x.example.com", "host"},
+		{"/metrics/cpu?resource=" + srv + "&foo=bar", "foo"},
+		// Render names one of several at random; bex names the first in order.
+		{"/metrics/filters/path?resource=" + srv + "&zzz=1&foo=bar&aaa=2" + window, "aaa"},
+		// A caller's name is escaped, never written raw into the message.
+		{"/metrics/cpu?resource=" + srv + "&bad%0Aname=1", `bad\nname`},
+	} {
+		rec := do(t, h, http.MethodGet, "/v1"+tc.query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if want := "invalid filter parameter: " + tc.named + " is not a valid field"; rec.Code != http.StatusBadRequest || body.Message != want {
+			t.Errorf("GET %s = %d %s, want 400 %q", tc.query, rec.Code, rec.Body, want)
+		}
+	}
+
+	// What Render takes clears the gate and reaches the read, whose sample
+	// service does not exist.
+	for _, query := range []string{
+		"/metrics/filters/path?resource=" + srv + "&host=web.onbex.co&statusCode=200&path=/qa",
+		"/metrics/filters/path?service=" + srv,
+		"/metrics/filters/http?service=" + srv + window + "&resolutionSeconds=60&host=web.onbex.co&statusCode=200",
+		"/metrics/filters/application?resource=" + srv + window,
+		"/metrics/filters/application?service=" + srv,
+	} {
+		if rec := do(t, h, http.MethodGet, "/v1"+query, testToken, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d %s, want the read's 404", query, rec.Code, rec.Body)
 		}
 	}
 }
@@ -270,7 +331,7 @@ func TestRenderMetricsResolutionSecondsIsANumber(t *testing.T) {
 			resource = "dpg-c185th5c2rvvnhbfiltg"
 		}
 		for _, value := range []string{"60.0", "1e2", "90.5", "abc", "29"} {
-			target := "/v1" + path + "?" + url.Values{"resource": {resource}, "resolutionSeconds": {value}}.Encode()
+			target := "/v1" + path + "?" + url.Values{renderMetricsScope(item): {resource}, "resolutionSeconds": {value}}.Encode()
 			rec := do(t, h, http.MethodGet, target, testToken, "")
 			body := rec.Body.String()
 			if strings.Contains(body, "strconv") {
