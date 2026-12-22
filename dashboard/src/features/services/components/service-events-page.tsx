@@ -91,7 +91,9 @@ import {
   restartExitKey,
 } from "@/features/services/lib/event-reason";
 import { formatInstanceMemory } from "@/features/services/lib/instance-type";
+import { DeployCancelText } from "@/features/deploys/components/deploy-cancel-text";
 import { DeployFailureReason } from "@/features/deploys/components/deploy-failure-reason";
+import { toDeployUser } from "@/features/deploys/hooks/use-deploy";
 import { toDeployReasonTemplate } from "@/features/deploys/lib/deploy-reason";
 import {
   useServiceEvents,
@@ -599,8 +601,15 @@ function EventRow({
   const commitMessage = details?.commitMessage || null;
   const startedAt = details?.startedAt || null;
   const finishedAt = details?.finishedAt || null;
+  // The deploy, or the step of it, that this row says was canceled.
+  const canceled = status === "canceled" || factStatus === "canceled";
+  // A canceled row's cancel text already says a newer deploy replaced it
+  // (w3-routine/266); without one, only the code says so.
   const reasonCode =
-    type === "job_run_ended" && factStatus !== "failed"
+    (type === "job_run_ended" && factStatus !== "failed") ||
+    (canceled &&
+      details?.reasonCode === "superseded" &&
+      Boolean(details.cancelReason))
       ? null
       : details?.reasonCode || null;
   const memoryLimit = details?.memoryLimit || null;
@@ -742,11 +751,25 @@ function EventRow({
           reason={details?.failureReason}
           template={toDeployReasonTemplate(details?.failureReasonTemplate)}
         />
-        <DeployFailureReason
-          reason={details?.cancelReason}
-          template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
-          tone="neutral"
-        />
+        {/* Who or what canceled it, in the Deploys rows' words
+            (w3-routine/266). A step that was not canceled itself ("Build
+            started") carries its deploy's reason too, and keeps it plain. */}
+        {canceled ? (
+          <DeployCancelText
+            serviceId={serviceId}
+            base={base}
+            canceledBy={toDeployUser(details?.reason?.canceledBy)}
+            viaApi={details?.reason?.canceledWithApiKey ?? false}
+            reason={details?.cancelReason ?? ""}
+            template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
+          />
+        ) : (
+          <DeployFailureReason
+            reason={details?.cancelReason}
+            template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
+            tone="neutral"
+          />
+        )}
         {/* w4/m112: the same stall_reason column the deploy detail page
             reads, so the feed and that page cannot disagree about why an
             open rollout is stuck. deploy_started rows only — the server

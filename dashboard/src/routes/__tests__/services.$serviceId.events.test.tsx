@@ -2757,10 +2757,10 @@ describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () =
   });
 });
 
-// w37/024: only a superseded deploy_ended carries reasonCode "superseded"
-// ("A newer deploy replaced this deploy."). Every other cancel reason the
-// deploy code writes omits reasonCode so its row displays its own cancel
-// reason without claiming a newer deploy replaced it.
+// w37/024: only a superseded deploy_ended carries reasonCode "superseded".
+// Its row says so once, in the Deploys rows' words (w3-routine/266). Every
+// other cancel reason the deploy code writes omits reasonCode, and its row
+// displays its own cancel reason without claiming a newer deploy replaced it.
 describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", () => {
   const SUPERSEDED_COPY = "A newer deploy replaced this deploy.";
 
@@ -2779,16 +2779,18 @@ describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", (
       "Superseded by a newer release",
       "superseded_by_newer_release",
       [] as Array<{ name: string; value: string }>,
+      "Canceled when a newer deploy started",
     ],
     [
       "superseded by deploy id",
       "Superseded by dep-newer01",
       "superseded_by",
       [{ name: "deploy", value: "dep-newer01" }],
+      "Canceled when dep-newer01 started",
     ],
   ])(
-    "renders the superseded sentence for %s",
-    async (_, cancelReason, code, params) => {
+    "says once that a newer deploy replaced this one for %s",
+    async (_, cancelReason, code, params, sentence) => {
       feed(
         row("sup", "deploy_ended", 10, {
           deployId: "dep-sup",
@@ -2799,10 +2801,76 @@ describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", (
         }),
       );
 
-      expect(await screen.findByText(cancelReason)).toBeInTheDocument();
-      expect(screen.getByText(SUPERSEDED_COPY)).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          (_text, el) => el?.tagName === "P" && el.textContent === sentence,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(cancelReason)).not.toBeInTheDocument();
+      expect(screen.queryByText(SUPERSEDED_COPY)).not.toBeInTheDocument();
     },
   );
+
+  it("links the deploy that replaced this one", async () => {
+    feed(
+      row("sup", "deploy_ended", 10, {
+        deployId: "dep-sup",
+        deployStatus: "canceled",
+        cancelReason: "Superseded by dep-newer01",
+        cancelReasonTemplate: {
+          code: "superseded_by",
+          params: [{ name: "deploy", value: "dep-newer01" }],
+          remainder: "",
+          parts: [],
+        },
+        reasonCode: "superseded",
+      }),
+    );
+
+    expect(
+      await screen.findByRole("link", { name: "dep-newer01" }),
+    ).toHaveAttribute("href", "/services/app/deploys/dep-newer01");
+  });
+
+  // A build carries its deploy's cancel reason beside its own code.
+  it.each([
+    ["canceled", "Canceled when dep-newer01 started"],
+    ["succeeded", "Superseded by dep-newer01"],
+  ])("words a %s build's superseded deploy once", async (status, sentence) => {
+    feed(
+      row("build", "build_ended", 10, {
+        deployId: "dep-sup",
+        status,
+        cancelReason: "Superseded by dep-newer01",
+        cancelReasonTemplate: {
+          code: "superseded_by",
+          params: [{ name: "deploy", value: "dep-newer01" }],
+          remainder: "",
+          parts: [],
+        },
+        reasonCode: status === "canceled" ? "superseded" : "",
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        (_text, el) => el?.tagName === "P" && el.textContent === sentence,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SUPERSEDED_COPY)).not.toBeInTheDocument();
+  });
+
+  it("keeps the superseded sentence on a build with no cancel reason", async () => {
+    feed(
+      row("build", "build_ended", 10, {
+        deployId: "dep-sup",
+        status: "canceled",
+        reasonCode: "superseded",
+      }),
+    );
+
+    expect(await screen.findByText(SUPERSEDED_COPY)).toBeInTheDocument();
+  });
 
   it.each([
     ["user cancel", "", null],
@@ -2934,4 +3002,79 @@ describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", (
       expect(screen.queryByText(SUPERSEDED_COPY)).not.toBeInTheDocument();
     },
   );
+});
+
+// w3-routine/266: the row names who canceled the deploy, as the Deploys rows do.
+describe("ServiceEventsPage — who canceled a deploy (w3-routine/266)", () => {
+  function canceledFeed(reason: Record<string, unknown>) {
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          row("cancel", "deploy_ended", 10, {
+            deployId: "dep-cancel",
+            deployStatus: "canceled",
+            cancelReason: "",
+            cancelReasonTemplate: null,
+            reasonCode: "",
+            reason: {
+              canceledBy: null,
+              canceledWithApiKey: false,
+              newDeploy: null,
+              ...reason,
+            },
+          }),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    return renderEvents("app", "dev@example.com");
+  }
+  const person = (email: string) => ({
+    id: "usr-1",
+    email,
+    avatarDownload: null,
+  });
+
+  it.each([
+    [false, "Canceled by you"],
+    [true, "Canceled by you via API"],
+  ])(
+    "calls the viewer you (API key: %s), beside the ban icon",
+    async (canceledWithApiKey, sentence) => {
+      const { container } = canceledFeed({
+        canceledBy: person("dev@example.com"),
+        canceledWithApiKey,
+      });
+
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      expect(container.querySelector(".lucide-ban")).toBeInTheDocument();
+      expect(
+        container.querySelector(".lucide-circle-check"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    [false, /^Canceled by .*sam@example\.com$/],
+    [true, /^Canceled by .*sam@example\.com via API$/],
+  ])(
+    "names another member by email (API key: %s)",
+    async (canceledWithApiKey, sentence) => {
+      canceledFeed({
+        canceledBy: person("sam@example.com"),
+        canceledWithApiKey,
+      });
+
+      const user = await screen.findByTestId("deploy-canceled-by-user");
+      expect(user.closest("p")).toHaveTextContent(sentence);
+    },
+  );
+
+  it("adds no sentence for a cancel that names nobody", async () => {
+    canceledFeed({});
+
+    expect(await screen.findByText("Deploy ended")).toBeInTheDocument();
+    expect(screen.queryByText(/^Canceled (by|when)/)).not.toBeInTheDocument();
+  });
 });

@@ -2,13 +2,15 @@
 // its icon-chip colour and its badge variant. Pure functions, no JSX — kept out
 // of event-icon.tsx so the component file exports only a component.
 
+import { isFailedDeployStatus } from "@/features/deploys/lib/deploy-status";
+
 export function eventIconClass(
   type: string,
   status: string,
   factStatus: string,
 ): string {
   if (
-    status === "update_failed" ||
+    isFailedDeployStatus(status) ||
     factStatus === "failed" ||
     type === "image_pull_failed" ||
     type === "artifact_fetch_failed" ||

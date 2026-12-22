@@ -25,6 +25,7 @@ import {
   ZapOff,
   type LucideIcon,
 } from "lucide-react";
+import { deployStatusKind } from "@/features/deploys/lib/deploy-status";
 
 // Presentation mapping for the service activity feed: a service event's
 // type/status to its icon, its icon chip colour, and its badge variant. Pure
@@ -95,11 +96,10 @@ export function EventIcon({
     return <CheckCircle2 {...iconProps} />;
   }
   if (type === "deploy_ended") {
-    return status === "update_failed" ? (
-      <XCircle {...iconProps} />
-    ) : (
-      <CheckCircle2 {...iconProps} />
-    );
+    const kind = deployStatusKind(status);
+    if (kind === "failed") return <XCircle {...iconProps} />;
+    if (kind === "canceled") return <Ban {...iconProps} />;
+    return <CheckCircle2 {...iconProps} />;
   }
   // The fallback type's label is "Service settings changed".
   const Icon = Object.hasOwn(EVENT_ICONS, type) ? EVENT_ICONS[type] : Settings2;

@@ -1,5 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { eventIconClass } from "../../lib/event-presentation";
 import { EventIcon } from "../event-icon";
 
 describe("EventIcon", () => {
@@ -73,6 +74,32 @@ describe("EventIcon", () => {
       expect(container.querySelector("svg")).toHaveClass("lucide-circle-check");
     },
   );
+
+  it.each([
+    ["build_failed", "circle-x"],
+    ["pre_deploy_failed", "circle-x"],
+    ["update_failed", "circle-x"],
+    ["canceled", "ban"],
+    ["live", "circle-check"],
+    ["deactivated", "circle-check"],
+  ])("shows a deploy that ended %s as %s", (status, icon) => {
+    const { container } = render(
+      <EventIcon type="deploy_ended" status={status} factStatus="" />,
+    );
+    expect(container.querySelector("svg")).toHaveClass(`lucide-${icon}`);
+  });
+
+  it.each([
+    ["build_failed", true],
+    ["pre_deploy_failed", true],
+    ["update_failed", true],
+    ["canceled", false],
+    ["deactivated", false],
+  ])("draws a deploy that ended %s in red: %s", (status, red) => {
+    expect(
+      eventIconClass("deploy_ended", status, "").includes("text-destructive"),
+    ).toBe(red);
+  });
 
   it("uses deploy status for deploy endings, including its success fallback", () => {
     const { container, rerender } = render(
