@@ -33,7 +33,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -231,16 +230,16 @@ func (s *Service) Record(ctx context.Context, in EventInput) (string, error) {
 		ID:                    eventID,
 		Subject:               subject,
 		WorkspaceID:           s.WorkspaceOrDefault(ctx),
-		ReportedWorkspaceID:   truncate(in.ReportedWorkspaceID, maxTelemetryFieldBytes),
-		Command:               truncate(command, maxTelemetryCommandBytes),
+		ReportedWorkspaceID:   core.BoundText(in.ReportedWorkspaceID, maxTelemetryFieldBytes),
+		Command:               core.BoundText(command, maxTelemetryCommandBytes),
 		DurationMs:            in.DurationMs,
 		ExitCode:              in.ExitCode,
-		CompletionKind:        truncate(in.CompletionKind, maxTelemetryFieldBytes),
-		CLIVersion:            truncate(in.CLIVersion, maxTelemetryFieldBytes),
-		OS:                    truncate(in.OS, maxTelemetryFieldBytes),
-		Arch:                  truncate(in.Arch, maxTelemetryFieldBytes),
-		OutputFormat:          truncate(in.OutputFormat, maxTelemetryFieldBytes),
-		InstallationID:        truncate(in.InstallationID, maxTelemetryFieldBytes),
+		CompletionKind:        core.BoundText(in.CompletionKind, maxTelemetryFieldBytes),
+		CLIVersion:            core.BoundText(in.CLIVersion, maxTelemetryFieldBytes),
+		OS:                    core.BoundText(in.OS, maxTelemetryFieldBytes),
+		Arch:                  core.BoundText(in.Arch, maxTelemetryFieldBytes),
+		OutputFormat:          core.BoundText(in.OutputFormat, maxTelemetryFieldBytes),
+		InstallationID:        core.BoundText(in.InstallationID, maxTelemetryFieldBytes),
 		BexVersion:            sanitizeVersion(in.BexVersion),
 		LaunchedFullScreenTUI: in.LaunchedFullScreenTUI,
 		IsStdinTTY:            in.IsStdinTTY,
@@ -293,18 +292,6 @@ func sanitizeVersion(v string) string {
 	return v
 }
 
-func truncate(v string, max int) string {
-	if len(v) <= max {
-		return v
-	}
-	// Cut on a rune boundary: a split rune is invalid UTF-8, which Postgres
-	// refuses at bind time (SQLSTATE 22021) as a 500 (w2/m1039).
-	for max > 0 && !utf8.RuneStart(v[max]) {
-		max--
-	}
-	return v[:max]
-}
-
 // joinSignals folds the sender's allow-listed env-name lists into one
 // comma-joined column value, capped so a foreign client cannot bloat the row.
 // Names only — the sender never transmits values.
@@ -314,7 +301,7 @@ func joinSignals(signals []string) string {
 	}
 	trimmed := make([]string, 0, len(signals))
 	for _, name := range signals {
-		if name = truncate(strings.TrimSpace(name), maxTelemetryFieldBytes); name != "" {
+		if name = core.BoundText(strings.TrimSpace(name), maxTelemetryFieldBytes); name != "" {
 			trimmed = append(trimmed, name)
 		}
 	}

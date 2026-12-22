@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -420,8 +421,8 @@ func (s *PGStore) RecordUsageExportResult(ctx context.Context, accepted []UsageE
 	}
 	for _, reject := range rejected {
 		a := reject.Attempt
-		code := boundedBillingDiagnostic(reject.Code, 80)
-		message := boundedBillingDiagnostic(reject.Message, 240)
+		code := core.BoundText(reject.Code, 80)
+		message := core.BoundText(reject.Message, 240)
 		tag, updateErr := tx.Exec(ctx, `
 			UPDATE usage_hourly SET billing_export_state='rejected',
 			    billing_export_error_code=$6, billing_export_error=$7
@@ -542,13 +543,6 @@ func usageExportKeys(attempts []UsageExportAttempt) ([]string, []string, []strin
 		windows[i] = attempt.Row.WindowStart.UTC()
 	}
 	return resourceKinds, serviceIDs, kinds, tiers, windows
-}
-
-func boundedBillingDiagnostic(value string, limit int) string {
-	if len(value) > limit {
-		return value[:limit]
-	}
-	return value
 }
 
 // MarkUsageEmitted stamps emitted_at on exactly the given rows — the outbox

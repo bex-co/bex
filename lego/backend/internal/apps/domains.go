@@ -28,7 +28,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/net/publicsuffix"
 	corev1 "k8s.io/api/core/v1"
@@ -137,15 +136,7 @@ const (
 )
 
 func boundVerificationReason(reason string) string {
-	reason = strings.TrimSpace(reason)
-	if len(reason) <= maxVerificationReasonLen {
-		return reason
-	}
-	cut := maxVerificationReasonLen
-	for cut > 0 && !utf8.RuneStart(reason[cut]) {
-		cut--
-	}
-	return strings.TrimSpace(reason[:cut])
+	return strings.TrimSpace(core.BoundText(strings.TrimSpace(reason), maxVerificationReasonLen))
 }
 
 func parsePlatformAddrs(raw []string) (v4, v6 map[netip.Addr]bool) {

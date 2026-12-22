@@ -25,7 +25,6 @@ import (
 	"log"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -87,14 +86,7 @@ type ExecutionEnvelope struct {
 }
 
 func truncateCommand(command string) string {
-	if len(command) <= maxExecutionCommand {
-		return command
-	}
-	cut := maxExecutionCommand
-	for cut > 0 && !utf8.RuneStart(command[cut]) {
-		cut--
-	}
-	return command[:cut]
+	return core.BoundText(command, maxExecutionCommand)
 }
 
 // recordExecution writes a started execution. History is informational: a

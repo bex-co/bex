@@ -24,7 +24,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -252,20 +251,12 @@ const MaxAuditUserAgentBytes = 512
 // is replaced, never left for Postgres to refuse the whole row over), with no
 // control characters, and cut at a rune boundary to MaxAuditUserAgentBytes.
 func AuditUserAgent(ua string) string {
-	ua = strings.Map(func(r rune) rune {
+	return BoundText(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
-	}, strings.ToValidUTF8(ua, "\uFFFD"))
-	if len(ua) <= MaxAuditUserAgentBytes {
-		return ua
-	}
-	cut := MaxAuditUserAgentBytes
-	for cut > 0 && !utf8.RuneStart(ua[cut]) {
-		cut--
-	}
-	return ua[:cut]
+	}, strings.ToValidUTF8(ua, "\uFFFD")), MaxAuditUserAgentBytes)
 }
 
 // attachRequestOrigin fills ev's SourceIP/UserAgent from the request in ctx

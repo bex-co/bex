@@ -2963,6 +2963,23 @@ func ValidText(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
+// BoundText is s as a text column can store it (ValidText): NUL and invalid
+// bytes dropped, then cut to at most maxBytes bytes without splitting a
+// character. Bound a diagnostic or a caller's string with it before a write
+// instead of slicing s[:n], which can leave half a character at the end and
+// lose the whole row (w34-routine/250).
+func BoundText(s string, maxBytes int) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := max(maxBytes, 0)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // InvalidTextCode marks a caller string refused at the API boundary because it
 // is not valid UTF-8 or contains NUL (w4/519).
 const InvalidTextCode = "INVALID_TEXT"

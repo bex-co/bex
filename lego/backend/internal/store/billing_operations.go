@@ -213,14 +213,14 @@ func (s *PGStore) ResolveBillingExportIssue(ctx context.Context, transactionID, 
 		}
 		if _, err = tx.Exec(ctx, `UPDATE billing_export_issues
 		SET resolved_at=$2, resolution=$3, actor=$4, reason=$5
-		WHERE transaction_id=$1`, transactionID, at.UTC(), action, actor, boundedBillingDiagnostic(reason, 240)); err != nil {
+		WHERE transaction_id=$1`, transactionID, at.UTC(), action, actor, core.BoundText(reason, 240)); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO audit_events
 		(id, workspace_id, caller, caller_method, verb, resource, target, outcome, at, billing_override_reason)
 		VALUES ($1,$2,$3,'internal','billing.ResolveExportIssue',$4,$5,'allowed',$6,$7)`,
 			ids.New(ids.Audit), issue.WorkspaceID, actor, core.WorkspaceObject(issue.WorkspaceID),
-			"billing_export:"+transactionID, at.UTC(), boundedBillingDiagnostic(reason, 240))
+			"billing_export:"+transactionID, at.UTC(), core.BoundText(reason, 240))
 		return err
 	})
 	if err != nil {
@@ -228,7 +228,7 @@ func (s *PGStore) ResolveBillingExportIssue(ctx context.Context, transactionID, 
 	}
 	issue.Resolution = action
 	issue.Actor = actor
-	issue.Reason = boundedBillingDiagnostic(reason, 240)
+	issue.Reason = core.BoundText(reason, 240)
 	resolved := at.UTC()
 	issue.ResolvedAt = &resolved
 	return issue, nil

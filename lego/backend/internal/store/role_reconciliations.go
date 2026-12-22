@@ -19,6 +19,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // RoleReconciliation is one claimed Postgres -> OpenFGA exact-role repair.
@@ -98,15 +100,12 @@ func (s *PGStore) CompleteRoleReconciliation(ctx context.Context, tenantID, subj
 }
 
 func (s *PGStore) FailRoleReconciliation(ctx context.Context, tenantID, subject, role, message string) error {
-	if len(message) > 2000 {
-		message = message[:2000]
-	}
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE membership_role_reconciliations
 		SET attempts = attempts + 1,
 		    next_attempt_at = now() + LEAST(interval '1 hour', interval '5 seconds' * power(2, LEAST(attempts, 10))),
 		    last_error = $4,
 		    updated_at = now()
-		WHERE tenant_id = $1 AND subject = $2 AND role = $3`, tenantID, subject, role, message)
+		WHERE tenant_id = $1 AND subject = $2 AND role = $3`, tenantID, subject, role, core.BoundText(message, 2000))
 	return err
 }

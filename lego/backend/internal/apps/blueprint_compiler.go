@@ -1067,10 +1067,7 @@ func yamlSyntaxReason(err error) string {
 			reason = rest
 		}
 	}
-	if len(reason) > 200 {
-		reason = reason[:200]
-	}
-	return reason
+	return core.BoundText(reason, 200)
 }
 
 var yamlSyntaxLine = regexp.MustCompile(`(?i)line\s+(\d+)`)

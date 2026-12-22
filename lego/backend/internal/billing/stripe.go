@@ -552,13 +552,7 @@ func safeStripeError(err error) (code, message string) {
 	if se.Msg != "" {
 		message = se.Msg
 	}
-	if len(code) > 80 {
-		code = code[:80]
-	}
-	if len(message) > 240 {
-		message = message[:240]
-	}
-	return code, message
+	return core.BoundText(code, 80), core.BoundText(message, 240)
 }
 
 // meterValueTooLarge is the reject code of a meter value whose integer part

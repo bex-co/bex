@@ -796,12 +796,9 @@ func (s *PGStore) CompleteBillingLifecycleWork(ctx context.Context, workspaceID 
 }
 
 func (s *PGStore) FailBillingLifecycleWork(ctx context.Context, workspaceID string, expectedVersion int64, message string, now, retryAt time.Time) error {
-	if len(message) > 300 {
-		message = message[:300]
-	}
 	_, err := s.Pool.Exec(ctx, `UPDATE billing_lifecycles
 		SET claimed_until=NULL, retry_at=$2, last_error=$3, updated_at=$1
-		WHERE workspace_id=$4 AND transition_version=$5 AND status IN ('enforcing','recovering')`, now, retryAt, message, workspaceID, expectedVersion)
+		WHERE workspace_id=$4 AND transition_version=$5 AND status IN ('enforcing','recovering')`, now, retryAt, core.BoundText(message, 300), workspaceID, expectedVersion)
 	return err
 }
 
@@ -915,12 +912,9 @@ func (s *PGStore) CompleteBillingNotification(ctx context.Context, workspaceID s
 }
 
 func (s *PGStore) FailBillingNotification(ctx context.Context, workspaceID string, version int64, message string, next time.Time) error {
-	if len(message) > 300 {
-		message = message[:300]
-	}
 	_, err := s.Pool.Exec(ctx, `UPDATE billing_notifications SET claimed_until=NULL,last_error=$3,
 		next_attempt_at=CASE WHEN attempt_count >= $5 THEN 'infinity'::timestamptz ELSE $4 END
-		WHERE workspace_id=$1 AND transition_version=$2`, workspaceID, version, message, next, MaxBillingNotificationAttempts)
+		WHERE workspace_id=$1 AND transition_version=$2`, workspaceID, version, core.BoundText(message, 300), next, MaxBillingNotificationAttempts)
 	return err
 }
 

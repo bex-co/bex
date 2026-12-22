@@ -816,4 +816,7 @@ func TestAutomationCreateFailureClassification(t *testing.T) {
 	if got := truncateRunError(strings.Repeat("x", maxRunErrorLen+50)); len(got) != maxRunErrorLen {
 		t.Errorf("run error length = %d, want %d", len(got), maxRunErrorLen)
 	}
+	if got, want := truncateRunError(strings.Repeat("x", maxRunErrorLen-1)+"\u00e9"), strings.Repeat("x", maxRunErrorLen-1); got != want {
+		t.Errorf("a run error cut inside a character = %q, want it dropped whole", got)
+	}
 }

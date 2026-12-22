@@ -21,6 +21,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/jackc/pgx/v5"
 )
@@ -207,7 +208,7 @@ func (s *PGStore) CompleteBlueprintAutoSyncIntent(ctx context.Context, id string
 		UPDATE blueprint_auto_sync_intents
 		   SET state = $2, completed_at = now(), error_message = NULLIF($5, '')
 		 WHERE id = $1 AND state = $3 AND claim_generation = $4`,
-		id, BlueprintAutoSyncIntentCompleted, BlueprintAutoSyncIntentClaimed, claimGeneration, boundedAutoSyncReason(reason),
+		id, BlueprintAutoSyncIntentCompleted, BlueprintAutoSyncIntentClaimed, claimGeneration, core.BoundText(reason, 500),
 	)
 	if err != nil {
 		return classify("blueprint_auto_sync_intent", err)
@@ -225,7 +226,7 @@ func (s *PGStore) FailBlueprintAutoSyncIntent(ctx context.Context, id string, cl
 		UPDATE blueprint_auto_sync_intents
 		   SET state = $2, completed_at = now(), error_message = $3
 		 WHERE id = $1 AND state = $4 AND claim_generation = $5`,
-		id, BlueprintAutoSyncIntentFailed, boundedAutoSyncReason(errMsg), BlueprintAutoSyncIntentClaimed, claimGeneration,
+		id, BlueprintAutoSyncIntentFailed, core.BoundText(errMsg, 500), BlueprintAutoSyncIntentClaimed, claimGeneration,
 	)
 	if err != nil {
 		return classify("blueprint_auto_sync_intent", err)
@@ -234,10 +235,6 @@ func (s *PGStore) FailBlueprintAutoSyncIntent(ctx context.Context, id string, cl
 		return ErrBlueprintSyncBusy
 	}
 	return nil
-}
-
-func boundedAutoSyncReason(reason string) string {
-	return boundedText(reason, 500)
 }
 
 // AssertBlueprintAutoSyncIntent rejects a worker whose lease was reclaimed or

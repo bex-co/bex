@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -342,15 +343,11 @@ func (s *PGStore) AdvanceAccountDeletion(ctx context.Context, subject, from, to 
 }
 
 func (s *PGStore) FailAccountDeletion(ctx context.Context, subject, message string) error {
-	message = strings.TrimSpace(message)
-	if len(message) > 500 {
-		message = message[:500]
-	}
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE account_deletions SET claimed_until = NULL,
 			next_attempt_at = now() + LEAST(interval '15 minutes', interval '5 seconds' * power(2, LEAST(attempts, 8))),
 			last_error = $2, updated_at = now()
-		WHERE subject = $1`, subject, message)
+		WHERE subject = $1`, subject, core.BoundText(strings.TrimSpace(message), 500))
 	return err
 }
 

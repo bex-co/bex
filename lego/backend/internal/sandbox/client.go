@@ -770,9 +770,5 @@ func (c *Client) expectOK(_ []byte, code int, err error) error {
 }
 
 func truncate(b []byte) string {
-	const max = 200
-	if len(b) > max {
-		return string(b[:max])
-	}
-	return string(b)
+	return core.BoundText(string(b), 200)
 }

@@ -284,11 +284,7 @@ func (s *Server) scopeBase() *core.Base {
 }
 
 func boundScopeOp(op string) string {
-	op = strings.TrimSpace(op)
-	if len(op) > maxScopeAuditOpLen {
-		return op[:maxScopeAuditOpLen]
-	}
-	return op
+	return core.BoundText(strings.TrimSpace(op), maxScopeAuditOpLen)
 }
 
 func (s *Server) withScopeClassREST(mux *http.ServeMux, next http.Handler) http.Handler {

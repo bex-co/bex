@@ -328,10 +328,7 @@ func isDefiniteRefusal(err error) bool {
 }
 
 func truncateRunError(msg string) string {
-	if len(msg) > maxRunErrorLen {
-		return msg[:maxRunErrorLen]
-	}
-	return msg
+	return core.BoundText(msg, maxRunErrorLen)
 }
 
 // settleAutomationRun books the outcome and applies the D7 auto-pause: a denied

@@ -23,10 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -73,19 +72,6 @@ func gitWebhookDeliveryDigest(d GitWebhookDelivery) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// boundedText makes a value storable as Postgres text, which holds neither NUL
-// nor invalid UTF-8, cut to at most n bytes on a rune boundary.
-func boundedText(s string, n int) string {
-	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
-	if len(s) > n {
-		s = s[:n]
-		for !utf8.ValidString(s) {
-			s = s[:len(s)-1]
-		}
-	}
-	return s
-}
-
 // EnqueueGitWebhookDelivery stores a verified delivery for the worker. A
 // delivery whose exact bytes already wait under the same key class and event
 // is stored once.
@@ -97,8 +83,8 @@ func (s *PGStore) EnqueueGitWebhookDelivery(ctx context.Context, d GitWebhookDel
 		INSERT INTO git_webhook_deliveries (id, key_class, event, delivery_key, ordering_key, digest, body)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (digest) WHERE state = 'pending' DO NOTHING`,
-		ids.New(ids.GitWebhookDelivery), d.KeyClass, boundedText(d.Event, 100),
-		boundedText(d.DeliveryKey, 200), boundedText(d.OrderingKey, 500),
+		ids.New(ids.GitWebhookDelivery), d.KeyClass, core.BoundText(d.Event, 100),
+		core.BoundText(d.DeliveryKey, 200), core.BoundText(d.OrderingKey, 500),
 		gitWebhookDeliveryDigest(d), d.Body)
 	return classify("git_webhook_delivery", err)
 }
@@ -183,7 +169,7 @@ func (s *PGStore) RetryGitWebhookDelivery(ctx context.Context, id string, genera
 		UPDATE git_webhook_deliveries
 		   SET claimed_at = NULL, next_attempt_at = $3, last_error = $4
 		 WHERE id = $1 AND claim_generation = $2 AND state = 'pending'`,
-		id, generation, at.UTC(), boundedText(reason, 500))
+		id, generation, at.UTC(), core.BoundText(reason, 500))
 	if err != nil {
 		return classify("git_webhook_delivery", err)
 	}
@@ -201,7 +187,7 @@ func (s *PGStore) FailGitWebhookDelivery(ctx context.Context, id string, generat
 		UPDATE git_webhook_deliveries
 		   SET state = 'failed', claimed_at = NULL, failed_at = clock_timestamp(), last_error = $3
 		 WHERE id = $1 AND claim_generation = $2 AND state = 'pending'`,
-		id, generation, boundedText(reason, 500))
+		id, generation, core.BoundText(reason, 500))
 	if err != nil {
 		return classify("git_webhook_delivery", err)
 	}
