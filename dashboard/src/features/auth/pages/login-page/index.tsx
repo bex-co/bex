@@ -16,6 +16,7 @@ import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-
 import { useTranslations } from "@/common/hooks/use-translations";
 import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
+import { forgetTabAccount } from "@/common/lib/ory/tab-account";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
@@ -77,6 +78,9 @@ export default function LoginPage() {
             // logout/login, so without this the next account could read the
             // previous one's cached workspaces/resources (codex-security #24).
             await getClient().clearStore();
+            // The tab holds nothing now, so the account signing in here becomes
+            // its own instead of reloading it (tab-account.ts).
+            forgetTabAccount();
             // See register-page: root's beforeLoad cached the (unauthenticated)
             // session on first load — refetch it before navigating.
             invalidateSessionCache();

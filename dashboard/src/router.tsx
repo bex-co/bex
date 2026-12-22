@@ -16,6 +16,7 @@ import { getActiveI18n } from "@/i18n/request-scope";
 import { hydrateDocumentLanguage } from "@/i18n/hydrate-language";
 import { documentCspNonce } from "@/common/lib/csp-nonce";
 import { restoreCloudflareEmails } from "@/common/lib/cloudflare-email";
+import { installTabAccountSync } from "@/common/lib/ory/tab-account";
 
 export type { RouterContext } from "@/common/types/router-context";
 
@@ -113,6 +114,17 @@ export function getRouter() {
 
   installRouterTelemetry(router);
   installPageScrollReset(router);
+  // A tab showing an account the browser is no longer signed in as reloads as
+  // whoever is signed in now. Its unsaved edits belong to the earlier account,
+  // so the unsaved-changes prompt does not hold the reload.
+  installTabAccountSync((href) => {
+    void router.navigate({
+      href,
+      reloadDocument: true,
+      replace: true,
+      ignoreBlocker: true,
+    });
+  });
   return router;
 }
 declare module "@tanstack/react-router" {

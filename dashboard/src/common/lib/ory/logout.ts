@@ -8,6 +8,7 @@ import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-fac
 import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
+import { announceSignOut } from "@/common/lib/ory/tab-account";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -44,6 +45,9 @@ export async function clearBrowserAccountState(): Promise<void> {
   // next account signed in here.
   forgetReauthDrafts();
   forgetSqlHistory();
+  // And the browser's other tabs: each one still showing this account reloads
+  // as signed out (tab-account.ts).
+  announceSignOut();
   await getClient().clearStore();
 }
 

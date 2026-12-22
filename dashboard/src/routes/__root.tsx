@@ -5,6 +5,7 @@ import ErrorPage from "@/common/root-route/error-page";
 import { ShellComponent } from "@/common/root-route/shell-component";
 import { RootComponent } from "@/common/root-route/root-component";
 import { fetchSession } from "@/common/server-fn/session";
+import { holdTabToAccount } from "@/common/lib/ory/tab-account";
 import { detectLanguage } from "@/i18n/detect-language";
 import { activateLanguage } from "@/i18n/request-scope";
 import { getDashboardOrigin, globalMetadata } from "@/common/lib/document-head";
@@ -47,6 +48,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // other answer (a live session that owes a second factor), and `requireAuth`
     // needs it to redirect to the step-up (w4/m17).
     const { session, aal2Required } = await sessionPromise;
+    // In the browser, a tab renders only the account it was filled under: when
+    // another account is signed in now, the tab reloads the destination as that
+    // account instead of rendering it from this one's cache (tab-account.ts).
+    await holdTabToAccount(session, location.href);
     await railPromise;
     const verified = hasVerifiedSession(session);
     const invitation = pendingInvitationDestination({

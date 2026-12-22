@@ -1,0 +1,145 @@
+import type { Session } from "@ory/client-fetch";
+import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
+import { forgetSqlHistory } from "@/features/databases/lib/sql";
+
+/**
+ * The account a tab's account-scoped state belongs to (docs/ADR012-auth.md
+ * § 8c-2).
+ *
+ * Every tab of a browser rides one Kratos session cookie, so a sign-out or a
+ * sign-in in one tab changes the account behind all of them. A tab's Apollo
+ * cache, unsaved drafts and SQL history were filled under the first account it
+ * showed, and it renders them only while the browser is still signed in as that
+ * account. Once the browser is signed out or signed in as another account, the
+ * tab forgets what it typed and loads its page afresh as whoever is signed in
+ * now: the sign-in page, or the other account's own view of the page.
+ *
+ * The tabs tell each other over a BroadcastChannel. A tab announces the first
+ * account it shows, and a sign-out announces that no account is signed in. The
+ * root route also checks the session it reads on every navigation, which
+ * covers a change that no tab announced.
+ */
+
+const CHANNEL = "bex-account";
+
+/** What one tab tells the others: the account now signed in, or null. */
+type Announcement = { account: string | null };
+
+let tabAccount: string | null = null;
+let channel: BroadcastChannel | null = null;
+let leaving = false;
+const replaceDocument = (href: string) => window.location.replace(href);
+let reloadDocument: (href: string) => void = replaceDocument;
+
+function accountOf(session: Session | null | undefined): string | null {
+  return session?.identity?.id ?? null;
+}
+
+function isAnnouncement(data: unknown): data is Announcement {
+  if (typeof data !== "object" || data === null || !("account" in data)) {
+    return false;
+  }
+  const { account } = data as { account: unknown };
+  return account === null || typeof account === "string";
+}
+
+function withoutHash(href: string): string {
+  const hash = href.indexOf("#");
+  return hash < 0 ? href : href.slice(0, hash);
+}
+
+/**
+ * Forget what the tab holds for its account and load `href` as a new document.
+ * The hash is dropped so the same URL still loads afresh rather than only
+ * scrolling. Never resolves: the caller holds while the document is replaced.
+ */
+function leaveAccount(href: string): Promise<never> {
+  if (!leaving) {
+    leaving = true;
+    // The rest of the tab's state lives in memory and goes with the document;
+    // these two survive a reload in the tab's sessionStorage.
+    forgetReauthDrafts();
+    forgetSqlHistory();
+    reloadDocument(withoutHash(href));
+  }
+  return new Promise<never>(() => {});
+}
+
+function onAnnouncement(event: MessageEvent<unknown>): void {
+  if (!isAnnouncement(event.data)) return;
+  if (tabAccount === null || event.data.account === tabAccount) return;
+  const { pathname, search } = window.location;
+  void leaveAccount(pathname + search);
+}
+
+function announce(account: string | null): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  const message: Announcement = { account };
+  if (channel) {
+    // A channel never receives its own messages, so this tab hears none of it.
+    channel.postMessage(message);
+    return;
+  }
+  const once = new BroadcastChannel(CHANNEL);
+  once.postMessage(message);
+  once.close();
+}
+
+/**
+ * Listen for the other tabs' announcements, once per page. `reload` loads an
+ * href as a new document; the router passes one that skips the unsaved-changes
+ * prompt, since those edits belong to the account that is no longer signed in.
+ */
+export function installTabAccountSync(reload?: (href: string) => void): void {
+  if (typeof window === "undefined" || channel) return;
+  if (reload) reloadDocument = reload;
+  if (typeof BroadcastChannel === "undefined") return;
+  channel = new BroadcastChannel(CHANNEL);
+  channel.onmessage = onAnnouncement;
+}
+
+/**
+ * Check the browser's session against this tab's account before `href`
+ * renders. The first account a tab sees becomes its own and is announced to
+ * the other tabs. A signed-out answer keeps it, since the route guards send a
+ * signed-out tab to sign-in and what it holds is still that account's. Another
+ * account reloads `href`, and the returned promise then never resolves.
+ */
+export function holdTabToAccount(
+  session: Session | null | undefined,
+  href: string,
+): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  const account = accountOf(session);
+  if (account === null || account === tabAccount) return Promise.resolve();
+  if (tabAccount === null) {
+    tabAccount = account;
+    announce(account);
+    return Promise.resolve();
+  }
+  return leaveAccount(href);
+}
+
+/**
+ * This tab cleared its own account-scoped state, before a sign-in here: the
+ * next account it shows becomes its own without a reload.
+ */
+export function forgetTabAccount(): void {
+  tabAccount = null;
+}
+
+/** This browser signed out: the tab holds nothing, and the others reload. */
+export function announceSignOut(): void {
+  if (typeof window === "undefined") return;
+  tabAccount = null;
+  announce(null);
+}
+
+/** Test-only: close the channel and forget the account between cases. */
+export function resetTabAccountForTests(): void {
+  channel?.close();
+  channel = null;
+  tabAccount = null;
+  leaving = false;
+  reloadDocument = replaceDocument;
+}

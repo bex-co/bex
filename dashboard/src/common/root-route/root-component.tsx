@@ -19,10 +19,12 @@ import { useLanguageHydrationSync } from "@/i18n/use-language-hydration-sync";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { useCallback, useEffect } from "react";
 import i18n from "@/i18n/init";
+import { holdTabToAccount } from "@/common/lib/ory/tab-account";
+import { currentHref } from "@/common/lib/safe-next";
 
 export const RootComponent = () => {
   useLanguageHydrationSync();
-  const { workspaceId, workspaceShape } = useRootContext();
+  const { session, workspaceId, workspaceShape } = useRootContext();
   const router = useRouter();
   // The ONE persistent dashboard shell. Mounting `DashboardLayout` here — above
   // the `<Outlet/>`, once — means the sidebar + header survive every
@@ -62,6 +64,12 @@ export const RootComponent = () => {
   const invalidate = useCallback(() => {
     void router.invalidate();
   }, [router]);
+
+  // Hydration trusts the server's root beforeLoad and does not rerun it, so
+  // the account the server rendered this document for becomes the tab's here.
+  useEffect(() => {
+    void holdTabToAccount(session, currentHref());
+  }, [session]);
 
   // Route heads read the same i18n singleton as visible page copy. Re-running
   // the active matches on a language change updates static and dynamic titles

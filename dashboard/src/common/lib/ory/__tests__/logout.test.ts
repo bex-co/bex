@@ -121,6 +121,24 @@ describe("endBrowserSession", () => {
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
   });
 
+  it("tells the browser's other tabs that no account is signed in", async () => {
+    createBrowserLogoutFlow.mockResolvedValue({
+      logout_url: "https://auth.example/logout?token=abc",
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    clearStore.mockResolvedValue(undefined);
+    const otherTab = new BroadcastChannel("bex-account");
+    const heard: unknown[] = [];
+    otherTab.onmessage = (event: MessageEvent) => heard.push(event.data);
+
+    try {
+      await endBrowserSession();
+      await vi.waitFor(() => expect(heard).toEqual([{ account: null }]));
+    } finally {
+      otherTab.close();
+    }
+  });
+
   it("fetches the Kratos logout URL then drops cached session data", async () => {
     createBrowserLogoutFlow.mockResolvedValue({
       logout_url: "https://auth.example/logout?token=abc",
