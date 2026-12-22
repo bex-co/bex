@@ -1774,6 +1774,17 @@ async function refuse(f, name, error) {
     }
   });
 }
+function mockPollClock(t) {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1_800_000_000_000,
+  });
+  // Apollo arms its poll from a setTimeout without a delay, which the mock
+  // clock would never fire.
+  const mockedTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay = 1, ...args) =>
+    mockedTimeout(callback, delay, ...args);
+}
 /** Answers every outstanding decision read with the state the server is in. */
 async function decisions(f, { suspended = false, deploying = false } = {}) {
   for (const [name, field, rows] of [
@@ -1915,15 +1926,7 @@ test("only a coded server refusal has a reason to show", () => {
 });
 
 test("a service suspended elsewhere offers Resume after one poll or a pull to refresh", async (t) => {
-  t.mock.timers.enable({
-    apis: ["Date", "setTimeout", "setInterval"],
-    now: 1_800_000_000_000,
-  });
-  // Apollo arms its poll from a setTimeout without a delay, which the mock
-  // clock would never fire.
-  const mockedTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = (callback, delay = 1, ...args) =>
-    mockedTimeout(callback, delay, ...args);
+  mockPollClock(t);
   const suspended = serviceRow({
     suspended: "suspended",
     phase: "suspended",
@@ -2770,5 +2773,159 @@ test("a missing service opens one not-found screen; an outage keeps the page and
     assert.ok(treeText(outage.root).includes("Web"));
   } finally {
     await outage.close();
+  }
+});
+
+test("a suspended database's insights say so, and recover once it answers", async (t) => {
+  mockPollClock(t);
+  const row = (status, suspended = "not_suspended") => ({
+    __typename: "Database",
+    id: "dpg-a",
+    name: "orders",
+    status,
+    suspended,
+    version: "17",
+    plan: "free",
+    region: "fsn1",
+    updatedAt: "2026-12-21T00:00:00Z",
+  });
+  const reads = [
+    ["MobilePostgresSizes", "databaseSizes"],
+    ["MobilePostgresTableScans", "databaseTableScans"],
+  ];
+  const f = await fixture();
+  // What production answers while the database runs no queries.
+  const refuseReads = async (sentence) => {
+    for (const [name, field] of reads) {
+      const [request] = pendingReads(f, name);
+      assert.ok(request, `Missing ${name}`);
+      f.requests.splice(f.requests.indexOf(request), 1);
+      await React.act(async () => {
+        request.observer.next({
+          data: { [field]: null },
+          errors: [
+            { message: `service unavailable: ${sentence}`, path: [field] },
+          ],
+        });
+        request.observer.complete();
+      });
+    }
+  };
+  const answerReads = async () => {
+    await replyNotification(f, "MobilePostgresSizes", {
+      databaseSizes: {
+        __typename: "DatabaseSizes",
+        database: { __typename: "DatabaseSize", sizePretty: "7798 kB" },
+        tables: [],
+      },
+    });
+    await replyNotification(f, "MobilePostgresTableScans", {
+      databaseTableScans: [],
+    });
+  };
+  // Access is confirmed again within its 30 s, so the page keeps polling.
+  const nextPoll = async () => {
+    await React.act(async () => t.mock.timers.tick(25_000));
+    await replyNotification(f, "MobileViewerCapabilities", capabilityData());
+    await React.act(async () => t.mock.timers.tick(5_000));
+  };
+  const shows = (present, absent) => {
+    const text = treeText(f.root);
+    for (const key of present)
+      assert.ok(text.includes(translate(`postgresInsights.${key}`)), text);
+    for (const key of absent)
+      assert.ok(!text.includes(translate(`postgresInsights.${key}`)), text);
+  };
+  const alerts = () =>
+    f.root.container.queryAll(
+      (node) => node.props.accessibilityRole === "alert",
+    ).length;
+  const failed = ["state.transport-error", "transportError"];
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.update(() =>
+      React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+    );
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    await answerReads();
+    shows(["connectionState.current"], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+
+    // Suspended elsewhere: these reads learn it before the page's own read.
+    await nextPoll();
+    await refuseReads("database is suspended; resume it to run SQL");
+    shows(
+      ["state.suspended", "connectionState.suspended", "blocked.suspended"],
+      [...failed, "noTableData"],
+    );
+    assert.equal(alerts(), 0);
+
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("suspended", "suspended"),
+    });
+    shows(["connectionState.suspended", "blocked.suspended"], failed);
+
+    // Resumed: it restarts first, and refuses until it serves.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("config_restart"),
+    });
+    shows(["connectionState.starting", "blocked.starting"], failed);
+
+    // The page's next read finds it back before the insights are read again:
+    // no failure, and a new read without waiting for the poll after.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    shows([], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+    shows([], failed);
+    await answerReads();
+    shows(["connectionState.current"], [...failed, "blocked.starting"]);
+    assert.ok(treeText(f.root).includes("7798 kB"));
+  } finally {
+    await f.close();
+    t.mock.timers.reset();
+  }
+});
+
+test("an unreachable server is still a connection error, also for a suspended database", async () => {
+  for (const suspended of ["not_suspended", "suspended"]) {
+    const f = await fixture();
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await f.update(() =>
+        React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+      );
+      await replyNotification(f, "MobilePostgresLifecycle", {
+        database: {
+          __typename: "Database",
+          id: "dpg-a",
+          name: "orders",
+          status: suspended === "suspended" ? "suspended" : "available",
+          suspended,
+          version: "17",
+          plan: "free",
+          region: "fsn1",
+          updatedAt: "2026-12-21T00:00:00Z",
+        },
+      });
+      for (const name of ["MobilePostgresSizes", "MobilePostgresTableScans"])
+        await refuse(f, name, new Error("Network request failed"));
+      const text = treeText(f.root);
+      assert.ok(
+        text.includes(translate("postgresInsights.state.transport-error")),
+        text,
+      );
+    } finally {
+      await f.close();
+    }
   }
 });

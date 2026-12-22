@@ -1,8 +1,13 @@
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { errorCodeOf } from "../../common/apollo/error-code";
+import { isLifecycleSuspended } from "../services/lifecycle";
 
 export const POSTGRES_INSIGHT_STALE_AFTER_MS = 65_000;
 
 export type PostgresInsightFailure = "source-unavailable" | "transport-error";
+
+/** The database runs no queries now, by request or because it is starting. */
+export type PostgresInsightBlock = "suspended" | "starting";
 
 export type PostgresInsightState =
   | "loading"
@@ -10,16 +15,56 @@ export type PostgresInsightState =
   | "current"
   | "stale"
   | "degraded"
+  | PostgresInsightBlock
   | PostgresInsightFailure;
+
+/**
+ * Why the server would refuse to query this database now, from its status. A
+ * failed database is not blocked: that is an error.
+ */
+export function postgresInsightBlock(database: {
+  status: string | null | undefined;
+  suspended: boolean | string | null | undefined;
+}): PostgresInsightBlock | null {
+  if (isLifecycleSuspended(database.suspended)) return "suspended";
+  switch (database.status) {
+    case "creating":
+    case "recovery_in_progress":
+    case "upgrading":
+    case "config_restart":
+      return "starting";
+    default:
+      return null;
+  }
+}
+
+/**
+ * The same, from the server's refusal of one read, which can arrive before the
+ * page reads the new status. It carries no error code, so this reads the
+ * sentences of requireQueryable (the backend's postgres/insights.go).
+ */
+export function postgresInsightRefusal(
+  error: unknown,
+): PostgresInsightBlock | null {
+  if (!CombinedGraphQLErrors.is(error)) return null;
+  for (const { message } of error.errors) {
+    if (message.includes("database is suspended;")) return "suspended";
+    if (/database is .+; run SQL once it is available/.test(message))
+      return "starting";
+  }
+  return null;
+}
 
 export function postgresInsightState(input: {
   hasData: boolean;
   failure: PostgresInsightFailure | null;
+  block?: PostgresInsightBlock | null;
   observedAt: number | null;
   now?: number;
   staleAfterMs?: number;
 }): PostgresInsightState {
   if (input.failure) return input.hasData ? "degraded" : input.failure;
+  if (input.block) return input.block;
   if (
     !input.hasData ||
     input.observedAt == null ||
@@ -32,11 +77,17 @@ export function postgresInsightState(input: {
   return now - input.observedAt >= staleAfterMs ? "stale" : "current";
 }
 
-/** Keeps the stable backend absence signal distinct from network failures. */
+/**
+ * Keeps the stable backend absence signal distinct from network failures. While
+ * the database is blocked, the server's own answer is that refusal and no
+ * failure; a request that never reached the server still is one.
+ */
 export function postgresInsightFailure(
   error: unknown,
+  block: PostgresInsightBlock | null = null,
 ): PostgresInsightFailure | null {
   if (!error) return null;
+  if (block && CombinedGraphQLErrors.is(error)) return null;
   const messages = new Set<string>();
   const codes = new Set<string>();
   const seen = new Set<unknown>();
@@ -78,6 +129,12 @@ export function isPostgresInsightFailure(
   return state === "source-unavailable" || state === "transport-error";
 }
 
+export function isPostgresInsightBlock(
+  state: PostgresInsightState,
+): state is PostgresInsightBlock {
+  return state === "suspended" || state === "starting";
+}
+
 export function mergePostgresInsightState(
   left: PostgresInsightState,
   right: PostgresInsightState,
@@ -95,6 +152,8 @@ export function mergePostgresInsightState(
         : right
       : "degraded";
   }
+  if (isPostgresInsightBlock(left)) return left;
+  if (isPostgresInsightBlock(right)) return right;
   if (left === "degraded" || right === "degraded") return "degraded";
   if (left === "empty" || right === "empty") {
     return left === "current" || right === "current" ? "degraded" : "empty";

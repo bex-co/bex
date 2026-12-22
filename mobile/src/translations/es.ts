@@ -389,12 +389,19 @@ export const es = {
     noTableData: "No se devolvieron observaciones de tablas.",
     sourceUnavailable: "Esta fuente de información no está configurada.",
     transportError: "Esta solicitud de información no pudo llegar al servidor.",
+    blocked: {
+      suspended: "Reanuda la base de datos para ver su información.",
+      starting:
+        "La información aparecerá cuando la base de datos esté disponible.",
+    },
     state: {
       loading: "Comprobando",
       empty: "Sin observaciones",
       current: "Actualizado",
       stale: "Desactualizado",
       degraded: "Parcial",
+      suspended: "Suspendida",
+      starting: "Aún no está lista",
       "source-unavailable": "Fuente no disponible",
       "transport-error": "Error de conexión",
     },
@@ -404,6 +411,8 @@ export const es = {
       current: "La base de datos respondió",
       stale: "La última respuesta está desactualizada",
       degraded: "Solo se completó una parte de la comprobación",
+      suspended: "La base de datos está suspendida",
+      starting: "La base de datos aún no está lista",
       "source-unavailable":
         "Fuente de información de la base de datos no disponible",
       "transport-error":
