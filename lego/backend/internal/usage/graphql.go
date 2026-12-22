@@ -294,31 +294,75 @@ var agentModelSummaryGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var usageTotalGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name:        "UsageTotal",
+	Description: "One meter's total across every resource of the workspace, unbilled readings included, in the unit of UsageRow.total.",
+	Fields: graphql.Fields{
+		"kind":  gqlutil.ReqStrField(func(t UsageTotal) any { return t.Kind }),
+		"total": gqlutil.Typed(graphql.NewNonNull(graphql.Float), func(t UsageTotal) any { return t.Total }),
+	},
+})
+
+// planField is a Summary field that needs the workspace's plan: it fails with
+// the plan read, which leaves the fields beside it standing.
+func planField(out graphql.Output, f func(Summary) any) *graphql.Field {
+	return &graphql.Field{Type: out, Resolve: func(p graphql.ResolveParams) (any, error) {
+		s, ok := p.Source.(Summary)
+		if !ok {
+			return nil, nil
+		}
+		if s.planErr != nil {
+			return nil, s.planErr
+		}
+		return f(s), nil
+	}}
+}
+
+// selectedSummaryParts are the parts a `usage` selection shows, so a client
+// that shows only totals costs no Stripe read and no name lookup (w5/m1155).
+func selectedSummaryParts(p graphql.ResolveParams) summaryParts {
+	selects := func(name string) bool { return gqlutil.Selects(p, name) }
+	return summaryParts{
+		names:         selects("serviceName") || selects("deleted"),
+		sandboxPlans:  selects("tier"),
+		included:      selects("buildMinutes") || selects("includedBandwidth"),
+		cost:          selects("estimatedCost") || selects("agentModel"),
+		billing:       selects("billing"),
+		coverage:      selects("coverage"),
+		customDomains: selects("customDomains"),
+	}
+}
+
 var usageSummaryGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "UsageSummary",
 	Fields: graphql.Fields{
-		"workspaceId":   gqlutil.StrField(func(s Summary) any { return s.WorkspaceID }),
-		"period":        gqlutil.StrField(func(s Summary) any { return s.Period }),
-		"services":      gqlutil.Typed(graphql.NewList(serviceUsageGQLType), func(s Summary) any { return s.Services }),
-		"estimatedCost": gqlutil.Typed(estimatedCostGQLType, func(s Summary) any { return s.EstimatedCost }),
+		"workspaceId": gqlutil.StrField(func(s Summary) any { return s.WorkspaceID }),
+		"period":      gqlutil.StrField(func(s Summary) any { return s.Period }),
+		// services lists every resource with usage: installed mobile apps add
+		// its rows up, so nothing may be trimmed from it (w5/m1155).
+		"services": gqlutil.Typed(graphql.NewList(serviceUsageGQLType), func(s Summary) any { return s.Services }),
+		// totals is services' rows summed by meter kind (w5/m1155). GraphQL
+		// only: REST and MCP always carry the rows.
+		"totals":        gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(usageTotalGQLType))), func(s Summary) any { return s.totals() }),
+		"estimatedCost": planField(estimatedCostGQLType, func(s Summary) any { return s.EstimatedCost }),
 		"coverage":      gqlutil.Typed(graphql.NewNonNull(usageCoverageGQLType), func(s Summary) any { return s.Coverage }),
 		// freeInstanceHours is the monthly included Free instance hours (w8/m139).
 		"freeInstanceHours": gqlutil.Typed(graphql.NewNonNull(freeInstanceHoursGQLType), func(s Summary) any { return s.FreeInstanceHours }),
 		// buildMinutes is the monthly included build minutes (w6/m308).
-		"buildMinutes": gqlutil.Typed(graphql.NewNonNull(buildMinutesGQLType), func(s Summary) any { return s.BuildMinutes }),
+		"buildMinutes": planField(graphql.NewNonNull(buildMinutesGQLType), func(s Summary) any { return s.BuildMinutes }),
 		// includedBandwidth is the monthly included outbound bandwidth (w6/m319).
-		"includedBandwidth": gqlutil.Typed(graphql.NewNonNull(includedBandwidthGQLType), func(s Summary) any { return s.IncludedBandwidth }),
+		"includedBandwidth": planField(graphql.NewNonNull(includedBandwidthGQLType), func(s Summary) any { return s.IncludedBandwidth }),
 		// customDomains is the verified custom domains now against the plan's
 		// included count (w7/m429); null for a past period and where no plan
 		// applies.
-		"customDomains": &graphql.Field{Type: includedCustomDomainsGQLType, Resolve: gqlutil.Field(func(s Summary) any {
+		"customDomains": planField(includedCustomDomainsGQLType, func(s Summary) any {
 			if s.CustomDomains == nil {
 				return nil
 			}
 			return *s.CustomDomains
-		})},
+		}),
 		// agentModel is the platform-route agent model spend (ADR091 D6).
-		"agentModel": gqlutil.Typed(graphql.NewNonNull(agentModelSummaryGQLType), func(s Summary) any { return s.AgentModel }),
+		"agentModel": planField(graphql.NewNonNull(agentModelSummaryGQLType), func(s Summary) any { return s.AgentModel }),
 		// billing is the real Stripe cost/invoices (m48/m50); null ⇒ estimate-only.
 		"billing": &graphql.Field{Type: billingGQLType, Resolve: gqlutil.Field(func(s Summary) any {
 			if s.Billing == nil {
@@ -344,9 +388,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				// monthToDateAt authorizes before judging the period, so an
+				// readSummary authorizes before judging the period, so an
 				// unauthorized caller gets FORBIDDEN, not a period error.
-				return s.monthToDateAt(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "period"), s.Now().UTC())
+				return s.readSummary(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "period"), s.Now().UTC(), selectedSummaryParts(p))
 			},
 		},
 	}

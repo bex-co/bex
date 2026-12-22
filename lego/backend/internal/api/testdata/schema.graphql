@@ -4195,7 +4195,13 @@ type UsageSummary {
   includedBandwidth: IncludedBandwidth!
   period: String
   services: [ServiceUsage]
+  totals: [UsageTotal!]!
   workspaceId: String
+}
+
+type UsageTotal {
+  kind: String!
+  total: Float!
 }
 
 type User {

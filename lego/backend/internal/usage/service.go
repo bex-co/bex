@@ -207,6 +207,50 @@ type Summary struct {
 	// AgentModel is the period's platform-route agent model spend by model
 	// and token kind (ADR091 D6).
 	AgentModel AgentModelSummary
+	// planErr is why the workspace's plan could not be read, when a part that
+	// needs it was asked for: those parts are left out, the rest stands.
+	planErr error
+}
+
+// summaryParts are the parts of a Summary that take more than the usage rows
+// to answer (w5/m1155). REST and MCP serve them all; a GraphQL read asks for
+// those its selection shows.
+type summaryParts struct {
+	names         bool // ServiceName and Deleted, on Services and the estimate
+	sandboxPlans  bool // the plan a sandbox row's tier names
+	included      bool // BuildMinutes and IncludedBandwidth
+	cost          bool // EstimatedCost and AgentModel
+	billing       bool
+	coverage      bool
+	customDomains bool
+}
+
+var allSummaryParts = summaryParts{
+	names: true, sandboxPlans: true, included: true, cost: true, billing: true, coverage: true, customDomains: true,
+}
+
+func (p summaryParts) needPlan() bool { return p.included || p.cost || p.customDomains }
+
+// UsageTotal is one meter's total across every resource of a workspace.
+type UsageTotal struct {
+	Kind  string
+	Total int64
+}
+
+// totals sums every row by meter kind, unbilled and unknown kinds included,
+// sorted by kind.
+func (s Summary) totals() []UsageTotal {
+	byKind := map[string]int64{}
+	for _, svc := range s.Services {
+		for _, r := range svc.Rows {
+			byKind[r.Kind] += r.Total
+		}
+	}
+	out := make([]UsageTotal, 0, len(byKind))
+	for _, kind := range slices.Sorted(maps.Keys(byKind)) {
+		out = append(out, UsageTotal{Kind: kind, Total: byKind[kind]})
+	}
+	return out
 }
 
 // DefaultFreeInstanceHours is Render's monthly Free instance-hours allowance
@@ -286,7 +330,20 @@ var workspaceResourceNames = map[string]string{
 	store.ResourceKindCustomDomains: customDomainsResourceName,
 }
 
-// monthToDateAt is the implementation used by adapters. period is the raw
+// monthToDateAt is readSummary with every part, as REST and MCP serve it.
+func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now time.Time) (Summary, error) {
+	sum, err := s.readSummary(ctx, ownerID, period, now, allSummaryParts)
+	if err == nil {
+		err = sum.planErr
+	}
+	if err != nil {
+		return Summary{}, err
+	}
+	return sum, nil
+}
+
+// readSummary is the implementation used by adapters: the usage rows and the
+// parts asked for, each piece of work they share done once. period is the raw
 // "YYYY-MM" query param ("" means the current month); now is the clock the
 // live query reads at. Adapters pass s.Now().UTC() for the live query or the
 // start of the next month for a full historical-month query. ownerID names the
@@ -303,7 +360,7 @@ var workspaceResourceNames = map[string]string{
 // Authorization runs before period validation: an unauthorized caller gets
 // 403/FORBIDDEN even for a malformed period, while an authorized caller with
 // a malformed period still gets the named 400.
-func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now time.Time) (Summary, error) {
+func (s *Service) readSummary(ctx context.Context, ownerID, period string, now time.Time, parts summaryParts) (Summary, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	// Named, not derived: the REST, GraphQL and MCP adapters each reach this
 	// through a closure, whose name would be the verb recorded.
@@ -328,33 +385,52 @@ func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now
 	if err != nil {
 		return Summary{}, fmt.Errorf("usage: %w", err)
 	}
-	sandboxes := s.sandboxUsageMetadata(ctx, tenantID, sandboxIDs(rows))
-	applySandboxPlans(rows, sandboxes)
+	var sandboxes map[string]store.SandboxUsageMetadata
+	if parts.names || parts.sandboxPlans || parts.cost {
+		sandboxes = s.sandboxUsageMetadata(ctx, tenantID, sandboxIDs(rows))
+		applySandboxPlans(rows, sandboxes)
+	}
 	sum := summarise(tenantID, rows)
-	s.resolveServiceNames(ctx, tenantID, sum.Services, sandboxes)
+	if parts.names {
+		s.resolveServiceNames(ctx, tenantID, sum.Services, sandboxes)
+	}
 	sum.Period = now.Format(periodLayout)
 	sum.FreeInstanceHours = s.freeInstanceHours(rows)
-	included, err := pricing.IncludedForWorkspace(ctx, s.Base, tenantID)
-	if err != nil {
-		return Summary{}, fmt.Errorf("usage: %w", err)
+	var plan string
+	var planned bool
+	if parts.needPlan() {
+		if plan, planned, err = s.Base.WorkspacePlanOf(ctx, tenantID); err != nil {
+			sum.planErr = fmt.Errorf("usage: %w", err)
+		}
 	}
-	// The same measures the buildminutes and bandwidth sweepers enforce.
-	sum.BuildMinutes = includedUsage(rows, store.UsageKindBuildSeconds, included, 60)
-	sum.IncludedBandwidth = includedUsage(rows, store.UsageKindEgressBytes, included, pricing.BytesPerGiB)
-	sum.EstimatedCost = pricing.Default.EstimateIncluding(rows, included)
-	sum.AgentModel = summariseAgentModel(rows, sum.EstimatedCost)
-	nameResourceEstimates(&sum.EstimatedCost, sum.Services)
+	if sum.planErr == nil {
+		included := pricing.Included{}
+		if planned {
+			included = pricing.Default.IncludedFor(plan)
+		}
+		if parts.included {
+			// The same measures the buildminutes and bandwidth sweepers enforce.
+			sum.BuildMinutes = includedUsage(rows, store.UsageKindBuildSeconds, included, 60)
+			sum.IncludedBandwidth = includedUsage(rows, store.UsageKindEgressBytes, included, pricing.BytesPerGiB)
+		}
+		if parts.cost {
+			sum.EstimatedCost = pricing.Default.EstimateIncluding(rows, included)
+			sum.AgentModel = summariseAgentModel(rows, sum.EstimatedCost)
+			nameResourceEstimates(&sum.EstimatedCost, sum.Services)
+		}
+	}
 	// The Stripe projection (real cost, invoices, credit grants) reveals what
 	// the workspace was actually charged, so the relation the gate above
 	// granted is re-asserted uncached first: a member revoked inside
 	// PositiveTTL keeps no stale positive on another replica long enough to
 	// read an invoice (round-13 #5). A refusal here keeps the estimate only.
-	if s.AuthorizeFresh(ctx, core.RelCanViewBilling) == nil {
+	if parts.billing && s.AuthorizeFresh(ctx, core.RelCanViewBilling) == nil {
 		sum.Billing = s.readBilling(ctx, tenantID, now)
 	}
-	sum.Coverage = Coverage{State: CoverageUnknown, DegradedSources: []string{}}
 	current := s.Now().UTC()
-	if now.Year() == current.Year() && now.Month() == current.Month() {
+	live := now.Year() == current.Year() && now.Month() == current.Month()
+	sum.Coverage = Coverage{State: CoverageUnknown, DegradedSources: []string{}}
+	if parts.coverage && live {
 		evidence, err := s.Store.CurrentUsageCoverage(ctx, tenantID, current)
 		if err != nil {
 			return Summary{}, fmt.Errorf("usage coverage: %w", err)
@@ -367,7 +443,9 @@ func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now
 			sum.Coverage.Through = evidence.Through
 			sum.Coverage.DegradedSources = append([]string(nil), evidence.DegradedSources...)
 		}
-		if sum.CustomDomains, err = s.customDomains(ctx, tenantID, current); err != nil {
+	}
+	if parts.customDomains && live && planned {
+		if sum.CustomDomains, err = s.customDomains(ctx, tenantID, plan, current); err != nil {
 			return Summary{}, fmt.Errorf("usage custom domains: %w", err)
 		}
 	}

@@ -149,13 +149,9 @@ func (s *Service) meterCustomDomainWindow(ctx context.Context, window time.Time)
 	return nil
 }
 
-// customDomains is workspaceID's verified custom domains now against its
-// plan's included count; nil where no plan applies.
-func (s *Service) customDomains(ctx context.Context, workspaceID string, now time.Time) (*CustomDomains, error) {
-	plan, ok, err := s.Base.WorkspacePlanOf(ctx, workspaceID)
-	if err != nil || !ok {
-		return nil, err
-	}
+// customDomains is workspaceID's verified custom domains now against the count
+// its plan includes.
+func (s *Service) customDomains(ctx context.Context, workspaceID, plan string, now time.Time) (*CustomDomains, error) {
 	workspaces, err := s.Store.CountedCustomDomains(ctx, now, workspaceID)
 	if err != nil {
 		return nil, err

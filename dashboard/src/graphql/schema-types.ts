@@ -7928,7 +7928,14 @@ export type UsageSummary = {
   includedBandwidth: IncludedBandwidth;
   period: Maybe<Scalars['String']['output']>;
   services: Maybe<Array<Maybe<ServiceUsage>>>;
+  totals: Array<UsageTotal>;
   workspaceId: Maybe<Scalars['String']['output']>;
+};
+
+export type UsageTotal = {
+  __typename: 'UsageTotal';
+  kind: Scalars['String']['output'];
+  total: Scalars['Float']['output'];
 };
 
 export type User = {

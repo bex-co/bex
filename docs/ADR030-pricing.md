@@ -403,7 +403,7 @@ Render's pricing FAQ (render.com/pricing, read 2026-11-26): "If a workspace has 
 
 ## Consequences
 
-- **Backend:** `internal/pricing` is an operator-independent package. `internal/usage.Service.monthToDateAt` calls `pricing.Default.Estimate` and attaches the result to `Summary.EstimatedCost`; `storage_capacity_gb_seconds` (a paid Postgres's capacity) contributes at the embedded per-GB-second rate from 2026-12-01, and `storage_gb_seconds` (Postgres and Key Value used bytes) before it; the store marks the other kind `unbilled`, which prices at $0 (w4/m713).
+- **Backend:** `internal/pricing` is an operator-independent package. `internal/usage.Service.readSummary` calls `pricing.Default.EstimateIncluding` and attaches the result to `Summary.EstimatedCost`; `storage_capacity_gb_seconds` (a paid Postgres's capacity) contributes at the embedded per-GB-second rate from 2026-12-01, and `storage_gb_seconds` (Postgres and Key Value used bytes) before it; the store marks the other kind `unbilled`, which prices at $0 (w4/m713).
 - **REST:** `GET /v1/usage` returns `estimatedCost` at the top level.
 - **GraphQL:** `usage.estimatedCost { totalUsd meters { ... } }` is a new selection on `UsageSummary`.
 - **MCP:** `get_usage` returns the same `estimatedCost` field; its description is updated to mention the estimate.

@@ -22,7 +22,7 @@ User selection 2026-12-21: "use agent teams to verify if they are really valid f
 - [ ] **m1152** — [Opening the app waits for four server answers in a row, not six](m1152/README.md) (8 tasks; waits for w42-routine/m2/t003)
 - [ ] **m1153** — [Log search and live logs stay smooth on busy services](m1153/README.md) (7 tasks; waits for w42-routine/m2/t001, w42-routine/m2/t003 and w42-routine/001)
 - [ ] **m1154** — [Screens nobody can see stop asking the server for data](m1154/README.md) (9 tasks; waits for w42-routine/m2)
-- [ ] **m1155** — [A usage read does only the work its fields need, and offers totals per meter](m1155/README.md) (6 tasks; server only, ready now)
+- [x] **m1155** — **Closed 2026-12-21** — [A usage read does only the work its fields need, and offers totals per meter](done/m1155/README.md) (6 tasks; server only). The phone's usage read makes no Stripe call and lists no apps or datastores, on installed versions too; w5/m1154/t005 can use `usage.totals` once production carries it.
 
 ## Approved queue — 2026-12-14 (recap fix-by-the-way)
 
