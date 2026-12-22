@@ -662,9 +662,9 @@ const ptMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "A origem de saída {sources} esteve instável durante parte deste período — a largura de banda pode estar subcontada.",
+      "A largura de banda pode estar subcontada em parte deste período. Fontes afetadas: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "Não foi possível carregar a largura de banda — tente atualizar",

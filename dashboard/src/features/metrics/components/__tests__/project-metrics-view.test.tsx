@@ -477,7 +477,9 @@ describe("ProjectMetricsView", () => {
     expect(chart("Network Metrics", "Outbound Bandwidth")).toContainElement(
       mark,
     );
-    expect(mark.getAttribute("title")).toContain("http, direct");
+    expect(mark.getAttribute("title")).toContain(
+      "HTTP Responses, Service-Initiated",
+    );
   });
 
   it("says in Render's words that the project is past the resources one read covers, instead of any chart", () => {

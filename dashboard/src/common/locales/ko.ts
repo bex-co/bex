@@ -1297,6 +1297,26 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "Link text for {support} where a message opens a sentence with it (w2/m1124); the same words as common.contactSupport in a language without case",
   },
+  "common.meteringSourceStorage": {
+    message: "데이터스토어 스토리지",
+    description:
+      "A metering source in the usage and bandwidth caveats: the storage of Postgres and Key Value instances (w42-routine/006)",
+  },
+  "common.meteringSourcePostgres": {
+    message: "Postgres 대역폭",
+    description:
+      "A metering source in the usage and bandwidth caveats: Postgres instances' outbound bandwidth (w42-routine/006)",
+  },
+  "common.meteringSourceKeyValue": {
+    message: "Key Value 대역폭",
+    description:
+      "A metering source in the usage and bandwidth caveats: Key Value instances' outbound bandwidth (w42-routine/006)",
+  },
+  "common.meteringSourceOther": {
+    message: "기타 소스",
+    description:
+      "Stands in the usage and bandwidth caveats for metering sources this dashboard has no name for, and for the rest of a long list (w42-routine/006)",
+  },
 };
 
 export default koCommon;

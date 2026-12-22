@@ -15,6 +15,7 @@ import {
   formatMetricValue,
   newestMetricTimestamp,
 } from "@/features/metrics/series";
+import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { MobileKeyValueInsightsDocument } from "@/generated-graphql";
 import {
   buildKeyValueInsightSnapshot,
@@ -188,9 +189,7 @@ function InsightRow({
       : partial
         ? t("metrics.partial")
         : snapshot.degradedSources.length
-          ? t("metrics.degraded", {
-              sources: snapshot.degradedSources.join(", "),
-            })
+          ? degradedSourcesNote(t, snapshot.degradedSources, "metrics.degraded")
           : freshness.status === "stale" && snapshot.current != null
             ? t("freshness.stale")
             : snapshot.current == null

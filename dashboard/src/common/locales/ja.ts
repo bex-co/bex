@@ -1301,6 +1301,26 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "Link text for {support} where a message opens a sentence with it (w2/m1124); the same words as common.contactSupport in a language without case",
   },
+  "common.meteringSourceStorage": {
+    message: "データストアのストレージ",
+    description:
+      "A metering source in the usage and bandwidth caveats: the storage of Postgres and Key Value instances (w42-routine/006)",
+  },
+  "common.meteringSourcePostgres": {
+    message: "Postgres の帯域幅",
+    description:
+      "A metering source in the usage and bandwidth caveats: Postgres instances' outbound bandwidth (w42-routine/006)",
+  },
+  "common.meteringSourceKeyValue": {
+    message: "Key Value の帯域幅",
+    description:
+      "A metering source in the usage and bandwidth caveats: Key Value instances' outbound bandwidth (w42-routine/006)",
+  },
+  "common.meteringSourceOther": {
+    message: "その他のソース",
+    description:
+      "Stands in the usage and bandwidth caveats for metering sources this dashboard has no name for, and for the rest of a long list (w42-routine/006)",
+  },
 };
 
 export default jaCommon;

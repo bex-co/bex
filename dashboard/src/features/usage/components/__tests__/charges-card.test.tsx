@@ -1650,7 +1650,7 @@ describe("ChargesCard coverage caveat (w4/048)", () => {
         coverage={{
           state: "partial",
           through: "2026-09-01T00:00:00Z",
-          degradedSources: ["direct", "http", "instance"],
+          degradedSources: ["direct", "future_source", "http", "instance"],
         }}
       />,
     );
@@ -1661,7 +1661,9 @@ describe("ChargesCard coverage caveat (w4/048)", () => {
     // figure isn't presented as authoritative.
     const detail = screen.getByText(/may undercount/);
     expect(detail).toHaveTextContent("2026-09-01");
-    expect(detail).toHaveTextContent("direct, http, instance");
+    expect(detail).toHaveTextContent(
+      "Degraded metering sources: Compute, HTTP Responses, Service-Initiated, Other sources.",
+    );
     expect(detail).toBeVisible();
     expect(screen.getByText("Partial data")).not.toHaveAttribute("title");
   });

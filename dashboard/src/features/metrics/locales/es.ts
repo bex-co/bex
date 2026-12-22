@@ -662,9 +662,9 @@ const esMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "La fuente de salida {sources} no estuvo disponible durante parte de este intervalo, por lo que el ancho de banda podría estar subestimado.",
+      "El ancho de banda podría estar subestimado en parte de este intervalo. Fuentes afectadas: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "No se pudo cargar el ancho de banda; prueba a actualizar",

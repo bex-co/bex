@@ -632,9 +632,9 @@ const deMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "Die Egress-Quelle {sources} war in einem Teil dieses Zeitraums fehlerhaft — die Bandbreite wurde möglicherweise zu niedrig erfasst.",
+      "Für einen Teil dieses Zeitraums wurde die Bandbreite möglicherweise zu niedrig erfasst. Betroffene Quellen: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message:

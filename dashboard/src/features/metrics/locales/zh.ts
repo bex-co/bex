@@ -601,9 +601,9 @@ const zhMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "{sources} 出口数据源在此时间窗口内部分时间不健康——带宽可能被低估。",
+      "此时间窗口内部分时间的带宽可能被低估。受影响的数据源：{sources}。",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "无法加载带宽数据——请尝试刷新",

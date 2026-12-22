@@ -601,9 +601,9 @@ const koMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "이 기간 중 일부 시간 동안 {sources} 이그레스 소스가 비정상이었습니다. 대역폭이 실제보다 적게 집계되었을 수 있습니다.",
+      "이 기간 중 일부 시간 동안 대역폭이 실제보다 적게 집계되었을 수 있습니다. 영향을 받은 소스: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "대역폭을 불러오지 못했습니다. 새로고침해 보세요",

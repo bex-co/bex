@@ -23,6 +23,7 @@ import {
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
+import { meteringSourceNames } from "@/common/lib/metering-sources";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -287,7 +288,7 @@ export function CoverageCaveat({ coverage }: { coverage: Coverage }) {
   if (coverage.degradedSources.length > 0) {
     parts.push(
       t("usage.coveragePartialSources", {
-        sources: coverage.degradedSources.join(", "),
+        sources: meteringSourceNames(coverage.degradedSources, t),
       }),
     );
   }

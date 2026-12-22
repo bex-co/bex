@@ -3,7 +3,11 @@ import {
   formatMetricValue,
   newestMetricTimestamp,
 } from "../series";
-import { translator } from "../../../translations/__tests__/translator";
+import {
+  CATALOGS,
+  translator,
+} from "../../../translations/__tests__/translator";
+import { degradedSourcesNote } from "../../usage/usage-glance";
 
 const t = translator("en");
 
@@ -50,14 +54,44 @@ describe("mobile metric snapshots", () => {
     const snapshot = adaptMetricSeries([
       {
         unit: "bytes",
-        labels: [{ field: "degraded_sources", value: "nat,websocket" }],
+        labels: [{ field: "degraded_sources", value: "direct,websocket" }],
         values: [{ time: "2026-01-01T00:00:00Z", value: 1024 }],
       },
     ]);
-    expect(snapshot.degradedSources).toEqual(["nat", "websocket"]);
+    expect(snapshot.degradedSources).toEqual(["websocket", "direct"]);
     expect(formatMetricValue(snapshot.unit, snapshot.current ?? 0, t)).toBe(
       "1.0 KiB",
     );
+  });
+
+  it("names the undercounted sources, and newer ones as one, in every language", () => {
+    const degraded = (value: string) => ({
+      unit: "bytes",
+      labels: [{ field: "degraded_sources", value }],
+      values: [],
+    });
+    const { degradedSources } = adaptMetricSeries([
+      degraded("future_source,key_value"),
+      degraded("direct,key_value,newer_source"),
+    ]);
+    expect(degradedSourcesNote(t, degradedSources, "metrics.degraded")).toBe(
+      "May be undercounted: Service-Initiated, Key Value bandwidth, Other sources",
+    );
+    for (const language of Object.keys(CATALOGS) as (keyof typeof CATALOGS)[]) {
+      const { direct, key_value, other } =
+        CATALOGS[language].usageGlance.sources;
+      expect(
+        degradedSourcesNote(
+          translator(language),
+          degradedSources,
+          "metrics.degraded",
+        ),
+      ).toBe(
+        translator(language)("metrics.degraded", {
+          sources: [direct, key_value, other].join(", "),
+        }),
+      );
+    }
   });
 
   it("names the CPU unit in the chosen language", () => {

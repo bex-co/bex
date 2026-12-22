@@ -631,9 +631,9 @@ const enMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "The {sources} egress source was unhealthy for part of this window — bandwidth may be undercounted.",
+      "Bandwidth may be undercounted for part of this window. Affected sources: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "Couldn't load bandwidth — try refreshing",

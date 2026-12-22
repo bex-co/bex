@@ -1447,7 +1447,9 @@ describe("NetworkMetricsCard", () => {
 
     const badge = screen.getByText("Partial data");
     expect(badge).toBeInTheDocument();
-    expect(badge.closest("[title]")?.getAttribute("title")).toContain("direct");
+    expect(badge.closest("[title]")?.getAttribute("title")).toContain(
+      "Affected sources: Service-Initiated.",
+    );
     // The chart renders (no bandwidth error state, no unavailable state).
     expect(
       screen.queryByText(/Couldn't load bandwidth/),
@@ -1487,7 +1489,9 @@ describe("NetworkMetricsCard", () => {
       screen.getByRole("region", { name: "Usage this month" }),
     ).getByText(new RegExp(formatMegabytes(512)));
     expect(total.textContent).toContain("*");
-    expect(total.getAttribute("title")).toContain("http");
+    expect(total.getAttribute("title")).toContain(
+      "Affected sources: HTTP Responses.",
+    );
   });
 });
 

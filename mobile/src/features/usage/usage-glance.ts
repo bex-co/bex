@@ -24,7 +24,7 @@ export type UsageSummaryWire = {
 
 /** What the server meters from. `backend-vocabulary.test.ts` reads the Go
  * constants and fails when one has no name in the catalog. */
-type UsageSource = keyof typeof en.usageGlance.sources;
+export type UsageSource = keyof typeof en.usageGlance.sources;
 const USAGE_SOURCES = Object.keys(en.usageGlance.sources) as UsageSource[];
 
 export type UsageTotal = {
@@ -101,12 +101,13 @@ export function knownUsageSource(source: string): source is UsageSource {
   return Object.hasOwn(en.usageGlance.sources, source);
 }
 
-/** The line that names the delayed sources. */
+/** A line that names the degraded sources: a usage card's or a metric's. */
 export function degradedSourcesNote(
   t: Translate,
-  sources: UsageGlance["degradedSources"],
+  sources: readonly UsageSource[],
+  line: "usageGlance.degraded" | "metrics.degraded" = "usageGlance.degraded",
 ): string {
-  return t("usageGlance.degraded", {
+  return t(line, {
     sources: sources
       .map((source) => t(`usageGlance.sources.${source}`))
       .join(", "),
@@ -232,9 +233,9 @@ function normalizePeriod(value: string | null | undefined): string | null {
   return value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : null;
 }
 
-/** Each delayed source once, in the catalog's order. "other" is the server's
+/** Each degraded source once, in the catalog's order. "other" is the server's
  * word for the rest of a long list, and every source newer than the app. */
-function normalizeDegradedSources(
+export function normalizeDegradedSources(
   values: readonly (string | null)[] | null | undefined,
 ): UsageSource[] {
   const reported = new Set<UsageSource>();

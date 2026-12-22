@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { meteringSourceNames } from "@/common/lib/metering-sources";
 import { formatMegabytes } from "@/features/metrics/lib/format";
 import type { MonthToDateBandwidthFigures } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
 
@@ -35,7 +36,7 @@ export function MonthToDateUsage({
           title={
             degraded
               ? t("metrics.bandwidthDegradedDetail", {
-                  sources: degradedSources.join(", "),
+                  sources: meteringSourceNames(degradedSources, t),
                 })
               : undefined
           }

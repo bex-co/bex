@@ -1,4 +1,8 @@
 import type { Translate } from "../../common/vocabulary";
+import {
+  normalizeDegradedSources,
+  type UsageSource,
+} from "../usage/usage-glance";
 
 export type MetricWireSeries = {
   unit: string | null;
@@ -14,7 +18,7 @@ export type MetricSnapshot = {
   unit: string;
   points: MetricPoint[];
   current: number | null;
-  degradedSources: string[];
+  degradedSources: UsageSource[];
   partial: boolean;
 };
 
@@ -27,7 +31,7 @@ export function adaptMetricSeries(
   const totals = new Map<number, number>();
   let discarded = 0;
   let accepted = 0;
-  const degraded = new Set<string>();
+  const degraded: string[] = [];
 
   for (const item of series) {
     const labels = Object.fromEntries(
@@ -35,9 +39,7 @@ export function adaptMetricSeries(
         label?.field && label.value ? [[label.field, label.value]] : [],
       ),
     );
-    for (const source of (labels.degraded_sources ?? "").split(",")) {
-      if (source.trim()) degraded.add(source.trim());
-    }
+    degraded.push(...(labels.degraded_sources ?? "").split(","));
     for (const point of item.values ?? []) {
       const time = point?.time ? Date.parse(point.time) : Number.NaN;
       if (!Number.isFinite(time) || !Number.isFinite(point?.value)) {
@@ -60,7 +62,7 @@ export function adaptMetricSeries(
     unit: series.find((item) => item.unit)?.unit ?? "",
     points,
     current: points.at(-1)?.value ?? null,
-    degradedSources: [...degraded],
+    degradedSources: normalizeDegradedSources(degraded),
     partial:
       discarded > 0 ||
       (accepted > 0 &&

@@ -10,6 +10,7 @@ import {
 } from "@/common/hooks/use-recovery";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileMetricSnapshotDocument } from "@/generated-graphql";
+import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { adaptMetricSeries, formatMetricValue } from "./series";
 
 type MetricName = "CPU" | "MEMORY" | "BANDWIDTH";
@@ -113,9 +114,11 @@ function MetricSnapshotRow({
           </Text>
         ) : snapshot.degradedSources.length ? (
           <Text style={[styles.note, { color: theme.warning }]}>
-            {t("metrics.degraded", {
-              sources: snapshot.degradedSources.join(", "),
-            })}
+            {degradedSourcesNote(
+              t,
+              snapshot.degradedSources,
+              "metrics.degraded",
+            )}
           </Text>
         ) : snapshot.current == null && !loading ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>

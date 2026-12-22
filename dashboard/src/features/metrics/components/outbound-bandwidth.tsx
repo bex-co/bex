@@ -25,6 +25,7 @@ import {
   useTranslations,
   type Translate,
 } from "@/common/hooks/use-translations";
+import { meteringSourceNames } from "@/common/lib/metering-sources";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 import type { ChartSeries } from "@/features/metrics/types";
 
@@ -183,8 +184,8 @@ export function OutboundBandwidth({
 /**
  * The bandwidth degradation annotation (w1/m50): an egress source's health
  * product failed inside the window, so the chart still renders but may
- * undercount around the gap. Named sources come from bex-api's
- * degraded_sources label (raw tokens: http/websocket/direct/postgres/key_value).
+ * undercount around the gap. The sources are the ids in bex-api's
+ * degraded_sources label; the tooltip names them.
  * Draws nothing while no source is named.
  */
 export function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
@@ -194,7 +195,7 @@ export function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
     <span
       className="text-muted-foreground flex items-center gap-1 text-xs"
       title={t("metrics.bandwidthDegradedDetail", {
-        sources: sources.join(", "),
+        sources: meteringSourceNames(sources, t),
       })}
     >
       <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />

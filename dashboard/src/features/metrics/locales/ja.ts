@@ -601,9 +601,9 @@ const jaMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "この期間の一部で {sources} の送信元が異常な状態でした。帯域幅が実際より少なく計測されている可能性があります。",
+      "この期間の一部で、帯域幅が実際より少なく計測されている可能性があります。影響を受けたソース: {sources}。",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "帯域幅を読み込めませんでした。更新してみてください",

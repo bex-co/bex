@@ -692,9 +692,9 @@ const ruMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.bandwidthDegradedDetail": {
     message:
-      "Источник исходящего трафика {sources} был недоступен в части этого периода — трафик мог быть занижен.",
+      "В части этого периода трафик мог быть занижен. Затронутые источники: {sources}.",
     description:
-      "Tooltip expanding the Partial data badge; {sources} is the comma-joined raw source tokens (http/websocket/direct)",
+      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
   },
   "metrics.bandwidthError": {
     message: "Не удалось загрузить трафик — попробуйте обновить страницу",
