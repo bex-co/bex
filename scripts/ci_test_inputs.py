@@ -147,6 +147,7 @@ SUITES = {
         "docs/runbooks/main-history-rewrite.md": "named in the repository security drift report",
         "mobile/.prettierrc": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/README.md": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
+        "mobile/app.json": "written into test_qa_mobile.py's throwaway checkout",
         "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
                         "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
     }, runs=True),
