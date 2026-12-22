@@ -23,7 +23,7 @@ import {
 // legacy page behind a flag and stays out. A read replica's id opens its own
 // pages, as Render's `/d/<replica id>` does (w6/m1158): Info, also open on
 // `/plan`, and Monitor, with no Manage group. A replica's id names it
-// (`<database id>-ro-<name>`), so its sidebar is right before it loads.
+// (`<database id>-ro-<key>`), so its sidebar is right before it loads.
 //
 // One source of truth: the database sidebar
 // (common/components/dashboard-layout/database-sidebar.tsx) draws these groups

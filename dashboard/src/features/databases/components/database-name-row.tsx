@@ -46,7 +46,7 @@ export function DatabaseNameRow({ database, onRenamed }: DatabaseNameRowProps) {
         isValidLabel(draft) ? null : t("databases.nameInvalid")
       }
       saveError={error}
-      // Typing over a taken name, or leaving the field, clears it.
+      // Typing, or closing the field, clears a refusal.
       onDraftChange={clearError}
       onSave={async (value) => {
         const ok = await rename(database.id, value);

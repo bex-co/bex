@@ -29,7 +29,7 @@ import { databaseStorageGB } from "@/features/databases/lib/storage";
  */
 export const READ_REPLICA_NAME_MAX_LENGTH = 35;
 
-/** The infix of a read replica's id, `<database id>-ro-<name>`. */
+/** The infix of a read replica's id, `<database id>-ro-<key>`. */
 const READ_REPLICA_ID_INFIX = "-ro-";
 
 /**

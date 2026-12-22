@@ -382,3 +382,23 @@ func TestRenamingAReplicaUnderBillingEnforcement(t *testing.T) {
 		t.Errorf("swapping west for north under enforcement = %v, want the billing refusal", err)
 	}
 }
+
+// A renamed replica restarts by the id it was created with: the stamp lands
+// on it, under its key, and on no other replica; its new name is no id.
+func TestARenamedReplicaRestartsByItsID(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	renameEastInCR(t, svc, primaryID, "reports")
+	if res := serveREST(svc, http.MethodPost, "/v1/postgres/"+eastID+"/restart", ""); res.Code != http.StatusAccepted {
+		t.Fatalf("POST %s/restart = %d %s, want 202", eastID, res.Code, res.Body)
+	}
+	got := getDatabase(t, svc.Client, primaryID).Spec.ReadReplicas
+	if got[0].Name != "reports" || got[0].Key != "east" || got[0].RestartedAt == "2026-12-12T09:00:00Z" || got[0].RestartedAt == "" {
+		t.Errorf("renamed replica after its restart = %+v, want a new stamp under key east", got[0])
+	}
+	if got[1].RestartedAt != "" {
+		t.Errorf("west after east's restart = %+v, want it untouched", got[1])
+	}
+	if res := serveREST(svc, http.MethodPost, "/v1/postgres/"+core.ReadReplicaID(primaryID, "reports")+"/restart", ""); res.Code != http.StatusNotFound {
+		t.Errorf("restart by the new name = %d, want 404", res.Code)
+	}
+}

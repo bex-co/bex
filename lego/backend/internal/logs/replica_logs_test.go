@@ -158,6 +158,30 @@ func TestReadReplicaHistorySelectsItsOwnCluster(t *testing.T) {
 	}
 }
 
+// A replica renamed from "east" keeps it as its key (w6/m1160), so its id
+// still reads its key's cluster, the lines from before the rename and after,
+// and its new name is no id.
+func TestARenamedReplicasLogsStayUnderItsID(t *testing.T) {
+	database := sampleDatabase(postgresID)
+	database.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "reports", Key: "east"}, {Name: "west"}}
+	svc := newService(map[string][]string{
+		primaryPostgres: {"2026-07-05T00:00:01Z " + pgRecord(1, "LOG", "primary checkpoint")},
+		eastReplicaPod:  {"2026-07-05T00:00:02Z " + pgRecord(2, "LOG", "east checkpoint")},
+		westReplicaPod:  {"2026-07-05T00:00:03Z " + pgRecord(3, "LOG", "west checkpoint")},
+	}, database,
+		databasePod(postgresID, primaryPostgres),
+		databasePod(appv1alpha1.ReadReplicaClusterName(postgresID, "east"), eastReplicaPod),
+		databasePod(appv1alpha1.ReadReplicaClusterName(postgresID, "west"), westReplicaPod))
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+eastReplicaID+"&startTime="+fixtureDay)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST renamed replica logs => %d %s", rec.Code, rec.Body.String())
+	}
+	assertOnlyEast(t, "REST", rec.Body.String())
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+core.ReadReplicaID(postgresID, "reports")+"&startTime="+fixtureDay); rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), "checkpoint") {
+		t.Errorf("the new name read lines: %s", rec.Body.String())
+	}
+}
+
 // A replica is refused exactly as its Postgres is: a name the Postgres does
 // not declare is absent, a caller its workspace denies and a key without
 // can_view_logs get the Postgres's own refusal, on every route.

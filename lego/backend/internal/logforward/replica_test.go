@@ -75,6 +75,29 @@ func TestK8sListerListsEachReadReplicaAsItsOwnResource(t *testing.T) {
 	}
 }
 
+// TestK8sListerKeepsARenamedReplicaUnderItsKey (w6/m1160): a replica renamed
+// from "a" keeps "a" as its key, so its lines still come from the key's
+// cluster and go out under the same id and slug; its new name names nothing.
+func TestK8sListerKeepsARenamedReplicaUnderItsKey(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	db := &appv1alpha1.Database{
+		ObjectMeta: objectIn("tea-a", "dpg-1", map[string]string{core.LabelServiceName: "main-db"}),
+		Spec:       appv1alpha1.DatabaseSpec{ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports EU", Key: "a"}}},
+	}
+	dir, err := K8sLister{Client: client.Reader(fake.NewClientBuilder().WithScheme(scheme).WithObjects(db).Build())}.Resources(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dir["tea-a"]["database/"+replicaA], (Resource{ID: "dpg-1-ro-a", Slug: "main-db-a", Type: "postgres", Parent: "dpg-1"}); got != want {
+		t.Errorf("renamed replica = %+v, want its key's %+v", got, want)
+	}
+	if renamed := appv1alpha1.ReadReplicaClusterName("dpg-1", "Reports EU"); dir["tea-a"]["database/"+renamed] != (Resource{}) {
+		t.Errorf("the new name keys a resource: %+v", dir["tea-a"])
+	}
+}
+
 func postgresLine(at time.Time, cluster, msg string) Entry {
 	return Entry{Time: at, Line: msg, Labels: map[string]string{"type": "app", "database": cluster, "pod": cluster + "-1", "container": "postgres", "level": "info"}}
 }

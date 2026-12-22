@@ -1,6 +1,6 @@
 # w6 · m1160 — A read replica's name is editable from its Info with its id kept, and its Apps and version-upgrade pages draw, as on Render
 
-**Worker:** worker6 **Goal:** a member who can update a Postgres renames one of its read replicas from the replica's own Info, as on Render, and the replica keeps its id, URLs, hostnames, log stream override, metrics and logs; a replica's `/apps` draws the Apps page with admin apps that connect to the replica, and its `/version-upgrade` draws the version-upgrade page, as Render's routes do. ADR018's unsigned divergence for both is gone. **Status:** blocked (t001–t006 done 2026-12-22; t007 waits for production to run them)
+**Worker:** worker6 **Goal:** a member who can update a Postgres renames one of its read replicas from the replica's own Info, as on Render, and the replica keeps its id, URLs, hostnames, log stream override, metrics and logs; a replica's `/apps` draws the Apps page with admin apps that connect to the replica, and its `/version-upgrade` draws the version-upgrade page, as Render's routes do. ADR018's unsigned divergence for both is gone. **Status:** done (2026-12-22)
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | The replica's Info edits its name — **DONE** | 45m | t003 |
 | [t005](done/t005.md) | A replica's `/apps` draws the Apps page, and its admin apps connect to the replica — **DONE** | 1h | t002 |
 | [t006](done/t006.md) | A replica's `/version-upgrade` draws the version-upgrade page — **DONE** | 45m | — |
-| [t007](t007.md) | Walk a renamed replica, its Apps and its version-upgrade page on production | 1h | t004, t005, t006 |
-| [t008](t008.md) | Render parity | 30m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t009, t010 |
+| [t007](done/t007.md) | Walk a renamed replica, its Apps and its version-upgrade page on production — **DONE** | 1h | t004, t005, t006 |
+| [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t009, t010 |
 
 Total: **11 tasks, about 7h40m**.
 
@@ -45,9 +45,29 @@ Total: **11 tasks, about 7h40m**.
   - ADR018 no longer lists either divergence, and ADR009 § Named read replicas records the key.
 - **Next (t007):** once the pin carries `6fba91ee48`, walk the definition of done on production, then t008 (parity), t009 (`/simplify` already ran over t001–t006), t010 and t011.
 
+## Unblocked 2026-12-22
+
+- **Affected:** w6/m1160/t007–t011.
+- **Source:** verified evidence. The newest deploy pin on `origin/main` (`c4a373050d`, `chore(deploy): pin platform images to ef22e67e8d9f`) carries `6fba91ee48`: `git merge-base --is-ancestor 6fba91ee48 ef22e67e8d9f` holds, and `scripts/loopx-guard.py board w6` listed the milestone under `blocked.ready`.
+- **Remaining gates:** none. The `bex-api`, `bex-controller-manager` and `pg-sni-proxy` run that pin's `bex-operator@sha256:52555a41b1a8…`, and the `dashboard` its `bex-dashboard@sha256:bab4357d5134…` (read through `fetch-app-kubeconfig.sh`'s kubeconfig).
+- **Next:** t007 walks the definition of done on production in `bex-canary` with a disposable `basic-1gb` Postgres (10 GB, the replica minimum) and one read replica, deleted afterwards, then t008–t011.
+
+## Closed 2026-12-22
+
+- **t007:** walked on production pin `ef22e67e8d9f` in `bex-canary` with a disposable `basic-1gb` Postgres, two read replicas and a Free PgHero, all deleted and checked 404, at $0.0121 list price ([t007](done/t007.md)).
+  - Four renames of a replica (Info at 1440 and 390 px, REST, MCP) changed no object's UID, host, connection string or override.
+  - An open `psql` session stayed on one backend through them, and Logs and Metrics ran on without a gap.
+  - A second replica named after the first's former name got `-ro-reports-2`.
+  - PgHero deployed from the replica's Apps connected to the replica.
+  - The version-upgrade page drew nothing and sent no request of its own.
+  - No replica declared before the deploy exists on production, so that line of the definition of done rests on `TestARenamedReadReplicaKeepsEveryObject` and on the fixture's unkeyed replica, which carried the pre-milestone names.
+- **t008:** REST, GraphQL and MCP agree on a renamed replica's id, name and refusals. The Blueprint name matching is recorded in `blueprint-pages.md`. `postgres-admin-apps.md` now says a replica's `apps` route draws the page. The override row's composed name is filed as [w6/340](../../340.md).
+- **t009:** `/simplify` reused `core.ReadReplicaStatus` in two lookups, merged `renameReadReplica`'s exits and corrected the comments still naming a replica's id by its name.
+- **t010:** four tests for a renamed replica in the log forwarder, the metrics stream, Logs and Restart, each failing with its code reverted.
+
 ## Source + Goal linkage
 
-- **Source:** [w6/321](../../done/321.md), filed by w6/m1158/t008 on 2026-12-21 and promoted by `/loopx w6` on 2026-12-22 at `origin/main` `61f2eb6cc3`.
+- **Source:** [w6/321](../321.md), filed by w6/m1158/t008 on 2026-12-21 and promoted by `/loopx w6` on 2026-12-22 at `origin/main` `61f2eb6cc3`.
   - **Render** ([postgres-dashboard.md § Read replica pages](../../../../docs/render-artifacts/postgres-dashboard.md#read-replica-pages-w6m1158), bundle `index-BUhC__N2.js` read 2026-12-21): a replica's General has Name, "A unique name for your database.", editable with update permission. Its routes draw `apps` as "the same Apps page as a primary (pgAdmin, PgHero)" with no sidebar entry, and `version-upgrade` as "the same page as a primary", which nothing on a replica's pages links. Render's replica id does not depend on its name.
   - **bex at `61f2eb6cc3`:**
     - A replica's id is `<database id>-ro-<name>` (`appv1alpha1.ReadReplicaID`, `lego/types/v1alpha1/replicanames.go:83`), and so are its Service and its Pooler's (`ReadReplicaServiceName`, `ReadReplicaPoolerName`), its CNPG cluster (`ReadReplicaClusterName`, a digest of the name), pg-sni-proxy's hostnames and egress metering id (`lego/operator/cmd/pg-sni-proxy/main.go:240-244`), the Datadog database id (`lego/operator/internal/controller/database_replicas.go:209`), and `status.readReplicaStatuses[].name`. Changing a name today removes one replica and creates another.
@@ -60,4 +80,4 @@ Total: **11 tasks, about 7h40m**.
 - **Why now:** w6/m1158 shipped the replica's own pages on 2026-12-21, and these are the last two differences on them that need building. Until they are built they stand in ADR018 as unsigned divergences, which the parity rule does not allow to stay.
 - **Design (the item's open choice, decided for parity):** keep the id format w5/066 shipped. A replica gets an optional stored key (`spec.readReplicas[].key` or equivalent): empty means its name, so no replica declared before this milestone changes. A rename stores the old name as the key and changes only `name`. Every derived object takes the key. Render's `readReplicasInput` is `{name}`, so REST `PATCH`, GraphQL `setDatabaseReadReplicas`, MCP and Blueprints still match replicas by name, and a kept replica keeps its key.
 - **Render parity task included (t008):** the change touches GraphQL, REST and MCP (a rename by replica id, the admin apps for a replica id, and the replica views' `id` and `name`) and the dashboard.
-- **Related, not duplicated:** [w6/m1158](../../done/m1158/README.md) built the replica's pages. The other lines in its Still apart (the Configuration Overrides card, the plan badge's link for a viewer who cannot update, the typed delete confirmation, a primary's Logs) are outside this milestone.
+- **Related, not duplicated:** [w6/m1158](../m1158/README.md) built the replica's pages. The other lines in its Still apart (the Configuration Overrides card, the plan badge's link for a viewer who cannot update, the typed delete confirmation, a primary's Logs) are outside this milestone.

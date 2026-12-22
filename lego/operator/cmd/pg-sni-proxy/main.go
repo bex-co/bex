@@ -214,8 +214,8 @@ func (r *dbRouter) set(db *sniproxy.Database) error {
 // indexLocked (re)builds the hostname-variant index for one database. The
 // caller holds the write lock. Each read replica is its own instance with its
 // own PgBouncer (w6/m467), and each public label is named after, and routes
-// to, the Service behind it: <db>-ro-<replica> to the replica's instance,
-// <db>-rp-<replica> to its pooler (sniproxy.ReadReplicaServiceName,
+// to, the Service behind it: <db>-ro-<key> to the replica's instance,
+// <db>-rp-<key> to its pooler (sniproxy.ReadReplicaServiceName,
 // ReadReplicaPoolerName). Each label is its own admission bucket, sized from
 // the server behind it: the plan's max_connections for the primary and each
 // replica (Render limits each replica like its primary), PgBouncer's client

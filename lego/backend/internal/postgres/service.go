@@ -342,7 +342,7 @@ type PostgresView struct {
 // ReadReplicaView is one named read replica as returned in the Render-shaped
 // postgres object. Render's readReplica schema requires id + name; connectionInfo
 // is a bex extension (hosts without passwords — use PostgresConnectionInfo for
-// credentials). Id is core.ReadReplicaID, `<primary>-ro-<name>` (w5/066), not a
+// credentials). Id is core.ReadReplicaID, `<primary>-ro-<key>` (w5/066, w6/m1160), not a
 // separately minted dpg- resource.
 type ReadReplicaView struct {
 	ID             string                     `json:"id"`
@@ -1632,17 +1632,11 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	// from spec.readReplicas so deleted replicas disappear immediately before
 	// operator status catches up (w36/m842 t002).
 	if len(d.Spec.ReadReplicas) > 0 && len(d.Status.ReadReplicaStatuses) > 0 {
-		statuses := make(map[string]appv1alpha1.DatabaseReadReplicaStatus, len(d.Status.ReadReplicaStatuses))
-		for _, rs := range d.Status.ReadReplicaStatuses {
-			statuses[rs.Name] = rs
-		}
 		rcs := make([]ReplicaConnectionStrings, 0, len(d.Spec.ReadReplicas))
 		for _, r := range d.Spec.ReadReplicas {
-			rs, ok := statuses[r.IDKey()]
-			if !ok {
-				continue
+			if rs := core.ReadReplicaStatus(d, r.IDKey()); rs != nil {
+				rcs = append(rcs, replicaConnectionStrings(d, r.Name, *rs, conn, tlsQuery))
 			}
-			rcs = append(rcs, replicaConnectionStrings(d, r.Name, rs, conn, tlsQuery))
 		}
 		if len(rcs) > 0 {
 			info.ReadReplicaConnectionStrings = rcs
@@ -2485,15 +2479,11 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 // the operator clears status on its next pass, so an ungated read would name
 // stale routed hosts for a private database (w32/126).
 func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
-	hosts := make(map[string]appv1alpha1.DatabaseReadReplicaStatus, len(d.Status.ReadReplicaStatuses))
-	for _, rs := range d.Status.ReadReplicaStatuses {
-		hosts[rs.Name] = rs
-	}
 	out := make([]ReadReplicaView, 0, len(d.Spec.ReadReplicas))
 	for _, r := range d.Spec.ReadReplicas {
 		rv := ReadReplicaView{ID: core.ReadReplicaID(d.Name, r.IDKey()), Name: r.Name}
-		if rs, ok := hosts[r.IDKey()]; ok {
-			if h := replicaHosts(d, rs); h != (ReadReplicaConnectionInfo{}) {
+		if rs := core.ReadReplicaStatus(d, r.IDKey()); rs != nil {
+			if h := replicaHosts(d, *rs); h != (ReadReplicaConnectionInfo{}) {
 				rv.ConnectionInfo = &h
 			}
 		}

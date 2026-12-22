@@ -39,7 +39,7 @@ import (
 // say so before the click. Delete reads the same way with DeletePostgres's own
 // permission (can_create), so a Developer on a protected database sees Delete
 // disabled before typing its phrase (w4/724).
-// A read replica's derived id ("<primary>-ro-<name>") resolves to its
+// A read replica's derived id ("<primary>-ro-<key>") resolves to its
 // primary, as GetPostgres and the other replica-addressed reads do
 // (w5/m1055): restart and view_connection_info keep the primary's rows —
 // their verbs resolve a replica id — while suspend, resume,

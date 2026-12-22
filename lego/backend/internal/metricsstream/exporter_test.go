@@ -786,6 +786,32 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 	}
 }
 
+// TestPostgresDatastoreKeepsARenamedReplicaUnderItsKey (w6/m1160): a replica
+// renamed from "reports" keeps it as its key, so its stream keeps the id, the
+// CNPG cluster and the PgBouncer it had; only its display name follows.
+func TestPostgresDatastoreKeepsARenamedReplicaUnderItsKey(t *testing.T) {
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-1", Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", Pooler: true,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports EU", Key: "reports"}}}}
+	got := postgresDatastore(db)
+	cluster := appv1alpha1.ReadReplicaClusterName("dpg-1", "reports")
+	if len(got.Replicas) != 1 || got.Replicas[0].ID != "dpg-1-ro-reports" || got.Replicas[0].Cluster != cluster {
+		t.Fatalf("renamed replica = %+v, want id dpg-1-ro-reports on cluster %s", got.Replicas, cluster)
+	}
+	if got.ReplicaIDs[cluster] != "dpg-1-ro-reports" {
+		t.Errorf("replica ids = %v, want the key's cluster", got.ReplicaIDs)
+	}
+	pooled := false
+	for _, q := range got.Replicas[0].Queries {
+		if q.Name == "render.postgres.connection.pool.client.active" {
+			pooled = strings.Contains(q.Query, `pooler="dpg-1-rp-reports"`)
+		}
+	}
+	if !pooled {
+		t.Error("the renamed replica does not read its key's PgBouncer")
+	}
+}
+
 // TestExporterSendsSlowLocksCountedFromLoki pins both slow-lock series: each
 // window's waits add to a running total since the exporter's start, per
 // instance, a Postgres without a wait reads zero, and a failed Loki read adds

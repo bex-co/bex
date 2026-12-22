@@ -124,8 +124,9 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 	if err := checkReadReplicaRename(d, key, name); err != nil {
 		return PostgresView{}, err
 	}
-	if dryRun || replica.Name == name {
-		replica.Key, replica.Name = key, name
+	unchanged := replica.Name == name
+	replica.Key, replica.Name = key, name
+	if dryRun || unchanged {
 		return s.viewReplica(d, replica), nil
 	}
 	renamed := false
@@ -154,7 +155,6 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 	if renamed {
 		s.RecordDatabaseEffect(ctx, d, core.DatabaseUpdated)
 	}
-	replica.Key, replica.Name = key, name
 	return s.viewReplica(d, replica), nil
 }
 

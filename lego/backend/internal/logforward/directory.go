@@ -29,7 +29,7 @@ import (
 // Resource is a streamable resource of a workspace.
 type Resource struct {
 	// ID is the public id the settings are keyed by (srv-, dpg-, red-, or a
-	// Postgres read replica's `<dpg- id>-ro-<name>`).
+	// Postgres read replica's `<dpg- id>-ro-<key>`).
 	ID string
 	// Slug is the name the syslog line carries as its host.
 	Slug string

@@ -16,7 +16,7 @@ Read without signing in, on 2026-11-21, from Render's public dashboard bundle (`
 
 ### Where the page is
 
-- The database page's navigation lists **Apps** under **Manage**, after **Plan** and before **Sharing** and **Recovery**: `r && {title: "Apps", href: …/apps, IconStart: Apps}`, where `r` is `role === PRIMARY`. A read replica has no Apps page. No database plan or status hides it.
+- The database page's navigation lists **Apps** under **Manage**, after **Plan** and before **Sharing** and **Recovery**: `r && {title: "Apps", href: …/apps, IconStart: Apps}`, where `r` is `role === PRIMARY`. A read replica has no Apps entry, but its `apps` route draws the same page for the replica's id, and the page builds each app from that database: pgAdmin's host is the replica's id and the service is `<app>-<replica id>`. bex does the same, and connects the app to the replica's own internal host ([postgres-dashboard.md § Read replica pages](postgres-dashboard.md#read-replica-pages-w6m1158), w6/m1160). No database plan or status hides the entry.
 - The page is titled **Apps** and shows one card per catalog app side by side (stacked on a narrow screen). While the workspace's service list loads it shows a spinner.
 
 ### The catalog
