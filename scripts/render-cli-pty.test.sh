@@ -56,7 +56,7 @@ grep -Fq 'FAIL pty marker absent missing' "$tmp/redaction.out" || fail "missing 
 assert_safe "$tmp/redaction.out"
 
 set +e
-python3 "$runner" --timeout 0.4 --expect started=PTY_HANG_STARTED -- \
+python3 "$runner" --timeout 10 --exit-timeout 0.4 --expect started=PTY_HANG_STARTED -- \
   python3 -c '
 import pathlib, subprocess, sys, time
 child = subprocess.Popen([
@@ -85,7 +85,7 @@ done
 # Exercise the separate path where the PTY leader has already exited but one
 # of its descendants still owns the terminal and must be killed at deadline.
 set +e
-python3 "$runner" --timeout 0.4 --expect started=PTY_ORPHAN_STARTED -- \
+python3 "$runner" --timeout 10 --exit-timeout 0.4 --expect started=PTY_ORPHAN_STARTED -- \
   python3 -c '
 import os, pathlib, subprocess, sys, time
 child = subprocess.Popen([
@@ -93,12 +93,12 @@ child = subprocess.Popen([
     "-c",
     "import pathlib,signal,sys,time; "
     "signal.signal(signal.SIGHUP, signal.SIG_IGN); "
-    "pathlib.Path(sys.argv[1]).write_text('ready', encoding='ascii'); "
+    "pathlib.Path(sys.argv[1]).write_text(\"ready\", encoding=\"ascii\"); "
     "time.sleep(60)",
     sys.argv[2],
 ])
 pathlib.Path(sys.argv[1]).write_text(str(child.pid), encoding="ascii")
-deadline = time.monotonic() + 1
+deadline = time.monotonic() + 9
 while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < deadline:
     time.sleep(0.01)
 assert pathlib.Path(sys.argv[2]).exists()
@@ -108,6 +108,10 @@ os._exit(0)
 orphan_rc=$?
 set -e
 [[ "$orphan_rc" == "124" ]] || fail "orphan timeout returned $orphan_rc instead of 124"
+# The deadline must fire after the leader printed its marker and exited, not
+# before it started: that is the path this leg exists for.
+grep -Fq 'FAIL pty timeout waiting-for=child-exit' "$tmp/orphan.out" ||
+  fail "orphan leg timed out before the leader exited: $(tr '\n' ' ' <"$tmp/orphan.out")"
 orphan_pid="$(<"$tmp/orphan.pid")"
 for _ in {1..20}; do
   if ! kill -0 "$orphan_pid" 2>/dev/null; then

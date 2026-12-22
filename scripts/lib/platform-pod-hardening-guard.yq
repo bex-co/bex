@@ -1,5 +1,5 @@
 # w7/m58 — the platform-pod hardening invariant, single-sourced so the CI guard
-# (scripts/gitops-validate.sh) and its self-test (scripts/gitops-hardening-guard-test.sh)
+# (scripts/gitops-validate.sh) and its self-test (scripts/gitops-hardening-guard.test.sh)
 # assert the identical rule and cannot drift.
 #
 # Emits the .metadata.name of every Deployment/DaemonSet that is NOT one of the

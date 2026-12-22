@@ -125,14 +125,12 @@ try:
 except (OSError, subprocess.TimeoutExpired):
     raise SystemExit(1)
 first_line = result.stdout.decode("utf-8", "replace").splitlines()[:1]
-if result.returncode or first_line != ["render v2.21.0"]:
-    raise SystemExit(1)
-if not re.fullmatch(r"[A-Za-z0-9._ -]+", first_line[0]):
+if result.returncode or not first_line or not re.fullmatch(r"render v[A-Za-z0-9.+-]+", first_line[0]):
     raise SystemExit(1)
 print(first_line[0])
 PY
 )"; then
-  fail "official CLI is missing, hung, or not pinned to v2.21.0"
+  fail "official CLI is missing, hung, or reports no render version"
 fi
 echo "INFO pgcli target=$BEX_PGCLI_TARGET_CLASS"
 echo "INFO official-cli=$render_version"

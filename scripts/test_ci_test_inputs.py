@@ -321,6 +321,31 @@ class RunsRepo(Throwaway):
         self.write(self.WORKFLOW, text)
         self.assertEqual(self.run_check({"scripts/needle.sh": "a needle"}), [])
 
+    def test_the_test_runner_runs_the_tests_it_selects(self):
+        # scripts/run_tests.py finds its tests at run time; a test it selects is
+        # scanned like a step's script, and one another job runs is not.
+        self.write(cti.RUNNER, '"scripts/skipped.test.sh": "scripts/validate.sh",\n')
+        self.write("scripts/picked.test.sh", "cat lego/picked.go\n")
+        self.write("scripts/skipped.test.sh", "cat lego/skipped.go\n")
+        self.write("lego/picked.go", "x")
+        self.write("lego/skipped.go", "x")
+        self.steps(self.LISTED)
+        text = (self.repo / self.WORKFLOW).read_text().replace(
+            "      - run: bash scripts/validate.sh\n",
+            f"      - run: bash scripts/validate.sh\n      - run: python3 -B {cti.RUNNER}\n")
+        self.write(self.WORKFLOW, text)
+        with mock.patch.dict(cti.runner().ELSEWHERE, {"scripts/skipped.test.sh": "scripts/validate.sh"},
+                             clear=True), mock.patch.dict(cti.runner().MANUAL, {}, clear=True):
+            problems = self.run_check({"scripts/needle.sh": "a needle"})
+            _, scripts = cti.run_references(self.repo, self.WORKFLOW, cti.Suite(("deploy/gitops",), runs=True),
+                                            self.tracked())
+        self.assertEqual(problems, [f"{self.WORKFLOW}: paths miss lego/picked.go, read by scripts/picked.test.sh",
+                                    f"{self.WORKFLOW}: paths miss scripts/picked.test.sh, read by {cti.RUNNER}",
+                                    f"{self.WORKFLOW}: paths miss {cti.RUNNER}, read by {self.WORKFLOW}",
+                                    f"{self.WORKFLOW}: paths miss scripts/skipped.test.sh, read by {cti.RUNNER}"])
+        self.assertIn("scripts/picked.test.sh", scripts)
+        self.assertNotIn("scripts/skipped.test.sh", scripts, "the runner's table names it; another job runs it")
+
     def test_affected_counts_the_scripts_a_suite_runs(self):
         self.steps(self.LISTED)
         self.tracked()

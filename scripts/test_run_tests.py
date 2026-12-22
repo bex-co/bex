@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# Copyright 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Self-test for scripts/run_tests.py, against throwaway repositories."""
+
+import contextlib
+import importlib.util
+import io
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("run_tests", HERE / "run_tests.py")
+rt = importlib.util.module_from_spec(spec)
+sys.modules["run_tests"] = rt
+spec.loader.exec_module(rt)
+
+
+class Kind(unittest.TestCase):
+    def test_the_three_patterns_under_scripts(self):
+        self.assertEqual(rt.kind("scripts/a.test.sh"), "bash")
+        self.assertEqual(rt.kind("scripts/ops/test_a.py"), "python")
+        self.assertEqual(rt.kind("scripts/a.test.mjs"), "node")
+        for path in ("scripts/a.sh", "scripts/a_test.py", "scripts/a-test.sh", "scripts/lib/a.py",
+                     "lego/x/a.test.sh", "deploy/test_a.py", "scripts/test_a.json"):
+            self.assertIsNone(rt.kind(path), path)
+
+
+class Repo(unittest.TestCase):
+    """A throwaway repository with a few tests and the tables cleared."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = pathlib.Path(self.tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        self.write("scripts/pass.test.sh", "echo passed-output\n")
+        self.write("scripts/fail.test.sh", "echo failed-output; exit 3\n")
+        self.write("scripts/test_unit.py", "import unittest\n\nclass T(unittest.TestCase):\n"
+                   "    def test_ok(self):\n        pass\n")
+        self.write("scripts/gitops.sh", "bash scripts/elsewhere.test.sh\n")
+        self.write(".github/workflows/gitops.yml", "on:\n  push:\n    paths: [scripts/gitops.sh]\n"
+                   "jobs:\n  render:\n    steps:\n      - run: bash scripts/gitops.sh\n")
+        self.write("scripts/elsewhere.test.sh", "exit 1\n")
+        self.write("scripts/manual.test.sh", "exit 1\n")
+        for table in ("ELSEWHERE", "MANUAL"):
+            patcher = mock.patch.dict(getattr(rt, table), {}, clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        rt.ELSEWHERE["scripts/elsewhere.test.sh"] = "scripts/gitops.sh"
+        rt.MANUAL["scripts/manual.test.sh"] = "needs a person"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def tracked(self):
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        return subprocess.run(["git", "ls-files"], cwd=self.repo, capture_output=True, text=True,
+                              check=True).stdout.split()
+
+    def main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
+            self.tracked()
+            rc = rt.main(["--repo", str(self.repo), *argv])
+        return rc, out.getvalue(), err.getvalue()
+
+
+class Select(Repo):
+    def test_other_jobs_and_people_run_the_listed_tests(self):
+        self.assertEqual(rt.selected(self.tracked()),
+                         ["scripts/fail.test.sh", "scripts/pass.test.sh", "scripts/test_unit.py"])
+        self.assertEqual(rt.problems(self.repo, self.tracked()), [])
+
+    def test_list_and_filters(self):
+        self.assertEqual(self.main("--list"),
+                         (0, "scripts/fail.test.sh\nscripts/pass.test.sh\nscripts/test_unit.py\n", ""))
+        self.assertEqual(self.main("--list", "pass", "unit")[:2],
+                         (0, "scripts/pass.test.sh\nscripts/test_unit.py\n"))
+        rc, _, err = self.main("--list", "nothing-matches")
+        self.assertEqual(rc, 2)
+        self.assertIn("no test path contains nothing-matches", err)
+
+
+class Run(Repo):
+    def test_every_test_runs_and_a_failure_shows_its_output(self):
+        rc, out, err = self.main()
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL scripts/fail.test.sh (exit 3", out)
+        self.assertIn("failed-output", out)
+        self.assertIn("PASS scripts/pass.test.sh", out)
+        self.assertIn("PASS scripts/test_unit.py", out)
+        self.assertNotIn("passed-output", out, "a passing test's output stays quiet")
+        self.assertIn("2 passed, 1 failed; 1 run by other jobs, 1 by hand", out)
+        self.assertEqual(err, "FAIL scripts/fail.test.sh\n")
+
+    def test_all_pass(self):
+        self.assertEqual(self.main("pass")[0], 0)
+
+    def test_a_missing_interpreter_fails_that_test_and_the_rest_still_run(self):
+        real = rt.command
+        with mock.patch.object(rt, "command", lambda t: ["no-such-interpreter", t] if "fail" in t else real(t)):
+            rc, out, _ = self.main()
+        self.assertEqual(rc, 1)
+        self.assertIn("run-tests: cannot run scripts/fail.test.sh", out)
+        self.assertIn("FAIL scripts/fail.test.sh (exit 127", out)
+        self.assertIn("2 passed, 1 failed", out)
+
+    def test_on_actions_each_test_streams_in_a_group(self):
+        # The test's own output goes to the inherited stdout, so this one prints none.
+        self.write("scripts/quiet.test.sh", "exit 3\n")
+        out = io.StringIO()
+        self.tracked()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc = rt.run(self.repo, ["scripts/quiet.test.sh"])
+        self.assertEqual(rc, 1)
+        self.assertIn("::group::scripts/quiet.test.sh\n\n::endgroup::\n", out.getvalue())
+        self.assertIn("::error file=scripts/quiet.test.sh::scripts/quiet.test.sh failed (exit 3)", out.getvalue())
+
+
+class Problems(Repo):
+    def problems(self):
+        return rt.problems(self.repo, self.tracked())
+
+    def test_a_runner_that_only_mentions_its_test_fails(self):
+        no_run = ("ELSEWHERE says scripts/gitops.sh runs scripts/elsewhere.test.sh, but no command there runs it "
+                  "(a mention is no run): remove the entry so this runs it, or name the file that does")
+        for text in ("true\n", "# bash scripts/elsewhere.test.sh\n", "grep -q x scripts/elsewhere.test.sh\n",
+                     "echo 'bash scripts/elsewhere.test.sh'\n"):
+            self.write("scripts/gitops.sh", text)
+            self.assertEqual(self.problems(), [no_run], text)
+
+    def test_a_workflow_trigger_path_is_no_run(self):
+        rt.ELSEWHERE["scripts/elsewhere.test.sh"] = ".github/workflows/gitops.yml"
+        self.write(".github/workflows/gitops.yml", "on:\n  push:\n    paths: [scripts/elsewhere.test.sh]\n"
+                   "jobs:\n  render:\n    steps:\n      - run: true\n")
+        self.assertEqual(len(self.problems()), 1)
+        self.write(".github/workflows/gitops.yml", "on:\n  push:\n    paths: [scripts/elsewhere.test.sh]\n"
+                   "jobs:\n  render:\n    steps:\n      - run: >-\n          bash\n"
+                   "          scripts/elsewhere.test.sh\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_the_runner_must_itself_run_in_ci(self):
+        # A script no workflow runs, a test parked in MANUAL, or a loop runs nothing.
+        self.write(".github/workflows/gitops.yml", "jobs:\n  render:\n    steps:\n      - run: true\n")
+        self.assertEqual(self.problems(), ["ELSEWHERE says scripts/gitops.sh runs scripts/elsewhere.test.sh, "
+                                           "but no CI job runs scripts/gitops.sh"])
+        self.write("scripts/outer.test.sh", "bash scripts/elsewhere.test.sh\n")
+        rt.ELSEWHERE["scripts/elsewhere.test.sh"] = "scripts/outer.test.sh"
+        self.assertEqual(self.problems(), [], "a test this runs is a live runner")
+        rt.MANUAL["scripts/outer.test.sh"] = "needs a person"
+        self.assertEqual(self.problems(), ["ELSEWHERE says scripts/outer.test.sh runs scripts/elsewhere.test.sh, "
+                                           "but no CI job runs scripts/outer.test.sh"])
+        del rt.MANUAL["scripts/outer.test.sh"]
+        self.write("scripts/outer.test.sh", "bash scripts/elsewhere.test.sh\n")
+        rt.ELSEWHERE["scripts/outer.test.sh"] = "scripts/elsewhere.test.sh"
+        self.write("scripts/elsewhere.test.sh", "bash scripts/outer.test.sh\n")
+        self.assertIn("ELSEWHERE says scripts/outer.test.sh runs scripts/elsewhere.test.sh, but no CI job runs "
+                      "scripts/outer.test.sh", self.problems())
+
+    def test_a_unittest_discover_start_directory_names_its_tests(self):
+        self.write("scripts/sdk/test_a.py", "")
+        self.write(".github/workflows/sdk.yml", "jobs:\n  t:\n    steps:\n      - run: python -m unittest "
+                   "discover -s scripts/sdk -p 'test_*.py'\n")
+        rt.ELSEWHERE["scripts/sdk/test_a.py"] = ".github/workflows/sdk.yml"
+        self.assertEqual(self.problems(), [])
+        self.write(".github/workflows/sdk.yml", "jobs:\n  t:\n    steps:\n      - run: python -m unittest "
+                   "discover -s scripts/sdk-other\n")
+        self.assertEqual(len(self.problems()), 1)
+
+    def test_stale_entries_fail(self):
+        rt.ELSEWHERE["scripts/gone.test.sh"] = "scripts/gitops.sh"
+        rt.ELSEWHERE["scripts/pass.test.sh"] = "scripts/missing.sh"
+        rt.MANUAL["scripts/gone-too.test.sh"] = "why"
+        rt.MANUAL["scripts/elsewhere.test.sh"] = "twice"
+        self.assertEqual(self.problems(), [
+            "scripts/elsewhere.test.sh is in both ELSEWHERE and MANUAL; keep one",
+            "ELSEWHERE lists scripts/gone.test.sh, which is no tracked test; remove it",
+            "ELSEWHERE says scripts/missing.sh runs scripts/pass.test.sh, but scripts/missing.sh is not tracked",
+            "MANUAL lists scripts/gone-too.test.sh, which is no tracked test; remove it",
+        ])
+
+    def test_a_file_named_like_a_test_that_no_pattern_runs_fails(self):
+        named = ["scripts/a-test.sh", "scripts/b-self-test.sh", "scripts/c_test.py", "scripts/d.test.js",
+                 "scripts/test-e.sh", "scripts/test_f.sh"]
+        for path in named:
+            self.write(path, "")
+        self.write("scripts/stripe-prod-test-fixtures.sh", "")  # "test" mid-name is no test
+        self.write("scripts/latest.sh", "")
+        self.assertEqual([p.split(" is named")[0] for p in self.problems()], sorted(named))
+
+    def test_a_problem_fails_the_run_after_every_test_gives_its_verdict(self):
+        self.write("scripts/gitops.sh", "true\n")
+        rc, out, err = self.main("pass")
+        self.assertEqual(rc, 1)
+        self.assertIn("PASS scripts/pass.test.sh", out)
+        self.assertIn("FAIL: ELSEWHERE says scripts/gitops.sh runs scripts/elsewhere.test.sh", err)
+        rc, out, err = self.main("--list", "pass")
+        self.assertEqual((rc, out), (1, "scripts/pass.test.sh\n"))
+        self.assertIn("FAIL: ELSEWHERE says scripts/gitops.sh runs scripts/elsewhere.test.sh", err)
+
+
+class RealTree(unittest.TestCase):
+    def test_every_test_runs_somewhere(self):
+        tracked = subprocess.run(["git", "-C", str(HERE.parent), "ls-files"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertEqual(rt.problems(HERE.parent, tracked), [])
+        self.assertIn("scripts/test_run_tests.py", rt.selected(tracked))
+
+
+if __name__ == "__main__":
+    unittest.main()

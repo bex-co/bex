@@ -285,6 +285,8 @@ jobs:
           scripts/test_stripe_billing_secret.py
           scripts/test_stripe_billing_operations.py
           scripts/test_stripe_billing_reconcile.py
+          scripts/test_stripe_billing_setup.py
+          scripts/test_stripe_billing_verify.py
           scripts/test_stripe_orphan_audit.py
           scripts/test_stripe_customer_names.py
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the dev-N model stub (model-stub.py). Run: python3 -B model_stub_test.py"""
+"""Tests for the dev-N model stub (model-stub.py). Run: python3 -B -m unittest scripts/dev-env/agent/test_model_stub.py"""
 
 import http.client
 import http.server

@@ -1,6 +1,6 @@
 # The etcd-backup CronJob's host certificate invariant, single-sourced so the CI
 # guard (scripts/gitops-validate.sh) and its self-test
-# (scripts/etcd-backup-cert-guard-test.sh) assert the identical rule.
+# (scripts/etcd-backup-cert-guard.test.sh) assert the identical rule.
 #
 # The snapshot step needs one client certificate and the CA certificate, nothing
 # more. Mounting the whole /etc/kubernetes/pki/etcd directory also hands it the

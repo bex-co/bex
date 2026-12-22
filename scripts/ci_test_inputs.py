@@ -46,7 +46,8 @@ block is one command line, and a `**` word is a filter pattern no script
 expands. gitops.yml missed some forty files that gitops-validate.sh and its
 guards read or grep (verify-static-site-security.sh among them) while the
 checker scanned only Go and TypeScript tests; the six other script-running
-workflows were not scanned at all.
+workflows were not scanned at all. A run of scripts/run_tests.py runs every
+test it selects, so each of those is scanned too.
 
 A path under `.pm/` is no read for a suite whose checkout leaves the board out
 (w6/m157; all but the `board` suites, docs.yml and references.yml, which read
@@ -188,6 +189,8 @@ _FOLDED = re.compile(r":\s*>[-+]?\s*$")  # a YAML folded scalar starts
 # checks every suite, so no suite lists it; and its table names other suites'
 # paths, which that run checks against their own lists.
 CHECKER = "scripts/ci_test_inputs.py"
+# A run of the test runner runs every test it selects from the tracked files.
+RUNNER = "scripts/run_tests.py"
 HOLE = "\0"  # a ${…} placeholder: REPO_ROOT, process.cwd(), …
 BOARD = ".pm/"  # left out of a suite's checkout unless Suite.board says otherwise
 TRIGGERS = ("push", "pull_request")  # the events a change runs
@@ -345,6 +348,15 @@ def _single_quoted(line: str) -> list[bool]:
     return mask
 
 
+def runner():
+    """scripts/run_tests.py beside this file, imported only by a scan that
+    reaches it: a copy of this file alone (ship-gates.test.sh's fixture) runs."""
+    if "run_tests" not in sys.modules:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import run_tests  # noqa: F401
+    return sys.modules["run_tests"]
+
+
 def shell_words(text: str) -> list[tuple[str, bool]]:
     """Each path-like word of a shell, workflow or Python source (a leading
     hole as HOLE), and whether the source runs it."""
@@ -463,12 +475,22 @@ def run_references(repo: pathlib.Path, workflow: str, suite: Suite,
         source = queue.pop()
         text = (repo / source).read_text(encoding="utf-8", errors="replace")
         for value, runs in shell_words(_jobs(text) if source == workflow else text):
+            # The runner's own words only read: what it runs is `selected`, not
+            # the tests its table says other jobs run.
+            runs = runs and source != RUNNER
             for path in shell_paths(value, source, tracked):
                 if path == CHECKER or (path.startswith(BOARD) and not suite.board):
                     continue
                 if runs and path.endswith(_SCRIPT) and path not in sources and path not in suite.ignored:
                     sources.add(path)
                     queue.append(path)
+                    if path == RUNNER:
+                        for test in runner().selected(tracked):
+                            if not suite.inside(test):
+                                found.setdefault(test, set()).add(RUNNER)
+                            if test.endswith(_SCRIPT) and test not in sources and test not in suite.ignored:
+                                sources.add(test)
+                                queue.append(test)
                 if not suite.inside(path):
                     found.setdefault(path, set()).add(source)
     return found, sources

@@ -29,6 +29,14 @@ on:
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
       - "scripts/ops/auth-bootstrap-client.sh"
+      # The official Render CLI's psql, pgcli and PTY tests and what they run.
+      - "scripts/pgcli-compat-verify.sh"
+      - "scripts/pgcli-compat-verify.test.sh"
+      - "scripts/pgcli-verify-client.sh"
+      - "scripts/psql-compat-verify.sh"
+      - "scripts/psql-compat-verify.test.sh"
+      - "scripts/render-cli-pty.py"
+      - "scripts/render-cli-pty.test.sh"
   pull_request:
     paths:
       - "lego/cli/**"
@@ -56,6 +64,14 @@ on:
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
       - "scripts/ops/auth-bootstrap-client.sh"
+      # The official Render CLI's psql, pgcli and PTY tests and what they run.
+      - "scripts/pgcli-compat-verify.sh"
+      - "scripts/pgcli-compat-verify.test.sh"
+      - "scripts/pgcli-verify-client.sh"
+      - "scripts/psql-compat-verify.sh"
+      - "scripts/psql-compat-verify.test.sh"
+      - "scripts/render-cli-pty.py"
+      - "scripts/render-cli-pty.test.sh"
 
 permissions:
   contents: read
@@ -98,6 +114,16 @@ jobs:
       - name: test launcher
         working-directory: lego/cli
         run: go test ./...
+      # The unmodified Render CLI at lego/cli's pin drives `psql`, `pgcli` and
+      # the PTY runner against a fake bex-api and fake clients: no network,
+      # cluster or database. Until 2026-12-21 no job ran these three.
+      - name: test the official Render CLI's psql and pgcli against bex
+        run: |
+          (cd lego/cli && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/render" github.com/render-oss/cli)
+          export RENDER_BIN="$RUNNER_TEMP/render"
+          bash scripts/psql-compat-verify.test.sh
+          bash scripts/pgcli-compat-verify.test.sh
+          bash scripts/render-cli-pty.test.sh
       # The plugin and marketplace manifests load in Claude Code: the
       # validator Claude Code ships, with warnings (a missing version, an
       # unknown field, an unquoted hook path) as failures (w4/m631).

@@ -359,15 +359,15 @@ grep -Fq 'PASS psql external-connection-precondition host=db.nonprod.invalid dat
 assert_safe "$tmp/public-trust.out"
 
 # 4) a non-zero psql exit is surfaced, not swallowed. The render CLI reports the
-#    underlying code as `Error: exit status 42` and itself exits 1, so the
-#    verifier fails the probe (exit 1) AND the real psql code reaches the log.
+#    underlying code as `Error: exit status 42` and exits with it, so the
+#    verifier fails the probe AND the real psql code reaches the log.
 set +e
 env "${common_env[@]}" BEX_FAKE_PSQL_EXIT=42 \
   bash "$verifier" >"$tmp/nonzero.out" 2>&1
 nonzero_rc=$?
 set -e
 [[ "$nonzero_rc" != "0" ]] || fail "non-zero psql exit unexpectedly passed"
-grep -Fq 'FAIL psql-compat psql probe-id exited 1' "$tmp/nonzero.out" ||
+grep -Fq 'FAIL psql-compat psql probe-id exited 42' "$tmp/nonzero.out" ||
   fail "non-zero psql exit was not named"
 grep -Fq 'exit status 42' "$tmp/nonzero.out" ||
   fail "underlying psql exit code was swallowed"

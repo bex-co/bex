@@ -67,7 +67,7 @@ if [ "$MODE" = self-test ]; then
   COMPLETED_LEGS=("${all_legs[@]}")
   assert_leg_census
   echo "PASS: verifier leg census rejects every single omitted create/update leg"
-  exec bash scripts/cli-services-parity-self-test.sh
+  exec bash scripts/cli-services-parity-verify.test.sh
 fi
 
 : "${RENDER_HOST:?invoke through scripts/cli-compat.sh}"

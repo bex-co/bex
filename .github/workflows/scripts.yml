@@ -120,142 +120,48 @@ jobs:
         run: python3 -B scripts/ci_test_inputs.py .github/workflows/scripts.yml
       - name: Skill layout consistency
         run: bash scripts/skill-layout-validate.sh
-      # Every maintainer skill stays out of `npx skills add bex-co/bex` (w4/729).
-      - name: Skill layout guard self-test
-        run: bash scripts/skill-layout-validate.test.sh
       # A vendored skill pinned to an upstream commit in skills-lock.json is
       # that commit's tree, unedited: bex's own text goes beside it.
       - name: Vendored skills match skills-lock.json
         run: node scripts/skills-lock-validate.mjs
-      - name: Vendored skills guard self-test
-        run: node --test scripts/skills-lock-validate.test.mjs
       # Agent prose stays within its context budget: conventions belong in
       # checks, and text must earn its bytes (2026-12-04 ablation).
       - name: Agent context budget
         run: python3 -B scripts/agent-context-budget.py
-      - name: Agent context budget self-test
-        run: python3 -B -m unittest scripts/test_agent_context_budget.py -v
       # `cp .env.example .env` names every secret a workflow reads.
       - name: .env.example covers workflow secrets
         run: bash scripts/env-example-validate.sh
-      - name: .env.example guard self-test
-        run: bash scripts/env-example-validate.test.sh
-      # The /loopx guard is the Stop hook of every Claude Code session in this
-      # checkout and the scheduler behind a drained workstream; proven against
-      # temporary repositories with a real bare remote and a fake gh.
-      - name: loopx guard self-test
-        run: python3 -B -m unittest scripts/test_loopx_guard.py -v
       # A job that holds a production credential runs scripts only from
       # scripts/ops/, so one CODEOWNERS line covers them all (2026-12-15).
       - name: Credential-holding jobs run scripts only from scripts/ops/
         run: python3 -B scripts/ops_boundary_guard.py
-      - name: Credential script boundary self-test
-        run: python3 -B -m unittest scripts/test_ops_boundary_guard.py -v
       - name: Retired platform paths remain absent
         run: bash scripts/platform-deprecations-validate.sh
       - name: GitHub Actions SHA-pin + inventory guard
         run: bash scripts/github-actions-validate.sh
-      - name: GitHub Actions guard self-test
-        run: bash scripts/github-actions-validate.test.sh
-      - name: Platform Syft install transport and integrity controls
-        run: python3 -B -m unittest scripts/ops/test_install_syft.py -v
-      - name: Platform Trivy install reviewed-release controls
-        run: python3 -B -m unittest scripts/ops/test_install_trivy.py -v
-      # w6/m156: deploy latency classification and the oldest-commit walk.
-      - name: Deploy latency watchdog self-test
-        run: python3 -B -m unittest scripts/ops/test_deploy_latency.py -v
-      # w9/m1192: the control-plane roll drill's verdict on its samples.
-      - name: Control-plane roll drill report self-test
-        run: python3 -B -m unittest scripts/test_control_plane_roll_drill.py -v
-      # w9/m1194: the tenant roll drill's verdict on its records.
-      - name: Tenant roll drill report self-test
-        run: python3 -B -m unittest scripts/test_tenant_roll_drill.py -v
-      # Each test suite's trigger paths cover the files its tests read.
-      - name: Test suite trigger paths self-test
-        run: python3 -B -m unittest scripts/test_ci_test_inputs.py -v
-      # w8/331: ship-gates refuses a manifest flag the pinned image does not define.
-      - name: Manifest flag guard self-test
-        run: python3 -B -m unittest scripts/test_manifest_flag_guard.py -v
-      # ship-gates runs only the dashboard tests a push can reach.
-      - name: Dashboard test selection self-test
-        run: python3 -B -m unittest scripts/test_dashboard_test_selection.py -v
-      # w4/701: ship-gates and the backend suite refuse a migration numbered below
-      # its base's highest, which a database already past it would skip.
-      - name: Migration order guard self-test
-        run: python3 -B -m unittest scripts/test_migration_order_guard.py -v
-      # ship-gates warns, never blocks, when a push adds a workspace id to the
-      # public board or docs that is neither a bex fixture nor marked disposable.
-      - name: Workspace id guard self-test
-        run: python3 -B -m unittest scripts/test_workspace_id_guard.py -v
-      # ship-gates refuses a bare milestone or task id in a pushed commit message
-      # or an added board or design line: numbers are per workstream.
-      - name: Board reference guard self-test
-        run: python3 -B -m unittest scripts/test_board_ref_guard.py -v
-      # w4/m743: Render's agent client ids (claude, codex, cursor, pi) are seeded
-      # with Render's redirect URIs, the MCP audience and the consent page shown.
-      - name: Agent OAuth client seeding self-test
-        run: python3 -B -m unittest scripts/ops/test_auth_bootstrap_client.py -v
-      # w6/m153: the admin.conf fetch retries only mid-roll host-key failures.
-      # w21/097: it loads HCLOUD_TOKEN from the repository-root .env only when
-      # the caller has not exported one.
-      # w3/m472: the stable control-plane key pins the fetch, trust-on-first-use
-      # never retries, and HCLOUD_TOKEN stays off curl's argv.
-      - name: Kubeconfig fetch self-test (mid-roll retry, .env fallback, pin tiers, token off argv)
-        run: bash scripts/ops/fetch-app-kubeconfig.test.sh
-      # w5/m501: what a production job prints to this public repository's
-      # logs — cluster diagnose's --public-log view and the redactor every
-      # production job pipes through — carries no tenant identifier, node
-      # name or address; stub kubectl, synthetic fixtures.
-      - name: Public-log redaction self-test (cluster diagnose, public_log.py)
-        run: bash scripts/ops/cluster-diagnose.test.sh
-      # w21: a worker Machine Hetzner refused a server for (a stock-out) is retried
-      # by the fleet-rollout wait instead of wedging the app-cluster workflow.
-      - name: CAPI fleet wait server-create retry self-test
-        run: bash scripts/ops/wait-capi-rollout.test.sh
-      # w5/m1151: verify-substrate's Primary IP headroom check counts every
-      # page, warns below the surge margin, fails below one server, and prints
-      # no address, id or token.
-      - name: Hetzner Primary IP headroom self-test
-        run: bash scripts/ops/primary-ip-headroom.test.sh
-      # w6/m331: the bare-metal host's vSwitch address is added once beside
-      # the NICs CAPH recorded, from the bootstrap's own table.
-      - name: Bare-metal host vSwitch address self-test
-        run: bash scripts/capi-metal-host-vswitch.test.sh
-      - name: Bare-metal host Robot firewall self-test
-        run: bash scripts/metal-robot-firewall.test.sh
-      # w9/119: the sandbox isolation wrapper's cleanup survives an expired
-      # bootstrap token and a refused workspace delete, and its sweep removes an
-      # earlier run's m35 fixtures and nothing else.
-      - name: Sandbox isolation fixture cleanup self-test
-        run: bash scripts/ops/verify-sandbox-isolation-live.test.sh
-      # w22/024: a measurement leg waits for a new pod's row on the node's
-      # cAdvisor instead of stopping when its first read finds none.
-      - name: Sandbox measurement pod CPU read self-test
-        run: bash scripts/ops/sandbox-measure.test.sh
-      # The static-site PSL release gate passes a suffix listed early in the
-      # PRIVATE section, with far more than a pipe buffer of list after it;
-      # file:// list, stubbed node/go/kubectl.
-      - name: Static-site PSL gate self-test
-        run: bash scripts/verify-static-site-security.test.sh
-      # w5/233: the samples lifecycle's residue check looks for a deleted App
-      # under production's naming (fake bex-api, fake kubectl over a fixture
-      # cluster), and a check that cannot look never reads as gone.
-      - name: Samples lifecycle residue check unit tests
-        run: bash scripts/samples-lifecycle.test.sh
-      # w21/089: the QA login helper (curl replaced by a scripted mock) decodes the
-      # percent-encoded login challenge Hydra's redirect carries before it encodes it.
-      - name: QA login helper self-test
-        run: python3 -B -m unittest scripts/test_qa_login.py -v
-      # The /qa-find-bugs-mcp helper, against a loopback stand-in for bex-api:
-      # the bearer and the session cookie are never printed, a key file others
-      # can read is refused, and a failed revoke keeps the only handle on a key.
-      - name: QA MCP helper self-test
-        run: python3 -B -m unittest scripts/test_qa_mcp.py -v
-      # w3-routine/242: /qa-find-bugs restarts a hung Playwright MCP browser;
-      # against stand-in process trees, only this session's Chrome is killed,
-      # never its MCP server or another session's browser.
-      - name: Playwright MCP browser restart self-test
-        run: python3 -B -m unittest scripts/test_mcp_browser.py -v
+      # w3/m472: no production credential in a curl command line, where ps
+      # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin, and
+      # so do OAuth2 client secrets, the bearers minted from them and
+      # CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
+      - name: Production credential argv guard
+        run: bash scripts/secret-argv-validate.sh
+      # w3/042: every scheduled workflow declares a drift window, so a new
+      # probe cannot go silently unwatched.
+      - name: CI schedule-drift windows
+        run: bash scripts/ci-schedule-drift.sh validate
+      # w7/m85. Six security rounds re-reported the same unpinned-image finding
+      # because an inventory sweep is only true on the day it is done; this
+      # re-derives the inventory every run and fails closed on anything it
+      # cannot classify.
+      - name: Image digest-pin guard
+        run: bash scripts/image-pin-validate.sh
+      - name: Build-toolchain freshness inventory
+        run: bash scripts/build-toolchain-freshness.sh validate
+      - name: CSI reviewed pin
+        run: |
+          if [ -e deploy/hcloud-csi/reviewed.values.json ] || [ -L deploy/hcloud-csi/reviewed.values.json ]; then
+            bash scripts/ops/install-hcloud-csi.sh validate-pin
+          fi
       # w22/m986: the Render SDK harness's hosting leg, against the pinned
       # render-sdk, names a parse failure by model and JSON path and never a
       # field value, pages a list to its end, and exits non-zero on a failure.
@@ -272,223 +178,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/render-sdk-ts"
           (cd "$RUNNER_TEMP/render-sdk-ts" && npm init -y >/dev/null && npm install --silent --no-audit --no-fund "@renderinc/sdk@$ts_version")
           SDK_COMPAT_TS_DIR="$RUNNER_TEMP/render-sdk-ts" "$RUNNER_TEMP/render-sdk/bin/python" -B -m unittest discover -s scripts/render-sdk-compat -p 'test_*.py' -v
-      - name: CSI reviewed pin and scoped rollout guards
-        run: |
-          bash scripts/ops/install-hcloud-csi.test.sh
-          python3 -m unittest scripts/ops/test_hcloud_csi.py -v
-          bash scripts/ops/service-disk-inventory.test.sh
-          python3 -m unittest scripts/ops/test_service_disk_inventory.py -v
-          python3 -m unittest scripts/ops/test_disk_fixture.py -v
-          if [ -e deploy/hcloud-csi/reviewed.values.json ] || [ -L deploy/hcloud-csi/reviewed.values.json ]; then
-            bash scripts/ops/install-hcloud-csi.sh validate-pin
-          fi
-      # w3/m173: the live-settings reader behind production-secret confinement.
-      - name: GitHub environment drift self-test
-        run: bash scripts/github-environments-drift.test.sh
-      # w3/m365: secret scanning, push protection and main's history rules.
-      - name: GitHub repository security drift self-test
-        run: bash scripts/github-repo-security-drift.test.sh
-      # w2/m476 (ADR116): the Managed OIDC production check passes a healthy
-      # issuer and fails a cross-workspace accept, Render drift or a 200 for a
-      # malformed workspace id.
-      - name: OIDC issuer verify self-test
-        run: bash scripts/oidc-issuer-verify.test.sh
-      # w2/m477 (ADR116 D9): the in-cluster AWS token proof passes a healthy
-      # service and fails a writable token file, a claim off Render's
-      # template, an STS for another audience accepting it, or no refresh.
-      - name: OIDC AWS verify self-test
-        run: bash scripts/oidc-aws-verify.test.sh
-      # w2/m478 (ADR116 D10): the cross-audience check passes a service with
-      # two or three providers and fails an STS taking another audience's
-      # token, a token with another provider's audience, a file variable
-      # without its trigger, and a provider table that drifted from the
-      # operator's.
-      - name: OIDC audience verify self-test
-        run: bash scripts/oidc-audience-verify.test.sh
-      # w6/110 (#134): an activator-held wake is a wake, and stage 4 polls.
-      - name: Tenant-view canary stage 4 self-test
-        run: bash scripts/ops/tenant-view-liveness.test.sh
-      # w6/112 (#111): a release tag left off main by a rewrite counts from its copy.
-      - name: CLI release staleness self-test
-        run: bash scripts/cli-release-staleness.test.sh
-      # The CLI release body lists only the CLI's own user-facing changes
-      # since the previous bex-cli release — never backend churn, never a
-      # wrong-prefix tag as the base — for GitHub releases and the tap commit.
-      - name: CLI release notes renderer self-test
-        run: bash scripts/ops/bex-cli-release-notes.test.sh
-      # w3/m173 t006 (ADR079 F1): .env loaders refuse a group/world-readable file.
-      - name: .env permission guard self-test
-        run: bash scripts/ops/env-file.test.sh
-      # A verify run seeds bex-bootstrap only with the secret the cluster
-      # already holds (exported or .env), or a random one on a local cluster.
-      - name: Verify-script bootstrap secret self-test
-        run: bash scripts/verify-bootstrap-secret.test.sh
-      - name: gh-secrets environment-scope self-test
-        run: bash scripts/gh-secrets.test.sh
-      # w3/m174: the out-of-cluster alert-pipeline heartbeat.
-      - name: Alerting heartbeat self-test
-        run: bash scripts/ops/alerting-heartbeat.test.sh
-      # w9/m1171 t003 (ADR130 D5): the alert-to-board routine's matcher.
-      - name: Unowned-alert matcher self-test
-        run: bash scripts/alerts-unowned.test.sh
-      # The daily CI-red-streak job is the thing that would have caught
-      # `gitops (render)` shipping broken and staying red for five days. Its
-      # arithmetic has one edge case that decides whether it reports anything at
-      # all — a workflow with NO success in the window — so the detector is
-      # proven here on every push, not only when the daily job happens to run.
-      - name: CI red-streak detector self-test
-        run: bash scripts/ci-red-streak.test.sh
-      - name: Edge probe retry and failure classes (w1/131)
-        run: bash scripts/edge-probe.test.sh
-      # w5/m112: /land's pre-push gate reports a red main (never blocks on it,
-      # 2026-10-21) and picks the newest real verdict; proven with a stubbed
-      # gh, no network.
-      - name: ship gates self-test
-        run: bash scripts/ship-gates.test.sh
-      # w5/227: the markdown formatter skills name finds the ~/.local/toolchains
-      # npx and pins docs.yml's prettier; proven with stub npx binaries.
-      - name: Markdown formatter self-test
-        run: bash scripts/prettier-md.test.sh
-      # w36/m1123: safe dry-run-default local cache GC (dead bex-test-* stacks,
-      # stale custom worktrees, aged GOCACHE, opt-in Docker prune); proven with
-      # stubbed docker/go/ps, no host mutations.
-      - name: Local cache GC self-test
-        run: bash scripts/local-cache-gc.test.sh
-      # Routine pre-PR fast gate: rejects ledger-only diffs and unformatted Go
-      # locally before pushing an rt-* draft PR.
-      - name: Routine pre-PR check self-test
-        run: bash scripts/rt-pre-pr-check.test.sh
-      # The real pinned binary and .gitleaks.toml: a credential-shaped value is
-      # reported, the allowlisted shapes are not.
-      - name: secret scanner self-test
-        run: bash scripts/gitleaks.test.sh
-      - name: gh retry helper self-test
-        run: bash scripts/ops/gh-retry.test.sh
-      # w22/m312 t006: the Docker-in-gVisor spike script refuses the production
-      # sandbox pool; proven with stubbed kubectl/docker, no cluster.
-      - name: Sandbox Docker spike guard self-test
-        run: bash scripts/sandbox-docker-spike.test.sh
-      # w8/248: a deploy restarts the one-replica sandbox lifecycle server only
-      # for a changed credential or a Deployment that did not converge.
-      - name: OpenSandbox server restart guards self-test
-        run: bash scripts/ops/opensandbox-server-secret.test.sh
-      # w6/m888: the shared-filesystems store's LUKS passphrase is created
-      # once and never rewritten; stubbed kubectl, no cluster.
-      - name: Shared-filesystems store volume key self-test
-        run: bash scripts/ops/sfs-store-secret.test.sh
-      # w8/254: a deploy reuses the lifecycle server image built from the same
-      # inputs, so an unchanged server is not restarted; stubbed docker/trivy.
-      - name: OpenSandbox server image reuse self-test
-        run: bash scripts/ops/opensandbox-server-image.test.sh
-      - name: Tracking-issue helper self-test
-        run: bash scripts/ops/tracking-issue.test.sh
-      - name: Repo artifact guard self-test
-        run: bash scripts/repo-artifact-guard.test.sh
-      # w3/m472: no production credential in a curl command line, where ps
-      # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin, and
-      # so do OAuth2 client secrets, the bearers minted from them and
-      # CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
-      - name: Production credential argv guard + self-tests
-        run: |
-          bash scripts/secret-argv-validate.sh
-          bash scripts/secret-argv-validate.test.sh
-          bash scripts/ops/curl-auth.test.sh
-      # w3/042. Its sibling for a probe that is green but late. Two things are
-      # proven on every push rather than only when the daily job runs: every
-      # scheduled workflow declares a drift window (a new probe without one
-      # would otherwise go silently unwatched), and the never-fired and
-      # all-cancelled cases, where a naive gap computation reports nothing.
-      - name: CI schedule-drift windows + detector self-test
-        run: |
-          bash scripts/ci-schedule-drift.sh validate
-          bash scripts/ci-schedule-drift.test.sh
-      # w7/m85. Six security rounds re-reported the same unpinned-image finding
-      # because an inventory sweep is only true on the day it is done; this
-      # re-derives the inventory every run and fails closed on anything it
-      # cannot classify.
-      - name: Image digest-pin guard
-        run: bash scripts/image-pin-validate.sh
-      - name: Image digest-pin guard self-test
-        run: bash scripts/image-pin-validate.test.sh
-      - name: Build-toolchain freshness inventory + self-test
-        run: |
-          bash scripts/build-toolchain-freshness.sh validate
-          bash scripts/build-toolchain-freshness.test.sh
-      # w4/719: the native Go bump's smoke build refuses an image that is not
-      # the planned release, downloads a toolchain, or runs off the host's platform.
-      - name: Native Go bump smoke-build unit tests
-        run: bash scripts/go-line-smoke.test.sh
-      # w3/m638: the native Rust bump's smoke build refuses an image that is not
-      # the planned release or rustup's default, or a crate it cannot build.
-      - name: Native Rust bump smoke-build unit tests
-        run: bash scripts/rust-line-smoke.test.sh
-      # The build-pool guards read across three trees (the CAPI overlay, the
-      # gitops DaemonSets, and build.go's request constant), so they run here
-      # where the triggers already cover all three — clusterapi-validate.yml's
-      # own paths are overlay/packer-scoped.
-      - name: Build-pool scheduling guard self-test
-        run: bash scripts/clusterapi-validate.test.sh
-      # Reads infra/terraform/main.tf and the prod Traefik values, so it runs
-      # here where both trees trigger — infra.yml's PR job is fmt/validate only
-      # and gitops.yml does not trigger on infra/ (w1/m150).
-      - name: Edge PROXY-protocol guard self-test
-        run: bash scripts/edge-proxyprotocol-validate.test.sh
-      # w6/164: reads the real Prometheus Application, which gitops.yml's
-      # deploy/** trigger also covers; its Traefik renders are fixtures.
-      - name: Edge SSH-drain guard self-test
-        run: bash scripts/edge-ssh-drain-validate.test.sh
-      - name: bao-init unit tests
-        run: bash scripts/ops/bao-init.test.sh
-      - name: bex CLI installer + formula renderer offline tests
-        run: bash scripts/ops/install-bex.test.sh
-      - name: Official Key Value CLI verifier safety tests
-        run: bash scripts/keyvalue-cli-verify.test.sh
-      - name: Render Terraform provider harness offline tests
-        run: bash scripts/terraform-provider-verify.test.sh
-      - name: Key Value deletion audit residue tests
-        run: bash scripts/delete-audit.test.sh
-      - name: Rename-verify snapshot error-handling unit tests
-        run: bash scripts/rename-verify.test.sh
-      - name: Deploy supersession detection unit tests
-        run: bash scripts/ops/deploy-superseded.test.sh
-      - name: Operator image pin write-back and SNI proxy wait unit tests
-        run: bash scripts/ops/operator-pins.test.sh
-      - name: Packer plugin pin/verify unit tests
-        run: bash scripts/ops/packer-plugin-install.test.sh
-      - name: HashiCorp rootless installer unit tests
-        run: bash scripts/ops/hashicorp-install.test.sh
-      - name: SSH host-key policy unit tests
-        run: bash scripts/ops/ssh-hostkey.test.sh
-      - name: SSH gateway grant reconciliation unit tests
-        run: bash scripts/ops/ssh-gateway-db-role.test.sh
-      - name: Render MCP tool-pin drift detection unit tests
-        run: bash scripts/render-mcp-drift.test.sh
-      # w5/m774: the capture reads upstream's feature list and records each
-      # tool only a feature registers with that feature.
-      - name: Render MCP capture feature-gate unit tests
-        run: python3 -B -m unittest scripts/test_render_mcp_capture.py -v
-      - name: Render Blueprint/webhook schema drift reporting unit tests
-        run: bash scripts/render-schema-drift.test.sh
-      # w4/m553: a changelog entry with no row, a row Render removed, and a feed
-      # or page the script cannot read all fail; the committed table is well formed.
-      - name: Render changelog disposition drift unit tests
-        run: bash scripts/render-changelog-drift.test.sh
-      # w1/m645: a new or removed operation or flag gate, an entry chunk or flag
-      # hook the parser cannot find, and a malformed row all fail; the
-      # committed ledger is well formed.
-      - name: Render dashboard operations ledger unit tests
-        run: bash scripts/render-dashboard-ops.test.sh
-      # w4/m688: a new, gone, rewritten or unreadable docs page fails naming its
-      # row's pointer, a banner, image or whitespace re-render passes, the cache
-      # quotes a rewritten page's changed paragraphs; the committed ledger is
-      # well formed.
-      - name: Render docs pages ledger unit tests
-        run: bash scripts/render-docs-drift.test.sh
-      # w3/m637: Render's real version pages match bex's dated defaults; a moved
-      # current default, a new or back-dated row, a removed or eighth page and
-      # markup the parser does not read all fail by name. The comparison is the
-      # operator's TestRenderVersionDrift, so this step needs the operator's Go;
-      # the backend shares its Go version and w4/m690's step below uses it.
+      # render-version-drift.test.sh and render-pricing-drift.test.sh compare
+      # through the operator's TestRenderVersionDrift and the backend's
+      # TestRenderPricingDrift, so the script tests need Go; the backend shares
+      # the operator's Go version.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: lego/operator/go.mod
@@ -496,37 +189,6 @@ jobs:
             lego/operator/go.sum
             lego/types/go.sum
             lego/backend/go.sum
-      - name: Render version page drift unit tests
-        run: bash scripts/render-version-drift.test.sh
-      # w4/m690: the parser reproduces every pricing fixture from Render's pages;
-      # a changed, added or removed row fails naming the pricing.yaml tier, gate
-      # or limit, and a page the parser cannot read fails by name. The
-      # comparison is the backend's TestRenderPricingDrift.
-      - name: Render pricing page drift unit tests
-        run: bash scripts/render-pricing-drift.test.sh
-      # w4/m630: an upstream commit to a skill bex ships fails; dropped skills,
-      # the plugin manifest, hooks and CI pass; an unreadable or missing pin fails.
-      - name: render-oss/skills drift unit tests
-        run: bash scripts/render-skills-drift.test.sh
-      # w4/737: a range Cloudflare adds or removes fails naming it and both
-      # cloudflareRanges files; a list or file the script cannot read fails.
-      - name: Cloudflare edge ranges drift unit tests
-        run: bash scripts/cloudflare-ranges-drift.test.sh
-      - name: Render examples corpus fetch unit tests
-        run: bash scripts/render-examples-corpus.test.sh
-      # w6/m644: outcome and stage reporting, the plan guard that never approves a
-      # plan touching an existing resource, and cleanup after every failure;
-      # w6/m653: the peer that checks a private service, and its deletion.
-      - name: Render examples live run unit tests
-        run: bash scripts/ops/render-examples-live.test.sh
-      # w6/m663: weekly render-examples selection + cap, skip classification,
-      # and per-template issue open/comment/close decisions (offline).
-      - name: Render examples weekly live runner unit tests
-        run: python3 -B -m unittest scripts/ops/test_render_examples_live_weekly.py -v
-      - name: Verified CI download fallback unit tests
-        run: bash scripts/ci-fetch-verified.test.sh
-      - name: dev-N harness derivation + isolation unit tests
-        run: bash scripts/dev-env.test.sh
       - name: Install ShellCheck
         env:
           GH_TOKEN: ${{ github.token }}
@@ -594,24 +256,10 @@ jobs:
           scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
           scripts/ops/deploy-canary.sh
           scripts/funnel-counters.sh
-      - name: Local cluster lock and kubeconfig publication contracts
-        run: bash scripts/mock-cluster.test.sh
-      - name: Restore script hermetic safety tests
-        run: bash scripts/ops/restore.test.sh
-      # ADR082 D5: the disk-snapshot provisioner's refusals — a shared bucket, a
-      # bucket the committed IAM policies do not cover, an unpinned aws-cli
-      # image, and any policy edit that would let bex-api write or delete a
-      # tenant's backups.
-      - name: Disk snapshot provisioner guards
-        run: bash scripts/disk-snapshot-secret.test.sh
-      # ADR112 D9: the object storage provisioner's refusals and the committed
-      # policies: objectgw's identity can read but never write or delete, and
-      # neither identity names a bucket but the two object buckets on the shared
-      # Wasabi account.
-      - name: Object storage provisioner guards
-        run: bash scripts/object-storage-s3-credentials.test.sh
-      # w9/m492: the build-cache provisioner's refusals and the committed policy
-      # and expiry: the bucket-wide credential that sits beside tenant builds
-      # names only bex-build-cache and cannot lift its own 30-day expiry.
-      - name: Build cache provisioner guards
-        run: bash scripts/build-cache-s3-credentials.test.sh
+      # Every test under scripts/ that no other job runs, each in its own log
+      # group; scripts/run_tests.py lists the ones other jobs run and why. It
+      # runs after a failed check or install too, so one red step above still
+      # leaves every test's verdict (the job fails either way).
+      - name: Script tests
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/run_tests.py
