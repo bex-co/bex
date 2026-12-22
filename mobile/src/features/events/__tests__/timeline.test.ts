@@ -1,4 +1,4 @@
-import { appendUnique, knownEventType, mergeTimeline } from "../timeline";
+import { knownEventType, mergeTimeline } from "../timeline";
 
 describe("supervision timeline", () => {
   it("orders deploys and events newest-first", () => {
@@ -31,14 +31,26 @@ describe("supervision timeline", () => {
     ]);
   });
 
-  it("deduplicates overlapping keyset pages", () => {
-    expect(
-      appendUnique(
-        [{ id: "a" }, { id: "b" }],
-        [{ id: "b" }, { id: "c" }],
-        (item) => item.id,
-      ).map((item) => item.id),
-    ).toEqual(["a", "b", "c"]);
+  it("places a deploy at its creation, so the live one is above the one it replaced", () => {
+    const deploy = (id: string, createdAt: string, updatedAt: string) => ({
+      id,
+      status: "live",
+      createdAt,
+      updatedAt,
+      commitId: null,
+      commitMessage: null,
+      image: null,
+      trigger: null,
+    });
+    const items = mergeTimeline(
+      [
+        deploy("new", "2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z"),
+        // Deactivated a moment after the new one went live.
+        deploy("old", "2026-01-01T09:00:00Z", "2026-01-01T10:01:01Z"),
+      ],
+      [],
+    );
+    expect(items.map((item) => item.key)).toEqual(["deploy:new", "deploy:old"]);
   });
 
   it("falls back for unknown event vocabulary", () => {

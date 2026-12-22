@@ -1,6 +1,9 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -26,11 +29,17 @@ export function useAppStateStatus(): AppStateStatus {
   return status;
 }
 
+/**
+ * Holds every poll, stream and recovery below it, as if the app were in the
+ * background. Releasing the hold recovers them like a return to the app.
+ */
+export const RecoveryHoldContext = createContext(false);
+
 export function useRecoveryEnvironment(): RecoveryEnvironment {
-  return {
-    connectivity: useNetworkState(),
-    appState: useAppStateStatus(),
-  };
+  const connectivity = useNetworkState();
+  const current = useAppStateStatus();
+  const appState = useContext(RecoveryHoldContext) ? "inactive" : current;
+  return useMemo(() => ({ connectivity, appState }), [connectivity, appState]);
 }
 
 /** A detail page's poll: every 30 s while the app is online and in front. */
@@ -51,6 +60,8 @@ export interface UseRecoveryResult extends RecoverySnapshot {
   reconnectStream: () => Promise<RecoveryResult>;
   manualRetry: () => Promise<RecoveryResult>;
   cancel: () => void;
+  /** A pull to refresh is running, not a recovery that started by itself. */
+  pulling: boolean;
 }
 
 function latest<T>(ref: MutableRefObject<T>, value: T): MutableRefObject<T> {
@@ -108,5 +119,6 @@ export function useRecovery(options: UseRecoveryOptions): UseRecoveryResult {
     reconnectStream,
     manualRetry,
     cancel,
+    pulling: snapshot.phase === "running" && snapshot.reason === "manual",
   };
 }

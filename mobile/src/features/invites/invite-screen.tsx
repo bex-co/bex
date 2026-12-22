@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { Translate } from "@/common/vocabulary";
 import {
   fontSizes,
   fontWeights,
@@ -159,7 +160,7 @@ function inviteContent(
   state: InviteFlowState,
   authStatus: "loading" | "signedOut" | "expired" | "signedIn",
   signInFailed: boolean,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: Translate,
 ): { title: string; body: string; action?: string } {
   if (state.status === "loading" || authStatus === "loading") {
     return {

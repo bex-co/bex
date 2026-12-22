@@ -1,14 +1,6 @@
 import { SUPPORTED_LANGUAGES } from "../../common/preferences/preferences";
 import { en } from "../en";
-import { zh } from "../zh";
-import { ko } from "../ko";
-import { ja } from "../ja";
-import { es } from "../es";
-import { pt } from "../pt";
-import { ru } from "../ru";
-import { de } from "../de";
-
-const CATALOGS: Record<string, unknown> = { en, zh, ko, ja, es, pt, ru, de };
+import { CATALOGS } from "./translator";
 
 // Every leaf as [dotted key, message].
 function leaves(value: unknown, prefix = ""): [string, unknown][] {

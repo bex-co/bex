@@ -4,6 +4,10 @@ import { RESOURCE_PRECONDITIONS } from "../features/capabilities/resource-action
 import { sessionPhaseView } from "../features/agent-sessions/lifecycle";
 import { knownEventType } from "../features/events/timeline";
 import { notificationEvents } from "../features/notifications/deep-link";
+import { knownMeter } from "../features/usage/usage-glance";
+import { humanizeToken } from "../common/format-util";
+import { translatedToken } from "../common/vocabulary";
+import { en } from "../translations/en";
 import { knownStatus } from "../features/resources/resource-groups";
 
 // The server's vocabularies, read from the Go source. The app shows an unknown
@@ -15,7 +19,7 @@ const read = (file: string) => fs.readFileSync(path.join(LEGO, file), "utf8");
 /** Every `<prefix>Name [Type] = "value"` constant in one Go file. */
 function constants(source: string, prefix: string): Map<string, string> {
   const pattern = new RegExp(
-    `^\\s*(${prefix}[A-Za-z0-9_]*)(?:\\s+[A-Za-z]+)?\\s*=\\s*"([^"]*)"`,
+    `^\\s*(?:const\\s+)?(${prefix}[A-Za-z0-9_]*)(?:\\s+[A-Za-z]+)?\\s*=\\s*"([^"]*)"`,
     "gm",
   );
   return new Map(
@@ -66,16 +70,62 @@ describe("backend vocabulary", () => {
     expect(missing(types.values(), 40, knownEventType)).toEqual([]);
   });
 
-  it("gives every resource and deploy status a tone", () => {
+  it("gives every resource and deploy status a tone and a translation", () => {
+    const known = (status: string) =>
+      knownStatus(status) && translatedToken("status", status);
     const phases = constants(read("types/v1alpha1/app_types.go"), "Phase");
     const datastores = constants(
       read("backend/internal/core/datastore_status.go"),
       "Datastore",
     );
     const deploys = constants(store, "Deploy");
-    expect(missing(phases.values(), 7, knownStatus)).toEqual([]);
-    expect(missing(datastores.values(), 5, knownStatus)).toEqual([]);
-    expect(missing(deploys.values(), 11, knownStatus)).toEqual([]);
+    const preDeploys = constants(store, "PreDeploy");
+    expect(missing(phases.values(), 7, known)).toEqual([]);
+    expect(missing(datastores.values(), 5, known)).toEqual([]);
+    expect(missing(deploys.values(), 11, known)).toEqual([]);
+    expect(missing(preDeploys.values(), 4, known)).toEqual([]);
+    // The app's own: a suspended resource, whatever its phase.
+    expect(known("suspended")).toBe(true);
+  });
+
+  it("translates every service type and event reason", () => {
+    const types = constants(
+      read("types/v1alpha1/app_types.go"),
+      "Type(?:WebService|PrivateService|BackgroundWorker|CronJob|StaticSite|BuildSource)",
+    );
+    const reasons = constants(
+      read("backend/internal/store/event_facts.go"),
+      "EventReason",
+    );
+    expect(
+      missing(types.values(), 6, (type) =>
+        translatedToken("serviceType", type),
+      ),
+    ).toEqual([]);
+    expect(
+      missing(reasons.values(), 13, (reason) =>
+        translatedToken("reason", reason),
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps English words the readable form of the token", () => {
+    for (const words of Object.values(en.vocabulary))
+      for (const [token, word] of Object.entries(words))
+        expect(word).toBe(humanizeToken(token));
+  });
+
+  it("names every usage meter", () => {
+    const kinds = fs
+      .readdirSync(path.join(LEGO, "backend/internal/store"))
+      .filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))
+      .flatMap((file) => [
+        ...constants(
+          read(`backend/internal/store/${file}`),
+          "UsageKind",
+        ).values(),
+      ]);
+    expect(missing(kinds, 21, knownMeter)).toEqual([]);
   });
 
   it("explains every action precondition", () => {

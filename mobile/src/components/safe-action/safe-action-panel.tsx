@@ -246,14 +246,16 @@ export function SafeActionPanel({
   const blockedOption = options.find(
     (option) => !access.isCurrent(access.key, option.definition.id),
   );
+  const blockedReason =
+    blockedOption && access.reason(blockedOption.definition.id);
   return (
     <View style={styles.container}>
-      {blockedOption ? (
+      {blockedReason ? (
         <Text
           accessibilityRole="alert"
           style={{ color: theme.mutedForeground }}
         >
-          {t(access.reason(blockedOption.definition.id))}
+          {t(blockedReason)}
         </Text>
       ) : null}
       <View style={styles.buttons}>

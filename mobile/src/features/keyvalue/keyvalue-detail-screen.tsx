@@ -8,7 +8,10 @@ import {
   type MobileActionRunResult,
 } from "@/components/safe-action";
 import { usePullRefresh } from "@/common/hooks/use-pull-refresh";
-import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
+import {
+  useForegroundPollInterval,
+  useRecovery,
+} from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   MobileKeyValueLifecycleDocument,
@@ -178,13 +181,14 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
         )
       : [];
 
-  const pull = usePullRefresh(() =>
+  const refreshPage = () =>
     Promise.all([
       query.refetch(),
       insightsRef.current?.refresh() ?? Promise.resolve(),
       actionsState.refresh(),
-    ]),
-  );
+    ]);
+  const pull = usePullRefresh(refreshPage);
+  useRecovery({ attempt: async () => void (await refreshPage()) });
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"

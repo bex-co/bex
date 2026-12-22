@@ -45,6 +45,14 @@ type CapabilitiesContextValue = {
   allows: (action: CapabilityAction) => boolean;
   /** Shell visibility only. Never authorizes reads or operations. */
   shows: (action: CapabilityAction) => boolean;
+  /**
+   * The last confirmed answer, in this workspace and access generation, was a
+   * grant. An open screen may stay mounted on it (see useHeldAccess); it never
+   * authorizes a read or an operation.
+   */
+  retains: (action: CapabilityAction) => boolean;
+  /** Access is about to be confirmed again: no answer is missing yet. */
+  rechecking: boolean;
   generation: number;
   offline: boolean;
   retry: () => Promise<unknown>;
@@ -55,11 +63,18 @@ const CapabilitiesContext = createContext<CapabilitiesContextValue>({
   state: checkingCapabilities,
   allows: () => false,
   shows: () => false,
+  retains: () => false,
+  rechecking: false,
   generation: 0,
   offline: false,
   retry: async () => undefined,
   denied: () => false,
 });
+
+const nothingResolved: { state: CapabilityState; generation: number } = {
+  state: checkingCapabilities,
+  generation: -1,
+};
 
 export function useCapabilities(): CapabilitiesContextValue {
   return useContext(CapabilitiesContext);
@@ -79,7 +94,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   );
   const [state, setState] = useState<CapabilityState>(checkingCapabilities);
   const [clock, setClock] = useState(Date.now);
-  const lastResolved = useRef<CapabilityState>(checkingCapabilities);
+  const lastResolved = useRef(nothingResolved);
   // Dispatch can occur between a recovery event and React's next commit.
   const eligibility = useRef({ state: checkingCapabilities, generation: -1 });
   const currentWorkspace = useRef(workspaceId);
@@ -115,7 +130,9 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           query: MobileViewerCapabilitiesDocument,
           variables: {
             ownerId: workspaceId,
-            fresh: reason !== "poll" || lastResolved.current.status !== "ready",
+            fresh:
+              reason !== "poll" ||
+              lastResolved.current.state.status !== "ready",
           },
           // A successful response renews receipt time even for identical grants.
           // Apollo's structural sharing must not stand in for response freshness.
@@ -132,7 +149,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
             result.data.viewerCapabilities.grants,
           ),
         };
-        const previous = lastResolved.current;
+        const previous = lastResolved.current.state;
         const changed =
           previous.status === "ready" &&
           previous.snapshot.workspaceId === workspaceId &&
@@ -171,8 +188,11 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
             navigationGrants[action] = outcome;
         }
         lastResolved.current = {
-          status: "ready",
-          snapshot: { ...next.snapshot, grants: navigationGrants },
+          state: {
+            status: "ready",
+            snapshot: { ...next.snapshot, grants: navigationGrants },
+          },
+          generation: dataBoundary.getGeneration(),
         };
         eligibility.current = {
           state: next,
@@ -195,7 +215,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    lastResolved.current = checkingCapabilities;
+    lastResolved.current = nothingResolved;
     eligibility.current = { state: checkingCapabilities, generation: -1 };
     setState(checkingCapabilities);
     recovery.cancel();
@@ -235,34 +255,43 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           clock - state.snapshot.receivedAt >= CAPABILITY_FRESHNESS_MS)
       ? checkingCapabilities
       : state;
-  const navigation = lastResolved.current;
-  const value = useMemo<CapabilitiesContextValue>(
-    () => ({
+  const { state: navigation, generation: navigationGeneration } =
+    lastResolved.current;
+  const rechecking =
+    environment.connectivity !== "offline" &&
+    (!available || resolved.status === "checking");
+  const value = useMemo<CapabilitiesContextValue>(() => {
+    const shows = (action: CapabilityAction) =>
+      navigation.status === "ready" &&
+      navigation.snapshot.workspaceId === workspaceId &&
+      navigation.snapshot.grants[action] === "allowed";
+    return {
       state: resolved,
       generation,
+      rechecking,
       offline: environment.connectivity !== "online",
       retry: recovery.manualRetry,
-      shows: (action) =>
-        navigation.status === "ready" &&
-        navigation.snapshot.workspaceId === workspaceId &&
-        navigation.snapshot.grants[action] === "allowed",
+      shows,
+      retains: (action) =>
+        shows(action) && navigationGeneration === dataBoundary.getGeneration(),
       allows: (action) =>
         available &&
         AppState.currentState === "active" &&
         eligibility.current.generation === dataBoundary.getGeneration() &&
         allowsAction(eligibility.current.state, workspaceId, action),
       denied: (action) => confirmedDenied(resolved, workspaceId, action),
-    }),
-    [
-      resolved,
-      navigation,
-      workspaceId,
-      available,
-      generation,
-      environment.connectivity,
-      recovery.manualRetry,
-    ],
-  );
+    };
+  }, [
+    resolved,
+    navigation,
+    navigationGeneration,
+    workspaceId,
+    available,
+    rechecking,
+    generation,
+    environment.connectivity,
+    recovery.manualRetry,
+  ]);
 
   useLayoutEffect(() => installAccessCheck(value.allows), [value]);
 

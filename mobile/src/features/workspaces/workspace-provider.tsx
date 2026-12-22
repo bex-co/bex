@@ -102,7 +102,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return next;
       } catch (error) {
         if (current()) {
-          setStatus("error");
+          // A failed re-check is not a lost membership: the workspace stays
+          // selected, and CapabilitiesProvider stops all work in it.
+          if (selectedRef.current === null) setStatus("error");
           setSwitching(false);
         }
         throw error;

@@ -1,3 +1,5 @@
+import type { Translate } from "../../common/vocabulary";
+
 export type MetricWireSeries = {
   unit: string | null;
   labels:
@@ -80,10 +82,15 @@ export function newestMetricTimestamp(
   return newest?.timestamp ?? null;
 }
 
-export function formatMetricValue(unit: string, value: number): string {
+export function formatMetricValue(
+  unit: string,
+  value: number | null,
+  t: Translate,
+): string {
+  if (value === null) return "—";
   switch (unit) {
     case "cpu":
-      return `${value.toFixed(3)} cores`;
+      return t("metrics.cores", { value: value.toFixed(3) });
     case "MB":
       return formatBytes(value * 1024 * 1024);
     case "bytes":

@@ -12,10 +12,9 @@ import { StyleSheet, Text, View } from "react-native";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useFreshness } from "@/common/hooks/freshness";
-import { useRecoveryEnvironment } from "@/common/hooks/use-recovery";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   MobilePostgresCapacityDocument,
@@ -42,8 +41,6 @@ import {
 // could only ever be refused — capacity, sizes, and table-scan telemetry are
 // the mobile-scope insight set.
 
-const POLL_INTERVAL_MS = 30_000;
-
 export type PostgresInsightsCardHandle = { refresh: () => Promise<void> };
 
 export const PostgresInsightsCard = forwardRef<
@@ -52,15 +49,13 @@ export const PostgresInsightsCard = forwardRef<
 >(function PostgresInsightsCard({ databaseId }, ref) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const recoveryEnvironment = useRecoveryEnvironment();
   // The disk and connection figures are metrics, Render's "View service
   // metrics" (w9/m621): requested and shown only once the capability read
   // allows can_view_activity (ADR087 Hide). Reachability, logical size and
   // tables come from the database itself and stay for every member.
-  const showMetrics = useCapabilities().allows("can_view_activity");
-  const pollInterval = recoveryAvailable(recoveryEnvironment)
-    ? POLL_INTERVAL_MS
-    : 0;
+  const metrics = useHeldAccess("can_view_activity");
+  const showMetrics = metrics.open;
+  const pollInterval = useForegroundPollInterval();
   const queryOptions = {
     variables: { id: databaseId },
     fetchPolicy: "cache-and-network" as const,
@@ -71,6 +66,7 @@ export const PostgresInsightsCard = forwardRef<
   const capacity = useQuery(MobilePostgresCapacityDocument, {
     ...queryOptions,
     skip: !showMetrics,
+    pollInterval: metrics.active ? pollInterval : 0,
   });
   const sizes = useQuery(MobilePostgresSizesDocument, queryOptions);
   const scans = useQuery(MobilePostgresTableScansDocument, queryOptions);
@@ -79,7 +75,7 @@ export const PostgresInsightsCard = forwardRef<
     () => ({
       refresh: async () => {
         await Promise.all([
-          refetchUnlessSkipped(!showMetrics, () =>
+          refetchUnlessSkipped(!metrics.active, () =>
             capacity.refetch({ id: databaseId }),
           ),
           sizes.refetch({ id: databaseId }),
@@ -87,7 +83,7 @@ export const PostgresInsightsCard = forwardRef<
         ]);
       },
     }),
-    [capacity, databaseId, scans, showMetrics, sizes],
+    [capacity, databaseId, metrics.active, scans, sizes],
   );
 
   const capacityHasData = Boolean(
@@ -162,15 +158,23 @@ export const PostgresInsightsCard = forwardRef<
           <>
             <InsightRow
               label={t("postgresInsights.diskUsed")}
-              value={formatMetric(disk.unit, disk.current)}
+              value={formatMetricValue(disk.unit, disk.current, t)}
             />
             <InsightRow
               label={t("postgresInsights.diskCapacity")}
-              value={formatMetric(diskCapacity.unit, diskCapacity.current)}
+              value={formatMetricValue(
+                diskCapacity.unit,
+                diskCapacity.current,
+                t,
+              )}
             />
             <InsightRow
               label={t("postgresInsights.connections")}
-              value={formatMetric(connections.unit, connections.current)}
+              value={formatMetricValue(
+                connections.unit,
+                connections.current,
+                t,
+              )}
             />
           </>
         ) : null}
@@ -312,10 +316,6 @@ function timestampMilliseconds(timestamp: string | null): number | null {
   if (!timestamp) return null;
   const milliseconds = Date.parse(timestamp);
   return Number.isFinite(milliseconds) ? milliseconds : null;
-}
-
-function formatMetric(unit: string, value: number | null): string {
-  return value == null ? "—" : formatMetricValue(unit, value);
 }
 
 function formatCounter(value: number | null): string {

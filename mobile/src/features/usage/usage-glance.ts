@@ -1,3 +1,6 @@
+import type { Translate } from "../../common/vocabulary";
+import { en } from "../../translations/en";
+
 export type UsageCoverageState =
   "complete" | "partial" | "unknown" | "unavailable" | "healthy-empty";
 
@@ -23,7 +26,7 @@ export type UsageSummaryWire = {
 };
 
 export type UsageTotal = {
-  /** Backend meter id. Unknown future meters remain visible under this id. */
+  /** Backend meter id; usageMeterLabel names it. */
   kind: string;
   total: number;
 };
@@ -41,17 +44,69 @@ export type UsageGlance = {
 const MAX_DEGRADED_SOURCES = 8;
 const MAX_DEGRADED_SOURCE_LENGTH = 48;
 const SAFE_DEGRADED_SOURCE = /^[a-z0-9][a-z0-9._:-]*$/i;
-const METER_ORDER: readonly string[] = [
-  "instance_seconds",
-  "egress_bytes",
-  "build_seconds",
-  "storage_gb_seconds",
+type Meter = keyof typeof en.usageGlance.meters;
+type MeterUnit =
+  | "hours"
+  | "minutes"
+  | "gbHours"
+  | "cpuHours"
+  | "vcpuHours"
+  | "bytes"
+  | "dollars"
+  | "count";
+
+// Every meter bex-api has, in the order shown. The dashboard's units
+// (`pricing.unitFor`), except that storage is in GB-hours: a part of a month in
+// GB-months is too small to read. `backend-vocabulary.test.ts` reads the Go
+// constants and fails when one is missing here or has no label.
+const METERS: Record<Meter, MeterUnit> = {
+  instance_seconds: "hours",
+  cron_instance_seconds: "minutes",
+  cron_minimum_microusd: "dollars",
+  egress_bytes: "bytes",
+  build_seconds: "minutes",
+  storage_gb_seconds: "gbHours",
   // A Postgres's provisioned storage capacity bills from
   // storageCapacity.billedFrom; its used bytes stay a reading beside it, so
   // the two lines sort adjacent (w4/m713).
-  "storage_capacity_gb_seconds",
-  "sandbox_compute_seconds",
-];
+  storage_capacity_gb_seconds: "gbHours",
+  disk_gb_seconds: "gbHours",
+  custom_domain_seconds: "hours",
+  object_storage_gb_seconds: "gbHours",
+  object_storage_ingress_bytes: "bytes",
+  object_storage_egress_bytes: "bytes",
+  sandbox_compute_seconds: "vcpuHours",
+  sandbox_cpu_seconds: "cpuHours",
+  sandbox_memory_gb_seconds: "gbHours",
+  sandbox_snapshot_gb_seconds: "gbHours",
+  agent_model_cost_microusd: "dollars",
+  agent_model_input_tokens: "count",
+  agent_model_output_tokens: "count",
+  agent_model_cache_read_tokens: "count",
+  agent_model_cache_write_tokens: "count",
+};
+const METER_ORDER: readonly string[] = Object.keys(METERS);
+
+export function knownMeter(kind: string): kind is Meter {
+  return Object.hasOwn(METERS, kind);
+}
+
+/** A newer server's meter has no name here, and its raw id is not one. */
+export function usageMeterLabel(t: Translate, kind: string): string {
+  return t(
+    knownMeter(kind) ? `usageGlance.meters.${kind}` : "usageGlance.otherMeter",
+  );
+}
+
+// What a meter id ends in says what it counts.
+function meterUnit(kind: string): MeterUnit {
+  if (knownMeter(kind)) return METERS[kind];
+  if (kind.endsWith("_gb_seconds")) return "gbHours";
+  if (kind.endsWith("_seconds")) return "hours";
+  if (kind.endsWith("_bytes")) return "bytes";
+  if (kind.endsWith("_microusd")) return "dollars";
+  return "count";
+}
 
 /**
  * Converts the API payload into honest mobile display state. In particular,
@@ -133,23 +188,31 @@ export function aggregateTotals(
     .map(([kind, total]) => ({ kind, total }));
 }
 
-export function formatUsageTotal(kind: string, total: number): string {
-  switch (kind) {
-    case "egress_bytes":
-      return formatBytes(total);
-    case "instance_seconds":
-    case "build_seconds":
-      return formatHours(total / 3_600);
-    case "storage_gb_seconds":
-    case "storage_capacity_gb_seconds":
-      // Both datastore storage kinds arrive in GB-seconds: used bytes, and a
-      // Postgres's provisioned capacity from storageCapacity.billedFrom
-      // (w4/m713). The billed line and its $0 reading share the unit.
-      return formatHours(total / 3_600, "GB-h");
-    case "sandbox_compute_seconds":
-      return formatHours(total / 3_600_000, "vCPU-h");
-    default:
-      return total.toLocaleString(undefined, { maximumFractionDigits: 2 });
+export function formatUsageTotal(
+  kind: string,
+  total: number,
+  t: Translate,
+  language: string,
+): string {
+  const unit = meterUnit(kind);
+  switch (unit) {
+    case "bytes":
+      return formatBytes(total, t, language);
+    case "dollars":
+      return formatDollars(total / 1_000_000, language);
+    case "count":
+      return total.toLocaleString(language, { maximumFractionDigits: 2 });
+    default: {
+      // Sandbox compute counts thousandths of a vCPU.
+      const seconds =
+        unit === "vcpuHours" ? 3_600_000 : unit === "minutes" ? 60 : 3_600;
+      const value = total / seconds;
+      return t(`usageGlance.units.${unit}`, {
+        value: value.toLocaleString(language, {
+          maximumFractionDigits: value < 10 ? 2 : 1,
+        }),
+      });
+    }
   }
 }
 
@@ -200,21 +263,26 @@ function meterOrder(kind: string): number {
   return index < 0 ? METER_ORDER.length : index;
 }
 
-function formatBytes(value: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+// 1 GB is 1,024 MB, as the dashboard and the bill count it.
+function formatBytes(value: number, t: Translate, language: string): string {
+  const units = ["bytes", "kilobytes", "megabytes", "gigabytes", "terabytes"];
   let shown = value;
   let index = 0;
   while (shown >= 1_024 && index < units.length - 1) {
     shown /= 1_024;
     index += 1;
   }
-  return `${shown.toLocaleString(undefined, {
-    maximumFractionDigits: index === 0 ? 0 : 1,
-  })} ${units[index]}`;
+  return t(`usageGlance.units.${units[index]}`, {
+    value: shown.toLocaleString(language, {
+      maximumFractionDigits: index === 0 ? 0 : 1,
+    }),
+  });
 }
 
-function formatHours(value: number, unit = "h"): string {
-  return `${value.toLocaleString(undefined, {
-    maximumFractionDigits: value < 10 ? 2 : 1,
-  })} ${unit}`;
+function formatDollars(value: number, language: string): string {
+  if (value > 0 && value < 0.01) return "<$0.01";
+  return `$${value.toLocaleString(language, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }

@@ -3,7 +3,6 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   buildUsageGlance,
-  formatUsageTotal,
   type UsageCoverageState,
   type UsageSummaryWire,
 } from "./usage-glance";
@@ -11,7 +10,8 @@ import {
 export type UsageGlanceCopy = {
   title: string;
   states: Record<UsageCoverageState, string>;
-  meterLabels: Record<string, string>;
+  meter: (kind: string) => string;
+  amount: (kind: string, total: number) => string;
   empty: string;
   noEvidence: string;
   through: (timestamp: string) => string;
@@ -64,10 +64,10 @@ export function UsageGlanceCard({
               style={[styles.totalRow, { borderTopColor: theme.border }]}
             >
               <Text style={[styles.label, { color: theme.mutedForeground }]}>
-                {copy.meterLabels[row.kind] ?? row.kind}
+                {copy.meter(row.kind)}
               </Text>
               <Text style={[styles.value, { color: theme.foreground }]}>
-                {formatUsageTotal(row.kind, row.total)}
+                {copy.amount(row.kind, row.total)}
               </Text>
             </View>
           ))}

@@ -18,6 +18,9 @@ const historyLine: LogLine = {
 
 class FakeTransport implements LogTransport {
   historyFilters?: LogFilters;
+  /** Answers for the next reads, before `page`. */
+  pages: LogHistoryPage[] = [];
+  histories = 0;
   subscriptions: LogFilters[] = [];
   callbacks?: LogTailCallbacks;
   closed = 0;
@@ -30,7 +33,8 @@ class FakeTransport implements LogTransport {
 
   async history(filters: LogFilters): Promise<LogHistoryPage> {
     this.historyFilters = filters;
-    return this.page;
+    this.histories += 1;
+    return this.pages.shift() ?? this.page;
   }
 
   async subscribe(
@@ -44,14 +48,16 @@ class FakeTransport implements LogTransport {
 }
 
 describe("LogSession", () => {
-  it("uses one exact catch-up boundary and deduplicates the inclusive handoff", async () => {
+  it("starts the tail before the end of history and shows a repeated line once", async () => {
     const transport = new FakeTransport();
     const subject = new LogSession(transport, 5, () => new Date(boundary));
     await subject.start({ resource: "srv-1", types: ["app"] });
 
     expect(transport.historyFilters?.endTime).toBe(boundary);
     expect(transport.historyFilters?.limit).toBe(100);
-    expect(transport.subscriptions[0].startTime).toBe(boundary);
+    expect(transport.subscriptions[0].startTime).toBe(
+      "2026-08-02T09:59:30.000Z",
+    );
     transport.callbacks?.onLine(historyLine);
     transport.callbacks?.onLine({
       ...historyLine,
@@ -110,7 +116,7 @@ describe("LogSession", () => {
     expect(transport.subscriptions.length).toBe(0);
   });
 
-  it("reconnects from the newest retained timestamp through an injectable scheduler", async () => {
+  it("reconnects from before the newest retained line through an injectable scheduler", async () => {
     const transport = new FakeTransport();
     let reconnect: (() => void) | undefined;
     let delay = 0;
@@ -139,7 +145,7 @@ describe("LogSession", () => {
     await Promise.resolve();
     expect(transport.subscriptions.length).toBe(2);
     expect(transport.subscriptions[1].startTime).toBe(
-      "2026-08-02T10:00:02.000Z",
+      "2026-08-02T09:59:32.000Z",
     );
   });
 
@@ -162,5 +168,134 @@ describe("LogSession", () => {
     subject.stop();
     expect(reconnect).toBe(undefined);
     expect(subject.snapshot().phase).toBe("idle");
+  });
+
+  const numbered = (second: number): LogLine => ({
+    id: `line-${second}`,
+    message: `line ${second}`,
+    timestamp: new Date(
+      Date.parse(boundary) + (second - 60) * 1_000,
+    ).toISOString(),
+    labels: [],
+  });
+  const newestFirst = (from: number, to: number): LogLine[] =>
+    Array.from({ length: from - to + 1 }, (_, index) => numbered(from - index));
+  const shown = (subject: LogSession) =>
+    subject.snapshot().lines.map(({ id }) => Number(id.split("-")[1]));
+  const pageOf = (logs: LogLine[], hasMore = false): LogHistoryPage => ({
+    hasMore,
+    nextStartTime: "next-start",
+    nextEndTime: "next-end",
+    logs,
+  });
+
+  it("shows a line that reached the store after the history read", async () => {
+    const transport = new FakeTransport();
+    // Line 59 was written before the read and is not in it.
+    transport.page = pageOf([numbered(58), numbered(57)]);
+    const subject = new LogSession(transport, 5, () => new Date(boundary));
+    await subject.start({ resource: "srv-1" });
+    for (const second of [57, 58, 60, 59, 60])
+      transport.callbacks?.onLine(numbered(second));
+    expect(shown(subject)).toEqual([57, 58, 59, 60]);
+  });
+
+  it("tails from the newest history line when it is older than the overlap", async () => {
+    const transport = new FakeTransport();
+    transport.page = pageOf([numbered(10)]);
+    const subject = new LogSession(transport, 5, () => new Date(boundary));
+    await subject.start({ resource: "srv-1" });
+    expect(transport.subscriptions[0].startTime).toBe(numbered(10).timestamp);
+  });
+
+  it("does not ask for lines from before a full buffer", async () => {
+    const transport = new FakeTransport();
+    transport.page = pageOf(newestFirst(59, 55));
+    const subject = new LogSession(transport, 5, () => new Date(boundary));
+    await subject.start({ resource: "srv-1" });
+    expect(transport.subscriptions[0].startTime).toBe(numbered(55).timestamp);
+  });
+
+  it("keeps backing off from a stream that only repeats lines", async () => {
+    const transport = new FakeTransport();
+    const delays: number[] = [];
+    let reconnect = () => {};
+    const subject = new LogSession(
+      transport,
+      5,
+      () => new Date(boundary),
+      (callback, delayMs) => {
+        reconnect = callback;
+        delays.push(delayMs);
+        return () => {};
+      },
+    );
+    await subject.start({ resource: "srv-1" });
+    let updates = -1;
+    subject.subscribe(() => (updates += 1));
+    transport.callbacks?.onLine(historyLine);
+    expect(updates).toBe(0);
+    for (const line of [historyLine, historyLine, numbered(61)]) {
+      transport.callbacks?.onLine(line);
+      transport.callbacks?.onClose();
+      reconnect();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(delays).toEqual([1000, 2000, 1000]);
+  });
+
+  it("keeps its lines and its pause when it resumes, and loads what it missed", async () => {
+    const transport = new FakeTransport();
+    const filters: LogFilters = { resource: "srv-1", text: "line" };
+    transport.page = pageOf(newestFirst(12, 10));
+    const subject = new LogSession(transport, 50, () => new Date(boundary));
+    await subject.start(filters);
+    subject.setPaused(true);
+    subject.stop();
+    expect(shown(subject)).toEqual([10, 11, 12]);
+
+    transport.pages = [
+      pageOf(newestFirst(17, 15), true),
+      pageOf(newestFirst(14, 12)),
+    ];
+    const resumed = subject.start(filters);
+    expect(shown(subject)).toEqual([10, 11, 12]);
+    await resumed;
+    expect(shown(subject)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(subject.snapshot().paused).toBe(true);
+    expect(subject.snapshot().unseen).toBe(5);
+    expect(transport.historyFilters?.startTime).toBe("next-start");
+    expect(transport.historyFilters?.endTime).toBe("next-end");
+    expect(transport.historyFilters?.text).toBe("line");
+  });
+
+  it("drops the old lines when it missed more than it can hold", async () => {
+    const transport = new FakeTransport();
+    const filters: LogFilters = { resource: "srv-1" };
+    transport.page = pageOf(newestFirst(3, 1));
+    const subject = new LogSession(transport, 4, () => new Date(boundary));
+    await subject.start(filters);
+    subject.stop();
+    transport.histories = 0;
+    transport.pages = [
+      pageOf(newestFirst(40, 38), true),
+      pageOf(newestFirst(37, 35), true),
+    ];
+    await subject.start(filters);
+    expect(transport.histories).toBe(2);
+    expect(shown(subject)).toEqual([37, 38, 39, 40]);
+  });
+
+  it("starts over for other filters, and after its lines were cleared", async () => {
+    const transport = new FakeTransport();
+    const filters: LogFilters = { resource: "srv-1" };
+    transport.page = pageOf([numbered(1)]);
+    const subject = new LogSession(transport, 5, () => new Date(boundary));
+    await subject.start(filters);
+    transport.page = pageOf([numbered(2)]);
+    await subject.start({ ...filters, text: "2" });
+    expect(shown(subject)).toEqual([2]);
+    subject.stop(true);
+    expect(shown(subject)).toEqual([]);
   });
 });

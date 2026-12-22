@@ -9,7 +9,7 @@ import {
   type MobileActionOption,
 } from "@/components/safe-action";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { blockedReasonKey } from "@/features/capabilities/resource-actions";
 import { fontSizes, fonts, space, useTheme } from "@/common/theme";
 import { StatusBadge } from "./status-badge";
@@ -44,7 +44,7 @@ export function DatastoreDetailLayout({
   actionsUnavailable: boolean;
   children?: ReactNode;
 }) {
-  const capabilities = useCapabilities();
+  const operate = useHeldAccess("can_operate");
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   return (
@@ -97,7 +97,7 @@ export function DatastoreDetailLayout({
               ))}
             </DashboardCard>
             {children}
-            {capabilities.allows("can_operate") ? (
+            {operate.open ? (
               <DashboardCard title={t("safeActions.cardTitle")}>
                 <SafeActionPanel
                   options={options}

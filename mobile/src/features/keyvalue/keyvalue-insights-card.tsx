@@ -5,12 +5,12 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useFreshness } from "@/common/hooks/freshness";
-import { useRecoveryEnvironment } from "@/common/hooks/use-recovery";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
+import type { Translate } from "@/common/vocabulary";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { DashboardCard } from "@/components/dashboard-card";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   formatMetricValue,
   newestMetricTimestamp,
@@ -36,30 +36,31 @@ export const KeyValueInsightsCard = forwardRef<
 >(function KeyValueInsightsCard({ resourceId, status, suspended }, ref) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const recoveryEnvironment = useRecoveryEnvironment();
+  const pollInterval = useForegroundPollInterval();
   // Storage, memory and connections are metrics, Render's "View service
   // metrics" (w9/m621): requested and shown only once the capability read
   // allows can_view_activity (ADR087 Hide). Availability comes from the
   // instance's own status and stays for every member.
-  const showMetrics = useCapabilities().allows("can_view_activity");
+  const metrics = useHeldAccess("can_view_activity");
+  const showMetrics = metrics.open;
   const query = useQuery(MobileKeyValueInsightsDocument, {
     variables: { id: resourceId },
     skip: !showMetrics,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    pollInterval: recoveryAvailable(recoveryEnvironment) ? 30_000 : 0,
+    pollInterval: metrics.active ? pollInterval : 0,
   });
   useImperativeHandle(
     ref,
     () => ({
       refresh: async () => {
-        await refetchUnlessSkipped(!showMetrics, () =>
+        await refetchUnlessSkipped(!metrics.active, () =>
           query.refetch({ id: resourceId }),
         );
       },
     }),
-    [query, resourceId, showMetrics],
+    [metrics.active, query, resourceId],
   );
 
   const snapshot = useMemo(
@@ -122,7 +123,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.storage")}
             snapshot={snapshot.disk}
             failure={storageFailure}
-            value={storageValue(snapshot)}
+            value={storageValue(snapshot, t)}
             freshnessAt={newestMetricTimestamp([
               snapshot.disk,
               snapshot.diskCapacity,
@@ -134,7 +135,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.memory")}
             snapshot={snapshot.memory}
             failure={keyValueMetricFailure(query.error, "memory")}
-            value={metricValue(snapshot.memory)}
+            value={metricValue(snapshot.memory, t)}
             freshnessAt={newestMetricTimestamp([snapshot.memory])}
             loading={query.loading && !data}
           />
@@ -142,7 +143,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.connections")}
             snapshot={snapshot.connections}
             failure={keyValueMetricFailure(query.error, "connections")}
-            value={metricValue(snapshot.connections)}
+            value={metricValue(snapshot.connections, t)}
             freshnessAt={newestMetricTimestamp([snapshot.connections])}
             loading={query.loading && !data}
           />
@@ -230,20 +231,19 @@ function InsightRow({
   );
 }
 
-function metricValue(snapshot: {
-  unit: string;
-  current: number | null;
-}): string {
-  return snapshot.current == null
-    ? "—"
-    : formatMetricValue(snapshot.unit, snapshot.current);
+function metricValue(
+  snapshot: { unit: string; current: number | null },
+  t: Translate,
+): string {
+  return formatMetricValue(snapshot.unit, snapshot.current, t);
 }
 
 function storageValue(
   snapshot: ReturnType<typeof buildKeyValueInsightSnapshot>,
+  t: Translate,
 ): string {
-  const used = metricValue(snapshot.disk);
-  const capacity = metricValue(snapshot.diskCapacity);
+  const used = metricValue(snapshot.disk, t);
+  const capacity = metricValue(snapshot.diskCapacity, t);
   if (snapshot.disk.current == null && snapshot.diskCapacity.current == null) {
     return "—";
   }

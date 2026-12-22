@@ -11,8 +11,9 @@ logs and metrics, cloud agent sessions, push notifications, and invites.
   it after changing a `.graphql` file here or the schema there; CI fails on a
   stale result.
 - `src/__tests__/backend-vocabulary.test.ts` reads the server's event types,
-  statuses, preconditions, session phases, and push events from the Go source.
-  It fails when the app does not know one; add the value and its copy.
+  statuses, service types, preconditions, session phases, push events, and usage
+  meters from the Go source. It fails when the app does not know one; add the
+  value and its copy in every language.
 - `src/__tests__/mobile-scope-policy.test.ts` lists every operation and field the
   app may use. Widen it only within ADR048.
 

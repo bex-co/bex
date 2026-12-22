@@ -17,15 +17,17 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { TopBar } from "@/components/top-bar";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
 import {
   useRecovery,
   useRecoveryEnvironment,
 } from "@/common/hooks/use-recovery";
+import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
-import { formatTimestamp, humanizeToken } from "@/common/format-util";
+import { formatTimestamp } from "@/common/format-util";
+import { tokenLabel } from "@/common/vocabulary";
 import {
   fontSizes,
   fontWeights,
@@ -42,6 +44,10 @@ import {
   UsageGlanceCard,
   type UsageGlanceCopy,
 } from "@/features/usage/usage-glance-card";
+import {
+  formatUsageTotal,
+  usageMeterLabel,
+} from "@/features/usage/usage-glance";
 import {
   buildResourceGroups,
   summarizeResources,
@@ -86,21 +92,24 @@ export function ResourceStatusScreen({
   );
   // The usage glance is billing details (w9/m620): shown, and requested,
   // only once the capability read allows can_view_billing (ADR087 Hide).
-  const capabilities = useCapabilities();
-  const showUsage = !activityOnly && capabilities.allows("can_view_billing");
+  const billing = useHeldAccess("can_view_billing");
+  const showUsage = !activityOnly && billing.open;
   const usageQuery = useQuery(MobileUsageGlanceDocument, {
     variables: { ownerId: selected?.id ?? "" },
     skip: !selected || !showUsage,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    pollInterval: recoveryAvailable(recoveryEnvironment) ? 60_000 : 0,
+    pollInterval:
+      billing.active && recoveryAvailable(recoveryEnvironment) ? 60_000 : 0,
   });
   const recovery = useRecovery({
     attempt: async () => {
       await Promise.all([
         refetch(),
-        !showUsage || !selected ? Promise.resolve() : usageQuery.refetch(),
+        refetchUnlessSkipped(!showUsage || !billing.active || !selected, () =>
+          usageQuery.refetch(),
+        ),
       ]);
     },
   });
@@ -204,7 +213,6 @@ export function ResourceStatusScreen({
   const hasFilters =
     Boolean(search.trim()) || (!activityOnly && filter !== "all");
   const initialLoading = loading && !data;
-  const refreshing = networkStatus === NetworkStatus.refetch;
   const usageCopy = useMemo<UsageGlanceCopy>(
     () => ({
       title: t("usageGlance.title"),
@@ -215,18 +223,8 @@ export function ResourceStatusScreen({
         unavailable: t("usageGlance.states.unavailable"),
         "healthy-empty": t("usageGlance.states.healthy-empty"),
       },
-      meterLabels: {
-        instance_seconds: t("usageGlance.meters.instance_seconds"),
-        egress_bytes: t("usageGlance.meters.egress_bytes"),
-        build_seconds: t("usageGlance.meters.build_seconds"),
-        storage_gb_seconds: t("usageGlance.meters.storage_gb_seconds"),
-        storage_capacity_gb_seconds: t(
-          "usageGlance.meters.storage_capacity_gb_seconds",
-        ),
-        sandbox_compute_seconds: t(
-          "usageGlance.meters.sandbox_compute_seconds",
-        ),
-      },
+      meter: (kind) => usageMeterLabel(t, kind),
+      amount: (kind, total) => formatUsageTotal(kind, total, t, language),
       empty: t("usageGlance.empty"),
       noEvidence: t("usageGlance.noEvidence"),
       through: (timestamp) =>
@@ -254,9 +252,7 @@ export function ResourceStatusScreen({
             }
           />
         }
-        refreshing={
-          refreshing || usageQuery.networkStatus === NetworkStatus.refetch
-        }
+        refreshing={recovery.pulling}
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
@@ -422,7 +418,7 @@ export function ResourceStatusScreen({
             <Button
               type="outline"
               onPress={() => void recovery.manualRetry()}
-              loading={refreshing}
+              loading={recovery.pulling}
             >
               {t("auth.retry")}
             </Button>
@@ -521,6 +517,7 @@ function ResourceGroupCard({
 function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const type = tokenLabel(t, "serviceType", resource.type);
   const href =
     resource.kind === "service"
       ? `/services/${encodeURIComponent(resource.id)}`
@@ -532,8 +529,8 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
       accessibilityRole="link"
       accessibilityLabel={t("resources.resourceAccessibility", {
         name: resource.name,
-        type: resource.type,
-        status: resource.status,
+        type,
+        status: tokenLabel(t, "status", resource.status),
       })}
       onPress={() => router.push(href)}
       style={({ pressed }) => [
@@ -565,7 +562,7 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
           numberOfLines={1}
           style={[styles.meta, { color: theme.mutedForeground }]}
         >
-          {humanizeToken(resource.type)}
+          {type}
         </Text>
       </View>
       <View style={styles.statusColumn}>

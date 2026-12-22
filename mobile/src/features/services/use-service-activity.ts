@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import {
@@ -8,20 +8,45 @@ import {
   type MobileServiceEventsQuery,
 } from "@/generated-graphql";
 import {
-  appendUnique,
-  mergeTimeline,
-  type TimelineDeploy,
-  type TimelineEvent,
-} from "@/features/events/timeline";
+  completeFrom,
+  pageLimit,
+  type FeedShape,
+} from "@/features/events/paged-feed";
+import { deployTime, mergeTimeline } from "@/features/events/timeline";
+import { usePagedFeed } from "@/features/events/use-paged-feed";
 import type { MobileDeployActionTarget } from "./service-actions-card";
 
 const PAGE_SIZE = 20;
+const noDeploys: readonly DeployNode[] = [];
 type DeployNode = NonNullable<
   NonNullable<MobileDeployHistoryQuery["deploys"]>[number]
 >;
 type EventNode = NonNullable<
   NonNullable<MobileServiceEventsQuery["serviceEvents"]>[number]
 >;
+
+const deployShape: FeedShape<DeployNode> = {
+  pageSize: PAGE_SIZE,
+  id: (deploy) => deploy.id,
+  time: deployTime,
+};
+const eventShape: FeedShape<EventNode> = {
+  pageSize: PAGE_SIZE,
+  id: (event) => event.id,
+  time: (event) => event.timestamp,
+};
+
+const LIMIT = pageLimit(PAGE_SIZE);
+
+function present<T>(rows: readonly (T | null)[]): T[] {
+  return rows.filter((row): row is T => row !== null);
+}
+
+/** A page that could not be read is an error, never the end of the list. */
+function pageRows<T>(rows: readonly (T | null)[] | null | undefined): T[] {
+  if (!rows) throw new Error("activity page unavailable");
+  return present(rows);
+}
 
 // A service's deploy history and events, paged together into one timeline.
 // Disabled (no can_view_activity: Render's "View service events", w9/m621),
@@ -38,7 +63,7 @@ export function useServiceActivity({
   pollInterval: number;
 }) {
   const options = {
-    variables: { serviceId, limit: PAGE_SIZE },
+    variables: { serviceId, limit: LIMIT },
     skip: !enabled,
     fetchPolicy: "cache-and-network" as const,
     errorPolicy: "all" as const,
@@ -47,95 +72,59 @@ export function useServiceActivity({
   };
   const deployQuery = useQuery(MobileDeployHistoryDocument, options);
   const eventQuery = useQuery(MobileServiceEventsDocument, options);
-  const [extraDeploys, setExtraDeploys] = useState<DeployNode[]>([]);
-  const [extraEvents, setExtraEvents] = useState<EventNode[]>([]);
-  const [hasMoreDeploys, setHasMoreDeploys] = useState(true);
-  const [hasMoreEvents, setHasMoreEvents] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
-  useEffect(() => {
-    setExtraDeploys([]);
-    setExtraEvents([]);
-    setHasMoreDeploys(true);
-    setHasMoreEvents(true);
-  }, [serviceId]);
-
-  const deploys = useMemo(
-    () =>
-      enabled
-        ? appendUnique(
-            (deployQuery.data?.deploys ?? []).filter(
-              (deploy): deploy is DeployNode => Boolean(deploy),
-            ),
-            extraDeploys,
-            (deploy) => deploy.id ?? null,
-          )
-        : [],
-    [deployQuery.data, enabled, extraDeploys],
-  );
-  const events = useMemo(
-    () =>
-      enabled
-        ? appendUnique(
-            (eventQuery.data?.serviceEvents ?? []).filter(
-              (event): event is EventNode => Boolean(event),
-            ),
-            extraEvents,
-            (event) => event.id ?? null,
-          )
-        : [],
-    [enabled, eventQuery.data, extraEvents],
-  );
+  const deployPage = deployQuery.data?.deploys;
+  const eventPage = eventQuery.data?.serviceEvents;
+  const deploys = usePagedFeed({
+    shape: deployShape,
+    listId: serviceId,
+    firstPage: useMemo(
+      () => (deployPage ? present(deployPage) : null),
+      [deployPage],
+    ),
+    readAfter: async (deploy) => {
+      const { data } = await deployQuery.fetchMore({
+        variables: { cursor: deploy.id, limit: LIMIT },
+      });
+      return pageRows(data?.deploys);
+    },
+  });
+  const events = usePagedFeed({
+    shape: eventShape,
+    listId: serviceId,
+    firstPage: useMemo(
+      () => (eventPage ? present(eventPage) : null),
+      [eventPage],
+    ),
+    readAfter: async (event) => {
+      const { data } = await eventQuery.fetchMore({
+        variables: { cursor: event.cursor, limit: LIMIT },
+      });
+      return pageRows(data?.serviceEvents);
+    },
+  });
+  const deploysFrom = completeFrom(deployShape, deploys.feed);
+  const eventsFrom = completeFrom(eventShape, events.feed);
+  const from = Math.max(deploysFrom, eventsFrom);
   const timeline = useMemo(
-    () => mergeTimeline(deploys as TimelineDeploy[], events as TimelineEvent[]),
-    [deploys, events],
+    () =>
+      enabled ? mergeTimeline(deploys.feed.rows, events.feed.rows, from) : [],
+    [deploys.feed, enabled, events.feed, from],
   );
-  const deployTargets = useMemo(() => actionTargets(deploys), [deploys]);
+  const deployRows = enabled ? deploys.feed.rows : noDeploys;
+  const deployTargets = useMemo(() => actionTargets(deployRows), [deployRows]);
 
+  // Only the list that ends the timeline: the other one already reaches
+  // further back, and its rows appear as this one catches up.
   async function loadMore() {
     if (loadingMore || !enabled) return;
     setLoadingMore(true);
     try {
-      const requests: Promise<void>[] = [];
-      if (hasMoreDeploys && deploys.at(-1)?.id) {
-        requests.push(
-          deployQuery
-            .fetchMore({
-              variables: { cursor: deploys.at(-1)?.id, limit: PAGE_SIZE },
-            })
-            .then(({ data }) => {
-              const page = (data?.deploys ?? []).filter(
-                (deploy): deploy is DeployNode => Boolean(deploy),
-              );
-              setExtraDeploys((current) =>
-                appendUnique(current, page, (deploy) => deploy.id ?? null),
-              );
-              setHasMoreDeploys(page.length === PAGE_SIZE);
-            }),
-        );
-      } else {
-        setHasMoreDeploys(false);
-      }
-      if (hasMoreEvents && events.at(-1)?.cursor) {
-        requests.push(
-          eventQuery
-            .fetchMore({
-              variables: { cursor: events.at(-1)?.cursor, limit: PAGE_SIZE },
-            })
-            .then(({ data }) => {
-              const page = (data?.serviceEvents ?? []).filter(
-                (event): event is EventNode => Boolean(event),
-              );
-              setExtraEvents((current) =>
-                appendUnique(current, page, (event) => event.id ?? null),
-              );
-              setHasMoreEvents(page.length === PAGE_SIZE);
-            }),
-        );
-      } else {
-        setHasMoreEvents(false);
-      }
-      await Promise.all(requests);
+      await Promise.all([
+        deploysFrom === from ? deploys.loadMore() : undefined,
+        eventsFrom === from ? events.loadMore() : undefined,
+      ]);
     } finally {
       setLoadingMore(false);
     }
@@ -145,10 +134,10 @@ export function useServiceActivity({
     timeline,
     deployTargets,
     // Newest first. A service read answers no deploy id; only history does.
-    latestDeployId: deploys[0]?.id ?? null,
+    latestDeployId: deployRows[0]?.id ?? null,
     loading: enabled && (deployQuery.loading || eventQuery.loading),
     error: enabled ? deployQuery.error || eventQuery.error : undefined,
-    hasMore: hasMoreDeploys || hasMoreEvents,
+    hasMore: enabled && (deploys.feed.hasMore || events.feed.hasMore),
     loadingMore,
     loadMore,
     refetch: () =>

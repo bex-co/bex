@@ -1,5 +1,12 @@
 query MobileServiceEvents($serviceId: String!, $cursor: String, $limit: Int) {
-  serviceEvents(serviceId: $serviceId, cursor: $cursor, limit: $limit) {
+  # Without startTime the server answers the last hour only. It moves an earlier
+  # one to the oldest event it still reads (30 days), so this asks for all.
+  serviceEvents(
+    serviceId: $serviceId
+    startTime: "1970-01-01T00:00:00Z"
+    cursor: $cursor
+    limit: $limit
+  ) {
     id
     type
     timestamp

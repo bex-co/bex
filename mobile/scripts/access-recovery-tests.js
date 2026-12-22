@@ -9,6 +9,7 @@ const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
+const { print } = require("graphql");
 const { Observable } = require("rxjs");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
@@ -61,8 +62,10 @@ const adapters = {
     TouchableOpacity: "TouchableOpacity",
     ScrollView: "ScrollView",
     RefreshControl: "RefreshControl",
+    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Linking: { openURL: async () => undefined },
     useWindowDimensions: () => ({ width: 390, height: 844 }),
-    Modal: ({ visible, ...props }) =>
+    Modal: ({ visible = true, ...props }) =>
       visible ? React.createElement("Modal", props) : null,
     FlatList: ({ data, renderItem, ...props }) =>
       React.createElement(
@@ -88,7 +91,13 @@ const adapters = {
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
   },
-  "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+  "react-native-safe-area-context": {
+    SafeAreaView: "SafeAreaView",
+    SafeAreaProvider: "SafeAreaProvider",
+  },
+  // Draws with Animated, which has no part in what these tests check.
+  "@/components/picker": { Picker: () => null },
+  "@/components/app-drawer": { AppDrawerButton: "AppDrawerButton" },
   "react-native-svg": {
     __esModule: true,
     default: "Svg",
@@ -2004,6 +2013,457 @@ test("a cron run started from the phone keeps its result through the re-read", a
     assert.ok(
       treeText(f.root).includes(translate("safeActions.feedback.success")),
     );
+  } finally {
+    await f.close();
+  }
+});
+
+// --- An open screen keeps its place while access is checked again (w42-routine/m2) ---
+const {
+  AccessBoundary,
+} = require("../src/features/capabilities/access-required-screen");
+const {
+  SessionsListScreen,
+} = require("../src/features/agent-sessions/sessions-list-screen");
+
+const restricted = () => translate("access.restrictedTitle");
+const inputs = (f) =>
+  f.root.container.queryAll((node) => node.type === "TextInput");
+const operations = (f) =>
+  f.requests.map(({ operation }) => operation.operationName);
+/** Leaves the app and returns, up to the re-check's first request. */
+async function leaveAndReturn(f) {
+  await appState("inactive");
+  await appState("background");
+  await appState("active");
+  assert.deepEqual(operations(f), ["MobileWorkspaces"]);
+}
+async function openLogs(workspaces) {
+  const reads = { histories: [], streams: [] };
+  const line = (second) => ({
+    id: `line-${second}`,
+    message: `private line ${second}`,
+    timestamp: `2026-12-21T12:00:0${second}Z`,
+    labels: [],
+  });
+  const session = new LogSession({
+    history: async (filters) => {
+      reads.histories.push(filters);
+      return { logs: [line(reads.histories.length)], hasMore: false };
+    },
+    subscribe: async (filters) => {
+      const stream = { filters, closed: false };
+      reads.streams.push(stream);
+      return { close: () => (stream.closed = true) };
+    },
+  });
+  const f = await fixture(() =>
+    React.createElement(
+      AccessBoundary,
+      { action: "can_view_logs" },
+      React.createElement(LogViewer, { resource: "srv-a", session }),
+    ),
+  );
+  await f.reply("MobileWorkspaces", workspaceData(workspaces));
+  await f.reply("MobileViewerCapabilities", capabilityData());
+  await React.act(async () => inputs(f)[0].props.onChangeText("private"));
+  await press(f, translate("logs.pause"));
+  return { f, reads, session };
+}
+function assertLogsKept(f) {
+  assert.equal(inputs(f)[0].props.value, "private");
+  assert.ok(button(f.root, translate("logs.follow")), "still paused");
+}
+
+test("logs keep their search, pause and lines while access is checked again", async () => {
+  const { f, reads } = await openLogs();
+  try {
+    const before = reads.histories.length;
+    await appState("inactive");
+    // A system prompt over the app: the screen under it is as it was.
+    assertLogsKept(f);
+    assert.ok(treeText(f.root).includes(`private line ${before}`));
+    assert.ok(!treeText(f.root).includes(restricted()));
+    assert.ok(reads.streams.every((stream) => stream.closed));
+    await leaveAndReturn(f);
+    assert.ok(!treeText(f.root).includes(restricted()));
+    await f.reply("MobileWorkspaces", workspaceData());
+    assertLogsKept(f);
+    assert.equal(reads.histories.length, before, "nothing is read unconfirmed");
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assertLogsKept(f);
+    assert.equal(reads.histories.length, before + 1);
+    assert.equal(reads.histories.at(-1).text, "private");
+    assert.equal(reads.streams.filter((stream) => !stream.closed).length, 1);
+    const text = treeText(f.root);
+    assert.ok(text.includes(`private line ${before}`), text);
+    assert.ok(text.includes(`private line ${before + 1}`), text);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a screen whose access was lost closes after the check, and reads nothing before it", async () => {
+  const { f, reads, session } = await openLogs();
+  try {
+    const before = reads.histories.length;
+    await leaveAndReturn(f);
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData("denied"));
+    assert.equal(reads.histories.length, before);
+    assert.equal(inputs(f).length, 0);
+    assert.deepEqual(session.snapshot().lines, []);
+    assert.ok(!treeText(f.root).includes("private line"));
+    assert.ok(treeText(f.root).includes(translate("access.cannotOpen")));
+    assert.deepEqual(announcements, [translate("access.changed")]);
+    assert.deepEqual(routes, ["/"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("another workspace does not inherit the open screen", async () => {
+  const { f, reads, session } = await openLogs(["tea-a", "tea-b"]);
+  try {
+    const before = reads.histories.length;
+    await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
+    assert.equal(inputs(f).length, 0);
+    assert.deepEqual(session.snapshot().lines, []);
+    assert.equal(reads.histories.length, before);
+    // Removed from the workspace while the app was away: the same.
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(inputs(f)[0].props.value, "");
+    await leaveAndReturn(f);
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a"]));
+    assert.equal(f.observed.workspace.status, "choose");
+    assert.equal(inputs(f).length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a check that fails covers the screen, and a later one gives it back", async () => {
+  const { f, reads } = await openLogs();
+  const covered = () =>
+    f.root.container.queryAll(
+      (node) =>
+        node.type === "View" && node.props.accessibilityElementsHidden === true,
+    ).length === 1 && treeText(f.root).includes(restricted());
+  try {
+    await connection("offline");
+    assert.ok(covered(), "offline");
+    assert.ok(treeText(f.root).includes(translate("access.offline")));
+    await connection("online");
+    const before = reads.histories.length;
+    // The first request after a return often fails.
+    const membership = f.requests.shift();
+    await React.act(async () => membership.observer.error(new Error("lost")));
+    assert.equal(f.observed.workspace.status, "ready");
+    assert.ok(covered(), "failed");
+    assert.ok(treeText(f.root).includes(translate("access.unavailable")));
+    const [retry] = f.root.container.queryAll(
+      (node) =>
+        node.props.onPress &&
+        treeText({ container: node }).trim() === translate("auth.retry"),
+    );
+    await React.act(async () => retry.props.onPress());
+    assert.ok(covered(), "a retry does not flash the screen");
+    assert.equal(reads.histories.length, before);
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.ok(!covered());
+    assertLogsKept(f);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a task typed in the session composer survives leaving the app", async () => {
+  const f = await fixture(() => React.createElement(SessionsListScreen));
+  const taskInput = () =>
+    inputs(f).find(
+      (node) =>
+        node.props.placeholder ===
+        translate("agentSessions.composer.promptPlaceholder"),
+    );
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileAgentSessions", { agentSessions: [] });
+    await press(f, translate("agentSessions.composer.new"));
+    await replyNotification(f, "MobileAgentSessionCapabilities", {
+      agentSessionCapabilities: {
+        __typename: "AgentSessionCapabilities",
+        enabled: true,
+        ready: true,
+        githubConnected: true,
+        githubConnectUrl: null,
+        githubInstallUrl: null,
+        modelKeyConfigured: true,
+        missing: [],
+        agents: [],
+        templates: [],
+        defaultTemplate: null,
+        blockers: [],
+      },
+    });
+    await replyNotification(f, "MobileAgentRepos", { repos: [] });
+    await React.act(async () =>
+      taskInput().props.onChangeText("fix the flaky test"),
+    );
+    await leaveAndReturn(f);
+    assert.equal(taskInput().props.value, "fix the flaky test");
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(taskInput().props.value, "fix the flaky test");
+    assert.deepEqual(operations(f), ["MobileAgentSessions"]);
+  } finally {
+    await f.close();
+  }
+});
+
+// --- The activity timeline (w42-routine/m2) ---
+const minuteOf = (minute) =>
+  new Date(Date.UTC(2026, 11, 21, 8, minute)).toISOString();
+const eventRow = (minute, type = "service_suspended") => ({
+  __typename: "ServiceEvent",
+  id: `evt-${minute}`,
+  cursor: `cursor-${minute}`,
+  type,
+  timestamp: minuteOf(minute),
+  details: null,
+});
+const deployRow = (minute) => ({
+  __typename: "Deploy",
+  id: `dep-${minute}`,
+  serviceId: "srv-a",
+  status: "live",
+  trigger: null,
+  image: null,
+  rollbackOf: null,
+  commitId: null,
+  commitMessage: null,
+  commitCreatedAt: null,
+  createdAt: minuteOf(minute),
+  updatedAt: minuteOf(minute),
+  startedAt: null,
+  finishedAt: null,
+  preDeployStatus: null,
+  failureReason: null,
+  buildAvailable: null,
+});
+const countdown = (from, to) =>
+  Array.from({ length: from - to + 1 }, (_, index) => from - index);
+/** A server with these events and deploys, newest first. */
+function activityServer(f) {
+  const lists = { MobileServiceEvents: [], MobileDeployHistory: [] };
+  return {
+    lists,
+    answer: async () => {
+      for (;;) {
+        const request = f.requests.find(
+          (r) => lists[r.operation.operationName] !== undefined,
+        );
+        if (!request) return;
+        const name = request.operation.operationName;
+        const { cursor } = request.operation.variables;
+        const start = cursor
+          ? lists[name].findIndex(
+              (row) => row.cursor === cursor || row.id === cursor,
+            ) + 1
+          : 0;
+        // Without a start time the server answers the last hour only, and these
+        // events are older.
+        const asked =
+          name !== "MobileServiceEvents" ||
+          print(request.operation.query).includes("startTime:");
+        const page = (asked ? lists[name] : []).slice(
+          start,
+          start + request.operation.variables.limit,
+        );
+        f.requests.splice(f.requests.indexOf(request), 1);
+        await React.act(async () => {
+          request.observer.next({
+            data:
+              name === "MobileServiceEvents"
+                ? { serviceEvents: page }
+                : { deploys: page },
+          });
+          request.observer.complete();
+        });
+      }
+    },
+  };
+}
+const {
+  useServiceActivity,
+} = require("../src/features/services/use-service-activity");
+async function openActivity(events, deploys) {
+  const f = await fixture();
+  await f.reply("MobileWorkspaces", workspaceData());
+  await f.reply("MobileViewerCapabilities", capabilityData());
+  const server = activityServer(f);
+  server.lists.MobileServiceEvents = events.map((m) => eventRow(m));
+  server.lists.MobileDeployHistory = deploys.map(deployRow);
+  const seen = {};
+  function Activity() {
+    seen.activity = useServiceActivity({
+      serviceId: "srv-a",
+      enabled: true,
+      pollInterval: 0,
+    });
+    return null;
+  }
+  await f.update(() => React.createElement(Activity));
+  await server.answer();
+  return {
+    f,
+    server,
+    keys: () => seen.activity.timeline.map((item) => item.key),
+    hasMore: () => seen.activity.hasMore,
+    act: async (name, answer = server.answer) => {
+      let done;
+      await React.act(async () => {
+        done = seen.activity[name]().catch(() => undefined);
+      });
+      await answer();
+      await React.act(async () => done);
+    },
+  };
+}
+const eventKeys = (from, to) =>
+  countdown(from, to).map((minute) => `event:evt-${minute}`);
+
+test("events that arrive after earlier activity was loaded leave no hole", async () => {
+  const a = await openActivity(countdown(50, 11), []);
+  try {
+    assert.deepEqual(a.keys(), eventKeys(50, 31));
+    await a.act("loadMore");
+    assert.deepEqual(a.keys(), eventKeys(50, 11));
+    for (const newest of [52, 58]) {
+      a.server.lists.MobileServiceEvents = countdown(newest, 11).map((m) =>
+        eventRow(m),
+      );
+      await a.act("refetch");
+      assert.deepEqual(a.keys(), eventKeys(newest, 11));
+    }
+    // More than a page since the last read: the pages in between are read too.
+    a.server.lists.MobileServiceEvents = countdown(103, 11).map((m) =>
+      eventRow(m),
+    );
+    await a.act("refetch");
+    assert.deepEqual(a.keys(), eventKeys(103, 11));
+  } finally {
+    await a.f.close();
+  }
+});
+
+test("the timeline ends where one of its lists has not been loaded yet", async () => {
+  // Deploys reach back to minute 1, the first page of events to minute 31.
+  const a = await openActivity(countdown(50, 11), [45, 20, 1]);
+  try {
+    // Rows of one minute: the deploy sorts first.
+    const shown = [...eventKeys(50, 46), "deploy:dep-45", ...eventKeys(45, 31)];
+    assert.deepEqual(a.keys(), shown);
+    assert.equal(a.hasMore(), true);
+    await a.act("loadMore");
+    await a.act("loadMore");
+    assert.equal(a.hasMore(), false);
+    assert.equal(a.keys().length, 43);
+    assert.equal(a.keys().at(-1), "deploy:dep-1");
+  } finally {
+    await a.f.close();
+  }
+});
+
+test("nothing earlier means no button to load it, and a failed page keeps it", async () => {
+  const short = await openActivity(countdown(12, 1), [5]);
+  try {
+    assert.equal(short.hasMore(), false);
+  } finally {
+    await short.f.close();
+  }
+  const a = await openActivity(countdown(50, 11), []);
+  try {
+    await a.act("loadMore", async () =>
+      refuse(a.f, "MobileServiceEvents", new Error("connection lost")),
+    );
+    assert.deepEqual(a.keys(), eventKeys(50, 31));
+    assert.equal(a.hasMore(), true);
+    await a.act("loadMore");
+    assert.deepEqual(a.keys(), eventKeys(50, 11));
+    assert.equal(a.hasMore(), false);
+  } finally {
+    await a.f.close();
+  }
+});
+
+test("a service page names its type and status in the chosen language", async () => {
+  const f = await fixture(() =>
+    React.createElement(
+      AccessBoundary,
+      null,
+      React.createElement(ServiceDetailScreen, { serviceId: "srv-a" }),
+    ),
+  );
+  try {
+    locale = "zh";
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileServiceSupervision", serviceRow());
+    const text = treeText(f.root);
+    for (const word of [
+      translations.zh.vocabulary.serviceType.web_service,
+      translations.zh.vocabulary.status.running,
+    ])
+      assert.ok(text.includes(word), `${word} in ${text}`);
+    assert.ok(!text.includes("Running"), text);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a service page re-reads everything once after a return, without an error", async () => {
+  const f = await fixture(() =>
+    React.createElement(
+      AccessBoundary,
+      null,
+      React.createElement(ServiceDetailScreen, { serviceId: "srv-a" }),
+    ),
+  );
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileServiceSupervision", serviceRow());
+    await decisions(f);
+    const settled = () => {
+      const text = treeText(f.root);
+      assert.ok(text.includes("Web"), text);
+      assert.ok(action(f, label("restartService")), "the actions stay");
+      assert.ok(!text.includes(translate("service.partialError")), text);
+      assert.ok(!text.includes(translate("access.checking")), text);
+      assert.ok(!text.includes(translate("access.unavailable")), text);
+      assert.ok(!text.includes(restricted()), text);
+    };
+    settled();
+    // A system prompt over the app: it stays in view.
+    await appState("inactive");
+    settled();
+    await leaveAndReturn(f);
+    settled();
+    assert.equal(disabled(f, label("restartService")), true);
+    await f.reply("MobileWorkspaces", workspaceData());
+    settled();
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    settled();
+    assert.deepEqual(operations(f).sort(), [
+      "MobileDeployActions",
+      "MobileServerActions",
+      "MobileServiceSupervision",
+    ]);
+    await replyNotification(f, "MobileServiceSupervision", serviceRow());
+    await decisions(f);
+    assert.equal(disabled(f, label("restartService")), false);
   } finally {
     await f.close();
   }

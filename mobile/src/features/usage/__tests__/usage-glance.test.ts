@@ -2,7 +2,17 @@ import {
   aggregateTotals,
   buildUsageGlance,
   formatUsageTotal,
+  usageMeterLabel,
 } from "../usage-glance";
+import {
+  CATALOGS,
+  translator,
+} from "../../../translations/__tests__/translator";
+import { en } from "../../../translations/en";
+
+const t = translator("en");
+const amount = (kind: string, total: number) =>
+  formatUsageTotal(kind, total, t, "en");
 
 describe("mobile usage glance", () => {
   it("keeps partial totals visible with the common evidence watermark", () => {
@@ -169,22 +179,54 @@ describe("mobile usage glance", () => {
     }
   });
 
-  it("formats natural meter units without billing or price semantics", () => {
-    expect(formatUsageTotal("instance_seconds", 3_600)).toBe("1 h");
-    expect(formatUsageTotal("egress_bytes", 1_024)).toBe("1 KiB");
-    expect(formatUsageTotal("storage_gb_seconds", 7_200)).toBe("2 GB-h");
-    expect(formatUsageTotal("sandbox_compute_seconds", 3_600_000)).toBe(
-      "1 vCPU-h",
-    );
+  it("formats each meter in the unit a person reads", () => {
+    for (const [kind, total, want] of [
+      ["instance_seconds", 3_600, "1 h"],
+      ["cron_instance_seconds", 50, "0.83 min"],
+      ["build_seconds", 90, "1.5 min"],
+      ["egress_bytes", 1_024, "1 KB"],
+      // The run that found the raw numbers (w42-routine/m2/t004).
+      ["object_storage_egress_bytes", 138_014_567, "131.6 MB"],
+      ["disk_gb_seconds", 380_907, "105.8 GB-h"],
+      ["sandbox_memory_gb_seconds", 99_646, "27.7 GB-h"],
+      ["agent_model_cost_microusd", 13_647, "$0.01"],
+      ["agent_model_cost_microusd", 1_234_567_890, "$1,234.57"],
+      ["cron_minimum_microusd", 4_000, "<$0.01"],
+      ["cron_minimum_microusd", 0, "$0.00"],
+      ["sandbox_compute_seconds", 3_600_000, "1 vCPU-h"],
+      ["sandbox_cpu_seconds", 1_800, "0.5 CPU-h"],
+      ["agent_model_input_tokens", 12_345, "12,345"],
+    ] as const)
+      expect(amount(kind, total)).toBe(want);
+    expect(
+      formatUsageTotal("instance_seconds", 5_400, translator("ru"), "ru"),
+    ).toBe("1,5 ч");
+    expect(
+      formatUsageTotal("egress_bytes", 138_014_567, translator("ru"), "ru"),
+    ).toBe("131,6 МБ");
+  });
+
+  it("shows a newer server's meter without its id or its base unit", () => {
+    for (const language of Object.keys(CATALOGS) as (keyof typeof CATALOGS)[]) {
+      const label = usageMeterLabel(translator(language), "future_gb_seconds");
+      expect(label).toBe(CATALOGS[language].usageGlance.otherMeter);
+    }
+    expect(amount("future_gb_seconds", 7_200)).toBe("2 GB-h");
+    expect(amount("future_seconds", 7_200)).toBe("2 h");
+    expect(amount("future_bytes", 2_048)).toBe("2 KB");
+    expect(amount("future_microusd", 2_000_000)).toBe("$2.00");
+  });
+
+  it("gives no two meters the same name", () => {
+    const names = Object.values(en.usageGlance.meters);
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("reads the billed storage capacity beside the used reading (w4/m713)", () => {
     // A Postgres's provisioned capacity is the billed storage line from the
     // switch; its used bytes stay a $0 reading. Both arrive in GB-seconds and
     // both read in GB-h, adjacent in meter order.
-    expect(formatUsageTotal("storage_capacity_gb_seconds", 36_000)).toBe(
-      "10 GB-h",
-    );
+    expect(amount("storage_capacity_gb_seconds", 36_000)).toBe("10 GB-h");
     expect(
       aggregateTotals([
         {

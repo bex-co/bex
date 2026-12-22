@@ -9,7 +9,7 @@ import {
   type MobileActionRunResult,
 } from "@/components/safe-action";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   MobileCancelDeployDocument,
   MobileRestartServiceDocument,
@@ -75,10 +75,9 @@ export const ServiceActionsCard = forwardRef<
   ref,
 ) {
   const { t } = useTranslations();
-  const capabilities = useCapabilities();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
-  const canOperate = capabilities.allows("can_operate");
+  const canOperate = useHeldAccess("can_operate").open;
   // Authoritative per-resource decisions (ADR087 projections), re-read when
   // the service or its latest deploy on the page changes. Both must be
   // ready for this exact service before any option renders — denied actions

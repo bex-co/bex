@@ -5,7 +5,7 @@
 ## Milestones
 
 - [ ] **m1** — **BLOCKED (pin must carry `daaae4add1`; then a worker checks w42-routine/m1/t002 on production in `bex-canary` with an account whose default workspace is another one: all four projections return rows without `ownerId`, and the app built from tag `bex-mobile/v0.3.1` shows the actions card; then w42-routine/m1/t008 closes it. Every other task is done)** — [Mobile actions work in every workspace and say what happened](blocked/m1/README.md) (8 tasks, ~7.5h) ← from the 2026-12-21 `mobile-qa` run
-- [ ] **m2** — [What the mobile app shows is complete, readable and stays put](m2/README.md) (8 tasks, ~9h) ← from the 2026-12-21 `mobile-qa` run
+- [x] **m2** — [What the mobile app shows is complete, readable and stays put](done/m2/README.md) (8 tasks, ~9h) ← from the 2026-12-21 `mobile-qa` run
 
 ## Inbox
 

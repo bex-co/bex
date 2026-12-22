@@ -1,5 +1,5 @@
-import { StyleSheet, Text } from "react-native";
-import { Fragment, type ReactNode } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Fragment, useRef, type ReactNode } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Button } from "@/components/button";
@@ -8,19 +8,48 @@ import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
+import { RecoveryHoldContext } from "@/common/hooks/use-recovery";
 import { useCapabilities } from "./capabilities-provider";
+import { useHeldAccess } from "./use-held-access";
 import { accessMessage, type CapabilityAction } from "./capability-policy";
 
+/**
+ * Mounts a screen on a confirmed grant and keeps it, with everything typed and
+ * scrolled, while access is checked again. During the check nothing below runs
+ * a poll or a stream; when it fails, `fallback` covers the screen. A confirmed
+ * denial and another identity or workspace remove it (ADR087).
+ */
 export function AccessBoundary({
   children,
   action = "can_view",
+  fallback = <AccessRequiredScreen action={action} />,
 }: {
   children: ReactNode;
   action?: CapabilityAction;
+  fallback?: ReactNode;
 }) {
-  const access = useCapabilities();
-  if (!access.allows(action)) return <AccessRequiredScreen action={action} />;
-  return <Fragment key={access.generation}>{children}</Fragment>;
+  const { generation, rechecking } = useCapabilities();
+  const { open, active } = useHeldAccess(action);
+  // Once covered it stays covered until a grant: a retry must not flash it.
+  const covered = useRef(false);
+  covered.current = open && !active && (covered.current || !rechecking);
+  if (!open) return fallback;
+  return (
+    <Fragment key={generation}>
+      <RecoveryHoldContext.Provider value={!active}>
+        <View
+          style={styles.fill}
+          accessibilityElementsHidden={covered.current}
+          importantForAccessibility={
+            covered.current ? "no-hide-descendants" : "auto"
+          }
+        >
+          {children}
+        </View>
+      </RecoveryHoldContext.Provider>
+      {covered.current ? <View style={styles.cover}>{fallback}</View> : null}
+    </Fragment>
+  );
 }
 
 // ADR087: the generic presentation for a destination the caller cannot open,
@@ -82,6 +111,8 @@ export function AccessRequiredScreen({ action }: { action: CapabilityAction }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  fill: { flex: 1 },
+  cover: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   content: { gap: space.lg },
   body: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
 });

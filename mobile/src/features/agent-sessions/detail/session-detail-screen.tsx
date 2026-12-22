@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { NetworkStatus } from "@apollo/client";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -20,7 +19,7 @@ import {
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { dataBoundary } from "@/common/apollo/data-boundary";
-import { AccessRequiredScreen } from "@/features/capabilities/access-required-screen";
+import { AccessBoundary } from "@/features/capabilities/access-required-screen";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import {
   MobileAgentSessionDocument,
@@ -35,15 +34,22 @@ const cancelAgentSession = defineSafeAction(
   "agent-session",
 );
 
+// ADR087: the session read is gated on confirmed can_operate — a deep link
+// without it renders the generic access state before any fetch, and never
+// echoes whether the id exists.
 export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
+  return (
+    <AccessBoundary action="can_operate">
+      <SessionDetail sessionId={sessionId} />
+    </AccessBoundary>
+  );
+}
+
+function SessionDetail({ sessionId }: { sessionId: string }) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const capabilities = useCapabilities();
   const recoveryEnvironment = useRecoveryEnvironment();
-  // ADR087: the session read is gated on confirmed can_operate — a deep link
-  // without it renders the generic access state before any fetch, and never
-  // echoes whether the id exists.
-  const canReadSessions = capabilities.allows("can_operate");
   const generation = capabilities.generation;
   const observedSessionId = useRef(sessionId);
   observedSessionId.current = sessionId;
@@ -57,19 +63,19 @@ export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
     setKnownPhase(undefined);
   }, [sessionId]);
 
-  const { data, loading, error, refetch, networkStatus } = useQuery(
+  const { data, loading, error, refetch } = useQuery(
     MobileAgentSessionDocument,
     {
       variables: { id: sessionId },
-      skip: !canReadSessions,
       fetchPolicy: "cache-and-network",
       errorPolicy: "all",
       notifyOnNetworkStatusChange: true,
       // Bound cadence for active sessions only; terminal + background/offline
       // stop. Direct deep links cannot rely on the list's poll to advance phase.
-      pollInterval: canReadSessions
-        ? sessionDetailPollIntervalMs(knownPhase, recoveryEnvironment)
-        : 0,
+      pollInterval: sessionDetailPollIntervalMs(
+        knownPhase,
+        recoveryEnvironment,
+      ),
     },
   );
 
@@ -79,7 +85,6 @@ export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
 
   const recovery = useRecovery({
     attempt: async ({ signal }) => {
-      if (!canReadSessions) return;
       if (signal.aborted || observedSessionId.current !== sessionId) return;
       const lease = dataBoundary.begin();
       try {
@@ -98,10 +103,6 @@ export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
   }, [sessionId, generation, recovery.cancel]);
 
   const [cancelSession] = useMutation(MobileCancelAgentSessionDocument);
-
-  if (!canReadSessions) {
-    return <AccessRequiredScreen action="can_operate" />;
-  }
 
   const session = data?.agentSession ?? null;
   const phase = sessionPhaseView(session?.phase);
@@ -143,7 +144,7 @@ export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
         subtitle={session?.branch ?? ""}
       />
       <DashboardScrollView
-        refreshing={networkStatus === NetworkStatus.refetch}
+        refreshing={recovery.pulling}
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >

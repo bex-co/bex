@@ -3,6 +3,7 @@ import { hasStoreOnlyTailFilters } from "./query";
 import {
   LogApiError,
   type LogFilters,
+  type LogLine,
   type LogTailConnection,
   type LogTransport,
 } from "./types";
@@ -28,6 +29,11 @@ export type LogSessionSnapshot = {
 
 type Scheduler = (callback: () => void, delayMs: number) => () => void;
 type Listener = (snapshot: LogSessionSnapshot) => void;
+
+// A line reaches the log store a moment after it is written, and the lines of
+// several instances arrive out of order. The tail therefore starts before the
+// last line on screen; LogBuffer drops the repeats and sorts the late ones in.
+const TAIL_OVERLAP_MS = 30_000;
 
 const defaultScheduler: Scheduler = (callback, delayMs) => {
   const id = setTimeout(callback, delayMs);
@@ -75,33 +81,35 @@ export class LogSession {
     };
   }
 
+  /**
+   * Loads history and follows the live tail. Called again with the filters it
+   * already shows, it keeps the lines and loads what was written since.
+   */
   async start(filters: LogFilters): Promise<void> {
     this.stopActive();
     const generation = ++this.generation;
+    const shown =
+      this.activeFilters === filters ? this.newestTimestamp() : undefined;
     this.activeFilters = filters;
     this.error = undefined;
     this.reconnectAttempt = 0;
     this.tailBlockedByStoreOnlyFilters = false;
     this.phase = "catching_up";
-    this.buffer.replace([]);
+    if (shown === undefined) this.buffer.replace([]);
     this.emit();
     const abort = new AbortController();
     this.abort = abort;
-    // Freeze the boundary before history begins. History ends here and the
-    // live stream starts here; inclusive timestamps are harmless because ids
-    // are deduplicated by LogBuffer.
     const handoff = this.now().toISOString();
     try {
-      const page = await this.transport.history(
-        { ...filters, endTime: handoff, limit: filters.limit ?? 100 },
-        abort.signal,
-      );
-      if (generation !== this.generation || abort.signal.aborted) return;
-      // The buffer runs oldest to newest, and a backward page (the default)
-      // lists the most recent line first (Render's contract, w8/m116).
-      this.buffer.replace(
-        filters.direction === "forward" ? page.logs : [...page.logs].reverse(),
-      );
+      if (shown === undefined) {
+        const page = await this.transport.history(
+          { ...filters, endTime: handoff, limit: filters.limit ?? 100 },
+          abort.signal,
+        );
+        if (abort.signal.aborted) return;
+        this.buffer.replace(oldestFirst(filters, page.logs));
+      } else if (!(await this.catchUp(filters, shown, handoff, abort.signal)))
+        return;
       if (hasStoreOnlyTailFilters(filters)) {
         this.tailBlockedByStoreOnlyFilters = true;
         this.phase = "history_only";
@@ -110,11 +118,64 @@ export class LogSession {
       }
       this.phase = "connecting";
       this.emit();
-      await this.connect({ ...filters, startTime: handoff }, generation);
+      await this.connect(
+        { ...filters, startTime: this.tailStart(handoff) },
+        generation,
+      );
     } catch (error) {
-      if (generation !== this.generation || abort.signal.aborted) return;
+      if (abort.signal.aborted) return;
       this.fail(error);
     }
+  }
+
+  /**
+   * Reads everything written since the `shown` line, page by page. More than
+   * the buffer holds replaces what is shown, so no gap is left in the middle.
+   */
+  private async catchUp(
+    filters: LogFilters,
+    shown: string,
+    handoff: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const missed: LogLine[] = [];
+    let window = { startTime: overlapped(shown), endTime: handoff };
+    for (;;) {
+      const page = await this.transport.history(
+        { ...filters, ...window, direction: "backward", limit: 100 },
+        signal,
+      );
+      if (signal.aborted) return false;
+      missed.push(...page.logs);
+      const complete = !page.hasMore || page.logs.length === 0;
+      if (complete || missed.length >= this.buffer.capacity) {
+        missed.reverse();
+        if (complete) this.buffer.append(missed);
+        else this.buffer.replace(missed);
+        return true;
+      }
+      window = { startTime: page.nextStartTime, endTime: page.nextEndTime };
+    }
+  }
+
+  private newestTimestamp(): string | undefined {
+    return this.buffer.snapshot().lines.at(-1)?.timestamp;
+  }
+
+  /**
+   * The overlap before `boundary`: from the newest line when that is older, and
+   * never from before a full buffer, which would drop those lines.
+   */
+  private tailStart(boundary: string): string {
+    const { lines } = this.buffer.snapshot();
+    const overlap = overlapped(boundary);
+    const isBefore = (line: LogLine) =>
+      Date.parse(line.timestamp) < Date.parse(overlap);
+    const newest = lines.at(-1);
+    if (newest && isBefore(newest)) return newest.timestamp;
+    return lines.length >= this.buffer.capacity && !isBefore(lines[0])
+      ? lines[0].timestamp
+      : overlap;
   }
 
   setPaused(paused: boolean): void {
@@ -142,10 +203,12 @@ export class LogSession {
         {
           onLine: (line) => {
             if (generation !== this.generation) return;
-            this.reconnectAttempt = 0;
+            // A repeat from the overlap shows nothing new, and a stream that
+            // only ever repeats must keep backing off.
+            if (this.buffer.append([line]) > 0) this.reconnectAttempt = 0;
+            else if (this.phase === "live") return;
             this.error = undefined;
             this.phase = "live";
-            this.buffer.append([line]);
             this.emit();
           },
           onError: (error) => {
@@ -196,11 +259,12 @@ export class LogSession {
     this.cancelReconnect = this.schedule(() => {
       this.cancelReconnect = undefined;
       if (generation !== this.generation || !this.activeFilters) return;
-      const lines = this.buffer.snapshot().lines;
-      const newest =
-        lines.length > 0 ? lines[lines.length - 1].timestamp : undefined;
+      const newest = this.newestTimestamp();
       void this.connect(
-        { ...this.activeFilters, startTime: newest ?? filters.startTime },
+        {
+          ...this.activeFilters,
+          startTime: newest ? this.tailStart(newest) : filters.startTime,
+        },
         generation,
       );
     }, delay);
@@ -227,6 +291,19 @@ export class LogSession {
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
   }
+}
+
+function overlapped(timestamp: string): string {
+  return new Date(Date.parse(timestamp) - TAIL_OVERLAP_MS).toISOString();
+}
+
+/** A backward page (the default) lists the most recent line first (Render's
+ * contract, w8/m116); the buffer runs oldest to newest. */
+function oldestFirst(
+  filters: LogFilters,
+  lines: readonly LogLine[],
+): readonly LogLine[] {
+  return filters.direction === "forward" ? lines : [...lines].reverse();
 }
 
 function asLogError(error: unknown): LogApiError {

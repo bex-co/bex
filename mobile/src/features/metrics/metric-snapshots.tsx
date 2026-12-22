@@ -4,8 +4,10 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useRecoveryEnvironment } from "@/common/hooks/use-recovery";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
+import {
+  useForegroundPollInterval,
+  useRecovery,
+} from "@/common/hooks/use-recovery";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileMetricSnapshotDocument } from "@/generated-graphql";
 import { adaptMetricSeries, formatMetricValue } from "./series";
@@ -54,24 +56,24 @@ function MetricSnapshotRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const recoveryEnvironment = useRecoveryEnvironment();
-  const { data, loading, error } = useQuery(MobileMetricSnapshotDocument, {
-    variables: {
-      resourceId,
-      name: metric,
+  const { data, loading, error, refetch } = useQuery(
+    MobileMetricSnapshotDocument,
+    {
+      variables: {
+        resourceId,
+        name: metric,
+      },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "all",
+      pollInterval: useForegroundPollInterval(),
     },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: recoveryAvailable(recoveryEnvironment) ? 30_000 : 0,
-  });
+  );
+  useRecovery({ attempt: async () => void (await refetch()) });
   const snapshot = useMemo(
     () => adaptMetricSeries(data?.metrics?.series),
     [data],
   );
-  const value =
-    snapshot.current == null
-      ? "—"
-      : formatMetricValue(snapshot.unit, snapshot.current);
+  const value = formatMetricValue(snapshot.unit, snapshot.current, t);
   const unavailable = error?.message.includes("metrics source not configured");
   const accessibility = t("metrics.accessibilitySummary", {
     metric: title,

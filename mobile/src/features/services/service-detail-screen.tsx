@@ -10,12 +10,13 @@ import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
 import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   useForegroundPollInterval,
   useRecovery,
 } from "@/common/hooks/use-recovery";
-import { formatTimestamp, humanizeToken } from "@/common/format-util";
+import { formatTimestamp } from "@/common/format-util";
+import { tokenLabel, type Translate } from "@/common/vocabulary";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   MobileServiceSupervisionDocument,
@@ -44,7 +45,6 @@ import type { ServiceLifecycleResource } from "./lifecycle";
 import { useServiceActivity } from "./use-service-activity";
 
 export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
-  const capabilities = useCapabilities();
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const actionsRef = useRef<ServiceActionsCardHandle>(null);
@@ -55,7 +55,9 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
   // and shown, only once the capability read allows can_view_activity
   // (ADR087 Hide). A Billing member still sees the service, its overview and
   // actions.
-  const showActivity = capabilities.allows("can_view_activity");
+  const activityAccess = useHeldAccess("can_view_activity");
+  const showActivity = activityAccess.open;
+  const logAccess = useHeldAccess("can_view_logs");
   const serviceQuery = useQuery(MobileServiceSupervisionDocument, {
     variables: { id: serviceId },
     fetchPolicy: "cache-and-network",
@@ -66,7 +68,7 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
   const activity = useServiceActivity({
     serviceId,
     enabled: showActivity,
-    pollInterval,
+    pollInterval: activityAccess.active ? pollInterval : 0,
   });
   const recovery = useRecovery({
     attempt: async () => {
@@ -94,12 +96,14 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
     >
       <DetailHeader
         title={serviceName || t("service.title")}
-        subtitle={humanizeToken(
+        subtitle={tokenLabel(
+          t,
+          "serviceType",
           service?.type || service?.runtime || t("resources.service"),
         )}
       />
       <DashboardScrollView
-        refreshing={recovery.phase === "running"}
+        refreshing={recovery.pulling}
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
@@ -175,7 +179,7 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
 
         {showActivity ? <MetricSnapshots resourceId={serviceId} /> : null}
 
-        {capabilities.allows("can_view_logs") ? (
+        {logAccess.open ? (
           <DashboardCard title={t("logs.title")}>
             <Text style={[styles.logBody, { color: theme.mutedForeground }]}>
               {t("logs.description")}
@@ -334,7 +338,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
                 { color: statusToneColor(status, theme) },
               ]}
             >
-              {humanizeToken(status)}
+              {tokenLabel(t, "status", status)}
             </Text>
           ) : null}
         </View>
@@ -367,10 +371,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
   );
 }
 
-function eventTransition(
-  event: TimelineEvent,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string | null {
+function eventTransition(event: TimelineEvent, t: Translate): string | null {
   const details = event.details;
   if (!details) return null;
   if (details.branchFrom || details.branchTo) {
@@ -387,7 +388,7 @@ function eventTransition(
   }
   if (details.reasonCode) {
     return t("events.reason", {
-      reason: humanizeToken(details.reasonCode),
+      reason: tokenLabel(t, "reason", details.reasonCode),
     });
   }
   return null;

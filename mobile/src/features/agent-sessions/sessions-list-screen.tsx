@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { router } from "expo-router";
 import {
@@ -15,8 +14,11 @@ import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { TopBar } from "@/components/top-bar";
-import { AccessRequiredCard } from "@/features/capabilities/access-required-screen";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import {
+  AccessBoundary,
+  AccessRequiredCard,
+} from "@/features/capabilities/access-required-screen";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -30,25 +32,50 @@ import { MobileAgentSessionsDocument } from "@/generated-graphql";
 import { orderSessions, sessionPhaseView, type SessionTone } from "./lifecycle";
 import { SessionComposer } from "./composer/session-composer-screen";
 
+// ADR087: the session list read is gated on confirmed can_operate — the query
+// never mounts without it (a hidden destination issues no requests; this also
+// guards a direct deep link while the tab is hidden). A direct link opened
+// without it renders the generic unavailable state, with no session metadata
+// and no distinguishing a forbidden destination from a nonexistent one.
 export function SessionsListScreen() {
+  const theme = useTheme().colorTheme;
+  return (
+    <AccessBoundary
+      action="can_operate"
+      fallback={
+        <SafeAreaView
+          edges={["top", "left", "right"]}
+          style={[styles.safe, { backgroundColor: theme.background }]}
+        >
+          <DashboardScrollView
+            header={<TopBar />}
+            contentContainerStyle={styles.content}
+          >
+            <AccessRequiredCard action="can_operate" />
+          </DashboardScrollView>
+        </SafeAreaView>
+      }
+    >
+      <SessionsList />
+    </AccessBoundary>
+  );
+}
+
+function SessionsList() {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const { selected } = useWorkspace();
-  const capabilities = useCapabilities();
   const recoveryEnvironment = useRecoveryEnvironment();
   const [composing, setComposing] = useState(false);
-  // ADR087: the session list read is gated on confirmed can_operate — the
-  // query never mounts without it (a hidden destination issues no requests;
-  // this also guards a direct deep link while the tab is hidden). The
-  // composer and its CTAs additionally require can_create: "view session"
-  // must not imply "can delegate".
-  const canReadSessions = capabilities.allows("can_operate");
-  const canCreateSessions = capabilities.allows("can_create");
-  const { data, loading, error, refetch, networkStatus } = useQuery(
+  // The composer and its CTAs additionally require can_create: "view session"
+  // must not imply "can delegate". It opens on a current grant, and an open one
+  // keeps its text while access is checked again.
+  const create = useHeldAccess("can_create");
+  const { data, loading, error, refetch } = useQuery(
     MobileAgentSessionsDocument,
     {
       variables: { ownerId: selected?.id ?? "" },
-      skip: !selected || !canReadSessions,
+      skip: !selected,
       fetchPolicy: "cache-and-network",
       errorPolicy: "all",
       notifyOnNetworkStatusChange: true,
@@ -76,26 +103,6 @@ export function SessionsListScreen() {
   };
 
   const initialLoading = loading && !data;
-  const refreshing = networkStatus === NetworkStatus.refetch;
-
-  // A direct link opened without confirmed access renders the generic
-  // unavailable state (no session metadata, no fetch, no distinguishing a
-  // forbidden destination from a nonexistent one) with a way back to Status.
-  if (!canReadSessions) {
-    return (
-      <SafeAreaView
-        edges={["top", "left", "right"]}
-        style={[styles.safe, { backgroundColor: theme.background }]}
-      >
-        <DashboardScrollView
-          header={<TopBar />}
-          contentContainerStyle={styles.content}
-        >
-          <AccessRequiredCard action="can_operate" />
-        </DashboardScrollView>
-      </SafeAreaView>
-    );
-  }
 
   return (
     <SafeAreaView
@@ -110,8 +117,9 @@ export function SessionsListScreen() {
                 {loading && data ? (
                   <ActivityIndicator color={theme.primary} />
                 ) : null}
-                {canCreateSessions ? (
+                {create.open ? (
                   <Pressable
+                    disabled={!create.active}
                     accessibilityRole="button"
                     testID="new-agent-session"
                     accessibilityLabel={t("agentSessions.composer.new")}
@@ -132,7 +140,7 @@ export function SessionsListScreen() {
             }
           />
         }
-        refreshing={refreshing}
+        refreshing={recovery.pulling}
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
@@ -181,7 +189,7 @@ export function SessionsListScreen() {
               type="outline"
               style={{ marginTop: space.lg }}
               onPress={() => void recovery.manualRetry()}
-              loading={refreshing}
+              loading={recovery.pulling}
             >
               {t("auth.retry")}
             </Button>
@@ -206,8 +214,9 @@ export function SessionsListScreen() {
             <Text style={[styles.emptyBody, { color: theme.mutedForeground }]}>
               {t("agentSessions.emptyBody")}
             </Text>
-            {canCreateSessions ? (
+            {create.open ? (
               <Button
+                disabled={!create.active}
                 style={{ marginTop: space.xl }}
                 onPress={() => setComposing(true)}
               >
@@ -283,7 +292,7 @@ export function SessionsListScreen() {
           </DashboardCard>
         )}
       </DashboardScrollView>
-      {composing && canCreateSessions ? (
+      {composing && create.open ? (
         <SessionComposer onClose={() => setComposing(false)} />
       ) : null}
     </SafeAreaView>

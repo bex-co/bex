@@ -25,14 +25,18 @@ export function useActionAccess() {
   return {
     key,
     isBound,
+    /** Why the action is blocked. Null during a re-check: it ends in a moment,
+     * and a line that comes and goes would move the buttons. */
     reason: (action: MobileSafeActionId) =>
-      accessMessage(
-        capabilities.state,
-        capabilities.offline,
-        capabilities.denied("can_operate") ||
-          (action === "create-agent-session" &&
-            capabilities.denied("can_create")),
-      ),
+      capabilities.rechecking
+        ? null
+        : accessMessage(
+            capabilities.state,
+            capabilities.offline,
+            capabilities.denied("can_operate") ||
+              (action === "create-agent-session" &&
+                capabilities.denied("can_create")),
+          ),
     isCurrent: (binding: string, action: MobileSafeActionId) => {
       const current = latest.current;
       return (

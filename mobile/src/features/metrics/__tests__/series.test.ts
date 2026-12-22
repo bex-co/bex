@@ -3,6 +3,9 @@ import {
   formatMetricValue,
   newestMetricTimestamp,
 } from "../series";
+import { translator } from "../../../translations/__tests__/translator";
+
+const t = translator("en");
 
 describe("mobile metric snapshots", () => {
   it("sorts irregular points, totals aligned instances, and keeps resets", () => {
@@ -52,13 +55,18 @@ describe("mobile metric snapshots", () => {
       },
     ]);
     expect(snapshot.degradedSources).toEqual(["nat", "websocket"]);
-    expect(formatMetricValue(snapshot.unit, snapshot.current ?? 0)).toBe(
+    expect(formatMetricValue(snapshot.unit, snapshot.current ?? 0, t)).toBe(
       "1.0 KiB",
     );
   });
 
+  it("names the CPU unit in the chosen language", () => {
+    expect(formatMetricValue("cpu", 0.05, t)).toBe("0.050 cores");
+    expect(formatMetricValue("cpu", 0.05, translator("ru"))).toBe("0.050 ядер");
+  });
+
   it("formats the GraphQL MB bandwidth unit", () => {
-    expect(formatMetricValue("MB", 0.5)).toBe("512.0 KiB");
+    expect(formatMetricValue("MB", 0.5, t)).toBe("512.0 KiB");
   });
 
   it("selects the newest real observation across sparse snapshots", () => {

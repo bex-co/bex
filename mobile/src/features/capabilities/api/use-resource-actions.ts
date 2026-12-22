@@ -16,6 +16,7 @@ import {
   MobileServerActionsDocument,
 } from "@/generated-graphql";
 import { useCapabilities } from "../capabilities-provider";
+import { useHeldAccess } from "../use-held-access";
 import { useWorkspace } from "../../workspaces/workspace-provider";
 import {
   toResourceSnapshot,
@@ -58,14 +59,14 @@ function useProjection(
   evidence: Evidence,
 ): ResourceActionsState {
   const { selected } = useWorkspace();
-  const { allows, generation } = useCapabilities();
+  const { generation } = useCapabilities();
+  const operate = useHeldAccess("can_operate");
   const pollInterval = useForegroundPollInterval();
   const workspaceId = selected?.id ?? null;
   // Asked only once access to this workspace is confirmed: an earlier request
   // is refused on the device, and would read as "unavailable" until the next
   // poll. Every action needs can_operate, so nobody else needs the answer.
-  const skip =
-    workspaceId === null || resourceId === null || !allows("can_operate");
+  const skip = workspaceId === null || resourceId === null || !operate.open;
   // The workspace is part of the variables, so rows read in one workspace are
   // never the answer for another.
   const query = useQuery(document, {
@@ -74,7 +75,7 @@ function useProjection(
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    pollInterval,
+    pollInterval: operate.active ? pollInterval : 0,
     context: REREAD_CONTEXT,
   });
 
@@ -91,12 +92,13 @@ function useProjection(
       previous.evidence.some(
         (value, index) => value != null && value !== evidence[index],
       );
-    if (changed && !skip) void query.refetch().catch(() => undefined);
+    if (changed && !skip && operate.active)
+      void query.refetch().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generation, ...evidence]);
 
   const refresh = async () => {
-    if (skip) return;
+    if (skip || !operate.active) return;
     try {
       await query.refetch();
     } catch {
@@ -108,7 +110,8 @@ function useProjection(
   if (rows) {
     return {
       status: "ready",
-      refreshing: query.loading,
+      // Access to the workspace itself may be the thing being re-read.
+      refreshing: query.loading || !operate.active,
       refresh,
       snapshot: toResourceSnapshot(
         workspaceId,

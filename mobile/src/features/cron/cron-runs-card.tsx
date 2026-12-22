@@ -21,7 +21,7 @@ import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   MobileCancelCronRunDocument,
@@ -75,11 +75,10 @@ export const CronRunsCard = forwardRef<
 ) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
-  const capabilities = useCapabilities();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
-  const canOperate = capabilities.allows("can_operate");
-  const canViewLogs = capabilities.allows("can_view_logs");
+  const canOperate = useHeldAccess("can_operate").open;
+  const canViewLogs = useHeldAccess("can_view_logs").open;
   const [extraRuns, setExtraRuns] = useState<CronRunSummary[]>([]);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);

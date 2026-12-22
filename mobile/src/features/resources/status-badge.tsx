@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
-import { humanizeToken } from "@/common/format-util";
+import { tokenLabel } from "@/common/vocabulary";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { statusToneColor } from "./resource-groups";
 
@@ -15,6 +16,7 @@ export function StatusBadge({
   status: string;
   compact?: boolean;
 }) {
+  const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const color = statusToneColor(status, theme);
   return (
@@ -29,7 +31,7 @@ export function StatusBadge({
         numberOfLines={1}
         style={[compact ? styles.textCompact : styles.text, { color }]}
       >
-        {humanizeToken(status)}
+        {tokenLabel(t, "status", status)}
       </Text>
     </View>
   );

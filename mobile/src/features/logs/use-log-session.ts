@@ -29,15 +29,20 @@ export function useLogSession(
     () => dataBoundary.registerResetHandler(() => session.stop(true)),
     [session],
   );
+  // Another filter, or access that must be checked again, stops the stream.
+  // The lines stay: session.start keeps them when the filters are the same.
   useEffect(() => {
-    if (allowed) void reconnectStream();
+    if (!allowed) return;
+    void reconnectStream();
     return () => {
       cancel();
-      session.stop(true);
+      session.stop();
     };
   }, [allowed, cancel, filters, reconnectStream, session]);
+  useEffect(() => () => session.stop(true), [session]);
+  const available = recoveryAvailable(environment);
   useEffect(() => {
-    if (!recoveryAvailable(environment)) session.stop();
-  }, [environment, session]);
+    if (!available) session.stop();
+  }, [available, session]);
   return snapshot;
 }

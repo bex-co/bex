@@ -40,13 +40,23 @@ const validTimestamp = (value: string | null): string | null => {
   return value;
 };
 
+/** When a deploy was created: `updatedAt` moves when a newer one replaces it. */
+export const deployTime = (deploy: TimelineDeploy): string | null =>
+  deploy.createdAt ?? deploy.updatedAt;
+
+/**
+ * One timeline, newest first. `completeFrom` is the oldest time both lists
+ * reach (see completeFrom in paged-feed): older rows wait until the other list
+ * is loaded that far, so nothing is missing between two rows.
+ */
 export function mergeTimeline(
   deploys: readonly (TimelineDeploy | null)[],
   events: readonly (TimelineEvent | null)[],
+  completeFrom = -Infinity,
 ): TimelineItem[] {
   const deployItems: TimelineItem[] = deploys.flatMap((deploy) => {
     if (!deploy?.id) return [];
-    const timestamp = validTimestamp(deploy.updatedAt ?? deploy.createdAt);
+    const timestamp = validTimestamp(deployTime(deploy));
     return timestamp
       ? [{ kind: "deploy", key: `deploy:${deploy.id}`, timestamp, deploy }]
       : [];
@@ -58,26 +68,11 @@ export function mergeTimeline(
       ? [{ kind: "event", key: `event:${event.id}`, timestamp, event }]
       : [];
   });
-  return [...deployItems, ...eventItems].sort(
-    (left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp),
-  );
-}
-
-export function appendUnique<T>(
-  current: readonly T[],
-  incoming: readonly T[],
-  identity: (item: T) => string | null,
-): T[] {
-  const seen = new Set(current.map(identity).filter(Boolean));
-  return [
-    ...current,
-    ...incoming.filter((item) => {
-      const id = identity(item);
-      if (!id || seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    }),
-  ];
+  return [...deployItems, ...eventItems]
+    .filter((item) => Date.parse(item.timestamp) >= completeFrom)
+    .sort(
+      (left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp),
+    );
 }
 
 /** Whether the type has copy; `backend-vocabulary.test.ts` holds the catalog to
