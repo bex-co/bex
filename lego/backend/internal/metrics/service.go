@@ -168,7 +168,7 @@ func projectInstanceLabels(resourceID string, series []MetricSeries) {
 type MetricQuery struct {
 	App        string
 	Metric     string        // one of the Metric* ids
-	Start, End time.Time     // request-metric time range (zero => End=now, Start=End-1h)
+	Start, End time.Time     // request-metric time range (zero => End=now, Start=now-1h)
 	Resolution time.Duration // step (<=0 => checkReadWindow's)
 	Quantile   float64       // http_latency percentile 0..1 (<=0 => .95 unless QuantileSet)
 	// QuantileSet marks Quantile as explicitly requested, so an explicit 0 is
@@ -219,17 +219,26 @@ type MetricQuery struct {
 	BandwidthSource string
 }
 
-// normalized fills q's open bounds; checkReadWindow picks a step it names
-// none of.
+// normalized fills q's open bounds (defaultWindow); checkReadWindow picks a
+// step it names none of.
 func (q MetricQuery) normalized(now time.Time) MetricQuery {
-	if q.End.IsZero() {
-		q.End = now
-	}
-	if q.Start.IsZero() {
-		q.Start = q.End.Add(-defaultMetricSpan)
-	}
+	q.Start, q.End = defaultWindow(now, q.Start, q.End)
 	q.Quantile = q.resolvedQuantile()
 	return q
+}
+
+// defaultWindow fills a metrics read's open bounds as Render's /metrics reads
+// do: an omitted end is now, and an omitted start an hour before now, whatever
+// the end (read live 2026-12-22, w6/316). An endTime alone an hour or more
+// back is therefore an empty window, which checkReadWindow refuses.
+func defaultWindow(now, start, end time.Time) (time.Time, time.Time) {
+	if end.IsZero() {
+		end = now
+	}
+	if start.IsZero() {
+		start = now.Add(-defaultMetricSpan)
+	}
+	return start, end
 }
 
 // resolvedQuantile is the http_latency percentile q reads: Quantile, or the
@@ -636,11 +645,6 @@ func checkFanOut(resources, metrics, quantiles int) error {
 // normalization so every adapter inherits it (round-5 finding 2). resolution is
 // always positive after checkReadWindow; a zero step is impossible here.
 func checkPointBudget(start, end time.Time, resolution time.Duration) error {
-	// Check again after defaults resolve an omitted end to now: a future start
-	// otherwise becomes an inverted range only during normalization.
-	if err := core.ValidateQueryRange(start, end); err != nil {
-		return err
-	}
 	if resolution <= 0 {
 		return nil // defensive: checkReadWindow guarantees a positive step
 	}
@@ -675,6 +679,11 @@ func (s *Service) capStart(start, end time.Time) (time.Time, error) {
 // is refused, and so is a step that puts more than maxPointsPerSeries points
 // in the window. Only the plan floor, applied after it, differs by plan.
 func checkReadWindow(metric string, start, end time.Time, step time.Duration) (time.Duration, error) {
+	// Judged again with the open bounds filled: a startTime alone in the
+	// future, or an endTime alone an hour or more back, is empty only now.
+	if err := core.ValidateQueryRange(start, end); err != nil {
+		return 0, err
+	}
 	if step <= 0 {
 		step = defaultResolution
 		if metric == MetricBandwidth {
@@ -1838,15 +1847,10 @@ type filterTarget struct {
 	db         *appv1alpha1.Database
 }
 
-// normalizeFilterWindow fills default [now-1h, now] bounds for filter-discovery
-// verbs and validates the resulting range.
+// normalizeFilterWindow fills a filter-discovery verb's open bounds
+// (defaultWindow) and validates the resulting range.
 func (s *Service) normalizeFilterWindow(start, end time.Time) (time.Time, time.Time, error) {
-	if end.IsZero() {
-		end = s.Now()
-	}
-	if start.IsZero() {
-		start = end.Add(-defaultMetricSpan)
-	}
+	start, end = defaultWindow(s.Now(), start, end)
 	if err := core.ValidateQueryRange(start, end); err != nil {
 		return time.Time{}, time.Time{}, err
 	}

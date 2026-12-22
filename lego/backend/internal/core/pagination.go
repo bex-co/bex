@@ -283,11 +283,13 @@ func TimestampLess(a, b string) bool {
 	return ta.Before(tb)
 }
 
-// ValidateQueryRange rejects an empty or inverted explicit time range. Zero
-// bounds stay open so callers can apply their own history/tail defaults.
+// ValidateQueryRange rejects an empty or inverted explicit time range in
+// Render's metrics sentence, which its /metrics reads answer word for word
+// (read live 2026-12-22, w6/316). Zero bounds stay open so callers can apply
+// their own defaults.
 func ValidateQueryRange(start, end time.Time) error {
 	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
-		return fmt.Errorf("%w: startTime must be before endTime", ErrBadRequest)
+		return BadRequestSentence("end time must be after start time")
 	}
 	return nil
 }

@@ -295,9 +295,10 @@ func TestBandwidthSourcesRefusals(t *testing.T) {
 	}
 	svc.Projects = fakeProjects{workspace: "tea-a"}
 	for _, query := range []string{
-		"resource=web&endTime=2025-03-09T01:00:00Z", // the default hour starts on the floor
+		// An end alone within the last hour: [now-1h, endTime] (w6/316).
+		"resource=web&endTime=2026-11-23T01:30:00Z",
 		"resource=web&startTime=2025-03-09T00:00:00Z&endTime=2025-03-09T02:00:00Z",
-		"project=prj-x&endTime=2025-03-09T01:00:00Z",
+		"project=prj-x&endTime=2026-11-23T01:30:00Z",
 	} {
 		rr := httptest.NewRecorder()
 		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/metrics/bandwidth-sources?"+query, nil))
@@ -308,10 +309,15 @@ func TestBandwidthSourcesRefusals(t *testing.T) {
 	many := append(limit, "resource=web")
 	for _, tc := range []struct{ name, query, want, wantCode string }{
 		{"before the data begins", "resource=web&startTime=2025-03-08T00:00:00Z&endTime=2025-03-10T00:00:00Z", "only available after 2025-03-09", ""},
-		// An omitted start opens the window an hour before the end (w34-routine/478).
-		{"an end alone before the data begins", "resource=web&endTime=2025-03-08T12:00:00Z", "only available after 2025-03-09", ""},
-		{"an end alone across the floor", "resource=web&endTime=2025-03-09T00:30:00Z", "only available after 2025-03-09", ""},
-		{"an end alone on an empty project", "project=prj-x&endTime=2025-03-08T12:00:00Z", "only available after 2025-03-09", ""},
+		{"a start alone before the data begins", "resource=web&startTime=2025-03-08T12:00:00Z", "only available after 2025-03-09", ""},
+		// An omitted start opens the window an hour before now, so an end
+		// alone an hour or more back is an empty window, refused before the
+		// floor is judged, as Render's live API does (w6/316).
+		{"an end alone before the data begins", "resource=web&endTime=2025-03-08T12:00:00Z", `"message":"end time must be after start time"`, ""},
+		{"an end alone an hour back", "resource=web&endTime=2026-11-23T01:11:06Z", `"message":"end time must be after start time"`, ""},
+		{"an end alone on an empty project", "project=prj-x&endTime=2025-03-08T12:00:00Z", `"message":"end time must be after start time"`, ""},
+		{"an inverted window before the data begins", "resource=web&startTime=2025-03-08T14:00:00Z&endTime=2025-03-08T12:00:00Z", `"message":"end time must be after start time"`, ""},
+		{"an empty window", "resource=web&startTime=2026-11-23T01:00:00Z&endTime=2026-11-23T01:00:00Z", `"message":"end time must be after start time"`, ""},
 		{"too many resources", strings.Join(many, "&"), "at most 30 resources", TooManyResourcesCode},
 		{"no resource", "startTime=2026-10-10T15:00:00Z", "resource is required", ""},
 	} {

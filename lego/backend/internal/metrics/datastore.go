@@ -284,12 +284,7 @@ func isPostgresOnlyMetric(metric string) bool {
 
 // normalized is MetricQuery.normalized for a datastore read.
 func (q DatastoreMetricQuery) normalized(now time.Time) DatastoreMetricQuery {
-	if q.End.IsZero() {
-		q.End = now
-	}
-	if q.Start.IsZero() {
-		q.Start = q.End.Add(-defaultMetricSpan)
-	}
+	q.Start, q.End = defaultWindow(now, q.Start, q.End)
 	return q
 }
 

@@ -717,6 +717,9 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolv
 		if q.Resolution == time.Hour {
 			now := s.Now()
 			q = q.normalized(now)
+			if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+				return nil, err
+			}
 			if err := checkBandwidthGranularity(q.Start, q.End, q.Resolution); err != nil {
 				return nil, err
 			}

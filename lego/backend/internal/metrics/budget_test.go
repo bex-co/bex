@@ -121,7 +121,7 @@ func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 
 	// REST.
 	rec := serveREST(svc, "/v1/metrics/cpu?resource=web&startTime="+budgetWindowStart+"&endTime="+url.QueryEscape(budgetWindowEnd))
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "startTime must be before endTime") {
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "end time must be after start time") {
 		t.Errorf("REST inverted window = %d %q, want 400 with a range message", rec.Code, rec.Body.String())
 	}
 
@@ -132,7 +132,7 @@ func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "` + budgetWindowStart + `", end: "` + budgetWindowEnd + `"}) { series { unit } } }`})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "startTime must be before endTime") {
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "end time must be after start time") {
 		t.Errorf("GraphQL inverted-window errors = %v, want a range refusal", res.Errors)
 	}
 

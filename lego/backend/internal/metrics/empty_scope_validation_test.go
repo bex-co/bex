@@ -141,7 +141,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 				"project": prjEmpty, "metricTypes": []string{"cpu_usage"},
 				"startTime": "2026-12-01T00:00:00Z", "endTime": "2026-01-01T00:00:00Z",
 			},
-			wantSub: "startTime must be before endTime",
+			wantSub: "end time must be after start time",
 		},
 		{
 			name: "empty environment inverted window",
@@ -149,7 +149,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 				"environment": evmEmpty, "metricTypes": []string{"cpu_usage"},
 				"startTime": "2026-12-01T00:00:00Z", "endTime": "2026-01-01T00:00:00Z",
 			},
-			wantSub: "startTime must be before endTime",
+			wantSub: "end time must be after start time",
 		},
 		{
 			name: "empty project future start with omitted end",
@@ -157,7 +157,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 				"project": prjEmpty, "metricTypes": []string{"cpu_usage"},
 				"startTime": "2099-01-01T00:00:00Z",
 			},
-			wantSub: "startTime must be before endTime",
+			wantSub: "end time must be after start time",
 		},
 		{
 			name: "empty project clamped 720h window exceeds point budget at default 60s resolution",
@@ -313,7 +313,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 					"project": prjEmpty, "metricTypes": []string{"http_latency"},
 					"startTime": "2026-12-01T00:00:00Z", "endTime": "2026-01-01T00:00:00Z",
 				},
-				wantSub: "startTime must be before endTime",
+				wantSub: "end time must be after start time",
 			},
 			{
 				name: "hobby empty project future start with omitted end",
@@ -321,7 +321,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 					"project": prjEmpty, "metricTypes": []string{"http_latency"},
 					"startTime": "2099-01-01T00:00:00Z",
 				},
-				wantSub: "startTime must be before endTime",
+				wantSub: "end time must be after start time",
 			},
 			{
 				name: "hobby empty project over point budget",
@@ -345,7 +345,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 					"resourceId": "srv-own", "metricTypes": []string{"http_latency"},
 					"startTime": "2099-01-01T00:00:00Z",
 				},
-				wantSub: "startTime must be before endTime",
+				wantSub: "end time must be after start time",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -380,7 +380,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 			"project": prjEmpty, "metricTypes": []string{"cpu_usage"},
 			"startTime": "2026-12-01T00:00:00Z", "endTime": "2026-01-01T00:00:00Z",
 		})
-		if !strings.Contains(got, "startTime must be before endTime") {
+		if !strings.Contains(got, "end time must be after start time") {
 			t.Errorf("filtered-to-empty inverted window = %q", got)
 		}
 		got = callErr(t, siteOnlyCS, map[string]any{
@@ -477,7 +477,7 @@ func TestGraphQLMetricsEmptyScopeQuantileValidation(t *testing.T) {
 		{
 			name:    "empty project projectMetrics future start with omitted end",
 			query:   `{ projectMetrics(query: {project: "prj-empty", name: "CPU", start: "2099-01-01T00:00:00Z"}) { series { unit } } }`,
-			wantSub: "startTime must be before endTime",
+			wantSub: "end time must be after start time",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

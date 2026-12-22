@@ -180,22 +180,24 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	// The floor holds for the window as requested, before the cap moves its
-	// start: an omitted startTime opens it an hour before endTime, as the
-	// read does (w34-routine/478).
-	if q.normalized(s.Now()).Start.Before(bandwidthSourcesSince) {
-		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
-		return
-	}
-	// The order and the cap hold for the window as requested; the read then
-	// widens it to the whole hours it touches.
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
+	// An omitted startTime opens the window an hour before now, whatever
+	// endTime says, so an endTime alone before 2025-03-09 is an empty window,
+	// refused as one before the floor is judged (read live 2026-12-22, w6/316).
 	now := s.Now()
 	q = q.normalized(now)
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	// The floor holds for the window as requested, before the cap moves its
+	// start (w34-routine/478).
+	if q.Start.Before(bandwidthSourcesSince) {
+		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
+		return
+	}
+	// The cap holds for the window as requested; the read then widens it to
+	// the whole hours it touches.
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

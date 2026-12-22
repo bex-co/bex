@@ -51,11 +51,11 @@ func TestMetricsServiceRejectsUnknownNamesAndDefaultedInvalidRanges(t *testing.T
 	svc := newService(nil, nil, sampleApp("web"), sampleDatabase("pg", false))
 	for _, start := range []time.Time{fixedClock(), fixedClock().Add(time.Hour)} {
 		_, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricMemory, Start: start})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "must be before") {
+		if !errors.Is(err, core.ErrBadRequest) || err.Error() != "end time must be after start time" {
 			t.Errorf("defaulted metrics range = %v", err)
 		}
 		_, err = svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricDisk, Start: start})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "must be before") {
+		if !errors.Is(err, core.ErrBadRequest) || err.Error() != "end time must be after start time" {
 			t.Errorf("defaulted datastore range = %v", err)
 		}
 	}

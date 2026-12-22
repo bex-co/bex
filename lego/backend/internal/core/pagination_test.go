@@ -150,8 +150,9 @@ func TestValidateQueryRange(t *testing.T) {
 	} {
 		err := ValidateQueryRange(tc.start, tc.end)
 		if tc.bad {
-			if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "must be before") {
-				t.Errorf("%s = %v, want public range error", tc.name, err)
+			// Render's metrics reads answer this sentence alone (w6/316).
+			if !errors.Is(err, ErrBadRequest) || err.Error() != "end time must be after start time" {
+				t.Errorf("%s = %v, want Render's range sentence", tc.name, err)
 			}
 		} else if err != nil {
 			t.Errorf("%s = %v", tc.name, err)
