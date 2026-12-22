@@ -11,6 +11,7 @@ resources:
   - grafana-cli-analytics.sealedsecret.yaml
   - grafana-product-analytics.sealedsecret.yaml
   - analytics-datasource-probe.yaml
+  - render-v1-user-namespace-admission.yaml # API-server CEL guard: every render-v1 workload runs in a pod user namespace; remove before BEX_RENDER_V1_USER_NAMESPACES (ADR089 D2)
 patches:
   # The retained production WAL outgrew the shared 512Mi cap (w4/m144).
   # Reserve a larger working set and bound the recovery attempt; local keeps

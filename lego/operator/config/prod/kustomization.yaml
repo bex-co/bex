@@ -52,8 +52,9 @@ patches:
       # namespace (hostUsers: false). Widened 2026-10-21 after the `bex` canary
       # proved Hetzner hcloud-volumes accept idmapped mounts (disk-backed
       # ClickHouse Live, data intact across a restart, uid_map 0 2104885248
-      # 65536). Roll back by removing this; on-disk UIDs are unshifted, so no
-      # data migration either way.
+      # 65536). To roll back, remove the admission policy that requires it
+      # first (deploy/gitops/overlays/prod/render-v1-user-namespace-admission.yaml),
+      # then this; on-disk UIDs are unshifted, so no data migration either way.
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

@@ -1,0 +1,62 @@
+# API-server CEL guard: on production every render-v1 workload the operator
+# writes runs in a pod user namespace (ADR089 D2). It holds what
+# BEX_RENDER_V1_USER_NAMESPACES=* in lego/operator/config/prod asks for, so a
+# lost setting stops a deploy instead of quietly starting pods without one.
+#
+# Production only: the base must admit these workloads without the field, since
+# a local or self-hosted cluster leaves the setting off (a local-path volume
+# cannot be idmapped).
+#
+# Roll back in this order: remove this policy, wait for Argo CD to delete it,
+# then remove the variable. The variable alone would stop every render-v1
+# deploy, scale and restart.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-render-v1-user-namespace
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["cronjobs"]
+      # A Job's template is immutable, so its creation settles the field.
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: bex-operator-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
+  variables:
+    - name: template
+      expression: >-
+        request.resource.resource == 'cronjobs' ?
+          object.spec.jobTemplate.spec.template :
+          object.spec.template
+  validations:
+    # bex-operator-workloads refuses render-v1's privileges without this label,
+    # so a workload cannot leave it off and keep them.
+    - expression: >-
+        variables.template.metadata.?labels['app.bex.co/container-policy'].orValue('') != 'render-v1' ||
+        variables.template.spec.?hostUsers.orValue(true) == false
+      reason: Forbidden
+      message: render-v1 workloads must run in a pod user namespace (hostUsers=false)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-render-v1-user-namespace
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-render-v1-user-namespace
+  validationActions: [Deny, Audit]

@@ -971,8 +971,9 @@ func admissionApplicationWorkloads(namespace, policy string) []client.Object {
 
 // admissionTierWorkloads is admissionApplicationWorkloads at a given compute
 // tier: a tier with a dedicated serving pool (w2/m250) projects that pool's
-// toleration and node affinity onto every runtime workload.
-func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
+// toleration and node affinity onto every runtime workload. userNamespaces
+// lists the workspaces BEX_RENDER_V1_USER_NAMESPACES names; none leaves it off.
+func admissionTierWorkloads(namespace, policy, tier string, userNamespaces ...string) []client.Object {
 	suffix := policy
 	if suffix == "" {
 		suffix = "legacy"
@@ -986,7 +987,8 @@ func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
 			Spec:       appv1alpha1.AppSpec{Type: kind, ContainerPolicy: policy, Tier: tier},
 		}
 		cl := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(app).WithStatusSubresource(&appv1alpha1.App{}).Build()
-		return &AppReconciler{Client: cl, BuildClient: cl, Scheme: cl.Scheme()}, app
+		return &AppReconciler{Client: cl, BuildClient: cl, Scheme: cl.Scheme(),
+			RenderV1UserNamespaces: ParseWorkspaceSet(strings.Join(userNamespaces, ","))}, app
 	}
 	var workloads []client.Object
 	for _, kind := range []struct{ name, value string }{
@@ -996,6 +998,7 @@ func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
 		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
 		params := webParams()
 		params.worker = kind.value == appv1alpha1.TypeBackgroundWorker
+		params.userNamespaces = r.userNamespacesFor(app)
 		Expect(r.applyServingDeployment(ctx, app, dep, params, nil)).To(BeZero())
 		workloads = append(workloads, dep)
 	}
@@ -1039,7 +1042,9 @@ func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
 	app.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10}
 	Expect(r.Update(ctx, app)).To(Succeed())
 	live := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
-	Expect(r.applyServingDeployment(ctx, app, live, webParams(), nil)).To(BeZero())
+	liveParams := webParams()
+	liveParams.userNamespaces = r.userNamespacesFor(app)
+	Expect(r.applyServingDeployment(ctx, app, live, liveParams, nil)).To(BeZero())
 	app.Status.ActiveRevision = releaseRevision(app)
 	r.reconcileInitialDeployHook(ctx, app, live, "busybox:latest")
 	hook := &batchv1.Job{}
