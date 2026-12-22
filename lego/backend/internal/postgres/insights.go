@@ -890,6 +890,22 @@ func (s *Service) TableScans(ctx context.Context, dbID string) ([]TableScanView,
 	return out, nil
 }
 
+// parameterOverridesNotAllowed answers Render's clients' GET
+// /postgres/{id}/parameter-overrides and …/available as Render answers them in
+// every ordinary workspace, whatever the plan: the usual 404 for a database the
+// caller cannot see, else 400 "parameter overrides not allowed". Overrides are
+// a per-workspace experiment there, and bex retired them (w2/066). render-sdk
+// reads a 200 on that path as {"parameterOverrides": {…}}, which the observed
+// pg_settings rows are not, so those live on a bex-only path (w6/319).
+func (s *Service) parameterOverridesNotAllowed(ctx context.Context, dbID string) error {
+	// Mounted from a route closure, so the audit verb is named here.
+	ctx = core.WithAuditVerb(ctx, "postgres.ListPostgresParameterOverrides")
+	if _, err := s.resolveLiveTarget(ctx, core.RelCanView, dbID); err != nil {
+		return err
+	}
+	return core.BadRequestSentence("parameter overrides not allowed")
+}
+
 // ParameterOverrides returns non-default postgresql.conf parameters from pg_settings.
 func (s *Service) ParameterOverrides(ctx context.Context, dbID string) ([]ParameterOverrideView, error) {
 	db, err := s.insightDatabase(ctx, core.RelCanView, dbID)

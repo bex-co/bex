@@ -215,7 +215,7 @@ var unreachableArrayRoutes = map[string]string{
 	"GET /v1/postgres/{id}/query/table-scans":            "live datastore connection; make([]TableScanView, 0, …) (postgres/insights.go)",
 	"GET /v1/postgres/{id}/sizes":                        "live datastore connection; tables is make([]TableSizeView, 0, …) (postgres/insights.go)",
 	"GET /v1/postgres/{id}/query/sizes":                  "live datastore connection; tables is make([]TableSizeView, 0, …) (postgres/insights.go)",
-	"GET /v1/postgres/{id}/parameter-overrides":          "live datastore connection; make([]ParameterOverrideView, 0, …) (postgres/insights.go)",
+	"GET /v1/postgres/{id}/observed-parameters":          "live datastore connection; make([]ParameterOverrideView, 0, …) (postgres/insights.go)",
 	"GET /v1/metrics/kv-memory":                          "resolves a Key Value through the live datastore path this fixture cannot satisfy; shares metrics.toRenderMetrics with the proven series routes",
 	"GET /v1/metrics/kv-connections":                     "same Key Value resolution; same toRenderMetrics",
 
@@ -281,6 +281,9 @@ var scalarRoutes = map[string]bool{
 	"GET /v1/git/callback":                                           true,
 	"GET /v1/git/connection":                                         true,
 	"GET /v1/users":                                                  true,
+	// Render's 400 "parameter overrides not allowed", never a 200 (w6/319).
+	"GET /v1/postgres/{id}/parameter-overrides":           true,
+	"GET /v1/postgres/{id}/parameter-overrides/available": true,
 }
 
 // emptyListFixture builds the DB-less server the table drives. withApp seeds

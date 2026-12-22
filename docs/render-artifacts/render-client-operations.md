@@ -34,10 +34,10 @@ Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 opera
 | `GET /objects/{ownerId}/{region}/{key}` | served | [ADR112](../ADR112-object-storage.md) D2: `ea objects get` |
 | `PUT /objects/{ownerId}/{region}/{key}` | served | [ADR112](../ADR112-object-storage.md) D2: `ea objects put` |
 | `DELETE /objects/{ownerId}/{region}/{key}` | served | [ADR112](../ADR112-object-storage.md) D2: `ea objects delete` |
-| `GET /postgres/{postgresId}/parameter-overrides` | served | ADR018 § Managed Postgres: Postgres observability (the observed non-default parameters) |
+| `GET /postgres/{postgresId}/parameter-overrides` | served | ADR018 § Managed Postgres: Postgres observability (Render's own `400` "parameter overrides not allowed", w6/319) |
+| `GET /postgres/{postgresId}/parameter-overrides/available` | served | ADR018 § Managed Postgres: Postgres observability (Render's own `400` "parameter overrides not allowed", w6/319) |
 | `POST /services/{serviceId}/ephemeral-shell` | served | [cli-compatibility-checklist.md](../cli-compatibility-checklist.md) `ssh --ephemeral`: a named 410, a deliberate non-goal |
 | `PUT /postgres/{postgresId}/parameter-overrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients |
-| `GET /postgres/{postgresId}/parameter-overrides/available` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients |
 | `POST /postgres/{postgresId}/promote` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients |
 | `POST /postgres/{postgresId}/replication` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients |
 | `GET /hosted-repos` | omitted | ADR018 § Render operation omissions: Render Hosted Git |

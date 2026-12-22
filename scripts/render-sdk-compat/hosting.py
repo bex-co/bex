@@ -12,11 +12,13 @@ real workspace.
 
 Each operation gets one line: PASS; SKIP when the workspace holds nothing to
 call it on; or FAIL with each distinct failure, which is a status other than
-2xx or an answer the SDK cannot parse. A parse failure names the model the SDK
-was building, the exception's type and the JSON path. No line carries a field
-value: the exception's message, which can quote one, is never printed, and the
-path comes from parsing the captured body again with each object marked by its
-place in the document. The exit status is the number of failing operations.
+2xx or an answer the SDK cannot parse; a read Render itself refuses in an
+ordinary workspace (RENDER_REFUSES) passes on Render's own status and message.
+A parse failure names the model the SDK was building, the exception's type and
+the JSON path. No line carries a field value: the exception's message, which
+can quote one, is never printed, and the path comes from parsing the captured
+body again with each object marked by its place in the document. The exit
+status is the number of failing operations.
 
 With SDK_COMPAT_HOSTING_FIXTURES=1 it first creates, through the SDK's own
 creates, what a workspace may lack for these reads: a free Postgres and an
@@ -102,6 +104,7 @@ OPERATIONS = [
     "postgres.list_postgres_export",
     "postgres.list_postgres_users",
     "postgres.list_postgres_parameter_overrides",
+    "postgres.list_available_postgres_parameter_overrides",
     "postgres.list_postgres_processes",
     "postgres.list_postgres_sizes",
     "postgres.list_postgres_table_scans",
@@ -157,7 +160,16 @@ NOT_SERVED = {
     "metrics.get_owner_metrics_stream": "ADR018 § Render operation omissions: external telemetry streams",
     "metrics.get_task_runs_completed": "ADR018 § Render operation omissions: Render Workflows",
     "metrics.get_task_runs_queued": "ADR018 § Render operation omissions: Render Workflows",
-    "postgres.list_available_postgres_parameter_overrides": "ADR018 § Render operation omissions: only in Render's generated clients",
+}
+
+# The reads Render refuses in an ordinary workspace, with its status and
+# message; bex answering the same passes. Every Postgres of the reference
+# account, Starter or Basic, available or suspended, answered both of these
+# (read-only, 2026-12-22, w6/319): parameter overrides are a per-workspace
+# experiment on Render.
+RENDER_REFUSES = {
+    "postgres.list_postgres_parameter_overrides": (400, "parameter overrides not allowed"),
+    "postgres.list_available_postgres_parameter_overrides": (400, "parameter overrides not allowed"),
 }
 
 # Which metrics each kind of resource is read with.
@@ -375,6 +387,8 @@ class Walk:
                     fail(f"{type(exc).__name__} before any answer")
                     return None
                 status = self.answer.status_code
+                if self.refused_as_render(name, status, self.answer.content):
+                    return None
                 fail(diagnose(module, self.client, status, self.answer.content, exc))
                 return body(self.answer.content) if 200 <= status < 300 else None
             if resp.status_code == 429 and attempt < 5:
@@ -385,11 +399,21 @@ class Walk:
         grade.calls += 1
         status = int(resp.status_code)
         if not 200 <= status < 300:
-            fail(f"HTTP {status}")
+            if not self.refused_as_render(name, status, resp.content):
+                fail(f"HTTP {status}")
             return None
         if resp.parsed is None and resp.content:
             fail(f"HTTP {status}, an answer the SDK does not parse")
         return body(resp.content)
+
+    def refused_as_render(self, name, status, content):
+        """Whether an answer is Render's own refusal of the read (RENDER_REFUSES)."""
+        document = body(content)
+        message = document.get("message") if isinstance(document, dict) else None
+        if RENDER_REFUSES.get(name) != (status, message):
+            return False
+        self.grades[name].notes.append(f"HTTP {status} as Render refuses it")
+        return True
 
     def list(self, name, **args):
         """Every item of a list, paged to its end by the last item's cursor."""
@@ -444,6 +468,7 @@ class Walk:
         for database in databases:
             for read in ("retrieve_postgres", "retrieve_postgres_connection_info", "retrieve_postgres_recovery_info",
                          "list_postgres_export", "list_postgres_users", "list_postgres_parameter_overrides",
+                         "list_available_postgres_parameter_overrides",
                          "list_postgres_processes", "list_postgres_sizes", "list_postgres_table_scans",
                          "list_postgres_top_queries"):
                 self.call(f"postgres.{read}", postgres_id=database)

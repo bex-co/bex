@@ -1198,6 +1198,7 @@ var renderCLIOperationsOutsideSpec = map[string]bool{
 	"GET /v1/objects/{ownerId}/{region}/{key...}":          true,
 	"DELETE /v1/objects/{ownerId}/{region}/{key...}":       true,
 	"GET /v1/postgres/{id}/parameter-overrides":            true,
+	"GET /v1/postgres/{id}/parameter-overrides/available":  true,
 	"POST /v1/cli-telemetry-events":                        true,
 	"POST /v1/services/{id}/ephemeral-shell":               true,
 }

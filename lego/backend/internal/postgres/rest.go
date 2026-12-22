@@ -459,8 +459,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/{id}/top-queries", core.HandleByID(s.TopQueries))
 	mux.HandleFunc("GET "+base+"/{id}/sizes", core.HandleByID(s.Sizes))
 	mux.HandleFunc("GET "+base+"/{id}/table-scans", core.HandleByID(s.TableScans))
-	// The observed pg_settings config (mostly the operator's own settings).
-	mux.HandleFunc("GET "+base+"/{id}/parameter-overrides", core.HandleByID(s.ParameterOverrides))
+	// The observed pg_settings config (mostly the operator's own settings),
+	// bex-only: Render's own path, parameter-overrides, answers its refusal.
+	mux.HandleFunc("GET "+base+"/{id}/observed-parameters", core.HandleByID(s.ParameterOverrides))
+	refuseOverrides := core.HandleNoBody(http.StatusOK, func(r *http.Request) error {
+		return s.parameterOverridesNotAllowed(r.Context(), r.PathValue("id"))
+	})
+	mux.HandleFunc("GET "+base+"/{id}/parameter-overrides", refuseOverrides)
+	mux.HandleFunc("GET "+base+"/{id}/parameter-overrides/available", refuseOverrides)
 	// The DECLARED set (Database.spec.parameters), read-only since
 	// parameterOverrides was retired (w2/066): whatever a database already
 	// declares keeps applying, and nothing can change it through the API.

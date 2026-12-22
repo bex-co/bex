@@ -18,8 +18,10 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -107,16 +109,57 @@ func TestRESTInsightEndpoints(t *testing.T) {
 		{"GET", "/v1/postgres/ins-db/top-queries", "", 503},
 		{"GET", "/v1/postgres/ins-db/sizes", "", 500},
 		{"GET", "/v1/postgres/ins-db/table-scans", "", 500},
-		{"GET", "/v1/postgres/ins-db/parameter-overrides", "", 500},
+		{"GET", "/v1/postgres/ins-db/observed-parameters", "", 500},
 		// Retired write route (w2/066): the path only serves GET now.
 		{"PUT", "/v1/postgres/ins-db/parameter-overrides", `{"parameters":{"work_mem":"16MB"}}`, 405},
 		// Unknown database → 404.
 		{"GET", "/v1/postgres/nope/processes", "", 404},
 		{"GET", "/v1/postgres/nope/sizes", "", 404},
+		{"GET", "/v1/postgres/nope/observed-parameters", "", 404},
 	} {
 		code := serveREST(svc, c.method, c.path, c.body).Code
 		if code != c.want {
 			t.Errorf("%s %s => %d, want %d", c.method, c.path, code, c.want)
+		}
+	}
+}
+
+// TestRenderParameterOverrideReadsAnswerRendersRefusal pins w6/319. Render
+// answers its clients' parameter-override reads 400 "parameter overrides not
+// allowed" for every Postgres of an ordinary workspace, a suspended one
+// included, and 404 for one that does not exist (read-only, 2026-12-22).
+// render-sdk parses a 200 there as {"parameterOverrides": {…}}, so bex must not
+// answer its observed pg_settings rows on that path. Whoever cannot see the
+// database still gets the usual refusal first.
+func TestRenderParameterOverrideReadsAnswerRendersRefusal(t *testing.T) {
+	svc, cl := newService()
+	seedDatabase(t, cl, "dpg-ready")
+	seedLifecycleDBWithSpec(t, cl, "dpg-asleep", appv1alpha1.DatabaseSpec{Plan: "basic-256mb", Suspended: true})
+
+	for _, path := range []string{"/parameter-overrides", "/parameter-overrides/available"} {
+		for _, id := range []string{"dpg-ready", "dpg-asleep"} {
+			rec := serveREST(svc, "GET", "/v1/postgres/"+id+path, "")
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("GET %s%s body is not JSON: %s", id, path, rec.Body)
+			}
+			if rec.Code != http.StatusBadRequest || body["message"] != "parameter overrides not allowed" {
+				t.Errorf("GET %s%s => %d %s, want Render's 400 \"parameter overrides not allowed\"", id, path, rec.Code, rec.Body)
+			}
+			if _, ok := body["code"]; ok {
+				t.Errorf("GET %s%s carries a code Render's body does not: %s", id, path, rec.Body)
+			}
+		}
+		if rec := serveREST(svc, "GET", "/v1/postgres/dpg-nope"+path, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET dpg-nope%s => %d %s, want 404", path, rec.Code, rec.Body)
+		}
+	}
+
+	svc.Authz = denyAllRelations{}
+	for _, path := range []string{"/parameter-overrides", "/parameter-overrides/available"} {
+		rec := serveREST(svc, "GET", "/v1/postgres/dpg-asleep"+path, "")
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "parameter overrides") {
+			t.Errorf("GET dpg-asleep%s without access => %d %s, want the 403 before Render's 400", path, rec.Code, rec.Body)
 		}
 	}
 }
@@ -569,12 +612,12 @@ func TestParameterOverridesIntegration(t *testing.T) {
 	}
 
 	// Verify REST, GraphQL, and MCP all agree and omit transaction_read_only.
-	rec := serveREST(svc, "GET", "/v1/postgres/pov-live/parameter-overrides", "")
+	rec := serveREST(svc, "GET", "/v1/postgres/pov-live/observed-parameters", "")
 	if rec.Code != 200 {
-		t.Fatalf("REST GET /parameter-overrides = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("REST GET /observed-parameters = %d %s", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), `"transaction_read_only"`) {
-		t.Errorf("REST /parameter-overrides leaked transaction_read_only: %s", rec.Body.String())
+		t.Errorf("REST /observed-parameters leaked transaction_read_only: %s", rec.Body.String())
 	}
 
 	gql := graphql.Do(graphql.Params{

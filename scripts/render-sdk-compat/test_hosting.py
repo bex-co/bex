@@ -117,6 +117,45 @@ class ParseFailures(unittest.TestCase):
         )
 
 
+class RendersOwnRefusals(unittest.TestCase):
+    """w6/319: Render refuses its parameter-override reads in an ordinary
+    workspace; the same refusal from bex passes, and nothing else does."""
+
+    OVERRIDES = "/v1/postgres/dpg-1/parameter-overrides"
+    REFUSAL = (400, {"id": "bad_request", "error": "parameter overrides not allowed", "message": "parameter overrides not allowed"})
+
+    def grade(self, answer, path=OVERRIDES, name="postgres.list_postgres_parameter_overrides"):
+        w, _ = walk({path: answer})
+        w.call(name, postgres_id="dpg-1")
+        return report({name: w.grades[name]})
+
+    def test_renders_refusal_passes(self):
+        failed, out = self.grade(self.REFUSAL)
+        self.assertEqual(failed, 0)
+        self.assertIn("PASS postgres.list_postgres_parameter_overrides (1 calls; HTTP 400 as Render refuses it)", out)
+        failed, out = self.grade(
+            self.REFUSAL, path=f"{self.OVERRIDES}/available", name="postgres.list_available_postgres_parameter_overrides"
+        )
+        self.assertEqual(failed, 0, out)
+
+    def test_another_status_or_message_still_fails(self):
+        for answer in ((404, {"message": "parameter overrides not allowed"}), (400, {"message": MARKER}), (400, [])):
+            failed, out = self.grade(answer)
+            self.assertEqual(failed, 1, answer)
+            self.assertIn(f"FAIL postgres.list_postgres_parameter_overrides: HTTP {answer[0]}", out)
+            self.assertNotIn(MARKER, out)
+
+    def test_the_refusal_passes_no_other_read(self):
+        w, _ = walk({"/v1/users": self.REFUSAL})
+        w.call("users.get_user")
+        self.assertEqual(w.grades["users.get_user"].failures, {"HTTP 400": 1})
+
+    def test_bexs_old_observed_rows_still_fail(self):
+        failed, out = self.grade((200, [{"name": "work_mem", "setting": "4096", "unit": "kB", "source": "configuration file"}]))
+        self.assertEqual(failed, 1)
+        self.assertIn("FAIL postgres.list_postgres_parameter_overrides:", out)
+
+
 class Paging(unittest.TestCase):
     def test_a_list_is_paged_to_its_last_page_and_no_further(self):
         deploys = [{"cursor": f"c{i}", "deploy": {"id": f"dep-{i}"}} for i in range(45)]
