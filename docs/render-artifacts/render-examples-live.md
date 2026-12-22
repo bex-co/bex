@@ -127,6 +127,7 @@ A private service's guide checks it from a peer, by connecting to it over the pr
 | 84 | `vane` | docker | web (in a project) | standard | disk 1 GB | README | `http vane /` "Vane - Direct your curiosity" |
 | 85 | `web-check-render-template` | image | web | standard | — | README | `http web-check /check` "&lt;title&gt;Web Check&lt;/title&gt;" (`lissy93/web-check:2.1.10` redirects `/` there); `log web-check` "Web-Check is up and running" |
 | 86 | `registreasy` | image | web, env group (in a project) | starter | disk 20 GB | README | the default, every web service answers 2xx on `/` (the README's sign-in page), which is what the weekly run ran |
+| 87 | `searxng-render` | docker | web, Key Value | starter ×2 | — | README | read at `eb687de` (2026-12-14): `http searxng /healthz` "OK" (the health check path); `status searxng / 429` "Too Many Requests" (the README's limiter blocks script clients such as `curl` on every path but `/healthz`, and is on only once the app reached its Key Value at boot: without it, `/` answers 200) |
 
 ## Results
 

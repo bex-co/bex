@@ -723,6 +723,11 @@ checks_for() {
     forem)
       printf '%s\n' 'http forem / Forem on Render' 'peer redis redis:10000 PONG' 'peer elasticsearch 9200 You Know, for Search'
       ;;
+    # --- no-value templates the weekly run met as changed (w22/112) --------
+    # SearXNG's limiter answers 429 to a curl User-Agent on every path but
+    # /healthz. It is on only once the app reached its Key Value at boot, so the
+    # 429 is the template working: without the Key Value, / answers 200.
+    searxng-render) printf '%s\n' 'http searxng /healthz OK' 'status searxng / 429 Too Many Requests' ;;
     # --- asked-for-values templates that opt out of previews, and older ones (w22/m962)
     9router-render-template)
       # Remote API calls without a dashboard key are refused (README).

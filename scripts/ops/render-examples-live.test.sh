@@ -76,6 +76,8 @@ if scenario.startswith("peer"):
 if scenario == "long-name":
     # bex lists a name past 30 characters by its resource slug (w6/190).
     resources[0]["name"] = "wrapped-for-linkedin-sc-74a57f"
+if scenario.startswith("searxng"):
+    resources[0]["name"] = "searxng"
 code, body, headers = 404, {"message": "not found"}, {}
 
 if method == "DELETE":
@@ -206,11 +208,16 @@ elif url == "https://web.test/":
         code, body = 200, "<title>React App</title>"
     elif scenario == "guide-fathom":
         code, body = 200, "<h1>Fathom</h1>"
+    elif scenario == "searxng":
+        # SearXNG's limiter refuses curl's User-Agent (w22/112).
+        code, body = 429, "Too Many Requests"
     else:
         code, body = 200, "<h1>Hello from Render!</h1>"
     if scenario == "headers":
         # A render.yaml headers rule, in the case an edge may send it.
         headers = {"content-security-policy": "default-src 'self'; connect-src 'self' data: blob:"}
+elif url == "https://web.test/healthz" and scenario.startswith("searxng"):
+    code, body = 200, "OK"
 elif url == "https://web.test/SET/hello/world":
     code, body = 200, '{"SET":[true,"OK"]}'
 elif url == "https://web.test/GET/hello":
@@ -375,6 +382,15 @@ expect "a status check without a code fails the check" 1 'fixture-r failed check
 CHECKS='htpp web / Hello' run live fixture-r
 expect "a check of no known kind fails instead of passing unread" 1 'fixture-r failed check web: no check is called "htpp"'
 cleaned "an unknown check"
+
+# searxng-render's limiter answers curl 429 on / and lets /healthz through (#497).
+run searxng searxng-render
+expect "searxng-render passes on /healthz and the limiter's 429 on /" 0 "searxng-render live - 1 resource(s)" \
+  "GET https://web.test/healthz"
+# Without its Key Value the limiter is off, and / answers 200.
+run searxng-open searxng-render
+expect "searxng-render fails when / answers 200, the limiter off" 1 \
+  "searxng-render failed check searxng: GET https://web.test/ answered 200: <h1>Hello from Render!</h1>"
 
 run build-failed fixture-a --keep
 expect "--keep leaves a failed run's resources" 1 "fixture-a failed build" "cleanup: kept for triage, delete by hand: Blueprint exs-1 srv-web"
