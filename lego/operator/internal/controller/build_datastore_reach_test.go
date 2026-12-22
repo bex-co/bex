@@ -419,17 +419,165 @@ func reachService(name, ws, typ, tier string) *appv1alpha1.App {
 	}
 }
 
-// servingPod is a runtime pod of app as the operator labels it — taken from the
-// real template labels, so the policy and the pod cannot drift apart. An
-// isolated environment's pods also carry the isolation label, which reaches
-// them in place (relabelAppPods).
+// newbornPod is a runtime pod of app as its template creates it — taken from the
+// real template labels, so the policy and the pod cannot drift apart. It never
+// carries the isolation label, which reaches it in place afterwards.
+func newbornPod(app *appv1alpha1.App) endpoint {
+	return endpoint{ns: app.Namespace, labels: appPodLabels(app, false)}
+}
+
+// servingPod is newbornPod once relabelAppPods has reached it.
 func servingPod(app *appv1alpha1.App) endpoint {
-	pod := appPodLabels(app, false)
-	if env := app.Labels[labelNetworkIsolation]; env != "" {
-		pod = maps.Clone(pod)
-		pod[labelNetworkIsolation] = env
+	return endpoint{ns: app.Namespace, labels: withInPlaceLabels(newbornPod(app).labels, inPlaceLabelsOf(app))}
+}
+
+// isolatedIn puts obj in env, isolated as bex-api stamps it.
+func isolatedIn[T client.Object](obj T, env string) T {
+	set := inEnvironment(obj, env).GetLabels()
+	set[labelNetworkIsolation] = env
+	obj.SetLabels(set)
+	return obj
+}
+
+// inEnvironment puts obj in env without isolation.
+func inEnvironment[T client.Object](obj T, env string) T {
+	set := maps.Clone(obj.GetLabels())
+	if set == nil {
+		set = map[string]string{}
 	}
-	return endpoint{ns: app.Namespace, labels: pod}
+	set[labelEnvironment] = env
+	obj.SetLabels(set)
+	return obj
+}
+
+// A build's grant holds its isolation boundary over the pods as they start,
+// before any label reaches them in place, and keeps the build's own
+// environment reachable throughout.
+func TestBuildReachHoldsIsolationFromAPodsStart(t *testing.T) {
+	ctx := context.Background()
+	const prod, staging, open = "evm-prod", "evm-staging", "evm-open"
+	keyValue := func(name string) *appv1alpha1.KeyValue {
+		return &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: wsA, Labels: map[string]string{labelWorkspace: wsA}}}
+	}
+	database := func(name string) *appv1alpha1.Database {
+		return &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: wsA, Labels: map[string]string{labelWorkspace: wsA}}}
+	}
+	service := func(name string) *appv1alpha1.App {
+		return reachService(name, wsA, appv1alpha1.TypePrivateService, "starter")
+	}
+	// A pod restarted from a template holding env ("" for none).
+	restarted := func(key, name, env string) endpoint {
+		set := map[string]string{key: name, labelWorkspace: wsA}
+		if env != "" {
+			set[labelEnvironment] = env
+		}
+		return endpoint{ns: wsA, labels: set}
+	}
+
+	ordinary := reachApp("ordinary", wsA)
+	openApp := inEnvironment(reachApp("open-app", wsA), open)
+	prodApp := isolatedIn(reachApp("prod-app", wsA), prod)
+	// Its environment's isolation has reached its siblings and not it yet.
+	lateApp := inEnvironment(reachApp("late-app", wsA), prod)
+
+	plainSvc, openSvc := service("plain-svc"), inEnvironment(service("open-svc"), open)
+	prodSvc, stagingSvc := isolatedIn(service("prod-svc"), prod), isolatedIn(service("staging-svc"), staging)
+	prodDB := isolatedIn(database("dpg-prod"), prod)
+	prodDB.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "reports"}}
+	r, cl := reachReconciler(t, ordinary, openApp, prodApp, lateApp, plainSvc, openSvc, prodSvc, stagingSvc,
+		database("dpg-plain"), prodDB,
+		keyValue("red-plain"), inEnvironment(keyValue("red-open"), open),
+		isolatedIn(keyValue("red-prod"), prod), isolatedIn(keyValue("red-staging"), staging))
+	for _, app := range []*appv1alpha1.App{ordinary, openApp, prodApp, lateApp} {
+		if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policies := listPolicies(t, cl)
+
+	// A service that moved into an isolated environment keeps the template it
+	// had, so its new pods name no environment until they are relabelled.
+	moved := newbornPod(prodSvc)
+	delete(moved.labels, labelEnvironment)
+
+	for _, tc := range []struct {
+		name      string
+		app       *appv1alpha1.App
+		dst       endpoint
+		port      int
+		wantAllow bool
+	}{
+		{"ordinary build → isolated service's new pod", ordinary, newbornPod(prodSvc), 8080, false},
+		{"ordinary build → isolated service's new pod on a datastore port", ordinary, newbornPod(prodSvc), pgPort, false},
+		{"ordinary build → moved service's new pod", ordinary, moved, 8080, false},
+		{"ordinary build → moved service's new pod on a datastore port", ordinary, moved, pgPort, false},
+		{"ordinary build → isolated Key Value's restarted pod", ordinary, restarted(labelKeyValue, "red-prod", prod), kvPort, false},
+		{"ordinary build → moved Key Value's restarted pod", ordinary, restarted(labelKeyValue, "red-prod", ""), kvPort, false},
+		{"ordinary build → moved Key Value's restarted proxy", ordinary, restarted(labelKeyValueInternalProxy, "red-prod", ""), kvPort, false},
+		{"ordinary build → isolated Postgres's PgBouncer", ordinary, restarted(cnpgPoolerNameLabel, poolerName("dpg-prod"), ""), pgPort, false},
+		{"ordinary build → isolated read replica's PgBouncer", ordinary,
+			restarted(cnpgPoolerNameLabel, appv1alpha1.ReadReplicaPoolerName("dpg-prod", "reports"), ""), pgPort, false},
+		{"open environment's build → isolated service's new pod", openApp, newbornPod(prodSvc), 8080, false},
+		{"isolated build → another isolated environment's new pod", prodApp, newbornPod(stagingSvc), 8080, false},
+		{"isolated build → Key Value moved to another isolated environment", prodApp, restarted(labelKeyValue, "red-staging", prod), kvPort, false},
+
+		{"ordinary build → ordinary service", ordinary, newbornPod(plainSvc), 8080, true},
+		{"ordinary build → open environment's service", ordinary, newbornPod(openSvc), 8080, true},
+		{"ordinary build → ordinary Key Value", ordinary, restarted(labelKeyValue, "red-plain", ""), kvPort, true},
+		{"ordinary build → ordinary Postgres's PgBouncer", ordinary, restarted(cnpgPoolerNameLabel, poolerName("dpg-plain"), ""), pgPort, true},
+		{"open environment's build → its Key Value", openApp, restarted(labelKeyValue, "red-open", open), kvPort, true},
+		{"open environment's build → its service", openApp, newbornPod(openSvc), 8080, true},
+		{"isolated build → its service's new pod", prodApp, newbornPod(prodSvc), 8080, true},
+		{"isolated build → its Key Value's restarted pod", prodApp, restarted(labelKeyValue, "red-prod", prod), kvPort, true},
+		{"mid-toggle build → its environment's service", lateApp, newbornPod(prodSvc), 8080, true},
+		{"mid-toggle build → its environment's Key Value", lateApp, restarted(labelKeyValue, "red-prod", prod), kvPort, true},
+	} {
+		if got := policyAllows(t, policies, buildPod(tc.app), tc.dst, tc.port); got != tc.wantAllow {
+			t.Errorf("%s: allowed=%v, want %v", tc.name, got, tc.wantAllow)
+		}
+	}
+}
+
+// NotIn with no values is invalid, so a workspace with nothing isolated gets no
+// such clause, and an environment isolated through any one kind of resource is
+// excluded.
+func TestBuildReachExclusionsFollowTheWorkspace(t *testing.T) {
+	ctx := context.Background()
+	meta := func() metav1.ObjectMeta { return metav1.ObjectMeta{Name: "one", Namespace: wsA} }
+	for name, sibling := range map[string]client.Object{
+		"none":     nil,
+		"app":      &appv1alpha1.App{ObjectMeta: meta()},
+		"database": &appv1alpha1.Database{ObjectMeta: meta()},
+		"keyvalue": &appv1alpha1.KeyValue{ObjectMeta: meta()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := reachApp("mysite", wsA)
+			r, cl := reachReconciler(t, app)
+			if sibling != nil {
+				if err := cl.Create(ctx, isolatedIn(sibling, "evm-prod")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, np := range listPolicies(t, cl) {
+				selectors := []metav1.LabelSelector{np.Spec.PodSelector}
+				for _, rule := range np.Spec.Egress {
+					selectors = append(selectors, *rule.To[0].PodSelector)
+				}
+				for _, sel := range selectors {
+					if _, err := metav1.LabelSelectorAsSelector(&sel); err != nil {
+						t.Errorf("%s: %v", np.Name, err)
+					}
+				}
+			}
+			stranger := endpoint{ns: wsA, labels: map[string]string{labelEnvironment: "evm-prod"}}
+			if got, want := policyAllows(t, listPolicies(t, cl), buildPod(app), stranger, pgPort), sibling == nil; got != want {
+				t.Errorf("reach to the environment's pods = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // w9/m495: fromService host/hostport work in the build as at runtime. A build

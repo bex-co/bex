@@ -102,11 +102,11 @@ func appTemplateEnvironmentLabels(app *appv1alpha1.App) map[string]string {
 // relabelAppPods moves the App's running pods to the environment labels its
 // CR carries, in place: environment-id, which the workspace's isolation
 // boundary selects by (bex-api's private-network and per-environment
-// policies), the isolation label, and the App's region (w4/m712). The isolation label is the only per-pod
-// "isolated" bit the operator's own selectors have: an ordinary App's build
-// reach (buildReachTargets) and a non-isolated Key Value's clients exclude
-// isolated environments by it, since the operator does not know which
-// environments are isolated (w4/647 kept this mirror for that). Neither ever rolls a pod: the
+// policies), the isolation label, and the App's region (w4/m712). The isolation
+// label is the only per-pod "isolated" bit: a non-isolated Key Value's clients
+// exclude isolated environments by it, and an ordinary App's build reach does
+// for an environment isolated during the build, beside the environments the
+// CRs name (buildReachExclusions). Neither ever rolls a pod: the
 // Deployment template holds them lazily (holdIsolationLabel), so an isolation
 // toggle or a move restarts nothing, and existing pods gain environment-id
 // here without a fleet-wide rollout. Serving (ReplicaSet), cron run and

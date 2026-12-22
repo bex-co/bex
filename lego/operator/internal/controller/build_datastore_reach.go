@@ -314,32 +314,96 @@ func buildServicePorts() []networkingv1.NetworkPolicyPort {
 // (ReceivesPrivateTraffic: a paid web or private service). Workers, cron jobs,
 // static sites and free web services receive none, as on Render. A static
 // site's own build gets none either: Render's static sites are not on the
-// private network.
-func (r *AppReconciler) buildReachServices(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
+// private network. Nor is a service in an isolated environment app is not in.
+func buildReachServices(app *appv1alpha1.App, siblings []appv1alpha1.App) []string {
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
-		return nil, nil
-	}
-	var apps appv1alpha1.AppList
-	if err := r.List(ctx, &apps, client.InNamespace(app.Namespace)); err != nil {
-		return nil, fmt.Errorf("listing the workspace's services: %w", err)
+		return nil
 	}
 	var names []string
-	for _, a := range apps.Items {
-		if a.DeletionTimestamp.IsZero() && a.Spec.ReceivesPrivateTraffic() {
+	for i := range siblings {
+		a := &siblings[i]
+		if a.DeletionTimestamp.IsZero() && a.Spec.ReceivesPrivateTraffic() && foreignIsolation(app, a) == "" {
 			names = append(names, a.Name)
 		}
 	}
 	slices.Sort(names) // a stable spec, so an unchanged set writes nothing
-	return names, nil
+	return names
 }
 
-// buildServiceTargets narrows buildReachTargets to the serving pods of
-// services: labelApp names the App, and labelAppID marks a runtime pod, as the
-// stable Services select them (privateServiceProjection) — Job pods
+// foreignIsolation is the isolated environment obj belongs to when app is not
+// a member of it, or "" when isolation does not separate them. Membership
+// counts by either label, so while an isolation toggle is still reaching an
+// environment's resources one by one, a build keeps its own environment.
+func foreignIsolation(app *appv1alpha1.App, obj client.Object) string {
+	env := obj.GetLabels()[labelNetworkIsolation]
+	if env == app.Labels[labelNetworkIsolation] || env == app.Labels[labelEnvironment] {
+		return ""
+	}
+	return env
+}
+
+// buildReachExclusions keeps app's build off every pod of an isolated
+// environment app is not in, as the workspace's App, Database and KeyValue CRs
+// name them, so the boundary never depends on when a pod is labelled in place.
+// The environment id covers every pod that carries it; App, Key Value and
+// PgBouncer pods are excluded by resource name besides, whatever environment
+// labels their template holds (holdIsolationLabel).
+func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alpha1.App, siblings []appv1alpha1.App) ([]metav1.LabelSelectorRequirement, error) {
+	var databases appv1alpha1.DatabaseList
+	if err := r.List(ctx, &databases, client.InNamespace(app.Namespace)); err != nil {
+		return nil, fmt.Errorf("listing the workspace's databases: %w", err)
+	}
+	var keyValues appv1alpha1.KeyValueList
+	if err := r.List(ctx, &keyValues, client.InNamespace(app.Namespace)); err != nil {
+		return nil, fmt.Errorf("listing the workspace's key values: %w", err)
+	}
+	var envs, apps, poolers, stores []string
+	for i := range siblings {
+		if env := foreignIsolation(app, &siblings[i]); env != "" {
+			envs, apps = append(envs, env), append(apps, siblings[i].Name)
+		}
+	}
+	for i := range databases.Items {
+		db := &databases.Items[i]
+		if env := foreignIsolation(app, db); env != "" {
+			envs, poolers = append(envs, env), append(poolers, poolerName(db.Name))
+			for _, replica := range db.Spec.ReadReplicas {
+				poolers = append(poolers, appv1alpha1.ReadReplicaPoolerName(db.Name, replica.Name))
+			}
+		}
+	}
+	for i := range keyValues.Items {
+		if env := foreignIsolation(app, &keyValues.Items[i]); env != "" {
+			envs, stores = append(envs, env), append(stores, keyValues.Items[i].Name)
+		}
+	}
+	var out []metav1.LabelSelectorRequirement
+	for _, exclusion := range []struct {
+		key    string
+		values []string
+	}{
+		{labelEnvironment, envs},
+		{labelApp, apps},
+		{cnpgPoolerNameLabel, poolers},
+		{labelKeyValue, stores},
+		{labelKeyValueInternalProxy, stores},
+	} {
+		if len(exclusion.values) == 0 {
+			continue // NotIn with no values is invalid
+		}
+		// Sorted and unique: a stable spec, so an unchanged set writes nothing.
+		values := slices.Compact(slices.Sorted(slices.Values(exclusion.values)))
+		out = append(out, metav1.LabelSelectorRequirement{Key: exclusion.key, Operator: metav1.LabelSelectorOpNotIn, Values: values})
+	}
+	return out, nil
+}
+
+// buildServiceTargets narrows targets (buildReachTargets) to the serving pods
+// of services: labelApp names the App, and labelAppID marks a runtime pod, as
+// the stable Services select them (privateServiceProjection) — Job pods
 // (pre-deploy, build, disk backup) carry labelApp alone.
-func buildServiceTargets(app *appv1alpha1.App, services []string) metav1.LabelSelector {
-	targets := buildReachTargets(app)
-	targets.MatchExpressions = append(targets.MatchExpressions,
+func buildServiceTargets(targets metav1.LabelSelector, services []string) metav1.LabelSelector {
+	targets.MatchExpressions = append(slices.Clone(targets.MatchExpressions),
 		metav1.LabelSelectorRequirement{Key: labelApp, Operator: metav1.LabelSelectorOpIn, Values: services},
 		metav1.LabelSelectorRequirement{Key: labelAppID, Operator: metav1.LabelSelectorOpExists})
 	return targets
@@ -349,25 +413,27 @@ func buildServiceTargets(app *appv1alpha1.App, services []string) metav1.LabelSe
 // protected environment exactly as allow-same-namespace does: an ordinary
 // App's build reaches only pods outside every isolated environment, and an
 // isolated App's build only pods of its own environment, by the environment-id
-// every datastore pod of it carries (w4/m342). Like the runtime's, its reach
-// spans every region: a region partitions nothing since w10/m1020, so a
-// build's migrations dial its workspace's internal DATABASE_URL whatever
-// region the App and the database name. Like the runtime's, it never reaches
-// an HA Postgres's standby (w6/287): Render's "you can't connect to a HA
-// database's standby instance".
-func buildReachTargets(app *appv1alpha1.App) metav1.LabelSelector {
-	notStandby := metav1.LabelSelectorRequirement{
+// every datastore pod of it carries (w4/m342). exclusions
+// (buildReachExclusions) hold from a pod's first second; the isolation label's
+// absence covers an environment isolated since they were computed. Like the
+// runtime's, its reach spans every region: a region partitions nothing since
+// w10/m1020, so a build's migrations dial its workspace's internal
+// DATABASE_URL whatever region the App and the database name. Like the
+// runtime's, it never reaches an HA Postgres's standby (w6/287): Render's "you
+// can't connect to a HA database's standby instance".
+func buildReachTargets(app *appv1alpha1.App, exclusions []metav1.LabelSelectorRequirement) metav1.LabelSelector {
+	expressions := append([]metav1.LabelSelectorRequirement{{
 		Key: cnpgInstanceRoleLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{cnpgReplicaRole},
-	}
+	}}, exclusions...)
 	if env := app.Labels[labelNetworkIsolation]; env != "" {
 		return metav1.LabelSelector{
 			MatchLabels:      map[string]string{labelEnvironment: env},
-			MatchExpressions: []metav1.LabelSelectorRequirement{notStandby},
+			MatchExpressions: expressions,
 		}
 	}
-	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+	return metav1.LabelSelector{MatchExpressions: append(expressions, metav1.LabelSelectorRequirement{
 		Key: labelNetworkIsolation, Operator: metav1.LabelSelectorOpDoesNotExist,
-	}, notStandby}}
+	})}
 }
 
 // buildEgressPolicyName is the bex-build half: this App's build pods may leave
@@ -428,15 +494,21 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 	if !allow || !buildReachEligible(app, buildNs) {
 		return r.revokeBuildReach(ctx, app, buildNs)
 	}
-	services, err := r.buildReachServices(ctx, app)
+	var siblings appv1alpha1.AppList
+	if err := r.List(ctx, &siblings, client.InNamespace(app.Namespace)); err != nil {
+		return fmt.Errorf("listing the workspace's services: %w", err)
+	}
+	services := buildReachServices(app, siblings.Items)
+	exclusions, err := r.buildReachExclusions(ctx, app, siblings.Items)
 	if err != nil {
 		return err
 	}
+	targets := buildReachTargets(app, exclusions)
 	sources := build.AppBuildPodLabels(app.Name, string(app.UID), app.Labels[labelWorkspace])
-	grants := []buildReachGrant{{ingress: buildIngressPolicyName(app.Name), targets: buildReachTargets(app), ports: buildReachPorts()}}
+	grants := []buildReachGrant{{ingress: buildIngressPolicyName(app.Name), targets: targets, ports: buildReachPorts()}}
 	if len(services) > 0 {
 		grants = append(grants, buildReachGrant{ingress: buildServiceIngressPolicyName(app.Name),
-			targets: buildServiceTargets(app, services), ports: buildServicePorts()})
+			targets: buildServiceTargets(targets, services), ports: buildServicePorts()})
 	}
 
 	egress := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: buildEgressPolicyName(app.Name), Namespace: buildNs}}
