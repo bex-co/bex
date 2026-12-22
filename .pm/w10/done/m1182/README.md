@@ -1,6 +1,6 @@
 # w10 · m1182 — The QA workspace emails no one for the failures its runs cause on purpose
 
-**Worker:** worker10 **Goal:** the bex-canary QA workspace's notification default is None, as Render lets a workspace set, so deliberate QA failures send no email to its one human member; the Terraform and MCP QA runs leave that setting as they found it, and a journey that needs an email opts its own service in. **Status:** blocked (t001, t002, t004, t005 done; t003 waits for production access)
+**Worker:** worker10 **Goal:** the bex-canary QA workspace's notification default is None, as Render lets a workspace set, so deliberate QA failures send no email to its one human member; the Terraform and MCP QA runs leave that setting as they found it, and a journey that needs an email opts its own service in. **Status:** done (t001, t002, t004, t005 done 2026-12-20; t003 and t006 done 2026-12-22: a Terraform, a CLI and an MCP deploy failure each showed in its service's events, and bex-canary sent its member no email)
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-canary's workspace notifications are None, and the Terraform suite brackets its notification test — **DONE** | 45m | — |
 | [t002](done/t002.md) | MCP QA runs restore the previous notification setting, and a journey that needs email opts its own service in — **DONE** | 30m | t001 |
-| [t003](t003.md) | Production: one cli-qa, one MCP QA and one Terraform run send no email to the member | 30m | t002 |
+| [t003](done/t003.md) | Production: one cli-qa, one MCP QA and one Terraform run send no email to the member — **DONE** | 30m | t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 20m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 40m | t003 |
-| [t006](t006.md) | Closeout | 10m | t004, t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t004, t005 |
 
 Total: **6 tasks, ~2h55m**.
 
@@ -28,3 +28,11 @@ Total: **6 tasks, ~2h55m**.
 - **Expected outcome:** the owner's inbox stops receiving the QA runs' deliberate failures (the largest share of the alert emails).
 - **Why now:** the QA routines run daily and keep adding to the inbox.
 - **Render parity task:** omitted. It uses Render's existing setting; no REST, GraphQL, MCP or dashboard behavior changes.
+
+## Unblock record (2026-12-21)
+
+- **Affected:** w10/m1182 t003, then t006.
+- **Source:** the user's action and verified evidence. On 2026-12-21 the user put a new `HCLOUD_TOKEN` in `.env` and asked the loop to continue. The `/loopx w10` orchestrator, and then this worker, ran `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`. It succeeded with the control-plane host key pinned (fail closed), and 20 nodes are Ready. w10/m1179 read production with it the same day.
+- **Decision:** none. The milestone's scope and definition of done are unchanged.
+- **Remaining gates:** none. The credentials gate is clear.
+- **Next:** t003 takes the first cli-qa and mcp-qa runs after 2026-12-20T21:58:08Z from the audit log, runs one Terraform run whose tests fail on purpose, and counts the emails to `bex-canary`'s one human member across them from production's database. Then t006 closes.
