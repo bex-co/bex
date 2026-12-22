@@ -27,6 +27,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -193,6 +194,46 @@ func TestRepoCommitsAuthorizeBeforeReading(t *testing.T) {
 	}
 	if len(src.listed)+len(src.looked) != 0 {
 		t.Fatalf("read the repository before authorizing: %v %v", src.listed, src.looked)
+	}
+}
+
+// A scoped API key needs git.view for the commit reads; a Viewer and an
+// unscoped key read them with can_view alone.
+func TestRepoCommitsRequireGitViewOfAScopedKey(t *testing.T) {
+	src := &fakeCommitSource{
+		commits:  []store.CommitInfo{{Hash: pickerCommit}},
+		resolved: map[string]store.CommitInfo{"main": {Hash: pickerCommit}},
+	}
+	svc := pickerService(pickerApp(nil), src)
+	svc.KeyGrants = coretest.KeyGrants{
+		"key-services": core.KeyGrantFromEntries([]string{"services:read"}),
+		"key-git":      core.KeyGrantFromEntries([]string{"services:read", "git:read"}),
+	}
+	key := func(id string) core.Identity {
+		return core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2}
+	}
+	read := func(id core.Identity) (listErr, lookErr error) {
+		ctx := core.WithWorkspace(core.WithIdentity(context.Background(), id), "tea-a")
+		_, listErr = svc.RepoCommits(ctx, testServiceID, "main", 10)
+		_, lookErr = svc.RepoCommit(ctx, testServiceID, "main")
+		return listErr, lookErr
+	}
+
+	listErr, lookErr := read(key("key-services"))
+	assertValidationKeyDenied(t, "RepoCommits without git:read", listErr, core.KeyGitView)
+	assertValidationKeyDenied(t, "RepoCommit without git:read", lookErr, core.KeyGitView)
+	if len(src.listed)+len(src.looked) != 0 {
+		t.Fatalf("read the repository for a refused key: %v %v", src.listed, src.looked)
+	}
+	for _, id := range []core.Identity{key("key-git"), key("key-all")} {
+		if listErr, lookErr := read(id); listErr != nil || lookErr != nil {
+			t.Errorf("%s: RepoCommits err = %v, RepoCommit err = %v", id.Subject, listErr, lookErr)
+		}
+	}
+	svc.Base.Workspace = fakeWorkspace{"viewer": "tea-a"}
+	svc.Authz = buildSourceRoleAuthz{allowed: map[string]map[string]bool{"user:viewer": {core.RelCanView: true}}}
+	if listErr, lookErr := read(core.Identity{Subject: "viewer", Method: core.MethodSession}); listErr != nil || lookErr != nil {
+		t.Errorf("Viewer: RepoCommits err = %v, RepoCommit err = %v", listErr, lookErr)
 	}
 }
 

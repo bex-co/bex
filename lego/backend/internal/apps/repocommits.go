@@ -46,13 +46,17 @@ const (
 // RepoCommits is Render's `server.repo.commits(branch, num)`, the list its
 // Deploy a specific commit picker opens on (w2/m861): branch's newest num
 // commits in the service's repository, newest first. A Viewer may read it,
-// as they may read the service's deploys and their commits. Under
+// as they may read the service's deploys and their commits; a scoped API key
+// needs git.view, as for the other repository reads. Under
 // core.WithBuildSources, name may be a git build source: Render's
 // `artifactSource.buildConfig.repoNode.repo.commits`, which its Build a
 // specific commit picker (10) and a build's Commits tab (25) read (w2/m862).
 func (s *Service) RepoCommits(ctx context.Context, name, branch string, num int) ([]core.GitCommit, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.RequireKeyGrant(ctx, core.KeyGitView); err != nil {
 		return nil, err
 	}
 	if err := commitPickerSource(a); err != nil {
@@ -82,12 +86,15 @@ func (s *Service) RepoCommits(ctx context.Context, name, branch string, num int)
 // commit its list does not hold: ref is a short or full SHA, a branch or a
 // tag of the service's repository, on any branch. It answers nil when the
 // repository has no such ref, which the picker shows as "No commit matches";
-// an error is a failed read, which it offers to retry. Under
-// core.WithBuildSources, name may be a git build source (Render's
-// `artifactSourceRepoCommit`, w2/m862).
+// an error is a failed read, which it offers to retry. It needs what
+// RepoCommits needs. Under core.WithBuildSources, name may be a git build
+// source (Render's `artifactSourceRepoCommit`, w2/m862).
 func (s *Service) RepoCommit(ctx context.Context, name, ref string) (*core.GitCommit, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.RequireKeyGrant(ctx, core.KeyGitView); err != nil {
 		return nil, err
 	}
 	if err := commitPickerSource(a); err != nil {

@@ -125,10 +125,11 @@ const keyGrantDenialClass = "api_key_permission"
 // keyGrantPseudoOps are the checks a scoped key's GraphQL document can need
 // beyond its root fields, which are not live operations: a nested secret
 // field (graphQLSensitiveNestedFields, a service's or build source's envVar
-// or secretFile).
+// or secretFile), and a nested repository read (graphQLGitNestedFields).
 var keyGrantPseudoOps = map[string][]core.KeyAction{
 	graphQLSensitiveNestedOp:            {core.KeyServicesEnv},
 	graphQLBuildSourceSensitiveNestedOp: {core.KeyBuildSourcesEnv},
+	graphQLGitNestedOp:                  {core.KeyGitView},
 }
 
 // keyGrantCheck is one operation's grant check: a key passes when it holds
@@ -427,6 +428,19 @@ var graphQLSensitiveNestedFields = map[string]struct{}{
 	"secretFile": {},
 }
 
+// graphQLGitNestedFields are the nested fields a Service and a BuildSource read
+// their repository's commits through. A scoped key needs git.view for them, as
+// for the root repository reads (repos, repoBranches). They are not sensitive:
+// a Viewer reads them.
+var graphQLGitNestedFields = map[string]struct{}{
+	"repoCommits": {},
+	"repoCommit":  {},
+}
+
+// graphQLGitNestedOp is the audit target when a scoped key's document selects
+// one of graphQLGitNestedFields without git.view.
+const graphQLGitNestedOp = "GQL Nested.gitSelection"
+
 // graphQLSensitiveNestedOp is the audit target when a nested sensitive
 // selection escalates the document. It is not a live classifiedOps key —
 // RequireOpClass is called directly for OpClassSensitive.
@@ -443,9 +457,9 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 	ops = s.declaredGraphQLOperations(fragments, ops)
 	if id.IsAPIKey() {
 		// Every top-level field of every selected operation, and a nested
-		// secret anywhere in them, against one read of the grant: a batch
-		// cannot slip a refused field past a permitted one. Operations whose
-		// serviceId targets a bds-… build source require buildsources.* grants
+		// secret or commit read anywhere in them, against one read of the
+		// grant: a batch cannot slip a refused field past a permitted one.
+		// Operations whose serviceId targets a bds-… build source require buildsources.* grants
 		// (w36/m835 t003, w34-routine/051).
 		checks := graphqlKeyGrantChecksFrom(fragments, ops, operationName, variables)
 		return s.requireKeyGrantChecks(ctx, checks)
@@ -516,7 +530,7 @@ func (s *Server) declaredGraphQLOperations(fragments map[string]*ast.FragmentDef
 
 func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) []keyGrantCheck {
 	var checks []keyGrantCheck
-	var needsServiceNested, needsBuildSourceNested bool
+	var needsServiceNested, needsBuildSourceNested, needsGitNested bool
 	for _, op := range selectedGraphQLOperations(ops, operationName) {
 		defaults := graphqlVarDefaultStrings(op)
 		kind := graphQLOperationKind(op)
@@ -534,13 +548,14 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 			// envVars/secretFiles return {envVar}/{secretFile} envelope wrappers
 			// whose root op already enforces the target-kind env-view grant;
 			// skip nested escalation so a bds- target is not also charged services.env.view.
-			if f.Name.Value != "envVars" && f.Name.Value != "secretFiles" && walkGraphQLSensitiveNested(f.SelectionSet, fragments, map[string]bool{}, 0) {
+			if f.Name.Value != "envVars" && f.Name.Value != "secretFiles" && walkGraphQLNested(f.SelectionSet, graphQLSensitiveNestedFields, fragments, map[string]bool{}, 0) {
 				if f.Name.Value == "buildSource" || f.Name.Value == "buildSources" {
 					needsBuildSourceNested = true
 				} else {
 					needsServiceNested = true
 				}
 			}
+			needsGitNested = needsGitNested || walkGraphQLNested(f.SelectionSet, graphQLGitNestedFields, fragments, map[string]bool{}, 0)
 		}
 	}
 	if needsServiceNested {
@@ -548,6 +563,9 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 	}
 	if needsBuildSourceNested {
 		checks = append(checks, newKeyGrantCheck(graphQLBuildSourceSensitiveNestedOp, false))
+	}
+	if needsGitNested {
+		checks = append(checks, newKeyGrantCheck(graphQLGitNestedOp, false))
 	}
 	return checks
 }
@@ -627,7 +645,7 @@ func graphqlFieldStringArg(f *ast.Field, argName string, variables map[string]an
 func graphQLSelectsSensitiveNested(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string) bool {
 	read := map[string]bool{}
 	for _, op := range selectedGraphQLOperations(ops, operationName) {
-		if walkGraphQLSensitiveNested(op.SelectionSet, fragments, read, 0) {
+		if walkGraphQLNested(op.SelectionSet, graphQLSensitiveNestedFields, fragments, read, 0) {
 			return true
 		}
 	}
@@ -638,17 +656,17 @@ func graphQLSelectsSensitiveNested(fragments map[string]*ast.FragmentDefinition,
 // and inline fragments only, as graphql_cost.go's walk does: a fragment spread
 // adds none in either, so the cost limiter (gqlMaxDepth, 15) bounds this depth
 // for every document it admits. A selection the walk stops reading at the cap
-// counts as sensitive: a part it has not read cannot be called clean.
+// counts as a match: a part it has not read cannot be called clean.
 const maxGraphQLSensitiveWalkDepth = 64
 
-// walkGraphQLSensitiveNested reads each fragment once, at its first spread,
-// and records it in read, which also stops a spread cycle. A later spread of
-// a fragment already read is skipped: its fields were all read and found
+// walkGraphQLNested reports whether sel selects a field in names at any depth.
+// It reads each fragment once, at its first spread, and records it in read,
+// which also stops a spread cycle. A later spread of a fragment already read is skipped: its fields were all read and found
 // clean, or the walk would have returned true; one still being read is read
 // in full by the spread that started it. Reading the fragment again at every
 // spread would grow with the number of spread paths, not with the document's
 // size.
-func walkGraphQLSensitiveNested(sel *ast.SelectionSet, fragments map[string]*ast.FragmentDefinition, read map[string]bool, depth int) bool {
+func walkGraphQLNested(sel *ast.SelectionSet, names map[string]struct{}, fragments map[string]*ast.FragmentDefinition, read map[string]bool, depth int) bool {
 	if sel == nil {
 		return false
 	}
@@ -661,14 +679,14 @@ func walkGraphQLSensitiveNested(sel *ast.SelectionSet, fragments map[string]*ast
 			if n.Name == nil || strings.HasPrefix(n.Name.Value, "__") {
 				continue
 			}
-			if _, ok := graphQLSensitiveNestedFields[n.Name.Value]; ok {
+			if _, ok := names[n.Name.Value]; ok {
 				return true
 			}
-			if walkGraphQLSensitiveNested(n.SelectionSet, fragments, read, depth+1) {
+			if walkGraphQLNested(n.SelectionSet, names, fragments, read, depth+1) {
 				return true
 			}
 		case *ast.InlineFragment:
-			if walkGraphQLSensitiveNested(n.SelectionSet, fragments, read, depth+1) {
+			if walkGraphQLNested(n.SelectionSet, names, fragments, read, depth+1) {
 				return true
 			}
 		case *ast.FragmentSpread:
@@ -684,7 +702,7 @@ func walkGraphQLSensitiveNested(sel *ast.SelectionSet, fragments map[string]*ast
 				continue
 			}
 			read[name] = true
-			if walkGraphQLSensitiveNested(frag.SelectionSet, fragments, read, depth) {
+			if walkGraphQLNested(frag.SelectionSet, names, fragments, read, depth) {
 				return true
 			}
 		}
