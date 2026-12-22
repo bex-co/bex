@@ -35,8 +35,9 @@ import {
  * A read replica's Info page, at `/databases/<replica id>` and its `/info`,
  * as Render draws a replica's (w6/m1158,
  * docs/render-artifacts/postgres-dashboard.md § Read replica pages): General
- * (with **Primary** and the read-only Connection Pool switch), the replica's
- * **Postgres Instance** card (`#postgres-instance`), **Connections** with the
+ * (its Name, renamed by its own id (w6/m1160), **Primary** and the read-only
+ * Connection Pool switch), the replica's **Postgres Instance** card
+ * (`#postgres-instance`), **Connections** with the
  * replica's own URLs, its own **Log Stream** section, and the delete card
  * with Delete Replica and Restart Replica. A replica has no credentials or
  * networking of its own (its Postgres's are on the Postgres's Info), no SQL

@@ -2015,6 +2015,16 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "Informe um nome de até 100 caracteres, sem quebras de linha ou caracteres de controle.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "Um nome exclusivo para o seu banco de dados.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "Já existe uma réplica de leitura com esse nome neste Postgres.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "Insights",
     description: "Database insights panel card title",

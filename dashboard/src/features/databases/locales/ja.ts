@@ -1962,6 +1962,16 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "改行や制御文字を含まない、100 文字以内の名前を入力してください。",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "データベースの一意の名前です。",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "この Postgres には、この名前のリードレプリカがすでに存在します。",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "インサイト",
     description: "Database insights panel card title",

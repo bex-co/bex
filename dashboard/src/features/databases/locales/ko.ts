@@ -1952,6 +1952,16 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "줄 바꿈이나 제어 문자 없이 100자 이하의 이름을 입력하세요.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "데이터베이스의 고유한 이름입니다.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "이 Postgres에 같은 이름의 읽기 복제본이 이미 있습니다.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "인사이트",
     description: "Database insights panel card title",

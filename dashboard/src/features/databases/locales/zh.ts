@@ -1910,6 +1910,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "请输入最多 100 个字符的名称，不能包含换行或控制字符。",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "数据库的唯一名称。",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "此 Postgres 中已存在同名只读副本。",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   // --- Insights panel (w2/m25) ---
   "databases.insightsTitle": {
     message: "洞察",

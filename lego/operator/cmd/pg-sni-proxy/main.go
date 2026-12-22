@@ -191,7 +191,7 @@ func (r *dbRouter) set(db *sniproxy.Database) error {
 		maxConnections: connlimit.Postgres.Resolve(db.Spec.Plan),
 	}
 	for _, replica := range db.Spec.ReadReplicas {
-		entry.replicas[replica.Name] = true
+		entry.replicas[replica.IDKey()] = true
 	}
 	allow, err := sniproxy.ParseAllowList(
 		db.Spec.IPAllowList, db.Spec.EnvironmentIPAllowList, db.Spec.WorkspaceIPAllowList)

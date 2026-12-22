@@ -39,13 +39,18 @@ func CheckDatabaseAdmission(current *appv1alpha1.Database, desired appv1alpha1.D
 	planChanged := current == nil || plan != admissionPlanID(current.Spec.Plan)
 	storageChanged := current == nil || desired.StorageGB != current.Spec.StorageGB
 	replicasChanged := current == nil || !slices.Equal(desired.ReadReplicas, current.Spec.ReadReplicas)
-	checkReplicas := len(desired.ReadReplicas) > 0 && (planChanged || storageChanged || replicasChanged)
+	// A renamed replica keeps its key, and with it its instance: a set whose
+	// keys are the ones in effect adds no capacity (w6/m1160).
+	instancesChanged := current == nil || (replicasChanged &&
+		!slices.Equal(readReplicaIdentities(desired.ReadReplicas), readReplicaIdentities(current.Spec.ReadReplicas)))
+	checkReplicas := len(desired.ReadReplicas) > 0 && (planChanged || storageChanged || instancesChanged)
+	checkNames := len(desired.ReadReplicas) > 0 && replicasChanged
 	checkAutoscaling := desired.DiskAutoscaling && (planChanged || current == nil || !current.Spec.DiskAutoscaling)
 	checkPooler := desired.Pooler && (planChanged || current == nil || !current.Spec.Pooler)
-	if !planChanged && !storageChanged && !checkReplicas && !checkAutoscaling && !checkPooler {
+	if !planChanged && !storageChanged && !checkReplicas && !checkNames && !checkAutoscaling && !checkPooler {
 		return nil
 	}
-	if checkReplicas && replicasChanged {
+	if checkNames {
 		if err := checkReadReplicaNames(current, desired.ReadReplicas); err != nil {
 			return err
 		}
@@ -132,41 +137,50 @@ func paidFeatureRemedy(feature string, had, planChanged bool) string {
 }
 
 // readReplicaNameMaxLength keeps a replica's external SNI label,
-// <database id>-ro-<name> (the operator's databaseServerAltDNSNames), within
+// <database id>-ro-<key> (the operator's databaseServerAltDNSNames), within
 // one DNS label. Every database id has the same length, so the bound is fixed.
+// A new replica's name is its key (ReplaceReadReplicas), so it is bound too.
 var readReplicaNameMaxLength = validation.DNS1123LabelMaxLength - len(core.ReadReplicaID(id.Derive(id.Postgres), ""))
 
-// checkReadReplicaNames refuses a replica set the operator cannot address: an
-// empty or repeated name, or a new name that cannot form the replica's
-// hostname label. Render's name is a free-form display name, but bex builds
-// <database id>-ro-<name> from it, so a name must be a lowercase DNS label.
-// Names the database already carries are kept as they are, so an unrelated
-// edit never strands a replica created before this rule.
+// checkReadReplicaNames refuses a replica set the operator cannot address: a
+// repeated name or key, or a new replica whose name or key cannot form its
+// hostname label. Render's name is a free-form display name, but bex builds a
+// new replica's <database id>-ro-<key> from its name, so a new name must be a
+// lowercase DNS label. A replica whose key the database already declares is
+// kept as it is, with the name a rename gave it, so an unrelated edit never
+// strands a replica created before this rule.
 func checkReadReplicaNames(current *appv1alpha1.Database, desired []appv1alpha1.DatabaseReadReplica) error {
 	kept := map[string]bool{}
 	if current != nil {
 		for _, r := range current.Spec.ReadReplicas {
-			kept[r.Name] = true
+			kept[r.IDKey()] = true
 		}
 	}
-	seen := make(map[string]bool, len(desired))
+	names := make(map[string]bool, len(desired))
+	keys := make(map[string]bool, len(desired))
 	for _, r := range desired {
-		if seen[r.Name] {
+		if names[r.Name] || keys[r.IDKey()] {
 			return core.NewBadRequestError("POSTGRES_READ_REPLICA_NAME_DUPLICATE",
 				"read replica names must be unique",
 				map[string]any{"field": "readReplicas"})
 		}
-		seen[r.Name] = true
-		if kept[r.Name] {
+		names[r.Name], keys[r.IDKey()] = true, true
+		if kept[r.IDKey()] {
 			continue
 		}
-		if len(r.Name) > readReplicaNameMaxLength || len(validation.IsDNS1123Label(r.Name)) != 0 {
+		if !isReplicaHostLabel(r.Name) || (r.Key != "" && !isReplicaHostLabel(r.Key)) {
 			return core.NewBadRequestError("POSTGRES_READ_REPLICA_NAME_INVALID",
 				fmt.Sprintf("read replica name must be 1-%d lowercase letters, digits or hyphens, starting and ending with a letter or digit; it becomes part of the replica's hostname", readReplicaNameMaxLength),
 				map[string]any{"field": "readReplicas", "maxLength": readReplicaNameMaxLength})
 		}
 	}
 	return nil
+}
+
+// isReplicaHostLabel reports whether a new replica's name or key can form its
+// hostname label, <database id>-ro-<key>.
+func isReplicaHostLabel(s string) bool {
+	return len(s) <= readReplicaNameMaxLength && len(validation.IsDNS1123Label(s)) == 0
 }
 
 func admissionPlanID(plan string) string {

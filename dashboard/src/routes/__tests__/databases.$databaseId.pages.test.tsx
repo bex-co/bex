@@ -9,6 +9,7 @@ import { Route as MetricsRoute } from "../databases.$databaseId.metrics";
 import { Route as PlanRoute } from "../databases.$databaseId.plan";
 import { Route as AppsRoute } from "../databases.$databaseId.apps";
 import { Route as RecoveryRoute } from "../databases.$databaseId.recovery";
+import { Route as VersionUpgradeRoute } from "../databases.$databaseId.version-upgrade";
 import {
   datastoreDetailHeaderGeometry as headerGeometry,
   renderDatabasePages,
@@ -26,7 +27,7 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 
 const { card, storage, catalog, db, streams, seen } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
-  // The resource the Logs and Metrics pages read (w6/m1158).
+  // The resource the Logs, Metrics and Apps pages read (w6/m1158, w6/m1160).
   seen: { resource: "" as string | undefined },
   // What the workspace's plan allows a log stream override (w6/m1099):
   // nothing on Hobby, the default.
@@ -191,7 +192,13 @@ vi.mock("@/features/databases/components/ha-panel", () => ({
   HAPanel: card("high-availability"),
 }));
 vi.mock("@/features/databases/components/admin-apps-panel", () => ({
-  AdminAppsPanel: card("apps"),
+  AdminAppsPanel: ({ databaseId }: { databaseId: string }) => {
+    seen.resource = databaseId;
+    return <div data-card="apps" />;
+  },
+}));
+vi.mock("@/features/databases/components/database-version-upgrade", () => ({
+  DatabaseVersionUpgrade: card("version-upgrade"),
 }));
 vi.mock("@/features/databases/components/recovery-panel", () => ({
   RecoveryPanel: card("recovery"),
@@ -205,6 +212,7 @@ const ROUTES = {
   "/plan": PlanRoute,
   "/apps": AppsRoute,
   "/recovery": RecoveryRoute,
+  "/version-upgrade": VersionUpgradeRoute,
 };
 
 const INFO = [
@@ -440,16 +448,48 @@ describe("a read replica's pages (w6/m1158)", () => {
     expect(cards()).toEqual([]);
   });
 
-  it("lands Apps on the replica's Info", async () => {
+  // w6/m1160: Render's route draws the Apps page for a replica, for its own
+  // id, though its sidebar has no Apps entry.
+  it("draws the Apps page for the replica's own id", async () => {
     const router = await renderDatabasePages(
       ROUTES,
       `/databases/${REPLICA}/apps`,
     );
 
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe(`/databases/${REPLICA}`),
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Apps" }),
+    ).toBeVisible();
+    await waitFor(() => expect(cards()).toEqual(["apps"]));
+    expect(seen.resource).toBe(REPLICA);
+    expect(router.state.location.pathname).toBe(`/databases/${REPLICA}/apps`);
+  });
+
+  // w6/m1160: Render's VersionUpgrade draws nothing for a replica (its gate
+  // is a paid primary), so the URL keeps the layout with nothing under the
+  // header: no versions, no steps, and no read or write of its own.
+  it("draws Render's empty version-upgrade page for the replica", async () => {
+    const router = await renderDatabasePages(
+      ROUTES,
+      `/databases/${REPLICA}/version-upgrade`,
     );
-    expect(cards()).not.toContain("apps");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "reports" }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/databases/${REPLICA}/version-upgrade`,
+      ),
+    );
+    expect(cards()).toEqual([]);
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upgrade/ })).toBeNull();
+  });
+
+  it("still draws the Postgres's own version-upgrade page", async () => {
+    await renderDatabasePages(ROUTES, "/databases/dpg-main/version-upgrade");
+
+    await waitFor(() => expect(cards()).toEqual(["version-upgrade"]));
   });
 
   it.each([

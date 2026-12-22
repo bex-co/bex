@@ -131,18 +131,17 @@ func canonicalSlice[T any](values []T) []T {
 	return slices.Clone(values)
 }
 
-// keepReplicaRestartStamps is the declared replicas, each keeping the restart
-// stamp a replica of its name already carries (w5/m1055). A Blueprint names
-// replicas only, and dropping a stamp would fall back to the primary's older
-// one, read as a change, and restart that replica.
-func keepReplicaRestartStamps(current, want []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
-	out := canonicalSlice(want)
-	for i := range out {
-		if j := slices.IndexFunc(current, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == out[i].Name }); j >= 0 {
-			out[i].RestartedAt = current[j].RestartedAt
-		}
+// keepDeclaredReplicas is the declared replicas, each keeping the key and the
+// restart stamp a replica of its name already carries, as the API's replica
+// set does (postgres.ReplaceReadReplicas). A Blueprint names replicas only:
+// dropping a key would move a renamed replica to new objects (w6/m1160), and
+// dropping a stamp would fall back to the primary's older one, read as a
+// change, and restart that replica (w5/m1055).
+func keepDeclaredReplicas(current, want []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
+	if len(want) == 0 {
+		return nil
 	}
-	return out
+	return postgres.ReplaceReadReplicas(current, want)
 }
 
 // applyBlueprintCommand retains an unchanged cron StartCommand fallback.
@@ -778,7 +777,7 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 		dst.Public = len(want.IPAllowList) > 0
 	}
 	if present("readReplicas") {
-		dst.ReadReplicas = keepReplicaRestartStamps(dst.ReadReplicas, want.ReadReplicas)
+		dst.ReadReplicas = keepDeclaredReplicas(dst.ReadReplicas, want.ReadReplicas)
 	}
 	if present("highAvailability") {
 		dst.HighAvailability = want.HighAvailability

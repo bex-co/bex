@@ -255,11 +255,19 @@ func TestRenderConformancePostgresReadReplicas(t *testing.T) {
 			updated.Spec.RestartedAt, updated.Spec.ReadReplicas[0].RestartedAt, updated.Spec.ReadReplicas[1].RestartedAt)
 	}
 
-	// 8. Primary-only mutations addressed to a replica ID return 400 naming primaryPostgresID.
+	// 8. A replica's name is the one field a PATCH changes on it, as Render's
+	// replica General edits it (w6/m1160): the id stays and answers the new
+	// name.
+	renameRec := conformDo(t, h, http.MethodPatch, "/v1/postgres/"+analyticsID, `{"name":"renamed"}`, http.StatusOK)
+	var renamed map[string]any
+	if err := json.Unmarshal(renameRec.Body.Bytes(), &renamed); err != nil || renamed["id"] != analyticsID || renamed["name"] != "renamed" {
+		t.Fatalf("PATCH {name} on a replica = %s, want %s named renamed", renameRec.Body, analyticsID)
+	}
+	// 9. Primary-only mutations addressed to a replica ID return 400 naming primaryPostgresID.
 	for _, tc := range []struct {
 		method, path, body string
 	}{
-		{http.MethodPatch, "/v1/postgres/" + analyticsID, `{"name":"renamed"}`},
+		{http.MethodPatch, "/v1/postgres/" + analyticsID, `{"name":"renamed","diskSizeGB":30}`},
 		{http.MethodDelete, "/v1/postgres/" + analyticsID, ""},
 		{http.MethodPost, "/v1/postgres/" + analyticsID + "/suspend", ""},
 		{http.MethodPost, "/v1/postgres/" + analyticsID + "/resume", ""},
@@ -467,16 +475,20 @@ func TestScopedAPIKeyPostgresReplicaAccess(t *testing.T) {
 		t.Errorf("key-creds POST restart = %d, want 403", code)
 	}
 
-	// postgres.manage key restarts the replica (202), gets primary-only 400 on PATCH/DELETE/suspend,
-	// and is still refused 403 on connection-info (requires postgres.credentials.view).
+	// postgres.manage key restarts the replica (202), renames it (200), gets
+	// primary-only 400 on any other PATCH field, DELETE and suspend, and is
+	// still refused 403 on connection-info (requires postgres.credentials.view).
 	if code, _ := restInWS(keyID("key-manage"), "tea-owner", http.MethodPost, "/v1/postgres/"+repID+"/restart", ""); code != http.StatusAccepted {
 		t.Errorf("key-manage POST restart = %d, want 202", code)
 	}
 	if code, _ := restInWS(keyID("key-manage"), "tea-owner", http.MethodGet, "/v1/postgres/"+repID+"/connection-info", ""); code != http.StatusForbidden {
 		t.Errorf("key-manage GET connection-info = %d, want 403", code)
 	}
+	if code, body := restInWS(keyID("key-manage"), "tea-owner", http.MethodPatch, "/v1/postgres/"+repID, `{"name":"x"}`); code != http.StatusOK {
+		t.Errorf("key-manage PATCH {name} on a replica = %d (%v), want 200", code, body)
+	}
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPatch, "/v1/postgres/" + repID, `{"name":"x"}`},
+		{http.MethodPatch, "/v1/postgres/" + repID, `{"diskSizeGB":30}`},
 		{http.MethodDelete, "/v1/postgres/" + repID, ""},
 		{http.MethodPost, "/v1/postgres/" + repID + "/suspend", ""},
 	} {

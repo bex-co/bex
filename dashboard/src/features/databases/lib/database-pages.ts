@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { redirect, useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   databasePageRoute,
   type DatabasePagePath,
@@ -137,24 +137,4 @@ export function useMovedAnchorRedirect(databaseId: string) {
       replace: true,
     });
   }, [page, replicaId, hash, databaseId, navigate]);
-}
-
-/**
- * A `beforeLoad` for a page a read replica has none of on bex (Apps, the
- * version upgrade): bex-api answers their verbs on a primary only, so a
- * replica's id lands on its Info, as bex sends every sub-path it has no page
- * for (w6/m1158).
- */
-export function replicaLandsOnInfo({
-  params,
-}: {
-  params: { databaseId: string };
-}) {
-  if (readReplicaPrimaryId(params.databaseId)) {
-    throw redirect({
-      to: "/databases/$databaseId",
-      params: { databaseId: params.databaseId },
-      replace: true,
-    });
-  }
 }

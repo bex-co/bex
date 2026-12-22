@@ -24,7 +24,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -151,7 +150,7 @@ func monotonicTimestamp(now time.Time, prev string) string {
 }
 
 // Restart requests a rolling restart of the primary (spec.restartedAt = now)
-// or, when given a read replica's derived "<primary>-ro-<name>" ID, of only
+// or, when given a read replica's derived "<primary>-ro-<key>" ID, of only
 // that replica's CNPG Cluster (spec.readReplicas[i].restartedAt = now); the
 // operator stamps CNPG's restart annotation and CNPG bounces only the target
 // cluster (w5/m1055).
@@ -179,9 +178,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 			if err := refuseRestart(cur, name); err != nil {
 				return false, err
 			}
-			idx := slices.IndexFunc(cur.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool {
-				return r.Name == target.replicaName
-			})
+			idx := core.ReadReplicaIndex(cur, target.replica.IDKey())
 			if idx < 0 {
 				return false, core.NotFound("Postgres")
 			}
@@ -191,7 +188,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 			return true, nil
 		})
 		if err == nil {
-			view = s.viewReplica(d, target.replicaName)
+			view = s.viewReplica(d, *target.replica)
 		}
 	} else {
 		view, err = s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {

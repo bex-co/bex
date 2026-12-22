@@ -16,17 +16,27 @@ export interface DatabaseNameRowProps {
  * "Save changes", matching the services Settings page and Render's Postgres
  * General section. The database ID and connection details never change on
  * rename, so the row leads the read-only Details card rather than owning a card.
+ *
+ * A read replica's Name is Render's for a replica (w6/m1160): renamed by its
+ * own id, which a rename keeps, under Render's helper, with the same
+ * permission as a primary's; a taken name is said under the field, as
+ * Render's field says it, and the save re-reads its Postgres.
  */
 export function DatabaseNameRow({ database, onRenamed }: DatabaseNameRowProps) {
   const { t } = useTranslations();
-  const { rename, busy } = useRenameDatabase();
+  const primaryId = database.primaryPostgresId ?? null;
+  const { rename, busy, error, clearError } = useRenameDatabase({ primaryId });
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
 
   return (
     <EditableFieldRow
       label={t("databases.fieldName")}
-      hint={t("databases.nameDescription")}
+      hint={t(
+        primaryId
+          ? "databases.replicaNameDescription"
+          : "databases.nameDescription",
+      )}
       value={database.name}
       editLabel={t("databases.nameEdit")}
       busy={busy}
@@ -35,6 +45,9 @@ export function DatabaseNameRow({ database, onRenamed }: DatabaseNameRowProps) {
       validate={(draft) =>
         isValidLabel(draft) ? null : t("databases.nameInvalid")
       }
+      saveError={error}
+      // Typing over a taken name, or leaving the field, clears it.
+      onDraftChange={clearError}
       onSave={async (value) => {
         const ok = await rename(database.id, value);
         if (ok) onRenamed();

@@ -2021,6 +2021,17 @@ const esDatabases: Record<string, TranslationEntry> = {
       "Introduce un nombre de hasta 100 caracteres, sin saltos de línea ni caracteres de control.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "Un nombre único para tu base de datos.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message:
+      "Ya existe una réplica de lectura con ese nombre en este Postgres.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "Insights",
     description: "Database insights panel card title",

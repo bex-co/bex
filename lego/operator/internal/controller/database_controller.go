@@ -216,7 +216,7 @@ func (r *DatabaseReconciler) databaseStorageIntent(
 func (r *DatabaseReconciler) growVolumes(ctx context.Context, db *appv1alpha1.Database, storageGB int32) error {
 	clusters := map[string]bool{db.Name: true}
 	for _, replica := range db.Spec.ReadReplicas {
-		clusters[appv1alpha1.ReadReplicaClusterName(db.Name, replica.Name)] = true
+		clusters[appv1alpha1.ReadReplicaClusterName(db.Name, replica.IDKey())] = true
 	}
 	var claims corev1.PersistentVolumeClaimList
 	if err := r.List(ctx, &claims, client.InNamespace(db.Namespace),
@@ -1459,7 +1459,7 @@ func databaseServerAltDNSNames(db *appv1alpha1.Database, domain string) []string
 		names = append(names, fmt.Sprintf("%s-pool.%s", db.Name, domain))
 	}
 	for _, replica := range db.Spec.ReadReplicas {
-		names = append(names, readReplicaPublicNames(db, domain, replica.Name)...)
+		names = append(names, readReplicaPublicNames(db, domain, replica.IDKey())...)
 	}
 	return names
 }
@@ -2976,14 +2976,15 @@ func (r *DatabaseReconciler) updateExternalAddressStatus(db *appv1alpha1.Databas
 
 	newStatuses := make([]appv1alpha1.DatabaseReadReplicaStatus, 0, len(db.Spec.ReadReplicas))
 	for _, rep := range db.Spec.ReadReplicas {
-		status := appv1alpha1.DatabaseReadReplicaStatus{Name: rep.Name}
+		key := rep.IDKey()
+		status := appv1alpha1.DatabaseReadReplicaStatus{Name: key}
 		if replicas.provisioned {
-			service := appv1alpha1.ReadReplicaServiceName(db.Name, rep.Name)
-			pooler := appv1alpha1.ReadReplicaPoolerName(db.Name, rep.Name)
+			service := appv1alpha1.ReadReplicaServiceName(db.Name, key)
+			pooler := appv1alpha1.ReadReplicaPoolerName(db.Name, key)
 			status.InternalHost = fmt.Sprintf("%s.%s.svc", service, db.Namespace)
 			if db.Spec.Pooler {
 				status.PoolerHost = fmt.Sprintf("%s.%s.svc", pooler, db.Namespace)
-				if replicas.pooledHosts[rep.Name] {
+				if replicas.pooledHosts[key] {
 					status.PoolerHost = status.InternalHost
 				}
 			}

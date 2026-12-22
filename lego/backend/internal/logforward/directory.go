@@ -139,10 +139,11 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 		add(ws, dirKey(kindDatabase, d.Name), Resource{ID: d.Name, Slug: slug, Type: "postgres"})
 		// Each read replica is a resource of its own, named as the metrics
 		// stream names it (ADR129 D13), so its override applies to its lines
-		// and not to its Postgres's.
+		// and not to its Postgres's. Its slug takes its key, which a rename
+		// keeps (w6/m1160).
 		for _, r := range d.Spec.ReadReplicas {
-			add(ws, dirKey(kindDatabase, appv1alpha1.ReadReplicaClusterName(d.Name, r.Name)), Resource{
-				ID: core.ReadReplicaID(d.Name, r.Name), Slug: slug + "-" + r.Name, Type: "postgres", Parent: d.Name,
+			add(ws, dirKey(kindDatabase, appv1alpha1.ReadReplicaClusterName(d.Name, r.IDKey())), Resource{
+				ID: core.ReadReplicaID(d.Name, r.IDKey()), Slug: slug + "-" + r.IDKey(), Type: "postgres", Parent: d.Name,
 			})
 		}
 	}

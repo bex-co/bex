@@ -31,7 +31,9 @@ import (
 // has its own instance, URLs and pool (w6/m467, ADR009 § Per-replica readers
 // and pools). Both sides of the Database CR boundary derive these names: the
 // operator creates the objects, pg-sni-proxy routes to them, and bex-api finds
-// a replica's Pods, logs and metrics by its cluster name.
+// a replica's Pods, logs and metrics by its cluster name. Each takes the
+// replica's key (DatabaseReadReplica.IDKey), not its display name, so a
+// rename moves none of them (w6/m1160).
 
 const (
 	readReplicaClusterInfix = "-r-"
@@ -41,11 +43,11 @@ const (
 )
 
 // ReadReplicaClusterName is a replica's CNPG Cluster, "<db>-r-<the first 10 hex
-// of sha256(name)>". CNPG caps a Cluster name at 50 characters and the replica
-// id "<db>-ro-<name>" reaches 63, so the cluster carries a digest of the name.
+// of sha256(key)>". CNPG caps a Cluster name at 50 characters and the replica
+// id "<db>-ro-<key>" reaches 63, so the cluster carries a digest of the key.
 // Its Pods are "<cluster>-<n>".
-func ReadReplicaClusterName(db, replica string) string {
-	return db + readReplicaClusterInfix + nameDigest(replica)
+func ReadReplicaClusterName(db, key string) string {
+	return db + readReplicaClusterInfix + nameDigest(key)
 }
 
 // ClusterDatabase is the Database a CNPG cluster of bex's serves: a primary's
@@ -72,44 +74,45 @@ func DatabaseClustersPattern(db string) string {
 	return fmt.Sprintf("%s(%s[0-9a-f]{%d})?", regexp.QuoteMeta(db), readReplicaClusterInfix, 2*nameDigestBytes)
 }
 
-// ReadReplicaIDInfix joins a Database's id and a replica's name into the
+// ReadReplicaIDInfix joins a Database's id and a replica's key into the
 // replica's id.
 const ReadReplicaIDInfix = "-ro-"
 
-// ReadReplicaID is a replica's public id, "<db>-ro-<name>" (w5/066): bex-api
+// ReadReplicaID is a replica's public id, "<db>-ro-<key>" (w5/066): bex-api
 // reads the replica's metrics by it, and pg-sni-proxy meters the replica's
 // public egress under it (w6/261). Unlike its Service's name it keeps the
-// name as declared, one that cannot form a DNS label included.
-func ReadReplicaID(db, replica string) string {
-	return db + ReadReplicaIDInfix + replica
+// key as declared, a legacy name that cannot form a DNS label included.
+func ReadReplicaID(db, key string) string {
+	return db + ReadReplicaIDInfix + key
 }
 
-// ReadReplicaServiceName is a replica's direct Service, "<db>-ro-<name>": its
+// ReadReplicaServiceName is a replica's direct Service, "<db>-ro-<key>": its
 // internal host, and its public SNI label under BEX_DB_DOMAIN.
-func ReadReplicaServiceName(db, replica string) string {
-	return readReplicaLabel(db, "ro", replica)
+func ReadReplicaServiceName(db, key string) string {
+	return readReplicaLabel(db, "ro", key)
 }
 
 // ReadReplicaPoolerName is a replica's PgBouncer, the CNPG Pooler and its
-// Service "<db>-rp-<name>": its pooled internal host, and its pooled public SNI
-// label. "-rp-" is as long as "-ro-", so every name admission accepts fits one
+// Service "<db>-rp-<key>": its pooled internal host, and its pooled public SNI
+// label. "-rp-" is as long as "-ro-", so every key admission accepts fits one
 // DNS label.
-func ReadReplicaPoolerName(db, replica string) string {
-	return readReplicaLabel(db, "rp", replica)
+func ReadReplicaPoolerName(db, key string) string {
+	return readReplicaLabel(db, "rp", key)
 }
 
 // DatabasePoolerName is a Database's own PgBouncer, the CNPG Pooler and its
 // Service "<db>-pooler" fronting its primary.
 func DatabasePoolerName(db string) string { return db + "-pooler" }
 
-// readReplicaLabel is "<db>-<kind>-<name>", or the name's digest in place of a
-// name that cannot form a DNS label: admission has refused one since
-// 2026-10-19 (w5/m138), but a replica declared before keeps its name.
-func readReplicaLabel(db, kind, replica string) string {
-	if label := db + "-" + kind + "-" + replica; len(validation.IsDNS1035Label(label)) == 0 {
+// readReplicaLabel is "<db>-<kind>-<key>", or the key's digest in place of a
+// key that cannot form a DNS label: admission has refused one since
+// 2026-10-19 (w5/m138), but a replica declared before keeps its name as its
+// key.
+func readReplicaLabel(db, kind, key string) string {
+	if label := db + "-" + kind + "-" + key; len(validation.IsDNS1035Label(label)) == 0 {
 		return label
 	}
-	return db + "-" + kind + "-" + nameDigest(replica)
+	return db + "-" + kind + "-" + nameDigest(key)
 }
 
 func nameDigest(replica string) string {

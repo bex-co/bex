@@ -31,10 +31,11 @@ import type { DatabaseDetailView } from "@/features/databases/types";
  * ends with Read Replicas, …, Datadog API Key and Connection Pool.
  *
  * A read replica's General is Render's for a replica (w6/m1158): its name is
- * a fact, since it is part of the replica's id; its plan is on the Postgres
- * Instance card and it has no standby of its own; **Primary** links its
- * Postgres where a primary lists its replicas; there is no Datadog API Key;
- * and its Connection Pool switch shows the primary's setting, read only.
+ * edited as a primary's is, by its own id, which a rename keeps (w6/m1160);
+ * its plan is on the Postgres Instance card and it has no standby of its own;
+ * **Primary** links its Postgres where a primary lists its replicas; there is
+ * no Datadog API Key; and its Connection Pool switch shows the primary's
+ * setting, read only.
  */
 export function DatabaseMetadataCard({
   database,
@@ -75,11 +76,7 @@ export function DatabaseMetadataCard({
   return (
     <MetadataList
       title={t("databases.metaTitle")}
-      lead={
-        primaryId ? undefined : (
-          <DatabaseNameRow database={database} onRenamed={onRenamed} />
-        )
-      }
+      lead={<DatabaseNameRow database={database} onRenamed={onRenamed} />}
       footer={
         <>
           {primaryId ? (
@@ -97,9 +94,6 @@ export function DatabaseMetadataCard({
         </>
       }
       rows={[
-        ...(primaryId
-          ? [{ label: t("databases.fieldName"), value: database.name }]
-          : []),
         // The same label the header badge shows: a suspended instance still
         // reports status "available", so the raw value contradicted the badge
         // beside it (w1/m159, from w1/085).

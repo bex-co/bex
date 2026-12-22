@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -473,6 +474,84 @@ func TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus(t *testing.T) {
 	}
 	if !gone("a") {
 		t.Fatal("removing the last replica with no saved status kept its cluster or pooler")
+	}
+}
+
+// TestARenamedReadReplicaKeepsEveryObject (w6/m1160): a replica renamed from
+// "a" to "b" keeps "a" as its key, and reconciles to the very objects it had
+// as "a": the same cluster, Service, Pooler, certificate names, Datadog id
+// and status entry, none of them rewritten, so no instance restarts. A
+// replica declared with no key reconciles as its name always did.
+func TestARenamedReadReplicaKeepsEveryObject(t *testing.T) {
+	ctx := context.Background()
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a", UID: "db-uid"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10, Pooler: true, Public: true,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "c"}}},
+	}
+	r, cl := replicaFixture(t, db)
+	primary := replicaPrimary(t, db, 1, 18)
+	if err := unstructured.SetNestedField(primary.Object, db.Name, "spec", "inheritedMetadata", "annotations", appv1alpha1.AnnotationDatadogDatabaseID); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := resolvePlan(db.Spec)
+	reconcile := func() {
+		t.Helper()
+		state, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.updateExternalAddressStatus(db, state)
+	}
+	reconcile()
+	for _, name := range []string{"a", "c"} {
+		cluster := assertOwnReplicaObjects(t, cl, db, name)
+		if err := unstructured.SetNestedField(cluster.Object, int64(1), "status", "readyInstances"); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Status().Update(ctx, cluster); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile()
+	snapshot := func() map[string]string {
+		t.Helper()
+		versions := map[string]string{}
+		for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgPoolerGVK} {
+			items, err := r.listReadReplicaObjects(ctx, db, gvk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range items {
+				versions[gvk.Kind+"/"+item.GetName()] = item.GetResourceVersion()
+			}
+		}
+		return versions
+	}
+	before := snapshot()
+	statuses := slices.Clone(db.Status.ReadReplicaStatuses)
+	altNames := databaseServerAltDNSNames(db, r.DBDomain)
+
+	db.Spec.ReadReplicas[0] = appv1alpha1.DatabaseReadReplica{Name: "b", Key: "a"}
+	reconcile()
+	if after := snapshot(); !reflect.DeepEqual(before, after) {
+		t.Errorf("renaming replica a to b changed its objects:\nbefore %v\nafter  %v", before, after)
+	}
+	if !reflect.DeepEqual(db.Status.ReadReplicaStatuses, statuses) {
+		t.Errorf("statuses after the rename = %+v, want the key's %+v", db.Status.ReadReplicaStatuses, statuses)
+	}
+	if got := databaseServerAltDNSNames(db, r.DBDomain); !reflect.DeepEqual(got, altNames) {
+		t.Errorf("certificate names after the rename = %v, want %v", got, altNames)
+	}
+	cluster := assertOwnReplicaObjects(t, cl, db, "a")
+	if got, _, _ := unstructured.NestedString(cluster.Object, "spec", "inheritedMetadata", "annotations", appv1alpha1.AnnotationDatadogDatabaseID); got != appv1alpha1.ReadReplicaID(db.Name, "a") {
+		t.Errorf("renamed replica's Datadog id = %q, want its key's %q", got, appv1alpha1.ReadReplicaID(db.Name, "a"))
+	}
+	if got, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "certificates", "serverAltDNSNames"); !slices.Contains(got, appv1alpha1.ReadReplicaServiceName(db.Name, "a")+".db.example") {
+		t.Errorf("renamed replica's certificate names = %v, want its key's host", got)
+	}
+	if _, ok := liveObject(t, cl, cnpgClusterGVK, db.Namespace, appv1alpha1.ReadReplicaClusterName(db.Name, "b")); ok {
+		t.Error("the rename created a cluster for the new name")
 	}
 }
 

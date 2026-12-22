@@ -2915,7 +2915,7 @@ func (b *Base) DatabasePods(ctx context.Context, d *appv1alpha1.Database) ([]cor
 	namespace := cmp.Or(d.Namespace, b.Namespace)
 	clusters := []string{d.Name}
 	for _, replica := range d.Spec.ReadReplicas {
-		clusters = append(clusters, appv1alpha1.ReadReplicaClusterName(d.Name, replica.Name))
+		clusters = append(clusters, appv1alpha1.ReadReplicaClusterName(d.Name, replica.IDKey()))
 	}
 	selector, err := labels.NewRequirement(PodLabelCNPGCluster, selection.In, clusters)
 	if err != nil {

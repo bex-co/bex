@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/graphql-go/graphql"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -47,9 +48,10 @@ import (
 // here, so the connection string never travels to the client.
 
 // The two labels that link an admin app's service to its database: which app
-// it is, and the dpg- id it administers. Render links them by the service's
-// slug (`<app>-<database id>`), which bex's 30-character resource names cannot
-// hold, so the link is explicit; like Render's, it survives a rename.
+// it is, and the id it administers, a Postgres's dpg- id or one of its read
+// replicas' (w6/m1160). Render links them by the service's slug (`<app>-<database
+// id>`), which bex's 30-character resource names cannot hold, so the link is
+// explicit; like Render's, it survives a rename, which keeps a replica's id.
 const (
 	LabelPostgresAdminApp         = "bex.co/postgres-admin-app"
 	LabelPostgresAdminAppDatabase = "bex.co/postgres-admin-app-database"
@@ -189,18 +191,57 @@ type PostgresAdminAppView struct {
 	Service        *AppView
 }
 
+// adminAppTarget is the database an Apps page administers: a Postgres, or one
+// of its read replicas, which Render's routes give the same Apps page
+// (w6/m1160). A replica's apps are its own, linked by its id and connected to
+// its own instance.
+type adminAppTarget struct {
+	db *appv1alpha1.Database
+	// id is the link the target's apps carry: the Postgres's id or the
+	// replica's.
+	id string
+	// replica is the replica the target is; nil for the Postgres itself.
+	replica *appv1alpha1.DatabaseReadReplica
+}
+
+// authorizeAdminAppTarget authorizes relation on the Postgres databaseID
+// names, or on the Postgres whose read replica's id it is: a Postgres owns
+// its replicas, so administering a replica is authorized as administering its
+// Postgres. A deleting Postgres, and a replica it does not declare, are absent
+// (404) after the Postgres's own 403-before-404.
+func (s *Service) authorizeAdminAppTarget(ctx context.Context, relation, databaseID string) (adminAppTarget, error) {
+	primary, key, isReplica := core.SplitReadReplicaID(databaseID)
+	if !isReplica {
+		primary = databaseID
+	}
+	d, err := s.AuthorizeDatabase(ctx, relation, primary)
+	if err != nil {
+		return adminAppTarget{}, err
+	}
+	if err := core.NotFoundIfDeleting(d); err != nil {
+		return adminAppTarget{}, err
+	}
+	target := adminAppTarget{db: d, id: d.Name}
+	if isReplica {
+		replica, ok := core.ReadReplicaByKey(d, key)
+		if !ok {
+			return adminAppTarget{}, core.NotFound("Postgres")
+		}
+		target.id, target.replica = core.ReadReplicaID(d.Name, key), &replica
+	}
+	return target, nil
+}
+
 // PostgresAdminApps answers a database's Apps page: Render's catalog, each app
 // with the service deployed for this database, or none. Reading it is the
-// database's can_view, as its page is.
+// database's can_view, as its page is. A read replica's page lists the apps
+// deployed for the replica, and its Postgres's lists none of them.
 func (s *Service) PostgresAdminApps(ctx context.Context, databaseID string) ([]PostgresAdminAppView, error) {
-	d, err := s.AuthorizeDatabase(ctx, core.RelCanView, databaseID)
+	target, err := s.authorizeAdminAppTarget(ctx, core.RelCanView, databaseID)
 	if err != nil {
 		return nil, err
 	}
-	if err := core.NotFoundIfDeleting(d); err != nil {
-		return nil, err
-	}
-	deployed, err := s.postgresAdminAppServices(ctx, d)
+	deployed, err := s.postgresAdminAppServices(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -219,12 +260,16 @@ func (s *Service) PostgresAdminApps(ctx context.Context, databaseID string) ([]P
 	return out, nil
 }
 
-// postgresAdminAppServices is each app's live service for d, by the link
-// labels, read in d's own workspace. Two of one kind (a race the refusal
-// below narrows but cannot close) answer the first one listed.
-func (s *Service) postgresAdminAppServices(ctx context.Context, d *appv1alpha1.Database) (map[string]AppView, error) {
-	tenantID := d.Labels[core.LabelTenant]
-	labels := client.MatchingLabels{LabelPostgresAdminAppDatabase: d.Name}
+// postgresAdminAppServices is each app's live service for target, by the link
+// labels, read in its Postgres's own workspace. Two of one kind (a race the
+// refusal below narrows but cannot close) answer the first one listed. A
+// legacy replica id no label can hold has none.
+func (s *Service) postgresAdminAppServices(ctx context.Context, target adminAppTarget) (map[string]AppView, error) {
+	if len(validation.IsValidLabelValue(target.id)) != 0 {
+		return map[string]AppView{}, nil
+	}
+	tenantID := target.db.Labels[core.LabelTenant]
+	labels := client.MatchingLabels{LabelPostgresAdminAppDatabase: target.id}
 	if tenantID != "" {
 		labels[core.LabelTenant] = tenantID
 	}
@@ -267,15 +312,16 @@ type DeployPostgresAdminAppRequest struct {
 // databaseConnectionInfo does; the create is then the shared service create in
 // the database's workspace, region and environment, with its can_create, its
 // protected-environment Admin gate and its payment gate, audited as a service
-// create.
+// create. For a read replica's id, the app connects to the replica's own
+// instance with its Postgres's credential, as Render builds it from the
+// connection info of the database its page shows, and is linked to the
+// replica (w6/m1160).
 func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgresAdminAppRequest) (AppView, error) {
-	d, err := s.AuthorizeDatabase(ctx, core.RelCanViewSensitive, req.DatabaseID)
+	target, err := s.authorizeAdminAppTarget(ctx, core.RelCanViewSensitive, req.DatabaseID)
 	if err != nil {
 		return AppView{}, err
 	}
-	if err := core.NotFoundIfDeleting(d); err != nil {
-		return AppView{}, err
-	}
+	d := target.db
 	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewSensitive, d); err != nil {
 		return AppView{}, err
 	}
@@ -306,7 +352,12 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 		return AppView{}, core.NewBadRequestError("INVALID_POSTGRES_ADMIN_APP",
 			fmt.Sprintf("app must be one of: %s, %s", PostgresAdminAppPgAdmin, PostgresAdminAppPgHero), map[string]any{"app": req.App})
 	}
-	deployed, err := s.postgresAdminAppServices(ctx, d)
+	if errs := validation.IsValidLabelValue(target.id); len(errs) != 0 {
+		return AppView{}, core.NewBadRequestError("POSTGRES_ADMIN_APP_TARGET_UNSUPPORTED",
+			fmt.Sprintf("admin apps cannot be linked to %s; deploy one for its Postgres %s", target.id, d.Name),
+			map[string]any{"databaseId": target.id, "primaryPostgresID": d.Name})
+	}
+	deployed, err := s.postgresAdminAppServices(ctx, target)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -315,7 +366,7 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 			fmt.Sprintf("%s is already deployed for this database as %s", app.name, renderServiceName(svc)),
 			map[string]any{"app": app.id, "serviceId": svc.ID})
 	}
-	conn, err := s.postgresAdminAppConnection(ctx, d)
+	conn, err := s.postgresAdminAppConnection(ctx, target)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -323,9 +374,13 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 	if err != nil {
 		return AppView{}, err
 	}
-	create := app.service(adminAppDatabase{displayName: cmp.Or(d.Spec.Name, d.Name), conn: conn}, username, password)
+	displayName := cmp.Or(d.Spec.Name, d.Name)
+	if target.replica != nil {
+		displayName = target.replica.Name
+	}
+	create := app.service(adminAppDatabase{displayName: displayName, conn: conn}, username, password)
 	// Render's name for the service, `<app>-<database id>`.
-	create.Name = app.name + "-" + d.Name
+	create.Name = app.name + "-" + target.id
 	create.Type = appv1alpha1.TypeWebService
 	// Render sends autoDeploy: true for both; bex's default is the same for
 	// pgAdmin's repository, and an image has no push to deploy on.
@@ -333,13 +388,26 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 	create.OwnerID = d.Labels[core.LabelTenant]
 	create.EnvironmentID = d.Labels[core.LabelEnvironment]
 	create.Region = resourcemeta.ResourceRegion(d)
-	create.adminApp = &postgresAdminAppLink{app: app.id, database: d.Name}
+	create.adminApp = &postgresAdminAppLink{app: app.id, database: target.id}
 	return s.Create(ctx, create)
 }
 
-// postgresAdminAppConnection is d's internal connection, refused while the
-// database has no private address or credential yet.
-func (s *Service) postgresAdminAppConnection(ctx context.Context, d *appv1alpha1.Database) (postgres.InternalConnection, error) {
+// postgresAdminAppConnection is target's internal connection, refused while
+// the database has no private address or credential yet: a read replica's is
+// its Postgres's credential on the replica's own host, which it has once the
+// operator provisioned it.
+func (s *Service) postgresAdminAppConnection(ctx context.Context, target adminAppTarget) (postgres.InternalConnection, error) {
+	d := target.db
+	unavailable := fmt.Errorf("%w: database %s is not available yet; deploy an admin app once it is", core.ErrUnavailable, target.id)
+	var replicaHost string
+	if target.replica != nil {
+		if rs := core.ReadReplicaStatus(d, target.replica.IDKey()); rs != nil {
+			replicaHost = rs.InternalHost
+		}
+		if replicaHost == "" {
+			return postgres.InternalConnection{}, unavailable
+		}
+	}
 	sec, err := postgres.ConnectionSecret(ctx, s.Client, d)
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return postgres.InternalConnection{}, err
@@ -348,8 +416,11 @@ func (s *Service) postgresAdminAppConnection(ctx context.Context, d *appv1alpha1
 	if sec != nil {
 		conn = postgres.InternalConnectionOf(d, sec)
 	}
+	if replicaHost != "" {
+		conn.Host = replicaHost
+	}
 	if conn.Host == "" || conn.User == "" || conn.Password == "" {
-		return postgres.InternalConnection{}, fmt.Errorf("%w: database %s is not available yet; deploy an admin app once it is", core.ErrUnavailable, d.Name)
+		return postgres.InternalConnection{}, unavailable
 	}
 	return conn, nil
 }

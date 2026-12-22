@@ -72,7 +72,7 @@ const (
 	MetricDBConnections = "db_connections"
 	// MetricReplicationLag is each read replica's replication lag in seconds
 	// behind its primary (CNPG's cnpg_pg_replication_lag), one series per
-	// replica labelled LabelReplica with its name. Render charts read replicas
+	// replica labelled LabelReplica with its key. Render charts read replicas
 	// only: a Postgres without one answers no series (not a fake zero), and
 	// the HA standby never has one (w6/m871).
 	MetricReplicationLag = "replication_lag"
@@ -210,7 +210,8 @@ type DatastoreResourceRequest struct {
 type DatastoreResourceSource func(ctx context.Context, req DatastoreResourceRequest) ([]MetricSeries, error)
 
 // LabelReplica names the read replica a replication_lag series is the lag of
-// (w6/m871): Render labels each lag line by its replica.
+// (w6/m871) by its key, its id's suffix (core.ReadReplicaID): Render labels
+// each lag line by its replica.
 const LabelReplica = "replica"
 
 // The datastore's own container in each instance pod: CNPG names Postgres's
@@ -871,7 +872,7 @@ type postgresTarget struct {
 	id string
 	// cluster is the CNPG cluster measured, the Pods' and volumes' prefix.
 	cluster string
-	// replica is the read replica's name; "" on the Postgres's own read.
+	// replica is the read replica's key; "" on the Postgres's own read.
 	replica string
 }
 
@@ -887,7 +888,7 @@ func (t postgresTarget) lagReplicas() map[string]string {
 	}
 	replicas := make(map[string]string, len(t.db.Spec.ReadReplicas))
 	for _, r := range t.db.Spec.ReadReplicas {
-		replicas[appv1alpha1.ReadReplicaClusterName(t.db.Name, r.Name)] = r.Name
+		replicas[appv1alpha1.ReadReplicaClusterName(t.db.Name, r.IDKey())] = r.IDKey()
 	}
 	return replicas
 }

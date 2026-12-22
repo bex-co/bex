@@ -2010,6 +2010,17 @@ const deDatabases: Record<string, TranslationEntry> = {
       "Gib einen Namen mit höchstens 100 Zeichen ein, ohne Zeilenumbrüche oder Steuerzeichen.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "Ein eindeutiger Name für deine Datenbank.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message:
+      "Diese Postgres-Datenbank hat bereits ein Lesereplikat mit diesem Namen.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "Insights",
     description: "Database insights panel card title",

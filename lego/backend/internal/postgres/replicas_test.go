@@ -336,7 +336,7 @@ func TestReplicaStatusDerivation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := baseDB()
 			tc.mutate(d)
-			got := replicaViewFrom(d, pgView(d), "east")
+			got := replicaViewFrom(d, pgView(d), appv1alpha1.DatabaseReadReplica{Name: "east"})
 			if got.Status != tc.wantStatus || got.StatusReasonCode != tc.wantCode {
 				t.Errorf("status=%q code=%q, want %q / %q", got.Status, got.StatusReasonCode, tc.wantStatus, tc.wantCode)
 			}
@@ -571,18 +571,20 @@ func TestPrimaryOnlyMutationsRefuseReplicaIDWithNamed400AfterAuthz(t *testing.T)
 	sink := &webhookAuditSink{}
 	svc.Audit = sink
 	ctx := ctxAs("user-a")
-	newName := "renamed"
+	// A replica's name is the one field a PATCH changes on it (w6/m1160):
+	// any other field, alone or beside a name, is the primary's.
+	newName, plan := "renamed", "basic-4gb"
 
 	cases := []struct {
 		name string
 		call func(context.Context, string) error
 	}{
 		{"UpdatePostgres", func(ctx context.Context, target string) error {
-			_, err := svc.UpdatePostgres(ctx, target, PostgresPatch{Name: &newName})
+			_, err := svc.UpdatePostgres(ctx, target, PostgresPatch{Plan: &plan})
 			return err
 		}},
 		{"UpdatePostgresDryRun", func(ctx context.Context, target string) error {
-			_, err := svc.UpdatePostgresDryRun(ctx, target, PostgresPatch{Name: &newName})
+			_, err := svc.UpdatePostgresDryRun(ctx, target, PostgresPatch{Name: &newName, Plan: &plan})
 			return err
 		}},
 		{"SetPlan", func(ctx context.Context, target string) error {

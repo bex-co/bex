@@ -165,8 +165,8 @@ func (s *Service) removeLogStreamOverrides(ctx context.Context, d *appv1alpha1.D
 func removedReplicaIDs(d *appv1alpha1.Database, before []appv1alpha1.DatabaseReadReplica) []string {
 	var out []string
 	for _, r := range before {
-		if !core.HasReadReplica(d, r.Name) {
-			out = append(out, core.ReadReplicaID(d.Name, r.Name))
+		if !core.HasReadReplica(d, r.IDKey()) {
+			out = append(out, core.ReadReplicaID(d.Name, r.IDKey()))
 		}
 	}
 	return out
@@ -745,8 +745,8 @@ func markRestartFree(before, after *appv1alpha1.Database) {
 	spec.EnvironmentIPAllowList, prior.EnvironmentIPAllowList = nil, nil
 	spec.WorkspaceIPAllowList, prior.WorkspaceIPAllowList = nil, nil
 	spec.Public, prior.Public = false, false
-	spec.ReadReplicas = stripReplicaRestartStamps(spec.ReadReplicas)
-	prior.ReadReplicas = stripReplicaRestartStamps(prior.ReadReplicas)
+	spec.ReadReplicas = readReplicaIdentities(spec.ReadReplicas)
+	prior.ReadReplicas = readReplicaIdentities(prior.ReadReplicas)
 	if !apiequality.Semantic.DeepEqual(spec, prior) {
 		delete(after.Annotations, annotationRestartFreeGeneration)
 		return
@@ -1070,7 +1070,7 @@ func (s *Service) listPostgres(ctx context.Context, ownerID string, includeRepli
 		out = append(out, primary)
 		if includeReplicas {
 			for _, r := range items[i].Spec.ReadReplicas {
-				out = append(out, s.replicaView(&items[i], primary, r.Name))
+				out = append(out, s.replicaView(&items[i], primary, r))
 			}
 		}
 	}
@@ -1084,14 +1084,14 @@ func (s *Service) listPostgres(ctx context.Context, ownerID string, includeRepli
 }
 
 // GetPostgres returns one managed Postgres (primary or read replica by its
-// derived "<primary>-ro-<name>" id), or core.ErrNotFound.
+// derived "<primary>-ro-<key>" id), or core.ErrNotFound.
 func (s *Service) GetPostgres(ctx context.Context, name string) (PostgresView, error) {
 	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
 	if target.isReplica() {
-		return s.viewReplica(target.db, target.replicaName), nil
+		return s.viewReplica(target.db, *target.replica), nil
 	}
 	return s.view(target.db), nil
 }
@@ -1470,7 +1470,7 @@ func (s *Service) deleteDatabase(ctx context.Context, d *appv1alpha1.Database, o
 	}
 	gone := []string{d.Name}
 	for _, r := range d.Spec.ReadReplicas {
-		gone = append(gone, core.ReadReplicaID(d.Name, r.Name))
+		gone = append(gone, core.ReadReplicaID(d.Name, r.IDKey()))
 	}
 	s.removeLogStreamOverrides(ctx, d, gone...)
 	return nil
@@ -1533,7 +1533,7 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 		return PostgresConnectionInfo{}, err
 	}
 	if target.isReplica() {
-		return s.replicaConnectionInfo(ctx, d, sec, target.replicaName)
+		return s.replicaConnectionInfo(ctx, d, sec, *target.replica)
 	}
 	externalHost := publicExternalHost(d)
 	if d.Spec.Public && externalHost == "" {
@@ -1626,11 +1626,11 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 		}
 		rcs := make([]ReplicaConnectionStrings, 0, len(d.Spec.ReadReplicas))
 		for _, r := range d.Spec.ReadReplicas {
-			rs, ok := statuses[r.Name]
+			rs, ok := statuses[r.IDKey()]
 			if !ok {
 				continue
 			}
-			rcs = append(rcs, replicaConnectionStrings(d, rs, conn, tlsQuery))
+			rcs = append(rcs, replicaConnectionStrings(d, r.Name, rs, conn, tlsQuery))
 		}
 		if len(rcs) > 0 {
 			info.ReadReplicaConnectionStrings = rcs
@@ -1850,16 +1850,29 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 // a caller who holds can_create (core.PreviewOf). A database being deleted is
 // not found either way.
 func (s *Service) fetchToChange(ctx context.Context, name string, dryRun bool) (context.Context, *appv1alpha1.Database, error) {
-	if !dryRun {
-		ctx = core.WithDeferredAllowedWriteAudit(ctx)
-		d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanCreate, name)
-		return ctx, d, err
-	}
-	d, err := s.fetchPrimaryOnlyDatabase(ctx, core.RelCanView, name)
+	ctx, target, err := s.fetchTargetToChange(ctx, name, dryRun)
 	if err != nil {
 		return ctx, nil, err
 	}
-	return s.PreviewOf(ctx, d.Labels, core.RelCanCreate), d, nil
+	if target.isReplica() {
+		return ctx, nil, replicaPrimaryOnlyError(target.db.Name, name)
+	}
+	return ctx, target.db, nil
+}
+
+// fetchTargetToChange is fetchToChange for a Postgres or one of its read
+// replicas, which a rename changes (renameReadReplica).
+func (s *Service) fetchTargetToChange(ctx context.Context, name string, dryRun bool) (context.Context, resolvedTarget, error) {
+	if !dryRun {
+		ctx = core.WithDeferredAllowedWriteAudit(ctx)
+		target, err := s.resolveLiveTarget(ctx, core.RelCanCreate, name)
+		return ctx, target, err
+	}
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
+	if err != nil {
+		return ctx, target, err
+	}
+	return s.PreviewOf(ctx, target.db.Labels, core.RelCanCreate), target, nil
 }
 
 // PostgresPatch is the mutable-field set for PATCH /v1/postgres/{id} — Render's
@@ -2093,19 +2106,22 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	if patch.PasswordEncryption != nil {
 		switchToSCRAM(d)
 	}
-	// A replica is its name: a reordered set is the same replicas, no change.
+	// Render matches a replica by its name: a reordered set is the same
+	// replicas, no change.
 	if patch.ReadReplicas != nil && !sameReplicaNames(d, *patch.ReadReplicas) {
 		d.Spec.ReadReplicas = readReplicaSpecs(d.Spec.ReadReplicas, *patch.ReadReplicas)
 	}
 	patch.datadog.apply(d)
 }
 
-// stripReplicaRestartStamps is in without its per-replica restart stamps,
-// which restart that replica alone and never the primary.
-func stripReplicaRestartStamps(in []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
-	out := slices.Clone(in)
-	for i := range out {
-		out[i].RestartedAt = ""
+// readReplicaIdentities is in reduced to each replica's key, the one part of
+// a replica whose change adds or removes an instance. A per-replica restart
+// stamp restarts that replica alone and never the primary, and a rename
+// changes only a display name (w6/m1160).
+func readReplicaIdentities(in []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
+	out := make([]appv1alpha1.DatabaseReadReplica, len(in))
+	for i, r := range in {
+		out[i] = appv1alpha1.DatabaseReadReplica{Key: r.IDKey()}
 	}
 	return out
 }
@@ -2117,10 +2133,15 @@ func sameReplicaNames(d *appv1alpha1.Database, requested []ReadReplicaInput) boo
 	return len(d.Spec.ReadReplicas) == len(requested) && !addsReadReplica(d, requested) && uniqueReplicaNames(requested)
 }
 
-// addsReadReplica reports whether requested names a replica d does not have:
-// a new one, or a rename. Keeping some or none of its replicas adds nothing.
+// addsReadReplica reports whether requested names a replica d does not have,
+// which is a new one (ReplaceReadReplicas). Keeping some or none of its
+// replicas adds nothing.
 func addsReadReplica(d *appv1alpha1.Database, requested []ReadReplicaInput) bool {
-	return slices.ContainsFunc(requested, func(r ReadReplicaInput) bool { return !core.HasReadReplica(d, r.Name) })
+	return slices.ContainsFunc(requested, func(r ReadReplicaInput) bool { return !hasReadReplicaNamed(d.Spec.ReadReplicas, r.Name) })
+}
+
+func hasReadReplicaNamed(replicas []appv1alpha1.DatabaseReadReplica, name string) bool {
+	return slices.ContainsFunc(replicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == name })
 }
 
 func uniqueReplicaNames(requested []ReadReplicaInput) bool {
@@ -2135,19 +2156,66 @@ func uniqueReplicaNames(requested []ReadReplicaInput) bool {
 }
 
 // readReplicaSpecs maps the API's replica items onto the Database CR, for a
-// create (existing nil) and an update alike. A replica the update keeps keeps
-// its restart stamp: dropping it would fall back to the primary's older one
-// and restart the replica.
+// create (existing nil) and an update alike (ReplaceReadReplicas).
 func readReplicaSpecs(existing []appv1alpha1.DatabaseReadReplica, in []ReadReplicaInput) []appv1alpha1.DatabaseReadReplica {
-	restarted := make(map[string]string, len(existing))
-	for _, r := range existing {
-		restarted[r.Name] = r.RestartedAt
-	}
-	out := make([]appv1alpha1.DatabaseReadReplica, 0, len(in))
+	wanted := make([]appv1alpha1.DatabaseReadReplica, 0, len(in))
 	for _, r := range in {
-		out = append(out, appv1alpha1.DatabaseReadReplica{Name: r.Name, RestartedAt: restarted[r.Name]})
+		wanted = append(wanted, appv1alpha1.DatabaseReadReplica{Name: r.Name})
+	}
+	return ReplaceReadReplicas(existing, wanted)
+}
+
+// ReplaceReadReplicas is the replica set wanted names, in its order, replacing
+// current, as Render's readReplicasInput replaces a set by name: REST and MCP
+// readReplicas, GraphQL setDatabaseReadReplicas and a Blueprint sync. A
+// replica wanted names that current has keeps its key and its restart stamp,
+// so its id and objects stay and it does not restart. A new replica takes its
+// name as its key, unless that is the key of a replica current declares (a
+// renamed one's former name, kept or being removed): then it gets a key of its
+// own, so it never takes over another replica's id, history or objects
+// (w6/m1160).
+func ReplaceReadReplicas(current, wanted []appv1alpha1.DatabaseReadReplica) []appv1alpha1.DatabaseReadReplica {
+	byName := make(map[string]appv1alpha1.DatabaseReadReplica, len(current))
+	taken := make(map[string]bool, len(current)+len(wanted))
+	for _, r := range current {
+		byName[r.Name] = r
+		taken[r.IDKey()] = true
+	}
+	out := make([]appv1alpha1.DatabaseReadReplica, len(wanted))
+	var keyless []int
+	for i, w := range wanted {
+		if kept, ok := byName[w.Name]; ok {
+			out[i] = kept
+			continue
+		}
+		out[i] = appv1alpha1.DatabaseReadReplica{Name: w.Name}
+		if taken[w.Name] {
+			keyless = append(keyless, i)
+		} else {
+			taken[w.Name] = true
+		}
+	}
+	for _, i := range keyless {
+		out[i].Key = freshReadReplicaKey(out[i].Name, taken)
+		taken[out[i].Key] = true
 	}
 	return out
+}
+
+// freshReadReplicaKey is a key for a new replica named name that taken does
+// not hold: "<name>-2", "<name>-3", …, the name cut so the replica's id stays
+// within readReplicaNameMaxLength, and so one DNS label.
+func freshReadReplicaKey(name string, taken map[string]bool) string {
+	for n := 2; ; n++ {
+		suffix := "-" + strconv.Itoa(n)
+		base := name
+		if limit := readReplicaNameMaxLength - len(suffix); len(base) > limit {
+			base = strings.TrimRight(base[:limit], "-")
+		}
+		if key := base + suffix; !taken[key] {
+			return key
+		}
+	}
 }
 
 // operatorManagedParameters are postgresql.conf settings the PLATFORM owns.
@@ -2295,6 +2363,12 @@ func (s *Service) UpdatePostgresDryRun(ctx context.Context, name string, patch P
 }
 
 func (s *Service) updatePostgres(ctx context.Context, name string, patch PostgresPatch, dryRun bool) (PostgresView, error) {
+	// A read replica's name is the one field of it a PATCH changes, as
+	// Render's replica General edits it (w6/m1160); any other field is the
+	// primary's (fetchToChange).
+	if _, _, replica := core.SplitReadReplicaID(name); replica && patch.Name != nil && patch == (PostgresPatch{Name: patch.Name}) {
+		return s.renameReadReplica(ctx, name, *patch.Name, dryRun)
+	}
 	if err := s.authorizeDatadogAPIKey(ctx, patch.DatadogAPIKey); err != nil {
 		return PostgresView{}, err
 	}
@@ -2405,8 +2479,8 @@ func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	}
 	out := make([]ReadReplicaView, 0, len(d.Spec.ReadReplicas))
 	for _, r := range d.Spec.ReadReplicas {
-		rv := ReadReplicaView{ID: core.ReadReplicaID(d.Name, r.Name), Name: r.Name}
-		if rs, ok := hosts[r.Name]; ok {
+		rv := ReadReplicaView{ID: core.ReadReplicaID(d.Name, r.IDKey()), Name: r.Name}
+		if rs, ok := hosts[r.IDKey()]; ok {
 			if h := replicaHosts(d, rs); h != (ReadReplicaConnectionInfo{}) {
 				rv.ConnectionInfo = &h
 			}
@@ -2548,14 +2622,14 @@ func DunningHolds(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
 // addsBilledSetting reports whether next adds a billed setting to d: a version
 // change, storage above the baseline the move leaves, turning high
 // availability, disk autoscaling or the pooler on, or a read replica d does
-// not have (a new one, or a rename).
+// not have: a key it does not declare, so a new replica and not a renamed one.
 func addsBilledSetting(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
 	return next.Version != d.Spec.Version ||
 		next.StorageGB > DatabaseStorageBaseline(d, next.Plan) ||
 		(next.DiskAutoscaling && !d.Spec.DiskAutoscaling) ||
 		(next.HighAvailability && !d.Spec.HighAvailability) ||
 		(next.Pooler && !d.Spec.Pooler) ||
-		slices.ContainsFunc(next.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return !core.HasReadReplica(d, r.Name) })
+		slices.ContainsFunc(next.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return !core.HasReadReplica(d, r.IDKey()) })
 }
 
 // recordUpdateEffects records what a successful PATCH actually changed, one

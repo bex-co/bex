@@ -719,6 +719,40 @@ func TestRouterCarriesEachRoutesCapacityFromThePlan(t *testing.T) {
 	}
 }
 
+// TestARenamedReplicaKeepsItsHostsAndMeter (w6/m1160): a replica renamed
+// from "a" to "b" keeps "a" as its key, and pg-sni-proxy routes its two
+// labels and meters its egress under the key, as the operator names the
+// Services behind them; the new name routes nowhere.
+func TestARenamedReplicaKeepsItsHostsAndMeter(t *testing.T) {
+	source := netip.MustParseAddr("203.0.113.9")
+	router := newRouter("db.bex.co")
+	db := &sniproxy.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "mydb", Namespace: "tenant-ns"},
+		Spec: sniproxy.DatabaseSpec{
+			Public: true, Pooler: true,
+			ReadReplicas: []sniproxy.DatabaseReadReplica{{Name: "b", Key: "a"}},
+		},
+	}
+	if err := router.set(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"mydb-ro-a", "mydb-rp-a"} {
+		route, ok := router.resolve(label+".db.bex.co", source)
+		if !ok {
+			t.Fatalf("%s did not resolve", label)
+		}
+		if want := "tenant-ns/mydb/" + label; route.Route != want || route.Metered != "mydb-ro-a" ||
+			route.Backend != label+".tenant-ns.svc.cluster.local:5432" {
+			t.Errorf("%s = %+v, want route %q metered as mydb-ro-a to its own Service", label, route, want)
+		}
+	}
+	for _, label := range []string{"mydb-ro-b", "mydb-rp-b"} {
+		if route, ok := router.resolve(label+".db.bex.co", source); ok {
+			t.Errorf("the replica's new name %s routes to %+v", label, route)
+		}
+	}
+}
+
 func TestReadTLSRecord_DirectTLS(t *testing.T) {
 	// Simulate the direct-TLS path: first 8 bytes already peeked, rest from reader.
 	record := buildClientHello("test.db.bex.co")

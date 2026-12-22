@@ -34,7 +34,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-const adminAppDB = "dpg-d0adminappstest0001"
+const adminAppDB = "dpg-d0adminappstest00001"
 
 // adminAppFixture is a workspace tea-a holding one ready Postgres in
 // environment env-a (frankfurt), its connection Secret, and the Service under
@@ -246,6 +246,102 @@ func TestPostgresAdminAppsFollowTheDeployedService(t *testing.T) {
 	}
 	if apps[1].Service != nil {
 		t.Fatalf("a deleted PgHero is still deployed: %+v", apps[1].Service)
+	}
+}
+
+// withAdminAppReplicas gives the fixture's Postgres a provisioned read
+// replica renamed from "east" to "reports" (so keyed east), and one named
+// "pending" the operator has not provisioned yet, and returns the first's id.
+func withAdminAppReplicas(t *testing.T, cl client.Client) string {
+	t.Helper()
+	ctx := context.Background()
+	var db appv1alpha1.Database
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: adminAppDB}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "reports", Key: "east"}, {Name: "pending"}}
+	if err := cl.Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{{Name: "east", InternalHost: adminAppDB + "-ro-east.tea-a.svc"}}
+	if err := cl.Status().Update(ctx, &db); err != nil {
+		if err := cl.Update(ctx, &db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return core.ReadReplicaID(adminAppDB, "east")
+}
+
+// A read replica's Apps page is its own, as Render's replica routes draw the
+// same Apps page (w6/m1160): Deploy app connects to the replica's own
+// instance with its Postgres's credential and links the service to the
+// replica, whose page then shows it and whose Postgres's page does not.
+func TestAReplicasAdminAppsConnectToTheReplica(t *testing.T) {
+	svc, cl, seeder, ctx := adminAppFixture(t, nil)
+	replicaID := withAdminAppReplicas(t, cl)
+	created, err := svc.DeployPostgresAdminApp(ctx, DeployPostgresAdminAppRequest{
+		DatabaseID: replicaID, App: PostgresAdminAppPgHero, Username: "hero", Password: "secret-pass",
+	})
+	if err != nil {
+		t.Fatalf("DeployPostgresAdminApp(replica): %v", err)
+	}
+	if created.DisplayName != "PgHero-"+replicaID {
+		t.Errorf("service name = %q, want PgHero-<replica id>", created.DisplayName)
+	}
+	if want := "postgresql://orders_user:p:ss\\word@" + adminAppDB + "-ro-east.tea-a.svc:5432/orders_db"; seeder.env["DATABASE_URL"] != want {
+		t.Errorf("DATABASE_URL = %q, want the replica's own host %q", seeder.env["DATABASE_URL"], want)
+	}
+	var linked appv1alpha1.AppList
+	if err := cl.List(ctx, &linked, client.MatchingLabels{LabelPostgresAdminAppDatabase: replicaID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(linked.Items) != 1 || linked.Items[0].Labels[core.LabelTenant] != "tea-a" {
+		t.Fatalf("services linked to the replica = %+v, want the one PgHero in its Postgres's workspace", linked.Items)
+	}
+	apps, err := svc.PostgresAdminApps(ctx, replicaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apps[1].Service == nil || apps[1].Service.ID != created.ID {
+		t.Errorf("the replica's PgHero = %+v, want the deployed %s", apps[1].Service, created.ID)
+	}
+	if apps, err = svc.PostgresAdminApps(ctx, adminAppDB); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range apps {
+		if a.Service != nil {
+			t.Errorf("the Postgres's page shows the replica's %s as its own", a.ID)
+		}
+	}
+	// The Postgres deploys its own PgHero beside the replica's.
+	if _, err := svc.DeployPostgresAdminApp(ctx, DeployPostgresAdminAppRequest{DatabaseID: adminAppDB, App: PostgresAdminAppPgHero}); err != nil {
+		t.Errorf("the Postgres's own PgHero beside its replica's: %v", err)
+	}
+
+	for id, want := range map[string]error{
+		core.ReadReplicaID(adminAppDB, "pending"): core.ErrUnavailable, // not provisioned yet
+		core.ReadReplicaID(adminAppDB, "reports"): core.ErrNotFound,    // a name, not its key
+	} {
+		if _, err := svc.DeployPostgresAdminApp(ctx, DeployPostgresAdminAppRequest{DatabaseID: id, App: PostgresAdminAppPgAdmin}); !errors.Is(err, want) {
+			t.Errorf("deploy for %s = %v, want %v", id, err, want)
+		}
+		if _, err := svc.PostgresAdminApps(ctx, id); want == core.ErrNotFound && !errors.Is(err, want) {
+			t.Errorf("Apps page of %s = %v, want %v", id, err, want)
+		}
+	}
+}
+
+// Deploying for a replica needs can_view_sensitive on its Postgres, as for
+// the Postgres itself: the app receives the Postgres's credential.
+func TestDeployForAReplicaNeedsSensitiveViewOnItsPostgres(t *testing.T) {
+	checker := &relationChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanOperate: true}}
+	svc, cl, _, ctx := adminAppFixture(t, checker)
+	replicaID := withAdminAppReplicas(t, cl)
+	if _, err := svc.PostgresAdminApps(ctx, replicaID); err != nil {
+		t.Fatalf("a viewer reads the replica's Apps page: %v", err)
+	}
+	if _, err := svc.DeployPostgresAdminApp(ctx, DeployPostgresAdminAppRequest{DatabaseID: replicaID, App: PostgresAdminAppPgHero}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("deploy for a replica without can_view_sensitive = %v, want ErrForbidden", err)
 	}
 }
 

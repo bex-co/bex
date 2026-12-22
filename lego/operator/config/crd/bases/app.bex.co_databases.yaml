@@ -410,11 +410,25 @@ spec:
                     reader instance, addressable by its own SNI hostname when the Database is
                     Public. Render's readReplicas item shape.
                   properties:
+                    key:
+                      description: |-
+                        Key is the replica's identity when it differs from Name: its id
+                        ("<db>-ro-<key>", ReadReplicaID), its CNPG cluster, Services, Pooler,
+                        certificate names, metering and Datadog ids, and its
+                        readReplicaStatuses entry all derive from IDKey, never from Name, so a
+                        rename moves none of them (w6/m1160). Empty means Name, which every
+                        replica declared before keys existed keeps. bex-api sets it once, never
+                        changes it, and carries it over when the set is replaced by name: a
+                        rename stores the replica's former name, and a new replica whose name
+                        is the key of a replica the Database already declares gets one of its
+                        own. A key is a DNS label that fits "<db>-ro-<key>" in 63 characters.
+                      type: string
                     name:
                       description: |-
-                        Name is the replica's label, used to build its hostnames
-                        (<db>-ro-<name>, ReadReplicaServiceName) and in the status
-                        readReplicaStatuses array.
+                        Name is the replica's display name, Render's readReplica name: what
+                        the dashboard shows, and what a replica set replaced by name (REST and
+                        MCP readReplicas, GraphQL setDatabaseReadReplicas, a Blueprint) matches
+                        a kept replica by. Unique among the Database's replicas.
                       type: string
                     restartedAt:
                       description: |-
@@ -934,22 +948,24 @@ spec:
                     externalHost:
                       description: |-
                         ExternalHost is the per-replica public SNI hostname
-                        ("<db>-ro-<name>.<BEX_DB_DOMAIN>") when the Database is Public.
+                        ("<db>-ro-<key>.<BEX_DB_DOMAIN>") when the Database is Public.
                       type: string
                     internalHost:
                       description: |-
                         InternalHost is the in-cluster hostname of this replica's own instance
-                        ("<db>-ro-<name>.<ns>.svc", ReadReplicaServiceName), never the primary
+                        ("<db>-ro-<key>.<ns>.svc", ReadReplicaServiceName), never the primary
                         or the HA standby (w6/m467). Empty while the replica cannot be
                         provisioned (a plan or storage outside replica eligibility).
                       type: string
                     name:
-                      description: Name matches the spec.readReplicas entry name.
+                      description: |-
+                        Name is the spec.readReplicas entry's IDKey: its key, or its name when
+                        it has none, so a renamed replica keeps its entry (w6/m1160).
                       type: string
                     poolerExternalHost:
                       description: |-
                         PoolerExternalHost is the public SNI hostname of this replica's
-                        PgBouncer ("<db>-rp-<name>.<BEX_DB_DOMAIN>") when the Database is
+                        PgBouncer ("<db>-rp-<key>.<BEX_DB_DOMAIN>") when the Database is
                         Public and pooled.
                       type: string
                     poolerHost:
@@ -958,7 +974,7 @@ spec:
                         PoolerPort, when Pooler is set: Render gives each replica of a pooled
                         database its own pool (w6/m458, w6/m467). It is the replica's
                         InternalHost once that Service serves PgBouncer's port (w6/m1095), and
-                        its Pooler's Service, "<db>-rp-<name>.<ns>.svc" (ReadReplicaPoolerName),
+                        its Pooler's Service, "<db>-rp-<key>.<ns>.svc" (ReadReplicaPoolerName),
                         until then.
                       type: string
                     syncStoppedAt:

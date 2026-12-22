@@ -368,7 +368,7 @@ func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alph
 		if env := foreignIsolation(app, db); env != "" {
 			envs, poolers = append(envs, env), append(poolers, poolerName(db.Name))
 			for _, replica := range db.Spec.ReadReplicas {
-				poolers = append(poolers, appv1alpha1.ReadReplicaPoolerName(db.Name, replica.Name))
+				poolers = append(poolers, appv1alpha1.ReadReplicaPoolerName(db.Name, replica.IDKey()))
 			}
 		}
 	}

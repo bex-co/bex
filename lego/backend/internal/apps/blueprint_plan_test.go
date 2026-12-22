@@ -541,6 +541,30 @@ func TestBlueprintReadReplicasKeepTheirRestartStamps(t *testing.T) {
 	}
 }
 
+// A Blueprint matches replicas by name, as Render's does (w6/m1160): naming a
+// renamed replica's new name keeps it under its key, and naming its former
+// name removes it and adds a new replica with a key of its own.
+func TestBlueprintReadReplicasKeepTheirKeys(t *testing.T) {
+	fields := map[string]BlueprintField{"readReplicas": {}}
+	dst := appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10,
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports", Key: "east"}}}
+	changed, err := applyBlueprintDatabaseSpecForTest(&dst, appv1alpha1.DatabaseSpec{
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports"}},
+	}, fields)
+	if err != nil || changed || dst.ReadReplicas[0].Key != "east" {
+		t.Fatalf("declaring the new name = %+v, changed %t, %v; want it kept under its key", dst.ReadReplicas, changed, err)
+	}
+	changed, err = applyBlueprintDatabaseSpecForTest(&dst, appv1alpha1.DatabaseSpec{
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "east"}},
+	}, fields)
+	if err != nil || !changed {
+		t.Fatalf("declaring the former name = changed %t, %v; want a change", changed, err)
+	}
+	if want := []appv1alpha1.DatabaseReadReplica{{Name: "east", Key: "east-2"}}; !slices.Equal(dst.ReadReplicas, want) {
+		t.Fatalf("replicas = %+v, want a new replica with a key of its own %+v", dst.ReadReplicas, want)
+	}
+}
+
 // A Dockerfile-built service switched to the buildpack spelling (runtime
 // docker beside x-bex.builder buildpack) changes the build strategy, but
 // neither half alone does: the runtime probe still reads a Dockerfile build

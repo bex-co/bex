@@ -30,6 +30,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
@@ -422,5 +423,24 @@ func TestGraphQLDatastoreMetricsPercentage(t *testing.T) {
 		RequestString: `{ datastoreMetrics(query: {resource: "dpg-pg", name: "DISK", percentage: true}) { unit } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "percentage applies only to cpu and memory") {
 		t.Errorf("DISK percentage errors = %v, want the cpu-and-memory refusal", res.Errors)
+	}
+}
+
+// A replica renamed from "east" keeps "east" as its key (w6/m1160): its id
+// reads its key's cluster, its lag series is labelled with its key, the id's
+// suffix, and its new name reads nothing.
+func TestARenamedReplicasMetricsReadItsKeysCluster(t *testing.T) {
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: replicaPrimaryID},
+		Spec: appv1alpha1.DatabaseSpec{ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports", Key: "east"}}}}
+	cluster := appv1alpha1.ReadReplicaClusterName(replicaPrimaryID, "east")
+	target, err := postgresTargetOf(db, core.ReadReplicaID(replicaPrimaryID, "east"))
+	if err != nil || target.cluster != cluster || target.id != core.ReadReplicaID(replicaPrimaryID, "east") {
+		t.Fatalf("target = %+v %v, want the key's cluster %s", target, err, cluster)
+	}
+	if _, err := postgresTargetOf(db, core.ReadReplicaID(replicaPrimaryID, "reports")); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("the new name's id = %v, want ErrNotFound", err)
+	}
+	if got := (postgresTarget{db: db}).lagReplicas(); len(got) != 1 || got[cluster] != "east" {
+		t.Errorf("the Postgres's lag replicas = %v, want its key's cluster labelled east", got)
 	}
 }

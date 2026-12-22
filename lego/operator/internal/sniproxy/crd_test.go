@@ -155,6 +155,25 @@ func TestTheReplicaLabelsAreTheOperators(t *testing.T) {
 	}
 }
 
+// TestAReplicasKeyIsTheOperators (w6/m1160): pg-sni-proxy decodes a
+// replica's key from the Database CR and names its labels by it as the
+// operator does, its name when it has none.
+func TestAReplicasKeyIsTheOperators(t *testing.T) {
+	for _, replica := range []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b", Key: "a"}, {Name: "Reports EU", Key: "reports"}} {
+		raw, err := json.Marshal(replica)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded DatabaseReadReplica
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := decoded.IDKey(), replica.IDKey(); got != want {
+			t.Errorf("replica %+v: pg-sni-proxy's key %q, the operator's %q", replica, got, want)
+		}
+	}
+}
+
 // TestDeepCopyObjectSharesNothing: the informer cache hands each reader a deep
 // copy, so a copy must share no slice or map with the cached object.
 func TestDeepCopyObjectSharesNothing(t *testing.T) {

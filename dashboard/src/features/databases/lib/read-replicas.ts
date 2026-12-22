@@ -32,7 +32,11 @@ export const READ_REPLICA_NAME_MAX_LENGTH = 35;
 /** The infix of a read replica's id, `<database id>-ro-<name>`. */
 const READ_REPLICA_ID_INFIX = "-ro-";
 
-/** A read replica's id, `<database id>-ro-<name>` (core.ReadReplicaID). */
+/**
+ * A read replica's id, `<database id>-ro-<key>` (core.ReadReplicaID), for a
+ * name that is its key: one bex-api never renamed, as the old `?replica=`
+ * links named. A replica's view carries its id, which a rename keeps.
+ */
 export function readReplicaId(databaseId: string, name: string): string {
   return `${databaseId}${READ_REPLICA_ID_INFIX}${name}`;
 }

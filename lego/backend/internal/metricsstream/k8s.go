@@ -130,13 +130,13 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 		target.Pooler, target.PoolSize = appv1alpha1.DatabasePoolerName(db.Name), pool
 	}
 	for _, r := range db.Spec.ReadReplicas {
-		cluster := appv1alpha1.ReadReplicaClusterName(db.Name, r.Name)
-		id := core.ReadReplicaID(db.Name, r.Name)
+		cluster := appv1alpha1.ReadReplicaClusterName(db.Name, r.IDKey())
+		id := core.ReadReplicaID(db.Name, r.IDKey())
 		target.ReplicaClusters = append(target.ReplicaClusters, cluster)
 		d.ReplicaIDs[cluster] = id
 		replica := metrics.PostgresStream{Namespace: db.Namespace, Cluster: cluster, Replica: true, ConnectionLimit: limit, DiskBytes: disk}
 		if db.Spec.Pooler {
-			replica.Pooler, replica.PoolSize = appv1alpha1.ReadReplicaPoolerName(db.Name, r.Name), pool
+			replica.Pooler, replica.PoolSize = appv1alpha1.ReadReplicaPoolerName(db.Name, r.IDKey()), pool
 		}
 		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Cluster: cluster, Queries: metrics.StreamPostgresQueries(replica)})
 	}

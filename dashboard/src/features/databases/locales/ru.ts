@@ -2033,6 +2033,16 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Введите название длиной до 100 символов без переводов строк и управляющих символов.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "Уникальное название вашей базы данных.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "У этого Postgres уже есть реплика для чтения с таким названием.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   "databases.insightsTitle": {
     message: "Аналитика",
     description: "Database insights panel card title",

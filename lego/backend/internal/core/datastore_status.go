@@ -144,26 +144,56 @@ func IsDatastoreResource(resource string) bool {
 	return kind == ids.Postgres || kind == ids.KeyValue
 }
 
-// ReadReplicaID is the stable public id of the read replica name of the
-// Postgres primaryID, "<primary>-ro-<name>" (w5/066): derived, not a
-// separately minted dpg- id. pg-sni-proxy meters the replica's egress under
+// ReadReplicaID is the stable public id of the read replica keyed key of the
+// Postgres primaryID, "<primary>-ro-<key>" (w5/066): derived, not a
+// separately minted dpg- id. A replica's key is its name unless a rename
+// kept its former one (appv1alpha1.DatabaseReadReplica.IDKey, w6/m1160), so
+// the id outlives a rename. pg-sni-proxy meters the replica's egress under
 // it (appv1alpha1.ReadReplicaID, w6/261).
-func ReadReplicaID(primaryID, name string) string {
-	return appv1alpha1.ReadReplicaID(primaryID, name)
+func ReadReplicaID(primaryID, key string) string {
+	return appv1alpha1.ReadReplicaID(primaryID, key)
 }
 
-// HasReadReplica reports whether d declares a read replica named name.
-func HasReadReplica(d *appv1alpha1.Database, name string) bool {
-	return slices.ContainsFunc(d.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == name })
+// ReadReplicaIndex is the index in d.Spec.ReadReplicas of the replica keyed
+// key, or -1.
+func ReadReplicaIndex(d *appv1alpha1.Database, key string) int {
+	return slices.IndexFunc(d.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.IDKey() == key })
+}
+
+// ReadReplicaByKey is the read replica d declares under key.
+func ReadReplicaByKey(d *appv1alpha1.Database, key string) (appv1alpha1.DatabaseReadReplica, bool) {
+	i := ReadReplicaIndex(d, key)
+	if i < 0 {
+		return appv1alpha1.DatabaseReadReplica{}, false
+	}
+	return d.Spec.ReadReplicas[i], true
+}
+
+// ReadReplicaStatus is the status entry the operator reports for d's read
+// replica keyed key, which it names by the key; nil until it has reported
+// one.
+func ReadReplicaStatus(d *appv1alpha1.Database, key string) *appv1alpha1.DatabaseReadReplicaStatus {
+	for i := range d.Status.ReadReplicaStatuses {
+		if d.Status.ReadReplicaStatuses[i].Name == key {
+			return &d.Status.ReadReplicaStatuses[i]
+		}
+	}
+	return nil
+}
+
+// HasReadReplica reports whether d declares a read replica keyed key.
+func HasReadReplica(d *appv1alpha1.Database, key string) bool {
+	_, ok := ReadReplicaByKey(d, key)
+	return ok
 }
 
 // SplitReadReplicaID is ReadReplicaID's inverse for a Postgres's dpg- id: ok
-// is false for any id that is not "<dpg- id>-ro-<name>". A dpg- id holds no
+// is false for any id that is not "<dpg- id>-ro-<key>". A dpg- id holds no
 // "-ro-" of its own, so the first one ends it (w6/m871).
-func SplitReadReplicaID(id string) (primaryID, name string, ok bool) {
-	primaryID, name, found := strings.Cut(id, appv1alpha1.ReadReplicaIDInfix)
-	if kind, _ := ids.KindOf(primaryID); !found || kind != ids.Postgres || name == "" {
+func SplitReadReplicaID(id string) (primaryID, key string, ok bool) {
+	primaryID, key, found := strings.Cut(id, appv1alpha1.ReadReplicaIDInfix)
+	if kind, _ := ids.KindOf(primaryID); !found || kind != ids.Postgres || key == "" {
 		return "", "", false
 	}
-	return primaryID, name, true
+	return primaryID, key, true
 }

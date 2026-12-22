@@ -1581,7 +1581,7 @@ func labelHistory(entries []LogEntry, err error, resource string) ([]LogEntry, e
 }
 
 // isPostgresResource reports whether resource is a Postgres's id or one of
-// its read replicas' ("<dpg- id>-ro-<name>", core.ReadReplicaID), whose own
+// its read replicas' ("<dpg- id>-ro-<key>", core.ReadReplicaID), whose own
 // lines a read by that id answers (w6/m1158).
 func isPostgresResource(resource string) bool {
 	if _, _, replica := core.SplitReadReplicaID(resource); replica {

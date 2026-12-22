@@ -43,13 +43,16 @@ import (
 //
 // Each named replica is a one-instance CNPG replica cluster
 // (appv1alpha1.ReadReplicaClusterName) that streams from the primary's -rw
-// Service, with a CNPG-managed Service "<db>-ro-<name>" on its designated
-// primary and, when the database is pooled, a CNPG Pooler "<db>-rp-<name>"
+// Service, with a CNPG-managed Service "<db>-ro-<key>" on its designated
+// primary and, when the database is pooled, a CNPG Pooler "<db>-rp-<key>"
 // sized like the primary's. So each replica has its own instance, URLs and
 // pool of max_connections - 10, as each Render replica does, and none is ever
 // the primary's failover target: the primary Cluster holds only the HA
 // standby. Adding or removing a replica creates or deletes its own objects
-// and touches neither the primary Cluster nor another replica.
+// and touches neither the primary Cluster nor another replica. Every object
+// and status entry takes the replica's key
+// (appv1alpha1.DatabaseReadReplica.IDKey), so a rename, which changes only
+// its name, moves nothing (w6/m1160).
 const (
 	// labelReadReplicaOf marks a replica cluster and its Pooler with the
 	// Database they serve, so a removed replica's objects are found and
@@ -81,14 +84,14 @@ type readReplicaState struct {
 	// ready: every declared replica that should have an instance has a ready
 	// one (true when none should).
 	ready bool
-	// sync holds the evaluated replication state per replica name when
+	// sync holds the evaluated replication state per replica key when
 	// ReadReplicaSyncReader is wired.
 	sync map[string]readReplicaSyncState
 	// requeue is the soonest re-probe interval needed for read-replica sync
 	// monitoring; zero when no probing is scheduled.
 	requeue time.Duration
-	// pooledHosts names the replicas whose direct Service serves their
-	// PgBouncer on appv1alpha1.PoolerPort (reconcilePooledHost).
+	// pooledHosts holds the keys of the replicas whose direct Service serves
+	// their PgBouncer on appv1alpha1.PoolerPort (reconcilePooledHost).
 	pooledHosts map[string]bool
 }
 
@@ -119,15 +122,15 @@ func readReplicaSourceOf(db *appv1alpha1.Database, primary *unstructured.Unstruc
 	return src
 }
 
-// readReplicaPublicNames are the public SNI names a replica serves: its
-// direct host and, when pooled, its PgBouncer's.
-func readReplicaPublicNames(db *appv1alpha1.Database, domain, replica string) []string {
+// readReplicaPublicNames are the public SNI names the replica keyed key
+// serves: its direct host and, when pooled, its PgBouncer's.
+func readReplicaPublicNames(db *appv1alpha1.Database, domain, key string) []string {
 	if !db.Spec.Public || domain == "" {
 		return nil
 	}
-	names := []string{appv1alpha1.ReadReplicaServiceName(db.Name, replica) + "." + domain}
+	names := []string{appv1alpha1.ReadReplicaServiceName(db.Name, key) + "." + domain}
 	if db.Spec.Pooler {
-		names = append(names, appv1alpha1.ReadReplicaPoolerName(db.Name, replica)+"."+domain)
+		names = append(names, appv1alpha1.ReadReplicaPoolerName(db.Name, key)+"."+domain)
 	}
 	return names
 }
@@ -151,24 +154,25 @@ func readReplicaBasebackup(primary map[string]any) map[string]any {
 	return basebackup
 }
 
-// readReplicaClusterSpec is the CNPG Cluster .spec of one replica: a single
-// instance with the primary's image, plan, storage, shutdown timeout,
-// PostgreSQL settings and labels, cloned with pg_basebackup and streaming from
-// the primary's -rw Service as streaming_replica, with the primary's
-// replication client certificate, verifying the primary's server CA (CNPG's
-// own replication uses verify-ca: database_public_tls.go).
+// readReplicaClusterSpec is the CNPG Cluster .spec of the replica keyed key:
+// a single instance with the primary's image, plan, storage,
+// shutdown timeout, PostgreSQL settings and labels, cloned with
+// pg_basebackup and streaming from the primary's -rw Service as
+// streaming_replica, with the primary's replication client certificate,
+// verifying the primary's server CA (CNPG's own replication uses verify-ca:
+// database_public_tls.go).
 //
 // Its server certificate chains to the root clients already trust for the
 // primary: a public database's issued certificate, which names every replica
 // (databaseServerAltDNSNames), or else one CNPG signs with the primary's own
 // CA, the one bex-api serves (serverCACertificate), naming the replica's
 // public hosts. Its direct Service is CNPG's, on the designated primary.
-func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary map[string]any, publicNames []string) map[string]any {
+func readReplicaClusterSpec(db *appv1alpha1.Database, key string, primary map[string]any, publicNames []string) map[string]any {
 	certificates, serverCA := readReplicaCertificates(db, primary, publicNames)
 	replication := db.Name + "-replication"
 	connection := libpqParameters(clusterServiceHost(db), "streaming_replica", "postgres", "verify-ca")
 	// The external replica's sender reports this name in pg_stat_replication.
-	connection["application_name"] = appv1alpha1.ReadReplicaClusterName(db.Name, replica)
+	connection["application_name"] = appv1alpha1.ReadReplicaClusterName(db.Name, key)
 	spec := map[string]any{
 		"instances": int64(1),
 		// One instance: no disruption budget, and a readiness check load
@@ -197,7 +201,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 				},
 			}},
 		}},
-		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, replica), db.Spec.Pooler)},
+		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, key), db.Spec.Pooler)},
 	}
 	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring", "smartShutdownTimeout"} {
 		if value, ok := primary[key]; ok {
@@ -206,7 +210,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 	}
 	// A replica's agent reports under the replica's own id (w6/m1097).
 	if annotations, ok, _ := unstructured.NestedMap(spec, "inheritedMetadata", "annotations"); ok && annotations[appv1alpha1.AnnotationDatadogDatabaseID] != nil {
-		annotations[appv1alpha1.AnnotationDatadogDatabaseID] = appv1alpha1.ReadReplicaID(db.Name, replica)
+		annotations[appv1alpha1.AnnotationDatadogDatabaseID] = appv1alpha1.ReadReplicaID(db.Name, key)
 		_ = unstructured.SetNestedMap(spec, annotations, "inheritedMetadata", "annotations")
 	}
 	// A hot standby needs the primary's settings: max_connections and its
@@ -276,9 +280,9 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 	if state.provisioned {
 		src := readReplicaSourceOf(db, primary)
 		src.workersBefore = primaryWorkers
-		previousByName := make(map[string]*appv1alpha1.DatabaseReadReplicaStatus, len(db.Status.ReadReplicaStatuses))
+		previousByKey := make(map[string]*appv1alpha1.DatabaseReadReplicaStatus, len(db.Status.ReadReplicaStatuses))
 		for i := range db.Status.ReadReplicaStatuses {
-			previousByName[db.Status.ReadReplicaStatuses[i].Name] = &db.Status.ReadReplicaStatuses[i]
+			previousByKey[db.Status.ReadReplicaStatuses[i].Name] = &db.Status.ReadReplicaStatuses[i]
 		}
 		if r.ReadReplicaSyncReader != nil {
 			state.sync = make(map[string]readReplicaSyncState, len(db.Spec.ReadReplicas))
@@ -286,36 +290,37 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 		// A public database's replicas serve the primary's one certificate.
 		digests := map[string]string{}
 		for _, replica := range db.Spec.ReadReplicas {
+			key := replica.IDKey()
 			cluster, ready, preloadHeld, err := r.reconcileReadReplicaCluster(ctx, db, replica, src)
 			if err != nil {
-				return state, fmt.Errorf("read replica %q: %w", replica.Name, err)
+				return state, fmt.Errorf("read replica %q: %w", key, err)
 			}
 			clusters[cluster.GetName()] = true
 			state.ready = state.ready && ready
 			state.requeue = soonerRequeue(state.requeue, preloadRequeue(preloadHeld))
 			if r.ReadReplicaSyncReader != nil {
 				syncState, req := evaluateReadReplicaSync(
-					ctx, db.Name, replica.Name,
-					previousByName[replica.Name],
+					ctx, db.Name, key,
+					previousByKey[key],
 					db.Spec.Suspended, src.settled, ready,
 					r.databaseNow(), r.readReplicaStaleThreshold(),
 					func() (ReadReplicaSyncSample, error) {
-						return r.ReadReplicaSyncReader(ctx, db, replica.Name, cluster)
+						return r.ReadReplicaSyncReader(ctx, db, key, cluster)
 					},
 				)
-				state.sync[replica.Name] = syncState
+				state.sync[key] = syncState
 				state.requeue = soonerRequeue(state.requeue, req)
 			}
-			service := appv1alpha1.ReadReplicaServiceName(db.Name, replica.Name)
+			service := appv1alpha1.ReadReplicaServiceName(db.Name, key)
 			if !db.Spec.Pooler {
-				if previous := previousByName[replica.Name]; previous != nil && previous.PoolerHost != "" {
+				if previous := previousByKey[key]; previous != nil && previous.PoolerHost != "" {
 					if err := r.removePooledHost(ctx, db, service); err != nil {
-						return state, fmt.Errorf("read replica %q: remove PgBouncer from its host: %w", replica.Name, err)
+						return state, fmt.Errorf("read replica %q: remove PgBouncer from its host: %w", key, err)
 					}
 				}
 				continue
 			}
-			name := appv1alpha1.ReadReplicaPoolerName(db.Name, replica.Name)
+			name := appv1alpha1.ReadReplicaPoolerName(db.Name, key)
 			poolers[name] = true
 			if cluster.GetResourceVersion() == "" {
 				continue // not cloned yet: its PgBouncer follows it
@@ -324,22 +329,22 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 			digest, read := digests[served]
 			if !read {
 				if digest, err = r.servedCertificateDigest(ctx, db.Namespace, cluster); err != nil {
-					return state, fmt.Errorf("read replica %q: read served certificate: %w", replica.Name, err)
+					return state, fmt.Errorf("read replica %q: read served certificate: %w", key, err)
 				}
 				digests[served] = digest
 			}
 			if err := r.upsertPooler(ctx, db, cluster, name, plan, digest, map[string]string{labelReadReplicaOf: db.Name}); err != nil {
-				return state, fmt.Errorf("read replica %q: pooler: %w", replica.Name, err)
+				return state, fmt.Errorf("read replica %q: pooler: %w", key, err)
 			}
 			onHost, err := r.reconcilePooledHost(ctx, db, cluster.GetName(), service, name)
 			if err != nil {
-				return state, fmt.Errorf("read replica %q: serve PgBouncer on its host: %w", replica.Name, err)
+				return state, fmt.Errorf("read replica %q: serve PgBouncer on its host: %w", key, err)
 			}
 			if onHost {
 				if state.pooledHosts == nil {
 					state.pooledHosts = map[string]bool{}
 				}
-				state.pooledHosts[replica.Name] = true
+				state.pooledHosts[key] = true
 			}
 		}
 	}
@@ -394,7 +399,7 @@ func effectiveReplicaRestartedAt(primaryAt, replicaAt string) string {
 func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica appv1alpha1.DatabaseReadReplica, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
 	cluster = &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
-	cluster.SetName(appv1alpha1.ReadReplicaClusterName(db.Name, replica.Name))
+	cluster.SetName(appv1alpha1.ReadReplicaClusterName(db.Name, replica.IDKey()))
 	cluster.SetNamespace(db.Namespace)
 	exists := true
 	if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); apierrors.IsNotFound(err) {
@@ -416,7 +421,7 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 	server := tiers.Postgres.Resolve(db.Spec.Plan).ServerMaxConnections()
 	restartedAt := effectiveReplicaRestartedAt(db.Spec.RestartedAt, replica.RestartedAt)
 	if src.settled {
-		spec := readReplicaClusterSpec(db, replica.Name, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))
+		spec := readReplicaClusterSpec(db, replica.IDKey(), src.spec, readReplicaPublicNames(db, r.DBDomain, replica.IDKey()))
 		restarts := clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt)
 		replicaServerConnections(cluster, spec, server, restarts)
 		replicaWorkerProcesses(cluster, spec, src.workersBefore, restarts)
@@ -439,7 +444,7 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 			// plan's figure its primary resumes on.
 			replicaServerConnections(cluster, spec, server, true)
 		}
-		withdrawReplicaPublicTLS(db, spec, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))
+		withdrawReplicaPublicTLS(db, spec, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.IDKey()))
 	}
 	setLifecycleAnnotations(cluster, db.Spec.Suspended, restartedAt)
 	cluster.SetLabels(withEntry(cluster.GetLabels(), labelReadReplicaOf, db.Name))

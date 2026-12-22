@@ -45,10 +45,8 @@ const ALLOWED: Record<string, string> = {
     READ,
   "features/databases/hooks/use-create-database.ts: toast.error(t(reservedRoleMessageKey[by],{name}))":
     DEDICATED,
-  'features/databases/hooks/use-rename-database.ts: toast.error(t("databases.nameConflict"))':
-    DEDICATED,
-  'features/databases/hooks/use-rename-database.ts: toast.error(t("databases.nameInvalid"))':
-    DEDICATED,
+  "features/databases/hooks/use-rename-database.ts: toast.error(message)":
+    "message is the conflict's or an invalid name's own copy, else mutationErrorMessage(err, …), shared with a replica's inline error",
   'features/keyvalue/hooks/use-rename-key-value.ts: toast.error(t("keyvalue.nameConflict"))':
     DEDICATED,
   'features/keyvalue/hooks/use-rename-key-value.ts: toast.error(t("keyvalue.nameInvalid"))':

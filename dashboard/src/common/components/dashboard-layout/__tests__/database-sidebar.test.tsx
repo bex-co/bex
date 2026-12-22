@@ -170,7 +170,9 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
       '[data-skeleton-region="resource-sidebar-title"]',
     );
     expect(titleSlot).toBeInTheDocument();
-    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
   });
 
   it("hides the database nav (not the back link) and stops showing the skeleton for a database the caller can't see", async () => {
@@ -182,7 +184,9 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Info" })).toBeNull();
     expect(
-      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+      container.querySelector(
+        '[data-skeleton-region="resource-sidebar-title"]',
+      ),
     ).toBeNull();
     expect(screen.getByText("dpg-1")).toBeInTheDocument();
   });
@@ -222,6 +226,10 @@ describe("DatabaseSidebar for a read replica (w6/m1158)", () => {
     [`/databases/${REPLICA}/logs`, ["Logs"]],
     [`/databases/${REPLICA}/metrics`, ["Metrics"]],
     [`/databases/${REPLICA}/recovery`, []],
+    // Render draws both pages for a replica with no entry of their own
+    // (w6/m1160).
+    [`/databases/${REPLICA}/apps`, []],
+    [`/databases/${REPLICA}/version-upgrade`, []],
   ])("highlights %s's open page", async (path, open) => {
     databaseState.database = {
       id: REPLICA,
@@ -230,6 +238,7 @@ describe("DatabaseSidebar for a read replica (w6/m1158)", () => {
     renderAt(path);
     await screen.findByRole("link", { name: "Info" });
     expect(activeNames()).toEqual(open);
+    expect(linkNames()).toEqual(["Dashboard", "Info", "Logs", "Metrics"]);
   });
 });
 

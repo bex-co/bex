@@ -111,9 +111,21 @@ type DatabaseSpec struct {
 	WorkspaceIPAllowList   []string              `json:"workspaceIPAllowList,omitempty"`
 }
 
-// DatabaseReadReplica is one named read replica, routed under its own labels.
+// DatabaseReadReplica is one named read replica, routed under its own labels:
+// those of its key, or of its name when it has none (v1alpha1's IDKey,
+// w6/m1160), so a renamed replica keeps its hosts.
 type DatabaseReadReplica struct {
 	Name string `json:"name"`
+	Key  string `json:"key,omitempty"`
+}
+
+// IDKey is v1alpha1.DatabaseReadReplica.IDKey: the key the replica's labels
+// and metering id take.
+func (r DatabaseReadReplica) IDKey() string {
+	if r.Key != "" {
+		return r.Key
+	}
+	return r.Name
 }
 
 // DatabaseList is the list the Database watch reads.
@@ -124,26 +136,26 @@ type DatabaseList struct {
 }
 
 // ReadReplicaID is the id pg-sni-proxy meters a replica's egress under, both
-// of its hosts' (w6/261): its public id "<db>-ro-<name>",
+// of its hosts' (w6/261): its public id "<db>-ro-<key>",
 // v1alpha1.ReadReplicaID, which TestTheReplicaLabelsAreTheOperators pins.
 // bex-api reads the replica's bandwidth by it, and its Postgres's by its own
 // id and every replica's.
-func ReadReplicaID(db, replica string) string {
-	return db + "-ro-" + replica
+func ReadReplicaID(db, key string) string {
+	return db + "-ro-" + key
 }
 
 // ReadReplicaServiceName is the public SNI label of a replica's instance,
-// "<db>-ro-<name>", and the Service it routes to: the operator's
+// "<db>-ro-<key>", and the Service it routes to: the operator's
 // v1alpha1.ReadReplicaServiceName, which TestTheReplicaLabelsAreTheOperators
 // pins.
-func ReadReplicaServiceName(db, replica string) string {
-	return readReplicaLabel(db, "ro", replica)
+func ReadReplicaServiceName(db, key string) string {
+	return readReplicaLabel(db, "ro", key)
 }
 
 // ReadReplicaPoolerName is the public SNI label of a replica's PgBouncer,
-// "<db>-rp-<name>", and its Service: v1alpha1.ReadReplicaPoolerName.
-func ReadReplicaPoolerName(db, replica string) string {
-	return readReplicaLabel(db, "rp", replica)
+// "<db>-rp-<key>", and its Service: v1alpha1.ReadReplicaPoolerName.
+func ReadReplicaPoolerName(db, key string) string {
+	return readReplicaLabel(db, "rp", key)
 }
 
 // readReplicaLabel is "<db>-<kind>-<name>", or the first 10 hex of the name's

@@ -1990,6 +1990,16 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Enter a name of up to 100 characters, without line breaks or control characters.",
     description: "Database rename validation message",
   },
+  "databases.replicaNameDescription": {
+    message: "A unique name for your database.",
+    description:
+      "Render's helper under a read replica's Name on its Info (w6/m1160)",
+  },
+  "databases.replicaNameConflict": {
+    message: "A read replica with that name already exists on this Postgres.",
+    description:
+      "Inline error when a read replica rename collides with another replica of the same Postgres",
+  },
   // --- Insights panel (w2/m25) ---
   "databases.insightsTitle": {
     message: "Insights",

@@ -285,7 +285,7 @@ func (s *Service) remove(ctx context.Context, ws, resourceID, what string) error
 
 // resolveResource finds the workspace and canonical id of a service, cron job,
 // Postgres, Postgres read replica or Key Value named by id, authorizing
-// relation on it. A read replica (`<dpg- id>-ro-<name>`, core.ReadReplicaID)
+// relation on it. A read replica (`<dpg- id>-ro-<key>`, core.ReadReplicaID)
 // is authorized as its Postgres, which owns it, and keeps its own id, as
 // Render's Terraform provider reads and writes each replica's override by
 // the replica's id.
@@ -558,7 +558,7 @@ func (s *Service) workspaceResources(ctx context.Context, ws string) (map[string
 		name := cmp.Or(d.Spec.Name, d.Name)
 		out[d.Name] = Resource{ID: d.Name, Name: name, Type: ResourcePostgres}
 		for _, r := range d.Spec.ReadReplicas {
-			id := core.ReadReplicaID(d.Name, r.Name)
+			id := core.ReadReplicaID(d.Name, r.IDKey())
 			out[id] = Resource{ID: id, Name: name + "-" + r.Name, Type: ResourcePostgres}
 		}
 	}

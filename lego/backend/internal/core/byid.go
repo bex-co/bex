@@ -221,7 +221,7 @@ func (b *Base) HasViewableServiceByName(ctx context.Context, name string) (bool,
 }
 
 // DatabaseWorkspace is ServiceWorkspace for the Postgres whose id (its CR
-// name) is id, or whose read replica id is "<primary>-ro-<name>" when that
+// name) is id, or whose read replica id is "<primary>-ro-<key>" when that
 // replica is declared on the primary's spec (w5/m1055).
 func (b *Base) DatabaseWorkspace(ctx context.Context, id string) (string, error) {
 	if b == nil || b.Client == nil {

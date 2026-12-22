@@ -23,7 +23,7 @@ vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
 }));
 vi.mock("@/features/databases/components/database-name-row", () => ({
   DatabaseNameRow: ({ database }: { database: { name: string } }) => (
-    <div>{database.name}</div>
+    <div data-testid="name-row">{database.name}</div>
   ),
 }));
 vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
@@ -87,7 +87,7 @@ function renderCard(database: DatabaseDetailView) {
 describe("DatabaseMetadataCard", () => {
   // w6/m1158: a read replica's General is Render's for a replica: Primary in
   // place of Read Replicas, no Datadog API Key, its plan on the Postgres
-  // Instance card, and its name a fact, since it is part of its id.
+  // Instance card, and its Name edited as a primary's is (w6/m1160).
   it("draws a read replica's General with its Primary", () => {
     render(
       <DatabaseMetadataCard
@@ -104,7 +104,8 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.getByTestId("primary")).toHaveTextContent(
       "orders:dpg-orders",
     );
-    expect(screen.getByText("reports")).toBeInTheDocument();
+    expect(screen.getByTestId("name-row")).toHaveTextContent("reports");
+    expect(screen.getAllByText("reports")).toHaveLength(1);
     expect(screen.getByTestId("connection-pool")).toBeInTheDocument();
     for (const absent of ["read-replicas", "datadog"]) {
       expect(screen.queryByTestId(absent)).not.toBeInTheDocument();

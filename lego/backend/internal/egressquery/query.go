@@ -167,7 +167,7 @@ func Datastore(resourceID, kind string, public bool) []Spec {
 }
 
 // postgresMatcher selects a read replica's series by its id, and a
-// Postgres's own series with every replica's: "<id>" and "<id>-ro-<name>". A
+// Postgres's own series with every replica's: "<id>" and "<id>-ro-<key>". A
 // dpg- id holds no "-ro-" of its own, so the pattern matches no other
 // Postgres.
 func postgresMatcher(resourceID string) string {
