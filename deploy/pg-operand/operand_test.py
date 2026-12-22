@@ -280,5 +280,92 @@ class DuckDBSQLPatchTests(unittest.TestCase):
                     self.assertEqual(check.returncode, 0, f"guard missed regression: {bad!r}")
 
 
+class PostgisSpatialRefSysChunkTests(unittest.TestCase):
+    """postgis-srs-chunks.awk splits PostGIS's one spatial_ref_sys INSERT and changes nothing else (w6/331)."""
+
+    HEADER = 'INSERT INTO "spatial_ref_sys" ("srid", "auth_name", "auth_srid", "srtext", "proj4text") VALUES'
+    CLAUSE = "ON CONFLICT (srid) DO NOTHING;"
+    BEFORE = ["CREATE TABLE spatial_ref_sys (srid integer PRIMARY KEY);", "-- SPATIAL_REF_SYS"]
+    AFTER = ["", "SELECT pg_catalog.pg_extension_config_dump('spatial_ref_sys', 'WHERE NOT (srid = 900913)');"]
+
+    @staticmethod
+    def row(srid):
+        # Upstream's rows carry commas and parentheses inside their strings.
+        return "(%d, 'EPSG', %d, 'PROJCS[\"Grid (%d), x\",UNIT[\"m\",1]]', '+proj=tmerc +units=m')" % (srid, srid, srid)
+
+    def script(self, count):
+        lines = self.BEFORE + [self.HEADER]
+        for srid in range(1, count + 1):
+            lines += ["--", "-- EPSG %d : Grid %d " % (srid, srid), "--", self.row(srid) + ("," if srid < count else "")]
+        return "\n".join(lines + [self.CLAUSE] + self.AFTER) + "\n"
+
+    def rewrite(self, text, rows=None):
+        command = ["awk"] + ([] if rows is None else ["-v", "rows=%s" % rows]) + ["-f", str(ROOT / "postgis-srs-chunks.awk")]
+        return subprocess.run(command, input=text, capture_output=True, text=True)
+
+    def statements(self, text):
+        """Each spatial_ref_sys INSERT's rows, and the lines outside every INSERT."""
+        statements, outside, rows = [], [], None
+        for line in text.splitlines():
+            if line == self.HEADER:
+                self.assertIsNone(rows, "an INSERT began inside another")
+                rows = []
+            elif rows is None:
+                outside.append(line)
+            elif line == self.CLAUSE:
+                self.assertTrue(rows, "an INSERT with no rows")
+                self.assertFalse(rows[-1].endswith(","), rows[-1])
+                self.assertTrue(all(r.endswith(",") for r in rows[:-1]), rows)
+                statements.append([r.rstrip(",") for r in rows])
+                rows = None
+            elif line.startswith("("):
+                rows.append(line)
+        self.assertIsNone(rows, "an INSERT does not end")
+        return statements, outside
+
+    def test_the_rows_go_into_statements_of_at_most_the_chunk_size_in_their_order(self):
+        for count, rows, sizes in ((7, 3, [3, 3, 1]), (6, 3, [3, 3]), (1, 3, [1]), (1001, None, [500, 500, 1])):
+            with self.subTest(count=count, rows=rows):
+                original = self.script(count)
+                result = self.rewrite(original, rows)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                got, outside = self.statements(result.stdout)
+                self.assertEqual([len(s) for s in got], sizes)
+                self.assertEqual([r for s in got for r in s], [self.row(srid) for srid in range(1, count + 1)])
+                # Every other line is as it was, the comments between rows included.
+                self.assertEqual(outside, self.BEFORE + self.AFTER)
+                self.assertEqual(result.stdout.count("\n-- EPSG "), count)
+
+    def test_a_script_without_the_insert_is_unchanged(self):
+        text = "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';\nINSERT INTO other VALUES\n(1),\n(2);\n"
+        result = self.rewrite(text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, text)
+
+    def test_a_layout_it_does_not_know_fails(self):
+        good = self.script(4)
+        for name, text, rows in (
+            ("a row over two lines", good.replace(self.row(2) + ",", self.row(2)[:20] + "\n" + self.row(2)[20:] + ","), 2),
+            ("another column list", good.replace('"proj4text") VALUES', '"proj4text", "extra") VALUES'), 2),
+            ("another clause", good.replace(self.CLAUSE, ";"), 2),
+            ("no clause", good.replace(self.CLAUSE + "\n", ""), 2),
+            ("a row after the last", good.replace(self.row(4) + "\n", self.row(4) + "\n" + self.row(5) + "\n"), 2),
+            ("a second INSERT", good + self.HEADER + "\n" + self.row(9) + "\n" + self.CLAUSE + "\n", 2),
+            ("a chunk size that is not a number", good, "x"),
+            ("a chunk size of zero", good, 0),
+        ):
+            with self.subTest(name):
+                result = self.rewrite(text, rows)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertTrue(result.stderr.strip(), "a refusal says why")
+
+    def test_the_image_rewrites_every_postgis_script_that_carries_it(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertIn("--mount=type=bind,source=postgis-srs-chunks.awk,target=/mnt/postgis-srs-chunks.awk", dockerfile)
+        self.assertIn('awk -f /mnt/postgis-srs-chunks.awk "$script"', dockerfile)
+        # A PostGIS that stops carrying the INSERT, or renames it, fails the build.
+        self.assertIn('test "$rewritten" -gt 0', dockerfile)
+
+
 if __name__ == "__main__":
     unittest.main()

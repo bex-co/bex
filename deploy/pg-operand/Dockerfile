@@ -81,7 +81,8 @@ ARG PGDG_PACKAGES
 # guarantee is structural, not just timescaledb.license.
 ARG TIMESCALE_PACKAGES=
 USER root
-RUN set -eu; \
+RUN --mount=type=bind,source=postgis-srs-chunks.awk,target=/mnt/postgis-srs-chunks.awk \
+  set -eu; \
   export DEBIAN_FRONTEND=noninteractive; \
   dpkg-query -W -f='${binary:Package}=${Version}\n' "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}" libpq5 | sort > /tmp/pg-base-versions; \
   cat /tmp/pg-base-versions; \
@@ -131,6 +132,22 @@ RUN set -eu; \
     sed -i -E '/^[[:space:]]*trusted[[:space:]]*=/d' "$control"; \
     if grep -Eq '^[[:space:]]*trusted' "$control"; then echo "TimescaleDB is still trusted" >&2; exit 1; fi; \
   fi; \
+  # PostGIS loads spatial_ref_sys's 8,500 rows in one 7.2 MB INSERT of its
+  # install, upgrade and unpackaged scripts, so CREATE EXTENSION postgis peaked
+  # at about 110 MB of backend memory, more than a 256 MiB Free plan can always
+  # spare: the gate's platform restore was OOM-killed there (w6/331).
+  # postgis-srs-chunks.awk splits it into 500-row INSERTs of the same rows
+  # (about 68 MB) and refuses a layout it does not know.
+  rewritten=0; \
+  for script in $(grep -l '^INSERT INTO "spatial_ref_sys"' "/usr/share/postgresql/${PG_MAJOR}/extension"/postgis--*.sql); do \
+    if [ -L "$script" ]; then continue; fi; \
+    awk -f /mnt/postgis-srs-chunks.awk "$script" > /tmp/postgis-chunked.sql; \
+    test "$(grep -c '^(' "$script")" = "$(grep -c '^(' /tmp/postgis-chunked.sql)"; \
+    cat /tmp/postgis-chunked.sql > "$script"; \
+    rewritten=$((rewritten + 1)); \
+  done; \
+  rm -f /tmp/postgis-chunked.sql; \
+  test "$rewritten" -gt 0; \
   # pgextwlist loads through local_preload_libraries, which only reads
   # $libdir/plugins.
   test -e "/usr/lib/postgresql/${PG_MAJOR}/lib/plugins/pgextwlist.so"; \
