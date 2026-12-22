@@ -852,11 +852,12 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.AgentMaxLiveSandboxesPerWorkspace = p.zeroableInt("BEX_AGENT_MAX_LIVE_SANDBOXES_PER_WORKSPACE", 5)
 	cfg.MaxBlueprintGroupings = p.zeroableInt("BEX_MAX_BLUEPRINT_GROUPINGS", 1000)
 	// Render's sandbox numbers (render.com/docs/sandboxes-limits, read
-	// 2026-11-10 and 2026-12-05) are targets, not capacity (ADR104 D7): 10
-	// groups per workspace and the plan's concurrent sandboxes per group
-	// (core.ConcurrentSandboxes: 100 on Hobby, 1,000 on Pro and higher; w22/039).
-	// Render has no cap across groups; BEX_SANDBOX_MAX_ACTIVE_PER_WORKSPACE is a
-	// platform ceiling that adds one, and is unset by default.
+	// 2026-11-10, 2026-12-05 and 2026-12-21) are targets, not capacity (ADR104
+	// D7): 10 groups per workspace and the plan's concurrent sandboxes per group
+	// (core.ConcurrentSandboxes: 100 on Hobby, 5,000 on Pro, 10,000 on Scale and
+	// Enterprise; w22/039, w41/002). Render has no cap across groups;
+	// BEX_SANDBOX_MAX_ACTIVE_PER_WORKSPACE is a platform ceiling that adds one,
+	// and is unset by default.
 	cfg.SandboxMaxGroupsPerWorkspace = p.zeroableInt("BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE", sandbox.RenderMaxSandboxGroups)
 	cfg.SandboxMaxGroupConcurrency = p.zeroableInt("BEX_SANDBOX_MAX_GROUP_CONCURRENCY", sandbox.RenderMaxGroupConcurrency)
 	cfg.SandboxMaxActivePerWorkspace = p.zeroableInt("BEX_SANDBOX_MAX_ACTIVE_PER_WORKSPACE", 0)

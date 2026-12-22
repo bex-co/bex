@@ -283,7 +283,7 @@ func TestUpdateGroupExistenceFirstNoOpAuditAndAtomicityPG(t *testing.T) {
 		t.Fatalf("refused missing-group updates emitted allowed audit rows: %v", got)
 	}
 
-	// 2. No-op rename, no-op limit (1000 -> 1000), and ceiling-clamped no-op limit (99999 -> 1000)
+	// 2. No-op rename, no-op limit (10000 -> 10000), and ceiling-clamped no-op limit (99999 -> 10000)
 	//    preserve updatedAt and emit zero sandbox.UpdateGroup audit rows across GraphQL, MCP, and REST.
 	beforeRow, err := f.st.SandboxGroup(context.Background(), f.ws, alpha.ID)
 	if err != nil {
@@ -292,19 +292,19 @@ func TestUpdateGroupExistenceFirstNoOpAuditAndAtomicityPG(t *testing.T) {
 	if _, code := f.query(t, ctx, renderRenameGroup, map[string]any{"id": alpha.ID, "name": "alpha"}); code != "" {
 		t.Fatalf("GraphQL no-op rename = %s", code)
 	}
-	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 1000) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 10000) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
 		t.Fatalf("GraphQL no-op limit = %s", code)
 	}
 	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 99999) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
 		t.Fatalf("GraphQL clamped no-op limit = %s", code)
 	}
-	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": alpha.ID, "concurrencyLimit": 1000}); out.Code != "" {
+	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": alpha.ID, "concurrencyLimit": RenderMaxGroupConcurrency}); out.Code != "" {
 		t.Fatalf("MCP no-op limit = %s", out.Code)
 	}
 	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": alpha.ID, "concurrencyLimit": 99999}); out.Code != "" {
 		t.Fatalf("MCP clamped no-op limit = %s", out.Code)
 	}
-	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+alpha.ID, `{"concurrencyLimit":1000}`); code != http.StatusOK {
+	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+alpha.ID, `{"concurrencyLimit":10000}`); code != http.StatusOK {
 		t.Fatalf("REST no-op limit = %d %s", code, body)
 	}
 	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+alpha.ID, `{"concurrencyLimit":99999}`); code != http.StatusOK {

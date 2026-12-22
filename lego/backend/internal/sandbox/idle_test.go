@@ -311,7 +311,7 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		for _, id := range slices.Sorted(maps.Keys(f.boxes)) {
 			out = append(out, f.view(id, f.boxes[id]))
 		}
-		// More than one page (a workspace at Pro's 1,000 sandboxes) is answered
+		// More than one page (a group at Pro's 5,000 sandboxes) is answered
 		// in OpenSandbox's paged shape, which the client needs to read it all.
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		size, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))

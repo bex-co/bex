@@ -255,14 +255,14 @@ func pitrRetentionDays(plan string) int64 {
 	return int64(core.PITRRetention(plan) / (24 * time.Hour))
 }
 
+// concurrentSandboxes is a group's number on plan. The cell's first number is
+// Render's default; its "Some new workspaces start at 1,000" is Render's
+// discretion, which bex does not apply (core.concurrentSandboxes).
+func concurrentSandboxes(plan string) int64 { return int64(core.ConcurrentSandboxes(plan)) }
+
 // The board item a followUp names for rows bex does not apply yet, filed by
 // w7/m429 t005.
 const followUpHIPAALinks = "w7/071 (HIPAA-enabled workspaces and AWS private links have no recorded disposition)"
-
-// Render raised its per-group sandbox concurrency (render.com/pricing and
-// render.com/docs/sandboxes-limits, read 2026-12-21: 5,000 on Pro, 10,000 on
-// Scale); core.ConcurrentSandboxes still holds both to 1,000 (w41/m1/t005).
-const followUpSandboxConcurrency = "w41/002 (core.ConcurrentSandboxes: 1,000 per group on Pro and Scale, Render 5,000 and 10,000)"
 
 // The ADR018 row and board item a gap names for Render's compliance documents,
 // which Render's dashboard serves on its Compliance and Documents page (w4/746).
@@ -295,7 +295,7 @@ var planDispositions = map[string]planDisposition{
 	"pricing: New compute per minute":                 nonGoal("DO_NOT_DO: Workflows & tasks"),
 	"pricing: Run state retention":                    nonGoal("DO_NOT_DO: Workflows & tasks"),
 	"pricing: Sandboxes":                              same("ADR104"),
-	"pricing: Default concurrent sandboxes per group": followUp(followUpSandboxConcurrency),
+	"pricing: Default concurrent sandboxes per group": numbered("limit", "core.ConcurrentSandboxes (w41/002)", leadingNumber, concurrentSandboxes),
 	"pricing: Maximum session length":                 same("ADR104"),
 	"pricing: Snapshot storage":                       same("ADR030 §15"),
 	"pricing: Service scaling":                        same("ADR018 Scaling"),

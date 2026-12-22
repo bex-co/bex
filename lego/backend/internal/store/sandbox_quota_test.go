@@ -30,13 +30,13 @@ import (
 var everyPlan = []string{PlanHobby, "", PlanPro, PlanScale, PlanEnterprise}
 
 // A workspace's sandbox namespace holds its plan's concurrent sandboxes (100
-// on Hobby, 1,000 on Pro and higher) in each of Render's 10 groups, since
-// Render counts them per group (w22/039), of the largest sandbox pod on every
-// key the quota charges, on top of the plan's own budget, which stays for the
-// agent-session sandboxes the count leaves out. Before w7/076 it carried the
-// plan's budget alone: 264Gi of memory limits held 66 `1c-2g` pods at the
-// 4Gi their init container charges, so a create the plan admitted failed
-// after the pod-ready wait.
+// on Hobby, 5,000 on Pro, 10,000 on Scale and Enterprise; w41/002) in each of
+// Render's 10 groups, since Render counts them per group (w22/039), of the
+// largest sandbox pod on every key the quota charges, on top of the plan's own
+// budget, which stays for the agent-session sandboxes the count leaves out.
+// Before w7/076 it carried the plan's budget alone: 264Gi of memory limits
+// held 66 `1c-2g` pods at the 4Gi their init container charges, so a create
+// the plan admitted failed after the pod-ready wait.
 func TestSandboxQuotaHoldsThePlansConcurrentSandboxes(t *testing.T) {
 	for _, plan := range everyPlan {
 		sandbox, budget := quotaForRegime(plan, RegimeSandbox), quotaForPlan(plan)

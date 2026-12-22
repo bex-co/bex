@@ -844,15 +844,16 @@ func SandboxPodQuotaMax() corev1.ResourceList {
 // sandboxQuotaRoom is the room a workspace's sandbox namespace gets on top of
 // its plan's quota: as many sandboxes as its groups may hold at once, Render's
 // 10 groups (core.SandboxGroupsPerWorkspace) at its plan's per-group number
-// (core.ConcurrentSandboxes: 100 on Hobby, 1,000 on Pro and higher; w22/039),
-// at SandboxPodQuotaMax each. Render caps sandboxes by count alone, and
-// bex-api's admission enforces that count with a coded 429, so the quota must
-// not refuse a pod first: it did at 66 `1c-2g` sandboxes on every plan, whose
-// pods charge 4Gi of memory limits through the init container's default, and
-// the create then failed after the pod-ready wait (w7/076). The plan's own
-// budget stays under the room and holds the agent-session sandboxes, which the
-// count does not include. A BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE above
-// Render's 10 can let the quota bind first.
+// (core.ConcurrentSandboxes: 100 on Hobby, 5,000 on Pro, 10,000 on Scale and
+// Enterprise; w22/039, w41/002), at SandboxPodQuotaMax each. Render caps
+// sandboxes by count alone, and bex-api's admission enforces that count with a
+// coded 429, so the quota must not refuse a pod first: it did at 66 `1c-2g`
+// sandboxes on every plan, whose pods charge 4Gi of memory limits through the
+// init container's default, and the create then failed after the pod-ready
+// wait (w7/076). The plan's own budget stays under the room and holds the
+// agent-session sandboxes, which the count does not include. A
+// BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE above Render's 10 can let the quota bind
+// first.
 //
 // This is a ceiling, not capacity: the sandbox node pool bounds what runs,
 // and its size is a separate decision (ADR104 § Numbers are targets, not

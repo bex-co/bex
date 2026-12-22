@@ -11,7 +11,7 @@
 # state retention" ($0.25 per GB on every plan). Re-read 2026-12-21 (w41/m1):
 # "Default concurrent sandboxes" (100; 1,000 up to 5,000 on request; 1,000 up
 # to 10,000 on request) is "Default concurrent sandboxes per group" (100; 5,000;
-# 10,000; some new workspaces start at 1,000), a follow-up filed as w41/002.
+# 10,000; some new workspaces start at 1,000), bex's numbers since w41/002.
 # Captured in full in
 # docs/render-artifacts/pricing.md; the guard is plan_table_test.go (w7/m429).
 # scripts/render-pricing-drift.sh re-reads the page every week and fails on any

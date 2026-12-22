@@ -752,15 +752,16 @@ func TestWorkspaceCapSpansGroups(t *testing.T) {
 	}
 }
 
-// w22/039: the plan's number caps each group, not the workspace's total, as
-// Render's does: render.com/docs/sandboxes-limits (read 2026-12-05) gives
-// "Concurrent sandboxes per sandbox group. Default: 1,000 for Pro workspaces
-// and above, 100 for Hobby workspaces" and answers 429 "while a group is at or
-// above its concurrency limit". So a Hobby workspace whose default group holds
-// 100 still starts sandboxes in its second group, where the workspace total
-// bex counted before (w7/069) refused the 101st. The number is read from the
-// workspace's stored plan at each admission and each read, caps a group's own
-// limit without rewriting it, and a plan that cannot be read admits nothing.
+// w22/039, w41/002: the plan's number caps each group, not the workspace's
+// total, as Render's does: render.com/docs/sandboxes-limits § Sandbox
+// concurrency limits (read 2026-12-21) gives 100 per group on Hobby, 5,000 on
+// Pro and 10,000 on Scale, and answers 429 "while a group is at or above its
+// concurrency limit". So a Hobby workspace whose default group holds 100 still
+// starts sandboxes in its second group, where the workspace total bex counted
+// before (w7/069) refused the 101st, and a Pro group's 5,000th sandbox starts
+// where its 5,001st answers 429. The number is read from the workspace's stored
+// plan at each admission and each read, caps a group's own limit without
+// rewriting it, and a plan that cannot be read admits nothing.
 func TestGroupCapFollowsThePlan(t *testing.T) {
 	f := newGroupFixture(t)
 	f.svc.Base.Plans = f.st            // the fixture's workspace is on Hobby
@@ -816,7 +817,7 @@ func TestGroupCapFollowsThePlan(t *testing.T) {
 		t.Fatalf("a Hobby group's limit set to 500 = %d, want %d", got.ConcurrencyLimit, hobby)
 	}
 
-	// The same workspace on Pro: the default group has room up to 1,000, and
+	// The same workspace on Pro: the default group has room up to 5,000, and
 	// the 500 set on Hobby takes effect without being set again.
 	plan := store.PlanPro
 	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })
@@ -827,7 +828,7 @@ func TestGroupCapFollowsThePlan(t *testing.T) {
 	fill(pro - hobby - 1)
 	f.mustCreate(t, def.ID)
 	refusedAt(t, def, pro)
-	f.mustCreate(t, g.ID) // the workspace holds more than 1,000
+	f.mustCreate(t, g.ID) // the workspace holds more than 5,000
 
 	// Render has no total across groups; a platform ceiling adds one, and
 	// only then does the workspace refuse.
@@ -933,13 +934,13 @@ func TestGroupValidators(t *testing.T) {
 			t.Errorf("name %q = %v, want %s", name, err, CodeSandboxGroupNameInvalid)
 		}
 	}
-	svc := &Service{MaxGroupConcurrency: 1000}
-	if svc.clampLimit(5000) != 1000 || svc.clampLimit(7) != 7 || svc.newGroupLimit() != 1000 {
-		t.Error("clamp or default limit is wrong with a ceiling of 1000")
+	svc := &Service{MaxGroupConcurrency: RenderMaxGroupConcurrency}
+	if svc.clampLimit(50000) != 10000 || svc.clampLimit(7) != 7 || svc.newGroupLimit() != 10000 {
+		t.Error("clamp or default limit is wrong with Render's ceiling of 10,000")
 	}
 	low := &Service{MaxGroupConcurrency: 50}
 	if low.newGroupLimit() != 50 || low.clampLimit(1000) != 50 || low.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: 400}, 1000) != 50 {
-		t.Error("a ceiling below Render's 1,000 must cap the default, a requested value and a stored one")
+		t.Error("a ceiling below Render's 10,000 must cap the default, a requested value and a stored one")
 	}
 	// w22/039: the plan's per-group number caps a stored limit above it, and a
 	// stored limit below it stands.
@@ -948,6 +949,33 @@ func TestGroupValidators(t *testing.T) {
 	}
 	if (&Service{}).clampLimit(1<<40) != 1<<31-1 {
 		t.Error("with no ceiling a limit must still fit the column")
+	}
+}
+
+// w41/002: under the default ceiling a new group is held to its plan's number,
+// Render's "Default concurrent sandboxes per group" (render.com/pricing, read
+// 2026-12-21): 100 on Hobby, 5,000 on Pro, 10,000 on Scale, and Scale's on
+// Enterprise, whose cell is "Custom". A ceiling an operator lowers still wins.
+func TestGroupCapIsThePlansPerGroupNumber(t *testing.T) {
+	ctx := context.Background()
+	for plan, want := range map[string]int{
+		store.PlanHobby: 100, store.PlanPro: 5000, store.PlanScale: 10000, store.PlanEnterprise: 10000,
+	} {
+		svc := &Service{
+			Base:                &core.Base{Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })},
+			MaxGroupConcurrency: RenderMaxGroupConcurrency,
+		}
+		groupCap, err := svc.groupCap(ctx, "tea-a")
+		if err != nil || groupCap != want {
+			t.Errorf("groupCap on %s = %d, %v; want %d", plan, groupCap, err, want)
+		}
+		if got := svc.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: svc.newGroupLimit()}, groupCap); got != want {
+			t.Errorf("a new group on %s reads %d, want %d", plan, got, want)
+		}
+		svc.MaxGroupConcurrency = 1000
+		if groupCap, _ := svc.groupCap(ctx, "tea-a"); groupCap != min(want, 1000) {
+			t.Errorf("groupCap on %s under a 1,000 ceiling = %d, want %d", plan, groupCap, min(want, 1000))
+		}
 	}
 }
 
@@ -1091,8 +1119,8 @@ func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 	betaID := "sbg-" + strings.Repeat("b", 20)
 	missingID := "sbg-" + strings.Repeat("c", 20)
 	st := &unitGroupStore{groups: map[string]store.SandboxGroup{
-		alphaID: {ID: alphaID, WorkspaceID: ws, Name: "alpha", Region: "oregon", ConcurrencyLimit: 1000, IsDefault: true, CreatedAt: now, UpdatedAt: now},
-		betaID:  {ID: betaID, WorkspaceID: ws, Name: "beta", Region: "oregon", ConcurrencyLimit: 1000, CreatedAt: now, UpdatedAt: now},
+		alphaID: {ID: alphaID, WorkspaceID: ws, Name: "alpha", Region: "oregon", ConcurrencyLimit: RenderMaxGroupConcurrency, IsDefault: true, CreatedAt: now, UpdatedAt: now},
+		betaID:  {ID: betaID, WorkspaceID: ws, Name: "beta", Region: "oregon", ConcurrencyLimit: RenderMaxGroupConcurrency, CreatedAt: now, UpdatedAt: now},
 	}}
 	audit := &credAuditSpy{}
 	svc := &Service{
@@ -1146,7 +1174,7 @@ func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 
 	// No-op rename, no-op limit, clamped no-op limit, no-op SetDefaultGroup, no-op SetGroupEnvironment.
 	sameName := "alpha"
-	sameLimit, overLimit := 1000, 99999
+	sameLimit, overLimit := RenderMaxGroupConcurrency, 99999
 	if g, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{Name: &sameName}); err != nil || !g.UpdatedAt.Equal(now) {
 		t.Fatalf("no-op rename = (%+v, %v)", g, err)
 	}
@@ -1172,7 +1200,7 @@ func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
 	if _, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{Name: &takenName, ConcurrencyLimit: &newLim}); !errors.Is(err, core.ErrConflict) || !hasCode(err, CodeSandboxGroupNameTaken) {
 		t.Fatalf("colliding combined update = %v, want 409 %s", err, CodeSandboxGroupNameTaken)
 	}
-	if st.groups[alphaID].ConcurrencyLimit != 1000 || !st.groups[alphaID].UpdatedAt.Equal(now) {
+	if st.groups[alphaID].ConcurrencyLimit != RenderMaxGroupConcurrency || !st.groups[alphaID].UpdatedAt.Equal(now) {
 		t.Fatalf("colliding update mutated alpha: %+v", st.groups[alphaID])
 	}
 	if got := allowed(); len(got) != 0 {

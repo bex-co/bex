@@ -285,24 +285,30 @@ func IncludedCustomDomains(plan string) (n int, unlimited bool) {
 }
 
 // concurrentSandboxes is how many sandboxes each sandbox group of a workspace
-// on each plan may have active at once (w7/069, w22/039): render.com/pricing's
-// "Default concurrent sandboxes" row (read 2026-11-16 and 2026-12-05: 100 on
-// Hobby, 1,000 on Pro and Scale, custom on Enterprise), which
-// render.com/docs/sandboxes-limits (read 2026-12-05) gives per group:
-// "Concurrent sandboxes per sandbox group. Default: 1,000 for Pro workspaces
-// and above, 100 for Hobby workspaces", and § Concurrency per group answers
-// 429 only "while a group is at or above its concurrency limit". A group's own
+// on each plan may have active at once (w7/069, w22/039, w41/002):
+// render.com/pricing's "Default concurrent sandboxes per group" row (read
+// 2026-12-21: 100 on Hobby, 5,000 on Pro, 10,000 on Scale, custom on
+// Enterprise), which render.com/docs/sandboxes-limits § Sandbox concurrency
+// limits (read 2026-12-21) gives as the same table, and answers 429 only
+// "while a group is at or above its concurrency limit". A group's own
 // concurrencyLimit can lower it, never raise it ("capped at your workspace's
 // per-group concurrency limit", render.com/docs/sandboxes-creating). Render
 // documents no total across groups. Enterprise gets Scale's number, as it does
-// for kept builds; Render's raise "on request" is a support action, not a
-// product surface.
+// for kept builds. Two Render exceptions are support-side discretion, not a
+// product rule, so bex applies neither: the raise "on request", and "Render
+// might apply a temporary limit of 1,000 concurrent sandboxes per group for a
+// Pro or Scale workspace with limited billing history" ("Some new workspaces
+// start at 1,000"). Until 2026-12-21 the row read 1,000 on Pro and Scale.
 var concurrentSandboxes = map[string]int{
 	planHobby:      100,
-	planPro:        1000,
-	planScale:      1000,
-	planEnterprise: 1000,
+	planPro:        5000,
+	planScale:      10000,
+	planEnterprise: 10000,
 }
+
+// MaxConcurrentSandboxes is the largest per-group number any plan gets,
+// Scale's and Enterprise's: the default ceiling of a group's concurrencyLimit.
+const MaxConcurrentSandboxes = 10000
 
 // SandboxGroupsPerWorkspace is how many sandbox groups Render lets a workspace
 // have (render.com/docs/sandboxes-limits, read 2026-11-10 and 2026-12-05:

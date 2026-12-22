@@ -12,7 +12,7 @@
       "region": "oregon",
       "isDefault": true,
       "environmentId": null,
-      "concurrencyLimit": 1000,
+      "concurrencyLimit": 5000,
       "createdAt": "2026-11-10T12:00:00Z",
       "updatedAt": "2026-11-10T12:00:00Z"
     }
@@ -30,7 +30,7 @@
           "region": "oregon",
           "isDefault": true,
           "environmentId": null,
-          "concurrencyLimit": 1000,
+          "concurrencyLimit": 5000,
           "createdAt": "2026-11-10T12:00:00Z",
           "updatedAt": "2026-11-10T12:00:00Z"
         },

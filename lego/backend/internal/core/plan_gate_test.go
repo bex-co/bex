@@ -149,12 +149,20 @@ func TestPlanFeatureTable(t *testing.T) {
 			t.Errorf("IncludedCustomDomains(%q) must be unlimited", plan)
 		}
 	}
-	// w7/069: render.com/pricing's Default concurrent sandboxes row. A plan the
-	// table does not know, or none, gets Hobby's, never a larger cap.
-	for plan, want := range map[string]int{"hobby": 100, "pro": 1000, "scale": 1000, "enterprise": 1000, "": 100, "future-plan": 100} {
-		if got := ConcurrentSandboxes(plan); got != want {
+	// w7/069, w41/002: render.com/pricing's "Default concurrent sandboxes per
+	// group" row (read 2026-12-21). A plan the table does not know, or none,
+	// gets Hobby's, never a larger cap, and MaxConcurrentSandboxes is the
+	// largest any plan gets.
+	most := 0
+	for plan, want := range map[string]int{"hobby": 100, "pro": 5000, "scale": 10000, "enterprise": 10000, "": 100, "future-plan": 100} {
+		got := ConcurrentSandboxes(plan)
+		if got != want {
 			t.Errorf("ConcurrentSandboxes(%q) = %d, want %d", plan, got, want)
 		}
+		most = max(most, got)
+	}
+	if most != MaxConcurrentSandboxes {
+		t.Errorf("MaxConcurrentSandboxes = %d, want the largest plan's %d", MaxConcurrentSandboxes, most)
 	}
 	for plan, want := range map[string]int{"hobby": 2, "pro": 0, "scale": 0} {
 		if got := MaxEnvironmentsPerProject(plan); got != want {

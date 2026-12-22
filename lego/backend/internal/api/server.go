@@ -549,7 +549,7 @@ type Deps struct {
 	// SandboxMaxGroups caps a workspace's groups (BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE,
 	// Render's 10; 0 = uncapped), SandboxMaxGroupConcurrency is the ceiling and
 	// default of a group's concurrencyLimit (BEX_SANDBOX_MAX_GROUP_CONCURRENCY,
-	// Render's 1,000; 0 = none; the plan's per-group number caps it below that)
+	// Render's 10,000; 0 = none; the plan's per-group number caps it below that)
 	// and SandboxMaxActive is a platform ceiling on a workspace's active
 	// sandboxes across its groups (BEX_SANDBOX_MAX_ACTIVE_PER_WORKSPACE; 0 =
 	// none, as on Render).

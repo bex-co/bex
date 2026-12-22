@@ -62,7 +62,7 @@ func TestGroupRoutesEmitTheCLIContractGolden(t *testing.T) {
 
 	f := newGroupFixture(t)
 	f.svc.MaxGroups = 1
-	// The golden is a Pro workspace's group, whose limit is Render's 1,000; a
+	// The golden is a Pro workspace's group, whose limit is Render's 5,000; a
 	// Hobby group reads 100 (w22/039).
 	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanPro, nil })
 

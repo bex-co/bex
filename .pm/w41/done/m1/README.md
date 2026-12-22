@@ -62,7 +62,7 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 
 **Client vocabulary (t004):** the two `exposedPorts` rows go; `connectHost` (`RESTSandbox.ConnectHost`) and `/metrics/filters/path`'s `startTime`, `endTime` and `resolutionSeconds` (`renderRestoredQueryCompatibility`, which the filing called `renderQueryExtensions`) are served rows.
 
-**Pricing (t005):** with Workflows' "Memory price" header read, three more tables differed. The sandbox plans `16c-32g`, `32c-64g` and `32c-128g` are a gap owned by [w41/001](../001.md). "Default concurrent sandboxes" became "Default concurrent sandboxes per group" at 5,000 on Pro and 10,000 on Scale, where `core.ConcurrentSandboxes` holds both to 1,000: a followUp filed as [w41/002](../../002.md). A Workflows line on the features page was reworded (non-goal). The parser's test pages were re-captured on 2026-12-21.
+**Pricing (t005):** with Workflows' "Memory price" header read, three more tables differed. The sandbox plans `16c-32g`, `32c-64g` and `32c-128g` are a gap owned by [w41/001](../001.md). "Default concurrent sandboxes" became "Default concurrent sandboxes per group" at 5,000 on Pro and 10,000 on Scale, where `core.ConcurrentSandboxes` holds both to 1,000: a followUp filed as [w41/002](../002.md). A Workflows line on the features page was reworded (non-goal). The parser's test pages were re-captured on 2026-12-21.
 
 ## Source + Goal linkage
 

@@ -274,9 +274,9 @@ type Service struct {
 	// ProxyURL leaves Pods unwired (no-op).
 	Broker *BrokerConfig
 	// MaxGroupConcurrency is the ceiling and default of a group's concurrencyLimit
-	// (Render: 1,000; 0 = no ceiling). A higher requested value is capped to it,
+	// (Render: 10,000; 0 = no ceiling). A higher requested value is capped to it,
 	// and the workspace's plan caps it below that (groupCap: Render's 100 per
-	// group on Hobby).
+	// group on Hobby, 5,000 on Pro).
 	MaxGroupConcurrency int
 	// MaxActive is a platform ceiling on the active sandboxes of one workspace
 	// across all its groups (0 = none, as on Render, whose plan number caps

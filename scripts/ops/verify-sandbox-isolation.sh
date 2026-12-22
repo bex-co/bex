@@ -49,8 +49,9 @@ set -euo pipefail
 # its slot and the resume of the paused one answers 429 and stays paused until
 # the slot is free; and the workspace-B principal gets the same "sandbox group not
 # found" for workspace A's group on retrieve, update, create and list as for an id that
-# does not exist. It assumes the platform defaults (a ceiling of 1000 on a
-# group's limit, 10 groups a workspace). Groups have no delete route: the probe
+# does not exist. It assumes the platform defaults (a ceiling of 10000 on a
+# group's limit, 10 groups a workspace) and a Pro workspace A, whose groups read
+# 5000 (w41/002). Groups have no delete route: the probe
 # makes two in workspace A per run, plus the default group the first sandbox
 # create makes in workspace B. verify-sandbox-isolation-live.sh deletes both
 # disposable workspaces on exit and the store cascades their groups; against a
@@ -472,10 +473,10 @@ want_default=false
 [ "$groups_before" = 0 ] && want_default=true
 jq -e --arg owner "$BEX_WORKSPACE_A" --arg name "$group_first_name" --argjson isdefault "$want_default" '
   (.id | test("^sbg-[0-9a-v]{20}$")) and .ownerId == $owner and .name == $name
-  and (.region | IN("oregon", "ohio", "virginia", "frankfurt", "singapore")) and .concurrencyLimit == 1000
+  and (.region | IN("oregon", "ohio", "virginia", "frankfurt", "singapore")) and .concurrencyLimit == 5000
   and .isDefault == $isdefault and .environmentId == null
   and (.createdAt | type == "string") and (.updatedAt | type == "string")' "$fixture_dir/group-first.json" >/dev/null \
-  || fail "the first group is not Render's (a Render region, limit 1000, default=$want_default, no environment): $(head -c 400 "$fixture_dir/group-first.json")"
+  || fail "the first group is not Render's (a Render region, Pro's limit 5000, default=$want_default, no environment): $(head -c 400 "$fixture_dir/group-first.json")"
 # The platform's region, not Render's fixed oregon (w32/016): every group and
 # sandbox reads it, so sandbox A must read the same one below.
 group_region="$(jq -er '.region' "$fixture_dir/group-first.json")"
@@ -484,7 +485,7 @@ expect_status 409 "$fixture_dir/owner-a.curl" POST "/v1/sandbox-groups" "$fixtur
   --data "$(jq -cn --arg owner "$BEX_WORKSPACE_A" --arg name "$group_first_name" '{ownerId: $owner, name: $name}')"
 expect_message "a duplicate group name" "$fixture_dir/group-duplicate.json" 'already exists in this workspace'
 group_limit_id="$(create_group "$group_limit_name" "$fixture_dir/group-limit.json")"
-jq -e '.isDefault == false and .concurrencyLimit == 1000' "$fixture_dir/group-limit.json" >/dev/null \
+jq -e '.isDefault == false and .concurrencyLimit == 5000' "$fixture_dir/group-limit.json" >/dev/null \
   || fail "the second group is not a plain non-default group: $(head -c 400 "$fixture_dir/group-limit.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/groups-list.json"
 jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
@@ -1753,11 +1754,12 @@ expect_status 400 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WO
 expect_code "a malformed sandboxGroupId filter" "$fixture_dir/list-group-malformed.json" invalid_sandbox_group_id
 pass "sandboxes are placed in, read with, and filtered by their group"
 
-# A limit above Render's ceiling is capped, not refused; one below 1 is refused by name.
+# A limit above the workspace's per-group number (Pro's 5,000, w41/002) is
+# capped, not refused; one below 1 is refused by name.
 expect_status 200 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-cap.json" \
-  --header 'Content-Type: application/json' --data '{"concurrencyLimit":5000}'
-jq -e '.concurrencyLimit == 1000' "$fixture_dir/group-patch-cap.json" >/dev/null \
-  || fail "a limit of 5000 was not capped to 1000: $(head -c 400 "$fixture_dir/group-patch-cap.json")"
+  --header 'Content-Type: application/json' --data '{"concurrencyLimit":20000}'
+jq -e '.concurrencyLimit == 5000' "$fixture_dir/group-patch-cap.json" >/dev/null \
+  || fail "a limit of 20000 was not capped to Pro's 5000: $(head -c 400 "$fixture_dir/group-patch-cap.json")"
 expect_status 400 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-zero.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":0}'
 expect_message "a concurrencyLimit of 0" "$fixture_dir/group-patch-zero.json" 'concurrencyLimit'

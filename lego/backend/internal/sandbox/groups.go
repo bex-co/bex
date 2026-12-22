@@ -45,9 +45,12 @@ const (
 	// configurable (BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE); this is its default.
 	RenderMaxSandboxGroups = core.SandboxGroupsPerWorkspace
 	// RenderMaxGroupConcurrency is Render's ceiling and default for a group's
-	// concurrencyLimit: a higher value is capped, never refused. bex's ceiling is
-	// configurable (BEX_SANDBOX_MAX_GROUP_CONCURRENCY); this is its default.
-	RenderMaxGroupConcurrency = 1000
+	// concurrencyLimit, its largest per-group number (10,000 on Scale,
+	// render.com/docs/sandboxes-limits, read 2026-12-21; 1,000 until then): a
+	// higher value is capped, never refused, and the workspace's plan caps it
+	// below that (groupCap). bex's ceiling is configurable
+	// (BEX_SANDBOX_MAX_GROUP_CONCURRENCY); this is its default.
+	RenderMaxGroupConcurrency = core.MaxConcurrentSandboxes
 
 	maxGroupName = 100
 )
@@ -193,16 +196,18 @@ func (s *Service) clampLimit(limit int) int {
 	return min(limit, math.MaxInt32)
 }
 
-// newGroupLimit is the limit a group starts with: Render's 1,000, or the
+// newGroupLimit is the limit a group starts with: Render's 10,000, or the
 // ceiling when that is lower. The workspace's plan caps it on every read
-// (effectiveLimit), so a Hobby group reads and is held to 100.
+// (effectiveLimit), so a Hobby group reads and is held to 100 and a Pro group
+// to 5,000.
 func (s *Service) newGroupLimit() int { return s.clampLimit(RenderMaxGroupConcurrency) }
 
 // groupCap is the most active sandboxes one group of workspace may hold: its
-// plan's per-group number, Render's "Concurrent sandboxes per sandbox group"
-// (core.ConcurrentSandboxes: 100 on Hobby, 1,000 on Pro and higher; w22/039),
-// under the platform's ceiling. A group's own concurrencyLimit can only lower
-// it. A plan that cannot be read is an error, never a guess.
+// plan's per-group number, Render's "Default concurrent sandboxes per group"
+// (core.ConcurrentSandboxes: 100 on Hobby, 5,000 on Pro, 10,000 on Scale and
+// Enterprise; w22/039, w41/002), under the platform's ceiling. A group's own
+// concurrencyLimit can only lower it. A plan that cannot be read is an error,
+// never a guess.
 func (s *Service) groupCap(ctx context.Context, workspace string) (int, error) {
 	plan, _, err := s.WorkspacePlanOf(ctx, workspace)
 	if err != nil {
