@@ -26,7 +26,7 @@ Total: **10 tasks, about 6h40m**.
 - On production, in `bex-canary`, the unmodified `render` v2.46.0 and the `bex` launcher each:
   - create a Postgres with `postgres create --version 19` (on the free plan, or a paid one within the $1 walk budget), whose details print `Version: 19` and a `MinorVersion` line, then delete it;
   - fail `sandboxes create --region <r>` as an unknown flag, and create a sandbox without the flag in its group's region (disposable, terminated at once);
-  - list `32c-128g` in `sandboxes create --help`; with that plan, bex answers as [w41/001](../../w41/001.md) records;
+  - list `32c-128g` in `sandboxes create --help`; with that plan, bex answers as [w41/001](../../w41/done/001.md) records;
   - run `sfs delete <name>` as a preview, and `sfs delete <name> --confirm`, which deletes the filesystem once [w8-routine/m986](../../w8-routine/m986/README.md)'s route is on production. Before then the walk records bex's answer and grades the row `[ ]`, naming that milestone;
   - still complete `blueprints list|create|plan|approve|update` on a disposable Blueprint, as on w6/m1155's walk.
 - `bex` prints `bex` in every new help page, example and next step, and no new page links `render.com/docs`.
@@ -58,5 +58,5 @@ Total: **10 tasks, about 6h40m**.
 - **Render parity task included (t007):** the CLI's commands, help and output change, and the walk compares them with REST, GraphQL and MCP for the same Postgres, sandbox and filesystem.
 - **Related, not duplicated:**
   - [w8-routine/m986](../../w8-routine/m986/README.md) builds `DELETE /v1/shared-filesystems/{id}` and `readOnly` mounts. This milestone builds neither.
-  - [w41/001](../../w41/001.md) answers the large sandbox plans.
+  - [w41/001](../../w41/done/001.md) answers the large sandbox plans.
   - The SDK pins (Python 1.17.0, TypeScript 1.18.0) belong to the items that move `scripts/render-sdk-compat.sh`.

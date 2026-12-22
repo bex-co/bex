@@ -107,7 +107,12 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		{"sandbox-groups update limit absent", http.MethodPatch, "/v1/sandbox-groups/" + group, `{}`, 400, "SANDBOX_GROUP_LIMIT_INVALID"},
 		{"--image by id", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","buildId":"sbb-` + strings.Repeat("c", 20) + `"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
 		{"--image by name", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","buildName":"python"}`, 503, "SANDBOX_IMAGES_UNAVAILABLE"},
-		{"unknown plan", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"16c-32g"}`, 400, "invalid_sandbox_plan"},
+		{"unknown plan", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"2c-2g"}`, 400, "invalid_sandbox_plan"},
+		// Render's plans no bex sandbox node can run reach the Service, which
+		// refuses them by name with the size each needs (w41/001).
+		{"--plan 16c-32g", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"16c-32g"}`, 400, "invalid_sandbox_plan"},
+		{"--plan 32c-64g", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"32c-64g"}`, 400, "invalid_sandbox_plan"},
+		{"--plan 32c-128g", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","plan":"32c-128g"}`, 400, "invalid_sandbox_plan"},
 		// w8/312: the gate refuses these before the Service, with the Service's
 		// own Render code; another operation's name bound keeps its codeless 400.
 		{"--name over 64 characters", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","name":"` + strings.Repeat("q", 65) + `"}`, 400, "invalid_sandbox_name"},

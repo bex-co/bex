@@ -525,11 +525,16 @@ func InvalidSandboxNameError() error {
 }
 
 // invalidPlan is Render's invalid_sandbox_plan refusal: the message lists the
-// accepted plans.
+// accepted plans, and says why for a Render plan bex has no node for.
 func invalidPlan(plan Plan) error {
+	why := fmt.Sprintf("unknown sandbox plan %q", plan)
+	if size, ok := plansWithoutNode[plan]; ok {
+		why = fmt.Sprintf("sandbox plan %q is not available on bex yet: it needs %s, and bex has no sandbox node of that size", plan, size)
+	}
+	supported := planNames()
 	return core.NewBadRequestError(CodeInvalidSandboxPlan,
-		fmt.Sprintf("unknown sandbox plan %q; use one of %s", plan, strings.Join(planNames(), ", ")),
-		map[string]any{"field": "plan", "supported": planNames()})
+		fmt.Sprintf("%s; use one of %s", why, strings.Join(supported, ", ")),
+		map[string]any{"field": "plan", "supported": supported})
 }
 
 func validateRegion(region string) error {

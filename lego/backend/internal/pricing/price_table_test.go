@@ -285,7 +285,7 @@ const (
 	gapMidSize      = "w6/blocked/m332 (cx53 capacity: 2c-8g, 2c-16g, 8c-16g, 12c-24g)"
 	gapLarge        = "w6/blocked/114 (dedicated-vCPU limit: 4c-32g, 8c-64g, 12c-48g, 12c-96g)"
 	gapPostgresSize = "w6/192 (Postgres plans above 4 GB)"
-	gapSandboxLarge = "w41/001 (no sandbox node of 16 vCPU or more: 16c-32g, 32c-64g, 32c-128g)"
+	gapSandboxLarge = "w41/blocked/013 (no sandbox node of 16 vCPU or more: 16c-32g, 32c-64g, 32c-128g)"
 	workflows       = "DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks"
 )
 

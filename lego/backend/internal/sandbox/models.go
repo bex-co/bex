@@ -80,6 +80,18 @@ var planResources = map[Plan]planSize{
 	PlanPro:      {CPU: "2", Memory: "4Gi"},
 }
 
+// plansWithoutNode are Render's sandbox plans bex has no node for, with the
+// size each needs (w41/001). Render added them after 2026-12-14 (the pinned
+// OpenAPI of 2026-12-21, render.com/docs/sandboxes-limits). A user sandbox
+// lands on the sandbox pool's cpx42, 8 vCPU / 16 GB, so a create naming one is
+// refused by name instead of reading as a typo; they are accepted once a
+// sandbox node can run them (w41/blocked/013).
+var plansWithoutNode = map[Plan]string{
+	"16c-32g":  "16 CPUs and 32 GB of memory",
+	"32c-64g":  "32 CPUs and 64 GB of memory",
+	"32c-128g": "32 CPUs and 128 GB of memory",
+}
+
 // planNames lists the accepted plans in Render's order (sandboxPlan enum):
 // the current spec-named plans, then the deprecated aliases.
 func planNames() []string {

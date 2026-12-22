@@ -3,7 +3,8 @@
 # price, RAM, memory price, plan ID; Render heads them Compute, Price, RAM,
 # Memory price, Plan ID (until 2026-12 it headed the memory price
 # "Connections", with the same rows). Re-read 2026-12-21 (w41/m1): Render adds
-# 16c-32g, 32c-64g and 32c-128g at the same CPU price, a gap owned by w41/001.
+# 16c-32g, 32c-64g and 32c-128g at the same CPU price, refused by name since
+# w41/001, a gap owned by w41/blocked/013.
 # The guard is price_table_test.go (w4/m690); scripts/render-pricing-drift.sh
 # re-reads the page every week and fails on any changed, added or removed row.
 1 CPU	$0.12 / active CPU hour	2 GB RAM	$0.038/hour for provisioned memory	1c-2g

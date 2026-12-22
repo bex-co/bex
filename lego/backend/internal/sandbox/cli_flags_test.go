@@ -225,12 +225,97 @@ func TestOmittedPlanIsRendersDefault(t *testing.T) {
 }
 
 func TestUnknownPlanIsRefusedWithTheAcceptedNames(t *testing.T) {
-	_, err := refusingUpstream(t).Create(callerCtx(), CreateRequest{Template: "node", Plan: "16c-32g"})
+	_, err := refusingUpstream(t).Create(callerCtx(), CreateRequest{Template: "node", Plan: "2c-2g"})
 	wantCode(t, err, "invalid_sandbox_plan")
+	if !strings.Contains(err.Error(), `unknown sandbox plan "2c-2g"`) {
+		t.Errorf("message %q does not call the plan unknown", err.Error())
+	}
 	for _, name := range []string{"1c-2g", "2c-4g", "4c-8g", "8c-16g", "starter", "standard", "pro"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("message %q does not list %s", err.Error(), name)
 		}
+	}
+}
+
+// Render's 16c-32g, 32c-64g and 32c-128g are refused by name, with the size no
+// bex sandbox node has, on REST, GraphQL and MCP alike: Render's
+// invalid_sandbox_plan with the accepted plans, never "unknown", and nothing
+// reaches OpenSandbox (w41/001).
+func TestRenderPlansWithoutANodeAreRefusedByNameOnEverySurface(t *testing.T) {
+	svc := refusingUpstream(t)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := mcpClient(t, svc)
+	for plan, size := range map[Plan]string{
+		"16c-32g":  "16 CPUs and 32 GB",
+		"32c-64g":  "32 CPUs and 64 GB",
+		"32c-128g": "32 CPUs and 128 GB",
+	} {
+		if ValidPlan(plan) {
+			t.Errorf("%s is accepted, so the refusal below can never answer it", plan)
+		}
+		wantMessage := func(surface, message string) {
+			t.Helper()
+			for _, want := range []string{
+				fmt.Sprintf("sandbox plan %q is not available on bex yet", plan),
+				size, "no sandbox node of that size",
+				"use one of 1c-2g, 2c-4g, 4c-8g, 8c-16g, starter, standard, pro",
+			} {
+				if !strings.Contains(message, want) {
+					t.Errorf("%s --plan %s: message %q does not say %q", surface, plan, message, want)
+				}
+			}
+			if strings.Contains(message, "unknown") {
+				t.Errorf("%s --plan %s: message %q calls Render's plan unknown", surface, plan, message)
+			}
+		}
+
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes",
+			strings.NewReader(`{"template":"node","plan":"`+string(plan)+`"}`)).WithContext(callerCtx()))
+		var rest struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Params  map[string]any `json:"params"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &rest)
+		if rec.Code != http.StatusBadRequest || rest.Code != CodeInvalidSandboxPlan {
+			t.Errorf("REST --plan %s = %d %s, want 400 %s", plan, rec.Code, rec.Body, CodeInvalidSandboxPlan)
+		}
+		if supported, _ := json.Marshal(rest.Params["supported"]); string(supported) != `["1c-2g","2c-4g","4c-8g","8c-16g","starter","standard","pro"]` {
+			t.Errorf("REST --plan %s: params.supported = %s, want the accepted plans", plan, supported)
+		}
+		wantMessage("REST", rest.Message)
+
+		res := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  `mutation($p: String) { createSandbox(template: "node", plan: $p) { id } }`,
+			VariableValues: map[string]any{"p": string(plan)},
+			Context:        callerCtx(),
+		})
+		if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != CodeInvalidSandboxPlan {
+			t.Fatalf("GraphQL --plan %s = %#v, want %s", plan, res.Errors, CodeInvalidSandboxPlan)
+		}
+		wantMessage("GraphQL", res.Errors[0].Message)
+
+		toolRes, err := client.CallTool(callerCtx(), &mcp.CallToolParams{
+			Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "plan": string(plan)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := toolRes.Content[0].(*mcp.TextContent).Text
+		if !toolRes.IsError || !strings.HasPrefix(text, CodeInvalidSandboxPlan+": ") {
+			t.Errorf("MCP --plan %s = %q, want a %s refusal", plan, text, CodeInvalidSandboxPlan)
+		}
+		wantMessage("MCP", text)
 	}
 }
 

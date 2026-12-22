@@ -34,7 +34,7 @@ Render's live document (`https://api-docs.render.com/openapi/render-public-api-1
 - **`POST /build-sources/{buildSourceId}/builds`:** a `commitId` body field that "Requires `deploy.serviceScope` to be `none` or `custom`" and turns auto-deploy off "for each service that receives a deploy from this build" when it is not the branch head ([w41/m2](../m2/README.md)).
 - **`POST /build-sources`:** linked services now leave out PR previews.
 - **`POST /sandbox-groups/{sandboxGroupId}/builds`:** "Render preserves the source image's package repository configuration", with advice on `https://` apt sources under an allow-list policy.
-- **`POST /sandboxes`:** the plan enum adds `16c-32g`, `32c-64g` and `32c-128g` ([w41/001](../../001.md)).
+- **`POST /sandboxes`:** the plan enum adds `16c-32g`, `32c-64g` and `32c-128g` ([w41/001](../001.md)).
 - **`POST /sandboxes/{sandboxId}/snapshots`:** named by the drift job; a `$ref`-resolved diff of the operation itself showed no change, so the moved schema is a shared one.
 - **`errorCode`:** adds `logical_replication_unavailable`, `replication_slot_limit_reached`, `logical_replication_operation_in_progress`, `maintenance_in_progress` and `shared_filesystem_in_use`.
 - **Workflows:** a `scheduleWithCursor` schema, `404` on `GET /metrics/task-runs-queued` and `GET /metrics/task-runs-completed`, and a `workflowId` filter (a non-goal).
@@ -50,8 +50,8 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 - **`POST /build-sources/{buildSourceId}/builds`:** `commitId` and the description are [w41/m2](../m2/README.md)'s. Until then a body naming it answers 400 `unknown field "commitId"` and builds nothing, through the full REST chain (`TestRenderConformanceBuildSources`; the `declaredFieldAllowlist` entry names w41/m2).
 - **`POST /build-sources`, `GET /build-sources`, `GET` and `PATCH /build-sources/{buildSourceId}`:** `serviceLinks` "leaving out PR previews", **matched**: bex builds no PR previews (`.pm/DO_NOT_DO.md`), so no link is one.
 - **`POST /sandbox-groups/{sandboxGroupId}/builds`:** "Render preserves the source image's package repository configuration", **matched**: the import writes the source image's own layers and adds none (`Images.copy`, `lego/backend/internal/sandbox/images.go`). bex's allow-list policy, like Render's, admits only HTTPS (`spawn_sandbox`'s description), so the `https://` apt advice holds as written.
-- **`POST /sandboxes`:** `16c-32g`, `32c-64g` and `32c-128g` are [w41/001](../../001.md)'s.
-- **`POST /sandboxes/{sandboxId}/snapshots`**, and `GET /sandboxes`, `GET /sandboxes/{sandboxId}` and both sandbox-group snapshot reads, which the old drift job missed: the shared schema that moved is the sandbox `plan` enum (`#/paths/~1sandboxes/post/requestBody/content/application~1json/schema/properties/plan/anyOf/0`). [w41/001](../../001.md)'s; bex creates no sandbox on those plans, so no answer carries one.
+- **`POST /sandboxes`:** `16c-32g`, `32c-64g` and `32c-128g` are [w41/001](../001.md)'s.
+- **`POST /sandboxes/{sandboxId}/snapshots`**, and `GET /sandboxes`, `GET /sandboxes/{sandboxId}` and both sandbox-group snapshot reads, which the old drift job missed: the shared schema that moved is the sandbox `plan` enum (`#/paths/~1sandboxes/post/requestBody/content/application~1json/schema/properties/plan/anyOf/0`). [w41/001](../001.md)'s; bex creates no sandbox on those plans, so no answer carries one.
 - **Workflows:** `GET /metrics/task-runs-queued` and `…/task-runs-completed` (a documented 404, workflow ids in place of task ids, `too_many_resources`) and the new `scheduleWithCursor` schema: **non-goal** (`.pm/DO_NOT_DO.md`, Workflows & tasks; both operations are `renderOperationOmissions`).
 
 **`errorCode`** (47 values, five new; no operation in the pin documents any of them). Each is in `notApplicableRenderErrorCodes` (`lego/backend/internal/api/render_error_codes_test.go`). No test held the filter to the whole enum, so `TestEveryPinnedRenderErrorCodeSurvivesTheFilter` now reads the enum from the pinned JSON and checks that every value answers unchanged on a Render operation and that a bex-only code is dropped there.
@@ -62,7 +62,7 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 
 **Client vocabulary (t004):** the two `exposedPorts` rows go; `connectHost` (`RESTSandbox.ConnectHost`) and `/metrics/filters/path`'s `startTime`, `endTime` and `resolutionSeconds` (`renderRestoredQueryCompatibility`, which the filing called `renderQueryExtensions`) are served rows.
 
-**Pricing (t005):** with Workflows' "Memory price" header read, three more tables differed. The sandbox plans `16c-32g`, `32c-64g` and `32c-128g` are a gap owned by [w41/001](../../001.md). "Default concurrent sandboxes" became "Default concurrent sandboxes per group" at 5,000 on Pro and 10,000 on Scale, where `core.ConcurrentSandboxes` holds both to 1,000: a followUp filed as [w41/002](../../002.md). A Workflows line on the features page was reworded (non-goal). The parser's test pages were re-captured on 2026-12-21.
+**Pricing (t005):** with Workflows' "Memory price" header read, three more tables differed. The sandbox plans `16c-32g`, `32c-64g` and `32c-128g` are a gap owned by [w41/001](../001.md). "Default concurrent sandboxes" became "Default concurrent sandboxes per group" at 5,000 on Pro and 10,000 on Scale, where `core.ConcurrentSandboxes` holds both to 1,000: a followUp filed as [w41/002](../../002.md). A Workflows line on the features page was reworded (non-goal). The parser's test pages were re-captured on 2026-12-21.
 
 ## Source + Goal linkage
 
