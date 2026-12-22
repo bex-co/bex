@@ -121,7 +121,7 @@ The window is cut where the other changes production took in these 48 hours went
 
 ### The slowest operation left (t004 step 3)
 
-- **`workspaceBillingReadiness`** is first in the 48 hours and in B and C. Its cost per read is the 0.19 s this milestone brought it to, and it stays first because the dashboard polls it: every 2 s on the payment setup page and in the payment-required dialog, every 15 s on the billing pages, and every read is a Stripe round trip. [w36/m1148](../../../w36/m1148/README.md) t002 and t004 already cut part of that. The rest, the 2 s polls and the Stripe read behind every poll, is filed as [w22/101](../../blocked/101.md).
+- **`workspaceBillingReadiness`** is first in the 48 hours and in B and C. Its cost per read is the 0.19 s this milestone brought it to, and it stays first because the dashboard polls it: every 2 s on the payment setup page and in the payment-required dialog, every 15 s on the billing pages, and every read is a Stripe round trip. [w36/m1148](../../../w36/m1148/README.md) t002 and t004 already cut part of that. The rest, the 2 s polls and the Stripe read behind every poll, is filed as [w22/101](../101.md).
 - **`logLabelValues`**, second: [m1131](../../blocked/m1131/README.md), confirmed above.
 - **Next after those, not filed here:** `viewerCapabilities` (10.2%, p50 0.066 s). Every open tab polls it every 25 s, and `members.Service.Capabilities` (`lego/backend/internal/members/service.go`) makes up to 11 OpenFGA checks one after another. Only positive answers are cached, for 30 s on each replica, and its focus, workspace and reconnect refreshes skip that cache. m1148 t001 coalesces its focus refreshes, not its cost per call. Then `server` and `serverActions`. `repos` (8th, 40 calls) has the worst p99 of the top ten, 13 s.
 
@@ -131,4 +131,4 @@ The window is cut where the other changes production took in these 48 hours went
 2. **Holds:** `TestStripeReadinessFetchesCustomerAndSubscriptionTogether` and the tax-registration cache tests in `lego/backend/internal/billing/readiness_stripe_test.go`.
 3. **Holds:** `dashboard/src/common/apollo/__tests__/factory-client-batching.test.ts` sends `BillingReadiness` alone.
 4. **Holds:** a median of 0.191 s, measured 2026-12-14 (above).
-5. **Holds:** `user`'s mean is 0.011 s, the table is above, and the slowest operation left has its own item ([w22/101](../../blocked/101.md)).
+5. **Holds:** `user`'s mean is 0.011 s, the table is above, and the slowest operation left has its own item ([w22/101](../101.md)).
