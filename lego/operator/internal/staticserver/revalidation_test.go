@@ -17,9 +17,15 @@ limitations under the License.
 package staticserver
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sync/semaphore"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -182,6 +188,125 @@ func TestNonSuccessResponsesCarryNoDefaultCachePolicy(t *testing.T) {
 		}
 		if cc := rec.Header().Get("Cache-Control"); cc != "" {
 			t.Errorf("GET %s (%d) cache-control = %q, want none", p, code, cc)
+		}
+	}
+}
+
+// w37/m1134: with the max-age=0 default every returning visitor revalidates,
+// and a revalidation its copy still answers is a 304 from the file's headers
+// alone. It used to lease the body, encode it or read its stored variant from
+// the store, and only then let ServeContent see If-None-Match, so a 304 cost
+// an encode nobody received and was shed when the live-body budget was full.
+func TestARevalidationLeasesEncodesAndFetchesNothing(t *testing.T) {
+	modified := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	tagged := Site{AppID: appID, Revision: rev}
+	bigVariant := tagged.variantKeyFor(codingBrotli, "/big.js")
+	untagged := &fakeStream{data: largeFile()}
+	h, origin := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "DENY"}}}, map[string]Object{
+		// Encoded on request.
+		key("app.css"): {Body: repeated(".hot { color: red; }\n"), ContentType: "text/css", LastModified: modified},
+		// Past maxBrotliBytes: its publish stored the br variant.
+		key("big.js"): {Body: bytes.Repeat([]byte("big();\n"), maxBrotliBytes/7+1), ContentType: "text/javascript", LastModified: modified},
+		bigVariant:    {Body: []byte("stored br variant"), ContentType: "binary/octet-stream"},
+		// Streamed, and the store sent no ETag, so the file has none.
+		key("untagged.bin"): untagged.object("application/octet-stream", ""),
+	})
+
+	// The visitor's copies: each file's tag, from an identity HEAD that
+	// encodes and leases nothing.
+	tags := map[string]string{}
+	for _, p := range []string{"/app.css", "/big.js", "/untagged.bin"} {
+		rec := do(h, http.MethodHead, p)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("warm HEAD %s => %d", p, rec.Code)
+		}
+		tags[p] = strings.TrimPrefix(rec.Header().Get("Etag"), "W/")
+	}
+	if tags["/app.css"] == "" || tags["/big.js"] == "" || tags["/untagged.bin"] != "" {
+		t.Fatalf("tags = %v, want two files tagged and the untagged stream without one", tags)
+	}
+	// No live-body room at all: any lease sheds.
+	h.liveBodies = semaphore.NewWeighted(0)
+
+	type revalidation struct {
+		path string
+		inm  []string
+	}
+	var cases []revalidation
+	for _, p := range []string{"/app.css", "/big.js"} {
+		tag := tags[p]
+		for _, inm := range [][]string{
+			{tag},
+			{"W/" + tag},
+			{`"a,b", ` + tag},
+			{`"stale"`, tag},
+			{"*"},
+		} {
+			cases = append(cases, revalidation{p, inm})
+		}
+	}
+	cases = append(cases, revalidation{"/untagged.bin", []string{"*"}})
+
+	for _, tc := range cases {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := doWith(h, method, tc.path, http.Header{"Accept-Encoding": {"br, gzip"}, "If-None-Match": tc.inm})
+			label := fmt.Sprintf("%s %s If-None-Match %q", method, tc.path, tc.inm)
+			if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+				t.Fatalf("%s => %d (%d bytes), want a bodyless 304", label, rec.Code, rec.Body.Len())
+			}
+			hdr := rec.Header()
+			want := map[string]string{
+				"Etag":                      tags[tc.path],
+				"Cache-Control":             renderCacheControl,
+				"Cf-Cache-Status":           "HIT",
+				"Strict-Transport-Security": defaultStrictTransportSecurity,
+				"X-Content-Type-Options":    "nosniff",
+				"X-Frame-Options":           "DENY",
+				"Last-Modified":             modified.Format(lastModifiedLayout),
+				"Content-Type":              "",
+				"Content-Length":            "",
+				"Content-Encoding":          "",
+				"Accept-Ranges":             "",
+			}
+			switch tc.path {
+			case "/big.js":
+				// Past the test cache's 1 MiB budget, so fetched again.
+				want["Cf-Cache-Status"] = "MISS"
+			case "/untagged.bin":
+				want["Last-Modified"] = ""
+			}
+			for name, value := range want {
+				if got := hdr.Get(name); got != value {
+					t.Errorf("%s: %s = %q, want %q", label, name, got, value)
+				}
+			}
+			if !hasVaryAcceptEncoding(hdr) {
+				t.Errorf("%s: no Vary: Accept-Encoding", label)
+			}
+		}
+	}
+
+	for _, coding := range []string{codingBrotli, codingGzip} {
+		if _, encoded := h.cache.get(variantKey(coding, cachedKey("app.css"))); encoded {
+			t.Errorf("a 304 encoded app.css in %s", coding)
+		}
+	}
+	if n := origin.gets[bigVariant]; n != 0 {
+		t.Errorf("304s read big.js's stored variant from the store %d times", n)
+	}
+	if len(untagged.ranges) != 0 {
+		t.Errorf("304s opened the streamed file: %v", untagged.ranges)
+	}
+
+	// A request its copy does not answer still needs the lease, and its 503
+	// carries none of the file's headers set before the lease was refused.
+	rec := doWith(h, http.MethodGet, "/app.css", http.Header{"Accept-Encoding": {"br"}, "If-None-Match": {`"stale"`}})
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" || rec.Header().Get("Cf-Cache-Status") != "BYPASS" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("stale revalidation without live-body room => %d %v, want 503 with Retry-After 1, BYPASS and the site's rule", rec.Code, rec.Header())
+	}
+	for _, name := range []string{"Etag", "Last-Modified", "Cache-Control", "Vary", "Strict-Transport-Security"} {
+		if got := rec.Header().Get(name); got != "" {
+			t.Errorf("live-body shed carries %s %q", name, got)
 		}
 	}
 }

@@ -30,9 +30,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// w21/m394 t009 (R25-05): the fetch gate bounds origin fetches per site (4)
-// and per replica (16), so one client that floods unique missing paths on four
-// sites held every slot and shed other tenants' cold objects as 503.
+// w21/m394 t009 (R25-05): the fetch gate bounds origin fetches per site
+// (defaultMaxSiteFetches) and per replica (defaultMaxConcurrentFetches), so one
+// client that flooded unique missing paths on enough sites held every slot and
+// shed other tenants' cold objects as 503.
 
 // multiSiteResolver serves a distinct static site for each "<name>.onbex.co".
 type multiSiteResolver struct{}
@@ -70,17 +71,17 @@ func clientStatus(h *Handler, host, path, client string) int {
 	return rec.Code
 }
 
-// floodHeld has one client request four distinct held paths on each given
-// site, and returns once every request has either reached the origin or been
-// shed, together with how many were shed and a function that releases and
-// waits for the rest.
+// floodHeld has one client request as many distinct held paths as a site's
+// share of the fetch gate on each given site, and returns once every request
+// has either reached the origin or been shed, together with how many were
+// shed and a function that releases and waits for the rest.
 func floodHeld(t *testing.T, h *Handler, origin *holdOrigin, client string, sites []string) (shed int, finish func()) {
 	t.Helper()
-	total := len(sites) * 4
+	total := len(sites) * defaultMaxSiteFetches
 	var done sync.WaitGroup
 	var shedCount atomic.Int64
 	for _, site := range sites {
-		for i := range 4 {
+		for i := range defaultMaxSiteFetches {
 			done.Go(func() {
 				if clientStatus(h, site+".onbex.co", fmt.Sprintf("/hold%d.html", i), client) == http.StatusServiceUnavailable {
 					shedCount.Add(1)
@@ -99,14 +100,18 @@ func newMultiSiteHandler(origin Origin) *Handler {
 	return New(multiSiteResolver{}, origin, 1<<20)
 }
 
-// TestOneClientCannotStarveOtherTenantsSites: a client holding 4 slots on each
-// of 4 sites took the replica's 16 slots, so a different client's cold miss on
-// a fifth site answered 503.
+// TestOneClientCannotStarveOtherTenantsSites: a client holding a site's share
+// of slots on each of enough sites took every slot of the replica, so a
+// different client's cold miss on one more site answered 503.
 func TestOneClientCannotStarveOtherTenantsSites(t *testing.T) {
 	origin := &holdOrigin{release: make(chan struct{})}
 	h := newMultiSiteHandler(origin)
 
-	shed, finish := floodHeld(t, h, origin, "198.51.100.1", []string{"atk1", "atk2", "atk3", "atk4"})
+	sites := make([]string, 0, defaultMaxConcurrentFetches/defaultMaxSiteFetches)
+	for i := range cap(sites) {
+		sites = append(sites, fmt.Sprintf("atk%d", i+1))
+	}
+	shed, finish := floodHeld(t, h, origin, "198.51.100.1", sites)
 	defer finish()
 
 	if got := origin.entered.Load(); got > defaultMaxClientFetches {
@@ -116,12 +121,12 @@ func TestOneClientCannotStarveOtherTenantsSites(t *testing.T) {
 		t.Fatal("the flood was never shed")
 	}
 	if status := clientStatus(h, "victim.onbex.co", "/index.html", "203.0.113.9"); status != http.StatusOK {
-		t.Fatalf("another client's cold miss on a fifth site => %d, want 200", status)
+		t.Fatalf("another client's cold miss on one more site => %d, want 200", status)
 	}
 }
 
 // TestOneClientCannotPinAWholeSite: the same client flooding one site held all
-// of its 4 slots, so the site's own visitors' cold objects answered 503.
+// of its slots, so the site's own visitors' cold objects answered 503.
 func TestOneClientCannotPinAWholeSite(t *testing.T) {
 	origin := &holdOrigin{release: make(chan struct{})}
 	h := newMultiSiteHandler(origin)

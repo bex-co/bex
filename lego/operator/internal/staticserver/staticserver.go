@@ -88,25 +88,26 @@ const DefaultCacheBytes = 256 << 20 // 256 MiB
 // response write finishes — and a cache entry can be evicted mid-write, taking
 // the body out of cache accounting — so distinct large objects served to slow
 // clients need their own budget. Weighted by actual body size; on exhaustion
-// the handler sheds with 503 rather than writing past the budget.
+// the handler sheds with 503 rather than writing past the budget. Encodes
+// lease their working set from it too (encoding.go).
 //
-// Aggregate memory budget (codex-security round 18): the three independent
-// ceilings must sum well below the 2 GiB pod limit in
+// Aggregate memory budget (codex-security round 18, w37/m1134): the three
+// independent ceilings must sum well below the 2 GiB pod limit in
 // config/staticserver/deployment.yaml:
 //
 //	cache            256 MiB  (DefaultCacheBytes)
-//	live bodies      256 MiB  (defaultMaxLiveBodyBytes)
-//	fetch gate       512 MiB  (16 fetches x 32 MiB, fetchgate.go)
+//	live bodies      384 MiB  (defaultMaxLiveBodyBytes)
+//	fetch bytes      384 MiB  (defaultMaxInflightBytes, fetchgate.go)
 //	─────────────────────────
 //	worst case     1024 MiB = 50% of the 2 GiB cgroup limit
 //
-// leaving ~1 GiB for slice-capacity growth, io.ReadAll transients, the Go
-// runtime/GC (further softened by GOMEMLIMIT=1500MiB), the S3 SDK, and the
+// leaving ~1 GiB for the bodies of unknown length that io.ReadAll grows, the
+// Go runtime/GC (further softened by GOMEMLIMIT=1500MiB), the S3 SDK, and the
 // resolver. budget_test.go asserts this invariant so a knob bump trips CI.
 // A streamed object (above maxOriginObjectBytes) holds no body: each of the
 // defaultMaxStreams streams holds one copy buffer and its two connections'
 // buffers, a few MiB in all (stream.go).
-const defaultMaxLiveBodyBytes = 256 << 20 // 256 MiB
+const defaultMaxLiveBodyBytes = 384 << 20 // 384 MiB
 
 // Object is a fetched origin object.
 type Object struct {
@@ -287,8 +288,10 @@ type Handler struct {
 	// response write completes (the fetch gate alone releases at read time).
 	liveBodies *semaphore.Weighted
 	// encodes bounds concurrent Brotli encodes (CPU), globally and per site;
-	// their working memory is leased from liveBodies (encoding.go).
-	encodes *fetchGate
+	// their working memory is leased from liveBodies (encoding.go). An encode
+	// that finds no slot waits briefly in encodeWaits.
+	encodes     *fetchGate
+	encodeWaits *admission
 	// external fetches external rewrite destinations (proxy.go, w8/184).
 	external *externalProxy
 	// streams bounds the objects above maxOriginObjectBytes being copied from
@@ -313,6 +316,7 @@ func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 		admission:     newAdmission(),
 		liveBodies:    semaphore.NewWeighted(defaultMaxLiveBodyBytes),
 		encodes:       newFetchGate(defaultMaxConcurrentEncodes, 0, defaultMaxSiteEncodes),
+		encodeWaits:   newAdmission(),
 		external:      newExternalProxy(netutil.UnsafeOriginIP),
 		streams:       newFetchGate(defaultMaxStreams, 0, defaultMaxSiteStreams),
 		clientStreams: newKeyedLimiter(defaultMaxClientStreams),
@@ -667,21 +671,32 @@ func serveOriginError(w http.ResponseWriter, r *http.Request, site Site, request
 // object) drives content type; requestPath (the visitor's path) drives custom
 // header matching.
 func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
+	hdr := w.Header()
+	servedType := contentType(servedPath, obj.ContentType)
+	setFileHeaders(hdr, site, requestPath, servedType, obj)
+	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
+	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
+
+	// A revalidation of the file the visitor holds is answered before any body
+	// is leased, encoded or fetched (w37/m1134): with Render's max-age=0
+	// default every returning visitor sends one, and its 304 sends no bytes.
+	// The tag setFileHeaders settled is the one a 304 carries in any coding
+	// (encodeBody only weakens it, which the weak comparison ignores), so this
+	// is the 304 http.ServeContent would answer below.
+	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && edgecache.NoneMatch(strings.Join(inm, ","), tag) {
+		writeNotModified(w)
+		noteOutcome(r, outcomeNotModified)
+		return
+	}
 	unlease, ok := h.leaseBody(w, r, site, obj, requestPath)
 	if !ok {
 		return
 	}
 	defer unlease()
 
-	hdr := w.Header()
-	servedType := contentType(servedPath, obj.ContentType)
-	setFileHeaders(hdr, site, requestPath, servedType, obj)
-	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
-
 	// Automatic Brotli and gzip (w8/m79, w8/m132, w8/359). The representation
-	// and its tag (w8/361) are chosen before ServeContent, so its
-	// preconditions and byte ranges apply to the bytes actually sent.
-	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
+	// and its tag (w8/361) are chosen before ServeContent, so its byte ranges
+	// apply to the bytes actually sent.
 	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj, true)
 	defer release()
 	noteOutcome(r, fileOutcome(obj, body))
@@ -697,10 +712,10 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// A Range on a body of no bytes parses yet satisfies nothing:
 	// byterange.Parse answers ([], true), the edge's empty 416 (w6/213,
 	// w6/215), but ServeContent answers any Range on an empty body with 200.
-	// fileResponseWriter turns that 200 into the empty 416, after
-	// ServeContent's preconditions, as the edgecache sibling's HIT orders
-	// them: a matching If-None-Match still answers 304, and an If-Range that
-	// does not match the sent tag drops the Range to the plain 200. Only a
+	// fileResponseWriter turns that 200 into the empty 416, after the
+	// preconditions, as the edgecache sibling's HIT orders them: a matching
+	// If-None-Match has answered 304 above, and an If-Range that does not
+	// match the sent tag drops the Range to the plain 200. Only a
 	// body that takes ranges: a compressible file's identity body answers any
 	// Range with the whole body (ADR029 § Range), empty or not.
 	refuseEmpty := ranged && body.size() == 0 && rangeRead(r, 0) && ifRangeAllows(r, hdr.Get("Etag"), lastModified)
@@ -716,15 +731,11 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	}
 	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty}
 
-	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
-	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero
+	// ServeContent serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
 	http.ServeContent(fw, edge, servedPath, time.Time{}, content)
-	if fw.code == http.StatusNotModified {
-		noteOutcome(r, outcomeNotModified)
-	}
 	// A streamed body is past Go's chunking buffer, so only a buffered one
 	// needs the flush, and a failed stream's error answer keeps its framing.
 	if stream != nil {
@@ -750,12 +761,11 @@ func fileOutcome(obj, body Object) requestOutcome {
 // the body stays allocated until the response reaches the client, so slow
 // clients must count against the in-flight memory budget even after the
 // fetch gate released its reservation. A streamed object holds no body, and
-// HEAD responses carry none. On exhaustion it sheds with 503 (before any
-// success header is written) rather than buffering past the budget, and
-// reports false. The lease is taken before ServeContent evaluates
-// preconditions, so a bodyless 304 briefly holds it too and is shed with the
-// rest under exhaustion, as the 200 it replaces would be; matching entity
-// tags here would duplicate ServeContent's parser.
+// HEAD responses carry none, nor does a 304, which serveObject answers
+// before it leases. On exhaustion it sheds with 503 rather than buffering
+// past the budget, and reports false. The shed drops the file headers
+// already set, as a failed stream does (stream.go), so it carries no
+// generated ETag or default Cache-Control.
 func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) (unlease func(), ok bool) {
 	if obj.Open != nil || r.Method == http.MethodHead {
 		return func() {}, true
@@ -763,10 +773,31 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 	lease := int64(len(obj.Body))
 	if !h.liveBodies.TryAcquire(lease) {
 		h.metrics.shed(shedLiveBodies)
+		hdr := w.Header()
+		clear(hdr)
+		hdr.Set(edgecache.StatusHeader, defaultCacheStatus(r.Method))
 		serveSiteBusy(w, r, site, requestPath)
 		return nil, false
 	}
 	return func() { h.liveBodies.Release(lease) }, true
+}
+
+// writeNotModified answers 304 with the file headers the response holds,
+// less the representation metadata a 304 does not carry, as
+// http.ServeContent trims them (RFC 9110 §15.4.5): no Content-Type,
+// Content-Length, Content-Encoding or Accept-Ranges. It keeps the strong
+// ETag, which Render's edge sends on every revalidation in any coding
+// (captured 2026-11-21, w8/361), and Last-Modified beside it, which
+// ServeContent drops and Render's 304 keeps (captured 2026-12-02 on four
+// sites, w6/208), with Cache-Control, Vary, CF-Cache-Status and the site's
+// rules.
+func writeNotModified(w http.ResponseWriter) {
+	hdr := w.Header()
+	hdr.Del("Content-Type")
+	hdr.Del("Content-Length")
+	hdr.Del("Content-Encoding")
+	hdr.Del("Accept-Ranges")
+	w.WriteHeader(http.StatusNotModified)
 }
 
 // edgeRequest is r as Render's static-site edge reads it, for a body of size
@@ -979,8 +1010,17 @@ func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*O
 			return Object{}, ErrOverloaded
 		}
 		defer release()
+		// The body's bytes stay reserved until it is cached below.
+		lease := h.gate.lease()
+		defer lease.release()
 		start := time.Now()
-		obj, gerr := h.origin.Get(fetchCtx, key)
+		obj, gerr := h.origin.Get(withFetchLease(fetchCtx, lease), key)
+		if errors.Is(gerr, ErrOverloaded) {
+			// The store answered, but the fetch byte budget had no room for
+			// the body it announced: a shed, not a store error.
+			h.metrics.shed(shedFetchBytes)
+			return Object{}, gerr
+		}
 		h.metrics.originFetch(fetchCtx, originGet, gerr, time.Since(start))
 		h.metrics.originRead(originGet, len(obj.Body))
 		if errors.Is(gerr, ErrNotFound) {
@@ -1019,11 +1059,11 @@ func (h *Handler) admit(ctx context.Context, appID, client string) (release func
 // shedReasons names the caps of one kind of admission (a client cap before a
 // fetchGate) as sheds_total reads them.
 type shedReasons struct {
-	client, site, global, bytes shedReason
+	client, site, global shedReason
 }
 
 var (
-	fetchSheds  = shedReasons{client: shedFetchClient, site: shedFetchSite, global: shedFetchGlobal, bytes: shedFetchBytes}
+	fetchSheds  = shedReasons{client: shedFetchClient, site: shedFetchSite, global: shedFetchGlobal}
 	streamSheds = shedReasons{client: shedStreamClient, site: shedStreamSite, global: shedStreamGlobal}
 )
 
@@ -1069,11 +1109,8 @@ func (h *Handler) tryAdmit(clients *keyedLimiter, gate *fetchGate, sheds shedRea
 
 // of is the shed reason of a gate's full cap.
 func (s shedReasons) of(full gateCap) shedReason {
-	switch full {
-	case capSite:
+	if full == capSite {
 		return s.site
-	case capBytes:
-		return s.bytes
 	}
 	return s.global
 }
@@ -1652,21 +1689,3 @@ const defaultCacheControl = "public, max-age=0, s-maxage=300"
 // onrender.com host, whatever the site's own HSTS rule says, and never on a
 // custom domain (w6/206): HTTPS only, ten years, subdomains, preloadable.
 const defaultStrictTransportSecurity = "max-age=315360000; includeSubdomains; preload"
-
-// errUnboundedBody is drain's answer to a body past maxOriginObjectBytes whose
-// length the store did not report, so it could not be streamed instead.
-var errUnboundedBody = errors.New("staticserver: object body past its in-memory bound with no reported length")
-
-// drain fully reads and closes an origin body (used by the S3 origin), bounded by
-// maxOriginObjectBytes so a tenant object can't force an unbounded allocation.
-func drain(rc io.ReadCloser) ([]byte, error) {
-	defer func() { _ = rc.Close() }()
-	b, err := io.ReadAll(io.LimitReader(rc, maxOriginObjectBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxOriginObjectBytes {
-		return nil, errUnboundedBody
-	}
-	return b, nil
-}

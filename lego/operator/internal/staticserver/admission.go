@@ -33,8 +33,10 @@ import (
 // goroutine that exists anyway, so one client still cannot take other tenants'
 // slots. The wait is short and the waiters are bounded per replica and per
 // client, so an overload is still shed with 503 + Retry-After, a little later.
-// 48 waiters per client is a cold page of about 50 assets (3 hold slots); 128 per
-// replica keeps the wake-all below on the order of 100 µs per release.
+// 48 waiters per client is a cold page of about 56 assets (8 hold slots); 128 per
+// replica keeps the wake-all below on the order of 100 µs per release. An
+// encode that finds no slot waits in a waiting room of its own with the same
+// bounds (encoding.go), and is then served identity rather than shed.
 const (
 	defaultAdmissionWait    = time.Second
 	defaultMaxWaiters       = 128

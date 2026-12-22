@@ -431,12 +431,13 @@ func TestCompressionReportsItsTimeAndEveryFallback(t *testing.T) {
 	wantCounts(t, "encode_fallbacks_total", fallbacks(m), map[encodeFallback]float64{fallbackEncodeLeaseBusy: 1})
 
 	h, _, m = instrumentedHandler(t, Site{}, objs)
+	h.encodeWaits.wait = 0
 	defer holdSiteEncode(t, h)()
 	assertIdentity(t, "no encode slot", doWith(h, http.MethodGet, "/app.css", brHeader("br")), body)
 	wantCounts(t, "encode_fallbacks_total", fallbacks(m), map[encodeFallback]float64{fallbackSlotBusy: 1})
 
 	h, _, m = instrumentedHandler(t, Site{}, objs)
-	if _, ok := h.encodedVariant("compress", appID, "app.css", body); ok {
+	if _, ok := h.encodedVariant(context.Background(), "compress", appID, "app.css", body); ok {
 		t.Fatal("an unknown coding encoded")
 	}
 	wantCounts(t, "encode_fallbacks_total", fallbacks(m), map[encodeFallback]float64{fallbackEncodeError: 1})
@@ -476,7 +477,7 @@ func TestEveryCapShedsUnderItsOwnReason(t *testing.T) {
 		}},
 		{name: "the replica's fetch bytes", path: "/page.html", want: shedFetchBytes, prepare: func(h *Handler) {
 			h.gate = newFetchGate(defaultMaxConcurrentFetches, maxOriginObjectBytes, defaultMaxSiteFetches)
-			holdN(1, func(int) bool { return h.gate.acquire("other") })
+			holdN(1, func(int) bool { return h.gate.lease().reserve(maxOriginObjectBytes) })
 		}},
 		{name: "the client's waiting room", path: "/page.html", want: shedWaiterClient, prepare: func(h *Handler) {
 			h.admission.maxPerClient = 0
@@ -519,7 +520,9 @@ func TestEveryCapShedsUnderItsOwnReason(t *testing.T) {
 			wantCounts(t, "sheds_total", shedCounts(m), map[shedReason]float64{tc.want: 1})
 			wantCounts(t, "requests_total", requestCounts(m), map[requestOutcome]float64{outcomeShed: 1})
 			waited := uint64(1)
-			if h.admission.wait <= 0 || tc.want == shedWaiterClient || tc.want == shedWaiterGlobal || tc.want == shedLiveBodies {
+			// A body with no room in the byte budget is refused once the store
+			// has said its length, and does not wait.
+			if h.admission.wait <= 0 || tc.want == shedWaiterClient || tc.want == shedWaiterGlobal || tc.want == shedLiveBodies || tc.want == shedFetchBytes {
 				waited = 0
 			}
 			if n := observations(t, m.admissionWait); n != waited {

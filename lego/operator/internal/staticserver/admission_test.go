@@ -19,6 +19,7 @@ package staticserver
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	. "github.com/onsi/gomega"
 )
 
@@ -96,7 +98,7 @@ func TestAColdPageOfTwelveAssetsLoadsWithoutA503(t *testing.T) {
 	h := newMultiSiteHandler(origin)
 	h.admission.wait = 0
 	_, shed := coldPage(h, "site", "198.51.100.1", 12)
-	g.Expect(shed).To(BeNumerically(">", 0), "the control: a cold page of 12 against a cap of 3 sheds without a wait")
+	g.Expect(shed).To(BeNumerically(">", 0), "the control: a cold page of 12 against the client cap sheds without a wait")
 
 	origin = &latencyOrigin{delay: 20 * time.Millisecond}
 	h = newMultiSiteHandler(origin)
@@ -245,4 +247,45 @@ func TestARefusedFetchWakesTheWaitersItBrieflyBlocked(t *testing.T) {
 	g.Expect(release).To(BeNil())
 	g.Expect(changed).To(BeClosed(), "the waiters were woken")
 	g.Expect(h.clients.inflight).To(BeEmpty(), "and the client's slot is back")
+}
+
+// w37/m1134: a cold page of forty files after a deploy, at Wasabi's round trip.
+// The fetch caps sized for a 32 MiB reservation per slot (3 per client) queued
+// the page behind its first three files, and with two encode slots (one per
+// site) and no wait for one, the files whose fetches finished together were
+// sent identity, where they stayed in the visitor's cache.
+func TestAColdPageOfFortyAssetsLoadsWholeAndCompressed(t *testing.T) {
+	const assets = 40
+	origin := &latencyOrigin{delay: 20 * time.Millisecond}
+	h := newMultiSiteHandler(origin)
+	var done sync.WaitGroup
+	var shed, identity atomic.Int64
+	for i := range assets {
+		done.Go(func() {
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://site.onbex.co/asset%d.css", i), nil)
+			req.Header.Set("True-Client-IP", "198.51.100.1")
+			req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			switch {
+			case rec.Code == http.StatusServiceUnavailable:
+				shed.Add(1)
+			case rec.Code != http.StatusOK:
+				t.Errorf("asset %d => %d", i, rec.Code)
+			case rec.Header().Get("Content-Encoding") != codingBrotli:
+				identity.Add(1)
+			default:
+				if decoded, err := io.ReadAll(brotli.NewReader(rec.Body)); err != nil || string(decoded) != "ok" {
+					t.Errorf("asset %d decodes to %q, %v", i, decoded, err)
+				}
+			}
+		})
+	}
+	done.Wait()
+	if shed.Load() != 0 || identity.Load() != 0 {
+		t.Fatalf("a cold page of %d assets: %d shed, %d sent identity, want every one served br", assets, shed.Load(), identity.Load())
+	}
+	if peak := origin.peak.Load(); peak > int64(defaultMaxClientFetches) {
+		t.Errorf("the page held %d fetches at once, past the client cap %d", peak, defaultMaxClientFetches)
+	}
 }

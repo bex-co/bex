@@ -45,7 +45,7 @@ func newFakeOrigin(objs map[string]Object) *fakeOrigin {
 	return &fakeOrigin{objs: objs, gets: map[string]int{}, errs: map[string]error{}}
 }
 
-func (f *fakeOrigin) Get(_ context.Context, key string) (Object, error) {
+func (f *fakeOrigin) Get(ctx context.Context, key string) (Object, error) {
 	f.gets[key]++
 	if err, ok := f.errs[key]; ok {
 		return Object{}, err
@@ -58,6 +58,11 @@ func (f *fakeOrigin) Get(_ context.Context, key string) (Object, error) {
 	obj, ok := f.objs[key]
 	if !ok {
 		return Object{}, ErrNotFound
+	}
+	// A body is reserved before it is read, as the S3 origin reserves the
+	// length the store reports.
+	if obj.Open == nil && !reserveFetchBytes(ctx, int64(len(obj.Body))) {
+		return Object{}, ErrOverloaded
 	}
 	return obj, nil
 }

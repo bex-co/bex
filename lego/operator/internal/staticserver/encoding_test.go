@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
@@ -155,14 +156,23 @@ func offerHeader(offer string, kv ...string) http.Header {
 	return hdr
 }
 
-// holdSiteEncode takes the test site's only encode slot, as a concurrent encode
-// would; the returned func gives it back.
+// holdSiteEncode takes every encode slot of the test site, as its concurrent
+// encodes would; the returned func gives them back. A request that then needs
+// an encode waits for a slot (admitEncode) unless the test sets
+// h.encodeWaits.wait to 0.
 func holdSiteEncode(t *testing.T, h *Handler) func() {
 	t.Helper()
-	if !h.encodes.acquire(appID) {
-		t.Fatal("encode slot unexpectedly busy")
+	for range defaultMaxSiteEncodes {
+		if !h.encodes.acquire(appID) {
+			t.Fatal("encode slot unexpectedly busy")
+		}
 	}
-	return func() { h.encodes.release(appID) }
+	return func() {
+		for range defaultMaxSiteEncodes {
+			h.encodes.release(appID)
+		}
+		h.encodeWaits.notify()
+	}
 }
 
 func TestAutomaticBrotliForEligibleAssets(t *testing.T) {
@@ -522,6 +532,7 @@ func TestBrotliVariantCachedOncePerKey(t *testing.T) {
 func TestBrotliDegradesToIdentityUnderBudget(t *testing.T) {
 	body := repeated(".busy { color: red; }\n")
 	h, _ := newTestHandler(t, Site{}, map[string]Object{key("app.css"): {Body: body, ContentType: "text/css"}})
+	h.encodeWaits.wait = 0
 
 	release := holdSiteEncode(t, h)
 	rec := doWith(h, http.MethodGet, "/app.css", brHeader("br"))
@@ -541,8 +552,39 @@ func TestBrotliDegradesToIdentityUnderBudget(t *testing.T) {
 	assertBrotli(t, "after capacity returns", doWith(h, http.MethodGet, "/app.css", brHeader("br")), body)
 
 	// Every lease is returned: the whole budget is acquirable again.
-	if !h.liveBodies.TryAcquire(defaultMaxLiveBodyBytes) || !h.encodes.acquire(appID) || !h.encodes.acquire("other-site") {
-		t.Fatal("br serving leaked live-body or encode capacity")
+	if !h.liveBodies.TryAcquire(defaultMaxLiveBodyBytes) {
+		t.Fatal("br serving leaked live-body capacity")
+	}
+	for i := range defaultMaxConcurrentEncodes {
+		if !h.encodes.acquire(fmt.Sprintf("site-%d", i)) {
+			t.Fatal("br serving leaked encode capacity")
+		}
+	}
+}
+
+// w37/m1134: a request that finds its site's encode slots busy waits for one,
+// briefly, instead of being sent identity at once; one whose wait runs out is
+// still served, identity, never shed.
+func TestAnEncodeWaitsBrieflyForASlot(t *testing.T) {
+	body := repeated(".wait { color: blue; }\n")
+	h, _ := newTestHandler(t, Site{}, map[string]Object{key("app.css"): {Body: body, ContentType: "text/css"}})
+	time.AfterFunc(50*time.Millisecond, holdSiteEncode(t, h))
+	start := time.Now()
+	assertBrotli(t, "once a slot frees", doWith(h, http.MethodGet, "/app.css", brHeader("br")), body)
+	if waited := time.Since(start); waited < 40*time.Millisecond {
+		t.Errorf("served after %v, before the slot freed", waited)
+	}
+
+	h, _ = newTestHandler(t, Site{}, map[string]Object{key("app.css"): {Body: body, ContentType: "text/css"}})
+	h.encodeWaits.wait = 30 * time.Millisecond
+	defer holdSiteEncode(t, h)()
+	start = time.Now()
+	assertIdentity(t, "no slot in time", doWith(h, http.MethodGet, "/app.css", brHeader("br")), body)
+	if waited := time.Since(start); waited < 25*time.Millisecond || waited > time.Second {
+		t.Errorf("served identity after %v, want after its 30ms wait", waited)
+	}
+	if h.encodeWaits.waiting != 0 {
+		t.Errorf("%d encode waiters left", h.encodeWaits.waiting)
 	}
 }
 
@@ -551,14 +593,22 @@ func TestBrotliDegradesToIdentityUnderBudget(t *testing.T) {
 func TestBrotliEncodeSlotsAreFairAcrossSites(t *testing.T) {
 	body := repeated("console.log('fair');\n")
 	h, _ := newTestHandler(t, Site{}, map[string]Object{key("app.js"): {Body: body, ContentType: "text/javascript"}})
-	if !h.encodes.acquire("busy-site") {
-		t.Fatal("first site slot")
+	h.encodeWaits.wait = 0
+	for range defaultMaxSiteEncodes {
+		if !h.encodes.acquire("busy-site") {
+			t.Fatal("a site could not take its own encode slots")
+		}
 	}
 	if h.encodes.acquire("busy-site") {
-		t.Fatal("one site took two encode slots")
+		t.Fatalf("one site took more than its %d encode slots", defaultMaxSiteEncodes)
 	}
-	assertBrotli(t, "beside another site's encode", doWith(h, http.MethodGet, "/app.js", brHeader("br")), body)
-	if !h.encodes.acquire("second-site") || h.encodes.acquire("third-site") {
+	assertBrotli(t, "beside another site's encodes", doWith(h, http.MethodGet, "/app.js", brHeader("br")), body)
+	for i := defaultMaxSiteEncodes; i < defaultMaxConcurrentEncodes; i++ {
+		if !h.encodes.acquire(fmt.Sprintf("other-site-%d", i)) {
+			t.Fatalf("encode slot %d of %d refused", i+1, defaultMaxConcurrentEncodes)
+		}
+	}
+	if h.encodes.acquire("last-site") {
 		t.Fatalf("global encode bound is not %d", defaultMaxConcurrentEncodes)
 	}
 }

@@ -33,13 +33,13 @@ import (
 var trueClientIPHeader = textproto.CanonicalMIMEHeaderKey("True-Client-IP")
 
 // defaultMaxClientFetches caps the origin fetches one client may hold at once
-// (R25-05). The per-site (4) and per-replica (16) caps let one client take every
-// slot with unique missing paths on four sites. 3 keeps a single visitor's cold
-// page working (its HTML, stylesheet and script are fetched at once, the rest
-// follow as those finish) while leaving 13 of 16 slots, and one of any site's 4,
-// to others. An over-cap request waits briefly for a slot (admission.go) and
-// is then shed like any overload: 503 + Retry-After.
-const defaultMaxClientFetches = 3
+// (R25-05). The per-site (16) and per-replica (64) caps let one client take every
+// slot with unique missing paths on four sites. 8 fetches a visitor's cold page
+// eight files at a time (the rest wait for those to finish, admission.go)
+// while leaving 56 of 64 slots, and half of any site's 16, to others. An
+// over-cap request waits briefly for a slot and is then shed like any
+// overload: 503 + Retry-After. budget_test.go holds client < site < replica.
+const defaultMaxClientFetches = 8
 
 // keyedLimiter counts in-flight work per key: per client here, per site in
 // fetchGate. It never blocks: a key at its cap is shed. An entry exists only

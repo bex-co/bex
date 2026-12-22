@@ -22,10 +22,14 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
+	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -78,7 +82,7 @@ func NewS3Origin(ctx context.Context, endpoint, region, bucket string) (*S3Origi
 	if region == "" {
 		region = "us-east-1"
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region), awsconfig.WithHTTPClient(originHTTPClient()))
 	if err != nil {
 		return nil, fmt.Errorf("staticserver: load aws config: %w", err)
 	}
@@ -91,7 +95,42 @@ func NewS3Origin(ctx context.Context, endpoint, region, bucket string) (*S3Origi
 	return &S3Origin{client: client, bucket: bucket}, nil
 }
 
+// Bounds of the store's HTTP client. The SDK's default keeps 10 idle
+// connections per host, and one replica reads up to defaultMaxConcurrentFetches
+// objects and defaultMaxStreams streams from the one store host at once, so a
+// burst past 10 handshook TLS again for each connection it opened. Keeping one
+// idle connection per request a replica can hold avoids that. A store that
+// accepts a request but sends no headers is given up on after
+// originResponseHeaderTimeout, which leaves the SDK's retries room within
+// originFetchTimeout and holds a streamed span's slot far less than the
+// server's write timeout; a dial gets originDialTimeout.
+const (
+	originMaxIdleConns          = defaultMaxConcurrentFetches + defaultMaxStreams
+	originResponseHeaderTimeout = 10 * time.Second
+	originDialTimeout           = 10 * time.Second
+)
+
+// originHTTPClient is the SDK's own client (its redirect limit, TLS settings
+// and proxy from the environment) with the store bounds above. It never
+// decompresses, so a stored variant is read as stored.
+func originHTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().
+		WithDialerOptions(func(d *net.Dialer) {
+			d.Timeout = originDialTimeout
+			d.KeepAlive = 30 * time.Second
+		}).
+		WithTransportOptions(func(t *http.Transport) {
+			t.MaxIdleConns = originMaxIdleConns
+			t.MaxIdleConnsPerHost = originMaxIdleConns
+			t.ResponseHeaderTimeout = originResponseHeaderTimeout
+			t.DisableCompression = true
+		})
+}
+
 // Get fetches key from the bucket, mapping a missing object to ErrNotFound.
+// The bytes of a body it buffers are reserved from the fetch's byte budget
+// (reserveFetchBytes) once the store has said how long it is, and a body
+// with no room is not read: Get answers ErrOverloaded.
 func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(o.bucket),
@@ -111,7 +150,8 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 	// (codex-security #10): its metadata comes back, and each response
 	// streams the bytes it sends (stream.go, w6/m737). drain still caps a
 	// body whose length the store did not report.
-	if size := aws.ToInt64(out.ContentLength); size > maxOriginObjectBytes {
+	size := aws.ToInt64(out.ContentLength)
+	if size > maxOriginObjectBytes {
 		if identity && strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "text/") {
 			prefix, _ := io.ReadAll(io.LimitReader(out.Body, utf8PrefixBytes))
 			ct = declareUTF8Text(ct, validUTF8Prefix(prefix))
@@ -120,7 +160,16 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		storeTag := aws.ToString(out.ETag)
 		return Object{ContentType: ct, Size: size, StoreETag: storeTag, LastModified: aws.ToTime(out.LastModified), Open: o.opener(key, storeTag)}, nil
 	}
-	body, err := drain(out.Body)
+	// A body of unknown length may be as large as the bound.
+	reserve := size
+	if out.ContentLength == nil || size < 0 {
+		reserve = maxOriginObjectBytes
+	}
+	if !reserveFetchBytes(ctx, reserve) {
+		_ = out.Body.Close()
+		return Object{}, ErrOverloaded
+	}
+	body, err := drain(out.Body, out.ContentLength)
 	if err != nil {
 		return Object{}, fmt.Errorf("staticserver: read %q: %w", key, err)
 	}
@@ -128,6 +177,50 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		ct = declareUTF8Text(ct, body)
 	}
 	return Object{Body: body, ContentType: ct, LastModified: aws.ToTime(out.LastModified)}, nil
+}
+
+// errUnboundedBody is drain's answer to a body past maxOriginObjectBytes whose
+// length the store did not report, so it could not be streamed instead.
+var errUnboundedBody = errors.New("staticserver: object body past its in-memory bound with no reported length")
+
+// errBodyPastLength is drain's answer to a body longer than the length the
+// store reported for it.
+var errBodyPastLength = errors.New("staticserver: object body longer than its reported length")
+
+// drain fully reads and closes an origin body (used by the S3 origin), bounded by
+// maxOriginObjectBytes so a tenant object can't force an unbounded allocation.
+// size is the length the store reported, nil when it reported none. A known
+// length is read into one slice of exactly that many bytes, with no growing
+// copies and no spare capacity for the cache to charge, and a body that ends
+// short of it or runs past it is an error. An unknown one is read whole up to
+// the bound.
+func drain(rc io.ReadCloser, size *int64) ([]byte, error) {
+	defer func() { _ = rc.Close() }()
+	if size == nil || *size < 0 {
+		b, err := io.ReadAll(io.LimitReader(rc, maxOriginObjectBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > maxOriginObjectBytes {
+			return nil, errUnboundedBody
+		}
+		return b, nil
+	}
+	if *size > maxOriginObjectBytes {
+		return nil, errUnboundedBody
+	}
+	b := make([]byte, *size)
+	if _, err := io.ReadFull(rc, b); err != nil {
+		return nil, fmt.Errorf("staticserver: object body shorter than its reported %d bytes: %w", *size, err)
+	}
+	var past [1]byte
+	switch _, err := io.ReadFull(rc, past[:]); {
+	case err == nil:
+		return nil, errBodyPastLength
+	case !errors.Is(err, io.EOF):
+		return nil, err
+	}
+	return b, nil
 }
 
 // utf8PrefixBytes is how much of a streamed object's text is read to judge

@@ -65,11 +65,13 @@ const (
 	// from 4,573 bytes up (captured 2026-11-21 on seven sites, w8/362); the
 	// boundary between those two is not measured.
 	maxRangedBrotliBytes = 4 << 10
-	// defaultMaxConcurrentEncodes bounds encode CPU on the shared server, and
-	// defaultMaxSiteEncodes keeps one site from holding every slot. A request
-	// that finds no slot is served identity, not queued.
-	defaultMaxConcurrentEncodes = 2
-	defaultMaxSiteEncodes       = 1
+	// defaultMaxConcurrentEncodes bounds encode CPU on the shared server (two
+	// cores, config/staticserver/deployment.yaml), and defaultMaxSiteEncodes
+	// keeps one site from holding every slot. A request that finds no slot
+	// waits for one as briefly as a fetch waits for its own (admitEncode),
+	// then is served identity.
+	defaultMaxConcurrentEncodes = 4
+	defaultMaxSiteEncodes       = 2
 	// gzipLevel is the usual on-the-fly speed/ratio balance (stdlib default 6).
 	gzipLevel = 6
 	// brotliEncoderStateBytes is the encoder's ring buffer + hash tables at
@@ -327,7 +329,7 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 	var enc Object
 	var ok bool
 	if obj.Open == nil && len(obj.Body) <= maxBrotliBytes {
-		enc.Body, ok = h.encodedVariant(coding, site.AppID, site.cacheKey(servedPath), obj.Body)
+		enc.Body, ok = h.encodedVariant(r.Context(), coding, site.AppID, site.cacheKey(servedPath), obj.Body)
 	} else {
 		enc, ok = h.storedVariant(r.Context(), site, servedPath, coding)
 	}
@@ -371,7 +373,7 @@ func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, codi
 // collapse onto one encode (singleflight) and the result — including a failed
 // encode, so it is not re-tried every request — is cached against the site's
 // budget. ok=false means serve identity.
-func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encoded []byte, ok bool) {
+func (h *Handler) encodedVariant(ctx context.Context, coding, appID, key string, body []byte) (encoded []byte, ok bool) {
 	vkey := variantKey(coding, key)
 	if v, hit := h.cache.get(vkey); hit {
 		return v.Body, !v.negative
@@ -380,11 +382,12 @@ func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encode
 		if v, hit := h.cache.get(vkey); hit {
 			return v, nil
 		}
-		if !h.encodes.acquire(appID) {
+		release, admitted := h.admitEncode(ctx, appID)
+		if !admitted {
 			h.metrics.encodeFellBack(fallbackSlotBusy)
 			return nil, errEncodeBusy
 		}
-		defer h.encodes.release(appID)
+		defer release()
 		lease := encodeLease(len(body))
 		if !h.liveBodies.TryAcquire(lease) {
 			h.metrics.encodeFellBack(fallbackEncodeLeaseBusy)
@@ -407,6 +410,28 @@ func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encode
 	}
 	variant := v.(Object)
 	return variant.Body, !variant.negative
+}
+
+// admitEncode takes one of appID's encode slots, and when every slot it may
+// take is busy waits briefly for one to free (encodeWaits, as a fetch waits
+// in admission.go): a cold page asks for its files together, and a file
+// served identity stays identity in the visitor's cache until it changes,
+// since its weak tag matches on every revalidation. A waiter holds no slot.
+// ok=false means none freed in time, or the request ended.
+func (h *Handler) admitEncode(ctx context.Context, appID string) (release func(), ok bool) {
+	try := func() (func(), shedReason) {
+		if !h.encodes.acquire(appID) {
+			return nil, ""
+		}
+		return func() {
+			h.encodes.release(appID)
+			h.encodeWaits.notify()
+		}, ""
+	}
+	if release, _ = try(); release == nil {
+		release, _ = h.encodeWaits.await(ctx, clientFrom(ctx), "", try)
+	}
+	return release, release != nil
 }
 
 // encode compresses src in coding whatever the result's size: Render serves
@@ -448,12 +473,8 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 //     compressing wrapper behind Content-Encoding), so it is set or dropped
 //     here, and serveObject flushes an unframed body (flushUnframed).
 //   - A status other than 200/206 carries no encoded body, so the coding is
-//     dropped (304 and 416 already strip it).
-//   - A 304 carries etag, the tag before encodeBody weakened it, whatever the
-//     coding: Render's edge answers every revalidation with the strong tag
-//     (captured 2026-11-21, w8/361). It keeps lastModified too, which
-//     ServeContent drops beside an ETag: Render's 304 carries the file's
-//     Last-Modified (captured 2026-12-02 on four sites, w6/208).
+//     dropped (416 already strips it). A 304 never reaches it: serveObject
+//     answers a matching If-None-Match first (writeNotModified).
 //   - A 416 is the file's headers with an empty body, as Render answers a
 //     range past the end, buffered or streamed, on a file or a small br body
 //     (captured 2026-12-02 on two sites, w6/213): Content-Length 0, no
@@ -477,8 +498,6 @@ type fileResponseWriter struct {
 	bodyless bool
 	// unframed records a 200 sent without Content-Length.
 	unframed bool
-	// code is the status the response was sent with.
-	code int
 	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
@@ -486,7 +505,6 @@ type fileResponseWriter struct {
 
 func (w *fileResponseWriter) WriteHeader(code int) {
 	hdr := w.Header()
-	w.code = code
 	if code == http.StatusOK && w.refuseEmpty {
 		code = http.StatusRequestedRangeNotSatisfiable
 		hdr.Set("Content-Range", "bytes */0")
@@ -512,8 +530,6 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 		if len(w.cacheControl) > 0 {
 			hdr["Cache-Control"] = w.cacheControl
 		}
-		fallthrough
-	case http.StatusNotModified:
 		if w.etag != "" {
 			hdr.Set("Etag", w.etag)
 		}

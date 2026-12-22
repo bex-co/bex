@@ -1725,7 +1725,7 @@ func notModified(reqHeader http.Header, status int, header http.Header) bool {
 		return false
 	}
 	if inm := strings.Join(reqHeader.Values("If-None-Match"), ","); inm != "" {
-		return noneMatch(inm, header.Get("ETag"))
+		return NoneMatch(inm, header.Get("ETag"))
 	}
 	ims := reqHeader.Values("If-Modified-Since")
 	if len(ims) != 1 {
@@ -1739,11 +1739,12 @@ func notModified(reqHeader http.Header, status int, header http.Header) bool {
 	return err == nil && !modified.After(since)
 }
 
-// noneMatch reports whether an If-None-Match value is "*" or names etag by weak
+// NoneMatch reports whether an If-None-Match value is "*" or names etag by weak
 // comparison (RFC 9110 §8.8.3.2, §13.1.2), scanning entity-tags as net/http's
-// file server does: an entity-tag may hold a comma, and a malformed one ends
-// the value.
-func noneMatch(tags, etag string) bool {
+// file server does: an entity-tag may hold a comma, and a malformed one
+// (unquoted, unterminated, or holding a byte etagc excludes) ends the value.
+// A request's field lines are one list: join them with commas (§5.3).
+func NoneMatch(tags, etag string) bool {
 	etag = strings.TrimPrefix(etag, "W/")
 	for {
 		tags = strings.TrimLeft(tags, " \t,")
@@ -1753,19 +1754,32 @@ func noneMatch(tags, etag string) bool {
 		if tags[0] == '*' {
 			return true
 		}
-		tag := strings.TrimPrefix(tags, "W/")
-		if !strings.HasPrefix(tag, `"`) {
+		tag, rest, ok := cutOpaqueTag(strings.TrimPrefix(tags, "W/"))
+		if !ok {
 			return false
 		}
-		end := strings.IndexByte(tag[1:], '"') + 2
-		if end < 2 {
-			return false
-		}
-		if tag[:end] == etag {
+		if tag == etag {
 			return true
 		}
-		tags = tag[end:]
+		tags = rest
 	}
+}
+
+// cutOpaqueTag splits s after the quoted opaque-tag it starts with: a DQUOTE,
+// etagc bytes (%x21 / %x23-7E / obs-text, RFC 9110 §8.8.3) and a DQUOTE.
+func cutOpaqueTag(s string) (tag, rest string, ok bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", "", false
+	}
+	for i := 1; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"':
+			return s[:i+1], s[i+1:], true
+		case c != 0x21 && (c < 0x23 || c > 0x7e) && c < 0x80:
+			return "", "", false
+		}
+	}
+	return "", "", false
 }
 
 // notModifiedHeader trims a 2xx's header to its 304's, as net/http's file

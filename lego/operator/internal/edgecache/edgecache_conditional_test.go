@@ -94,6 +94,7 @@ func TestAHitAnswersAMatchingValidatorWith304(t *testing.T) {
 		{"another ETag", "GET", `"v1"`, map[string]string{"If-None-Match": `"v0"`}, 200},
 		{"half of an ETag holding a comma", "GET", `"a,b"`, map[string]string{"If-None-Match": `"a"`}, 200},
 		{"an unquoted tag", "GET", `"v1"`, map[string]string{"If-None-Match": "v1"}, 200},
+		{"a tag after a malformed one", "GET", `"v1"`, map[string]string{"If-None-Match": `"v 0", "v1"`}, 200},
 		{"a page without an ETag", "GET", "", map[string]string{"If-None-Match": `"v1"`}, 200},
 		{"If-Modified-Since its Last-Modified", "GET", `"v1"`, map[string]string{"If-Modified-Since": lastModified}, 304},
 		{"If-Modified-Since later", "GET", "", map[string]string{"If-Modified-Since": later}, 304},
@@ -348,6 +349,31 @@ func TestUpstreamAgeIsWholeSeconds(t *testing.T) {
 	} {
 		if got := upstreamAge(http.Header{"Age": {value}}); got != want {
 			t.Errorf("Age %q = %s, want %s", value, got, want)
+		}
+	}
+}
+
+// NoneMatch reads an If-None-Match value as net/http's file server does, so
+// the static server's 304, answered before http.ServeContent runs (w37/m1134),
+// is the one ServeContent would have answered.
+func TestNoneMatchAgreesWithServeContent(t *testing.T) {
+	values := []string{
+		`"v1"`, `W/"v1"`, `"v0", "v1"`, `"v0",W/"v1"`, `*`, ` * `, `"v0", *`, `"a,b"`, `"a"`,
+		`v1`, `"v1`, `""`, `W/""`, `"v 0", "v1"`, "\"v\x7f\", \"v1\"", "\"\x80v\", \"v1\"", `"v0" "v1"`,
+		`,,"v1"`, `"v0",,`, `W/`, `w/"v1"`, `"v1"x`, `"v1", "v0`, "\t\"v1\"",
+	}
+	for _, etag := range []string{`"v1"`, `W/"v1"`, `"a,b"`, `""`, ""} {
+		for _, inm := range values {
+			req := httptest.NewRequest(http.MethodGet, "/f", nil)
+			req.Header.Set("If-None-Match", inm)
+			rec := httptest.NewRecorder()
+			if etag != "" {
+				rec.Header().Set("Etag", etag)
+			}
+			http.ServeContent(rec, req, "f", time.Time{}, strings.NewReader("body"))
+			if got, want := NoneMatch(inm, etag), rec.Code == http.StatusNotModified; got != want {
+				t.Errorf("NoneMatch(%q, %q) = %t, ServeContent answered %d", inm, etag, got, rec.Code)
+			}
 		}
 	}
 }
