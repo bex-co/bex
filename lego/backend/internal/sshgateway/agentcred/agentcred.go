@@ -637,7 +637,9 @@ func validateReceivePack(body io.Reader, branch string) (io.Reader, error) {
 			}
 			line = line[:nul]
 		}
-		fields := strings.Fields(line)
+		// Same exact wire form as above: git takes every byte after the second
+		// space as the ref name, so the comparison must too.
+		fields := strings.Split(line, " ")
 		if len(fields) != 3 || fields[2] != "refs/heads/"+branch || !validObjectID(fields[0]) || !validObjectID(fields[1]) || allZero(fields[1]) {
 			return nil, agentsession.ErrForbidden
 		}

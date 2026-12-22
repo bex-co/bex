@@ -393,6 +393,57 @@ func TestValidateReceivePackRejectsWhitespacePaddedShallow(t *testing.T) {
 	}
 }
 
+// TestValidateReceivePackMatchesRefExactly pins an update command to git's wire
+// form: two object ids and the session branch's ref, one space apart, with
+// nothing else around the ref.
+func TestValidateReceivePackMatchesRefExactly(t *testing.T) {
+	const (
+		branch = "bex-agent/task-1"
+		ref    = "refs/heads/" + branch
+	)
+	old := strings.Repeat("0", 40)
+	next := strings.Repeat("2", 40)
+	validate := func(line string) error {
+		body := fmt.Sprintf("%04x%s0000PACK", len(line)+4, line)
+		validated, err := validateReceivePack(strings.NewReader(body), branch)
+		if err != nil {
+			return err
+		}
+		got, err := io.ReadAll(validated)
+		if err != nil || string(got) != body {
+			t.Fatalf("validated body changed: err=%v got=%q", err, got)
+		}
+		return nil
+	}
+	for _, ending := range []string{"\x00report-status\n", "\x00report-status", "\n", ""} {
+		if err := validate(old + " " + next + " " + ref + ending); err != nil {
+			t.Errorf("command ending %q refused: %v", ending, err)
+		}
+		for _, command := range []string{
+			old + " " + next + " " + ref + "\u00a0",
+			old + " " + next + " " + ref + "\u2003",
+			old + " " + next + " " + ref + "\u3000",
+			old + " " + next + " " + ref + "\u0085",
+			old + " " + next + " " + ref + "\u2028",
+			old + " " + next + " " + ref + "\t",
+			old + " " + next + " " + ref + "\r",
+			old + " " + next + " " + ref + "\v",
+			old + " " + next + " " + ref + "\n\n",
+			old + " " + next + " " + ref + " ",
+			old + " " + next + " \u00a0" + ref,
+			old + " " + next + "  " + ref,
+			old + "  " + next + " " + ref,
+			" " + old + " " + next + " " + ref,
+			old + "\t" + next + " " + ref,
+			old + " " + next + "\t" + ref,
+		} {
+			if err := validate(command + ending); !errors.Is(err, agentsession.ErrForbidden) {
+				t.Errorf("command %q: error=%v, want forbidden", command+ending, err)
+			}
+		}
+	}
+}
+
 // TestValidateReceivePackBoundsReplayBuffer is the codex-security 2026-08 F3
 // budget regression: per-packet (64 KiB) and per-kind (1024 shallows) caps
 // bound nothing until their product is checked, and the product is ~64 MiB of
