@@ -492,6 +492,7 @@ func TestASessionSignalEndsTheCommandAsRenderReportsIt(t *testing.T) {
 			run := f.mint(t, "os-1", ConnectOperationSession, "sleep")
 			conn := f.open(t, run)
 			started(t, conn, "sleep")
+			<-f.box.commandUp // a signal to a command not yet running is dropped
 			sendJSON(t, conn, fmt.Sprintf(`{"type":"signal","signal":%q}`, signal))
 			if exit := exitOf(t, conn); *exit.ExitCode != -1 || exit.Signal != signal {
 				t.Fatalf("exit = %d %q, want -1 %s", *exit.ExitCode, exit.Signal, signal)
@@ -531,6 +532,7 @@ func TestASessionTellsExit143FromSIGTERM(t *testing.T) {
 			conn := f.open(t, run)
 			started(t, conn, tc.command)
 			if tc.signal != "" {
+				<-f.box.commandUp
 				sendJSON(t, conn, fmt.Sprintf(`{"type":"signal","signal":%q}`, tc.signal))
 			}
 			if exit := exitOf(t, conn); *exit.ExitCode != tc.wantCode || exit.Signal != tc.wantSignal {
@@ -770,6 +772,7 @@ func TestASessionsRecordReadsTheSameOnEverySurface(t *testing.T) {
 	run := f.mint(t, "os-1", ConnectOperationSession, "")
 	conn := f.open(t, run)
 	started(t, conn, "sleep")
+	<-f.box.commandUp
 	sendJSON(t, conn, `{"type":"signal","signal":"SIGINT"}`)
 	exitOf(t, conn)
 	want := `"operation":"session"`
@@ -868,6 +871,7 @@ func TestASessionSignalPassesStdinTheCommandDoesNotRead(t *testing.T) {
 	sessionDialer = &dialer
 	conn := f.open(t, f.mint(t, "os-1", ConnectOperationSession, ""))
 	started(t, conn, "sleep")
+	<-f.box.commandUp
 	held.Store(true)
 	sendStdin(t, conn, "never read")
 	sendJSON(t, conn, `{"type":"signal","signal":"SIGTERM"}`)
