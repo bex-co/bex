@@ -21,7 +21,7 @@ limitations under the License.
 // uses instead of running the image as a Deployment (w1/m21): the shared
 // static-server then serves that prefix. Like the build plane it dispatches an
 // in-cluster Job and waits — no docker daemon, no host tools, no S3 client in
-// the manager (the aws-cli container holds the credentials via the S3 Secret,
+// the manager (the Job's store step holds the credentials via the S3 Secret,
 // exactly the etcd/OpenBao/CNPG backup pattern, docs/ADR029-static-sites.md).
 package publish
 
@@ -100,6 +100,10 @@ const (
 	variantsStaging = variantsMount + "/partial"
 	// VariantsBinary is the step's entrypoint in bex's image (lego/Dockerfile).
 	VariantsBinary = "/static-variants"
+	// PublishBinary is the store step's entrypoint in bex's image
+	// (cmd/static-publish, w37/m1138): it stores the site and its variants,
+	// or copies a retained publication in the store.
+	PublishBinary = "/static-publish"
 	// variantsMaxBytes bounds the variants one publish writes, within
 	// variantsEmptyDirLimit with room for filesystem overhead, and the upload
 	// container's ephemeral-storage limit grows by that limit, so a site that
@@ -177,12 +181,15 @@ type Options struct {
 	// It is set only when tenant signing is enabled; direct-clone publish does not
 	// execute a tenant image and leaves it false.
 	VerifyImage bool
-	// AWSCLIImage overrides the uploader image (tests / air-gapped).
+	// AWSCLIImage overrides the uploader image used without HelperImage
+	// (tests / air-gapped).
 	AWSCLIImage string
-	// VariantsImage is bex's own image, whose VariantsBinary writes the br
-	// and gzip variants of the site's large compressible files (w6/m744).
-	// Empty skips the step: such a file is then served identity.
-	VariantsImage string
+	// HelperImage is bex's own image. Its VariantsBinary writes the br and
+	// gzip variants of the site's large compressible files (w6/m744), and its
+	// PublishBinary stores the site and the variants, or copies a retained
+	// publication in the store (w37/m1138). Empty keeps the aws-cli uploader
+	// and skips the variants: such a file is then served identity.
+	HelperImage string
 	// PullSecret names an imagePullSecret (in Namespace) that authenticates the
 	// extract initContainer's pull of o.Image from an auth-enabled registry
 	// (w7/m8). The publish Job runs in the build namespace, so this Secret must
@@ -213,11 +220,6 @@ func (s Store) envFrom() []corev1.EnvFromSource {
 // destURI is the s3:// sync target for this publish.
 func (o Options) destURI() string {
 	return o.Store.uri(o.Prefix())
-}
-
-// variantsURI is the s3:// sync target of this publish's variants.
-func (o Options) variantsURI() string {
-	return o.Store.uri(identity.StaticVariantPrefix(o.Prefix()))
 }
 
 // ownsPrefix reports whether prefix lies under this App's current or legacy
@@ -478,10 +480,13 @@ func handedOver(pods []corev1.Pod) (time.Time, bool) {
 }
 
 // stageStep names the step that stages a publish Job's site: clone, extract
-// or fetch.
+// or fetch, which a restore's one step is.
 func stageStep(job *batchv1.Job) string {
 	if steps := job.Spec.Template.Spec.InitContainers; len(steps) > 0 {
 		return steps[0].Name
+	}
+	if steps := job.Spec.Template.Spec.Containers; len(steps) > 0 && steps[0].Name == restoreStep {
+		return restoreStep
 	}
 	return ""
 }
@@ -632,7 +637,7 @@ func stepFailureFallback(container string) string {
 		return "the site's repository could not be staged for publishing"
 	case "extract":
 		return "the built image's publish directory could not be staged for publishing"
-	case "fetch":
+	case restoreStep:
 		return "the retained publication could not be staged for restoring"
 	case variantsStep:
 		return "the compressed copies of the site's large files could not be prepared; this is a platform fault, not a problem with your site"
@@ -713,13 +718,16 @@ func validate(o Options) error {
 // initContainer "extract" runs the built image and copies PublishPath's contents
 // into a shared emptyDir (PublishPath is passed via env, never interpolated into
 // the shell string, so a hostile spec.publishPath can't inject). With
-// o.VariantsImage set, initContainer "variants" then writes the large
-// compressible files' variants into a second emptyDir. Container "upload" runs
-// aws-cli, syncing the site to the object store under <appID>/<revision>/ with
-// --delete (the revision prefix is exclusively this publish's, so --delete only
-// prunes a re-publish of the same revision), then the variants beside it. The
-// S3 credentials come from the Store.Secret via envFrom; the endpoint/bucket
-// are explicit args from operator config.
+// o.HelperImage set, initContainer "variants" then writes the large
+// compressible files' variants into a second emptyDir, and container "upload"
+// runs bex's PublishBinary, which stores the site under <appID>/<revision>/,
+// removing any other key there (the revision prefix is exclusively this
+// publish's, so that only prunes a re-publish of the same revision), then the
+// variants beside it. Without it, "upload" runs aws-cli's sync of the site with
+// --delete. A retained copy with o.HelperImage is one step, which copies the
+// publication in the store (restorePod). The S3 credentials come from the
+// Store.Secret via envFrom; the endpoint/bucket are explicit args from
+// operator config.
 func PublishJob(o Options) *batchv1.Job {
 	awsImage := o.AWSCLIImage
 	if awsImage == "" {
@@ -735,32 +743,6 @@ func PublishJob(o Options) *batchv1.Job {
 		uploadEnv = append(uploadEnv, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: o.Store.Region})
 	}
 
-	// First step: stage the site's files into the shared emptyDir — from the
-	// built image (extract) or straight from a git checkout (direct publish).
-	var stage corev1.Container
-	var pullSecrets []corev1.LocalObjectReference
-	var failurePolicy *batchv1.PodFailurePolicy
-	switch {
-	case o.SourcePrefix != "":
-		stage = fetchContainer(o, awsImage, uploadEnv)
-	case o.Image == "":
-		stage = cloneContainer(o)
-		// A hand-over is the clone's answer, not a fault: no second attempt
-		// clones again (w6/m786).
-		failurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
-			Action: batchv1.PodFailurePolicyActionFailJob,
-			OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-				ContainerName: new(cloneStep), Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{installHandoverExit},
-			},
-		}}}
-	default:
-		stage = extractContainer(o)
-		// The extract initContainer pulls o.Image (the just-built Zot image) —
-		// authenticate it under an auth-enabled registry (w7/m8). Clone mode
-		// pulls only public platform images, so it carries no pull secret.
-		pullSecrets = imagePullSecrets(o.PullSecret)
-	}
-
 	appNamespace := ""
 	if o.AppNamespace != "" && o.AppNamespace != o.Namespace {
 		appNamespace = o.AppNamespace
@@ -770,6 +752,70 @@ func PublishJob(o Options) *batchv1.Job {
 	labels["app.bex.co/publish"] = o.AppID
 	podLabels := execution.PodLabels(o.AppID, o.AppUID, Component, o.Workspace, appNamespace, verifyImage)
 	podLabels["app.bex.co/publish"] = o.AppID
+
+	var podSpec corev1.PodSpec
+	var failurePolicy *batchv1.PodFailurePolicy
+	if o.SourcePrefix != "" && o.HelperImage != "" {
+		podSpec = restorePod(o, uploadEnv)
+	} else {
+		// First step: stage the site's files into the shared emptyDir — from
+		// the built image (extract), a retained publication (fetch) or
+		// straight from a git checkout (direct publish).
+		var stage corev1.Container
+		var pullSecrets []corev1.LocalObjectReference
+		switch {
+		case o.SourcePrefix != "":
+			stage = fetchContainer(o, awsImage, uploadEnv)
+		case o.Image == "":
+			stage = cloneContainer(o)
+			// A hand-over is the clone's answer, not a fault: no second
+			// attempt clones again (w6/m786).
+			failurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
+				Action: batchv1.PodFailurePolicyActionFailJob,
+				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+					ContainerName: new(cloneStep), Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{installHandoverExit},
+				},
+			}}}
+		default:
+			stage = extractContainer(o)
+			// The extract initContainer pulls o.Image (the just-built Zot
+			// image) — authenticate it under an auth-enabled registry
+			// (w7/m8). Clone mode pulls only public platform images, so it
+			// carries no pull secret.
+			pullSecrets = imagePullSecrets(o.PullSecret)
+		}
+		podSpec = stagedPod(o, awsImage, uploadEnv, stage, pullSecrets)
+		if o.HelperImage != "" {
+			deadline += int64(variantsTimeout / time.Second)
+		}
+	}
+	execution.HardenPod(&podSpec)
+
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      JobName(o.AppID, o.Revision),
+			Namespace: o.Namespace,
+			Labels:    labels,
+		},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &backoff,
+			PodFailurePolicy:        failurePolicy,
+			ActiveDeadlineSeconds:   &deadline,
+			TTLSecondsAfterFinished: &ttl,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: podLabels,
+				},
+				Spec: podSpec,
+			},
+		},
+	}
+}
+
+// stagedPod is the publish pod that stages the site into the shared emptyDir
+// with stage, then stores it: with o.HelperImage, after the variants step,
+// through bex's PublishBinary, else through aws-cli's sync.
+func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage corev1.Container, pullSecrets []corev1.LocalObjectReference) corev1.PodSpec {
 	upload := corev1.Container{
 		Name:  "upload",
 		Image: awsImage,
@@ -799,47 +845,26 @@ func PublishJob(o Options) *batchv1.Job {
 		}},
 		InitContainers: []corev1.Container{stage},
 	}
-	if o.VariantsImage != "" {
+	if o.HelperImage != "" {
 		addVariantsStep(&podSpec, &upload, o)
-		deadline += int64(variantsTimeout / time.Second)
 	}
 	podSpec.Containers = []corev1.Container{upload}
-	execution.HardenPod(&podSpec)
-
-	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      JobName(o.AppID, o.Revision),
-			Namespace: o.Namespace,
-			Labels:    labels,
-		},
-		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoff,
-			PodFailurePolicy:        failurePolicy,
-			ActiveDeadlineSeconds:   &deadline,
-			TTLSecondsAfterFinished: &ttl,
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: podLabels,
-				},
-				Spec: podSpec,
-			},
-		},
-	}
+	return podSpec
 }
 
 // addVariantsStep adds the variants step after the staging step and makes
-// upload store its output beside the revision, after the site itself. The
-// variants are synced with --delete too, and a failure to store them leaves
-// the site published: a file with no variant is served identity. That sync
-// prints only errors, so the publish logs no line Render's would not.
+// upload bex's PublishBinary, which stores the site, then the variants beside
+// the revision, with every other key under either removed; a failure to store
+// the variants leaves the site published: a file with no variant is served
+// identity.
 //
 // The revision's manifest (identity.StaticManifestKey, w37/m1137) is removed
-// before the site is synced. The static server takes a name the manifest
-// does not list for a miss, so a manifest an earlier attempt stored for
-// other files (a branch that moved between attempts) must not outlive a
-// variants sync that fails: then the revision has none, and is served as one
-// published before manifests. A removal that fails fails the attempt, as the
-// site's own sync would.
+// before the site is stored, and stored after every variant. The static
+// server takes a name the manifest does not list for a miss, so a manifest
+// an earlier attempt stored for other files (a branch that moved between
+// attempts) must not outlive a variants upload that fails: then the revision
+// has none, and is served as one published before manifests. A removal that
+// fails fails the attempt, as the site's own upload would.
 func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{
 		Name:         variantsVolume,
@@ -847,7 +872,7 @@ func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 	})
 	pod.InitContainers = append(pod.InitContainers, corev1.Container{
 		Name:  variantsStep,
-		Image: o.VariantsImage,
+		Image: o.HelperImage,
 		Command: []string{
 			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging,
 			"-max-bytes", strconv.Itoa(variantsMaxBytes), "-max-duration", variantsTimeout.String(),
@@ -865,22 +890,76 @@ func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 			ReadOnlyRootFilesystem:   new(true),
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		},
-		Resources: modestResources(),
+		Resources: variantsResources(),
 	})
-	// The site's own sync keeps its arguments, as "$@".
-	upload.Command = []string{"sh", "-c", `set -e
-aws s3 rm "$MANIFEST_URI" --endpoint-url "$ENDPOINT" --only-show-errors
-aws "$@"
-aws s3 sync ` + variantsTree + ` "$VARIANTS_URI" --endpoint-url "$ENDPOINT" --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors || true`, "upload"}
-	upload.Env = append(upload.Env,
-		corev1.EnvVar{Name: "VARIANTS_URI", Value: o.variantsURI()},
-		corev1.EnvVar{Name: "MANIFEST_URI", Value: o.Store.uri(identity.StaticManifestKey(o.Prefix()))},
-		corev1.EnvVar{Name: "ENDPOINT", Value: o.Store.Endpoint},
-	)
+	upload.Image = o.HelperImage
+	upload.Command = []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
+		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree}
+	upload.Args = nil
+	upload.SecurityContext = uploadSecurityContext()
 	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
 	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
 	limit.Add(resource.MustParse(variantsEmptyDirLimit))
 	upload.Resources.Limits[corev1.ResourceEphemeralStorage] = limit
+}
+
+// restorePod copies a retained publication into the revision in the store
+// (w4/m197, w37/m1138): one step, bex's PublishBinary, so no byte of the site
+// is downloaded or uploaded again, and each object keeps the metadata the
+// original publish stored, its variants and manifest included. Like `clone`
+// it holds credentials, so it writes only fixed sentences, the fetch's own,
+// to /dev/termination-log under the default ReadFile policy. It keeps the
+// fetch's name, so a failure reads as the fetch's did. It reads and writes no
+// file, so it runs as the image's non-root user with no capability;
+// bex-build-job-shape admits no pod without a volume, so it carries an empty
+// one it never mounts.
+func restorePod(o Options, env []corev1.EnvVar) corev1.PodSpec {
+	security := execution.RestrictedContainerSecurityContext()
+	security.RunAsNonRoot = new(true)
+	security.ReadOnlyRootFilesystem = new(true)
+	return corev1.PodSpec{
+		// No legacy Docker-link env vars (w4/m123) — a platform maintenance pod.
+		EnableServiceLinks: new(false),
+		RestartPolicy:      corev1.RestartPolicyNever,
+		Volumes: []corev1.Volume{{
+			Name:         outVolume,
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(restoreEmptyDirLimit)}},
+		}},
+		Containers: []corev1.Container{{
+			Name:  restoreStep,
+			Image: o.HelperImage,
+			Command: []string{PublishBinary, "copy", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
+				"-source", o.SourcePrefix, "-prefix", o.Prefix(), "-termination-log", "/dev/termination-log"},
+			Env:             env,
+			EnvFrom:         o.Store.envFrom(),
+			SecurityContext: security,
+			Resources:       modestResources(),
+		}},
+	}
+}
+
+// restoreStep names the step that stages, or copies, a retained publication.
+const restoreStep = "fetch"
+
+// restoreEmptyDirLimit bounds the volume a restore carries and never uses.
+const restoreEmptyDirLimit = "16Mi"
+
+// uploadSecurityContext is the context PublishBinary stores the site in: root
+// in the pod's user namespace, as aws-cli ran, with a read-only root
+// filesystem and every default capability dropped but DAC_OVERRIDE. That one
+// reads what the staging step left whatever its owner and mode, as aws-cli
+// read it, so a site that published before w37/m1138 publishes now.
+func uploadSecurityContext() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		RunAsUser:                new(int64(0)),
+		RunAsGroup:               new(int64(0)),
+		AllowPrivilegeEscalation: new(false),
+		ReadOnlyRootFilesystem:   new(true),
+		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{
+			"AUDIT_WRITE", "CHOWN", "FOWNER", "FSETID", "KILL", "MKNOD", "NET_BIND_SERVICE",
+			"NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+		}},
+	}
 }
 
 // fetchContainer stages a retained publication (w4/m197): download the
@@ -898,7 +977,7 @@ fail() { printf '%s\n' "$2" > /dev/termination-log; exit "$1"; }
 aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progress --only-show-errors || fail $? "the retained publication $SOURCE_PREFIX could not be read from the static-site store; this is a platform fault, not a problem with your site"
 [ -n "$(ls -A ` + outMount + `)" ] || fail 3 "the retained publication $SOURCE_PREFIX is empty or no longer available, so there is nothing to restore"`
 	return corev1.Container{
-		Name:    "fetch",
+		Name:    restoreStep,
 		Image:   awsImage,
 		Command: []string{"sh", "-c", script},
 		Env: append(slices.Clone(env),
@@ -1094,6 +1173,18 @@ func modestResources() corev1.ResourceRequirements {
 			corev1.ResourceEphemeralStorage: resource.MustParse(publishEphemeralLimit),
 		},
 	}
+}
+
+// variantsCPULimit is the variants step's CPU limit: a core for each of its
+// encoders (cmd/static-variants), so a site with several large files is not
+// encoded one at a time; its request stays modestResources'.
+const variantsCPULimit = "2"
+
+// variantsResources are modestResources with variantsCPULimit.
+func variantsResources() corev1.ResourceRequirements {
+	r := modestResources()
+	r.Limits[corev1.ResourceCPU] = resource.MustParse(variantsCPULimit)
+	return r
 }
 
 // JobName is the deterministic per-revision publish Job name; the distinct

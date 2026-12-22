@@ -1135,11 +1135,19 @@ func admissionPlatformWorkloads(namespace string) []client.Object {
 	export := exportJob(db, db.Spec.Exports[0], testStore)
 	Expect(controllerutil.SetControllerReference(db, export, cl.Scheme())).To(Succeed())
 	dbPurge := (&DatabaseReconciler{Backup: testStore}).dbBackupPurgeJob(db)
-	static := publish.PublishJob(publish.Options{
+	staticOptions := publish.Options{
 		AppID: "strict-static", AppUID: "strict-static-uid", Namespace: namespace, AppNamespace: namespace,
 		Image: "busybox:latest", PublishPath: "/site", Revision: "rev-1",
 		Store: publish.Store{Bucket: "static", Endpoint: "https://s3.example.invalid", Secret: "static-upload"},
-	})
+	}
+	static := publish.PublishJob(staticOptions)
+	// With bex's image the publish stores the site through its uploader
+	// (rev-2), and a rollback copies a retained publication in the store
+	// with no volume it uses (rev-3), w37/m1138.
+	staticOptions.HelperImage, staticOptions.Revision = "ghcr.io/bex-co/bex:test", "rev-2"
+	staticUpload := publish.PublishJob(staticOptions)
+	staticOptions.Image, staticOptions.PublishPath, staticOptions.SourcePrefix, staticOptions.Revision = "", "", "strict-static/rev-1/", "rev-3"
+	staticRestore := publish.PublishJob(staticOptions)
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "disk", Namespace: namespace, UID: "disk-uid"}}
 	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), BackupHelperImage: "ghcr.io/bex-co/bex:test",
 		DiskSnapshots: DiskSnapshotStore{Endpoint: "https://s3.example.invalid", Bucket: "disks", S3Secret: "disk-upload", AgePublicKey: "test-key", AgeSecret: "disk-age"}}
@@ -1147,7 +1155,7 @@ func admissionPlatformWorkloads(namespace string) []client.Object {
 	Expect(r.createDiskRestoreJob(ctx, app, "disk/snapshot.tar.gz.age", "disk/snapshot.tar.gz.age")).To(Succeed())
 	restore := &batchv1.Job{}
 	Expect(cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: diskRestoreName(app.Name)}, restore)).To(Succeed())
-	return []client.Object{sts, kvBackup, kvPurge, export, dbPurge, static, backup, restore}
+	return []client.Object{sts, kvBackup, kvPurge, export, dbPurge, static, staticUpload, staticRestore, backup, restore}
 }
 
 // admissionDatastorePurgeLabel names the parent-UID label that identifies a

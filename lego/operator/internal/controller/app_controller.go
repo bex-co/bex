@@ -5763,7 +5763,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 		Client:     r.Client,
 		// bex's own image compresses the site's large compressible files once
 		// per deploy, for the static server to serve (w6/m744).
-		VariantsImage: r.BackupHelperImage,
+		HelperImage: r.BackupHelperImage,
 	}
 	if restore != nil {
 		// Rollback (w4/m197): copy the target's retained publication. Neither
@@ -5771,7 +5771,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 		opts = publish.Options{
 			SourcePrefix: restore.StaticPrefix, AppID: opts.AppID, AppUID: opts.AppUID, Revision: rev, Store: r.StaticStore,
 			Namespace: publishNamespace, Workspace: opts.Workspace, AppNamespace: app.Namespace, Client: r.Client,
-			VariantsImage: opts.VariantsImage,
+			HelperImage: opts.HelperImage,
 		}
 	} else if direct {
 		// Direct publish (w9/010): no build ran — the publish Job clones the

@@ -1,0 +1,226 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package staticpublish
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/bex-co/bex/lego/operator/internal/identity"
+)
+
+// upload is the upload mode (see the package comment).
+func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
+	if c.variants != "" {
+		if err := s.remove(ctx, identity.StaticManifestKey(c.prefix)); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: remove the revision's manifest: %v\n", err)
+			return 1
+		}
+	}
+	skipped, err := s.syncDir(ctx, c.site, c.prefix, true, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "static-publish: store the site: %v\n", err)
+		return 1
+	}
+	if c.variants != "" {
+		// The site is published whatever happens to its variants: a file
+		// without one is served identity.
+		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: store the variants: %v\n", err)
+		}
+	}
+	if skipped {
+		return 2
+	}
+	return 0
+}
+
+// localFile is a regular file to store, by its slash-separated path under
+// the directory synced.
+type localFile struct {
+	rel  string
+	size int64
+}
+
+// syncDir makes the objects under prefix the regular files of dir: each is
+// stored (typed by guessType when typed, else with no type), and every other
+// key under prefix is removed, as `aws s3 sync --delete --no-follow-symlinks`
+// did. A symlink is left out silently. A file or directory the sync would
+// have skipped with a warning (one it cannot read, a FIFO, socket or device,
+// a name that is not UTF-8) is left out and reported: skipped is true, the
+// sync's exit status 2. In the variants tree the manifest goes after every
+// variant.
+func (s *store) syncDir(ctx context.Context, dir, prefix string, typed bool, stderr io.Writer) (skipped bool, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	files, skipped := walk(root, stderr)
+	stored, err := s.list(ctx, prefix)
+	if err != nil {
+		return skipped, fmt.Errorf("list %s: %w", prefix, err)
+	}
+	keep := make(map[string]bool, len(files))
+	var last []localFile
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(workers)
+	for _, f := range files {
+		keep[prefix+f.rel] = true
+		if !typed && f.rel == identity.StaticManifestName {
+			last = append(last, f)
+			continue
+		}
+		g.Go(func() error { return s.put(gctx, root, f, prefix, typed) })
+	}
+	if err := g.Wait(); err != nil {
+		return skipped, err
+	}
+	for _, f := range last {
+		if err := s.put(ctx, root, f, prefix, typed); err != nil {
+			return skipped, err
+		}
+	}
+	return skipped, s.prune(ctx, stored, keep)
+}
+
+// walk lists the regular files under root, reporting each entry the sync
+// would have skipped with a warning.
+func walk(root *os.Root, stderr io.Writer) (files []localFile, skipped bool) {
+	skip := func(rel, why string) {
+		skipped = true
+		_, _ = fmt.Fprintf(stderr, "static-publish: skipped %q: %s\n", rel, why)
+	}
+	_ = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			// A directory that cannot be read, which WalkDir then leaves.
+			skip(rel, err.Error())
+			return nil
+		case d.Type()&fs.ModeSymlink != 0, d.IsDir():
+			return nil
+		case !utf8.ValidString(rel):
+			skip(rel, "the name is not UTF-8")
+			return nil
+		case !d.Type().IsRegular():
+			skip(rel, "not a regular file")
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			skip(rel, err.Error())
+			return nil
+		}
+		files = append(files, localFile{rel: rel, size: info.Size()})
+		return nil
+	})
+	return files, skipped
+}
+
+// put stores f as prefix+f.rel: in one request below partSize, else in parts.
+// A file that cannot be opened or shrank is an error, as the sync's was.
+func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix string, typed bool) error {
+	file, err := root.Open(f.rel)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	var contentType *string
+	if typed {
+		if t := guessType(f.rel); t != "" {
+			contentType = aws.String(t)
+		}
+	}
+	key := prefix + f.rel
+	if f.size < partSize {
+		return s.request(ctx, func() error {
+			_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+				Bucket: aws.String(s.bucket), Key: aws.String(key), ContentType: contentType,
+				Body: io.NewSectionReader(file, 0, f.size), ContentLength: aws.Int64(f.size),
+			})
+			return err
+		})
+	}
+	var created *s3.CreateMultipartUploadOutput
+	err = s.request(ctx, func() (err error) {
+		created, err = s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+			Bucket: aws.String(s.bucket), Key: aws.String(key), ContentType: contentType,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return s.inParts(ctx, key, created.UploadId, f.size, func(ctx context.Context, number int32, offset, length int64) (*string, error) {
+		out, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: created.UploadId, PartNumber: aws.Int32(number),
+			Body: io.NewSectionReader(file, offset, length), ContentLength: aws.Int64(length),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return out.ETag, nil
+	})
+}
+
+// inParts completes the multipart upload id of key from parts of partSize,
+// several at once, each sent by part. A failed upload is aborted, so it
+// leaves no parts behind.
+func (s *store) inParts(ctx context.Context, key string, id *string, size int64, part func(ctx context.Context, number int32, offset, length int64) (*string, error)) error {
+	parts := make([]types.CompletedPart, (size+partSize-1)/partSize)
+	g, gctx := errgroup.WithContext(ctx)
+	for i := range parts {
+		number := int32(i + 1)
+		offset := int64(i) * partSize
+		length := min(partSize, size-offset)
+		g.Go(func() error {
+			return s.request(gctx, func() error {
+				etag, err := part(gctx, number, offset, length)
+				parts[i] = types.CompletedPart{ETag: etag, PartNumber: aws.Int32(number)}
+				return err
+			})
+		})
+	}
+	err := g.Wait()
+	if err == nil {
+		err = s.request(ctx, func() error {
+			_, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+				Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: id,
+				MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},
+			})
+			return err
+		})
+	}
+	if err != nil {
+		// The Job's deadline may be what failed it: the abort gets a moment
+		// of its own.
+		abort, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _ = s.client.AbortMultipartUpload(abort, &s3.AbortMultipartUploadInput{Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: id})
+	}
+	return err
+}

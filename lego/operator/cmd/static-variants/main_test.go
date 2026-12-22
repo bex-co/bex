@@ -29,8 +29,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 
@@ -297,38 +300,80 @@ func TestTheStepLeavesGitMetadataOut(t *testing.T) {
 }
 
 // Past the byte budget the step stops: whatever fit is kept whole, the
-// variant it was writing is removed, nothing is left half-written, and the
-// step reports why it stopped without failing.
+// variants it was writing are removed, nothing is left half-written, the
+// encoders together never write more than the budget, and the step reports
+// why it stopped without failing.
 func TestTheStepStopsCleanlyAtItsByteBudget(t *testing.T) {
 	d := newDirs(t)
-	writeFile(t, d.site, "a.json", compressible(threshold+1))
-	writeFile(t, d.site, "b.json", compressible(threshold+1))
-	// Enough for a.json's br variant (about 0.3 MiB) and not for both files.
-	printed := d.runStep(t, "-max-bytes", fmt.Sprint(600<<10))
-	got := d.written(t)
-	if len(got) == 0 || len(got) >= 4 || got[0] != staticserver.VariantPath("br", "a.json") {
-		t.Fatalf("variants written = %q, want a.json's br variant and not every variant", got)
+	names := []string{"a.json", "b.json", "c.json", "d.json"}
+	for _, name := range names {
+		writeFile(t, d.site, name, compressible(threshold+1))
 	}
+	// Room for a few of the eight variants (about 0.3 MiB each) and not all.
+	const budget = 1 << 20
+	printed := d.runStep(t, "-max-bytes", fmt.Sprint(budget))
+	got := d.written(t)
+	if len(got) == 0 || len(got) >= 2*len(names) {
+		t.Fatalf("variants written = %q, want some and not every variant", got)
+	}
+	var total int64
 	for _, rel := range got {
 		coding, file, _ := strings.Cut(rel, "/")
 		encoded, err := os.ReadFile(filepath.Join(d.out, filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)
 		}
+		total += int64(len(encoded))
 		if !bytes.Equal(decode(t, coding, encoded), compressible(threshold+1)) {
 			t.Errorf("kept variant %s of %s is not whole", coding, file)
 		}
+	}
+	if total > budget {
+		t.Errorf("the encoders wrote %d variant bytes, past the %d-byte budget", total, budget)
 	}
 	if !strings.Contains(printed, "byte budget") {
 		t.Errorf("the step printed %q, want the byte budget named", printed)
 	}
 	// Every file is listed, and only the variants written.
-	want := d.variantSizes(t, map[string]int64{"a.json": threshold + 1, "b.json": threshold + 1})
-	if got := d.manifest(t); !maps.Equal(got, want) {
+	listed := map[string]int64{}
+	for _, name := range names {
+		listed[name] = threshold + 1
+	}
+	if got, want := d.manifest(t), d.variantSizes(t, listed); !maps.Equal(got, want) {
 		t.Errorf("manifest = %v, want every file and only the variants written, %v", got, want)
 	}
 	d.assertNoPartial(t)
 }
+
+// The encoders share the budget: what they take together never passes it,
+// whichever of them asks, and what one could not write is given back.
+func TestTheBudgetIsSharedExactly(t *testing.T) {
+	b := &budget{left: 1000, deadline: time.Now().Add(time.Minute)}
+	var wg sync.WaitGroup
+	var taken atomic.Int64
+	for range 50 {
+		wg.Go(func() {
+			for range 100 {
+				if b.take(7) {
+					taken.Add(7)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if taken.Load() != 994 || b.left != 6 {
+		t.Fatalf("taken %d, left %d; want 994 taken and 6 left of 1000", taken.Load(), b.left)
+	}
+	w := &budgetWriter{w: shortWriter{}, b: b}
+	if n, err := w.Write([]byte("abcdef")); n != 3 || err != nil || b.left != 3 {
+		t.Fatalf("short write = %d, %v, left %d; want 3 written and 3 left", n, err, b.left)
+	}
+}
+
+// shortWriter writes half of what it is given.
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
 
 // Past the time budget the step stops the same way.
 func TestTheStepStopsCleanlyAtItsTimeBudget(t *testing.T) {

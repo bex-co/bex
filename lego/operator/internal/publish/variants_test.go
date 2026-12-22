@@ -17,10 +17,6 @@ limitations under the License.
 package publish
 
 import (
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,28 +27,28 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-const testVariantsImage = "ghcr.io/bex-co/bex@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+const testHelperImage = "ghcr.io/bex-co/bex@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // variantsJob is the publish Job of o with the variants step.
 func variantsJob(o Options) corev1.PodSpec {
-	o.VariantsImage = testVariantsImage
+	o.HelperImage = testHelperImage
 	return PublishJob(o).Spec.Template.Spec
 }
 
-// Every source mode stages the site, then runs the variants step from bex's
-// own image over it, then uploads: the step reads the staged site and writes
-// only its own volume.
+// Every staging source mode stages the site, then runs the variants step from
+// bex's own image over it, then uploads: the step reads the staged site and
+// writes only its own volume. A retained copy stages nothing (restorePod).
 func TestEverySourceModeRunsTheVariantsStepAfterStaging(t *testing.T) {
 	clone := testOptions()
 	clone.Image, clone.Repo = "", "https://github.com/bex-co/site"
-	for name, o := range map[string]Options{"extract": testOptions(), "clone": clone, "fetch": retainedOptions()} {
+	for name, o := range map[string]Options{"extract": testOptions(), "clone": clone} {
 		t.Run(name, func(t *testing.T) {
 			pod := variantsJob(o)
 			if len(pod.InitContainers) != 2 || pod.InitContainers[0].Name != name || pod.InitContainers[1].Name != variantsStep {
 				t.Fatalf("init containers = %v, want %s then %s", containerNames(pod.InitContainers), name, variantsStep)
 			}
 			step := pod.InitContainers[1]
-			if step.Image != testVariantsImage || step.Command[0] != VariantsBinary {
+			if step.Image != testHelperImage || step.Command[0] != VariantsBinary {
 				t.Errorf("variants step runs %s %v, want bex's image's %s", step.Image, step.Command, VariantsBinary)
 			}
 			mounts := map[string]corev1.VolumeMount{}
@@ -84,8 +80,10 @@ func TestEverySourceModeRunsTheVariantsStepAfterStaging(t *testing.T) {
 				}
 			}
 			upload := pod.Containers[0]
-			if got := envOf(upload)["VARIANTS_URI"]; !strings.HasSuffix(got, ".encoded/") || !strings.HasPrefix(got, "s3://bex-static/mysite/rev-") {
-				t.Errorf("upload VARIANTS_URI = %q, want the revision's variant prefix", got)
+			if want := []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
+				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree}; upload.Image != testHelperImage ||
+				!slices.Equal(upload.Command, want) || len(upload.Args) != 0 {
+				t.Errorf("upload runs %s %q %q, want bex's image's %q", upload.Image, upload.Command, upload.Args, want)
 			}
 		})
 	}
@@ -98,7 +96,7 @@ func TestEverySourceModeRunsTheVariantsStepAfterStaging(t *testing.T) {
 func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 	plain := PublishJob(testOptions())
 	o := testOptions()
-	o.VariantsImage = testVariantsImage
+	o.HelperImage = testHelperImage
 	job := PublishJob(o)
 	pod := job.Spec.Template.Spec
 	var volume *corev1.EmptyDirVolumeSource
@@ -119,6 +117,15 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 	if got := modestResources().Limits[corev1.ResourceEphemeralStorage]; got.Cmp(resource.MustParse(publishEphemeralLimit)) != 0 {
 		t.Errorf("growing the upload's limit changed the shared limit to %s", got.String())
 	}
+	// A core for each of the step's encoders, its request unchanged.
+	step := pod.InitContainers[1].Resources
+	if lim, req := step.Limits[corev1.ResourceCPU], step.Requests[corev1.ResourceCPU]; lim.Cmp(resource.MustParse("2")) != 0 ||
+		req.Cmp(modestResources().Requests[corev1.ResourceCPU]) != 0 {
+		t.Errorf("variants step CPU = request %s, limit %s; want the modest request and 2 cores", req.String(), lim.String())
+	}
+	if got := modestResources().Limits[corev1.ResourceCPU]; got.Cmp(resource.MustParse("1")) != 0 {
+		t.Errorf("raising the step's CPU changed the shared limit to %s", got.String())
+	}
 	wantDeadline := *plain.Spec.ActiveDeadlineSeconds + int64(variantsTimeout/time.Second)
 	if got := *job.Spec.ActiveDeadlineSeconds; got != wantDeadline {
 		t.Errorf("deadline = %ds, want %ds", got, wantDeadline)
@@ -126,10 +133,10 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 }
 
 // Without bex's image the Job is exactly what it was before the step.
-func TestNoVariantsImageLeavesThePublishJobAsItWas(t *testing.T) {
+func TestNoHelperImageLeavesThePublishJobAsItWas(t *testing.T) {
 	pod := PublishJob(testOptions()).Spec.Template.Spec
 	if len(pod.InitContainers) != 1 || len(pod.Volumes) != 1 || pod.Containers[0].Command != nil || pod.Containers[0].Args[0] != "s3" {
-		t.Fatalf("a Job without VariantsImage = init %v, volumes %d, args %v", containerNames(pod.InitContainers), len(pod.Volumes), pod.Containers[0].Args)
+		t.Fatalf("a Job without HelperImage = init %v, volumes %d, args %v", containerNames(pod.InitContainers), len(pod.Volumes), pod.Containers[0].Args)
 	}
 }
 
@@ -163,92 +170,35 @@ func TestAFailedVariantsStepNamesItself(t *testing.T) {
 	}
 }
 
-// The aws calls runUpload's fake CLI can fail.
-const (
-	failNothing  = ""
-	failVariants = "variants"
-	failRemoval  = "removal"
-)
-
-// runUpload executes the upload container's own script against a fake aws
-// CLI that logs each call and fails the one named by fail. It returns the
-// logged calls and the exit code.
-func runUpload(t *testing.T, fail string) ([]string, int) {
-	t.Helper()
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("no sh")
+// The upload runs bex's PublishBinary with the publish credential, reads the
+// site and the variants without writing either, and reads them as aws-cli
+// did: root in the pod's user namespace, keeping DAC_OVERRIDE alone so a file
+// the staging step left unreadable to its group still publishes. It holds the
+// credential, so it never echoes its logs. What the binary does with these
+// arguments is cmd/static-publish's TestThePublishJobsStepsRunAgainstTheStore.
+func TestTheUploadRunsBexsUploaderAsAWSCLIRan(t *testing.T) {
+	o := testOptions()
+	upload := variantsJob(o).Containers[0]
+	if len(upload.EnvFrom) != 1 || upload.EnvFrom[0].SecretRef.Name != o.Store.Secret {
+		t.Fatalf("upload envFrom = %+v, want the publish credential", upload.EnvFrom)
 	}
-	dir := t.TempDir()
-	bin, calls := filepath.Join(dir, "bin"), filepath.Join(dir, "calls")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range upload.VolumeMounts {
+		mounts[m.Name] = m
 	}
-	stub := "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\n"
-	switch fail {
-	case failVariants:
-		stub += "case \"$4\" in *.encoded/) echo 'upload failed' >&2; exit 1;; esac\n"
-	case failRemoval:
-		stub += "case \"$2\" in rm) echo 'delete failed' >&2; exit 1;; esac\n"
+	if out, v := mounts[outVolume], mounts[variantsVolume]; out.MountPath != outMount || !out.ReadOnly || v.MountPath != variantsMount || !v.ReadOnly {
+		t.Errorf("upload mounts = %+v, want the site and the variants read-only", mounts)
 	}
-	stub += "exit 0\n"
-	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
+	sc := upload.SecurityContext
+	if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 0 || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation ||
+		sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem || sc.Capabilities == nil || len(sc.Capabilities.Add) != 0 {
+		t.Fatalf("upload security context = %+v, want root, no escalation, a read-only root, nothing added", sc)
 	}
-	upload := variantsJob(testOptions()).Containers[0]
-	cmd := exec.Command(upload.Command[0], append(upload.Command[1:], upload.Args...)...)
-	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "CALLS=" + calls}
-	for name, value := range envOf(upload) {
-		cmd.Env = append(cmd.Env, name+"="+value)
+	if slices.Contains(sc.Capabilities.Drop, "DAC_OVERRIDE") || slices.Contains(sc.Capabilities.Drop, "ALL") || len(sc.Capabilities.Drop) != 13 {
+		t.Errorf("upload drops %v, want every default capability but DAC_OVERRIDE", sc.Capabilities.Drop)
 	}
-	code := 0
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatal(err)
-		}
-		code = exit.ExitCode()
-	}
-	logged, _ := os.ReadFile(calls)
-	return strings.Split(strings.TrimSpace(string(logged)), "\n"), code
-}
-
-// The upload removes the revision's manifest, then syncs the site to the
-// revision, then the variants and the new manifest beside it, both with
-// --delete and neither following a symlink; the removal and the variants
-// sync print only errors, and the sync stores no guessed type.
-func TestTheUploadSyncsTheSiteThenItsVariants(t *testing.T) {
-	calls, code := runUpload(t, failNothing)
-	if code != 0 || len(calls) != 3 {
-		t.Fatalf("upload = %d calls %q, exit %d; want the removal, two syncs and success", len(calls), calls, code)
-	}
-	if want := "s3 rm s3://bex-static/mysite/rev-3.encoded/manifest.gz --endpoint-url https://s3.eu-central-2.wasabisys.com --only-show-errors"; calls[0] != want {
-		t.Errorf("first call = %q, want the manifest's removal %q", calls[0], want)
-	}
-	if want := "s3 sync /out s3://bex-static/mysite/rev-3/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete"; calls[1] != want {
-		t.Errorf("site sync = %q, want %q", calls[1], want)
-	}
-	if want := "s3 sync " + variantsTree + " s3://bex-static/mysite/rev-3.encoded/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors"; calls[2] != want {
-		t.Errorf("variants sync = %q, want %q", calls[2], want)
-	}
-}
-
-// A failure to store the variants leaves the site published: its files are
-// served identity, and the revision has no manifest an earlier attempt
-// stored, which the removal took away first.
-func TestAFailedVariantsUploadStillPublishesTheSite(t *testing.T) {
-	calls, code := runUpload(t, failVariants)
-	if code != 0 || len(calls) != 3 {
-		t.Fatalf("upload with a failing variants sync = %d calls, exit %d; want all three tried and success", len(calls), code)
-	}
-}
-
-// A manifest that cannot be removed fails the attempt before the site is
-// synced, so no manifest of an earlier attempt's files describes this one's:
-// the Job tries again.
-func TestAFailedManifestRemovalFailsTheAttempt(t *testing.T) {
-	calls, code := runUpload(t, failRemoval)
-	if code == 0 || len(calls) != 1 {
-		t.Fatalf("upload with a failing removal = %d calls %q, exit %d; want it to stop there and fail", len(calls), calls, code)
+	if upload.TerminationMessagePolicy == corev1.TerminationMessageFallbackToLogsOnError {
+		t.Error("upload carries the credential and must not echo its logs")
 	}
 }
 
@@ -258,12 +208,4 @@ func containerNames(cs []corev1.Container) []string {
 		names = append(names, c.Name)
 	}
 	return names
-}
-
-func envOf(c corev1.Container) map[string]string {
-	env := map[string]string{}
-	for _, e := range c.Env {
-		env[e.Name] = e.Value
-	}
-	return env
 }

@@ -22,10 +22,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -202,5 +206,115 @@ func TestRetainedFetchStoreFailureIsAPlatformFault(t *testing.T) {
 	_, msg, code := runFetch(t, map[string]string{"mysite/rev-1/index.html": "v1"}, true)
 	if code == 0 || !strings.Contains(msg, "could not be read from the static-site store") || strings.Contains(msg, "AccessDenied") {
 		t.Fatalf("fetch = msg %q, exit %d; want the fixed platform-fault line, never aws-cli's output", msg, code)
+	}
+}
+
+// With bex's image a retained copy is one step that copies the publication in
+// the store: nothing is staged, downloaded or re-encoded, no image is pulled
+// with the registry credential, and the step holds the publish credential as
+// the fetch did, writing only fixed sentences. It keeps the fetch's name, so
+// its failures read as the fetch's did, and reads and writes no file.
+func TestRetainedCopyWithBexsImageCopiesInTheStore(t *testing.T) {
+	o := retainedOptions()
+	o.PullSecret = "bex-registry-pull"
+	o.HelperImage = testHelperImage
+	job := PublishJob(o)
+	pod := job.Spec.Template.Spec
+	if len(pod.InitContainers) != 0 || len(pod.Containers) != 1 || pod.Containers[0].Name != "fetch" {
+		t.Fatalf("pod = init %v, containers %v; want one fetch step", containerNames(pod.InitContainers), containerNames(pod.Containers))
+	}
+	step := pod.Containers[0]
+	want := []string{PublishBinary, "copy", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
+		"-source", "mysite/rev-1/", "-prefix", "mysite/rev-4/", "-termination-log", "/dev/termination-log"}
+	if step.Image != testHelperImage || !slices.Equal(step.Command, want) {
+		t.Fatalf("step runs %s %q, want bex's image's %q", step.Image, step.Command, want)
+	}
+	if strings.Contains(strings.Join(step.Command, " "), o.PublishPath) || len(step.VolumeMounts) != 0 {
+		t.Fatal("a retained copy must not consult the saved publish directory or a volume")
+	}
+	if len(step.EnvFrom) != 1 || step.EnvFrom[0].SecretRef.Name != o.Store.Secret || step.TerminationMessagePolicy == corev1.TerminationMessageFallbackToLogsOnError {
+		t.Fatalf("step envFrom %+v, policy %q; want the publish credential and no log echo", step.EnvFrom, step.TerminationMessagePolicy)
+	}
+	sc := step.SecurityContext
+	if sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem ||
+		sc.Capabilities == nil || !slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) {
+		t.Fatalf("step security context = %+v, want non-root, read-only, every capability dropped", sc)
+	}
+	if len(pod.ImagePullSecrets) != 0 {
+		t.Fatal("a retained copy pulls only bex's public image")
+	}
+	// bex-build-job-shape admits no pod without a volume.
+	if len(pod.Volumes) != 1 || pod.Volumes[0].EmptyDir == nil || pod.Volumes[0].EmptyDir.SizeLimit == nil {
+		t.Fatalf("volumes = %+v, want one bounded emptyDir", pod.Volumes)
+	}
+	if job.Name != JobName("mysite", "rev-4") || *job.Spec.ActiveDeadlineSeconds != int64(publishTimeout.Seconds()) {
+		t.Fatalf("job %q deadline %d, want the revision's publish Job with no variants budget", job.Name, *job.Spec.ActiveDeadlineSeconds)
+	}
+}
+
+// The copy's own sentences reach the deploy as the fetch's did: an empty
+// source is named, under the fetch's step name.
+func TestRetainedCopyFailureReadsAsTheFetchsDid(t *testing.T) {
+	ctx := context.Background()
+	o := retainedOptions()
+	o.HelperImage = testHelperImage
+	cl := fake.NewClientBuilder().Build()
+	o.Client = cl
+	if _, err := Ensure(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	job := &batchv1.Job{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+	if err := cl.Status().Update(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-abcde", Namespace: job.Namespace, Labels: map[string]string{jobNameLabel: job.Name}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+			Name: "fetch",
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: 3, Message: "the retained publication mysite/rev-1/ is empty or no longer available, so there is nothing to restore\n",
+			}},
+		}}},
+	}
+	if err := cl.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	obs, err := Ensure(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "fetch: the retained publication mysite/rev-1/ is empty or no longer available, so there is nothing to restore (exit 3)"; obs.Phase != PhaseFailed || obs.Message != want || obs.UserError {
+		t.Fatalf("observation = %+v, want %q as a platform-side failure", obs, want)
+	}
+}
+
+// A revision's Job the fetch staged keeps its place when the operator that
+// copies in the store takes over: both are the fetch's stage, so neither is
+// deleted for staging another way.
+func TestARetainedCopyJobIsTheFetchsStage(t *testing.T) {
+	ctx := context.Background()
+	o := retainedOptions()
+	cl := fake.NewClientBuilder().Build()
+	o.Client = cl
+	if _, err := Ensure(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	o.HelperImage = testHelperImage
+	if stageStep(PublishJob(o)) != "fetch" {
+		t.Fatalf("stage of a copy Job = %q, want fetch", stageStep(PublishJob(o)))
+	}
+	if _, err := Ensure(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	job := &batchv1.Job{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+		t.Fatalf("the fetch's Job was deleted: %v", err)
+	}
+	if len(job.Spec.Template.Spec.InitContainers) != 1 {
+		t.Fatal("the fetch's Job was replaced")
 	}
 }

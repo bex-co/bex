@@ -42,9 +42,11 @@ limitations under the License.
 // -staging and moved into -out, laid out as staticserver.VariantPath, only
 // once complete, so the upload never stores part of one.
 //
-// It never fails the publish. A file it cannot read, and every file once its
-// byte or time budget is spent, has no variant and is served identity; it
-// always exits 0. It prints nothing unless the variants stopped early:
+// It encodes encoders files at once, each through its own encoder, so a site
+// with several large files is not encoded one at a time (w37/m1138); the
+// budgets are shared. It never fails the publish. A file it cannot read, and
+// every file once its byte or time budget is spent, has no variant and is
+// served identity; it always exits 0. It prints nothing unless the variants stopped early:
 // Render's build log says nothing about compression, nor about a manifest.
 package main
 
@@ -57,6 +59,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
@@ -100,10 +103,35 @@ var (
 	errDeadline = errors.New("the encoding time budget is spent")
 )
 
-// budget is what the step may still spend.
+// encoders is how many files the step encodes at once. Each holds one
+// encoder (brotli's state is about 24 MiB, staticserver.brotliEncoderStateBytes),
+// well inside the step's memory limit, and the step's CPU limit gives each a
+// core (publish.variantsCPULimit).
+const encoders = 2
+
+// budget is what the step may still spend, shared by its encoders.
 type budget struct {
+	mu       sync.Mutex
 	left     int64 // variant bytes
 	deadline time.Time
+}
+
+// take reserves n bytes, or reports that fewer are left.
+func (b *budget) take(n int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n > b.left {
+		return false
+	}
+	b.left -= n
+	return true
+}
+
+// refund gives back n reserved bytes that were not written.
+func (b *budget) refund(n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.left += n
 }
 
 // run writes the variants of every file under siteDir that gets them into
@@ -123,7 +151,7 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 	defer func() { _ = site.Close() }()
 	var manifest staticserver.Manifest
 	listed := true // whether the manifest lists every file
-	var stopped error
+	var large []string
 	// Every error is judged here, so the walk itself never fails.
 	_ = fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		// An unreadable directory's files are left out, and so the
@@ -148,26 +176,63 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 			return nil
 		}
 		manifest.AddFile(rel, info.Size())
-		if stopped != nil || !staticserver.Precompressed("/"+rel, info.Size()) {
-			return nil
-		}
-		for _, coding := range staticserver.VariantCodings {
-			n, err := writeVariant(site, rel, coding, outDir, stagingDir, b)
-			if errors.Is(err, errUnreadable) {
-				return nil
-			}
-			if err != nil {
-				stopped = err
-				return nil
-			}
-			manifest.AddVariant(coding, rel, n)
+		if staticserver.Precompressed("/"+rel, info.Size()) {
+			large = append(large, rel)
 		}
 		return nil
 	})
+	stopped := encodeAll(site, large, outDir, stagingDir, b, &manifest)
 	if listed {
 		// Without it the revision is served as one published before it.
 		_ = place(filepath.Join(outDir, identity.StaticManifestName), stagingDir, manifest.Write)
 	}
+	return stopped
+}
+
+// encodeAll writes the variants of the site files at rels, encoders files at
+// a time, and lists each one written in manifest. The first error other than
+// errUnreadable stops them: no file starts after it, and it is returned.
+func encodeAll(site *os.Root, rels []string, outDir, stagingDir string, b *budget,
+	manifest *staticserver.Manifest) error {
+	var mu sync.Mutex
+	var stopped error
+	halted := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return stopped != nil
+	}
+	files := make(chan string)
+	var wg sync.WaitGroup
+	for range encoders {
+		wg.Go(func() {
+			for rel := range files {
+				for _, coding := range staticserver.VariantCodings {
+					if halted() {
+						break
+					}
+					n, err := writeVariant(site, rel, coding, outDir, stagingDir, b)
+					if errors.Is(err, errUnreadable) {
+						break
+					}
+					mu.Lock()
+					if err == nil {
+						manifest.AddVariant(coding, rel, n)
+					} else if stopped == nil {
+						stopped = err
+					}
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	for _, rel := range rels {
+		if halted() {
+			break
+		}
+		files <- rel
+	}
+	close(files)
+	wg.Wait()
 	return stopped
 }
 
@@ -242,11 +307,11 @@ type budgetWriter struct {
 }
 
 func (w *budgetWriter) Write(p []byte) (int, error) {
-	if int64(len(p)) > w.b.left {
+	if !w.b.take(int64(len(p))) {
 		return 0, errBudget
 	}
 	n, err := w.w.Write(p)
-	w.b.left -= int64(n)
+	w.b.refund(int64(len(p) - n))
 	w.written += int64(n)
 	return n, err
 }

@@ -68,6 +68,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/image-pull-proxy ./cmd/image-pull-proxy
 # The static-site publish Job's compression step (w6/m744).
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/static-variants ./cmd/static-variants
+# The static-site publish Job's store step: the site's upload and a rollback's copy in the store (w37/m1138).
+RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/static-publish ./cmd/static-publish
 # A build's S3 cache-save phase, which runs beside BuildKit (docs/ADR060 D3).
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/cache-save ./cmd/cache-save
 # The shared-filesystem store's agent: SFS directories, XFS project limits, the usage gauge (w6/m888).
@@ -118,6 +120,7 @@ COPY --from=builder /workspace/apiserver-handoff /apiserver-handoff
 COPY --from=builder /workspace/node-fence /node-fence
 COPY --from=builder /workspace/image-pull-proxy /image-pull-proxy
 COPY --from=builder /workspace/static-variants /static-variants
+COPY --from=builder /workspace/static-publish /static-publish
 COPY --from=builder /workspace/cache-save /cache-save
 COPY --from=builder /workspace/sfs-agent /sfs-agent
 COPY --from=builder /workspace/ssh-gateway /ssh-gateway
