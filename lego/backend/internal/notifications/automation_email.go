@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"time"
 
@@ -235,9 +236,20 @@ func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) 
 	return "[bex] " + title, msg
 }
 
+// htmlPage finds where a provider's HTML error page begins in a failure
+// reason. The dashboard drops the page the same way (agent-sessions
+// lib/failure-text.ts).
+var htmlPage = regexp.MustCompile(`(?i)<(?:!doctype|html|head|body|title|meta|style|script|center|h1|div)\b`)
+
+// runErrorText is a failure reason as the email shows it. A model provider's
+// failure is already one sentence (w9/m1195); a reason the driver could not
+// classify may still quote an HTML page, which is left out.
 func runErrorText(text string) string {
 	if text == "" {
 		return "no reason was recorded."
+	}
+	if at := htmlPage.FindStringIndex(text); at != nil {
+		return text[:at[0]] + "[HTML page omitted]"
 	}
 	return text
 }

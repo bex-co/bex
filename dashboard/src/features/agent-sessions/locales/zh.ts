@@ -1611,6 +1611,11 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
       "此工作区的一笔付款失败。请在账单页面支付未结发票，然后启动新会话。",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message: "该自动化的下一次定时运行会照常进行。",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "仓库设置失败",
     description:

@@ -1769,6 +1769,12 @@ const esAgentSessions: Record<string, TranslationEntry> = {
       "Un pago de este espacio de trabajo falló. Paga la factura pendiente en Facturación y luego inicia una sesión nueva.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message:
+      "La próxima ejecución programada de la automatización se realizará como de costumbre.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "Falló la configuración del repositorio",
     description:

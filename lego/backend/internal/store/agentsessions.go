@@ -232,11 +232,13 @@ type AgentSession struct {
 	FailureReason string
 	// FailureReasonCode is a stable code for the failure's cause when a client
 	// acts on it, such as SANDBOX_CAPACITY_LIMIT; empty otherwise (w5/m132). Only
-	// AbandonAgentDispatch writes one; every other failure write clears it.
+	// AbandonAgentDispatch and StampAgentSessionFailureCode write one; every other
+	// failure write clears it.
 	FailureReasonCode string
-	// FailureCause is a start failure's cause beside SANDBOX_START_FAILED
-	// (pool_full, image_pull, runtime, quota or unknown; ADR047 §
-	// w10/m497); empty otherwise. Written with the code, cleared with it.
+	// FailureCause is the cause beside a code that has one: SANDBOX_START_FAILED
+	// (pool_full, image_pull, runtime, quota or unknown; ADR047 § w10/m497) or
+	// a model provider's failure (http_<status> or rate_limited, w9/m1195);
+	// empty otherwise. Written with the code, cleared with it.
 	FailureCause string
 	// SandboxWaitSince is when the current turn's dispatch began waiting for
 	// room on the sandbox pool; nil when it is not waiting. Only
@@ -1843,15 +1845,39 @@ func (s *PGStore) DeleteAgentSession(ctx context.Context, id string) error {
 	})
 }
 
-// StampAgentSessionFailureCode sets the stable failureReasonCode on a session
-// that FinalizeAgentSession has just failed with exactly reason, so a client
-// can act on the cause (e.g. AGENT_MODEL_SPEND_CAP_REACHED). The reason
-// match keeps a later, different failure write from inheriting the code.
-func (s *PGStore) StampAgentSessionFailureCode(ctx context.Context, id, reason, code string) error {
+// StampAgentSessionFailureCode sets the stable failureReasonCode, and the
+// failureCause when the code has one, on a session that FinalizeAgentSession
+// has just failed with exactly reason, so a client can act on the cause (e.g.
+// AGENT_MODEL_SPEND_CAP_REACHED). The reason match keeps a later, different
+// failure write from inheriting the code.
+func (s *PGStore) StampAgentSessionFailureCode(ctx context.Context, id, reason, code, cause string) error {
 	_, err := s.Pool.Exec(ctx, `
-		UPDATE agent_sessions SET failure_reason_code=$3
-		WHERE id=$1 AND phase='failed' AND failure_reason=$2`, id, reason, code)
+		UPDATE agent_sessions SET failure_reason_code=$3, failure_cause=$4
+		WHERE id=$1 AND phase='failed' AND failure_reason=$2`, id, reason, code, cause)
 	return err
+}
+
+// RecordAgentSessionModelFailure notes on the turn that the model provider
+// answered one of its requests with status (w9/m1195). Each status is kept
+// once, so an agent's retries write one time.
+func (s *PGStore) RecordAgentSessionModelFailure(ctx context.Context, sessionID string, turn, status int) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE agent_session_turns SET model_failure_statuses = array_append(model_failure_statuses, $3::integer)
+		WHERE session_id=$1 AND turn=$2 AND NOT ($3::integer = ANY(model_failure_statuses))`, sessionID, turn, status)
+	return err
+}
+
+// AgentSessionModelFailures reads the statuses RecordAgentSessionModelFailure
+// noted on the turn, in the order they first appeared.
+func (s *PGStore) AgentSessionModelFailures(ctx context.Context, sessionID string, turn int) ([]int, error) {
+	var statuses []int
+	err := s.Pool.QueryRow(ctx, `
+		SELECT model_failure_statuses FROM agent_session_turns
+		WHERE session_id=$1 AND turn=$2`, sessionID, turn).Scan(&statuses)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return statuses, err
 }
 
 // AgentSessionStateChannel is the Postgres NOTIFY channel announcing an agent

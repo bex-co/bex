@@ -19,6 +19,7 @@ package notifications
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,38 @@ func TestAutomationRunEmailNamesTheStreakAndTheSessionFailure(t *testing.T) {
 	denied := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunDenied, 1)
 	if _, msg := automationRunEmail(denied, resourcemeta.Config{}); !strings.Contains(msg.Text(), "its creator can no longer start agent sessions") {
 		t.Fatalf("denied mail = %s", msg.Text())
+	}
+}
+
+// A provider failure reads as its sentence, and a reason that quotes the
+// provider's HTML error page never puts the page in the mail (w9/m1195).
+func TestAutomationRunEmailNeverCarriesAProvidersHTMLPage(t *testing.T) {
+	sentence := "The model provider was unavailable (503) after 10 attempts; retry the session, or wait for the next run if an automation started it."
+	for reason, want := range map[string]string{
+		sentence: "failed: " + sentence,
+		"Internal error: Muse SDK turn failed: API error 503: <!DOCTYPE html><html><body>Error</body></html> (code -32603)": "failed: Internal error: Muse SDK turn failed: API error 503: [HTML page omitted]",
+	} {
+		n := runNotice(store.AutomationNotifyOnFailure, store.AutomationRunResultFailed, store.AutomationRunStarted, 1)
+		n.SessionFailureReason = reason
+		_, msg := automationRunEmail(n, resourcemeta.Config{})
+		if text := msg.Text(); !strings.Contains(text, want) || strings.Contains(text, "<") {
+			t.Errorf("text = %s\nwant it to hold %q and no markup", text, want)
+		}
+		if html := msg.HTML(); strings.Contains(html, "&lt;") || strings.Contains(html, "<body>Error") {
+			t.Errorf("the HTML mail carries the provider's page:\n%s", html)
+		}
+	}
+}
+
+// The dashboard drops the same page (agent-sessions lib/failure-text.ts), so the
+// two patterns must stay equal.
+func TestHTMLPagePatternMatchesDashboard(t *testing.T) {
+	source, err := os.ReadFile("../../../../dashboard/src/features/agent-sessions/lib/failure-text.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/" + strings.TrimPrefix(htmlPage.String(), "(?i)") + "/i;"; !strings.Contains(string(source), want) {
+		t.Errorf("failure-text.ts does not hold %s", want)
 	}
 }
 

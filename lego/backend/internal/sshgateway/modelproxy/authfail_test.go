@@ -18,9 +18,11 @@ package modelproxy_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,10 +34,14 @@ import (
 )
 
 // statusTransport returns a fixed upstream status so a test can model the vendor
-// rejecting (401/403) or throttling (429) the injected BYO key.
+// rejecting (401/403) or throttling (429) the injected BYO key. Status 0 is a
+// vendor that does not answer.
 type statusTransport struct{ status int }
 
 func (s statusTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	if s.status == 0 {
+		return nil, errors.New("connection refused")
+	}
 	return &http.Response{
 		StatusCode: s.status,
 		Header:     http.Header{"Content-Type": {"application/json"}},
@@ -48,6 +54,20 @@ type authFailStore struct {
 	mu        sync.Mutex
 	finalized bool
 	reason    string
+	statuses  []int
+}
+
+func (s *authFailStore) RecordAgentSessionModelFailure(_ context.Context, _ string, _, status int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statuses = append(s.statuses, status)
+	return nil
+}
+
+func (s *authFailStore) reported() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.statuses)
 }
 
 func (s *authFailStore) GetAgentSession(context.Context, string) (store.AgentSession, error) {
@@ -87,6 +107,10 @@ func modelHarness(t *testing.T, key string, sess store.AgentSession, upstreamSta
 	mux.Handle(agentsession.InternalModelAuthFailurePath, &agentsession.ModelAuthFailureHandler{
 		Secret: secret,
 		Failer: &agentsession.ModelAuthFailer{Sessions: failStore},
+	})
+	mux.Handle(agentsession.InternalModelUpstreamFailurePath, &agentsession.ModelUpstreamFailureHandler{
+		Secret:   secret,
+		Recorder: &agentsession.ModelUpstreamFailureRecorder{Store: failStore},
 	})
 	api := httptest.NewServer(mux)
 	t.Cleanup(api.Close)
@@ -153,6 +177,39 @@ func TestProxyDoesNotReportTransientVendorStatus(t *testing.T) {
 	resp.Body.Close()
 	if done, _ := eventuallyFinalized(t, failStore); done {
 		t.Fatal("a transient vendor 429 must not fast-fail the session")
+	}
+}
+
+// The vendor's 429 or 5xx is relayed as it is and reported, so bex-api can check
+// a sandbox that later says the provider failed. A vendor that does not answer
+// is the 502 the agent sees. Nothing else is reported.
+func TestProxyReportsUpstreamFailures(t *testing.T) {
+	for _, tc := range []struct{ upstream, relayed, reported int }{
+		{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+		{http.StatusTooManyRequests, http.StatusTooManyRequests, http.StatusTooManyRequests},
+		{0, http.StatusBadGateway, http.StatusBadGateway},
+		{http.StatusOK, http.StatusOK, 0},
+		{http.StatusBadRequest, http.StatusBadRequest, 0},
+	} {
+		proxy, st := authFailHarness(t, tc.upstream)
+		resp := request(t, proxy, "ags-one", "/v1/messages", "x-api-key", "bex-model-proxy-placeholder-ags-one")
+		resp.Body.Close()
+		if resp.StatusCode != tc.relayed {
+			t.Errorf("upstream %d: relayed %d, want %d", tc.upstream, resp.StatusCode, tc.relayed)
+		}
+		var want []int
+		if tc.reported != 0 {
+			want = []int{tc.reported}
+			eventually(t, func() bool { return len(st.reported()) > 0 })
+		} else {
+			time.Sleep(200 * time.Millisecond) // long enough for a report that must not come
+		}
+		if got := st.reported(); !slices.Equal(got, want) {
+			t.Errorf("upstream %d: reported %v, want %v", tc.upstream, got, want)
+		}
+		if done, _ := st.didFinalize(); done {
+			t.Errorf("upstream %d ended the session", tc.upstream)
+		}
 	}
 }
 

@@ -92,20 +92,23 @@ const WaitingForSandboxCapacity = "sandbox_capacity"
 const (
 	waitingForDescription   = "What a working session waits for before its turn can start: sandbox_capacity while no sandbox machine has room for it; null otherwise."
 	waitingSinceDescription = "When the session began waiting for what waitingFor names; null when it does not wait."
-	failureCauseDescription = "A failed start's cause, beside failureReasonCode SANDBOX_START_FAILED only: pool_full, image_pull, runtime, quota or unknown."
+	failureCauseDescription = "What caused the failure failureReasonCode names. Beside SANDBOX_START_FAILED: pool_full, image_pull, runtime, quota or unknown. Beside AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE: the provider's status, such as http_503. Beside AGENT_SESSION_MODEL_RATE_LIMITED: rate_limited. Null beside any other code."
 )
 
 // startState is what a view shows of a session's start: what it waits for and
-// since when, and a failed start's cause. A wait shows only while the turn is
-// still unbound and starting; a start failure from before causes were read
-// has the cause unknown.
+// since when, and the failure's cause beside a code that has one. A wait shows
+// only while the turn is still unbound and starting; a start failure from
+// before causes were read has the cause unknown.
 func startState(phase, sandboxID string, waitSince *time.Time, code, cause string) (waitingFor string, since *time.Time, failureCause string) {
 	if waitSince != nil && sandboxID == "" && startingPhase(phase) {
 		at := waitSince.UTC()
 		waitingFor, since = WaitingForSandboxCapacity, &at
 	}
-	if code == sandbox.CodeSandboxStartFailed {
+	switch code {
+	case sandbox.CodeSandboxStartFailed:
 		failureCause = cmp.Or(cause, string(sandbox.StartCauseUnknown))
+	case FailureCodeModelProviderUnavailable, FailureCodeModelRateLimited:
+		failureCause = cause
 	}
 	return waitingFor, since, failureCause
 }

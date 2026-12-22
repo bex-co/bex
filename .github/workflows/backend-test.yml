@@ -15,6 +15,7 @@ on:
       # keep one list; scripts/ci_test_inputs.py fails on a read it misses.
       - "dashboard/src/features/deploys/locales/en.ts"
       - "dashboard/src/common/locales/en.ts"
+      - "dashboard/src/features/agent-sessions/lib/failure-text.ts"
       - "dashboard/src/**/*.graphql"
       - "mobile/src/**/*.graphql"
       - "deploy/gitops/authz/**"
@@ -93,6 +94,7 @@ on:
       - "lego/types/**"
       - "dashboard/src/features/deploys/locales/en.ts"
       - "dashboard/src/common/locales/en.ts"
+      - "dashboard/src/features/agent-sessions/lib/failure-text.ts"
       - "dashboard/src/**/*.graphql"
       - "mobile/src/**/*.graphql"
       - "deploy/gitops/authz/**"

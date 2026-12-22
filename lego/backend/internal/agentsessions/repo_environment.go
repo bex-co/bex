@@ -45,7 +45,8 @@ const (
 	// driver (lego/agent-image/driver/src/repo-setup.ts).
 	repoEnvironmentEnv = "BEX_REPO_ENVIRONMENT"
 	// FailureCodeSetupFailed is the failureReasonCode of a turn whose setup
-	// step failed (ADR109 D5): the one code bex-api accepts from the driver.
+	// step failed (ADR109 D5): the one code bex-api accepts from the driver
+	// on its word alone.
 	FailureCodeSetupFailed = "AGENT_SESSION_SETUP_FAILED"
 	// RepoEnvironmentAuditTarget is the audit target of an environment write.
 	RepoEnvironmentAuditTarget = "agent-repo-environment"

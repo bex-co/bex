@@ -567,7 +567,7 @@ On 2026-11-17 and 18, seven sessions failed with `SANDBOX_START_FAILED` while th
   - Events are not needed: the pod's conditions and container states carry every cause below, so the least privilege leaves them out.
 - The quota check reads the namespace's two ResourceQuotas with the `resourcequotas` `get` the NamespaceReconciler already holds.
 
-**Cause vocabulary.** `failureCause` sits beside `failureReasonCode: SANDBOX_START_FAILED` and nowhere else. The code itself is unchanged.
+**Cause vocabulary.** `failureCause` sits beside `failureReasonCode: SANDBOX_START_FAILED`. The code itself is unchanged. _Amended by w9/m1195 below: a model provider's failure has a cause too._
 
 | Cause | What bex-api saw | Failure reason |
 | --- | --- | --- |
@@ -603,7 +603,7 @@ On 2026-11-17 and 18, seven sessions failed with `SANDBOX_START_FAILED` while th
 - The session view (REST, GraphQL, MCP) gains three fields:
   - `waitingFor: "sandbox_capacity"` while the session waits; absent otherwise, and GraphQL null.
   - `waitingSince`, when the wait began.
-  - `failureCause`, beside `SANDBOX_START_FAILED` only.
+  - `failureCause`, beside `SANDBOX_START_FAILED` (and, since w9/m1195, a model provider's failure).
 - The phase stays `creating` (or `redispatching`) and `state` stays `working`, so clients keep polling and an automation's overlap rule still counts the session as working.
 - The dashboard's session page and list, and `bex agent get`, `logs` and `run`, show "Waiting for a sandbox machine" with the time waited. A failure shows the cause's words, in all eight locales. The upgrade callout still keys only on `SANDBOX_CAPACITY_LIMIT`.
 - An automation run's activity (`GET /v1/agent-automations/{id}/runs`, GraphQL `agentAutomationRuns`, MCP `list_agent_automation_runs`) carries its session's `state`, `waitingFor`, `waitingSince`, `failureReasonCode` and `failureCause`. The dashboard's run history then reads "Waiting for a sandbox machine", or "Didn't start" with the cause, apart from `failed_create`. A session that fails to start is a `started` run, so it never counts toward the `repeated_failures` pause (ADR101 D7).
@@ -680,6 +680,19 @@ Over the 7 days to 2026-12-15, a sandbox's agent made its first model request 64
   - `first_model_request`: the agent starting, until it is handed the prompt it sends as its first model request.
 
   The status of the turn the sandbox was started for carries the phases that ended as `boot`. bex-api observes them once, after that turn's terminal CAS, refuses a phase it does not know and a value outside 0 to 24 h, and creates every phase's series at startup. A phase that did not happen has no sample: a checkout that was already there has no clone, and a turn whose agent never got its prompt has no `first_model_request`.
+
+### w9/m1195 — a model provider's failure reads as one sentence, with a code (2026-12-21)
+
+On 2026-12-14 four scheduled runs failed while the model provider answered 503, and each stored the provider's HTML error page as its reason. Devin shows upstream errors "as legible warnings … with a retry hint", and they "reach ACP clients with a typed cause" ([CLI changelog](https://docs.devin.ai/cli/changelog/stable), v2026.4.17-0). bex now does the same.
+
+| `failureReasonCode` | `failureCause` | When |
+| --- | --- | --- |
+| `AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE` | `http_<status>`, such as `http_503` | the provider answered 5xx, or did not answer (`http_502`) |
+| `AGENT_SESSION_MODEL_RATE_LIMITED` | `rate_limited` | the provider answered 429 |
+
+- **The driver writes the sentence** (`driver/src/errors.ts`) from what the adapter reports: Muse's `data.failure` with `source: provider`, and the typed session failure of Claude Code and Codex. It names the status and the adapter's attempts, and says to retry or to wait for the automation's next run. The status file, the transcript and `failureReason` carry that sentence; the provider's own text stays in the sandbox's log. A provider's other 4xx, and a refusal by bex's own model proxy, are reported as before.
+- **The code needs the trusted side.** The sandbox writes the status file, so its word alone sets no code. The model proxy reports each upstream 5xx and 429 to bex-api (`/v1/agent-session-model-credentials/upstream-failure`, the mint's HMAC and current-sandbox check), which notes the status on the current turn (`agent_session_turns.model_failure_statuses`, migration 0433). The Completer records the code only when the turn has the same status; otherwise the sentence stands alone. A report never ends a session, and the agent's own retries are unchanged.
+- **Where users meet it.** The automation email and the dashboard's callout show the sentence, and on an automation's session the callout adds that the next scheduled run happens as usual. Both leave an HTML page out of any other reason, which covers sessions that failed before this.
 
 ## Alternatives considered
 

@@ -159,6 +159,25 @@ describe("TranscriptStreamStore", () => {
     await done;
   });
 
+  // w9/m1195: a turn that failed before the driver wrote sentences stored the
+  // provider's whole error page.
+  it("leaves a provider's HTML page out of an earlier turn's failure", async () => {
+    const error: UIMessageChunk = {
+      type: "data-bex-turn-error",
+      data: { turn: 1, errorText: "API error 503: <!DOCTYPE html><p>x</p>" },
+    };
+    const store = createStore(
+      makeFixtureFetch([prompt(1), error, prompt(2)], { terminal: true }),
+    );
+    await store.resumeStream();
+    expect(store.getSnapshot().blocks.toJS()).toContainEqual(
+      expect.objectContaining({
+        type: "turn-error",
+        errorText: "API error 503: [HTML page omitted]",
+      }),
+    );
+  });
+
   it("retains the last readable replay across partial failures until retry succeeds", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

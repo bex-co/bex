@@ -68,6 +68,8 @@ type fakeStore struct {
 	// counts the claims refused (another replica's lease was current).
 	liveHarvestUntil map[string]time.Time
 	harvestRefused   int
+	// modelFailures models agent_session_turns.model_failure_statuses.
+	modelFailures map[string]map[int][]int
 }
 
 func newFakeStore() *fakeStore {
@@ -568,12 +570,16 @@ func (f *fakeStore) RecordAgentSessionResult(_ context.Context, id string, turn 
 	return true, nil
 }
 
-func (f *fakeStore) StampAgentSessionFailureCode(_ context.Context, id, reason, code string) error {
+func (f *fakeStore) StampAgentSessionFailureCode(_ context.Context, id, reason, code, cause string) error {
 	if row, ok := f.rows[id]; ok && row.Phase == PhaseFailed && row.FailureReason == reason {
-		row.FailureReasonCode = code
+		row.FailureReasonCode, row.FailureCause = code, cause
 		f.rows[id] = row
 	}
 	return nil
+}
+
+func (f *fakeStore) AgentSessionModelFailures(_ context.Context, id string, turn int) ([]int, error) {
+	return f.modelFailures[id][turn], nil
 }
 
 func (f *fakeStore) recordTurn(id string, turn int, prompt, delivery string) {

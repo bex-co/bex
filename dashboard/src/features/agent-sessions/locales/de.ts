@@ -1717,6 +1717,12 @@ const deAgentSessions: Record<string, TranslationEntry> = {
       "Eine Zahlung für diesen Workspace ist fehlgeschlagen. Bezahle die offene Rechnung unter Abrechnung und starte dann eine neue Sitzung.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message:
+      "Der nächste geplante Lauf der Automatisierung findet wie gewohnt statt.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "Repository-Setup fehlgeschlagen",
     description:

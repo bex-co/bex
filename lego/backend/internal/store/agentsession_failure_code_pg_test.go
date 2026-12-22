@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,6 +97,40 @@ func TestPGAgentSessionFailureCode(t *testing.T) {
 			t.Fatal(err)
 		}
 		want(t, row, "", "")
+	})
+	t.Run("a stamp stores the cause and needs the same sentence", func(t *testing.T) {
+		row := create(t)
+		if _, _, err := s.FinalizeAgentSession(ctx, row.ID, "failed", "", "", "provider down"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.StampAgentSessionFailureCode(ctx, row.ID, "another sentence", "OTHER", "other"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.StampAgentSessionFailureCode(ctx, row.ID, "provider down", "PROVIDER", "http_503"); err != nil {
+			t.Fatal(err)
+		}
+		row = stored(t, row.ID)
+		want(t, row, "provider down", "PROVIDER")
+		if row.FailureCause != "http_503" {
+			t.Fatalf("cause = %q, want http_503", row.FailureCause)
+		}
+	})
+	t.Run("a turn keeps each provider status once", func(t *testing.T) {
+		row := create(t)
+		for _, status := range []int{503, 429, 503} {
+			if err := s.RecordAgentSessionModelFailure(ctx, row.ID, row.Turns, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for turn, wantSeen := range map[int][]int{row.Turns: {503, 429}, row.Turns + 1: nil} {
+			seen, err := s.AgentSessionModelFailures(ctx, row.ID, turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(seen, wantSeen) {
+				t.Fatalf("turn %d statuses = %v, want %v", turn, seen, wantSeen)
+			}
+		}
 	})
 	t.Run("a finalize clears it, even with the same sentence", func(t *testing.T) {
 		// A coded row is already terminal, so the live phase a finalize needs is

@@ -287,5 +287,5 @@ func modelFailureReason(cause string) (reason, code string, err error) {
 // failureCodeStamper is the optional store surface that records a stable
 // failureReasonCode after the terminal CAS; *store.PGStore satisfies it.
 type failureCodeStamper interface {
-	StampAgentSessionFailureCode(ctx context.Context, id, reason, code string) error
+	StampAgentSessionFailureCode(ctx context.Context, id, reason, code, cause string) error
 }

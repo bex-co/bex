@@ -67,7 +67,7 @@ Setup steps run with the agent's own process environment (`PATH`, `HOME` and the
 ### D5 — Visibility and failure
 
 - Each step appears in the transcript as a tool call named `setup: <name>` (input: the step name and command; output: the exit, the duration and a redacted output tail — 2 KiB for a step that succeeded, since setup runs every turn, 8 KiB for one that failed), before the agent's first message. No new transcript part type is needed.
-- A step that exits non-zero or passes its time limit ends the turn: the agent does not start, no model spend accrues, and the session fails with `failureReasonCode` **`AGENT_SESSION_SETUP_FAILED`** and a reason naming the step and its exit code (or the time limit). The Completer accepts this one code from the untrusted driver's status file; any other code it reports is ignored.
+- A step that exits non-zero or passes its time limit ends the turn: the agent does not start, no model spend accrues, and the session fails with `failureReasonCode` **`AGENT_SESSION_SETUP_FAILED`** and a reason naming the step and its exit code (or the time limit). The Completer accepts this one code from the untrusted driver's status file on its word alone. A model provider's failure code needs the model proxy's word as well ([ADR047 § w9/m1195](ADR047-cloud-coding-agent-sessions.md#w9m1195--a-model-providers-failure-reads-as-one-sentence-with-a-code-2026-12-21)); any other code the driver reports is ignored.
 - A steer after the environment is fixed runs setup again and re-delivers the task (ADR047 continuity: setup-phase failures re-deliver the task).
 
 ### D6 — The overlay names the checks

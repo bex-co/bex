@@ -1769,6 +1769,11 @@ const ptAgentSessions: Record<string, TranslationEntry> = {
       "Um pagamento deste workspace falhou. Pague a fatura pendente em Faturamento e depois inicie uma nova sessão.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message: "A próxima execução agendada da automação ocorrerá normalmente.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "Falha na configuração do repositório",
     description:

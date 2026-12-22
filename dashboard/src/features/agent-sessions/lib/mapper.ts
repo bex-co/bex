@@ -28,6 +28,7 @@ import {
   type TurnRetentionView,
 } from "@/features/agent-sessions/types";
 import { safeHttpHref } from "@/common/lib/external-url";
+import { withoutHtmlPage } from "@/features/agent-sessions/lib/failure-text";
 
 /** Phases after which the session will not change on its own. */
 const TERMINAL_PHASES: ReadonlySet<AgentSessionPhase> = new Set([
@@ -454,7 +455,8 @@ export function agentSessionNameSource(wire: {
  * and the literal `[object Object]`, which sessions failed before the driver
  * learned to describe a rejected JSON-RPC error (its SDK rejects with the raw
  * protocol object, which `String()` coerced to exactly that). Both are dead
- * text on a callout whose only job is to say what went wrong.
+ * text on a callout whose only job is to say what went wrong. A provider's HTML
+ * error page is left out of what remains.
  */
 export function agentSessionFailureReason(
   view: Pick<AgentSessionView, "phase" | "failureReason" | "status">,
@@ -468,7 +470,7 @@ export function agentSessionFailureReason(
     ) {
       continue;
     }
-    return reason;
+    return withoutHtmlPage(reason);
   }
   return null;
 }
@@ -485,6 +487,22 @@ export const SANDBOX_START_FAILED = "SANDBOX_START_FAILED";
 
 /** The failure code of a turn whose repository setup step failed (ADR109 D5). */
 export const AGENT_SESSION_SETUP_FAILED = "AGENT_SESSION_SETUP_FAILED";
+
+/** bex-api's codes for a turn its model provider's failure ended (w9/m1195). */
+const MODEL_PROVIDER_FAILURES = [
+  "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE",
+  "AGENT_SESSION_MODEL_RATE_LIMITED",
+];
+
+/** True when a failed session's model provider was down or rate limited it. */
+export function isModelProviderFailure(
+  view: Pick<AgentSessionView, "phase" | "failureReasonCode">,
+): boolean {
+  return (
+    view.phase === "failed" &&
+    MODEL_PROVIDER_FAILURES.includes(view.failureReasonCode ?? "")
+  );
+}
 
 /** True when a failed session's repository setup step failed. */
 export function isRepoSetupFailure(

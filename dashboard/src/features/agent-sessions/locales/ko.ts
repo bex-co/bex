@@ -1616,6 +1616,11 @@ const koAgentSessions: Record<string, TranslationEntry> = {
       "이 워크스페이스의 결제에 실패했습니다. 결제에서 미결제 청구서를 결제한 후 새 세션을 시작하세요.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message: "자동화의 다음 예약 실행은 평소대로 진행됩니다.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "저장소 설정 실패",
     description:

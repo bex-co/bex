@@ -84,9 +84,13 @@ type Store interface {
 	RecordAgentSessionResult(ctx context.Context, sessionID string, turn int, result json.RawMessage, final bool) (bool, error)
 	RecordAgentSessionDispatch(context.Context, string, string, string, string, string, int) (store.AgentSession, error)
 	FinalizeAgentSession(ctx context.Context, id, phase, headSHA, deliveryNote, failureReason string) (store.AgentSession, store.TerminalTurnFact, error)
-	// StampAgentSessionFailureCode sets the stable failureReasonCode on a session
-	// just failed with exactly that reason.
-	StampAgentSessionFailureCode(ctx context.Context, id, reason, code string) error
+	// StampAgentSessionFailureCode sets the stable failureReasonCode, and its
+	// failureCause if it has one, on a session just failed with exactly that
+	// reason.
+	StampAgentSessionFailureCode(ctx context.Context, id, reason, code, cause string) error
+	// AgentSessionModelFailures are the provider's 5xx and 429 statuses the
+	// model proxy reported for the turn (w9/m1195).
+	AgentSessionModelFailures(ctx context.Context, sessionID string, turn int) ([]int, error)
 	DeleteAgentSession(context.Context, string) error
 	// Parent and child sessions (ADR102): a whole tree, the descendant check,
 	// the sessions a cancel must cancel, the recorded cancel cause, and the

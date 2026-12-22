@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { asRecord } from "./timestamp.js";
+
 // describeError is the driver's ONE way to turn a thrown value into the text
 // that reaches a human — the `failed` status file the Completer copies into
 // `agent_sessions.failure_reason`, the `error` UI part the dashboard renders in
@@ -30,6 +32,25 @@
 // what went wrong was the one field that never did.
 const maxDescriptionLength = 2000;
 
+// The failure codes a model-provider failure carries. bex-api believes one only
+// when the model proxy saw the same upstream failure in the turn (w9/m1195).
+export const MODEL_PROVIDER_UNAVAILABLE_CODE =
+  "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE";
+export const MODEL_RATE_LIMITED_CODE = "AGENT_SESSION_MODEL_RATE_LIMITED";
+
+export interface ModelProviderFailure {
+  code: string;
+  // `http_503`, or `rate_limited`; absent when the adapter named no status.
+  cause?: string;
+  // One sentence for the user. It never carries the provider's own text, which
+  // can be a whole HTML error page.
+  message: string;
+}
+
+// SessionFailureError is a failed exchange the adapter reported through its
+// typed session-failure extension (acp.ts typedSessionFailure).
+export class SessionFailureError extends Error {}
+
 interface ProtocolErrorShape {
   message?: unknown;
   code?: unknown;
@@ -37,10 +58,73 @@ interface ProtocolErrorShape {
 }
 
 export function describeError(error: unknown): string {
-  const described = describe(error);
+  return modelProviderFailure(error)?.message ?? bounded(describe(error));
+}
+
+// describeRawError is describeError without the model-provider sentence: what
+// the adapter said, for the sandbox's own log.
+export function describeRawError(error: unknown): string {
+  return bounded(describe(error));
+}
+
+function bounded(described: string): string {
   return described.length > maxDescriptionLength
     ? `${described.slice(0, maxDescriptionLength)}… (truncated)`
     : described;
+}
+
+// The status in the adapters' own words, which precede any provider text:
+// "API error 503: …" (Muse), "API Error: 503 …", "API Error: Repeated 529 …"
+// and "API Error: Request rejected (429) …" (Claude Code), "unexpected status
+// 503 …" and "last status: 429 …" (Codex).
+const providerStatus =
+  /\b(?:api error:?|status:?)\s+(?:repeated\s+|request rejected\s+\()?([1-5]\d{2})\b/i;
+const providerAttempts = /\bafter (\d+) provider attempts\b/i;
+
+// What bex's own model proxy answers with a 429 or 5xx before any provider is
+// asked. The text says what to do, so it is reported as it is. A modelproxy test
+// checks this pattern against the proxy's text.
+const proxyRefusal =
+  /model request budget exhausted|too many concurrent model requests|model proxy unavailable|AGENT_MODEL_SPEND_CAP_REACHED|BILLING_BALANCE_DUE/;
+
+// modelProviderFailure classifies an error the model provider caused: a 5xx, a
+// 429, or a failure the adapter calls retryable without naming a status. Every
+// other error, a provider's 4xx included, is undefined and reported as it is.
+export function modelProviderFailure(
+  error: unknown,
+): ModelProviderFailure | undefined {
+  const reported = providerReport(error);
+  if (!reported) return undefined;
+  const text = describe(error);
+  if (proxyRefusal.test(text)) return undefined;
+  const status = Number(providerStatus.exec(text)?.[1] ?? 0);
+  const attempts = Number(providerAttempts.exec(text)?.[1] ?? 0);
+  const tried = attempts > 1 ? ` after ${attempts} attempts` : "";
+  const next = "or wait for the next run if an automation started it";
+  if (status === 429) {
+    return {
+      code: MODEL_RATE_LIMITED_CODE,
+      cause: "rate_limited",
+      message: `The model provider's rate limit was reached (429)${tried}; retry the session in a few minutes, ${next}.`,
+    };
+  }
+  if (status < 500 && !(status === 0 && reported.retryable)) return undefined;
+  return {
+    code: MODEL_PROVIDER_UNAVAILABLE_CODE,
+    ...(status ? { cause: `http_${status}` } : {}),
+    message: `The model provider was unavailable${status ? ` (${status})` : ""}${tried}; retry the session, ${next}.`,
+  };
+}
+
+// providerReport is what the adapter says about a failure it blames on the
+// provider: Muse's `data.failure`, or a typed session failure, which says so by
+// its status alone.
+function providerReport(error: unknown): { retryable: boolean } | undefined {
+  if (error instanceof SessionFailureError) return { retryable: false };
+  const failure = asRecord(asRecord(asRecord(error)?.data)?.failure);
+  return failure?.source === "provider"
+    ? { retryable: failure.retryable === true }
+    : undefined;
 }
 
 function describe(error: unknown): string {

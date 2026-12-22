@@ -39,7 +39,7 @@ export function isUtcTimestamp(value: unknown): value is string {
   return Number.isFinite(Date.parse(value));
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;

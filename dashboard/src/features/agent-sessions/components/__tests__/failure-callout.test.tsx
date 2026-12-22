@@ -319,6 +319,49 @@ describe("FailureCallout", () => {
     ).not.toBeInTheDocument();
   });
 
+  // w9/m1195: the recorded sentence is the reason, and a schedule goes on.
+  it("shows a provider failure's sentence with Retry, and the next run on an automation's session", () => {
+    const failureReason =
+      "The model provider was unavailable (503) after 10 attempts; retry the session, or wait for the next run if an automation started it.";
+    const failed = (over: Partial<AgentSessionView>) => (
+      <FailureCallout
+        session={view("failed", {
+          failureReason,
+          failureReasonCode: "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE",
+          automationId: "aut-1",
+          ...over,
+        })}
+      />
+    );
+    const hint = "The automation's next scheduled run will happen as usual.";
+    const { rerender } = render(failed({}));
+    expect(screen.getByText(failureReason)).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    rerender(failed({ failureReasonCode: "AGENT_SESSION_MODEL_RATE_LIMITED" }));
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    // A session a person started has no next run, and any other failure on an
+    // automation's session says nothing about it.
+    rerender(failed({ automationId: null }));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    rerender(failed({ failureReasonCode: null }));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
+  it("never shows a provider's HTML error page", () => {
+    render(
+      <FailureCallout
+        session={view("failed", {
+          failureReason:
+            "Internal error: Muse SDK turn failed: API error 503: <!DOCTYPE html><html><body>Error</body></html> (code -32603)",
+        })}
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("API error 503: [HTML page omitted]");
+    expect(alert.textContent).not.toContain("<");
+  });
+
   it("offers the environment link only for a setup failure", () => {
     render(
       <FailureCallout

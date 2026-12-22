@@ -181,6 +181,17 @@ class Streaming(unittest.TestCase):
         ]})
         self.assertEqual(self.text_of(again), "ran:\nkept\n")
 
+    def test_a_fail_directive_fails_every_request_of_the_turn_and_no_later_one(self):
+        for stream in (True, False):
+            page = self.post({"stream": stream, "messages": [user("stub-fail:503")]})
+            self.assertEqual((page.status, page.getheader("Content-Type")), (503, "text/html"))
+            self.assertIn(b"<!DOCTYPE html>", page.read())
+        limited = self.post({"stream": True, "messages": [user("stub-fail:429")]})
+        self.assertEqual(limited.status, 429)
+        self.assertEqual(json.loads(limited.read())["error"]["type"], "rate_limit_error")
+        messages = [user("stub-fail:503"), {"role": "assistant", "content": "x"}, user("say hi")]
+        self.assertEqual(self.post({"stream": True, "messages": messages}).status, 200)
+
     def test_a_plain_turn_gets_the_fixed_reply_at_once(self):
         started = time.monotonic()
         response = self.post({"stream": True, "messages": [user("say hi")]})

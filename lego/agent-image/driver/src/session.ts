@@ -34,7 +34,11 @@ import {
   TurnInterrupted,
   watchInterrupt,
 } from "./interrupt.js";
-import { describeError } from "./errors.js";
+import {
+  describeError,
+  describeRawError,
+  modelProviderFailure,
+} from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
 import type { AgentDriverConfig } from "./config.js";
 import { attachmentBlocks } from "./attachments.js";
@@ -576,10 +580,21 @@ export async function runHeadlessTurn(
     // left undelivered in its checkout, which bex-api keeps for the next
     // message when there is any (ADR047 D12, w10/m491).
     const git = await checkoutFacts(config);
+    const providerFailure = modelProviderFailure(error);
+    if (providerFailure) {
+      // The sentence replaces the provider's own text everywhere a user reads
+      // the failure; the sandbox's log keeps that text.
+      console.error(
+        `model provider failure: ${redactor.redactString(describeRawError(error))}`,
+      );
+    }
     await writeStatus(config.statusPath, {
       state: "failed",
       error: redactor.redactString(describeError(terminalError)),
       ...(error instanceof RepoSetupError ? { code: error.code } : {}),
+      ...(providerFailure
+        ? { code: providerFailure.code, cause: providerFailure.cause }
+        : {}),
       ...(git ? { git } : {}),
       ...bootReport(boot),
     });

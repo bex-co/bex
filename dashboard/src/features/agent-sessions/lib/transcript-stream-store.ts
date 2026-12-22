@@ -15,6 +15,7 @@ import {
   turnAttachmentsFrom,
   type AttachmentView,
 } from "./attachments";
+import { withoutHtmlPage } from "./failure-text";
 import { isToolStepPending, type ActivityStep } from "./activity-steps";
 
 const STREAM_THROTTLE_MS = 50;
@@ -349,7 +350,7 @@ class Transcript {
         type: "turn-error",
         key,
         turn: data.turn,
-        errorText: capText(data.errorText),
+        errorText: capText(withoutHtmlPage(data.errorText)),
       });
       return;
     }

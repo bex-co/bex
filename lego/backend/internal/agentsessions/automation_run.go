@@ -45,8 +45,8 @@ type AgentAutomationRun struct {
 }
 
 // AgentAutomationRunSession is a run's session as the run's activity shows
-// it: its coarse state, what it waits for and since when, and a failed
-// start's code and cause, with the session view's names and meanings.
+// it: its coarse state, what it waits for and since when, and a failure's
+// code and cause, with the session view's names and meanings.
 type AgentAutomationRunSession struct {
 	State             string     `json:"state"`
 	WaitingFor        string     `json:"waitingFor,omitempty"`

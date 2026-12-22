@@ -1625,6 +1625,11 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
       "このワークスペースの支払いに失敗しました。請求ページで未払いの請求書を支払ってから、新しいセッションを開始してください。",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message: "オートメーションの次回のスケジュール実行は通常どおり行われます。",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "リポジトリのセットアップに失敗しました",
     description:

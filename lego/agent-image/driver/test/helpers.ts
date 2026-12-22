@@ -327,3 +327,25 @@ export function terminal(
     );
   });
 }
+
+// museFailure is the JSON-RPC error the Muse adapter rejects a prompt with
+// when its turn fails (w9/m1195).
+export function museFailure(
+  detail: string,
+  failure: Record<string, unknown> = {},
+) {
+  return {
+    code: -32603,
+    message: `Internal error: Muse SDK turn failed: ${detail}. Inspect the failure and session state before explicitly submitting again.`,
+    data: {
+      failure: {
+        source: "provider",
+        kind: "modelError",
+        retryable: true,
+        outcome: "failed",
+        execution: "possiblySubmitted",
+        ...failure,
+      },
+    },
+  };
+}

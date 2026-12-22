@@ -54,6 +54,15 @@ const (
 	defaultModelRequestDuration = 2 * time.Hour
 )
 
+// What the proxy answers with a 429 or 5xx of its own. The agent driver matches
+// this text to tell it from a provider's failure (driver src/errors.ts).
+const (
+	proxyUnavailable         = "model proxy unavailable"
+	tooManyConcurrent        = "too many concurrent model requests from this sandbox"
+	sessionBudgetExhausted   = "model request budget exhausted for this session"
+	workspaceBudgetExhausted = "model request budget exhausted for this workspace"
+)
+
 // Broker is the model proxy. It is disabled (Enabled()==false) unless both the
 // source-pod resolver and the bex-api model-mint client are wired, so an
 // unconfigured deployment simply never starts the listener.
@@ -103,7 +112,7 @@ func (b *Broker) Handler() http.Handler { return http.HandlerFunc(b.serveModel) 
 
 func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	if !b.Enabled() {
-		http.Error(w, "model proxy unavailable", http.StatusServiceUnavailable)
+		http.Error(w, proxyUnavailable, http.StatusServiceUnavailable)
 		return
 	}
 	namespace, sessionID, upstreamPath, err := agentsession.ParseModelProxyPath(r.URL.Path)
@@ -119,7 +128,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	limiter := b.limiter()
 	if ok, scope := limiter.Acquire(sourceIP); !ok {
 		b.Metrics.LimitRejected(scope)
-		http.Error(w, "too many concurrent model requests from this sandbox", http.StatusTooManyRequests)
+		http.Error(w, tooManyConcurrent, http.StatusTooManyRequests)
 		return
 	}
 	defer limiter.Release(sourceIP)
@@ -158,12 +167,12 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	// by design — refunds would let a loop probe forever).
 	if !b.budgets().ChargeSession(namespace, sessionID) {
 		b.Metrics.LimitRejected("model_session_budget")
-		http.Error(w, "model request budget exhausted for this session", http.StatusTooManyRequests)
+		http.Error(w, sessionBudgetExhausted, http.StatusTooManyRequests)
 		return
 	}
 	if !b.budgets().ChargeWorkspace(verified.Workspace) {
 		b.Metrics.LimitRejected("model_workspace_budget")
-		http.Error(w, "model request budget exhausted for this workspace", http.StatusTooManyRequests)
+		http.Error(w, workspaceBudgetExhausted, http.StatusTooManyRequests)
 		return
 	}
 	credential, err := b.mintWithRetry(r.Context(), namespace, verified)
@@ -207,7 +216,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 			b.Metrics.Authentication("rejected_target")
 			http.Error(w, "forbidden", http.StatusForbidden)
 		default:
-			http.Error(w, "model proxy unavailable", http.StatusBadGateway)
+			http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		}
 		return
 	}
@@ -233,17 +242,17 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	// trusted like the host, but still shape-checked so it can only ever add
 	// plain path segments in front of the agent's own path.
 	if !pathPrefixPattern.MatchString(credential.PathPrefix) {
-		http.Error(w, "model proxy unavailable", http.StatusBadGateway)
+		http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		return
 	}
 	upstream, err := upstreamURL(credential.EndpointHost, credential.PathPrefix+upstreamPath, r.URL.RawQuery, credential.Scheme)
 	if err != nil {
-		http.Error(w, "model proxy unavailable", http.StatusBadGateway)
+		http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		return
 	}
 	request, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, bytes.NewReader(body))
 	if err != nil {
-		http.Error(w, "model proxy unavailable", http.StatusBadGateway)
+		http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		return
 	}
 	request.ContentLength = int64(len(body))
@@ -262,6 +271,11 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	started := time.Now().UTC()
 	response, err := b.httpClient().Do(request)
 	if err != nil {
+		if r.Context().Err() == nil {
+			// The provider gave no answer: the agent sees this 502, so it is
+			// what the report names.
+			b.reportUpstreamFailure(verified, http.StatusBadGateway)
+		}
 		http.Error(w, "model upstream unavailable", http.StatusBadGateway)
 		return
 	}
@@ -270,12 +284,15 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	// mint and the operation allowlist), i.e. the workspace's model key is bad or
 	// expired — non-transient. Report it so bex-api terminalizes the session in
 	// seconds (w5/m80 t003) rather than the agent CLI riding its full retry/backoff
-	// (~3min observed). Transient vendor failures (429/5xx) are NOT reported: they
-	// relay unchanged for the agent's normal retry. The vendor response is still
-	// relayed below so the sandbox sees a coherent status.
+	// (~3min observed). A transient vendor failure (429/5xx) ends nothing: it relays
+	// unchanged for the agent's normal retry, and its report only lets bex-api
+	// check why the turn failed if the agent gives up (w9/m1195). The vendor
+	// response is still relayed below so the sandbox sees a coherent status.
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		b.Metrics.Authentication("vendor_auth_rejected")
 		b.reportAuthFailure(verified)
+	} else if agentsession.UpstreamModelFailure(response.StatusCode) {
+		b.reportUpstreamFailure(verified, response.StatusCode)
 	}
 	copyResponseHeaders(w.Header(), response.Header)
 	w.WriteHeader(response.StatusCode)
@@ -353,35 +370,43 @@ func writeModelRefusalScoped(w http.ResponseWriter, code, reason, scope string) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": body})
 }
 
-// reportRefusal is reportAuthFailure's sibling for a refused mint: detached
-// and best-effort, report fails the session with the refusal's reason.
-func (b *Broker) reportRefusal(req agentsession.ModelMintRequest, report func(context.Context, agentsession.ModelMintRequest) error) {
+// failureReportTimeout bounds a detached gateway→bex-api failure report so a
+// slow control plane never leaks a goroutine.
+const failureReportTimeout = 5 * time.Second
+
+// reportFailure sends one failure report to bex-api, detached (the request
+// context ends with the relayed response) and best-effort: a failed report is
+// logged as what.
+func (b *Broker) reportFailure(what string, req agentsession.ModelMintRequest, report func(context.Context, agentsession.ModelMintRequest) error) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), authFailureReportTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), failureReportTimeout)
 		defer cancel()
 		if err := report(ctx, req); err != nil {
-			log.Printf("agent model proxy: report refused mint failed (session=%s): %v", req.SessionID, err)
+			log.Printf("agent model proxy: report %s failed (session=%s): %v", what, req.SessionID, err)
 		}
 	}()
 }
 
-// authFailureReportTimeout bounds the detached gateway→bex-api auth-failure
-// report so a slow control plane never leaks a goroutine.
-const authFailureReportTimeout = 5 * time.Second
+// reportRefusal is reportAuthFailure's sibling for a refused mint: report fails
+// the session with the refusal's reason.
+func (b *Broker) reportRefusal(req agentsession.ModelMintRequest, report func(context.Context, agentsession.ModelMintRequest) error) {
+	b.reportFailure("refused mint", req, report)
+}
+
+// reportUpstreamFailure tells bex-api the provider answered status, a 429 or a
+// 5xx. It ends nothing; the agent retries.
+func (b *Broker) reportUpstreamFailure(req agentsession.ModelMintRequest, status int) {
+	b.reportFailure("vendor failure", req, func(ctx context.Context, req agentsession.ModelMintRequest) error {
+		return b.API.ReportUpstreamFailure(ctx, req, status)
+	})
+}
 
 // reportAuthFailure tells bex-api to terminalize the session whose BYO key the
-// vendor rejected. Detached (the request context ends with the relayed response)
-// and single-shot: the Completer reaps the now-failed session's sandbox on its
-// next tick, so the report need only land once. Best-effort — a failed report is
-// logged, and the turn-timeout bound (t002) remains the backstop.
+// vendor rejected. Single-shot: the Completer reaps the now-failed session's
+// sandbox on its next tick, so the report need only land once. If it does not,
+// the turn-timeout bound remains the backstop.
 func (b *Broker) reportAuthFailure(req agentsession.ModelMintRequest) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), authFailureReportTimeout)
-		defer cancel()
-		if err := b.API.ReportAuthFailure(ctx, req); err != nil {
-			log.Printf("agent model proxy: report vendor auth rejection failed (session=%s): %v", req.SessionID, err)
-		}
-	}()
+	b.reportFailure("vendor auth rejection", req, b.API.ReportAuthFailure)
 }
 
 // mint always revalidates the current session lifecycle through bex-api. Model

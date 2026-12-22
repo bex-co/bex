@@ -19,6 +19,7 @@ import {
 import {
   agentSessionFailureReason,
   isSandboxCapacityFailure,
+  isModelProviderFailure,
   isRepoSetupFailure,
   sandboxStartFailureCause,
 } from "@/features/agent-sessions/lib/mapper";
@@ -50,7 +51,9 @@ export interface FailureCalloutProps {
  * environment in settings, where the step is fixed. A sandbox that did not
  * start (`SANDBOX_START_FAILED`, w10/m497) names its cause in a line above the
  * reason: the pool, the image, the runtime, the quota or the platform. It is
- * never a plan limit, so it offers no upgrade.
+ * never a plan limit, so it offers no upgrade. A model provider's failure
+ * (w9/m1195) shows the recorded sentence and, on an automation's session, says
+ * that the schedule goes on.
  * Retry rides the same fast, accept-then-provision path, so the button releases
  * as soon as the new turn is accepted; the header refetch then surfaces the
  * redispatching phase.
@@ -130,6 +133,9 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
         <span>{reason}</span>
         {setupFailed ? (
           <span>{t("agentSessions.failureSetupHint")}</span>
+        ) : null}
+        {session.automationId && isModelProviderFailure(session) ? (
+          <span>{t("agentSessions.failureProviderScheduleHint")}</span>
         ) : null}
         <div className="flex flex-wrap gap-2">
           {setupFailed ? (

@@ -27,7 +27,12 @@ import { startDriverServer } from "../src/server.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import { TurnLogSink } from "../src/turn-log.js";
 import { isUtcTimestamp } from "../src/timestamp.js";
-import { childEnv, tempConfig, turnGrant } from "./helpers.js";
+import {
+  childEnv,
+  museFailure,
+  tempConfig,
+  turnGrant,
+} from "./helpers.js";
 
 const proxy =
   "http://bex-ssh-gateway.bex-system.svc.cluster.local:8084/model/ns/ags-1";
@@ -332,6 +337,30 @@ test("Codex binds its provider to the session proxy and fails on typed transport
   const status = JSON.parse(await readFile(config.statusPath, "utf8"));
   assert.equal(status.state, "failed");
   assert.match(status.error, /transport_lost/);
+});
+
+test("a model provider failure reaches the status and the stream as its sentence", async () => {
+  const config = await tempConfig();
+  config.agentEnv = {
+    ACP_FIXTURE_PROMPT_ERROR: JSON.stringify(
+      museFailure(
+        "API error 503: <!DOCTYPE html><title>Error</title> (after 10 provider attempts)",
+      ),
+    ),
+  };
+  const hub = new UIMessageStreamHub();
+  await assert.rejects(runHeadlessTurn(config, childEnv(config), hub));
+  const sentence =
+    "The model provider was unavailable (503) after 10 attempts; retry the session, or wait for the next run if an automation started it.";
+  const status = JSON.parse(await readFile(config.statusPath, "utf8"));
+  assert.equal(status.state, "failed");
+  assert.equal(status.error, sentence);
+  assert.equal(status.code, "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE");
+  assert.equal(status.cause, "http_503");
+  assert.equal(
+    hub.history.find((part) => part.type === "error")?.errorText,
+    sentence,
+  );
 });
 
 test("stream hub bounds oversized parts and retained history", () => {

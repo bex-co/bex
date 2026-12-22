@@ -583,7 +583,7 @@ func (f *ModelAuthFailer) Fail(ctx context.Context, req ModelMintRequest) (respo
 	} else {
 		if stamper, ok := f.Sessions.(failureCodeStamper); ok && code != "" {
 			// Best-effort: the readable reason already landed with the CAS.
-			if stampErr := stamper.StampAgentSessionFailureCode(ctx, req.SessionID, reason, code); stampErr != nil {
+			if stampErr := stamper.StampAgentSessionFailureCode(ctx, req.SessionID, reason, code, ""); stampErr != nil {
 				log.Printf("agent-session model failure code not stamped (session=%s): %v", req.SessionID, stampErr)
 			}
 		}

@@ -18,7 +18,11 @@ package modelproxy
 
 import (
 	"net/http"
+	"os"
+	"regexp"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 )
 
 // Muse Code (ADR108 D6) reaches Meta only through the Responses API; every
@@ -58,6 +62,28 @@ func TestAllowedProviderOperationOpenRouterChatCompletions(t *testing.T) {
 	} {
 		if allowedProviderOperation(tc.host, tc.method, tc.path, tc.query, "application/json") {
 			t.Fatalf("%s %s%s?%s admitted", tc.method, tc.host, tc.path, tc.query)
+		}
+	}
+}
+
+// The driver reports the proxy's own refusals as they are; one it did not
+// recognize would reach the user as the provider's rate limit or outage.
+func TestDriverRecognizesProxyRefusals(t *testing.T) {
+	source, err := os.ReadFile("../../../../agent-image/driver/src/errors.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`const proxyRefusal =\s+/(.+)/;`).FindSubmatch(source)
+	if pattern == nil {
+		t.Fatal("errors.ts has no proxyRefusal pattern")
+	}
+	refusal := regexp.MustCompile(string(pattern[1]))
+	for _, text := range []string{
+		proxyUnavailable, tooManyConcurrent, sessionBudgetExhausted, workspaceBudgetExhausted,
+		agentsession.ModelSpendCapReachedCode, agentsession.BillingBalanceDueCode,
+	} {
+		if !refusal.MatchString(text) {
+			t.Errorf("the driver does not recognize %q", text)
 		}
 	}
 }

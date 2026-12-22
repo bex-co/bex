@@ -29,7 +29,7 @@ export interface RepoEnvironment {
 }
 
 // AGENT_SESSION_SETUP_FAILED is the one failure code bex-api accepts from the
-// driver's status file (ADR109 D5).
+// driver's status file on its word alone (ADR109 D5).
 export const SETUP_FAILED_CODE = "AGENT_SESSION_SETUP_FAILED";
 
 export const SETUP_STEP_TIMEOUT_MS = 10 * 60_000;

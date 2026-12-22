@@ -1706,6 +1706,11 @@ const enAgentSessions: Record<string, TranslationEntry> = {
       "A payment for this workspace failed. Pay the outstanding invoice in Billing, then start a new session.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message: "The automation's next scheduled run will happen as usual.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "Repository setup failed",
     description:

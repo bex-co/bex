@@ -1711,6 +1711,13 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 				Recorder: &agentsession.ModelUsageRecorder{Store: st, Prices: prices},
 				Nonce:    st,
 			})
+			// The gateway reports a provider's 5xx or 429 here (w9/m1195), so the
+			// Completer can check a sandbox's claim that the provider failed.
+			internalRoot.Handle(agentsession.InternalModelUpstreamFailurePath, &agentsession.ModelUpstreamFailureHandler{
+				Secret:   []byte(cfg.SandboxExecSecret),
+				Recorder: &agentsession.ModelUpstreamFailureRecorder{Store: st},
+				Nonce:    st,
+			})
 			// w5/m80 t003: the gateway reports a vendor auth rejection (401/403 on the
 			// gateway→vendor hop) here so bex-api terminalizes the session fast instead
 			// of the agent CLI burning its full retry/backoff. Same gateway-only HMAC +

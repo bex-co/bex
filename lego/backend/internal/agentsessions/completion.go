@@ -45,9 +45,10 @@ import (
 type statusReport struct {
 	State string `json:"state"` // one of the driverState* constants
 	Error string `json:"error"`
-	// Code is believed only when it is FailureCodeSetupFailed (ADR109 D5).
-	Code string    `json:"code"`
-	Git  statusGit `json:"git"`
+	// Code and Cause are believed only as far as believedFailure allows.
+	Code  string    `json:"code"`
+	Cause string    `json:"cause"`
+	Git   statusGit `json:"git"`
 	// HasGit says the status carried Git facts at all: a session with no
 	// repository, a setup failure and an older driver's failed turn carry
 	// none, which is unknown rather than clean (w10/m491).
@@ -773,11 +774,12 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 		if reason == "" {
 			reason = "agent turn failed"
 		}
-		code := ""
-		if report.Code == FailureCodeSetupFailed {
-			code = FailureCodeSetupFailed
+		code, cause, err := c.believedFailure(ctx, record, report)
+		if err != nil {
+			log.Printf("agent-session completer: read turn model failures failed (session=%s): %v", record.ID, err)
+			return // retry next tick; the sandbox stays until the row is finalized
 		}
-		c.fail(ctx, record, report, reason, code)
+		c.fail(ctx, record, report, reason, code, cause)
 	}
 }
 
@@ -954,7 +956,7 @@ func (c *Completer) structuredOutputMissing(ctx context.Context, record store.Ag
 // A pull request the agent opened stays on the session: the row keeps its PR
 // fields and the code says why the turn failed, not that the work was lost.
 func (c *Completer) failMissingOutput(ctx context.Context, record store.AgentSession, report statusReport) {
-	c.fail(ctx, record, report, structuredOutputMissingReason, FailureCodeStructuredOutputMissing)
+	c.fail(ctx, record, report, structuredOutputMissingReason, FailureCodeStructuredOutputMissing, "")
 }
 
 // Bounds on the driver-supplied delivery reasons: the sandbox is untrusted, so
@@ -982,19 +984,19 @@ func deliveryNote(git statusGit) string {
 
 // fail settles a failed turn with the reason and code bex-api decided, from
 // the status its driver reported.
-func (c *Completer) fail(ctx context.Context, record store.AgentSession, report statusReport, reason, code string) {
+func (c *Completer) fail(ctx context.Context, record store.AgentSession, report statusReport, reason, code, cause string) {
 	final, fact, ok := c.finalizeFailure(ctx, record, reason)
 	if !ok {
 		return
 	}
 	if code != "" {
-		if err := c.Store.StampAgentSessionFailureCode(ctx, record.ID, reason, code); err != nil {
+		if err := c.Store.StampAgentSessionFailureCode(ctx, record.ID, reason, code, cause); err != nil {
 			log.Printf("agent-session completer: stamp failure code failed (session=%s): %v", record.ID, err)
 		}
 	}
 	c.Metrics.observeTerminalTurn(turnOutcomeFailed, fact)
 	c.Metrics.observeBoot(report.Boot)
-	log.Printf("agent-session completer: failed session=%s code=%q reason=%q", record.ID, code, reason)
+	log.Printf("agent-session completer: failed session=%s code=%q cause=%q reason=%q", record.ID, code, cause, reason)
 	c.teardown(ctx, final)
 }
 

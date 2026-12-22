@@ -1825,6 +1825,12 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
       "Платёж для этого рабочего пространства не прошёл. Оплатите неоплаченный счёт в разделе «Оплата», затем запустите новую сессию.",
     description: "Failure callout for BILLING_BALANCE_DUE",
   },
+  "agentSessions.failureProviderScheduleHint": {
+    message:
+      "Следующий запуск автоматизации по расписанию состоится как обычно.",
+    description:
+      "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
   "agentSessions.failureSetupTitle": {
     message: "Не удалось настроить репозиторий",
     description:

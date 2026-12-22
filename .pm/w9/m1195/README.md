@@ -1,19 +1,19 @@
 # w9 · m1195 — A model-provider failure ends an agent session with a readable reason and a typed code, as Devin's do
 
-**Worker:** worker9 **Goal:** when the model provider fails (a 5xx, an HTML error page, a 429) and the agent's adapter gives up, the session's `failure_reason` is one readable sentence. It names the provider's status and what to do next. `failure_reason_code` and `failure_cause` say what kind of failure it was. The automation email, the dashboard's failure callout and the transcript show that sentence, never the provider's HTML. **Status:** todo
+**Worker:** worker9 **Goal:** when the model provider fails (a 5xx, an HTML error page, a 429) and the agent's adapter gives up, the session's `failure_reason` is one readable sentence. It names the provider's status and what to do next. `failure_reason_code` and `failure_cause` say what kind of failure it was. The automation email, the dashboard's failure callout and the transcript show that sentence, never the provider's HTML. **Status:** in progress (t001–t004 and t006–t008 done; t005 waits for a production pin that carries the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The driver classifies a provider failure from the adapter's `data.failure`](t001.md) | 1h | — |
-| t002 | [bex-api records the provider failure code without trusting the driver alone](t002.md) | 1h | t001 |
-| t003 | [The automation email, the failure callout and the transcript show the readable reason](t003.md) | 45m | t002 |
-| t004 | [dev-9: a 503 HTML page and a 429 from the model route end a session readably](t004.md) | 45m | t003 |
+| t001 | [The driver classifies a provider failure from the adapter's `data.failure`](done/t001.md) — **DONE** | 1h | — |
+| t002 | [bex-api records the provider failure code without trusting the driver alone](done/t002.md) — **DONE** | 1h | t001 |
+| t003 | [The automation email, the failure callout and the transcript show the readable reason](done/t003.md) — **DONE** | 45m | t002 |
+| t004 | [dev-9: a 503 HTML page and a 429 from the model route end a session readably](done/t004.md) — **DONE** | 45m | t003 |
 | t005 | [Production: the shipped driver and bex-api classify a provider failure](t005.md) | 30m | t004 |
-| t006 | [Render parity (Devin reference)](t006.md) | 20m | t005 |
-| t007 | [Simplify](t007.md) | 15m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t006 | [Render parity (Devin reference)](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t008 |
 
 Total: **9 tasks, about 5h30m**.
@@ -24,6 +24,34 @@ Total: **9 tasks, about 5h30m**.
 - The automation-failure email for such a run (Mailpit on dev-9) carries the sentence and no HTML.
 - bex-api accepts the new codes only when the trusted side corroborates them; a driver report alone cannot set them.
 - Production runs the shipped driver and bex-api (t005).
+
+## Results on dev-9 (2026-12-21)
+
+The dev model stub (`scripts/dev-env/agent/model-stub.py`) answers a prompt `stub-fail:503` with 503 and an HTML page, and `stub-fail:429` with 429. A manual session and an automation run used each prompt, all four with the `claude` agent, which gave up after about three minutes.
+
+| Upstream | `failureReason` | `failureReasonCode` | `failureCause` |
+| --- | --- | --- | --- |
+| 503, HTML | The model provider was unavailable (503); retry the session, or wait for the next run if an automation started it. | `AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE` | `http_503` |
+| 429 | The model provider's rate limit was reached (429); retry the session in a few minutes, or wait for the next run if an automation started it. | `AGENT_SESSION_MODEL_RATE_LIMITED` | `rate_limited` |
+
+- **REST and MCP** (`get_agent_session`) gave these values for all four sessions. **GraphQL** gave them for the two it was asked about: the manual 503 and the automation's 429. The automation's run list carries the code and cause.
+- **The stored transcript** of the manual 503 session, read over REST, holds the sentence as its error part and no HTML.
+- **Dashboard:** the callout shows the sentence, and on the automation's session it adds that the next scheduled run will happen as usual. The automation's 503 and the manual 429 were opened; neither page has HTML.
+- **Email:** Mailpit has one failure mail per automation, each with the sentence and no HTML. Both come from an earlier pair of runs whose bex-api binary predated the new endpoint. The later pair sent none, because failures are mailed on the 1st, 3rd and 9th in a row.
+- **Corroboration:** in that earlier pair bex-api refused the proxy's reports, and the sessions stored the sentence with no code. The driver's word alone sets nothing.
+- **Not run on dev-9:** Muse and Codex. Their error shapes are covered by the driver's unit tests, and the "after 10 attempts" wording is Muse's.
+- **Seen, not changed:** the page also says "Conversation only partially loaded" on a failed session. The gateway relays the current turn's error part as a stream error, which the dashboard reads as a broken stream. This milestone did not touch that code.
+
+After this walk, `/simplify` changed how the driver unwraps `data.failure` and named the proxy's texts as constants; tests cover both, and dev-9 was not run again. The migration was renumbered to 0433.
+
+## Parity with Devin (t006)
+
+- **Match:** a legible upstream error with a retry hint, and a typed cause for clients ([CLI changelog](https://docs.devin.ai/cli/changelog/stable), v2026.4.17-0). Field names and values are the same on REST, GraphQL and MCP, and the dashboard shows the same sentence.
+- **Different:** Devin v3000.10.21 shows "the Devin API's own explanation" of a server-side model error. bex shows its own sentence and never the provider's text, because that text can be a whole HTML page; it stays in the sandbox's log.
+
+## Mutation checks (t008)
+
+Seven reverted behaviors each failed a test: a 5xx or a 429 believed without the proxy's report, the proxy not reporting, the email keeping the HTML page, the proxy's refusal text reworded, the driver not recognizing that text, and the dashboard's text keeping the page.
 
 ## Source + Goal linkage
 

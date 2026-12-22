@@ -385,6 +385,14 @@ lines.on("line", async (line) => {
         console.error("fixture crashed on purpose");
         process.exit(23);
       }
+      if (process.env.ACP_FIXTURE_PROMPT_ERROR) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: JSON.parse(process.env.ACP_FIXTURE_PROMPT_ERROR),
+        });
+        break;
+      }
       const sessionId = message.params.sessionId;
       if (process.env.ACP_FIXTURE_TYPED_FAILURE === "1") {
         update(sessionId, {

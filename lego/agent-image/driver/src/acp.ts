@@ -43,7 +43,7 @@ import {
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
 import type { AgentDriverConfig } from "./config.js";
-import { describeError } from "./errors.js";
+import { describeError, SessionFailureError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
 
 const maximumConnectTimeoutMs = 60_000;
@@ -249,7 +249,9 @@ function typedSessionFailure(value: { _meta?: unknown }): Error | undefined {
     typeof record.details === "string" && record.details.trim()
       ? `: ${record.details.trim().slice(0, 2_048)}`
       : "";
-  return new Error(`ACP session failed${category}: ${title}${details}`);
+  return new SessionFailureError(
+    `ACP session failed${category}: ${title}${details}`,
+  );
 }
 
 function withTimeout<T>(

@@ -41,6 +41,12 @@ back; the stub then replies with that output, and holds the turn if the same
 prompt also carries `stub-hold`. So `stub-run:echo hi > kept.txt` followed by
 `stub-hold:300` is a turn that has written a file and is still running, and
 `stub-run:cat kept.txt` in a later turn puts the file's content in the reply.
+
+A third directive makes the provider fail (w9/m1195): when the turn's prompt
+contains `stub-fail:<status>`, every request of that turn is answered with that
+status, a 5xx with an HTML error page as a provider's edge sends and a 429 with
+the Messages API's error shape. The engine retries as it does for a real one
+and then ends the turn.
 """
 
 import http.server
@@ -56,6 +62,8 @@ REPLY = "1\n2\n3\n4\n5"
 MAX_HOLD_SECONDS = 900
 HOLD_DIRECTIVE = re.compile(r"stub-hold:(\d+)")
 RUN_DIRECTIVE = re.compile(r"stub-run:([^\n]+)")
+FAIL_DIRECTIVE = re.compile(r"stub-fail:(429|5\d\d)\b")
+HTML_ERROR_PAGE = "<!DOCTYPE html><html><head><title>Error</title></head><body>Sorry, something went wrong.</body></html>"
 # The engine's shell tool (Claude Code's name for it). A request that does not
 # offer it, a title or summary side request for one, is never answered with a call.
 RUN_TOOL = "Bash"
@@ -109,6 +117,12 @@ def hold_seconds(body: dict) -> int:
     if not found:
         return 0
     return min(int(found[-1]), MAX_HOLD_SECONDS)
+
+
+def fail_status(body: dict) -> int:
+    """The status the turn's prompt asks every request to fail with, 0 for none."""
+    found = FAIL_DIRECTIVE.findall(prompt_text(body))
+    return int(found[-1]) if found else 0
 
 
 def tool_output(body: dict):
@@ -177,6 +191,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/v1/messages/count_tokens"):
             self._json({"input_tokens": 8})
             return
+        status = fail_status(body)
+        if status:
+            self._fail(status)
+            return
         if body.get("stream"):
             try:
                 command = run_command(body)
@@ -192,12 +210,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._once(model)
 
     def _json(self, payload: dict):
-        raw = json.dumps(payload).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self._raw(200, "application/json", json.dumps(payload).encode())
+
+    def _raw(self, status: int, content_type: str, raw: bytes):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _fail(self, status: int):
+        if status == 429:
+            error = {"type": "error", "error": {"type": "rate_limit_error", "message": "dev stub rate limit"}}
+            self._raw(status, "application/json", json.dumps(error).encode())
+        else:
+            self._raw(status, "text/html", HTML_ERROR_PAGE.encode())
 
     def _once(self, model: str):
         payload = {

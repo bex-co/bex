@@ -18,7 +18,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { describeError } from "../src/errors.js";
+import {
+  describeError,
+  describeRawError,
+  modelProviderFailure,
+  SessionFailureError,
+} from "../src/errors.js";
+import { museFailure } from "./helpers.js";
 
 // The regression this file exists for: the ACP SDK rejects a failed request with
 // the raw JSON-RPC error OBJECT, so `String(error)` wrote the literal
@@ -85,4 +91,89 @@ test("describeError keeps the code and data of an SDK 2.x RequestError", () => {
     describeError(error),
     "Query closed before response received (code -32603) provider authentication failed",
   );
+});
+
+test("a provider 5xx with an HTML page becomes one sentence, a code and the status", () => {
+  const error = museFailure(
+    "API error 503: <!DOCTYPE html><html><body>status 404</body>…[truncated] (after 10 provider attempts)",
+  );
+  assert.deepEqual(modelProviderFailure(error), {
+    code: "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE",
+    cause: "http_503",
+    message:
+      "The model provider was unavailable (503) after 10 attempts; retry the session, or wait for the next run if an automation started it.",
+  });
+  // Every reader of the error gets the sentence; only the sandbox's log keeps
+  // the page.
+  assert.equal(describeError(error), modelProviderFailure(error)?.message);
+  assert.match(describeRawError(error), /<!DOCTYPE html>/);
+});
+
+test("a provider 429 carries the rate-limit code", () => {
+  const failure = modelProviderFailure(
+    museFailure("API error 429: {} (after 1 provider attempts)"),
+  );
+  assert.equal(failure?.code, "AGENT_SESSION_MODEL_RATE_LIMITED");
+  assert.equal(failure?.cause, "rate_limited");
+  assert.equal(
+    failure?.message,
+    "The model provider's rate limit was reached (429); retry the session in a few minutes, or wait for the next run if an automation started it.",
+  );
+});
+
+test("a retryable provider failure without a status names no cause", () => {
+  const failure = modelProviderFailure(museFailure("the stream ended early"));
+  assert.equal(failure?.code, "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE");
+  assert.equal(failure?.cause, undefined);
+  assert.doesNotMatch(failure?.message ?? "", /\(/);
+});
+
+test("a typed session failure is classified by the status it names", () => {
+  for (const [title, code, cause] of [
+    ["API Error: 503 <html>", "PROVIDER_UNAVAILABLE", "http_503"],
+    [
+      "API Error: Repeated 529 Overloaded errors",
+      "PROVIDER_UNAVAILABLE",
+      "http_529",
+    ],
+    ["API Error: Request rejected (429) · x", "RATE_LIMITED", "rate_limited"],
+    [
+      "unexpected status 502 Bad Gateway: <html>",
+      "PROVIDER_UNAVAILABLE",
+      "http_502",
+    ],
+    [
+      "exceeded retry limit, last status: 429 Too Many Requests",
+      "RATE_LIMITED",
+      "rate_limited",
+    ],
+  ] as const) {
+    const failure = modelProviderFailure(
+      new SessionFailureError(`ACP session failed (service): ${title}`),
+    );
+    assert.equal(failure?.code, `AGENT_SESSION_MODEL_${code}`, title);
+    assert.equal(failure?.cause, cause, title);
+    assert.doesNotMatch(failure?.message ?? "<", /</, title);
+  }
+});
+
+test("any other error is reported as it is", () => {
+  for (const error of [
+    // Not the provider's: the agent's own text may quote an API error.
+    { code: -32603, message: "API error 503: x" },
+    new Error("API error 503: x"),
+    museFailure("API error 503: x", { source: "host" }),
+    // The provider's, but nothing a retry fixes.
+    museFailure("API error 400: context too long"),
+    museFailure("the model refused", { retryable: false }),
+    new SessionFailureError("ACP session failed (connection): it closed"),
+    // bex's own refusals, which arrive in the same shape.
+    museFailure(
+      "API error 429: model request budget exhausted for this session",
+    ),
+    new SessionFailureError("API Error: 429 AGENT_MODEL_SPEND_CAP_REACHED: x"),
+  ]) {
+    assert.equal(modelProviderFailure(error), undefined);
+    assert.equal(describeError(error), describeRawError(error));
+  }
 });
