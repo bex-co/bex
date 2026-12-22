@@ -506,10 +506,11 @@ spec:
       message: the bex operator may write only the projected bex-tenant-postgres backup store, in canonical tenant hosting namespaces
     # The one EndpointSlice the operator writes is a pooled database's
     # (pooledEndpointSlice). Both sides of an update are held to its shape, so
-    # a slice another controller manages cannot be turned into one.
+    # a slice another controller manages cannot be turned into one. dyn() keeps
+    # the API server's type check, which reads the list once per kind, clean.
     - expression: >-
         request.resource.resource != 'endpointslices' ||
-        [variables.target, oldObject != null ? oldObject : object].all(o,
+        [dyn(variables.target), dyn(oldObject != null ? oldObject : object)].all(o,
           o.metadata.?labels['endpointslice.kubernetes.io/managed-by'].orValue('') == 'operator.bex.co' &&
           o.metadata.name == o.metadata.?labels['kubernetes.io/service-name'].orValue('') + '-pgbouncer' &&
           (o.metadata.namespace != 'default' || o.metadata.name != 'kubernetes-pgbouncer'))
