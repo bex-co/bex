@@ -466,4 +466,21 @@ describe("KeyValueDangerActions — Render-parity bottom action row", () => {
       screen.getByRole("button", { name: "Delete Key Value Instance" }),
     ).toBeEnabled();
   });
+
+  // w1/305: as on Render, whose platform hold draws neither button.
+  it("draws Delete alone while billing holds the store", () => {
+    render(
+      <KeyValueDangerActions
+        keyValue={{ ...KEY_VALUE, suspended: true, billingSuspended: true }}
+        onDeleted={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Delete Key Value Instance"]);
+    expect(
+      screen.getByRole("button", { name: "Delete Key Value Instance" }),
+    ).toBeEnabled();
+  });
 });

@@ -47,6 +47,11 @@ export function isSuspended(suspended: string | null): boolean {
 
 type Suspenders = readonly (string | null)[] | null | undefined;
 
+/** Billing is one of the holders of a service's or datastore's suspension. */
+export function heldByBilling(suspenders: Suspenders): boolean {
+  return (suspenders ?? []).includes("billing");
+}
+
 /** Who holds its suspension, from Render's `suspenders`: bex lists every
  *  holder of "billing", "user" and "stuck_crashlooping" (`core.SuspendersFor`,
  *  w5/m776), and for "billing" which allowance in `billingSuspension`
@@ -64,7 +69,7 @@ function suspendedBy(
   const by = suspenders ?? [];
   return {
     manuallySuspended: by.includes("user"),
-    billingSuspended: by.includes("billing"),
+    billingSuspended: heldByBilling(by),
     billingSuspension: billingSuspension ?? null,
     crashLoopSuspended: by.includes("stuck_crashlooping"),
   };
@@ -157,7 +162,10 @@ export function userSuspended(s: SuspensionHolders): boolean {
  * and Resume, and Settings draws neither (w1/294), while a billing hold (Billing, Monthly
  * Quota Exceeded, Free Tier Usage Exceeded, Free Tier High Egress) holds the
  * service with no crash loop beside it, and offers them again once one is
- * (w5/206).
+ * (w5/206). A Postgres database's and a Key Value instance's Info draws
+ * neither under the same hold (w1/305). A database suspended because its
+ * storage was full (`admin`) is not locked: its owner resumes it to add
+ * storage (ADR009).
  */
 export function platformLocked(
   s: Pick<SuspensionHolders, "billingSuspended" | "crashLoopSuspended">,

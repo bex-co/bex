@@ -117,6 +117,7 @@ describe("toKeyValueViews", () => {
       statusReason: null,
       statusReasonCode: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       externalHost: null,
@@ -133,6 +134,7 @@ describe("toKeyValueViews", () => {
     expect(v.projectId).toBeNull();
     expect(v.environmentId).toBeNull();
     expect(v.inMemory).toBe(true);
+    expect(v.billingSuspended).toBe(false);
   });
 });
 

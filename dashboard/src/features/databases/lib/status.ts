@@ -1,4 +1,5 @@
 import { toDataCenterRef } from "@/common/lib/data-center";
+import { heldByBilling } from "@/features/services/lib/status";
 import type { DatabasesQuery, DatabaseQuery } from "@/graphql/definitions";
 import type {
   DatabaseView,
@@ -79,6 +80,7 @@ export function toDatabaseDetailView(
 ): DatabaseDetailView {
   return {
     ...toDatabaseView(d),
+    billingSuspended: heldByBilling(d.suspenders),
     ownerId: d.ownerId || null,
     primaryPostgresId:
       ("primaryPostgresID" in d ? d.primaryPostgresID : null) || null,

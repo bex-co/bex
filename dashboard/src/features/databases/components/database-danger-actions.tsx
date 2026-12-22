@@ -18,6 +18,7 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useLifecycleGate } from "@/features/capabilities/hooks/use-lifecycle-gate";
+import { platformLocked } from "@/features/services/lib/status";
 
 export interface DatabaseDangerActionsProps {
   database: DatabaseView;
@@ -33,7 +34,9 @@ export interface DatabaseDangerActionsProps {
  * the header dropdown (DatabaseRowActions); this is the discoverable placement.
  * Suspend and Resume gate on `databaseActions`, Restart on can_operate
  * (w4/m578), and Delete on `databaseActions` too, which in a protected
- * environment admits only an Admin (w4/724).
+ * environment admits only an Admin (w4/724). Neither Suspend nor Resume is
+ * drawn while billing holds the database, as on Render, whose Restart stays,
+ * disabled (platformLocked, w1/305).
  */
 export function DatabaseDangerActions({
   database,
@@ -133,7 +136,7 @@ export function DatabaseDangerActions({
           {t("databases.dangerRestart")}
         </Button>
       </PermissionTooltip>
-      {suspended ? (
+      {platformLocked(database) ? null : suspended ? (
         <PermissionTooltip reason={gate.reason("resume")}>
           <Button
             variant="ghost"

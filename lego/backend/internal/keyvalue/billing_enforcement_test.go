@@ -357,3 +357,40 @@ func TestKeyValueChangesThatShedStayOpenUnderBillingEnforcement(t *testing.T) {
 		}
 	})
 }
+
+// w1/305: GraphQL names who suspended a store, so the dashboard draws no Resume
+// while billing holds it and keeps it for its owner's own suspension.
+func TestKeyValueSuspenders(t *testing.T) {
+	suspended := func(kv *appv1alpha1.KeyValue) { kv.Spec.Suspended = true }
+	marked := func(kv *appv1alpha1.KeyValue) {
+		kv.Annotations = map[string]string{core.AnnotBillingEnforcement: "tea-delinquent:1"}
+	}
+	for _, tc := range []struct {
+		name string
+		kv   *appv1alpha1.KeyValue
+		want string
+	}{
+		{"running", billedKeyValue(healthyWorkspace), "[]"},
+		{"running with a stale marker", billedKeyValue(healthyWorkspace, marked), "[]"},
+		{"suspended by its owner", billedKeyValue(healthyWorkspace, suspended), `["user"]`},
+		{"suspended by billing", billedKeyValue(delinquentWorkspace, suspended, marked), `["billing"]`},
+	} {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"keyValue": &graphql.Field{
+				Type:    keyValueGQLType,
+				Resolve: func(graphql.ResolveParams) (any, error) { return kvView(tc.kv), nil },
+			}},
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ keyValue { suspenders } }`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(`{"data":{"keyValue":{"suspenders":%s}}}`, tc.want); string(got) != want {
+			t.Errorf("%s: %s, want %s", tc.name, got, want)
+		}
+	}
+}

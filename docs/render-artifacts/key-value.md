@@ -73,7 +73,7 @@ In order: the title "Info", then
 3. **Connections**: Internal Key Value URL (with Enable Internal Authentication), External Key Value URL and the Valkey CLI Command; without an IP allow list both read "External traffic not allowed. Add IP addresses in the Networking section.", linking `#networking`.
 4. **Networking**: the IP allow list.
 5. A log stream override, built in bex's Info after Networking (w2/m1102; [observability-page.md](observability-page.md)).
-6. The delete card: Delete Key Value Instance, with Suspend beside it.
+6. The delete card: Delete Key Value Instance, with Suspend beside it ([not while the platform holds the instance](postgres-dashboard.md#the-delete-card-while-the-platform-holds-the-database-w1305)).
 
 **Logs** is the shared log viewer. **Metrics** is the metric groups, with an upgrade link to `/plan` where a free instance's disk chart has no data.
 

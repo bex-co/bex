@@ -81,6 +81,8 @@ query Database($id: String!) {
       ...ReadReplicaFields
     }
     suspended
+    # Who suspended it: while billing holds it, Info draws no Resume (w1/305).
+    suspenders
     createdAt
     updatedAt
     expiresAt

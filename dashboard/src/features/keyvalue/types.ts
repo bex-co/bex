@@ -38,6 +38,8 @@ export interface KeyValueView {
   public: boolean;
   /** Derived from Render's string `suspended` enum (services/lib/status's isSuspended), not a raw boolean field. */
   suspended: boolean;
+  /** Billing holds the suspension (`suspenders`); detail query only. */
+  billingSuspended?: boolean;
   /**
    * Where it runs (GraphQL `dataCenter`, ADR128), shown in place of Render's
    * region (w10/m1021); null when the API answers none.

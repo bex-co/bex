@@ -2147,6 +2147,7 @@ type KeyValue {
   statusReason: String
   statusReasonCode: String
   suspended: String
+  suspenders: [String]
   updatedAt: String
   version: String
 }

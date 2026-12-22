@@ -1,6 +1,6 @@
 import { toDataCenterRef } from "@/common/lib/data-center";
 import type { KeyValuesQuery, KeyValueQuery } from "@/graphql/definitions";
-import { isSuspended } from "@/features/services/lib/status";
+import { heldByBilling, isSuspended } from "@/features/services/lib/status";
 import type {
   KeyValueView,
   KeyValueStatus,
@@ -46,6 +46,8 @@ export function toKeyValueView(
     externalHost: d.externalHost || null,
     public: d.public ?? false,
     suspended: isSuspended(d.suspended ?? null),
+    billingSuspended:
+      "suspenders" in d ? heldByBilling(d.suspenders) : undefined,
     dataCenter: toDataCenterRef(d.dataCenter),
     statusReason: "statusReason" in d ? d.statusReason || null : null,
     statusReasonCode:

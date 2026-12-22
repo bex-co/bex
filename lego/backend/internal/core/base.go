@@ -499,6 +499,19 @@ func DatabaseSuspenders(d *appv1alpha1.Database) []string {
 	return []string{SuspenderUser}
 }
 
+// KeyValueSuspenders is a Key Value instance's suspenders: billing for a
+// suspension billing enforcement made, the one platform hold a store can have,
+// else its owner's. A running store has [].
+func KeyValueSuspenders(kv *appv1alpha1.KeyValue) []string {
+	switch {
+	case !kv.Spec.Suspended:
+		return []string{}
+	case kv.Annotations[AnnotBillingEnforcement] != "":
+		return []string{SuspenderBilling}
+	}
+	return []string{SuspenderUser}
+}
+
 // AppSuspenders is SuspendersFor read from a's marks: the platform event
 // producers diff it around a hold they add or lift (w5/m776).
 func AppSuspenders(a *appv1alpha1.App) []string {

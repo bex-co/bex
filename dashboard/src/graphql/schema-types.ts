@@ -2373,6 +2373,7 @@ export type KeyValue = {
   statusReason: Maybe<Scalars['String']['output']>;
   statusReasonCode: Maybe<Scalars['String']['output']>;
   suspended: Maybe<Scalars['String']['output']>;
+  suspenders: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   updatedAt: Maybe<Scalars['String']['output']>;
   version: Maybe<Scalars['String']['output']>;
 };

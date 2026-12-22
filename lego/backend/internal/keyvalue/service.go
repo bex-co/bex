@@ -96,6 +96,9 @@ type KeyValueView struct {
 	Version   string `json:"version,omitempty"`
 	Status    string `json:"status"`    // Render keyValueStatus enum
 	Suspended string `json:"suspended"` // Render string enum (like services/postgres)
+	// Suspenders is who suspended it (core.KeyValueSuspenders), so the
+	// dashboard draws no Resume while billing holds it (w1/305). GraphQL only.
+	Suspenders []string `json:"-"`
 	// StatusReason says why an unavailable Key Value is unavailable (bex extra,
 	// w5/m129): a fixed sentence per operator failure, never raw error text.
 	// Omitted for every other status.
@@ -404,6 +407,7 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 		StatusReason:              reason,
 		StatusReasonCode:          reasonCode,
 		Suspended:                 core.SuspendedEnum(kv.Spec.Suspended),
+		Suspenders:                core.KeyValueSuspenders(kv),
 		CreatedAt:                 created,
 		UpdatedAt:                 resourcemeta.UpdatedAt(kv),
 		IPAllowList:               core.EffectiveAllowList(kv.Spec.Public, kv.Spec.IPAllowList),

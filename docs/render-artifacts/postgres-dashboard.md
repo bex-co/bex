@@ -226,6 +226,15 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
 - A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.
 
+## The delete card while the platform holds the database (w1/305)
+
+Read 2026-12-22 from Render's public dashboard bundle, without sign-in (entry `index-BUhC__N2.js`; search "Error Suspending Database" and "Error Suspending Key Value Instance").
+
+- **Suspend and Resume** are not drawn, on a Postgres or a Key Value instance, while the suspenders hold Billing, Monthly Quota Exceeded, Admin, Free Tier Usage Exceeded or Free Tier High Egress. A service's Settings has a crash-loop exception; these have none.
+- **Delete** stays, and so does a Postgres database's **Restart Database**, disabled as in any suspension. A Key Value instance is left with Delete alone.
+- **bex** does the same while `suspenders` holds `billing`: an overdue invoice, or an expired Free database, whose way back is a paid plan (`platformLocked`, the service pages' rule). GraphQL `KeyValue.suspenders` was added for it; billing is the one platform hold a Key Value instance can have.
+- **Left different:** a database suspended because its storage was full reads `admin` on bex and keeps Resume Database, since Render's docs have its owner click it before adding storage ([ADR009 § Suspender `admin`](../ADR009-postgresql-management.md)).
+
 ## Read replica pages (w6/m1158)
 
 Read 2026-12-21 from Render's public dashboard bundle, without sign-in. `https://dashboard.render.com/` loads `index-BUhC__N2.js` (sha256 `b0aa227cfef5…`), which the import map serves for `index-C1TLYQNg.js`. It holds the Postgres layout (find it by the title map, the frozen object holding ``"/recovery":`Recovery` ``), its routes, the Info, Plan and Recovery pages, the compute plan card and the delete card. `VariablesActionButtons-bZ3e7buR.js` (`a30c14fe8012…`) holds General's Storage and Connection Pool fields, `DatabaseMetrics-DR08lCq0.js` (`cb1076db20ee…`) the Metrics page, `VersionUpgrade-BENyDdui.js` (`c13ee2e9d6bd…`) the version-upgrade page, `urls-Bv2UsNg4.js` (`d69e17df2dd7…`) the links, `plans-CKzJwRry.js`the card's title and`Block-9V5FsDHe.js`the card anchors (a card titled with a string and no`id`takes the title, slugged, as its id). A replica is a database whose`role`is`REPLICA`; it has a `primary` (`id`, `name`) where a primary has `replicas`.

@@ -428,4 +428,25 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
       screen.getByRole("button", { name: "Delete Database" }),
     ).toBeEnabled();
   });
+
+  // w1/305: Render draws neither Suspend nor Resume while the platform holds
+  // the database; its Restart stays, disabled as in any suspension.
+  it("draws neither Suspend nor Resume while billing holds the database", () => {
+    render(
+      <DatabaseDangerActions
+        database={{ ...DB, suspended: "suspended", billingSuspended: true }}
+        onDeleted={vi.fn()}
+        lifecycle={lifecycleStub()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Delete Database", "Restart Database"]);
+    expect(
+      screen.getByRole("button", { name: "Delete Database" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Restart Database" }),
+    ).toBeDisabled();
+  });
 });

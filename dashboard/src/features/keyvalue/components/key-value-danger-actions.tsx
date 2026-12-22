@@ -14,6 +14,7 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useLifecycleGate } from "@/features/capabilities/hooks/use-lifecycle-gate";
+import { platformLocked } from "@/features/services/lib/status";
 
 export interface KeyValueDangerActionsProps {
   keyValue: KeyValueView;
@@ -29,6 +30,8 @@ export interface KeyValueDangerActionsProps {
  * suspend use typed confirmation dialogs; resume is immediate. Suspend and
  * Resume gate on the store's `keyValueActions` decision, which in a protected
  * environment admits only an Admin (w4/m578), and so does Delete (w4/724).
+ * Neither Suspend nor Resume is drawn while billing holds the store, as on
+ * Render (platformLocked, w1/305).
  */
 export function KeyValueDangerActions({
   keyValue,
@@ -113,7 +116,7 @@ export function KeyValueDangerActions({
         </Button>
       </PermissionTooltip>
 
-      {keyValue.suspended ? (
+      {platformLocked(keyValue) ? null : keyValue.suspended ? (
         <PermissionTooltip reason={resumeReason}>
           <Button
             variant="ghost"

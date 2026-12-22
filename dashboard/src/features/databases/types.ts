@@ -35,6 +35,8 @@ export interface DatabaseView {
   public: boolean;
   /** Render's string suspended enum ("suspended" / "not_suspended"). */
   suspended: string;
+  /** Billing holds the suspension (`suspenders`); detail query only. */
+  billingSuspended?: boolean;
   /** The Blueprint managing this database (w3/m721), or null when unmanaged. */
   blueprintId?: string | null;
 }

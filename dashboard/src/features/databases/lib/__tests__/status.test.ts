@@ -8,6 +8,7 @@ import {
   computeStats,
   sqlConsoleBlock,
 } from "@/features/databases/lib/status";
+import { platformLocked } from "@/features/services/lib/status";
 import { statusLabel } from "@/features/databases/lib/labels";
 
 const FSN1 = {
@@ -114,6 +115,7 @@ describe("toDatabaseDetailView", () => {
       highAvailabilityRequested: null,
       highAvailabilityReady: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       externalHost: "db1.db.bex.co",
@@ -168,6 +170,7 @@ describe("toDatabaseDetailView", () => {
       highAvailabilityRequested: null,
       highAvailabilityReady: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       // bex-api sends "" (not null) when public access is off.
@@ -210,6 +213,7 @@ describe("toDatabaseDetailView", () => {
       highAvailabilityRequested: null,
       highAvailabilityReady: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       externalHost: null,
@@ -258,6 +262,7 @@ describe("toDatabaseDetailView", () => {
       highAvailabilityRequested: null,
       highAvailabilityReady: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       externalHost: null,
@@ -303,6 +308,7 @@ describe("toDatabaseDetailView", () => {
       highAvailabilityRequested: null,
       highAvailabilityReady: null,
       suspended: "not_suspended",
+      suspenders: [],
       createdAt: null,
       updatedAt: null,
       externalHost: null,
@@ -462,11 +468,12 @@ describe("sqlConsoleBlock (w4/177)", () => {
   });
 });
 
-describe("toDatabaseDetailView high availability (w2/059)", () => {
+describe("toDatabaseDetailView high availability (w2/059) and holds (w1/305)", () => {
   const node = (
     enabled: boolean | null,
     requested: boolean | null,
     ready: boolean | null,
+    suspenders: string[] = [],
   ) =>
     toDatabaseDetailView({
       __typename: "Database",
@@ -491,6 +498,7 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       highAvailabilityRequested: requested,
       highAvailabilityReady: ready,
       suspended: "not_suspended",
+      suspenders,
       createdAt: null,
       updatedAt: null,
       externalHost: null,
@@ -522,5 +530,16 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
     const old = node(false, true, null);
     expect(old.highAvailabilityEnabled).toBe(false);
     expect(old.highAvailabilityRequested).toBe(true);
+  });
+
+  // w1/305: the storage-full notice sends its owner to Resume Database, so an
+  // `admin` hold must not hide the button.
+  it("locks Suspend and Resume for a billing hold alone", () => {
+    const locked = (suspenders: string[]) =>
+      platformLocked(node(false, false, false, suspenders));
+    expect(locked(["billing"])).toBe(true);
+    expect(locked(["admin"])).toBe(false);
+    expect(locked(["user"])).toBe(false);
+    expect(locked([])).toBe(false);
   });
 });

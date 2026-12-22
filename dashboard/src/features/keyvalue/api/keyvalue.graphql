@@ -51,6 +51,8 @@ query KeyValue($id: String!) {
     statusReason
     statusReasonCode
     suspended
+    # Who suspended it: while billing holds it, Info draws no Resume (w1/305).
+    suspenders
     createdAt
     updatedAt
     externalHost
