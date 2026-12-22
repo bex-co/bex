@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
@@ -901,6 +903,7 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 		tenants := base.Workspace.(*tenancy.Service)
 		base.KeyCreators = keys
 		base.KeyGrants = tenants
+		base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
 		deps.APIKeys = keys
 		deps.KeyBinder = tenants
 	})
@@ -1027,6 +1030,49 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	}
 	if m, err := e.st.GetTenantMember(ctx, secID, dave.Subject); err != nil || m.Role != "admin" {
 		t.Fatalf("dave membership after MCP join_workspace_as_admin = %+v %v, want admin", m, err)
+	}
+
+	// A join is a durable membership, so it takes the mint class on GraphQL
+	// and MCP (w34-routine/223): a connected app is refused and writes neither
+	// the row nor the tuple, and a platform client joins as a session does.
+	open := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "open-%s", privacy: "public") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)
+	openID := open["id"].(string)
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), openID) })
+	through := func(id core.Identity, clientID string, platform bool) core.Identity {
+		id.Method, id.ClientID, id.PlatformClient = core.MethodOAuth2, clientID, platform
+		id.CanonicalScopes = connectedAgent().CanonicalScopes
+		return id
+	}
+	const connectedApp = "apps connected with OAuth cannot do this"
+	for _, c := range []struct {
+		person         core.Identity
+		mutation, tool string
+	}{
+		{bob, "joinWorkspace", "join_workspace"},
+		{dave, "joinWorkspaceAsAdmin", "join_workspace_as_admin"},
+	} {
+		app := through(c.person, "claude", false)
+		out := e.gql(app, fmt.Sprintf(`mutation { %s(workspaceId: %q) { joined } }`, c.mutation, openID))
+		if graphqlCode(out) != "FORBIDDEN" || !strings.Contains(fmt.Sprint(out["errors"]), connectedApp) {
+			t.Errorf("%s through a connected app = %v, want FORBIDDEN %q", c.mutation, out, connectedApp)
+		}
+		e.mcpRefused(app, c.tool, map[string]any{"workspaceId": openID}, connectedApp)
+		if m, err := e.st.GetTenantMember(ctx, openID, c.person.Subject); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a refused %s left membership %+v %v", c.mutation, m, err)
+		}
+		if ok, err := e.fga.(core.FreshChecker).CheckFresh(ctx, "user:"+c.person.Subject, core.RelCanView, core.WorkspaceObject(openID)); err != nil || ok {
+			t.Errorf("a refused %s left can_view = %v %v, want false", c.mutation, ok, err)
+		}
+	}
+	cliJoin := e.ok(through(bob, "bex-cli", true), fmt.Sprintf(`mutation { joinWorkspace(workspaceId: %q) { role joined } }`, openID))["joinWorkspace"].(map[string]any)
+	if cliJoin["role"] != "DEVELOPER" || cliJoin["joined"] != true {
+		t.Fatalf("joinWorkspace through a platform client = %v, want DEVELOPER joined", cliJoin)
+	}
+	if res := mcpCall(t, e.srv, through(dave, "bex-cli", true), "join_workspace_as_admin", map[string]any{"workspaceId": openID}); res.IsError {
+		t.Fatalf("join_workspace_as_admin through a platform client: %s", mcpText(res))
+	}
+	if m, err := e.st.GetTenantMember(ctx, openID, dave.Subject); err != nil || m.Role != "admin" {
+		t.Fatalf("dave's membership after the platform client's join = %+v %v, want admin", m, err)
 	}
 
 	// 7. Workspace-scoped API key bound to acme with workspaces:read_write
