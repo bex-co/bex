@@ -27,7 +27,7 @@ Total: **10 tasks, about 6h40m**.
   - create a Postgres with `postgres create --version 19` (on the free plan, or a paid one within the $1 walk budget), whose details print `Version: 19` and a `MinorVersion` line, then delete it;
   - fail `sandboxes create --region <r>` as an unknown flag, and create a sandbox without the flag in its group's region (disposable, terminated at once);
   - list `32c-128g` in `sandboxes create --help`; with that plan, bex answers as [w41/001](../../w41/done/001.md) records;
-  - run `sfs delete <name>` as a preview, and `sfs delete <name> --confirm`, which deletes the filesystem once [w8-routine/m986](../../w8-routine/m986/README.md)'s route is on production. Before then the walk records bex's answer and grades the row `[ ]`, naming that milestone;
+  - run `sfs delete <name>` as a preview, and `sfs delete <name> --confirm`, which deletes the filesystem once [w8-routine/m986](../../w8-routine/blocked/m986/README.md)'s route is on production. Before then the walk records bex's answer and grades the row `[ ]`, naming that milestone;
   - still complete `blueprints list|create|plan|approve|update` on a disposable Blueprint, as on w6/m1155's walk.
 - `bex` prints `bex` in every new help page, example and next step, and no new page links `render.com/docs`.
 - [docs/cli-compatibility-checklist.md](../../../docs/cli-compatibility-checklist.md) grades every command v2.45.0 and v2.46.0 changed, from that walk. `workflows signals send` and `workflows dev` are graded `[-]` (non-goal).
@@ -45,7 +45,7 @@ Total: **10 tasks, about 6h40m**.
   - **bex at `2a2b7714da`:**
     - `lego/cli/go.mod:16` pins `v1.1.3-0.20261214182018-63b32e555741` (v2.44.0).
     - bex-api already offers Postgres `19` (`supportedPostgresVersions`, `lego/backend/internal/postgres/service.go:57`) and a `minorVersion` (`lego/backend/internal/postgres/minor_version_test.go`).
-    - `DELETE /v1/shared-filesystems/{id}` is a mux miss (`404`): [w8-routine/m986](../../w8-routine/m986/README.md)/t001 builds it.
+    - `DELETE /v1/shared-filesystems/{id}` is a mux miss (`404`): [w8-routine/m986](../../w8-routine/blocked/m986/README.md)/t001 builds it.
     - The checklist's `sandboxes create --region` row is `[~]` (`docs/cli-compatibility-checklist.md:62`).
   - **The drift job:** run at `2a2b7714da` with a GitHub token, `scripts/render-schema-drift.sh` exits 1 with "render-oss/cli v2.46.0 is newer than bex's pin v2.44.0". Render's Python SDK 1.17.0 already sends seven client-only operations: `/schedules` (five), `POST` and `PUT /hosted-repos/{id}/source`, and `DELETE /shared-filesystems/{id}`. v2.46.0's client sends the same ones.
 - **Goal linkage:** the fifth surface is Render's own CLI pointed at bex ([`.pm/DO_NOT_DO.md`](../../DO_NOT_DO.md), first-party CLI) and `bex` built on it, under [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
@@ -57,6 +57,6 @@ Total: **10 tasks, about 6h40m**.
 - **Why now:** the daily drift job is red on the CLI release line until the pin moves, and that hides any new drift behind it. w8-routine/m986 adds the server side of `sfs delete`, and `bex sfs delete` reaches users only with this bump.
 - **Render parity task included (t007):** the CLI's commands, help and output change, and the walk compares them with REST, GraphQL and MCP for the same Postgres, sandbox and filesystem.
 - **Related, not duplicated:**
-  - [w8-routine/m986](../../w8-routine/m986/README.md) builds `DELETE /v1/shared-filesystems/{id}` and `readOnly` mounts. This milestone builds neither.
+  - [w8-routine/m986](../../w8-routine/blocked/m986/README.md) builds `DELETE /v1/shared-filesystems/{id}` and `readOnly` mounts. This milestone builds neither.
   - [w41/001](../../w41/done/001.md) answers the large sandbox plans.
   - The SDK pins (Python 1.17.0, TypeScript 1.18.0) belong to the items that move `scripts/render-sdk-compat.sh`.
