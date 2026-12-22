@@ -110,20 +110,6 @@ hydra_public="http://127.0.0.1:$hydra_public_port"
 hydra_admin="http://127.0.0.1:$hydra_admin_port"
 openfga="http://127.0.0.1:$openfga_port"
 
-write_auth_config() {
-  local token="$1" output="$2"
-  printf 'header = "Authorization: Bearer %s"\n' "$token" >"$output"
-  chmod 600 "$output"
-}
-
-api_call() {
-  local auth_file="$1" method="$2" path="$3" output="$4"
-  shift 4
-  curl --config "$auth_file" --silent --show-error \
-    --request "$method" --output "$output" --write-out '%{http_code}' \
-    "$api_url$path" "$@"
-}
-
 fga_call() {
   local method="$1" path="$2" output="$3"
   shift 3
@@ -345,35 +331,6 @@ SQL
 
 cleanup() {
   set +e
-  local token
-
-  # The bootstrap's access token lives 15 minutes (Hydra's ttl.access_token), and
-  # a leg that outlives it reached this trap with every API call refused (w9/119).
-  # Mint a fresh one; the command substitution keeps token_for's fail from
-  # ending the trap.
-  if [ "$bootstrap_created" = true ] \
-    && token="$(token_for "$bootstrap_client" "$bootstrap_secret" cleanup 2>/dev/null)"; then
-    write_auth_config "$token" "$fixture_dir/bootstrap.curl"
-  fi
-
-  # Keep the bootstrap authority until product-level cleanup has run:
-  # remove_subjects below then deletes the Hydra clients and every tuple left.
-  if [ -s "$fixture_dir/bootstrap.curl" ]; then
-    for tuple in \
-      "$key_owner_a:$workspace_a" \
-      "$key_owner_a2:$workspace_a" \
-      "$key_member_b:$workspace_a" \
-      "$key_admin_a:$workspace_a" \
-      "$key_owner_b:$workspace_b"; do
-      key_id="${tuple%%:*}"
-      workspace_id="${tuple#*:}"
-      if [ -n "$key_id" ] && [ -n "$workspace_id" ]; then
-        api_call "$fixture_dir/bootstrap.curl" DELETE \
-          "/v1/api-keys/$key_id?ownerId=$workspace_id" \
-          "$fixture_dir/delete-$key_id.json" >/dev/null 2>&1 || true
-      fi
-    done
-  fi
   # The workspaces go through the control-plane bearer, which no leg outlives.
   delete_workspace "$workspace_a" "$workspace_name_a"
   delete_workspace "$workspace_b" "$workspace_name_b"
@@ -449,9 +406,6 @@ grant_body="$(jq -nc --arg user "user:$bootstrap_client" \
 code="$(fga_call POST "/stores/$store_id/write" "$fixture_dir/fga-grant.json" \
   --header 'Content-Type: application/json' --data-binary "$grant_body")"
 [ "$code" = 200 ] || fail "granting disposable default-workspace authority returned HTTP $code"
-
-bootstrap_token="$(token_for "$bootstrap_client" "$bootstrap_secret" bootstrap)"
-write_auth_config "$bootstrap_token" "$fixture_dir/bootstrap.curl"
 
 echo "==> open the control-plane forward (tenant create and the operators' workspace delete)"
 # Match verify-tenant-isolation.sh: let the kernel pick the local port and

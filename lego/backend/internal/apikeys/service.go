@@ -668,6 +668,9 @@ func (s *Service) boundTenant(ctx context.Context) (tenantID string, scoped bool
 // CRD to fetch through). With the store on it also drops the tenant binding +
 // FGA tuple. Its minter revokes it whatever their role; anyone else's key, or
 // one with no recorded creator, needs a workspace Admin (keyRelation, w9/m539).
+// It takes the mint class, as minting and editing a key do: a connected app or
+// another API key revokes none. A key still revokes itself, which is the CLI's
+// logout with a key (w34-routine/258).
 //
 // SECURITY (codex round-16 #13): unbind BEFORE Hydra delete, and never discard
 // UnbindKey errors. Binding + FGA are what still authorize an already-minted
@@ -676,6 +679,11 @@ func (s *Service) boundTenant(ctx context.Context) (tenantID string, scoped bool
 // fail-closed: a Hydra delete failure after a successful unbind is retryable
 // (idempotent Delete), while the reverse stranded authority.
 func (s *Service) RevokeAPIKey(ctx context.Context, ownerID, id string) error {
+	if !isCallerKey(ctx, id) {
+		if err := s.AuthorizeMintClass(ctx); err != nil {
+			return err
+		}
+	}
 	ctx, err := s.revokeScope(ctx, ownerID, id)
 	if err != nil {
 		return err

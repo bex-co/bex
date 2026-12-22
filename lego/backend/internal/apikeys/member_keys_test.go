@@ -433,11 +433,11 @@ func TestAKeyOwnsNoKey(t *testing.T) {
 	}
 }
 
-// A key reaches another key only as its creator would (I14): a Developer's
-// key revokes no one else's, an Admin's revokes any member's. A key revoking
-// itself, the CLI's logout with a key, keeps the gate it had before w9/m539:
-// a Developer's key may, a Viewer's may not (TestAKeyOwnsNoKey).
-func TestAKeyRevokesAnotherKeyOnlyAsAnAdmin(t *testing.T) {
+// A key reaches no other key (I14): revoking one is a person's, so an Admin's
+// key is refused as a Developer's is (w34-routine/258). A key revoking itself,
+// the CLI's logout with a key, keeps the gate it had before w9/m539: a
+// Developer's key may, a Viewer's may not (TestAKeyOwnsNoKey).
+func TestAKeyRevokesNoKeyButItself(t *testing.T) {
 	svc, keys, _ := scopedService(memberRoles())
 	mint := func(subject string) string {
 		t.Helper()
@@ -461,13 +461,15 @@ func TestAKeyRevokesAnotherKeyOnlyAsAnAdmin(t *testing.T) {
 			t.Errorf("a Developer's key revokes %s = %v, want 403", other, err)
 		}
 	}
-	if err := svc.RevokeAPIKey(as(bossKey), "", viewerKey); err != nil {
-		t.Errorf("an Admin's key revokes a Viewer's key: %v", err)
+	for _, other := range []string{viewerKey, devKey, "key-nope"} {
+		if err := svc.RevokeAPIKey(as(bossKey), "", other); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("an Admin's key revokes %s = %v, want 403", other, err)
+		}
 	}
-	if err := svc.RevokeAPIKey(as(devKey), "", devKey); err != nil {
-		t.Errorf("a Developer's key revokes itself (logout): %v", err)
-	}
-	for _, id := range []string{viewerKey, devKey} {
+	for _, id := range []string{devKey, bossKey} {
+		if err := svc.RevokeAPIKey(as(id), "", id); err != nil {
+			t.Errorf("key %s revokes itself (logout): %v", id, err)
+		}
 		if _, ok := keys.keys[id]; ok {
 			t.Errorf("key %s survived its revoke", id)
 		}

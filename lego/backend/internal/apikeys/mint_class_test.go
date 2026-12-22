@@ -95,6 +95,41 @@ func TestCreateAPIKeyRequiresMintCredentialClass(t *testing.T) {
 	}
 }
 
+// Revoking a key takes the class minting one does (w34-routine/258): a person
+// in a session or a client bex provisioned revokes it, a connected app or
+// another key does not, and a key still revokes itself.
+func TestRevokeAPIKeyRequiresMintCredentialClass(t *testing.T) {
+	platform := coretest.PlatformClients{"platform-cli": true}
+	oauthHuman := func(client string) core.Identity {
+		return core.Identity{Subject: "user-a", Method: "oauth2", ClientID: client, Human: true, CanonicalScopes: core.ScopeWrite}
+	}
+	for _, tc := range []struct {
+		name string
+		id   core.Identity
+		want error // nil = the revoke succeeds
+	}{
+		{"direct Kratos session", core.Identity{Subject: "user-a", Method: "session"}, nil},
+		{"platform OAuth human token (official CLI)", oauthHuman("platform-cli"), nil},
+		{"the key itself", core.Identity{Subject: "key-a", Method: "oauth2", ClientID: "key-a"}, nil},
+		{"another API key", core.Identity{Subject: "key-b", Method: "oauth2", ClientID: "key-b"}, core.ErrForbidden},
+		{"connected app, on a key its person minted", oauthHuman("dcr-agent-7"), core.ErrForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeKeyStore()
+			store.keys["key-a"] = APIKey{ID: "key-a", CreatedBy: "user-a"}
+			svc := &Service{Base: &core.Base{Namespace: "default", PlatformClients: platform}, APIKeys: store}
+
+			err := svc.RevokeAPIKey(core.WithIdentity(context.Background(), tc.id), "", "key-a")
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("revoke => %v, want %v", err, tc.want)
+			}
+			if _, kept := store.keys["key-a"]; kept != (tc.want != nil) {
+				t.Fatalf("key kept = %v after revoke => %v", kept, err)
+			}
+		})
+	}
+}
+
 // staleThenFreshPlatformResolver answers true from the cached path and false
 // from the fresh path — the post-revocation window AuthorizeMintClass must
 // close (codex round-16 #4).

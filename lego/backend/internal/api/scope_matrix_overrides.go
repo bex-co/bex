@@ -56,8 +56,13 @@ var scopeClassOverrides = map[string]string{
 	"REST PATCH /v1/api-keys/{id}":         core.OpClassMint,
 	"GQL Mutation.updateApiKeyPermissions": core.OpClassMint,
 	"MCP update_api_key_permissions":       core.OpClassMint,
-	"REST POST /v1/ssh-keys":               core.OpClassMint,
-	"REST DELETE /v1/ssh-keys/{id}":        core.OpClassMint,
+	// Revoking one is a person's too (w34-routine/258); a key still revokes
+	// itself.
+	"REST DELETE /v1/api-keys/{id}": core.OpClassMint,
+	"GQL Mutation.revokeApiKey":     core.OpClassMint,
+	"MCP revoke_api_key":            core.OpClassMint,
+	"REST POST /v1/ssh-keys":        core.OpClassMint,
+	"REST DELETE /v1/ssh-keys/{id}": core.OpClassMint,
 	// S3 access keys are durable credentials (ADR112 D3, ADR012 § 7): creating
 	// and revoking one are human-only, with the mint class.
 	"REST POST /v1/object-storage/{ownerId}/access-keys":        core.OpClassMint,

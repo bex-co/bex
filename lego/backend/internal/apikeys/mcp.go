@@ -116,7 +116,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "revoke_api_key",
 		Title:       "Revoke API key",
-		Description: "Revoke an API key by keyId; its tokens stop working. Any member revokes the keys they created; a workspace Admin revokes any key in the workspace. bex extension over Render's MCP.",
+		Description: "Revoke an API key by keyId; its tokens stop working. Any member revokes the keys they created; a workspace Admin revokes any key in the workspace. An API key revokes only itself, and a connected app revokes none. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in revokeAPIKeyArgs) (*mcp.CallToolResult, revokeAPIKeyResult, error) {
 		err := s.RevokeAPIKey(ctx, core.NamedWorkspace(ctx), in.KeyID)
 		return nil, revokeAPIKeyResult{Revoked: err == nil}, err

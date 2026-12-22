@@ -177,7 +177,7 @@ func TestReadTokenCannotWrite(t *testing.T) {
 		"MCP create_agent_skill",
 		"MCP set_agent_secret",
 		"MCP suspend_service",
-		"GQL Mutation.revokeApiKey",
+		"GQL Mutation.suspendService",
 	} {
 		if answer := answers[op]; !strings.Contains(answer, core.InsufficientScopeCode) || !strings.Contains(answer, core.ScopeWrite) {
 			t.Errorf("%s with a bex.read token answered %.300s, want a refusal requiring bex.write", op, answer)

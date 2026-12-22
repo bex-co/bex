@@ -1170,6 +1170,93 @@ func TestKeyGrantErrorsNeverEchoCallerValuesAcrossSurfaces(t *testing.T) {
 	}
 }
 
+// w34-routine/258: on every surface a connected app and another API key are
+// refused a key's revoke, whether or not the key exists, while a key revokes
+// itself and a person revokes theirs.
+func TestRevokeAPIKeyIsAPersonsAcrossSurfaces(t *testing.T) {
+	keys, binder := newFakeKeyStore(), newMemKeyBinder()
+	base := &core.Base{
+		Client:          fakeClient(sampleApp("web")),
+		Namespace:       "default",
+		Workspace:       coretest.Workspaces{"tea-a"},
+		PlatformClients: coretest.PlatformClients{"platform-cli": true},
+	}
+	srv := NewServer(base, Deps{APIKeys: keys, KeyBinder: binder})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	person := core.Identity{Subject: "person-1", Method: core.MethodSession}
+	oauthHuman := func(client string) core.Identity {
+		return core.Identity{Subject: person.Subject, Method: core.MethodOAuth2, ClientID: client, Human: true,
+			CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite}
+	}
+	// Seeded past CreateAPIKey, whose rate limit is lower than this test's count.
+	mint := func() string {
+		t.Helper()
+		key, err := keys.Create(context.Background(), "k", person.Subject, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := binder.BindKey(context.Background(), key.ID, "tea-a", person.Subject); err != nil {
+			t.Fatal(err)
+		}
+		return key.ID
+	}
+	// revoke answers "" when the surface revoked the key, else its refusal.
+	surfaces := map[string]func(id core.Identity, key string) string{
+		"REST": func(id core.Identity, key string) string {
+			rec := newRESTRequest(t, srv, id, http.MethodDelete, "/v1/api-keys/"+key, "")
+			if rec.Code == http.StatusNoContent {
+				return ""
+			}
+			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+		},
+		"GraphQL": func(id core.Identity, key string) string {
+			out := graphqlDo(t, srv, id, fmt.Sprintf(`mutation { revokeApiKey(id: %q) }`, key))
+			if out["errors"] == nil {
+				return ""
+			}
+			return graphqlCode(out)
+		},
+		"MCP": func(id core.Identity, key string) string {
+			res := mcpCall(t, srv, id, "revoke_api_key", map[string]any{"keyId": key})
+			if !res.IsError {
+				return ""
+			}
+			return mcpText(res)
+		},
+	}
+	for surface, revoke := range surfaces {
+		t.Run(surface, func(t *testing.T) {
+			target, other := mint(), mint()
+			for who, id := range map[string]core.Identity{"another key": keyOf(other), "a connected app": oauthHuman("dcr-agent-7")} {
+				for _, key := range []string{target, "key-nope"} {
+					if got := revoke(id, key); !strings.Contains(got, "FORBIDDEN") && !strings.HasPrefix(got, "403 ") {
+						t.Errorf("%s revokes %s = %q, want 403", who, key, got)
+					}
+				}
+			}
+			if _, ok := keys.keys[target]; !ok {
+				t.Fatal("a refused revoke deleted the key")
+			}
+			for _, c := range []struct {
+				who string
+				id  core.Identity
+				key string
+			}{{"the key itself", keyOf(other), other}, {"its person", person, target}, {"the CLI", oauthHuman("platform-cli"), mint()}} {
+				if got := revoke(c.id, c.key); got != "" {
+					t.Errorf("%s revokes %s = %q, want success", c.who, c.key, got)
+				}
+				if _, ok := keys.keys[c.key]; ok {
+					t.Errorf("%s: key %s survived its revoke", c.who, c.key)
+				}
+			}
+		})
+	}
+}
+
 type memKeyBinder struct {
 	mu     sync.Mutex
 	bound  map[string]string

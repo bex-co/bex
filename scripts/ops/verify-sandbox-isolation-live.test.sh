@@ -148,7 +148,8 @@ case "$method $path" in
     code=201 body="{\"id\":\"tea-0000000000000000000$n\"}"
     ;;
   "PATCH /v1/tenants/"*) ;;
-  "DELETE /v1/api-keys/"*) if expired; then code=401; else code=204; fi ;;
+  # RevokeAPIKey takes the mint class too (w34-routine/258).
+  "DELETE /v1/api-keys/"*) if expired; then code=401; else code=403; fi ;;
   "POST /graphql")
     # deleteWorkspace takes the mint class (w33/m975): a client_credentials
     # token is refused whatever it asks.
@@ -235,8 +236,8 @@ check() {
 s="$(new_state expired)"
 rc="$(run_wrapper "$s" PROBE_MODE=expire)"
 check "expired token: the leg's failure is the exit code (1)" [ "$rc" = 1 ]
-check "expired token: cleanup mints a fresh bootstrap token" \
-  [ "$(grep -c ' m35-bootstrap-' "$s/tokens")" = 2 ]
+check "expired token: no key revoke goes to the public API, which refuses a machine token" \
+  bash -c '! grep -q "^DELETE /v1/api-keys/" "$1/calls.log"' _ "$s"
 check "expired token: both workspaces are deleted through the operators' delete" \
   [ "$(jq -s 'map(.workspace) | sort == ["tea-00000000000000000001","tea-00000000000000000002"]' "$s/deleted-workspaces" 2>/dev/null)" = true ]
 check "expired token: no workspace delete goes to the public deleteWorkspace" \
