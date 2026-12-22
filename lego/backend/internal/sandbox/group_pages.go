@@ -109,7 +109,8 @@ func (s *Service) GetSnapshotByID(ctx context.Context, snapshotID string) (Snaps
 	}
 	snap, err := s.Snapshots.Store.SandboxSnapshot(ctx, s.WorkspaceOrDefault(ctx), "", snapshotID, s.Now())
 	if errors.Is(err, store.ErrNotFound) {
-		return Snapshot{}, snapshotNotFound(snapshotID)
+		// The caller named no group, so the message names none either.
+		return Snapshot{}, core.NewNotFoundError(CodeSnapshotNotFound, "sandbox snapshot not found", map[string]any{"id": snapshotID})
 	}
 	if err != nil {
 		return Snapshot{}, store.MapError(err)

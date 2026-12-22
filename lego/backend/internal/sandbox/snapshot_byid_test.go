@@ -115,7 +115,8 @@ func TestSnapshotByIDReachesNonDefaultWorkspaceSnapshot(t *testing.T) {
 
 // TestSnapshotByIDForeignAndMissingIDsAreIdenticalNotFound: a snapshot in a
 // workspace the caller does not belong to answers exactly the not-found a
-// nonexistent id does.
+// nonexistent id does, and the message names no group, since the caller named
+// none.
 func TestSnapshotByIDForeignAndMissingIDsAreIdenticalNotFound(t *testing.T) {
 	svc, st := snapshotByIDFixture(t)
 	snpX := ids.New(ids.SandboxSnapshot)
@@ -123,8 +124,9 @@ func TestSnapshotByIDForeignAndMissingIDsAreIdenticalNotFound(t *testing.T) {
 	missing := ids.New(ids.SandboxSnapshot)
 
 	for _, id := range []string{snpX, missing} {
-		if _, err := svc.GetSnapshotByID(identityCtx("id-a"), id); snapshotCode(t, err) != CodeSnapshotNotFound {
-			t.Fatalf("GetSnapshotByID(%s) = %v; want %s", id, err, CodeSnapshotNotFound)
+		_, err := svc.GetSnapshotByID(identityCtx("id-a"), id)
+		if snapshotCode(t, err) != CodeSnapshotNotFound || err.Error() != "sandbox snapshot not found" {
+			t.Fatalf("GetSnapshotByID(%s) = %v; want %s, naming no sandbox group", id, err, CodeSnapshotNotFound)
 		}
 	}
 }
