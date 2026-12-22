@@ -312,9 +312,10 @@ func CapQueryStart(maxHours int, now, start, end time.Time) time.Time {
 }
 
 // ValidateInclusiveQueryRange is ValidateQueryRange for an inclusive
-// [start, end] window — log reads, where the CLI documents --end as "at or
-// before" and a single-instant window [t, t] names exactly the lines stamped
-// t (w8/043). Only an inverted range is refused.
+// [start, end] window — the log service's own reads, where a single-instant
+// window [t, t] names exactly the lines stamped t (w8/043). Render's logs
+// reads refuse [t, t] before it in their own sentence (logs.checkRenderWindow,
+// w6/328). Only an inverted range is refused.
 func ValidateInclusiveQueryRange(start, end time.Time) error {
 	return ValidateBoundOrder("startTime", start, "endTime", end)
 }

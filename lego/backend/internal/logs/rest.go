@@ -82,11 +82,15 @@ const renderLookback = time.Hour
 // Render's List logs documents no range limit, so `--start 30d` or a start a
 // year back reads what is kept (w8/374). The default cap, 720 hours, is the
 // longest plan window and the store's retention, so the clamp hides no kept
-// line; the plan's own floor narrows the read further (floorAt). Only an
-// inverted window is refused, and one that has not begun stays as asked: it
-// holds no lines yet (w8/120).
+// line; the plan's own floor narrows the read further (floorAt).
+//
+// Only the window's own shape is refused, in Render's sentences
+// (checkRenderWindow), before the omitted start is filled in.
 func (s *Service) renderWindow(q *LogQuery) error {
 	now := time.Now()
+	if err := checkRenderWindow(q.Since, q.End, now); err != nil {
+		return err
+	}
 	if q.Since.IsZero() {
 		end := now
 		if !q.End.IsZero() {
@@ -94,10 +98,35 @@ func (s *Service) renderWindow(q *LogQuery) error {
 		}
 		q.Since = end.Add(-renderLookback)
 	}
-	if err := core.ValidateInclusiveQueryRange(q.Since, q.End); err != nil {
-		return err
-	}
 	q.Since = core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
+	return nil
+}
+
+// Render's /v1/logs and /v1/logs/values answer a window they will not read
+// with these sentences alone (read live 2026-12-22, w6/328).
+var (
+	errLogWindowOrder   = core.BadRequestSentence("start time must be before end time")
+	errLogStartInFuture = core.BadRequestSentence("start time must not be in the future")
+)
+
+// checkRenderWindow refuses the windows Render's logs reads refuse: a
+// startTime equal to or after endTime, and a startTime after now when
+// endTime is omitted. A future startTime with a later endTime is a window
+// that has not begun, which Render reads as an empty page, and an endTime
+// alone may lie anywhere (w6/316). The service's own reads keep the inclusive
+// [t, t] window (core.ValidateInclusiveQueryRange, w8/043): page cursors and
+// the line-beyond probe can name one.
+func checkRenderWindow(start, end, now time.Time) error {
+	switch {
+	case start.IsZero():
+		return nil
+	case end.IsZero():
+		if start.After(now) {
+			return errLogStartInFuture
+		}
+	case !start.Before(end):
+		return errLogWindowOrder
+	}
 	return nil
 }
 

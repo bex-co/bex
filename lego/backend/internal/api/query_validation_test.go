@@ -99,29 +99,34 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 	start := "2026-09-07T06:00:00Z"
 	for _, end := range []string{"2026-09-07T00:00:00Z", start} {
 		t.Run(end, func(t *testing.T) {
-			// Metrics answer Render's /metrics sentence (w6/316); logs their own.
-			const metricsMessage, logsMessage = "end time must be after start time", "must be before"
+			// Metrics answer Render's /metrics sentence (w6/316), and Render's
+			// logs reads theirs, an empty window included (w6/328). The other
+			// log reads keep the inclusive [t, t] window (w8/043) and refuse
+			// only an inverted one, in their own words.
+			const metricsMessage, logsMessage, inclusiveMessage = "end time must be after start time",
+				"start time must be before end time", "startTime must be before or equal to endTime"
 			window := `start: "` + start + `", end: "` + end + `"`
 			assertQueryError(t, h, `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}], `+window+`}) { series { unit } } }`, metricsMessage)
 			assertQueryError(t, h, `{ datastoreMetrics(query: {resource: "pg", name: "DISK", `+window+`}) { unit } }`, metricsMessage)
-			// Log windows are inclusive (w8/043): only the inverted range is
-			// refused there; [t, t] is TestEqualLogRangeIsAcceptedAcrossSurfaces.
+			assertQueryError(t, h, `{ logs(resource: "web", startTime: "`+start+`", endTime: "`+end+`") { logs { timestamp } } }`, logsMessage)
+			// w4/056: an inverted or empty range must never reach Loki as
+			// "internal error".
+			assertQueryError(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`", endTime: "`+end+`") }`, logsMessage)
 			inverted := end != start
 			if inverted {
-				assertQueryError(t, h, `{ logs(resource: "web", startTime: "`+start+`", endTime: "`+end+`") { logs { timestamp } } }`, logsMessage)
-				// w4/056: logLabelValues (+ datastore log siblings) share LogQuery.validate —
-				// an inverted range must never reach Loki as "internal error".
-				assertQueryError(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`", endTime: "`+end+`") }`, logsMessage)
-				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, logsMessage)
-				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, logsMessage)
+				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
+				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
 			}
-			paths := []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg"}
+			paths := []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level"}
 			if inverted {
-				paths = append(paths, "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web")
+				paths = append(paths, "/v1/logs/subscribe?resource=web")
 			}
 			for _, path := range paths {
 				message := metricsMessage
-				if strings.HasPrefix(path, "/v1/logs") {
+				switch {
+				case strings.HasPrefix(path, "/v1/logs/subscribe"):
+					message = inclusiveMessage
+				case strings.HasPrefix(path, "/v1/logs"):
 					message = logsMessage
 				}
 				rec := do(t, h, http.MethodGet, path+"&startTime="+start+"&endTime="+end, testToken, "")
@@ -139,9 +144,6 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 				{"list_logs", map[string]any{"resource": []string{"web"}}, true},
 				{"list_log_label_values", map[string]any{"resource": []string{"web"}, "label": "level"}, true},
 			} {
-				if tc.logs && !inverted {
-					continue
-				}
 				tc.args["startTime"], tc.args["endTime"] = start, end
 				result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 				if err != nil {
@@ -173,42 +175,6 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// w8/043: a log window is inclusive, so [t, t] is a valid single-instant read
-// on every surface (metrics keep refusing it, above).
-func TestEqualLogRangeIsAcceptedAcrossSurfaces(t *testing.T) {
-	const instant = "2026-09-07T06:00:00Z"
-	var reads int
-	h, srv := serverWith(t, &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
-		LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
-			reads++
-			if !q.Since.Equal(q.End) {
-				t.Errorf("window = [%s, %s], want one instant", q.Since, q.End)
-			}
-			return nil, nil
-		},
-		LogLabelValues: func(context.Context, string, string, logs.LogQuery) ([]string, error) { return nil, nil },
-	})
-	if rec := do(t, h, http.MethodGet, "/v1/logs?resource=web&startTime="+instant+"&endTime="+instant, testToken, ""); rec.Code != http.StatusOK {
-		t.Fatalf("REST = %d %s", rec.Code, rec.Body)
-	}
-	if rec := do(t, h, http.MethodGet, "/v1/logs/values?resource=web&label=level&startTime="+instant+"&endTime="+instant, testToken, ""); rec.Code != http.StatusOK {
-		t.Fatalf("REST values = %d %s", rec.Code, rec.Body)
-	}
-	body, _ := json.Marshal(map[string]string{"query": `{ logs(resource: "web", startTime: "` + instant + `", endTime: "` + instant + `") { logs { timestamp } } }`})
-	if rec := do(t, h, http.MethodPost, "/graphql", testToken, string(body)); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"errors"`) {
-		t.Fatalf("GraphQL = %d %s", rec.Code, rec.Body)
-	}
-	result, err := mcpSession(t, srv).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs",
-		Arguments: map[string]any{"resource": []string{"web"}, "startTime": instant, "endTime": instant}})
-	if err != nil || result.IsError {
-		payload, _ := json.Marshal(result)
-		t.Fatalf("MCP list_logs = %v %s", err, payload)
-	}
-	if reads != 3 {
-		t.Fatalf("log history reads = %d, want 3 (REST, GraphQL, MCP)", reads)
 	}
 }
 

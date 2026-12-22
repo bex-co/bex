@@ -18,10 +18,13 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,52 +32,122 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// w8/120: a startTime in the future with no endTime asks for lines from an
-// instant that has not come yet. The omitted end is now, so the window has not
-// begun: every surface answers with an empty page, where Loki was sent a start
-// after its end and the read came back a 500. A deploy's log panel asks this
-// way from the deploy's creation time, which a database clock running ahead
-// can put a moment in the API's future.
-func TestLogsFromAFutureInstantAreAnEmptyPageOnEverySurface(t *testing.T) {
+// w6/328: Render's /v1/logs and /v1/logs/values answer a window they will not
+// read with their own sentences (read live 2026-12-22): a startTime equal to
+// or after endTime is "start time must be before end time", and a startTime
+// after now with no endTime "start time must not be in the future". A future
+// startTime with a later endTime is a window that has not begun, an empty
+// page, and an endTime alone hours back is read. bex's GraphQL and MCP reads
+// answer alike. The store is asked only for the windows that are read.
+func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 	f := newFakeLoki("")
 	defer f.srv.Close()
 	f.status = http.StatusBadRequest // Loki's answer to a start after its end
 	svc := newService(nil, sampleApp("web"))
 	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
 	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
-	const future = "2030-01-01T00:00:00Z"
-
-	for _, path := range []string{
-		"/v1/logs?resource=web&startTime=" + future,
-		"/v1/logs?resource=web&direction=forward&startTime=" + future,
-	} {
-		if env := decodeLogList(t, serveREST(svc, "GET", path)); len(env.Logs) != 0 || env.HasMore {
-			t.Errorf("%s = %d lines, hasMore=%v; want an empty last page", path, len(env.Logs), env.HasMore)
-		}
-	}
-	if rec := serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level&startTime="+future); rec.Code != http.StatusOK {
-		t.Errorf("label discovery from a future start => %d %s, want 200", rec.Code, rec.Body.String())
-	}
-
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runQuery(t, schema, `{ logs(resource:"web", startTime:"`+future+`") { hasMore logs { message } } }`)
-	runQuery(t, schema, `{ logLabelValues(resource:"web", label:"level", startTime:"`+future+`") }`)
+	cs := mcpLogsClient(t, svc)
 
-	for tool, args := range map[string]map[string]any{
-		"list_logs":             {"resource": []string{"web"}, "startTime": future},
-		"list_log_label_values": {"resource": []string{"web"}, "label": "level", "startTime": future},
+	// Each read answers the refusal's text, or "" when it reads the window;
+	// body is the store's answer to a window that is read.
+	const values = `{"status":"success","data":[]}`
+	reads := []struct {
+		name, body string
+		run        func(start, end string) string
+	}{
+		{"REST /v1/logs", lokiResp(), func(start, end string) string {
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs?resource=web&"+windowParams(start, end).Encode()))
+		}},
+		{"REST /v1/logs/values", values, func(start, end string) string {
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level&"+windowParams(start, end).Encode()))
+		}},
+		{"GraphQL logs", lokiResp(), func(start, end string) string {
+			return gqlRefusal(schema, `{ logs(resource:"web", `+windowArgs(start, end)+`) { hasMore logs { message } } }`)
+		}},
+		{"GraphQL logLabelValues", values, func(start, end string) string {
+			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"level", `+windowArgs(start, end)+`) }`)
+		}},
+		{"MCP list_logs", lokiResp(), func(start, end string) string {
+			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
+		}},
+		{"MCP list_log_label_values", values, func(start, end string) string {
+			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "level"}, start, end))
+		}},
+	}
+
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	const order, future = "start time must be before end time", "start time must not be in the future"
+	for _, tc := range []struct {
+		name, start, end, want string
+	}{
+		{"equal", at(-30 * time.Minute), at(-30 * time.Minute), order},
+		{"inverted", at(-30 * time.Minute), at(-2 * time.Hour), order},
+		{"future start alone", at(10 * time.Minute), "", future},
+		{"future start, past end", at(10 * time.Minute), at(-30 * time.Minute), order},
+		{"future equal", at(10 * time.Minute), at(10 * time.Minute), order},
+		{"not begun", at(time.Hour), at(2 * time.Hour), ""},
 	} {
-		if res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil || res.IsError {
-			t.Errorf("%s from a future start = %+v, %v; want an empty result", tool, res, err)
+		for _, r := range reads {
+			f.lastPath = ""
+			if got := r.run(tc.start, tc.end); got != tc.want {
+				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.want)
+			}
+			if f.lastPath != "" {
+				t.Errorf("%s, %s: the store was asked for %s, want never", r.name, tc.name, f.lastPath)
+			}
 		}
 	}
 
-	if f.lastPath != "" {
-		t.Errorf("Loki was asked for %s, want never", f.lastPath)
+	// An endTime alone two hours back is read, as on Render (w6/316).
+	f.status = http.StatusOK
+	for _, r := range reads {
+		f.body, f.lastPath = r.body, ""
+		if got := r.run("", at(-2*time.Hour)); got != "" {
+			t.Errorf("%s, an endTime alone two hours back: refusal %q, want a read", r.name, got)
+		}
+		if f.lastPath == "" {
+			t.Errorf("%s, an endTime alone two hours back: the store was never asked", r.name)
+		}
 	}
+}
+
+// restRefusal is a REST answer's 400 message, or "" for a 200.
+func restRefusal(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if rec.Code == http.StatusOK {
+		return ""
+	}
+	var body struct{ Message string }
+	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		t.Fatalf("answer %d %s, want 200 or a 400 message", rec.Code, rec.Body.String())
+	}
+	return body.Message
+}
+
+// gqlRefusal is a GraphQL answer's first error, or "" when it has none.
+func gqlRefusal(schema graphql.Schema, query string) string {
+	if res := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: context.Background()}); len(res.Errors) > 0 {
+		return res.Errors[0].Message
+	}
+	return ""
+}
+
+// mcpRefusal is a tool call's error text, or "" when it succeeded.
+func mcpRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) string {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	if !res.IsError {
+		return ""
+	}
+	return res.Content[0].(*mcp.TextContent).Text
 }
 
 // An endTime in the future alone still reads the lines up to now: the default
@@ -322,8 +395,13 @@ func lokiWindow(t *testing.T, f *fakeLoki) (time.Time, time.Time) {
 	return time.Unix(0, start), time.Unix(0, end)
 }
 
+// windowParams, windowArgs and windowMap name the window on each surface,
+// leaving out a bound that is "".
 func windowParams(start, end string) url.Values {
-	v := url.Values{"startTime": {start}}
+	v := url.Values{}
+	if start != "" {
+		v.Set("startTime", start)
+	}
 	if end != "" {
 		v.Set("endTime", end)
 	}
@@ -331,15 +409,19 @@ func windowParams(start, end string) url.Values {
 }
 
 func windowArgs(start, end string) string {
-	args := `startTime:"` + start + `"`
-	if end != "" {
-		args += `, endTime:"` + end + `"`
+	var args []string
+	for _, bound := range [][2]string{{"startTime", start}, {"endTime", end}} {
+		if bound[1] != "" {
+			args = append(args, bound[0]+`:"`+bound[1]+`"`)
+		}
 	}
-	return args
+	return strings.Join(args, ", ")
 }
 
 func windowMap(args map[string]any, start, end string) map[string]any {
-	args["startTime"] = start
+	if start != "" {
+		args["startTime"] = start
+	}
 	if end != "" {
 		args["endTime"] = end
 	}
