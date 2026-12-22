@@ -153,6 +153,12 @@ type sessionFrameIn struct {
 // the command through the gateway, and the relay until the command ends or
 // the client goes.
 func (s *Service) serveSession(ctx context.Context, conn *websocket.Conn, claims connectClaims) {
+	// net/http cancels the request's context as soon as a read finds the
+	// client gone, ahead of client.gone: the loop could then take that for a
+	// shutdown and drop the signal the client sent just before. client.gone
+	// says the client left, and holdStream ends the context at a shutdown.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
 	client := &sessionClient{conn: conn, gone: make(chan struct{})}
 	defer func() { _ = conn.Close() }()
 	conn.SetReadLimit(sandboxexec.SessionReadLimit)

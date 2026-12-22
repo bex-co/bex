@@ -595,14 +595,19 @@ func TestASessionClientThatGoesLeavesTheCommandRunning(t *testing.T) {
 		t.Fatalf("record = %+v, want it open for the registry to close", r)
 	}
 
-	run = f.mint(t, "os-1", ConnectOperationSession, "sleep")
-	conn = f.open(t, run)
-	started(t, conn, "sleep")
-	sendJSON(t, conn, `{"type":"signal","signal":"SIGKILL"}`)
-	_ = conn.Close()
-	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(f.box.askedSignals(), run.ExecutionID+" SIGKILL"); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("signals = %v, want the closing SIGKILL", f.box.askedSignals())
+	// Many times over: the read that finds the client gone also ends the
+	// request's context, and the signal must win whichever is seen first.
+	for range 30 {
+		run = f.mint(t, "os-1", ConnectOperationSession, "sleep")
+		conn = f.open(t, run)
+		started(t, conn, "sleep")
+		<-f.box.commandUp
+		sendJSON(t, conn, `{"type":"signal","signal":"SIGKILL"}`)
+		_ = conn.Close()
+		for deadline := time.Now().Add(5 * time.Second); !slices.Contains(f.box.askedSignals(), run.ExecutionID+" SIGKILL"); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("signals = %v, want the closing SIGKILL", f.box.askedSignals())
+			}
 		}
 	}
 }
