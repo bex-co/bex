@@ -16,7 +16,7 @@ The bake replaces the pkgs.k8s.io `kubelet` binary with the same release built w
 - **Publish:** `.github/workflows/kubelet-artifact.yml` publishes the binary as the `bex-kubelet/v<version>-cri-records.N` release asset. It refuses any bytes other than the `kubelet_amd64_sha256` pin in `bex-worker.pkr.hcl`.
 - **Version:** `kubelet --version` still reports the release (for example `v1.35.12`), so bootstrap's version pin holds. `--version=raw` shows `GitTreeState:"dirty"`, and the snapshot's `bex.co/kubelet` label carries the binary's sha256 prefix.
 - **Kubernetes bump:** rebuild and re-pin the patch with it. `scripts/clusterapi-validate.sh` fails if the patch, its version or the pinned install step drifts.
-- **Rollback:** re-label the previous snapshot (see below).
+- **Rollback:** re-label the previous snapshot (see below), or bake again at the earlier pin when none is left, as after the 2026-12-18 rebuild.
 
 ## Kernel
 

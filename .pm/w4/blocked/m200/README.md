@@ -1,6 +1,6 @@
 # w4 · m200 — Preserve logical records in mixed stdout/stderr pod logs
 
-**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** todo (t001, t003 and t006 done)
+**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** blocked (t001, t003, t005, t006 and t007 done)
 
 ## Tasks (in order)
 
@@ -10,9 +10,9 @@
 | t002 | Build and pin the proved producer artifact through the worker-image workflow | 55m | w4/m200/t001 |
 | t003 | Audit and verify the global producer consumers and temporal options — **DONE** | 50m | w4/m200/t001 |
 | t004 | Verify the producer artifact through the real pod API and live dashboard | 45m | w4/m200/t002, w4/m200/t003 |
-| t005 | Render parity | 20m | w4/m200/t004 |
+| t005 | Render parity — **DONE** | 20m | w4/m200/t004 |
 | t006 | Simplify — **DONE** | 15m | w4/m200/t005 |
-| t007 | Test coverage | 50m | w4/m200/t005 |
+| t007 | Test coverage — **DONE** | 50m | w4/m200/t005 |
 | t008 | Closeout | 20m | w4/m200/t006, w4/m200/t007, w4/m199/t006 |
 
 ## Definition of done
@@ -45,3 +45,11 @@
 - **尚未验证：** 没有直接读取节点上 kubelet 的 sha256，也没有做线上重放。
 - **worker 下一步：** 先确认 `r20261218` 快照的 `bex.co/kubelet` 标签或节点二进制为 `e7d1e31adc36…`，据此完成 t002 第 3–4 步；再做 t004 的线上重放、t005、t007、t008。版本号按 v1.35.12 更新。
 - **验收不变。** 若本 checkout 缺少生产或 QA 凭据，按缺少的具体凭据重新停放。
+
+## Gate (2026-12-22)
+
+The live replay, the dashboard walk, the w4/m96 cron walk and the Loki-down check all pass ([verification.md](verification.md)). One fact is missing: which kubelet binary the production snapshot `bex-worker-k8s-1-35-r20261218` holds. The 2026-12-18 incident rebuild made that snapshot, and no `snapshot.yml` run exists for it (the last is 2026-12-11), so CI does not record its contents.
+
+- **Needed from the user:** the production `HCLOUD_TOKEN` (made after the 2026-12-18 rebuild) in the `.env` of the checkout that runs the worker.
+- **The step it is for:** read the `bex.co/kubelet` label of the snapshot whose `caph-image-name` label is `bex-worker-k8s-1-35-r20261218`; it must be `e7d1e31adc36`. If the label is absent, run `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` (it needs the same token) and compare `sha256sum` of the kubelet on one node per pool, control plane included, with `kubelet_amd64_sha256` in `infra/packer/bex-worker.pkr.hcl`.
+- **Then:** a match closes t002, t004 and t008. A mismatch means a bake through `snapshot.yml` and a node roll before they close.
