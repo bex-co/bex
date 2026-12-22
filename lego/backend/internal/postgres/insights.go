@@ -550,11 +550,11 @@ func queryIDClause(ids []int64) string {
 // runInsight dials the database and executes sql inside the standard read-only
 // envelope (same safety rails as Query). The caller maps rows to its typed view.
 func (s *Service) runInsight(ctx context.Context, relation, dbID, sql string) (QueryResult, error) {
-	db, err := s.insightDatabase(ctx, relation, dbID)
+	db, replicaName, err := s.insightDatabase(ctx, relation, dbID)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	return s.runAuthorizedInsight(ctx, db, sql, false)
+	return s.runAuthorizedInsight(ctx, db, replicaName, sql, false)
 }
 
 // insightDatabase loads a database for an insight and authorizes relation on
@@ -562,20 +562,26 @@ func (s *Service) runInsight(ctx context.Context, relation, dbID, sql string) (Q
 // tenant database) surface live query text. RelCanViewSensitive and RelCanView
 // are both read relations, so Authorize uses the decision cache; re-check
 // uncached before loading the connection Secret (codex round-15 #4).
-func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*appv1alpha1.Database, error) {
-	db, err := s.fetchLiveDatabase(ctx, relation, dbID)
+//
+// A read replica id resolves to its primary for authorization, as every
+// spec-backed read does, and the replica's name rides along so the insight
+// dials the replica instance itself — its own Metrics page mounts this
+// panel — never the primary's rows under the replica's name.
+func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*appv1alpha1.Database, string, error) {
+	target, err := s.resolveLiveTarget(ctx, relation, dbID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	db := target.db
 	if err := s.AuthorizeDatabaseFresh(ctx, relation, db); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if relation == core.RelCanViewSensitive {
 		if err := s.requireUnprotected(ctx, db, core.VerbViewCredentials); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return db, nil
+	return db, target.replicaName, nil
 }
 
 // requireQueryable refuses SQL on a database that cannot run it right now,
@@ -621,16 +627,42 @@ func requireQueryable(db *appv1alpha1.Database) error {
 // runAuthorizedInsight runs sql on a database the caller already authorized,
 // tagged as Insights' own (insightsTag).
 // serverSettings dials without the session rails, which only the pg_settings
-// read wants (queryLimits.serverSettings).
-func (s *Service) runAuthorizedInsight(ctx context.Context, db *appv1alpha1.Database, sql string, serverSettings bool) (QueryResult, error) {
+// read wants (queryLimits.serverSettings). A non-empty replicaName dials
+// that replica of db instead of db itself (insightDatabase).
+func (s *Service) runAuthorizedInsight(ctx context.Context, db *appv1alpha1.Database, replicaName, sql string, serverSettings bool) (QueryResult, error) {
 	if err := requireQueryable(db); err != nil {
 		return QueryResult{}, err
 	}
-	uri, err := s.databaseURI(ctx, db)
+	uri, err := s.insightURI(ctx, db, replicaName)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	return s.runInsightAt(ctx, uri, sql, serverSettings)
+}
+
+// insightURI is the URI an insight dials: db's own, or — replicaName naming
+// one of db's read replicas — the replica's, with db's credentials at the
+// replica's InternalHost, as replicaConnectionInfo answers. A replica the
+// operator has not provisioned yet is unavailable, never the primary
+// dialed under its name.
+func (s *Service) insightURI(ctx context.Context, db *appv1alpha1.Database, replicaName string) (string, error) {
+	if replicaName == "" {
+		return s.databaseURI(ctx, db)
+	}
+	sec, err := s.databaseSecret(ctx, db)
+	if err != nil {
+		return "", err
+	}
+	uri := string(sec.Data["uri"])
+	if uri == "" {
+		return "", core.ErrNotFound
+	}
+	rs := findReplicaStatus(db, replicaName)
+	if rs == nil || rs.InternalHost == "" {
+		return "", fmt.Errorf("%w: read replica %q of Postgres %q is not provisioned yet; retry shortly",
+			core.ErrUnavailable, replicaName, db.Name)
+	}
+	return withHost(uri, rs.InternalHost), nil
 }
 
 // runInsightAt runs sql over uri, read-only and tagged as Insights' own.
@@ -709,11 +741,11 @@ func floatVal(v any) float64 {
 // Processes returns a snapshot of active backend processes (pg_stat_activity).
 // Requires RelCanViewSensitive because process query texts may contain literal values.
 func (s *Service) Processes(ctx context.Context, dbID string) ([]ProcessView, error) {
-	db, err := s.insightDatabase(ctx, core.RelCanViewSensitive, dbID)
+	db, replicaName, err := s.insightDatabase(ctx, core.RelCanViewSensitive, dbID)
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.runAuthorizedInsight(ctx, db, sqlProcesses, false)
+	res, err := s.runAuthorizedInsight(ctx, db, replicaName, sqlProcesses, false)
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +789,7 @@ func processViews(rows [][]any, highlyAvailable bool) []ProcessView {
 // pg_stat_statements. Unavailable statistics must not look like an empty result.
 // Requires RelCanViewSensitive because query texts may contain literal values.
 func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, error) {
-	db, err := s.insightDatabase(ctx, core.RelCanViewSensitive, dbID)
+	db, replicaName, err := s.insightDatabase(ctx, core.RelCanViewSensitive, dbID)
 	if err != nil {
 		return nil, err
 	}
@@ -766,10 +798,10 @@ func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, 
 		return nil, err
 	}
 	sql := sqlTopQueries
-	if uri, err := s.databaseURI(ctx, db); err == nil {
+	if uri, err := s.insightURI(ctx, db, replicaName); err == nil {
 		sql = strings.Replace(sql, "\nORDER BY total_exec_time", insightQueryIDSQL(ctx, db, uri)+"\nORDER BY total_exec_time", 1)
 	}
-	res, err := s.runAuthorizedInsight(ctx, db, sql, false)
+	res, err := s.runAuthorizedInsight(ctx, db, replicaName, sql, false)
 	if err != nil {
 		return nil, fmt.Errorf("%w: top query statistics could not be read; the database must be reachable with pg_stat_statements enabled", core.ErrUnavailable)
 	}
@@ -908,11 +940,11 @@ func (s *Service) parameterOverridesNotAllowed(ctx context.Context, dbID string)
 
 // ParameterOverrides returns non-default postgresql.conf parameters from pg_settings.
 func (s *Service) ParameterOverrides(ctx context.Context, dbID string) ([]ParameterOverrideView, error) {
-	db, err := s.insightDatabase(ctx, core.RelCanView, dbID)
+	db, replicaName, err := s.insightDatabase(ctx, core.RelCanView, dbID)
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.runAuthorizedInsight(ctx, db, sqlParameterOverrides, true)
+	res, err := s.runAuthorizedInsight(ctx, db, replicaName, sqlParameterOverrides, true)
 	if err != nil {
 		return nil, err
 	}
@@ -967,7 +999,9 @@ func (s *Service) ParameterSpec(ctx context.Context, dbID string) ([]ParameterSp
 	// hostage to the normal insight query's longer timeout.
 	observationCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	observed, observationErr := s.runAuthorizedInsight(observationCtx, db, sqlParameterOverrides, true)
+	// The observation reads the primary whose declarations these are, even
+	// for a replica id: the declared set is the primary's (above).
+	observed, observationErr := s.runAuthorizedInsight(observationCtx, db, "", sqlParameterOverrides, true)
 	return parameterSpecViews(db.Spec.Parameters, parameterOverrideViews(observed), observationErr), nil
 }
 
