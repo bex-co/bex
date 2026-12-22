@@ -1,6 +1,6 @@
 # w37 · m1136 — Decouple `static-server` binary dependencies and add a binary-diff image pin so operator deploys stop wiping its cache
 
-**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** blocked (t001, t002, t003, t005, t006 done; t004 waits for production deploys)
+**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** blocked (t001, t002, t003, t005, t006 done; t004 waits for the deploy after pin `7c3fdbc5b3`)
 
 ## Tasks (in order)
 
@@ -34,6 +34,12 @@ Deviations from the plan, all following its intent:
 ## Blocked (2026-12-22)
 
 t004 needs two production deploys that have not run yet. The first deploy carrying `aee70216d9` moves `static-server=` once: its `/staticserver` holds w37/m1133, w37/m1134, w37/m1135 and w37/m1136/t001, and the static server's first roll since then lands them. Production's newest pin, for `882ad4b76eee`, came at 04:52Z and predates all of them. The next deploy after it must then log `static-server: kept … /staticserver is byte-identical`, and both pods must keep their UIDs, start times and 0 restarts. The resumed worker checks the deploy log and the pods with `scripts/ops/fetch-app-kubeconfig.sh` (outside the repo) and records the evidence here. If the newest pin is still the first one carrying `aee70216d9`, it parks again with that pin's producer commit as the gate. The decoupling holds for any deploy that leaves the 10 allowlisted packages, `lego/Dockerfile` and the dependencies in `go.mod` alone, so most deploys qualify.
+
+## Evidence
+
+**First deploy (gate check 2026-12-22T21:25Z, worker37).** Production pin `7c3fdbc5b3` (images of `d5815b32e711`, deploy run 51067071664) is the first carrying `aee70216d9`. Its write-back logged `moved: /staticserver changed (59acb705… → 1e6f2260…)` and `static-server: moved to sha256:3d8d35d6df20…`, and `bex-static-server` rolled out once. Live afterwards: the Deployment runs `bex-operator@sha256:3d8d35d6df20…` (generation 13, 2/2 ready), the same digest `deploy/gitops/base/bex.yaml` pins for both `controller=` and `static-server=`; its two pods `bex-static-server-65fdd97f68-6qpsz` (started 15:39:07Z) and `-9b786` (15:39:43Z) are ready with 0 restarts. The deploy before it, run 51037406250 for `b83c0c07cd7f`, failed its write-back as expected: `production input deploy/gitops/base/bex.yaml changed beyond its generated digest; refusing stale digest write-back`, because w37/m1136/t002 and w37/m1136/t003 edited that file after its images were built. Every deploy run since 15:34Z concluded success with build and deploy skipped (the pin was under 6 h old; 40 deployable commits wait) or was cancelled by a newer push, so no second pin exists yet. Since `d5815b32e711`, `/staticserver`'s inputs changed only in `lego/Dockerfile` (a new `static-publish` build step, `f330631eb8`) and a `_test.go` file, so the next deploy should hold the pin.
+
+**Next:** the first pin whose producer carries `7c3fdbc5b3`. Its deploy log must say `static-server: kept … /staticserver is byte-identical`, and both pods above must keep their names, UIDs, start times and 0 restarts. If that deploy moved `static-server=` instead, park again naming its pin commit.
 
 ## Source + Goal linkage
 
