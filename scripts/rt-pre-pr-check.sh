@@ -128,21 +128,46 @@ if [ "$allow_test_only" = 0 ]; then
   fi
 fi
 
+# Ship from a fresh rebase onto the base, never from a merge of it: every
+# commit in base..HEAD must be this run's own work on top of the current base.
+# A merge of main into the branch, or a branch cut from an older main, carries
+# commits that are not the change under review (a copy of a commit main
+# already has, #551; a base main later reverted, #530), and the diff, the
+# overlap checks below and CI all read the wrong base.
+if git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+  if [ -n "$(git rev-list --merges "$base..HEAD" 2>/dev/null || true)" ]; then
+    echo "rt-pre-pr-check: FAIL — merge commits in $base..HEAD:" >&2
+    git log --merges --format='  %h %s' "$base..HEAD" >&2
+    echo "  Rebase onto $base instead of merging it in: git rebase $base" >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
+    echo "rt-pre-pr-check: FAIL — HEAD is not based on the current $base. Rebase onto it first: git rebase $base" >&2
+    exit 1
+  fi
+fi
+
+# owner/repo of a GitHub origin, or nothing (the PR checks below then skip).
+github_slug() {
+  local origin_url slug
+  origin_url="$(git remote get-url origin 2>/dev/null || true)"
+  case "$origin_url" in
+    *github.com[:/]*)
+      slug="${origin_url#*github.com[:/]}"
+      printf '%s\n' "${slug%.git}"
+      ;;
+  esac
+}
+
 # A closed, unmerged bex-agent PR from the past 14 days that touched the same
 # files was rejected for a reason. Resubmitting the area, narrower or wider,
 # must answer that reason: read it, then either drop the change or add a
 # commit trailer `Addresses-closed: #N`. Skipped when there is no GitHub
 # origin or no working gh (RT_GH overrides the binary, for tests).
 rejected_overlaps() {
-  local gh_bin="${RT_GH:-gh}" origin_url slug since closed acked branch changed_list
-  origin_url="$(git remote get-url origin 2>/dev/null || true)"
-  case "$origin_url" in
-    *github.com[:/]*)
-      slug="${origin_url#*github.com[:/]}"
-      slug="${slug%.git}"
-      ;;
-    *) return 0 ;;
-  esac
+  local gh_bin="${RT_GH:-gh}" slug since closed acked branch changed_list
+  slug="$(github_slug)"
+  [ -n "$slug" ] || return 0
   command -v "$gh_bin" >/dev/null 2>&1 || return 0
   since="$(date -u -d '14 days ago' +%F 2>/dev/null || date -u -v-14d +%F)"
   closed="$("$gh_bin" pr list --repo "$slug" --state closed --author app/bex-co \
@@ -182,6 +207,63 @@ if [ -n "$overlaps" ]; then
   printf '%s\n' "$overlaps" >&2
   echo "  A rejected approach stays rejected, narrower or wider redos included. If this diff repeats one, drop it and ship nothing." >&2
   echo "  If it is a different finding, or it removes the reason that PR was closed, add a commit trailer 'Addresses-closed: #<n>' and say how in the PR body." >&2
+  exit 1
+fi
+
+# An open bex-agent PR that changes the same production files is the same
+# finding (a duplicate, as #539 was of #546) or a second change for triage to
+# untangle from it. Wait for triage or pick another target. A genuinely
+# different finding carries a commit trailer `Overlaps-open: #N` and the PR
+# body says why. Tests, fixtures and locale catalogs don't count: unrelated
+# fixes share them routinely. The run's own PR (same branch) never counts.
+counts_for_open_overlap() {
+  local p="$1"
+  is_test_only_path "$p" && return 1
+  case "$p" in
+    */locales/* | */translations/* | */i18n/*) return 1 ;;
+  esac
+  return 0
+}
+
+open_overlaps() {
+  local gh_bin="${RT_GH:-gh}" slug open acked branch changed_list path
+  slug="$(github_slug)"
+  [ -n "$slug" ] || return 0
+  command -v "$gh_bin" >/dev/null 2>&1 || return 0
+  open="$("$gh_bin" pr list --repo "$slug" --state open --author app/bex-co \
+    --limit 100 --json number,title,headRefName,files 2>/dev/null)" || return 0
+  [ -n "$open" ] || return 0
+  acked="$(git log --format=%B "$base..HEAD" 2>/dev/null \
+    | grep -iE '^Overlaps-open:' | grep -oE '[0-9]+' | tr '\n' ' ' || true)"
+  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  changed_list="$(mktemp)"
+  while IFS= read -r path; do
+    if counts_for_open_overlap "$path"; then
+      printf '%s\n' "$path"
+    fi
+  done <<<"$changed" >"$changed_list"
+  printf '%s' "$open" | python3 -c '
+import json, sys
+changed = {line for line in open(sys.argv[1]).read().splitlines() if line}
+acked = set(sys.argv[2].split())
+branch = sys.argv[3]
+for pr in json.load(sys.stdin):
+    head = pr.get("headRefName") or ""
+    if not head.startswith("bex-agent/") or head == branch:
+        continue
+    common = sorted({f["path"] for f in pr.get("files") or []} & changed)
+    if common and str(pr["number"]) not in acked:
+        print("  #%d %s\n    files: %s" % (pr["number"], pr["title"], ", ".join(common[:5])))
+' "$changed_list" "$acked" "$branch"
+  rm -f "$changed_list"
+}
+
+open_hits="$(open_overlaps)"
+if [ -n "$open_hits" ]; then
+  echo "rt-pre-pr-check: FAIL — open bex-agent PRs already change these production files:" >&2
+  printf '%s\n' "$open_hits" >&2
+  echo "  The same finding is a duplicate: drop it and ship nothing, or pick another target while triage handles the open PR." >&2
+  echo "  If it is a different finding, add a commit trailer 'Overlaps-open: #<n>' and say in the PR body why it is distinct." >&2
   exit 1
 fi
 
