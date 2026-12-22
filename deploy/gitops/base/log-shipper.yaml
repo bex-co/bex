@@ -1230,7 +1230,21 @@ spec:
                     method            = "RequestMethod",
                     status            = "DownstreamStatus",
                     host              = "RequestHost",
+                    cache_status      = "\"downstream_Cf-Cache-Status\"",
                   }
+                }
+
+                // A response a web service's edge cache served without its
+                // app is in neither its request logs nor its request metrics,
+                // as on Render (w1/m1201). Only the tier's own Service
+                // (edgeCacheTierName) counts: a static site's HIT stays, and
+                // an app that sets the header itself hides nothing. A MISS,
+                // EXPIRED, REVALIDATED, BYPASS or DYNAMIC reached the app.
+                stage.drop {
+                  source              = "cache_status,service"
+                  separator           = ";"
+                  expression          = "^(HIT|STALE|UPDATING);(tea-[a-z0-9]{20}|default)-bex-edge-cache-"
+                  drop_counter_reason = "served_from_edge_cache"
                 }
 
                 // The operator names each App's Ingress after its CR. Traefik

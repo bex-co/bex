@@ -377,6 +377,9 @@ type ServiceEventFilter struct {
 	// EdgeCache narrows the edge-cache toggle rows (core.EdgeCacheToggleVerbs)
 	// to the edge-cache types asked for, in SQL like AutoDeploy; zero keeps both.
 	EdgeCache EdgeCacheFilter
+	// WithoutRestarts leaves out a Restart's started phase, before the LIMIT:
+	// Render's Restart opens no deploy (w1/m1201).
+	WithoutRestarts bool
 	// Limit caps the page (<1 or >core.MaxPageLimit clamps to core.DefaultPageLimit).
 	Limit int
 }
@@ -519,6 +522,7 @@ WITH feed AS (
            NULL::text                          AS disk_id
     FROM deploys d
     WHERE d.app_id = $1 AND '` + EventPhaseStarted + `' = ANY($4)
+      AND NOT ($14::boolean AND d.trigger = '` + TriggerRestart + `')
   UNION ALL
     SELECT d.id || ':` + EventPhaseEnded + `',
            d.finished_at,
@@ -728,7 +732,7 @@ func (s *PGStore) ListServiceEvents(ctx context.Context, appID, ownerWorkspace s
 	rows, err := s.Pool.Query(ctx, serviceEventsQuery,
 		appID, ownerWorkspace, f.Verbs, f.Phases,
 		nullTime(f.Since), nullTime(f.Until), nullTime(f.AfterAt), f.AfterKey,
-		limit, nullFilterBits(f.AutoDeploy), f.FactTypes, nullFilterBits(f.EdgeCache), core.EdgeCacheToggleVerbs)
+		limit, nullFilterBits(f.AutoDeploy), f.FactTypes, nullFilterBits(f.EdgeCache), core.EdgeCacheToggleVerbs, f.WithoutRestarts)
 	if err != nil {
 		return nil, fmt.Errorf("list service events: %w", err)
 	}

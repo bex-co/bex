@@ -2101,6 +2101,43 @@ func TestUnfilteredRequestCountsComeFromTheAccessLog(t *testing.T) {
 		}
 	})
 
+	// Traefik's counters count what a caching service's edge cache answered,
+	// so its count and latency never fall back to them (w1/m1201). Bandwidth,
+	// which counts those bytes, still reads them.
+	t.Run("a caching service never reads the counter", func(t *testing.T) {
+		app := sampleApp("web")
+		app.Spec.Type, app.Spec.Tier = appv1alpha1.TypeWebService, "starter"
+		app.Spec.CacheProfile = appv1alpha1.CacheProfileAll
+		if !app.RunsEdgeCache() {
+			t.Fatal("the fixture does not cache")
+		}
+		var read []string
+		prom := func(_ context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
+			read = append(read, r.Metric)
+			return []MetricSeries{{Points: []MetricPoint{{Value: promValue}}}}, nil
+		}
+		svc := newService(nil, prom, app, podFor("web", webInst))
+		for name, loki := range map[string]RequestMetricsSource{
+			"no access-log source": nil,
+			"access-log read fails": func(context.Context, RequestMetricsRequest) ([]MetricSeries, error) {
+				return nil, errors.New("loki unreachable")
+			},
+		} {
+			svc.RequestLogMetrics = loki
+			for _, metric := range []string{MetricHTTPRequests, MetricHTTPLatency} {
+				if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: metric}); !errors.Is(err, core.ErrLogStoreUnavailable) {
+					t.Errorf("%s, %s = %v, want ErrLogStoreUnavailable", name, metric, err)
+				}
+			}
+		}
+		if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricBandwidth}); err != nil {
+			t.Errorf("bandwidth = %v", err)
+		}
+		if !slices.Equal(read, []string{MetricBandwidth}) {
+			t.Errorf("the counters served %v, want bandwidth alone", read)
+		}
+	})
+
 	// A failing access-log latency read falls back to the histogram the
 	// same way, rather than blanking Response Times.
 	t.Run("access-log latency read fails", func(t *testing.T) {

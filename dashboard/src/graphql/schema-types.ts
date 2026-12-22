@@ -6736,6 +6736,7 @@ export type QueryServiceEventArgs = {
 export type QueryServiceEventsArgs = {
   cursor?: InputMaybe<Scalars['String']['input']>;
   endTime?: InputMaybe<Scalars['String']['input']>;
+  include?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   serviceId: Scalars['String']['input'];
   startTime?: InputMaybe<Scalars['String']['input']>;

@@ -18,9 +18,6 @@ import {
   lastPurgeOf,
 } from "@/features/services/lib/edge-cache-state";
 
-// bex-api reads events at most 720 hours back (BEX_MAX_QUERY_HOURS).
-const LAST_PURGE_WINDOW_MS = 720 * 60 * 60 * 1000;
-
 export interface UseEdgeCacheLastPurgeResult {
   /** null reads "Never". */
   lastPurge: LastPurge;
@@ -32,6 +29,9 @@ export interface UseEdgeCacheResult {
   setCacheProfile: (id: string, profile: string) => Promise<boolean>;
   purgeCache: (id: string) => Promise<boolean>;
   saving: boolean;
+  /** The last save was refused or never arrived; the next save clears it. */
+  saveFailed: boolean;
+  clearSaveFailed: () => void;
   purging: boolean;
 }
 
@@ -40,34 +40,37 @@ export interface UseEdgeCacheResult {
  * `purgeServiceCache` (Render's web-service edge caching). Each mutation
  * returns the Service's `plan`, `runningPlan`, `cacheProfile`, and
  * `savedCacheProfile`, which Apollo merges into the cached `server` document,
- * so the section re-reads the saved and active profiles on success.
+ * so the section re-reads the saved and active profiles on success. As on
+ * Render, neither success toasts and a failed save reads under its field
+ * (w1/m1201); a failed purge, which Render leaves silent, toasts.
  */
 export function useEdgeCache(): UseEdgeCacheResult {
   const { t } = useTranslations();
   const [mutateProfile] = useMutation(SetCacheProfileDocument);
   const [mutatePurge] = useMutation(PurgeServiceCacheDocument);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [purging, setPurging] = useState(false);
   const askForConfirmation = useAskForProtectedConfirmation();
 
   const setCacheProfile = useCallback(
     async (id: string, profile: string) => {
       setSaving(true);
+      setSaveFailed(false);
       try {
         await withProtectedRetry(askForConfirmation, (confirm) =>
           mutateProfile({ variables: { id, profile, confirm } }),
         );
-        toast.success(t("services.edgeCachingSaved"));
         return true;
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return false;
-        toast.error(mutationErrorMessage(err, t("services.edgeCachingError")));
+        setSaveFailed(true);
         return false;
       } finally {
         setSaving(false);
       }
     },
-    [mutateProfile, t, askForConfirmation],
+    [mutateProfile, askForConfirmation],
   );
 
   const purgeCache = useCallback(
@@ -77,7 +80,6 @@ export function useEdgeCache(): UseEdgeCacheResult {
         await withProtectedRetry(askForConfirmation, (confirm) =>
           mutatePurge({ variables: { id, confirm } }),
         );
-        toast.success(t("services.edgeCachingPurged"));
         return true;
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return false;
@@ -92,7 +94,16 @@ export function useEdgeCache(): UseEdgeCacheResult {
     [mutatePurge, t, askForConfirmation],
   );
 
-  return { setCacheProfile, purgeCache, saving, purging };
+  const clearSaveFailed = useCallback(() => setSaveFailed(false), []);
+
+  return {
+    setCacheProfile,
+    purgeCache,
+    saving,
+    saveFailed,
+    clearSaveFailed,
+    purging,
+  };
 }
 
 /**
@@ -101,17 +112,15 @@ export function useEdgeCache(): UseEdgeCacheResult {
  * Render's section asks for them. An error or an empty history reads "Never"
  * rather than flashing an error in the Settings card. `enabled` false (a
  * service that caches nothing, which draws no Last purged row) asks nothing.
- * The window has no end, so an event made after the page opened is read.
+ * The read has no window: `include` reaches the service's whole history and
+ * leaves out a Restart, which keeps the cache (w1/m1201).
  */
 export function useEdgeCacheLastPurge(
   serviceId: string,
   enabled = true,
 ): UseEdgeCacheLastPurgeResult {
-  const [startTime] = useState(() =>
-    new Date(Date.now() - LAST_PURGE_WINDOW_MS).toISOString(),
-  );
   const { data, loading, refetch } = useQuery(EdgeCacheLastPurgeDocument, {
-    variables: { serviceId, startTime },
+    variables: { serviceId },
     skip: !enabled,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",

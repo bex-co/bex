@@ -259,6 +259,40 @@ class RequestLogAttributionTest(unittest.TestCase):
             self.assertEqual(sum(values), count, f"wrong drop reason {reason}:\n{output}")
 
 
+    def test_lines_the_edge_cache_answered_never_ship(self):
+        # w1/m1201: Render leaves a cached response out of request logs and
+        # request metrics. The tier's Service (edgeCacheTierName) and the
+        # answer's CF-Cache-Status say which lines those are.
+        tenant = "tea-d98210cbbpdc73dcrkvg"
+        app = tenant + "-web"
+        tier = f"{tenant}-bex-edge-cache-{app}-http@kubernetes"
+        cases = [("tier-" + s, tier, s, s not in ("HIT", "STALE", "UPDATING"))
+                 for s in ("HIT", "STALE", "UPDATING", "MISS", "EXPIRED", "REVALIDATED", "BYPASS", "DYNAMIC")]
+        cases += [
+            ("tier-no-status", tier, None, True),  # the tier answered 502 or was gone
+            ("static-HIT", f"{tenant}-bex-static-{app}-8080@kubernetes", "HIT", True),
+            ("app-sets-HIT", f"{tenant}-{app}-10000@kubernetes", "HIT", True),
+            ("client-sends-HIT", tier, None, True),
+        ]
+        lines, expected = [], set()
+        for name, service, status, ships in cases:
+            fields = {"RequestMethod": "GET", "RequestHost": "web.onbex.co", "RequestPath": "/" + name, "DownstreamStatus": 200,
+                      "ServiceName": service, "KubernetesIngressNamespace": tenant, "KubernetesIngressName": app}
+            if status:
+                fields["downstream_Cf-Cache-Status"] = status
+            if name == "client-sends-HIT":
+                fields["request_Cf-Cache-Status"] = "HIT"
+            lines.append(json.dumps(fields))
+            if ships:
+                expected.add(name)
+        actual, output = run_pipeline(self, "request_logs", lines, "request", 'job = "traefik"', expect=len(expected))
+        self.assertEqual({json.loads(line)["RequestPath"][1:] for line in actual}, expected, output)
+        self.assertIn('reason="served_from_edge_cache"', output)
+        for labels in actual.values():
+            self.assertEqual(labels["app"], app)
+            self.assertNotIn("cache_status", labels)
+
+
 class AppLogLevelsTest(unittest.TestCase):
     def test_out_of_order_cri_lines_all_ship_with_write_timestamps(self):
         actual, output = run_pipeline(self, "app_logs", OUT_OF_ORDER_RUN, "app", APP_TARGET, cri=True)

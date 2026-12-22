@@ -46,6 +46,8 @@ export interface EditableFieldDraftConfirm {
   opens: (from: string, to: string) => boolean;
   title: string;
   body: ReactNode;
+  /** Block content under the body, such as a heading and a list. */
+  note?: ReactNode;
   confirmLabel: string;
 }
 
@@ -127,6 +129,12 @@ export interface EditableFieldRowProps {
   /** Called when Edit is pressed, e.g. to start loading the combobox's
    *  options only once they are needed. */
   onEdit?: () => void;
+  /**
+   * Why the last save failed, shown under the field while it is edited, as
+   * Render's Edge Caching shows it. The caller clears it on the next save and
+   * when onDraftChange reports null.
+   */
+  saveError?: string | null;
   /** Persist the (normalized) draft; return true on success to leave edit mode. */
   onSave: (value: string) => Promise<boolean>;
 }
@@ -172,6 +180,7 @@ export function EditableFieldRow({
   confirm,
   confirmDraft,
   onEdit,
+  saveError = null,
   onSave,
 }: EditableFieldRowProps) {
   const { t } = useTranslations();
@@ -220,6 +229,12 @@ export function EditableFieldRow({
 
   const normalized = normalize(draft);
   const validationError = editing ? (validate?.(draft) ?? null) : null;
+  // A draft that cannot be saved explains itself before the last save does.
+  const fieldError = validationError ?? (editing ? saveError : null);
+  const errorProps = {
+    "aria-invalid": fieldError !== null || undefined,
+    "aria-describedby": fieldError !== null ? errorId : undefined,
+  };
   const description =
     validationError === null ? (describe?.(shown) ?? null) : null;
   const isDirty = dirty ? dirty(normalized) : normalized !== value;
@@ -366,6 +381,7 @@ export function EditableFieldRow({
               ref={triggerRef}
               size="sm"
               aria-label={label}
+              {...errorProps}
               className={cn(
                 "min-h-8 min-w-0 flex-1 text-left whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none",
                 editingLineClass,
@@ -422,8 +438,7 @@ export function EditableFieldRow({
               value={shown}
               disabled={disabled || !editing || busy}
               aria-label={label}
-              aria-invalid={validationError !== null || undefined}
-              aria-describedby={validationError !== null ? errorId : undefined}
+              {...errorProps}
               placeholder={placeholder}
               autoComplete="off"
               className={cn(
@@ -481,9 +496,9 @@ export function EditableFieldRow({
         <p className="text-muted-foreground text-sm">{description}</p>
       )}
 
-      {validationError !== null && (
+      {fieldError !== null && (
         <p id={errorId} role="alert" className="text-destructive text-sm">
-          {validationError}
+          {fieldError}
         </p>
       )}
 
@@ -503,7 +518,9 @@ export function EditableFieldRow({
           onConfirm={() => {
             draftBeforeConfirmRef.current = null;
           }}
-        />
+        >
+          {confirmDraft.note}
+        </ConfirmDialog>
       )}
 
       {confirm && (

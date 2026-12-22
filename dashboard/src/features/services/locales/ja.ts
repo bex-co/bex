@@ -3007,13 +3007,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "エッジキャッシュを更新しました。",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
-    message: "エッジキャッシュを更新できませんでした。もう一度お試しください。",
-    description: "Toast on failed setCacheProfile mutation",
+  "services.edgeCachingSaveError": {
+    message:
+      "キャッシュプロファイルを保存できませんでした。もう一度お試しください。",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "キャッシュを消去",
@@ -3032,10 +3030,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "確認して消去",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "キャッシュの消去を開始しました。",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "キャッシュを消去できませんでした。もう一度お試しください。",
@@ -3057,11 +3051,31 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message:
-      "キャッシュされたレスポンスはアプリケーションサーバーに届きません。",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "ログとメトリクスに関する注意",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message:
+      "キャッシュされたレスポンスはアプリケーションサーバーに届きません。これらのリクエストは：",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "サービスログやリクエストメトリクスに表示されません",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "キャッシュミスの場合、または明示的にキャッシュをバイパスする場合（例：Cache-Control: no-store）にのみ記録されます",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message: "ログやダッシュボードのリクエスト数が少なく見えることがあります",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "確認",

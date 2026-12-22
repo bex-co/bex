@@ -30,11 +30,12 @@ mutation PurgeServiceCache($id: String!, $confirm: String) {
 # trigger has no system flag, so only an edge-cache trigger carries one.
 # No `id`: the events stay inside this answer rather than normalized beside
 # the Events page's, whose `details` select other fields of the same events.
-query EdgeCacheLastPurge($serviceId: String!, $startTime: String!) {
+# `include` reads the service's whole history and leaves out a Restart's
+# deploy, which keeps the cache (w1/m1201).
+query EdgeCacheLastPurge($serviceId: String!) {
   serviceEvents(
     serviceId: $serviceId
-    type: "deploy_started,edge_cache_purged,edge_cache_enabled"
-    startTime: $startTime
+    include: ["deploy_started", "edge_cache_purged", "edge_cache_enabled"]
     limit: 1
   ) {
     type

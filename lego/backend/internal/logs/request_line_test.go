@@ -140,6 +140,8 @@ func TestRequestLineKeepsWhatItCannotProject(t *testing.T) {
 	for _, tc := range []struct{ stored, status, want, path, level string }{
 		{`{"DownstreamStatus":404,"Duration":1999999,"RequestPath":"/old"}`, "404", `responseTimeMS=1`, "/old", "warning"},
 		{`{"Duration":5000000,"downstream_Rndr-Id":"r-1"}`, "200", `requestID="r-1" responseTimeMS=5`, "", "info"},
+		// The shipper's own field (w1/m1201) is no part of Render's line.
+		{`{"Duration":5000000,"downstream_Cf-Cache-Status":"MISS","request_Cf-Cache-Status":"x"}`, "200", `responseTimeMS=5`, "", "info"},
 		{`{"RequestPath":"/no-fields"}`, "502", `{"RequestPath":"/no-fields"}`, "/no-fields", "error"},
 		{`not an access record`, "200", `not an access record`, "", ""},
 	} {

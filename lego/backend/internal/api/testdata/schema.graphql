@@ -3261,7 +3261,7 @@ type Query {
   serverActions(id: String!, ownerId: String): [ActionDecision!]!
   service(id: String!): Service
   serviceEvent(id: String!, ownerId: String): ServiceEvent
-  serviceEvents(cursor: String, endTime: String, limit: Int, serviceId: String!, startTime: String, type: String): [ServiceEvent]
+  serviceEvents(cursor: String, endTime: String, include: [String!], limit: Int, serviceId: String!, startTime: String, type: String): [ServiceEvent]
   serviceInstances(id: String!): [ServiceInstance]
   serviceNameAvailable(name: String!): NameAvailability
   services(createdAfter: String, createdBefore: String, cursor: String, env: [String!], environmentId: [String!], limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], type: [String!], updatedAfter: String, updatedBefore: String): [Service]

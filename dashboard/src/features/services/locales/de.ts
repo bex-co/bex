@@ -3047,14 +3047,11 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "Edge-Caching aktualisiert.",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
+  "services.edgeCachingSaveError": {
     message:
-      "Edge-Caching konnte nicht aktualisiert werden. Versuche es erneut.",
-    description: "Toast on failed setCacheProfile mutation",
+      "Das Cache-Profil konnte nicht gespeichert werden. Versuche es erneut.",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "Cache leeren",
@@ -3073,10 +3070,6 @@ const deServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "Bestätigen und leeren",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "Cache-Leerung gestartet.",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "Der Cache konnte nicht geleert werden. Versuche es erneut.",
@@ -3099,10 +3092,32 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message: "Gecachte Antworten erreichen deinen Anwendungsserver nicht.",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "Hinweis zu Logs und Metriken",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message:
+      "Gecachte Antworten erreichen deinen Anwendungsserver nicht. Diese Anfragen:",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "erscheinen nicht in den Service-Logs oder Anfragemetriken",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "werden nur protokolliert, wenn sie den Cache verfehlen oder ihn ausdrücklich umgehen (z. B. Cache-Control: no-store)",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message:
+      "können das Anfragevolumen in Logs oder Dashboards niedriger erscheinen lassen",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "Bestätigen",

@@ -133,6 +133,66 @@ func TestPGEdgeCacheProfileSavesListOnlyWhenCachingTurned(t *testing.T) {
 	}
 }
 
+// w1/m1201 against real Postgres: the read Last purged makes, one event with
+// no window and no Restart. A purge 40 days old is found behind a newer
+// Restart's deploy, and a deploy after both is found next.
+func TestPGLastPurgedReadsPastRestartsAndTheQueryWindow(t *testing.T) {
+	st, pool, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, tenant.ID)
+	})
+	app, err := st.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "purged", Image: "nginx:1", Type: "web_service",
+		Branch: "main", Port: 80, Replicas: 1, Tier: "standard",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Record(ctx, core.AuditEvent{
+		Caller: "fixture-owner", Verb: core.AuditVerbPurgeCache, Resource: core.WorkspaceObject(tenant.ID),
+		Target: core.ServiceTarget(app.ID), Outcome: core.AuditAllowed, At: time.Now().AddDate(0, 0, -40),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The service's own first deploy is older still.
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET created_at = now() - interval '60 days' WHERE app_id = $1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	newest := func(withoutRestarts bool) string {
+		t.Helper()
+		rows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{
+			Verbs: append([]string{core.AuditVerbPurgeCache}, core.EdgeCacheToggleVerbs...), Phases: []string{EventPhaseStarted},
+			EdgeCache: EdgeCacheFilterEnabled, WithoutRestarts: withoutRestarts, Limit: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("read %d events, want 1", len(rows))
+		}
+		return rows[0].Verb + rows[0].Trigger
+	}
+	if got := newest(true); got != core.AuditVerbPurgeCache {
+		t.Fatalf("newest = %q, want the 40-day-old purge", got)
+	}
+	if _, err := st.CreateRestartDeploy(ctx, app.ID, "nginx:1", 2, CommitInfo{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := newest(true); got != core.AuditVerbPurgeCache {
+		t.Errorf("after a Restart, newest = %q, want the purge before it", got)
+	}
+	if got := newest(false); got != TriggerRestart {
+		t.Errorf("the activity feed's newest = %q, want the Restart it still lists", got)
+	}
+	if _, err := st.CreateDeploy(ctx, app.ID, TriggerManual, "nginx:2", 3, CommitInfo{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := newest(true); got != TriggerManual {
+		t.Errorf("after a deploy, newest = %q, want the deploy", got)
+	}
+}
+
 // w9/088 against real Postgres: a plan change's edge-cache toggle
 // (apps.SetPlanEdgeCache, recorded beside its apps.SetPlan row) lists, filters
 // and reads by id like a profile save's, carrying its edge_cache_enabled_to,

@@ -25,6 +25,8 @@ import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 const mockSetCacheProfile = vi.fn().mockResolvedValue(true);
 const mockPurgeCache = vi.fn().mockResolvedValue(true);
 const mockRefreshLastPurge = vi.fn();
+const mockClearSaveFailed = vi.fn();
+let mockSaveFailed = false;
 let mockLastPurge: LastPurge = null;
 let mockLastPurgeLoading = false;
 let mockLastPurgeAsks: [string, boolean][] = [];
@@ -34,6 +36,8 @@ vi.mock("@/features/services/hooks/use-edge-cache", () => ({
     setCacheProfile: mockSetCacheProfile,
     purgeCache: mockPurgeCache,
     saving: false,
+    saveFailed: mockSaveFailed,
+    clearSaveFailed: mockClearSaveFailed,
     purging: false,
   }),
   useEdgeCacheLastPurge: (serviceId: string, enabled: boolean) => {
@@ -100,6 +104,8 @@ beforeEach(() => {
   mockSetCacheProfile.mockReset().mockResolvedValue(true);
   mockPurgeCache.mockReset().mockResolvedValue(true);
   mockRefreshLastPurge.mockReset();
+  mockClearSaveFailed.mockReset();
+  mockSaveFailed = false;
   mockLastPurge = null;
   mockLastPurgeLoading = false;
   mockLastPurgeAsks = [];
@@ -160,11 +166,18 @@ describe("EdgeCachingSection (w1/m1127)", () => {
     expect(dialog).toHaveTextContent(
       "Static assets will be cached at the edge based on your app's Cache-Control headers." +
         "The cache will be purged automatically on redeploy." +
-        "Cached responses will not reach your application server.",
+        "Note on Logs and Metrics" +
+        "Cached responses will not reach your application server. These requests:",
     );
-    // bex's request logs and metrics still count cached hits, so the rest
-    // of Render's note is not drawn.
-    expect(dialog).not.toHaveTextContent(/request metrics|appear lower/);
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Will not appear in service logs or request metrics",
+      "Will only be logged if they are cache misses or explicitly bypass the cache (e.g., Cache-Control: no-store)",
+      "May cause request volumes in logs or dashboards to appear lower",
+    ]);
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -221,6 +234,27 @@ describe("EdgeCachingSection (w1/m1127)", () => {
     expect(mockRefreshLastPurge).not.toHaveBeenCalled();
     expect(field()).toHaveTextContent(/^None$/);
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("reads Render's sentence under the field after a failed save, until the edit closes", async () => {
+    mockSaveFailed = true;
+    const user = userEvent.setup();
+    await renderSection(PAID_CACHING);
+    // The error belongs to the open edit, not to the saved value.
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(editButton());
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^Couldn't save the cache profile\. Try again\.$/,
+    );
+    expect(field()).toBeInvalid();
+    expect(field()).toHaveAccessibleDescription(
+      "Couldn't save the cache profile. Try again.",
+    );
+    expect(mockClearSaveFailed).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mockClearSaveFailed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   describe("Last purged", () => {

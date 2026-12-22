@@ -2930,13 +2930,10 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "边缘缓存已更新。",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
-    message: "无法更新边缘缓存，请重试。",
-    description: "Toast on failed setCacheProfile mutation",
+  "services.edgeCachingSaveError": {
+    message: "无法保存缓存配置，请重试。",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "清除缓存",
@@ -2955,10 +2952,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "确认并清除",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "缓存清除已开始。",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "无法清除缓存，请重试。",
@@ -2979,10 +2972,30 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message: "缓存的响应不会到达你的应用服务器。",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "关于日志和指标的说明",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message: "缓存的响应不会到达你的应用服务器。这些请求：",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "不会出现在服务日志或请求指标中",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "仅在缓存未命中或明确绕过缓存（例如 Cache-Control: no-store）时才会被记录",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message: "可能使日志或仪表盘中的请求量看起来偏低",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "确认",

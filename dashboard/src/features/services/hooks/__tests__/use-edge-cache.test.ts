@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 
 describe("useEdgeCache", () => {
-  it("sends setCacheProfile with the chosen profile and reports success", async () => {
+  it("sends setCacheProfile with the chosen profile and toasts nothing, as Render's save does", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);
     const { result } = renderHook(() => useEdgeCache());
@@ -46,12 +46,15 @@ describe("useEdgeCache", () => {
     expect(mutate).toHaveBeenCalledWith({
       variables: { id: "srv-web", profile: "origin-controlled" },
     });
-    expect(toastSuccess).toHaveBeenCalledWith("Edge caching updated.");
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(result.current.saveFailed).toBe(false);
   });
 
-  it("surfaces bex-api's free-plan refusal instead of a false success", async () => {
-    mockUseMutation.mockReturnValue([
-      vi.fn().mockRejectedValue(
+  it("marks a refused save for the field, with no toast, until the next save or a clear", async () => {
+    const mutate = vi
+      .fn()
+      .mockResolvedValue({})
+      .mockRejectedValueOnce(
         new CombinedGraphQLErrors({
           errors: [
             {
@@ -60,20 +63,28 @@ describe("useEdgeCache", () => {
             },
           ],
         } as never),
-      ),
-    ]);
+      )
+      .mockRejectedValueOnce(new Error("network"));
+    mockUseMutation.mockReturnValue([mutate]);
     const { result } = renderHook(() => useEdgeCache());
+    const save = (ok: boolean) =>
+      act(async () => {
+        expect(
+          await result.current.setCacheProfile("srv-web", "origin-controlled"),
+        ).toBe(ok);
+      });
 
-    await act(async () => {
-      expect(
-        await result.current.setCacheProfile("srv-web", "origin-controlled"),
-      ).toBe(false);
-    });
+    await save(false);
+    expect(result.current.saveFailed).toBe(true);
+    act(() => result.current.clearSaveFailed());
+    expect(result.current.saveFailed).toBe(false);
 
+    await save(false);
+    expect(result.current.saveFailed).toBe(true);
+    await save(true);
+    expect(result.current.saveFailed).toBe(false);
     expect(toastSuccess).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith(
-      expect.stringContaining("not available for free web services"),
-    );
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("purges without promising a restart, as Render's CDN purge needs none", async () => {
@@ -86,7 +97,20 @@ describe("useEdgeCache", () => {
     });
 
     expect(mutate).toHaveBeenCalledWith({ variables: { id: "srv-web" } });
-    expect(toastSuccess).toHaveBeenCalledWith("Cache purge started.");
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("toasts a failed purge, which has no field to read under", async () => {
+    mockUseMutation.mockReturnValue([
+      vi.fn().mockRejectedValue(new Error("network")),
+    ]);
+    const { result } = renderHook(() => useEdgeCache());
+
+    await act(async () => {
+      expect(await result.current.purgeCache("srv-web")).toBe(false);
+    });
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(result.current.saveFailed).toBe(false);
   });
 });
 
@@ -107,24 +131,27 @@ describe("useEdgeCacheLastPurge", () => {
       .find((s) => s.kind === "Field" && s.name.value === "serviceEvents");
     const args = Object.fromEntries(
       (field && "arguments" in field ? (field.arguments ?? []) : []).map(
-        (a) => [a.name.value, "value" in a.value ? a.value.value : null],
+        (a) => [
+          a.name.value,
+          a.value.kind === "ListValue"
+            ? a.value.values.map((v) => ("value" in v ? v.value : null))
+            : "value" in a.value
+              ? a.value.value
+              : null,
+        ],
       ),
     );
-    expect(args.type).toBe(
-      "deploy_started,edge_cache_purged,edge_cache_enabled",
-    );
-    expect(args.limit).toBe("1");
-    expect(options.variables.serviceId).toBe("srv-web");
-    expect(options.skip).toBe(false);
-    // bex-api's widest event window, with no end, so an event made after the
-    // page opened is read too.
-    expect(Object.keys(options.variables).sort()).toEqual([
-      "serviceId",
-      "startTime",
+    // Render's shape: `include` and no time bound, so an event of any age
+    // counts and a Restart does not (w1/m1201).
+    expect(Object.keys(args).sort()).toEqual(["include", "limit", "serviceId"]);
+    expect(args.include).toEqual([
+      "deploy_started",
+      "edge_cache_purged",
+      "edge_cache_enabled",
     ]);
-    const span = Date.now() - Date.parse(options.variables.startTime);
-    expect(span).toBeGreaterThanOrEqual(720 * 60 * 60 * 1000);
-    expect(span).toBeLessThan(720 * 60 * 60 * 1000 + 60_000);
+    expect(args.limit).toBe("1");
+    expect(options.variables).toEqual({ serviceId: "srv-web" });
+    expect(options.skip).toBe(false);
     // Loading before the first answer, so the row shows no "Never" yet.
     expect(result.current.loading).toBe(true);
     expect(result.current.lastPurge).toBeNull();

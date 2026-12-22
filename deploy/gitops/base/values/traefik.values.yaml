@@ -198,7 +198,11 @@ accessLog:
       # line's userAgent, as on Render (w4/m325). Every other header, cookies
       # and credentials included, stays dropped. Names are Go's canonical
       # header spelling (True-Client-Ip), the form Traefik logs them under.
+      # Cf-Cache-Status is the answer's, for the shipper alone: it drops the
+      # lines a service's edge cache answered (w1/m1201), and bex-api leaves
+      # the header out of the line a tenant reads.
       names:
+        Cf-Cache-Status: keep
         Rndr-Id: keep
         True-Client-Ip: keep
         User-Agent: keep

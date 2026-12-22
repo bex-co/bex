@@ -17,6 +17,7 @@ limitations under the License.
 package events
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -513,7 +514,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"serviceEvents": &graphql.Field{
 			Type:        graphql.NewList(eventGQLType),
-			Description: "Service activity, newest first. Without startTime, returns the last hour; pass an explicit range for older history.",
+			Description: "Service activity, newest first. Without startTime, returns the last hour; pass an explicit range for older history. include lists event types in place of type, and without startTime reads the service's whole history; a restart is not a deploy_started there.",
 			Args: graphql.FieldConfigArgument{
 				"serviceId": gqlutil.ReqArg(graphql.String),
 				"type":      gqlutil.Arg(graphql.String),
@@ -521,6 +522,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"endTime":   gqlutil.Arg(graphql.String),
 				"cursor":    gqlutil.Arg(graphql.String),
 				"limit":     gqlutil.Arg(graphql.Int),
+				// Render's dashboard names the types of a serviceEvents read
+				// here (w1/m1201); it takes bex's type names, as
+				// databaseEvents' include does.
+				"include": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.listWith(p.Context, p.Args["serviceId"].(string), func() (Filter, error) {
@@ -542,5 +547,15 @@ func filterFromArgs(args map[string]any) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	return FilterOf([]string{gqlutil.Str(args, "type")}, gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"), gqlutil.Str(args, "cursor"), limit)
+	types := []string{gqlutil.Str(args, "type")}
+	include := gqlutil.StringList(args["include"])
+	if len(include) > 0 {
+		if types[0] != "" {
+			return Filter{}, fmt.Errorf("%w: pass type or include, not both", core.ErrBadRequest)
+		}
+		types = include
+	}
+	f, err := FilterOf(types, gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"), gqlutil.Str(args, "cursor"), limit)
+	f.Include = len(include) > 0
+	return f, err
 }

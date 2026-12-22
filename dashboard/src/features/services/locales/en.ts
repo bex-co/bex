@@ -3010,13 +3010,10 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "Edge caching updated.",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
-    message: "Could not update edge caching. Try again.",
-    description: "Toast on failed setCacheProfile mutation",
+  "services.edgeCachingSaveError": {
+    message: "Couldn't save the cache profile. Try again.",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "Purge cache",
@@ -3036,10 +3033,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "Confirm and purge",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "Cache purge started.",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "Could not purge the cache. Try again.",
@@ -3061,10 +3054,31 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message: "Cached responses will not reach your application server.",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "Note on Logs and Metrics",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message:
+      "Cached responses will not reach your application server. These requests:",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "Will not appear in service logs or request metrics",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "Will only be logged if they are cache misses or explicitly bypass the cache (e.g., Cache-Control: no-store)",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message: "May cause request volumes in logs or dashboards to appear lower",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "Confirm",

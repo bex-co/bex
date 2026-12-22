@@ -1229,6 +1229,11 @@ type Filter struct {
 	// OpenStart suppresses the legacy one-hour default for a cursor continuation.
 	// MaxQueryHours still bounds the effective query when configured.
 	OpenStart bool
+	// Include marks Types as GraphQL's `include` list, the argument Render's
+	// dashboard reads a service's events by (w1/m1201): with no Since the read
+	// reaches the service's whole history, MaxQueryHours or not, and a Restart
+	// is no deploy_started, as Render's Restart opens no deploy.
+	Include bool
 	// RenderTypesOnly lists only Render's list-events vocabulary
 	// (renderListEventTypes), narrowed in the store query so a page stays full and
 	// its cursor exact. REST sets it unless includeBexEvents=true (w22/m984);
@@ -1414,7 +1419,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service s
 		return nil, core.ErrEventsUnavailable
 	}
 	since, until := filter.Since, filter.Until
-	if since.IsZero() {
+	if since.IsZero() && !filter.Include {
 		if !filter.OpenStart {
 			since = s.Now().Add(-DefaultWindow)
 		} else if s.MaxQueryHours > 0 {
@@ -1440,6 +1445,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service s
 		}
 	}
 	f := pushDown(types)
+	f.WithoutRestarts = filter.Include
 	f.Since, f.Until, f.AfterAt, f.AfterKey, f.Limit = since, until, after.At, after.Key, filter.Limit
 	rows, err := s.Store.ListServiceEvents(ctx, appID, a.Labels[core.LabelTenant], f)
 	if err != nil {

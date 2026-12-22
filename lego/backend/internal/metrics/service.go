@@ -1505,12 +1505,19 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		if err == nil {
 			return series, nil
 		}
-		// Loki is wired but did not answer. Fall back to Traefik's counter or
+		// Loki is wired but did not answer. Fall back below to Traefik's counter or
 		// histogram rather than blanking a chart that works today: that is the
 		// behavior before w4/m119 (count) and w4/605 (latency), so the fallback
 		// is never worse than what it replaces, while a 503 here would be
 		// strictly worse. Unlike the host/path branch, Prometheus CAN answer.
-		log.Printf("metrics: request-log %s for %s/%s failed, falling back to Traefik's Prometheus metrics: %v", q.Metric, app.Namespace, app.Name, err)
+		log.Printf("metrics: request-log %s for %s/%s failed: %v", q.Metric, app.Namespace, app.Name, err)
+	}
+	// Traefik's counters and histogram count what the edge cache answered,
+	// which Render leaves out of request metrics and the request log drops
+	// (w1/m1201), and no label tells those requests apart: for a service that
+	// caches, no answer is better than one that counts them.
+	if app.RunsEdgeCache() && (q.Metric == MetricHTTPRequests || q.Metric == MetricHTTPLatency) {
+		return nil, core.ErrLogStoreUnavailable
 	}
 	if s.RequestMetrics == nil {
 		return nil, core.ErrMetricsUnavailable

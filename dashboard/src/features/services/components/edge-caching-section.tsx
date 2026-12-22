@@ -154,7 +154,14 @@ export function EdgeCachingSection({
   savedCacheProfile,
 }: EdgeCachingSectionProps) {
   const { t } = useTranslations();
-  const { setCacheProfile, purgeCache, saving, purging } = useEdgeCache();
+  const {
+    setCacheProfile,
+    purgeCache,
+    saving,
+    saveFailed,
+    clearSaveFailed,
+    purging,
+  } = useEdgeCache();
   // The cache profile is a setting; purging the cache is an operation a
   // Contributor keeps (can_operate).
   const { denied: createDenied, reason: createReason } =
@@ -218,12 +225,26 @@ export function EdgeCachingSection({
                   <span className="block">
                     {t("services.edgeCachingEnableConfirmRedeploy")}
                   </span>
-                  <span className="block">
-                    {t("services.edgeCachingEnableConfirmOrigin")}
-                  </span>
                 </span>
               ),
+              note: (
+                <div className="text-muted-foreground text-sm">
+                  <p className="text-foreground font-medium">
+                    {t("services.edgeCachingEnableConfirmNoteTitle")}
+                  </p>
+                  <p>{t("services.edgeCachingEnableConfirmNoteLead")}</p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    <li>{t("services.edgeCachingEnableConfirmNoteAbsent")}</li>
+                    <li>{t("services.edgeCachingEnableConfirmNoteLogged")}</li>
+                    <li>{t("services.edgeCachingEnableConfirmNoteLower")}</li>
+                  </ul>
+                </div>
+              ),
               confirmLabel: t("services.edgeCachingEnableConfirmAction"),
+            }}
+            saveError={saveFailed ? t("services.edgeCachingSaveError") : null}
+            onDraftChange={(draft) => {
+              if (draft === null) clearSaveFailed();
             }}
             onSave={async (profile) => {
               const ok = await setCacheProfile(serviceId, profile);

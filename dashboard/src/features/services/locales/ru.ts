@@ -3055,13 +3055,10 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "Edge-кеширование обновлено.",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
-    message: "Не удалось обновить edge-кеширование. Попробуйте ещё раз.",
-    description: "Toast on failed setCacheProfile mutation",
+  "services.edgeCachingSaveError": {
+    message: "Не удалось сохранить профиль кеша. Попробуйте ещё раз.",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "Очистить кеш",
@@ -3080,10 +3077,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "Подтвердить и очистить",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "Очистка кеша запущена.",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "Не удалось очистить кеш. Попробуйте ещё раз.",
@@ -3105,11 +3098,32 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message:
-      "Кешированные ответы не будут доходить до сервера вашего приложения.",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "Примечание о логах и метриках",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message:
+      "Кешированные ответы не будут доходить до сервера вашего приложения. Такие запросы:",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "Не будут отображаться в логах сервиса и метриках запросов",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "Будут записываться в логи только при промахе кеша или явном обходе кеша (например, Cache-Control: no-store)",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message:
+      "Могут привести к тому, что объём запросов в логах или на панелях будет казаться ниже",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "Подтвердить",

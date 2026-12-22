@@ -2991,13 +2991,10 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       'Last purged value after a member purged the cache or deployed by hand: {time} is a relative time such as "2 minutes ago", {member} the member\'s avatar and email',
   },
-  "services.edgeCachingSaved": {
-    message: "엣지 캐싱을 업데이트했습니다.",
-    description: "Toast on successful setCacheProfile mutation",
-  },
-  "services.edgeCachingError": {
-    message: "엣지 캐싱을 업데이트하지 못했습니다. 다시 시도하세요.",
-    description: "Toast on failed setCacheProfile mutation",
+  "services.edgeCachingSaveError": {
+    message: "캐시 프로필을 저장하지 못했습니다. 다시 시도하세요.",
+    description:
+      "Under Cacheable File Types when saving it failed (Render's words)",
   },
   "services.edgeCachingPurgeAction": {
     message: "캐시 비우기",
@@ -3016,10 +3013,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.edgeCachingPurgeConfirmAction": {
     message: "확인 후 비우기",
     description: "Primary button of the purge confirm dialog (Render's words)",
-  },
-  "services.edgeCachingPurged": {
-    message: "캐시 비우기를 시작했습니다.",
-    description: "Toast on successful purgeServiceCache mutation",
   },
   "services.edgeCachingPurgeError": {
     message: "캐시를 비우지 못했습니다. 다시 시도하세요.",
@@ -3040,10 +3033,31 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the Enable edge caching? dialog (Render's words)",
   },
-  "services.edgeCachingEnableConfirmOrigin": {
-    message: "캐시된 응답은 애플리케이션 서버에 도달하지 않습니다.",
+  "services.edgeCachingEnableConfirmNoteTitle": {
+    message: "로그 및 메트릭 참고 사항",
     description:
-      "Third paragraph of the Enable edge caching? dialog: Render's one sentence of its Note on Logs and Metrics that is true of bex, whose request logs and metrics still count cached hits (w1/m1127)",
+      "Heading of the logs and metrics note in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteLead": {
+    message:
+      "캐시된 응답은 애플리케이션 서버에 도달하지 않습니다. 이러한 요청은 다음과 같습니다.",
+    description:
+      "Sentence that leads into the note's three bullets in the Enable edge caching? dialog (Render's words)",
+  },
+  "services.edgeCachingEnableConfirmNoteAbsent": {
+    message: "서비스 로그나 요청 메트릭에 표시되지 않습니다",
+    description:
+      "First bullet of the note (Render's words): requests the edge cache answered",
+  },
+  "services.edgeCachingEnableConfirmNoteLogged": {
+    message:
+      "캐시 미스이거나 캐시를 명시적으로 우회하는 경우(예: Cache-Control: no-store)에만 기록됩니다",
+    description:
+      "Second bullet of the note (Render's words); keep Cache-Control: no-store as is",
+  },
+  "services.edgeCachingEnableConfirmNoteLower": {
+    message: "로그나 대시보드의 요청량이 더 적게 보일 수 있습니다",
+    description: "Third bullet of the note (Render's words)",
   },
   "services.edgeCachingEnableConfirmAction": {
     message: "확인",

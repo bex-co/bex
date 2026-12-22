@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -707,6 +708,57 @@ func TestListClampsTooWideWindow(t *testing.T) {
 				t.Errorf("window = %s..%s, want %s..%s", st.got.Since, st.got.Until, tc.since, tc.until)
 			}
 		})
+	}
+}
+
+// w1/m1201: GraphQL's include reads as Render's dashboard asks for Last
+// purged, serviceEvents(serviceId, include, limit: 1): no window, whatever
+// BEX_MAX_QUERY_HOURS says, and no Restart, whose deploy Render never opens. A
+// startTime beside it is a window again, and type keeps both rules.
+func TestGraphQLIncludeReadsTheWholeHistoryWithoutRestarts(t *testing.T) {
+	st := &fakeStore{}
+	svc := newService(st, sampleApp("web", "srv-1", "tea-a"))
+	svc.MaxQueryHours = 24
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastPurged := []string{TypeDeployStarted, TypeEdgeCachePurged, TypeEdgeCacheEnabled}
+	list := `"` + strings.Join(lastPurged, `", "`) + `"`
+	old := now.Add(-40 * 24 * time.Hour).Format(time.RFC3339)
+	for _, tc := range []struct {
+		name, args      string
+		since           time.Time
+		withoutRestarts bool
+	}{
+		{"include", `include: [` + list + `], limit: 1`, time.Time{}, true},
+		{"include with a window", `include: [` + list + `], limit: 1, startTime: "` + old + `"`, now.Add(-24 * time.Hour), true},
+		{"type", `type: "` + strings.Join(lastPurged, ",") + `", limit: 1`, now.Add(-DefaultWindow), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
+				RequestString: `{ serviceEvents(serviceId: "web", ` + tc.args + `) { type } }`})
+			if len(res.Errors) > 0 {
+				t.Fatal(res.Errors)
+			}
+			if !st.got.Since.Equal(tc.since) || st.got.WithoutRestarts != tc.withoutRestarts || st.got.Limit != 1 {
+				t.Errorf("read since %s, without restarts %v, limit %d; want %s, %v, 1",
+					st.got.Since, st.got.WithoutRestarts, st.got.Limit, tc.since, tc.withoutRestarts)
+			}
+			if want := pushDown(lastPurged); !slices.Equal(st.got.Verbs, want.Verbs) || !slices.Equal(st.got.Phases, want.Phases) || st.got.EdgeCache != want.EdgeCache {
+				t.Errorf("types pushed down = %+v, want %+v", st.got, want)
+			}
+		})
+	}
+	for name, args := range map[string]string{
+		"unknown type":     `include: ["nope"]`,
+		"type and include": `type: "deploy_started", include: ["deploy_started"]`,
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
+			RequestString: `{ serviceEvents(serviceId: "web", ` + args + `) { type } }`})
+		if len(res.Errors) == 0 {
+			t.Errorf("%s: answered, want a refusal", name)
+		}
 	}
 }
 
