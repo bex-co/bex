@@ -6,8 +6,11 @@
 #                   namespace/app/pod/container + `level` (JSON or logfmt severity).
 #   type=platform — platform UI pods in namespace `dashboard` (no fake App label),
 #                   labelled namespace/service/pod/container + `level` (w4/m88).
-#   type=postgres — managed tenant CNPG logs, labelled by the immutable Database
-#                   CR id as namespace/database/pod/container.
+#   type=app      — managed tenant CNPG logs too, as Render labels a database's
+#                   lines (w6/326; type=postgres before, which Loki keeps until
+#                   its retention ends), labelled by the immutable Database CR
+#                   id as namespace/database/pod/container: the `database`
+#                   label, not the type, tells them from an App's.
 #   type=request  — Traefik's access log (traefik.values.yaml `logs.access`),
 #                   attributed back to the App via the access line's ServiceName
 #                   and labelled method/status; plus an explicit host allowlist
@@ -749,7 +752,7 @@ spec:
                 forward_to = [loki.write.default.receiver]
               }
 
-              // --- type=postgres: managed tenant CNPG logs ---
+              // --- type=app, database=<dpg- id>: managed tenant CNPG logs ---
 
               discovery.relabel "database_pods" {
                 targets = discovery.kubernetes.pods.targets
@@ -961,8 +964,13 @@ spec:
                   values = ["cnpg_json", "cnpg_record", "cnpg_ext_upgrade"]
                 }
 
+                // Render labels every line of a database's Logs type app
+                // (docs/render-artifacts/postgres-wal-settings.md, w6/326).
+                // bex-api reads a Postgres's lines by its database label, and
+                // its history read and Lock-Delayed Queries graph read the
+                // lines stored as type=postgres before as these.
                 stage.static_labels {
-                  values = { type = "postgres" }
+                  values = { type = "app" }
                 }
                 forward_to = [loki.write.default.receiver]
               }

@@ -476,8 +476,9 @@ func TestOnlyApplicationDatastoreAndKeyValueStreamsAreRouted(t *testing.T) {
 	}{
 		"app":               {map[string]string{"type": "app", "container": "app", "app": "web"}, "srv-web"},
 		"a sidecar":         {map[string]string{"type": "app", "container": "istio", "app": "web"}, "NONE"},
-		"postgres":          {map[string]string{"type": "postgres", "database": "dpg-1"}, "dpg-1"},
-		"a read replica":    {map[string]string{"type": "postgres", "database": "dpg-1-ro-ab12cd34"}, "dpg-1"},
+		"postgres":          {map[string]string{"type": "app", "container": "postgres", "database": "dpg-1"}, "dpg-1"},
+		"postgres before":   {map[string]string{"type": "postgres", "container": "postgres", "database": "dpg-1"}, "dpg-1"},
+		"a read replica":    {map[string]string{"type": "app", "container": "postgres", "database": "dpg-1-ro-ab12cd34"}, "dpg-1"},
 		"key value":         {map[string]string{"type": "keyvalue", "keyvalue": "red-1"}, "red-1"},
 		"a request line":    {map[string]string{"type": "request", "app": "web"}, "NONE"},
 		"a build line":      {map[string]string{"type": "build", "app": "web"}, "NONE"},

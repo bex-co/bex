@@ -81,7 +81,7 @@ func TestReadReplicaLogsAreItsOwnOnEverySurface(t *testing.T) {
 	for _, label := range env.Logs[0].Labels {
 		labels[label.Name] = label.Value
 	}
-	if labels["resource"] != eastReplicaID || labels[LabelType] != "postgres" || labels[LabelInstance] != ids.ServiceInstanceID(eastReplicaID, eastReplicaPod) {
+	if labels["resource"] != eastReplicaID || labels[LabelType] != LogTypeApp || labels[LabelInstance] != ids.ServiceInstanceID(eastReplicaID, eastReplicaPod) {
 		t.Fatalf("REST replica labels = %+v, want the replica's id and its own instance", labels)
 	}
 
@@ -143,7 +143,7 @@ func TestReadReplicaLogsAreItsOwnOnEverySurface(t *testing.T) {
 // The store reads a replica's own CNPG cluster by its exact label.
 func TestReadReplicaHistorySelectsItsOwnCluster(t *testing.T) {
 	f := newFakeLoki(lokiResp(map[string]any{
-		"stream": `{"database":"` + appv1alpha1.ReadReplicaClusterName(postgresID, "east") + `","pod":"` + eastReplicaPod + `","container":"postgres","type":"postgres"}`,
+		"stream": `{"database":"` + appv1alpha1.ReadReplicaClusterName(postgresID, "east") + `","pod":"` + eastReplicaPod + `","container":"postgres","type":"app"}`,
 		"values": `[["1751673601000000000","duration: 2100 ms statement: select 1"]]`,
 	}))
 	defer f.srv.Close()

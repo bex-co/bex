@@ -1573,6 +1573,9 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	if err := s.scopeToRetention(ctx, target.workspace, q, fromStore); err != nil {
 		return tailTarget{}, err
 	}
+	if readsPostgresLines(requested, q.Types) {
+		q.Types = nil
+	}
 	return target, q.datastoreFilters(requested)
 }
 
@@ -1642,18 +1645,27 @@ func logResourceCtx(ctx context.Context, resource string) context.Context {
 }
 
 // datastoreFilters pins the supported managed-datastore contract: time range,
-// direction, text search, level, limit, and instance. HTTP request/build
-// filters are service concepts; refusing them is safer than silently dropping
-// them. resource names the datastore family in the refusal.
+// direction, text search, level, limit, and instance, and on a Postgres a type
+// filter naming app (readsPostgresLines). HTTP request/build filters are
+// service concepts; refusing them is safer than silently dropping them.
+// resource names the datastore family in the refusal.
 func (q LogQuery) datastoreFilters(resource string) error {
-	if len(q.Types) > 0 || q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
-		family := "Key Value"
+	typed := len(q.Types) > 0 && !readsPostgresLines(resource, q.Types)
+	if typed || q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
 		if isPostgresResource(resource) {
-			family = "Postgres"
+			return fmt.Errorf("%w: managed Postgres logs support text, time range, direction, level, limit, instance, and type=%s filters", core.ErrBadRequest, LogTypeApp)
 		}
-		return fmt.Errorf("%w: managed %s logs support text, time range, direction, level, limit, and instance filters", core.ErrBadRequest, family)
+		return fmt.Errorf("%w: managed Key Value logs support text, time range, direction, level, limit, and instance filters", core.ErrBadRequest)
 	}
 	return nil
+}
+
+// readsPostgresLines reports whether a type filter on resource reads a
+// Postgres's lines: every one carries type app, as Render labels each line of
+// a database's Logs (w6/326), so a filter naming app reads them all, as no
+// type filter does.
+func readsPostgresLines(resource string, types []string) bool {
+	return isPostgresResource(resource) && slices.Contains(types, LogTypeApp)
 }
 
 // compileLevelFilter turns a query's level filter into the line-level matcher
@@ -1803,15 +1815,21 @@ func checkLabel(label string, admitted []string) error {
 
 // datastoreLogLabels are the labels a managed datastore's lines carry: an
 // instance, and a level (a Postgres record's severity, a Valkey line's marker
-// — w5/m139).
-var datastoreLogLabels = []string{LabelInstance, LabelLevel}
+// — w5/m139), and on a Postgres its type, app (w6/326).
+func datastoreLogLabels(resource string) []string {
+	if isPostgresResource(resource) {
+		return []string{LabelInstance, LabelLevel, LabelType}
+	}
+	return []string{LabelInstance, LabelLevel}
+}
 
 // datastoreLogLabelValues discovers a managed datastore's instance and level
-// values (datastoreLogLabels); only the store indexes the level. Any other
-// admitted label has no values: Render documents every label for every
-// resource, and a datastore's lines carry no host, method or statusCode, nor a
-// type a datastore read can filter by (its type filter is a 400), so a
-// datastore-only read answers [] rather than refusing (w22/076).
+// values, and a Postgres's type (datastoreLogLabels); only the store indexes
+// the level. Any other admitted label has no values: Render documents every
+// label for every resource, and a datastore's lines carry no host, method or
+// statusCode, nor a Key Value's a type its read can filter by (its type filter
+// is a 400), so a datastore-only read answers [] rather than refusing
+// (w22/076).
 func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
 	// Store-read values, or pod names, which carry no time.
 	target, err := s.datastoreTarget(ctx, &q, true)
@@ -1821,7 +1839,7 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
 	}
-	if !slices.Contains(datastoreLogLabels, label) {
+	if !slices.Contains(datastoreLogLabels(target.resource), label) {
 		return []string{}, nil
 	}
 	if s.LabelValues != nil {
@@ -1836,6 +1854,11 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 		}
 		if label == LabelInstance {
 			return projectLogLabelValues(target.resource, values), nil
+		}
+		if label == LabelType {
+			for i, v := range values {
+				values[i] = historyType(v)
+			}
 		}
 		return slices.Compact(slices.Sorted(slices.Values(values))), nil
 	}
@@ -1857,7 +1880,13 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 		}
 		values = append(values, pods[i].Name)
 	}
-	return projectLogLabelValues(target.resource, values), nil
+	if label != LabelType {
+		return projectLogLabelValues(target.resource, values), nil
+	}
+	if len(values) == 0 {
+		return []string{}, nil
+	}
+	return []string{LogTypeApp}, nil // every line of a Postgres's pods is type app
 }
 
 // tailOpenedAt is where a Render-transport tail with no startTime begins: the
@@ -3355,7 +3384,7 @@ func datastoreLogEntry(service, pod, container, kind, line string) (LogEntry, bo
 	if !keep {
 		return LogEntry{}, false
 	}
-	entry := newLogEntry(service, pod, container, kind, ts, msg)
+	entry := newLogEntry(service, pod, container, datastorelogs.TypeLabel(kind), ts, msg)
 	if level != "" {
 		entry.Labels[LabelLevel] = level
 	}

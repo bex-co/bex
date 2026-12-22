@@ -69,14 +69,14 @@ func TestK8sListerListsEachReadReplicaAsItsOwnResource(t *testing.T) {
 		}
 	}
 	for cluster, wantID := range map[string]string{"dpg-1": "dpg-1", replicaA: "dpg-1-ro-a", replicaB: "dpg-1-ro-b", "dpg-1-r-0000000000": "dpg-1"} {
-		if r, ok := dir.resource("tea-a", map[string]string{"type": "postgres", "database": cluster}); !ok || r.ID != wantID {
+		if r, ok := dir.resource("tea-a", map[string]string{"type": "app", "container": "postgres", "database": cluster}); !ok || r.ID != wantID {
 			t.Errorf("a line of cluster %s = %+v (%v), want %s", cluster, r, ok, wantID)
 		}
 	}
 }
 
 func postgresLine(at time.Time, cluster, msg string) Entry {
-	return Entry{Time: at, Line: msg, Labels: map[string]string{"type": "postgres", "database": cluster, "pod": cluster + "-1", "level": "info"}}
+	return Entry{Time: at, Line: msg, Labels: map[string]string{"type": "app", "database": cluster, "pod": cluster + "-1", "container": "postgres", "level": "info"}}
 }
 
 // TestAReplicasOverrideAppliesToItsLinesOnly: a dropped replica sends nothing

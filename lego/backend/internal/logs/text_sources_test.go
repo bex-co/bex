@@ -132,10 +132,10 @@ func TestTextSourcesDatastoreHistoryKeepsScopedUnion(t *testing.T) {
 	for _, tc := range []struct {
 		resource, selector, kind string
 	}{
-		{postgresID, "database", "postgres"},
+		{postgresID, "database", LogTypeApp}, // Render's type for a database's lines (w6/326)
 		{keyValueID, "keyvalue", "keyvalue"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
+		t.Run(tc.selector, func(t *testing.T) {
 			f := newFakeLoki(lokiResp(map[string]any{
 				"stream": fmt.Sprintf(`{%q:%q,"pod":"datastore-1","type":%q}`, tc.selector, tc.resource, tc.kind),
 				"values": fmt.Sprintf(`[[%q,"qa_text_A"],[%q,"qa_text_B"]]`, strconv.FormatInt(instant.UnixNano(), 10), strconv.FormatInt(instant.UnixNano(), 10)),

@@ -430,13 +430,14 @@ class TenantDatastoreLogsTest(unittest.TestCase):
     def test_postgres_follows_the_shared_table(self):
         cases = TENANT_LOG_LINES["postgres"]
         want = {case["message"]: case.get("level") for case in cases if case.get("message")}
-        actual, output = run_pipeline(self, "database_logs", [case["line"] for case in cases], "postgres",
+        actual, output = run_pipeline(self, "database_logs", [case["line"] for case in cases], "app",
                                       PG_TARGET, cri=True)
         self.assertEqual(set(actual), set(want), f"unexpected Postgres lines:\n{output}")
         for line, level in want.items():
             with self.subTest(line=line):
+                # Render labels a database's lines type app (w6/326).
                 labels = {"namespace": "tenant", "database": "dpg-test", "pod": "dpg-test-1",
-                          "container": "postgres", "type": "postgres"}
+                          "container": "postgres", "type": "app"}
                 if level is not None:
                     labels["level"] = level
                 self.assertEqual({key: value for key, value in actual[line].items() if key != "__ts"}, labels)
@@ -466,12 +467,12 @@ class TenantDatastoreLogsTest(unittest.TestCase):
             "Error while executing pg_upgrade": "error",
             "a line that is not JSON": None,
         }
-        actual, output = run_pipeline(self, "database_logs", lines, "postgres", UPGRADE_TARGET, cri=True)
+        actual, output = run_pipeline(self, "database_logs", lines, "app", UPGRADE_TARGET, cri=True)
         self.assertEqual(set(actual), set(want), f"unexpected upgrade lines:\n{output}")
         for line, level in want.items():
             with self.subTest(line=line):
                 labels = {"namespace": "tenant", "database": "dpg-test", "pod": "dpg-test-1-major-upgrade-x7k2p",
-                          "container": "major-upgrade", "type": "postgres"}
+                          "container": "major-upgrade", "type": "app"}
                 if level is not None:
                     labels["level"] = level
                 self.assertEqual({key: value for key, value in actual[line].items() if key != "__ts"}, labels)
@@ -648,7 +649,7 @@ class CriPartialTimestampTest(unittest.TestCase):
         line = json.dumps(self.PG_RECORD, separators=(",", ":"))
         cut = len(line) // 2
         actual = self.assert_first_chunk_stamps(
-            "database_logs", "postgres", PG_TARGET,
+            "database_logs", "app", PG_TARGET,
             [f"2026-10-11T10:35:00.100000001Z stdout P {line[:cut]}",
              f"2026-10-11T10:35:00.220000002Z stdout F {line[cut:]}"],
             {self.PG_CASE["message"]: "2026-10-11T10:35:00.100000001Z"})

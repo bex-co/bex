@@ -126,7 +126,7 @@ func newMixedResourceService(extra ...client.Object) (*Service, *fakeProject) {
 			{Timestamp: "2026-07-05T00:00:02Z", Message: "GET /ok 200 sibling", Labels: map[string]string{"service": "web", LabelType: LogTypeRequest, LabelStatusCode: "200", LabelMethod: "GET", LabelPath: "/ok", LabelHost: "web.onbex.co", LabelLevel: "info"}},
 			{Timestamp: "2026-07-05T00:00:03Z", Message: "web build line", Labels: map[string]string{"service": "web", LabelInstance: "bld-web-1", LabelType: LogTypeBuild, LabelBuild: "dep-1"}},
 			{Timestamp: "2026-07-05T00:00:04Z", Message: "site build line", Labels: map[string]string{"service": "site", LabelInstance: "bld-site-1", LabelType: LogTypeBuild, LabelBuild: "dep-site"}},
-			{Timestamp: "2026-07-05T00:00:05Z", Message: "pg checkpoint", Labels: map[string]string{"service": postgresID, LabelInstance: postgresID + "-1", LabelType: "postgres", LabelLevel: "info"}},
+			{Timestamp: "2026-07-05T00:00:05Z", Message: "pg checkpoint", Labels: map[string]string{"service": postgresID, LabelInstance: postgresID + "-1", LabelType: LogTypeApp, LabelLevel: "info"}},
 			{Timestamp: "2026-07-05T00:00:06Z", Message: "kv ready", Labels: map[string]string{"service": keyValueID, LabelInstance: keyValueID + "-0", LabelType: "key_value", LabelLevel: "warning"}},
 		},
 	}
@@ -152,6 +152,9 @@ func newMixedResourceService(extra ...client.Object) (*Service, *fakeProject) {
 				return []string{"LOG"}, nil
 			case LabelInstance:
 				return []string{postgresID + "-1"}, nil
+			case LabelType:
+				// Lines stored since w6/326, and before it.
+				return []string{LogTypeApp, "postgres"}, nil
 			}
 		case q.KeyValue == keyValueID:
 			switch label {
@@ -345,7 +348,8 @@ func TestMixedResourceHistoryQueriesRESTAndMCP(t *testing.T) {
 		}
 	}
 
-	// Single-datastore and datastore-only controls keep their 400 refusal.
+	// Single-datastore and datastore-only controls keep their 400 refusal; a
+	// Postgres takes type=app alone, the type its lines carry (w6/326).
 	for _, query := range []string{
 		"resource=" + postgresID + "&type=request",
 		"resource=" + keyValueID + "&type=app",
@@ -395,7 +399,7 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 				want:    []string{"GET", "POST"},
 			},
 			{
-				name:    "label=type skips datastore",
+				name:    "label=type: a Postgres adds app, a Key Value nothing",
 				query:   "label=type",
 				mcpArgs: map[string]any{"label": "type"},
 				want:    []string{"app", "build", "request"},
@@ -468,9 +472,10 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 
 // w22/076: Render documents every label for every resource, so a read of a
 // Key Value or a Postgres alone, or of the two together, answers no values for
-// a label their lines never carry (host, method, statusCode, type), on REST,
-// GraphQL and MCP alike. instance and level keep their values, and a label
-// outside Render's six is still a 400.
+// a label their lines never carry (host, method, statusCode, a Key Value's
+// type), on REST, GraphQL and MCP alike. instance and level keep their values,
+// a Postgres's type is Render's app whichever label its lines were stored
+// under (w6/326), and a label outside Render's six is still a 400.
 func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	schema, err := gqlSchema(svc)
@@ -485,11 +490,12 @@ func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 		resources []string
 		want      map[string][]string
 	}{
-		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelLevel: {"LOG"}}},
+		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelLevel: {"LOG"}, LabelType: {LogTypeApp}}},
 		{[]string{keyValueID}, map[string][]string{LabelInstance: kvInstances, LabelLevel: {"warning"}}},
 		{[]string{postgresID, keyValueID}, map[string][]string{
 			LabelInstance: slices.Sorted(slices.Values(append(slices.Clone(pgInstances), kvInstances...))),
 			LabelLevel:    {"LOG", "warning"},
+			LabelType:     {LogTypeApp},
 		}},
 	} {
 		for _, label := range DiscoverableLabels {

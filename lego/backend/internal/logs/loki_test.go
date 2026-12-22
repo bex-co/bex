@@ -725,24 +725,35 @@ func TestQueryLogsRoutesToHistory(t *testing.T) {
 	}
 }
 
+// A Postgres's history is read by its database label alone, so the lines the
+// shipper stores as type app since w6/326 and those it stored as type postgres
+// before are both read, and both as Render's type app; a type filter naming
+// app reads them as no type filter does.
 func TestManagedPostgresHistoryIsDatabaseScoped(t *testing.T) {
 	f := newFakeLoki(lokiResp(map[string]any{
 		"stream": `{"database":"` + postgresID + `","pod":"` + postgresID + `-1","container":"postgres","type":"postgres"}`,
 		"values": `[["1751673601000000000","duration: 2100 ms statement: select 1"]]`,
+	}, map[string]any{
+		"stream": `{"database":"` + postgresID + `","pod":"` + postgresID + `-1","container":"postgres","type":"app"}`,
+		"values": `[["1751673602000000000","duration: 2200 ms statement: select 2"]]`,
 	}))
 	defer f.srv.Close()
 
 	svc := newService(nil, sampleDatabase(postgresID))
 	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
-	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Search: []string{"select"}})
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("Postgres history = %+v, err=%v", entries, err)
-	}
-	if got := f.lastValues.Get("query"); got != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?"} |~ "(?i)select"` {
-		t.Fatalf("Postgres selector = %q", got)
-	}
-	if entries[0].Labels["service"] != postgresID || entries[0].Labels[LabelType] != "postgres" {
-		t.Fatalf("Postgres entry attribution = %+v", entries[0].Labels)
+	for _, types := range [][]string{nil, {LogTypeApp}, {LogTypeApp, LogTypeRequest}} {
+		entries, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Types: types, Search: []string{"select"}})
+		if err != nil || len(entries) != 2 {
+			t.Fatalf("type %v: Postgres history = %+v, err=%v", types, entries, err)
+		}
+		if got := f.lastValues.Get("query"); got != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?"} |~ "(?i)select"` {
+			t.Fatalf("type %v: Postgres selector = %q", types, got)
+		}
+		for _, e := range entries {
+			if e.Labels["service"] != postgresID || e.Labels[LabelType] != LogTypeApp {
+				t.Fatalf("type %v: Postgres entry attribution = %+v", types, e.Labels)
+			}
+		}
 	}
 
 	// Service/request-only filters are rejected rather than ignored or allowed

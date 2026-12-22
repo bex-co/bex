@@ -79,7 +79,7 @@ func TestManagedPostgresPodLevels(t *testing.T) {
 				severity := parts[len(parts)-1]
 				got = append(got, severity)
 				level := map[string]string{"DEBUG1": "debug", "LOG": "info", "INFO": "info", "NOTICE": "info", "WARNING": "warning", "FATAL": "error", "ERROR": "error", "PANIC": "error"}[severity]
-				if entry.Labels[LabelLevel] != level || entry.Labels[LabelType] != "postgres" || entry.Labels["service"] != postgresID {
+				if entry.Labels[LabelLevel] != level || entry.Labels[LabelType] != LogTypeApp || entry.Labels["service"] != postgresID {
 					t.Errorf("entry labels = %v, want level %q and Postgres attribution", entry.Labels, level)
 				}
 			}
@@ -104,7 +104,7 @@ func TestManagedPostgresLokiLevels(t *testing.T) {
 			// Loki performs stream filtering; pin the actual HTTP selector and
 			// ensure a matched normalized FATAL reaches the public response.
 			f := newFakeLoki(lokiResp(map[string]any{
-				"stream": `{"database":"` + postgresID + `","pod":"` + postgresID + `-1","container":"postgres","type":"postgres","level":"error"}`,
+				"stream": `{"database":"` + postgresID + `","pod":"` + postgresID + `-1","container":"postgres","type":"app","level":"error"}`,
 				"values": `[["1751673601000000000","2026-07-05 UTC [7] FATAL:  password authentication failed"]]`,
 			}))
 			defer f.srv.Close()
@@ -173,6 +173,31 @@ func TestManagedPostgresLevelValues(t *testing.T) {
 	svc.LabelValues = nil
 	if _, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: postgresID}); !errors.Is(err, core.ErrLogStoreUnavailable) {
 		t.Fatalf("level values without store = %v, want unavailable", err)
+	}
+}
+
+// w6/326: a Postgres's type values are Render's app, whichever type Loki
+// stored its lines under; without the store, app while the read reaches one of
+// its pods.
+func TestManagedPostgresTypeValues(t *testing.T) {
+	f := newFakeLoki(`{"status":"success","data":["app","postgres"]}`)
+	defer f.srv.Close()
+	svc := newService(nil, sampleDatabase(postgresID), databasePod(postgresID, postgresID+"-1"))
+	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
+	values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: postgresID, Types: []string{LogTypeApp}})
+	if err != nil || !slices.Equal(values, []string{LogTypeApp}) {
+		t.Fatalf("type values = %v, err=%v; want [app]", values, err)
+	}
+	if f.lastPath != "/loki/api/v1/label/type/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?"}` {
+		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
+	}
+	svc.LabelValues = nil
+	if values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: postgresID}); err != nil || !slices.Equal(values, []string{LogTypeApp}) {
+		t.Fatalf("type values without store = %v, err=%v; want [app]", values, err)
+	}
+	podless := newService(nil, sampleDatabase(postgresID))
+	if values, err := podless.LogLabelValues(context.Background(), LabelType, LogQuery{App: postgresID}); err != nil || values == nil || len(values) != 0 {
+		t.Fatalf("type values without store or pods = %v, err=%v; want []", values, err)
 	}
 }
 

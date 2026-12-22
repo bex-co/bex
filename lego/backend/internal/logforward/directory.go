@@ -61,11 +61,17 @@ func dirKey(kind, name string) string { return kind + "/" + name }
 // resource finds the resource a Loki line belongs to, by the labels the log
 // shipper put on its stream (log-shipper.yaml): `app` for an application,
 // `database` for Postgres (a read replica's cluster name extends the
-// database's), `keyvalue` for Key Value. A line of an application's sidecar or
-// init container is not the application's own and is not streamed.
+// database's), `keyvalue` for Key Value. A Postgres's lines are type app, as
+// Render's are, since w6/326, and were type postgres before. A line of an
+// application's sidecar or init container is not the application's own and
+// is not streamed.
 func (d Directory) resource(ws string, labels map[string]string) (Resource, bool) {
 	byName := d[ws]
-	switch labels["type"] {
+	typ := labels["type"]
+	if typ == "app" && labels["database"] != "" {
+		typ = "postgres"
+	}
+	switch typ {
 	case "app":
 		if c := labels["container"]; c != "" && c != core.AppContainer {
 			return Resource{}, false

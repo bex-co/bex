@@ -268,7 +268,7 @@ func (q LogQuery) skipDatastoreForLabelValues(id, label string) bool {
 	if !(q.mixedResources || q.projectScope) || !core.IsDatastoreResource(id) {
 		return false
 	}
-	return !q.includesDatastore() || !slices.Contains(datastoreLogLabels, label)
+	return !q.includesDatastore() || !slices.Contains(datastoreLogLabels(id), label)
 }
 
 // keepLogResourceForQuery filters a project's resources to the kinds that can
@@ -396,8 +396,9 @@ func (s *Service) resolveNamedResources(ctx context.Context, resources []string)
 // read, q.sandboxPartition pins this resource to its own matched sandbox subset
 // (empty when none matched, distinct from an omitted filter). In a
 // project-scoped or mixed service+datastore read, a datastore's process log
-// matches `app` (or untyped) reads, but its own contract refuses a type filter,
-// so q.Types is cleared only when the query actually includes datastores.
+// matches `app` (or untyped) reads, but a Key Value's own contract refuses a
+// type filter, so q.Types is cleared only when the query actually includes
+// datastores.
 func (q LogQuery) forResource(id string) LogQuery {
 	q.App = id
 	if q.sandboxPartition != nil {
@@ -506,9 +507,9 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // read. Each resource then answers its own LogLabelValues, eight at a time,
 // so an instance keeps its resource's id as its prefix. It answers Render's
 // six labels and `path` (w3/084), which a web service's request lines carry.
-// A datastore, whose lines carry only an instance and a level, adds nothing to
-// another label, and a resource that refuses or is gone by its read adds
-// nothing either.
+// A datastore, whose lines carry only an instance, a level and a Postgres's
+// type, adds nothing to another label, and a resource that refuses or is gone
+// by its read adds nothing either.
 func (s *Service) queryProjectLabelValues(ctx context.Context, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
 	workspace, all, err := s.loadProjectLogResources(ctx, project)

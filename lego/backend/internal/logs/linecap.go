@@ -16,7 +16,11 @@ limitations under the License.
 
 package logs
 
-import "time"
+import (
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
 
 // Render's per-instance limit: "Render processes a maximum of 6,000
 // application-generated log lines in any rolling 60-second window for each
@@ -105,10 +109,11 @@ func (c lineCap) replayFrom(at time.Time) time.Time {
 const capWarmUpLines = appLineLimit
 
 // admit reports whether e is kept. Only an App container's own lines count:
-// request lines, datastore logs and bex's platform lines are not
-// application-generated, as on Render, and always pass.
+// request lines, datastore logs (a Postgres's carry type app too, w6/326) and
+// bex's platform lines are not application-generated, as on Render, and
+// always pass.
 func (c lineCap) admit(e LogEntry) bool {
-	if e.Labels[LabelType] != LogTypeApp || e.Labels["container"] == progressContainer {
+	if e.Labels[LabelType] != LogTypeApp || e.Labels["container"] != core.AppContainer {
 		return true
 	}
 	w := c.instances[e.Labels[LabelInstance]]

@@ -131,8 +131,8 @@ func TestQueryDatabaseLogsReturnsParsedLines(t *testing.T) {
 	if entries[0].Labels["instance"] != "my-pg-2" {
 		t.Errorf("entries[0].Labels[instance] = %q, want my-pg-2", entries[0].Labels["instance"])
 	}
-	if entries[0].Labels["type"] != "postgres" {
-		t.Errorf("entries[0].Labels[type] = %q, want postgres", entries[0].Labels["type"])
+	if entries[0].Labels["type"] != "app" {
+		t.Errorf("entries[0].Labels[type] = %q, want Render's app (w6/326)", entries[0].Labels["type"])
 	}
 }
 
@@ -207,8 +207,8 @@ func TestGQLDatabaseLogEntryExposesInstanceAndType(t *testing.T) {
 	if row["instance"] != "my-pg-1" {
 		t.Errorf("instance = %v, want my-pg-1", row["instance"])
 	}
-	if row["type"] != "postgres" {
-		t.Errorf("type = %v, want postgres", row["type"])
+	if row["type"] != "app" {
+		t.Errorf("type = %v, want Render's app (w6/326)", row["type"])
 	}
 }
 

@@ -811,7 +811,8 @@ func TestLineCapStartsAgainAfterASilenceAcrossBoundaries(t *testing.T) {
 }
 
 // The cap counts an App container's own lines, by instance. Request,
-// datastore, build and bex's own lines pass, a neighbor of a flooding
+// datastore (a Postgres's are type app too, w6/326), build and bex's own
+// lines pass, a neighbor of a flooding
 // instance keeps every line, and a line stamped behind the last one, or not
 // stamped at all, is counted at the last stamp.
 func TestLineCapCountsAnInstancesOwnApplicationLines(t *testing.T) {
@@ -832,7 +833,7 @@ func TestLineCapCountsAnInstancesOwnApplicationLines(t *testing.T) {
 		want bool
 	}{
 		"request line":   {LogEntry{Timestamp: at, Message: "GET /", Labels: map[string]string{LabelType: LogTypeRequest, LabelInstance: "web-1"}}, true},
-		"postgres line":  {newLogEntry("dpg", "web-1", "postgres", "postgres", at, "checkpoint"), true},
+		"postgres line":  {newLogEntry("dpg", "web-1", "postgres", LogTypeApp, at, "checkpoint"), true},
 		"key value line": {newLogEntry("red", "web-1", "valkey", "keyvalue", at, "saved"), true},
 		"build line":     {newLogEntry("web", "web-1", "build", LogTypeBuild, at, "step 1"), true},
 		"bex's own line": {newLogEntry("web", "web-1", progressContainer, LogTypeApp, at, logsGoneMessage), true},

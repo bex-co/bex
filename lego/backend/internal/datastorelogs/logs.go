@@ -43,12 +43,24 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// Resource type labels stamped onto every entry, shared with the generic logs
-// feature so both paths report a managed instance the same way.
+// The datastore kinds: which rule ParseLine reads a line by, shared with the
+// generic logs feature so both paths read a managed instance the same way.
+// TypeLabel names the `type` label each kind's lines carry.
 const (
 	KindPostgres = "postgres"
 	KindKeyValue = "keyvalue"
 )
+
+// TypeLabel is the `type` label a kind's lines carry. A Postgres's are `app`,
+// as Render labels every line of a database's Logs (w6/326,
+// docs/render-artifacts/postgres-wal-settings.md); a Key Value's keep bex's
+// `keyvalue`.
+func TypeLabel(kind string) string {
+	if kind == KindPostgres {
+		return "app"
+	}
+	return kind
+}
 
 const (
 	// DefaultLimit applies when a query does not ask for a size.
@@ -128,7 +140,7 @@ type Source func(context.Context, string, Query) ([]Entry, error)
 type Instance struct {
 	Namespace string
 	Name      string // the CR name, stamped as the "service" label
-	Kind      string // KindPostgres or KindKeyValue, stamped as the "type" label
+	Kind      string // KindPostgres or KindKeyValue; TypeLabel(Kind) is the "type" label
 	Container string // the container within each pod carrying the process log
 	Pods      []string
 	PodLogs   core.PodLogSource
@@ -269,7 +281,7 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 	labels := map[string]string{
 		"service":  in.Name,
 		"instance": pod,
-		"type":     in.Kind,
+		"type":     TypeLabel(in.Kind),
 	}
 	if level != "" {
 		labels["level"] = level
@@ -278,7 +290,7 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 }
 
 // CNPGLine unwraps one line of a CNPG postgres container (w8/030), by the
-// allow-list the log shipper's type=postgres pipeline applies (w5/m122; one
+// allow-list the log shipper's database_logs pipeline applies (w5/m122; one
 // fixture file tests both). That container's PID 1 is CNPG's instance
 // manager: it logs its own JSON, re-emits PostgreSQL's csvlog as
 // logger=postgres msg=record with the line under record, and logs post-upgrade

@@ -226,7 +226,7 @@ var streamKinds = []struct {
 	{map[string]string{"app": "web", "container": "app", "type": LogTypeApp}, LogQuery{App: "web", Types: []string{LogTypeApp}}},
 	{map[string]string{"app": "web", "container": "app", "type": LogTypeApp}, LogQuery{App: "web"}},
 	{map[string]string{"app": "web", "type": LogTypeBuild}, LogQuery{App: "web", Types: []string{LogTypeBuild}}},
-	{map[string]string{"database": "dpg-x", "type": "postgres"}, LogQuery{App: "dpg-x", Database: "dpg-x"}},
+	{map[string]string{"database": "dpg-x", "type": LogTypeApp}, LogQuery{App: "dpg-x", Database: "dpg-x"}},
 	{map[string]string{"keyvalue": "red-x", "type": "keyvalue"}, LogQuery{App: "red-x", KeyValue: "red-x"}},
 	{map[string]string{"app": "web", "type": LogTypeRequest, "status": "200", "method": "GET"}, LogQuery{App: "web", Types: []string{LogTypeRequest}}},
 	{map[string]string{"app": "web", "type": LogTypeRequest, "status": "200", "method": "GET"}, LogQuery{App: "web"}},

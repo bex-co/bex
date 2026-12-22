@@ -88,7 +88,7 @@ func TestCollectParsesAndLabels(t *testing.T) {
 	if got[0].Timestamp != "2026-08-07T10:00:00.5Z" {
 		t.Errorf("timestamp = %q; want the normalized UTC stamp", got[0].Timestamp)
 	}
-	want := map[string]string{"service": "db-1", "instance": "db-1-0", "type": KindPostgres}
+	want := map[string]string{"service": "db-1", "instance": "db-1-0", "type": "app"}
 	for k, v := range want {
 		if got[0].Labels[k] != v {
 			t.Errorf("label %q = %q; want %q", k, got[0].Labels[k], v)
@@ -311,11 +311,16 @@ func TestCollectNoPods(t *testing.T) {
 	}
 }
 
-// TestKindsMatchTheGenericLogsVocabulary pins the two type labels, which the
-// generic logs feature stamps onto the same resources through its own path.
+// TestKindsMatchTheGenericLogsVocabulary pins the two kinds and the type
+// labels their lines carry, which the generic logs feature stamps onto the
+// same resources through its own path: a Postgres's lines are `app`, as
+// Render's are (w6/326), and a Key Value's `keyvalue`.
 func TestKindsMatchTheGenericLogsVocabulary(t *testing.T) {
 	if KindPostgres != "postgres" || KindKeyValue != "keyvalue" {
 		t.Errorf("kinds = %q/%q; want postgres/keyvalue", KindPostgres, KindKeyValue)
+	}
+	if pg, kv := TypeLabel(KindPostgres), TypeLabel(KindKeyValue); pg != "app" || kv != "keyvalue" {
+		t.Errorf("type labels = %q/%q; want app/keyvalue", pg, kv)
 	}
 }
 
@@ -433,7 +438,7 @@ func TestCollectUnwrapsPostgresOnly(t *testing.T) {
 	if err != nil || len(pg) != 1 || pg[0].Message != "[6b2a69dc.9-6] user=,db=,app=,client=,LOG:  ready" || pg[0].Labels["level"] != "info" {
 		t.Errorf("postgres entries = %+v, %v; want only the unwrapped record", pg, err)
 	}
-	if len(pg) == 1 && (pg[0].Timestamp != "2026-09-27T01:00:03Z" || pg[0].Labels["service"] != "dpg-x" || pg[0].Labels["instance"] != "dpg-x-1" || pg[0].Labels["type"] != KindPostgres) {
+	if len(pg) == 1 && (pg[0].Timestamp != "2026-09-27T01:00:03Z" || pg[0].Labels["service"] != "dpg-x" || pg[0].Labels["instance"] != "dpg-x-1" || pg[0].Labels["type"] != "app") {
 		t.Errorf("postgres attribution changed: %+v", pg[0])
 	}
 	kv, err := Collect(context.Background(), Instance{Name: "red-x", Kind: KindKeyValue, Pods: []string{"red-x-0"}, PodLogs: source}, Query{Limit: 10})

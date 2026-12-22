@@ -99,7 +99,7 @@ The tenant role is not a superuser and has no `REPLICATION` attribute, but has `
 
 ## The log lines (2026-12-22, w6/312)
 
-Render's Logs carry each of these lines whole as the message. Read on 2026-12-22 at about 12:08 UTC with the Render CLI's login, read-only: `GET /v1/logs?ownerId=…&resource=dpg-…&limit=60` on the same database. Each line had the labels `resource`, `level` `info` and `type` `app`. Addresses and the database's name are shortened here:
+Render's Logs carry each of these lines whole as the message. Read on 2026-12-22 at about 12:08 UTC with the Render CLI's login, read-only: `GET /v1/logs?ownerId=…&resource=dpg-…&limit=60` on the same database. Each line had the labels `resource`, `level` `info` and `type` `app`, which bex's lines carry too since w6/326 ([postgres-logs.md](postgres-logs.md#bex-contract)). Addresses and the database's name are shortened here:
 
 ```text
 [6b2a6615.164caf-1] user=[unknown],db=[unknown],app=[unknown],client=10.…,LOG:  connection received: host=10.… port=52088

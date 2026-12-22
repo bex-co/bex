@@ -43,7 +43,8 @@ type Source interface {
 }
 
 // streamTypes are the Loki stream types a log stream carries: application
-// lines, Postgres and Key Value (ADR129 D2). Request, build, platform and
+// lines, Postgres and Key Value (ADR129 D2). A Postgres's lines are type app
+// since w6/326 and were type postgres before. Request, build, platform and
 // sandbox streams are never selected.
 const streamTypes = "app|postgres|keyvalue"
 

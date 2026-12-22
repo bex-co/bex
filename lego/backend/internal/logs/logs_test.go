@@ -44,6 +44,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -558,8 +559,10 @@ func TestManagedPostgresLogsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}, sampleDatabase(postgresID), databasePod(postgresID, pod), databasePod("dpg-d185th5c2rvvnhbfiltg", otherPod))
 
 	// REST keeps Render's generic resource filter and returns the immutable dpg-
-	// id, the Postgres type, and the CNPG instance without a database-only route.
-	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&text=checkpoint&level=warning&level=error&instance="+pod+"&startTime="+fixtureDay)
+	// id, Render's type app (w6/326), and the CNPG instance without a
+	// database-only route. A type filter naming app reads the lines, as on
+	// Render.
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&type=app&text=checkpoint&level=warning&level=error&instance="+pod+"&startTime="+fixtureDay)
 	var env renderLogList
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &env) != nil || len(env.Logs) != 1 {
 		t.Fatalf("REST Postgres logs => %d %s", rec.Code, rec.Body.String())
@@ -568,7 +571,7 @@ func TestManagedPostgresLogsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	for _, label := range env.Logs[0].Labels {
 		labels[label.Name] = label.Value
 	}
-	if labels["resource"] != postgresID || labels[LabelType] != "postgres" || labels[LabelLevel] != "error" || labels[LabelInstance] != ids.ServiceInstanceID(postgresID, pod) {
+	if labels["resource"] != postgresID || labels[LabelType] != LogTypeApp || labels[LabelLevel] != "error" || labels[LabelInstance] != ids.ServiceInstanceID(postgresID, pod) {
 		t.Fatalf("REST Postgres labels = %+v", labels)
 	}
 	if strings.Contains(rec.Body.String(), "must not leak") {
@@ -579,9 +582,9 @@ func TestManagedPostgresLogsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"`+postgresID+`", text:"checkpoint", level:["warning","error"], instance:["`+pod+`"], startTime:"`+fixtureDay+`") { logs { message type instance level } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"`+postgresID+`", type:"app", text:"checkpoint", level:["warning","error"], instance:["`+pod+`"], startTime:"`+fixtureDay+`") { logs { message type instance level } } }`)
 	rows := data["logs"].(map[string]any)["logs"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["type"] != "postgres" || rows[0].(map[string]any)["level"] != "error" {
+	if len(rows) != 1 || rows[0].(map[string]any)["type"] != LogTypeApp || rows[0].(map[string]any)["level"] != "error" {
 		t.Fatalf("GraphQL Postgres logs = %+v", rows)
 	}
 
@@ -598,10 +601,20 @@ func TestManagedPostgresLogsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{postgresID}, "text": []string{"checkpoint"}, "level": []string{"warning", "error"}, "instance": []string{pod}, "startTime": fixtureDay,
+		"resource": []string{postgresID}, "type": []string{"app"}, "text": []string{"checkpoint"}, "level": []string{"warning", "error"}, "instance": []string{pod}, "startTime": fixtureDay,
 	}})
 	if err != nil || result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "checkpoint failed") || strings.Contains(result.Content[0].(*mcp.TextContent).Text, "checkpoint complete") {
 		t.Fatalf("MCP Postgres logs = %+v, err=%v", result, err)
+	}
+	var mcpList renderLogList
+	rendertest.DecodeMCPText(t, result, &mcpList)
+	if len(mcpList.Logs) != 1 || !slices.Contains(mcpList.Logs[0].Labels, renderLabel{Name: LabelType, Value: LogTypeApp}) {
+		t.Fatalf("MCP Postgres labels = %+v", mcpList.Logs)
+	}
+
+	// A type filter that cannot name a Postgres's lines is still refused.
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&type=request&startTime="+fixtureDay); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "type=app") {
+		t.Fatalf("REST Postgres type=request => %d %s, want the named 400", rec.Code, rec.Body.String())
 	}
 }
 

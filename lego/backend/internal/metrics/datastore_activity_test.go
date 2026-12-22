@@ -523,12 +523,13 @@ func TestPrometheusActivitySourceShapesSeries(t *testing.T) {
 
 // TestLockWaitsOnLoki counts real log_lock_waits lines, captured from CNPG
 // 1.30.1 on PostgreSQL 18.4 and rendered as the log shipper renders them, now
-// and before w6/312, in the pinned Loki (BEX_TEST_LOKI_URL): a three-second
-// wait counts once, in the bucket where it was granted; its "still waiting"
-// line, a wait still in progress, a sub-second wait under a lowered
-// deadlock_timeout, a tenant's own look-alike text, and another database's
-// wait do not count. The seconds read adds up the same waits' durations, to
-// the millisecond's decimals (w2/104).
+// and before w6/312, in the pinned Loki (BEX_TEST_LOKI_URL), stored under the
+// type app the shipper gives them since w6/326 and the type postgres it gave
+// them before: a three-second wait counts once, in the bucket where it was
+// granted; its "still waiting" line, a wait still in progress, a sub-second
+// wait under a lowered deadlock_timeout, a tenant's own look-alike text, and
+// another database's wait do not count. The seconds read adds up the same
+// waits' durations, to the millisecond's decimals (w2/104).
 func TestLockWaitsOnLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -541,6 +542,7 @@ func TestLockWaitsOnLoki(t *testing.T) {
 		at       time.Duration
 		database string
 		text     string
+		stored   string // the stream's type: "app", or "postgres" before w6/326
 	}
 	// A record as the log shipper renders it: Render's log_line_prefix for
 	// a tenant's session, then the severity and message (w6/312).
@@ -554,19 +556,20 @@ func TestLockWaitsOnLoki(t *testing.T) {
 	}
 	lines := []line{
 		// The completed three-second wait: two lines, counted once.
-		{10 * time.Second, "pg", pg(228, "LOG", "process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228.")},
-		{12 * time.Second, "pg", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms")},
-		// A second wait granted in the next bucket, logged before w6/312.
-		{75 * time.Second, "pg", before(230, "LOG", "process 230 acquired RowExclusiveLock on relation 16385 of database 5 after 1200.255 ms")},
+		{10 * time.Second, "pg", pg(228, "LOG", "process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228."), "app"},
+		{12 * time.Second, "pg", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms"), "app"},
+		// A second wait granted in the next bucket, logged before w6/312
+		// and stored before w6/326.
+		{75 * time.Second, "pg", before(230, "LOG", "process 230 acquired RowExclusiveLock on relation 16385 of database 5 after 1200.255 ms"), "postgres"},
 		// Still waiting when the window ends: no acquired line yet.
-		{70 * time.Second, "pg", pg(301, "LOG", "process 301 still waiting for ExclusiveLock on tuple (0,1) of relation 16385 of database 5 after 1000.022 ms DETAIL:  Process holding the lock: 300. Wait queue: 301.")},
+		{70 * time.Second, "pg", pg(301, "LOG", "process 301 still waiting for ExclusiveLock on tuple (0,1) of relation 16385 of database 5 after 1000.022 ms DETAIL:  Process holding the lock: 300. Wait queue: 301."), "app"},
 		// A deadlock_timeout lowered to 200ms by a legacy parameter.
-		{20 * time.Second, "pg", pg(410, "LOG", "process 410 acquired ShareLock on transaction 900 after 812.503 ms")},
+		{20 * time.Second, "pg", pg(410, "LOG", "process 410 acquired ShareLock on transaction 900 after 812.503 ms"), "app"},
 		// A tenant's RAISE NOTICE quoting the shape, and an ordinary line.
-		{25 * time.Second, "pg", pg(415, "NOTICE", "process 1 acquired ShareLock on transaction 1 after 5000.000 ms")},
-		{30 * time.Second, "pg", pg(416, "LOG", "checkpoint complete: wrote 3 buffers")},
+		{25 * time.Second, "pg", pg(415, "NOTICE", "process 1 acquired ShareLock on transaction 1 after 5000.000 ms"), "app"},
+		{30 * time.Second, "pg", pg(416, "LOG", "checkpoint complete: wrote 3 buffers"), "postgres"},
 		// The same wait in another database.
-		{12 * time.Second, "pg-other", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms")},
+		{12 * time.Second, "pg-other", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms"), "app"},
 	}
 	type stream struct {
 		Stream map[string]string `json:"stream"`
@@ -575,7 +578,7 @@ func TestLockWaitsOnLoki(t *testing.T) {
 	var streams []stream
 	for _, l := range lines {
 		streams = append(streams, stream{
-			Stream: map[string]string{"namespace": ns, "database": l.database, "type": "postgres", "pod": l.database + "-1", "container": "postgres", "level": "info"},
+			Stream: map[string]string{"namespace": ns, "database": l.database, "type": l.stored, "pod": l.database + "-1", "container": "postgres", "level": "info"},
 			Values: [][2]string{{strconv.FormatInt(bucket.Add(l.at).UnixNano(), 10), l.text}},
 		})
 	}

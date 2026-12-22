@@ -64,6 +64,8 @@ func TestSubscribeTailsManagedDatastores(t *testing.T) {
 		want, absent []string
 	}{
 		{"resource=" + postgresID, []string{record}, []string{"Starting EventSource", "from web"}},
+		// A Postgres's lines are type app, as Render's are (w6/326).
+		{"resource=" + postgresID + "&type=app", []string{record}, []string{"Starting EventSource", "from web"}},
 		{"resource=" + keyValueID, []string{"Ready to accept connections", "Memory overcommit", "Valkey 8.1.1"}, []string{"from web"}},
 		{"resource=" + keyValueID + "&level=warning", []string{"Memory overcommit"}, []string{"Ready to accept connections", "Valkey 8.1.1"}},
 		{"resource=web&resource=" + postgresID, []string{"from web", record}, []string{"Starting EventSource"}},
@@ -116,6 +118,18 @@ func TestSubscribeTailsManagedDatastores(t *testing.T) {
 	if err != nil || !strings.Contains(string(frame), "Memory overcommit") || !strings.Contains(string(frame), `"value":"warning"`) {
 		t.Fatalf("WS frame = %s, err=%v; want the warning line with its level", frame, err)
 	}
+
+	// A Postgres line arrives labelled type app, as Render's are (w6/326).
+	pgConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource="+postgresID+"&type=app", nil)
+	if err != nil {
+		t.Fatalf("WS dial: %v", err)
+	}
+	defer func() { _ = pgConn.Close() }()
+	_ = pgConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, frame, err = pgConn.ReadMessage()
+	if err != nil || !strings.Contains(string(frame), "password authentication failed") || !strings.Contains(string(frame), `{"name":"type","value":"app"}`) {
+		t.Fatalf("WS frame = %s, err=%v; want the Postgres record labelled type app", frame, err)
+	}
 }
 
 // A datastore tail is refused exactly as its historical read is, before any
@@ -132,6 +146,8 @@ func TestSubscribeRefusesManagedTailsBeforeStreaming(t *testing.T) {
 		{"resource=" + keyValueID, true, http.StatusForbidden},
 		{"resource=" + keyValueID + "&method=GET", false, http.StatusBadRequest},
 		{"resource=" + postgresID + "&resource=" + keyValueID + "&method=GET", false, http.StatusBadRequest},
+		{"resource=" + postgresID + "&type=request", false, http.StatusBadRequest},
+		{"resource=" + keyValueID + "&type=app", false, http.StatusBadRequest},
 	} {
 		for _, accept := range []string{"text/event-stream", ""} {
 			svc := newManagedTailService()

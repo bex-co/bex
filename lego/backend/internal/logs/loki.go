@@ -1079,7 +1079,7 @@ func canonicalHistoryMessage(msg, logType string) string {
 func entryLabels(stream map[string]string, q LogQuery) map[string]string {
 	labels := map[string]string{
 		"service": labelOr(stream["app"], q.App),
-		LabelType: labelOr(stream[LabelType], LogTypeApp),
+		LabelType: historyType(stream[LabelType]),
 	}
 	// Absent labels are left absent, never faked: a request line has no pod or
 	// container (it came from the edge), an app line no method or statusCode.
@@ -1100,6 +1100,21 @@ var optionalEntryLabels = []struct{ render, loki string }{
 	{LabelMethod, "method"},
 	{LabelStatusCode, "status"},
 	{LabelSandbox, LabelSandbox},
+}
+
+// legacyPostgresType is the type the shipper gave a Postgres's lines until
+// w6/326, which shipped them as Render labels them, `app`. Loki keeps lines
+// stored under it until its retention removes them.
+const legacyPostgresType = "postgres"
+
+// historyType is the type a stored stream's lines read as: its own, a
+// Postgres's stored under legacyPostgresType as app, and app for a stream
+// that carries none.
+func historyType(stored string) string {
+	if stored == legacyPostgresType {
+		return LogTypeApp
+	}
+	return labelOr(stored, LogTypeApp)
 }
 
 // labelOr returns the stream label when present, else a fallback — so an entry
