@@ -81,7 +81,7 @@ func newReplicaTestService(t *testing.T, objs ...*appv1alpha1.Database) (*Servic
 				Phase:                   appv1alpha1.DBPhaseReady,
 				Provisioned:             true,
 				CurrentVersion:          "18",
-				CurrentMinorVersion:     "18.7",
+				CurrentMinorVersion:     "7",
 				AllocatedStorageGB:      10,
 				Host:                    primaryID + "-a",
 				ExternalHost:            primaryID + ".db.bex.co",
@@ -165,13 +165,13 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 			}
 		}
 		if got := byID[primaryID]; got["role"] != "primary" || got["primaryPostgresID"] != nil || got["highAvailabilityEnabled"] != true ||
-			got["dashboardUrl"] != "https://dashboard.bex.co/d/"+primaryID {
+			got["minorVersion"] != "18.7" || got["dashboardUrl"] != "https://dashboard.bex.co/d/"+primaryID {
 			t.Errorf("GET %s primary row = %v", path, got)
 		}
 		east := byID[eastID]
 		if east["role"] != "replica" || east["name"] != "east" || east["primaryPostgresID"] != primaryID ||
 			east["highAvailabilityEnabled"] != false || east["status"] != "available" ||
-			east["plan"] != "basic_1gb" || east["connectionPool"] != "pgbouncer" ||
+			east["plan"] != "basic_1gb" || east["connectionPool"] != "pgbouncer" || east["minorVersion"] != "18.7" ||
 			east["dashboardUrl"] != "https://dashboard.bex.co/d/"+eastID {
 			t.Errorf("GET %s east replica row = %v", path, east)
 		}

@@ -851,6 +851,18 @@ var unavailableReasons = map[string]string{
 	appv1alpha1.ReasonExtensionsFailed:             "The database's managed extensions could not be installed, so it is not available yet.",
 }
 
+// observedMinorVersion is Render's minorVersion: the full PostgreSQL version
+// the database runs, "17.12" for a Postgres 17 (Render CLI prints
+// `MinorVersion: 17.12`), joined from the observed major and the minor
+// component the operator read from the running image. It is empty until the
+// operator observes one and, as on Render, for a suspended database (w6/323).
+func observedMinorVersion(d *appv1alpha1.Database, status string) string {
+	if status == "suspended" || d.Status.CurrentVersion == "" || d.Status.CurrentMinorVersion == "" {
+		return ""
+	}
+	return d.Status.CurrentVersion + "." + d.Status.CurrentMinorVersion
+}
+
 func pgView(d *appv1alpha1.Database) PostgresView {
 	created := rfc3339(core.CreatedAt(d))
 	dbn := d.Spec.EffectiveDatabaseName(d.Name)
@@ -912,7 +924,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		Name:                      d.Spec.Name,
 		Plan:                      d.Spec.Plan,
 		Version:                   version,
-		MinorVersion:              d.Status.CurrentMinorVersion,
+		MinorVersion:              observedMinorVersion(d, status),
 		Status:                    status,
 		StatusReason:              reason,
 		StatusReasonCode:          reasonCode,

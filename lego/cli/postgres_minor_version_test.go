@@ -26,10 +26,12 @@ import (
 
 // Render CLI v2.45.0 prints a Postgres database's minor version in its
 // details, `MinorVersion: <v>`, or `MinorVersion: null` when the answer has
-// none (w6/m1159). bex-api answers `minorVersion` once the database reports
-// it and omits the field before then (PostgresView, `omitempty`), so `bex pg
-// get` prints both lines as API data, which the branding leaves alone, and
-// JSON carries the field only when bex-api sent it.
+// none (w6/m1159). Render's minorVersion is the full PostgreSQL version,
+// `17.12`, and bex-api answers it the same way (`19.0` for a Postgres 19.0,
+// w6/323) once the database reports it, omitting the field before then and
+// for a suspended database (PostgresView, `omitempty`). `bex pg get` prints
+// both lines as API data, which the branding leaves alone, and JSON carries
+// the field only when bex-api sent it.
 func TestPostgresDetailPrintsBexMinorVersion(t *testing.T) {
 	const ready, creating = "dpg-d0k8jv3e4t2s73a1b2c0", "dpg-d0k8jv3e4t2s73a1b2d0"
 	database := func(id, extra string) string {
@@ -39,7 +41,7 @@ func TestPostgresDetailPrintsBexMinorVersion(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/postgres/" + ready:
-			_, _ = w.Write([]byte(database(ready, `"minorVersion":"19.1",`)))
+			_, _ = w.Write([]byte(database(ready, `"minorVersion":"19.0",`)))
 		case "/v1/postgres/" + creating:
 			_, _ = w.Write([]byte(database(creating, "")))
 		case "/v1/postgres/" + ready + "/connection-info", "/v1/postgres/" + creating + "/connection-info":
@@ -53,7 +55,7 @@ func TestPostgresDetailPrintsBexMinorVersion(t *testing.T) {
 	for _, tc := range []struct {
 		id, line, json string
 	}{
-		{ready, "MinorVersion: 19.1", `"19.1"`},
+		{ready, "MinorVersion: 19.0", `"19.0"`},
 		{creating, "MinorVersion: null", ""},
 	} {
 		stdout, stderr := runAgainst(t, api.URL, "pg", "get", tc.id, "-o", "text")

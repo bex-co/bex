@@ -22,15 +22,20 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// Render answers minorVersion as the full PostgreSQL version, "17.12" for a
+// Postgres 17, and omits it for a suspended database; its CLI prints
+// `MinorVersion: 17.12` (w6/323). The operator records the minor component
+// alone, so a Postgres 19.0 reads "19.0" on REST, GraphQL and MCP.
 func TestMinorVersionReadsTheObservedEngine(t *testing.T) {
 	svc, cl := newService()
-	db := seedDatabaseSpec(t, cl, "dpg-minor", appv1alpha1.DatabaseSpec{Plan: "basic-256mb", Version: "17"}, false)
-	db.Status.CurrentVersion = "17"
-	db.Status.CurrentMinorVersion = "12"
+	db := seedDatabaseSpec(t, cl, "dpg-minor", appv1alpha1.DatabaseSpec{Plan: "basic-256mb", Version: "19"}, false)
+	db.Status.CurrentVersion = "19"
+	db.Status.CurrentMinorVersion = "0"
 	if err := cl.Update(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
@@ -41,13 +46,13 @@ func TestMinorVersionReadsTheObservedEngine(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &items); err != nil {
 		t.Fatal(err)
 	}
-	if list.Code != http.StatusOK || len(items) != 1 || items[0].Postgres["minorVersion"] != "12" {
+	if list.Code != http.StatusOK || len(items) != 1 || items[0].Postgres["minorVersion"] != "19.0" {
 		t.Fatalf("list: %d %s", list.Code, list.Body)
 	}
 	for method, body := range map[string]string{http.MethodGet: "", http.MethodPatch: `{"name":"renamed"}`} {
 		w := serveREST(svc, method, "/v1/postgres/dpg-minor", body)
 		got := decodeMap(t, w.Body.Bytes())
-		if w.Code != http.StatusOK || got["version"] != "17" || got["minorVersion"] != "12" {
+		if w.Code != http.StatusOK || got["version"] != "19" || got["minorVersion"] != "19.0" {
 			t.Fatalf("%s: %d %s", method, w.Code, w.Body)
 		}
 	}
@@ -55,15 +60,41 @@ func TestMinorVersionReadsTheObservedEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
-		RequestString: `{database(id:"dpg-minor"){minorVersion}}`})
-	if len(res.Errors) > 0 || res.Data.(map[string]any)["database"].(map[string]any)["minorVersion"] != "12" {
-		t.Fatalf("GraphQL: %+v", res)
+	gqlMinor := func() any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
+			RequestString: `{database(id:"dpg-minor"){minorVersion}}`})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL: %+v", res)
+		}
+		return res.Data.(map[string]any)["database"].(map[string]any)["minorVersion"]
+	}
+	if got := gqlMinor(); got != "19.0" {
+		t.Fatalf("GraphQL: %v", got)
 	}
 	call, cleanup := pgMCPClient(t, svc)
 	defer cleanup()
-	if got := call("get_postgres", map[string]any{"postgresId": "dpg-minor"})["minorVersion"]; got != "12" {
+	if got := call("get_postgres", map[string]any{"postgresId": "dpg-minor"})["minorVersion"]; got != "19.0" {
 		t.Fatalf("MCP: %v", got)
+	}
+
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(db), db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Suspended = true
+	if err := cl.Update(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	w := serveREST(svc, http.MethodGet, "/v1/postgres/dpg-minor", "")
+	got := decodeMap(t, w.Body.Bytes())
+	if _, ok := got["minorVersion"]; w.Code != http.StatusOK || got["status"] != "suspended" || ok {
+		t.Fatalf("suspended GET: %d %s", w.Code, w.Body)
+	}
+	if got := gqlMinor(); got != nil {
+		t.Fatalf("suspended GraphQL: %v", got)
+	}
+	if got, ok := call("get_postgres", map[string]any{"postgresId": "dpg-minor"})["minorVersion"]; ok {
+		t.Fatalf("suspended MCP: %v", got)
 	}
 }
 
