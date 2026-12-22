@@ -1,6 +1,6 @@
 # w8-routine · m984 — A native build reaches its build command within seconds of its version lines, as on Render: the build nodes keep the platform's base and runtime images ready
 
-**Worker:** worker8 **Goal:** a native build stops spending about a minute between `Checking out commit` and `==> Running build command`. Today BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Render's build hosts already hold their build image, and Render's log goes from the version lines to the build command in 0.03–4.4 s. **Status:** blocked (t001's report shipped in `97416a37b6`, and its local measurements are below; its production half and t002 need production cluster access from this host)
+**Worker:** worker8 **Goal:** a native build stops spending about a minute between `Checking out commit` and `==> Running build command`. Today BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Render's build hosts already hold their build image, and Render's log goes from the version lines to the build command in 0.03–4.4 s. **Status:** blocked (t001's report shipped in `97416a37b6` and is on production since pin `882ad4b76eee`; its local measurements and the 2026-12-22 production timings and snapshotter are below; the report's production split and t002 need production cluster access from this host)
 
 ## Tasks (in order)
 
@@ -66,8 +66,34 @@ A `--clear-cache` build has the first build's shape here (a fresh daemon, nothin
 
 t001 is half done. The report shipped (its second criterion), and the local half of its table is above (its first). Its production half needs the report on production and someone to read it. t002's prototypes need a build-shaped pod, which for this workstream only production's build nodes give now.
 
-- **Gate:** pin must carry `97416a37b6`, then production cluster access from this host (the user, as for w8-routine/m781; `/unblock w8-routine`).
+- **Gate:** pin must carry `97416a37b6`, then production cluster access from this host (the user, as for w8-routine/m781; `/unblock w8-routine`). The pin half cleared on 2026-12-22 (below).
 - **Next, with access:** run w8-routine/477's Repro in `bex-canary` (disposable free Node and Python services: a first, a cached and a `--clear-cache` deploy) and read `build prepare seconds` for each. Fill in the table's production half and the build pod's snapshotter. Then pick t002's mechanism from findings 1–3, and prototype it on a build node.
+
+## Unblock check and production walk (2026-12-22)
+
+Recorded by `/loopx w8-routine` from verified evidence; no user decision was taken.
+
+- **The pin gate cleared.** Production's pin `882ad4b76eee` (`3e3347e944`, 2026-12-22 04:52Z) carries `97416a37b6` (`git merge-base --is-ancestor 97416a37b6 882ad4b76eee`). Every native build on production now reports `build prepare seconds` and `bex_build_prepare_seconds{part,snapshotter}`.
+- **Cluster access is still missing.** This checkout's `.env` has no `HCLOUD_TOKEN`, and `bash scripts/ops/fetch-app-kubeconfig.sh` still stops on `HCLOUD_TOKEN is required`. A `bex` key is now installed at `~/.ssh/bex`, with a control-plane pin in `~/.ssh/bex_known_hosts`, dated 2026-12-21 21:23Z. It is untested, because no control-plane address can be found without the token. So the report itself, the operator's log line and the metric, is still unread.
+- **The walk read what the build log and the build command can show** (bex CLI v0.9.0, the QA user, `bex-canary`, pin `882ad4b76eee`, 05:15–05:39Z). The fixtures were `qa-m984-node-0522` (`srv-dcl0f27e2svs73fm0f00`, (disposable), `examples/hello-node` at `main`, 24 minutes) and `qa-m984-py-0526` (`srv-dcl0k8fe2svs73fm0fkg`, (disposable), `render-examples/flask-hello-world` `master`, 13 minutes). Both were free, so $0 at list price. Both were deleted and answer `404`, and the control `hello-go` answers `200`. Each build command was the repro's with a probe after it, so the stretch before it is the repro's.
+
+| build | deploy | last version line → `Running build command` |
+| --- | --- | --- |
+| Node, first | `dep-dcl0f27e2svs73fm0f0g` | 65.6 s |
+| Node, cached | `dep-dcl0hka7i63s73c2ecj0` | 60.7 s, after `Downloaded 1.0GB in 7s. Extraction took 0s.` |
+| Node, `--clear-cache` | `dep-dcl0isve2svs73fm0ff0` | 72.1 s |
+| Python, first | `dep-dcl0k8fe2svs73fm0fl0` | 67.3 s |
+| Python, cached | `dep-dcl0mlve2svs73fm0ftg` | 11.1 s, after `Downloaded 1.0GB in 7s. Extraction took 27s.` (52.7 s from `Checking out commit`) |
+| Python, `--clear-cache` | `dep-dcl0o27e2svs73fm0g20` | 81.5 s |
+
+1. **The build pod's BuildKit runs the overlayfs snapshotter.** The build command's own step showed this on all six builds. Its root is an `overlay` mount with `userxattr`, and its lower layers sit under `/var/lib/buildkit/runc-overlayfs/snapshots/`: 27 of them on the Node first build and 36 on the cached one. So the `native` fallback from t001's local half (128.9 s against 19.7 s) is not production's cost. An `emptyDir` at `/var/lib/buildkit` is no longer t002's first candidate. The filesystem under the snapshots was 75 GB and 73% full at the time.
+2. **The build pod unpacks at about 130 MB/s per core.** The Python builds' probe made a 963 MB tar of 11,237 files from the image (315 MB gzipped). In the same step it decompressed that at 153 MB/s, and decompressed and extracted it onto the snapshot at 132 MB/s. The `sync` after it took 0.2 s, and the two runs agree within 5%. The pod showed `nproc` 4 and an AMD EPYC-Rome CPU. The same commands in `python:3.14-bookworm` on this host (`--cpus 2`, arm64) ran at 237 and 206 MB/s. So the disk adds little to unpacking on the node, which is about 1.6× slower per core than this host. That alone does not turn this host's 19.7 s cached Node build into production's 60.7 s. At 132 MB/s, the 3.23 GB base alone is about 25 s of a first build's stretch.
+3. **The Node fixture builds from the whole bex checkout** (`/opt/render/project/src/examples/hello-node`: about 300 MB in 36,765 tracked files at `a384fc4474`), so its stretch also holds that source's copy. The Python fixture's repository is a few files, and its first build's stretch is as long (67.3 s against 65.6 s), so the source copy is not the main cost.
+
+What these do not settle is the report's pull, unpack and steps for each build, and so how much of the cached Node build's 60.7 s is unpacking. These six builds' `build prepare seconds` lines name their Jobs in the operator's log until it restarts (`kubectl -n bex-system logs deploy/bex-controller-manager | grep 'build prepare seconds'`), and the histogram keeps their parts with every other native build's.
+
+- **Parked again.** The gate left is production cluster access from this host (the user, as for w8-routine/m781; `/unblock w8-routine`). That means a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env`, and a check that the installed `~/.ssh/bex` reaches a control-plane node.
+- **Next, with access:** read `build prepare seconds` for a fresh run of the repro (or for the six above, if the operator has not restarted since). Add each build's split to the production half of t001's table. Then pick t002's mechanism from these findings and t001's, and prototype it on a build node.
 
 ## Source + Goal linkage
 
