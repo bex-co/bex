@@ -135,7 +135,7 @@ function objectID(oid: string): string {
 
 // hasCommit reports whether oid names a commit present in the local object
 // database. It never fetches: asked about a commit it lacks, git in a
-// blobless clone would fetch it from origin, with all of its history, before
+// partial clone would fetch it from origin, with all of its history, before
 // answering.
 export async function hasCommit(cwd: string, oid: string): Promise<boolean> {
   if (!objectIDPattern.test(oid)) return false;
@@ -242,7 +242,7 @@ async function remoteBaseline(
     ...new Set([baseOid, remoteBranchOid].filter(Boolean)),
   ]);
   if (missing.length > 0) {
-    // From origin, which setup just pointed at repoUrl, so that a blobless
+    // From origin, which setup just pointed at repoUrl, so that a partial
     // clone's own filter applies.
     await gitRemote(cwd, ["fetch", "--no-tags", "origin", ...missing]);
     const [still] = await lacking(missing);
@@ -251,13 +251,20 @@ async function remoteBaseline(
   return { baseBranch, baseOid, remoteBranchOid };
 }
 
-// The first clone fetches commits and trees but no file contents:
-// the checkout then downloads only the files of the commit it checks out, and
-// git fetches any other file contents from origin when something first reads
-// them (`git log -p`, `git blame`, checking out another commit). Unlike a
-// shallow clone it keeps every commit, so the merge base with the base branch
-// is there for the pull request.
-export const sessionCloneFilter = "blob:none";
+// The first clone fetches every commit and tree and every file under 1 MiB
+// in the repository's history, and leaves larger files on origin: the
+// checkout downloads those of the commit it checks out, and git fetches any
+// other one when something first reads it. Unlike a shallow clone it keeps
+// every commit, so the merge base with the base branch is there for the pull
+// request.
+//
+// Not blob:none: history commands (`git log --stat`, `git show --stat`,
+// `git log -S`, rename detection) then fetch one commit's files at a time, two
+// credential mints a fetch, which took a production turn from 24 Git
+// credential mints to 275. Not blob:limit=100k either: this repository's board
+// files, locales and largest sources are 100 KiB to 1 MiB and change in about
+// half of its commits (ADR047 § w22/m1172).
+export const sessionCloneFilter = "blob:limit=1m";
 
 // filterRefused reports a clone that failed because the remote does not serve
 // the filter: upload-pack answers `filter '<spec>' not supported`, or that

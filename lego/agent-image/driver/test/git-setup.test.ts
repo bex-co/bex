@@ -24,9 +24,16 @@ import {
   ensureRepo,
   git as gitAsync,
   hasCommit,
+  sessionCloneFilter,
   type RepoSetupConfig,
 } from "../src/git-setup.js";
-import { git, httpRemote, pushToRemote, seedBareRemote } from "./helpers.js";
+import {
+  git,
+  httpRemote,
+  largeFile,
+  pushToRemote,
+  seedBareRemote,
+} from "./helpers.js";
 
 async function bareRemote() {
   const root = await mkdtemp(path.join(tmpdir(), "bex-agent-git-setup-"));
@@ -217,35 +224,47 @@ test("the disk's checkout is pointed at the next turn's own remote and holds no 
   assert.doesNotMatch(config, /credential|token|password|extraheader/i);
 });
 
-// missingObjects counts the objects the checkout's history names but does
-// not hold.
-function missingObjects(cwd: string): number {
+// missingObjects lists the objects the checkout's history names but does not
+// hold.
+function missingObjects(cwd: string): string[] {
   return git(cwd, ["rev-list", "--objects", "--missing=print", "--all"])
     .split("\n")
-    .filter((line) => line.startsWith("?")).length;
+    .filter((line) => line.startsWith("?"))
+    .map((line) => line.slice(1));
 }
 
-test("a fresh clone has commits and trees but only the checked-out files", async (t) => {
+test("a fresh clone has every commit and every file under 1 MiB, and fetches a larger one when it is read", async (t) => {
   const { server, cwd, repoUrl } = await httpRemote(t);
   const { baseline } = await ensureRepo(baseConfig(cwd, { repoUrl }));
   assert.equal(
     git(cwd, ["config", "remote.origin.partialclonefilter"]),
-    "blob:none",
+    "blob:limit=1048576",
   );
-  // The older version of app.txt stays on the remote; every commit is here,
-  // so the merge base with main is too.
-  assert.equal(missingObjects(cwd), 1);
+  // Only large.bin, which an older commit added, stays on the remote; every
+  // commit is here, so the merge base with main is too.
+  const large = git(cwd, ["rev-parse", "HEAD~1:large.bin"]);
+  assert.deepEqual(missingObjects(cwd), [large]);
   assert.equal(git(cwd, ["rev-list", "--count", "HEAD"]), "3");
   assert.equal(await readFile(path.join(cwd, "app.txt"), "utf8"), "three\n");
   assert.equal(baseline.baseOid, git(cwd, ["rev-parse", "HEAD"]));
   assert.equal(baseline.remoteBranchOid, "");
-  // The agent reads an older version on demand.
+  // The history the agent reads is here: an older version, a commit's stat
+  // and patch, and a search of every version.
   const before = server.connections();
   assert.equal(await gitAsync(cwd, ["show", "HEAD~1:app.txt"]), "two");
+  await gitAsync(cwd, ["log", "--stat", "-p", "--", "app.txt"]);
+  await gitAsync(cwd, ["log", "-S", "two", "--oneline", "--", "app.txt"]);
+  assert.equal(server.connections(), before);
+  // A file over the limit comes from origin when it is first read.
+  assert.equal(
+    (await gitAsync(cwd, ["show", "HEAD~1:large.bin"])).length,
+    largeFile.length,
+  );
   assert.equal(server.connections(), before + 1);
+  assert.deepEqual(missingObjects(cwd), []);
 });
 
-test("the agent commits, rebases onto a base that moved and pushes from a blobless clone", async (t) => {
+test("the agent commits, rebases onto a base that moved and pushes from a partial clone", async (t) => {
   const { root, remote, cwd, repoUrl } = await httpRemote(t);
   await ensureRepo(baseConfig(cwd, { repoUrl }));
   await writeFile(path.join(cwd, "fix.txt"), "the agent's work\n");
@@ -269,7 +288,7 @@ test("a remote that refuses the filter gets a full clone", async (t) => {
   const { remote, cwd, repoUrl } = await httpRemote(t);
   git(remote, ["config", "uploadpackfilter.allow", "false"]);
   await ensureRepo(baseConfig(cwd, { repoUrl }));
-  assert.equal(missingObjects(cwd), 0);
+  assert.deepEqual(missingObjects(cwd), []);
   assert.throws(() => git(cwd, ["config", "remote.origin.partialclonefilter"]));
   assert.equal(
     git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
@@ -277,11 +296,21 @@ test("a remote that refuses the filter gets a full clone", async (t) => {
   );
 });
 
+// probeClone clones repoUrl the way the session's first clone does, with
+// nothing else around it, to count the requests a clone makes by itself.
+function probeClone(root: string, repoUrl: string): Promise<string> {
+  return gitAsync(root, [
+    "clone",
+    "-q",
+    `--filter=${sessionCloneFilter}`,
+    repoUrl,
+    "probe",
+  ]);
+}
+
 test("a fresh clone's dispatch makes no request beyond the clone's own", async (t) => {
   const { root, server, cwd, repoUrl } = await httpRemote(t);
-  // The requests a blobless clone of the same remote makes by itself: its
-  // own, and its checkout's fetch of the files.
-  await gitAsync(root, ["clone", "-q", "--filter=blob:none", repoUrl, "probe"]);
+  await probeClone(root, repoUrl);
   const cloneOnly = [...server.requests];
   server.requests.length = 0;
   await ensureRepo(baseConfig(cwd, { repoUrl }));
@@ -294,7 +323,7 @@ test("a later turn's fresh clone starts from the session branch origin has", asy
     "app.txt": "the agent's change\n",
   });
   const main = git(remote, ["rev-parse", "main"]);
-  await gitAsync(root, ["clone", "-q", "--filter=blob:none", repoUrl, "probe"]);
+  await probeClone(root, repoUrl);
   const cloneOnly = server.connections();
   server.requests.length = 0;
   const { baseline } = await ensureRepo(baseConfig(cwd, { repoUrl }));
@@ -308,8 +337,8 @@ test("a later turn's fresh clone starts from the session branch origin has", asy
     await readFile(path.join(cwd, "app.txt"), "utf8"),
     "the agent's change\n",
   );
-  // The clone, then one fetch of the session branch's own files.
-  assert.equal(server.connections(), cloneOnly + 1, server.requests.join(", "));
+  // The clone alone: the session branch's files came with it.
+  assert.equal(server.connections(), cloneOnly, server.requests.join(", "));
 });
 
 test("an unnamed base branch is origin's default, read from the clone", async (t) => {
@@ -338,9 +367,11 @@ test("a base branch origin does not have fails the setup, cloned or not", async 
 test("a checkout that was already there reads origin in one ls-remote and one fetch", async (t) => {
   const { root, remote, server, cwd, repoUrl } = await httpRemote(t);
   await ensureRepo(baseConfig(cwd, { repoUrl }));
-  // Origin moves on: main gains a commit and the session branch exists.
+  // Origin moves on: main gains a commit with a file over the clone's limit,
+  // and the session branch exists.
   const main = await pushToRemote(root, remote, "main", {
     "other.txt": "someone else's change\n",
+    "new-large.bin": largeFile,
   });
   const pushed = await pushToRemote(root, remote, "bex-agent/session-1", {
     "app.txt": "pushed from another sandbox\n",
@@ -353,8 +384,12 @@ test("a checkout that was already there reads origin in one ls-remote and one fe
     remoteBranchOid: pushed,
   });
   assert.equal(server.connections(), 2, server.requests.join(", "));
-  // The fetch kept the checkout blobless.
-  assert.ok(missingObjects(cwd) > 0);
+  // The fetch kept the clone's filter: main's new large file stayed on origin.
+  assert.ok(
+    missingObjects(cwd).includes(
+      git(remote, ["rev-parse", `${main}:new-large.bin`]),
+    ),
+  );
   // Nothing missing is fetched again.
   server.requests.length = 0;
   await ensureRepo(baseConfig(cwd, { repoUrl }));

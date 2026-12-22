@@ -368,10 +368,10 @@ test("work merged by merge_pull_request counts as delivered after GitHub deletes
   assert.equal((await readGitFacts(config)).unpushedCommits, 1);
 });
 
-// w22/m1172: the session's checkout is a blobless clone, where git would
+// w22/m1172: the session's checkout is a partial clone, where git would
 // fetch a commit it lacks, with all of its history, to answer whether it has
 // it. A base branch that moved during the turn is the common case.
-test("the delivery check of a blobless clone reads origin's heads and fetches nothing", async (t) => {
+test("the delivery check of a partial clone reads origin's heads and fetches nothing", async (t) => {
   const { root, remote, server, cwd, repoUrl } = await httpRemote(t);
   const config = await tempConfig({
     deliver: true,

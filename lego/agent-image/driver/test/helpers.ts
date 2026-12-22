@@ -20,7 +20,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -234,12 +234,17 @@ export async function serveGitOverHttp(root: string): Promise<GitHttpServer> {
   };
 }
 
+// largeFile is a file's contents just over the session clone's 1 MiB limit
+// (git-setup.ts's sessionCloneFilter), which a clone leaves on origin.
+export const largeFile = "x".repeat(1024 * 1024 + 1);
+
 // An origin served over smart HTTP, as the session Git proxy serves GitHub's,
 // that answers filtered fetches the way GitHub does. Its main branch has two
-// versions of app.txt, so a blobless clone lacks the older one. The
-// server runs in this process: a Git command that talks to it must not block
-// the event loop, so run those asynchronously (git-setup.ts's git), never
-// through git below.
+// versions of app.txt, and its history a file larger than the session clone's
+// limit, large.bin, which the latest commit deleted: a fresh clone lacks it
+// and nothing else. The server runs in this process: a Git command that talks
+// to it must not block the event loop, so run those asynchronously
+// (git-setup.ts's git), never through git below.
 export async function httpRemote(t: { after(fn: () => unknown): void }) {
   const root = await mkdtemp(path.join(tmpdir(), "bex-agent-git-http-"));
   const repos = path.join(root, "repos");
@@ -247,9 +252,14 @@ export async function httpRemote(t: { after(fn: () => unknown): void }) {
   const remote = await seedBareRemote(repos);
   git(remote, ["config", "uploadpack.allowFilter", "true"]);
   git(remote, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
-  for (const version of ["two", "three"]) {
-    await pushToRemote(root, remote, "main", { "app.txt": `${version}\n` });
-  }
+  await pushToRemote(root, remote, "main", {
+    "app.txt": "two\n",
+    "large.bin": largeFile,
+  });
+  await pushToRemote(root, remote, "main", {
+    "app.txt": "three\n",
+    "large.bin": null,
+  });
   const server = await serveGitOverHttp(repos);
   t.after(() => server.close());
   const cwd = path.join(root, "workspace");
@@ -258,12 +268,13 @@ export async function httpRemote(t: { after(fn: () => unknown): void }) {
 }
 
 // pushToRemote commits files onto a branch of the bare remote, from a clone
-// of its own, and returns the commit.
+// of its own, and returns the commit. A file whose contents are null is
+// deleted.
 export async function pushToRemote(
   root: string,
   remote: string,
   branch: string,
-  files: Record<string, string>,
+  files: Record<string, string | null>,
 ): Promise<string> {
   const clone = await mkdtemp(path.join(root, "push-"));
   git(clone, ["clone", "-q", remote, "."]);
@@ -271,7 +282,8 @@ export async function pushToRemote(
   git(clone, ["config", "user.name", "dev"]);
   git(clone, ["checkout", "-q", "-B", branch]);
   for (const [name, contents] of Object.entries(files)) {
-    await writeFile(path.join(clone, name), contents);
+    if (contents === null) await rm(path.join(clone, name));
+    else await writeFile(path.join(clone, name), contents);
   }
   git(clone, ["add", "-A"]);
   git(clone, ["commit", "-q", "-m", `update ${Object.keys(files).join(", ")}`]);
