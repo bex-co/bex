@@ -99,26 +99,31 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 	start := "2026-09-07T06:00:00Z"
 	for _, end := range []string{"2026-09-07T00:00:00Z", start} {
 		t.Run(end, func(t *testing.T) {
-			const message = "must be before"
+			// Metrics answer Render's /metrics sentence (w6/316); logs their own.
+			const metricsMessage, logsMessage = "end time must be after start time", "must be before"
 			window := `start: "` + start + `", end: "` + end + `"`
-			assertQueryError(t, h, `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}], `+window+`}) { series { unit } } }`, message)
-			assertQueryError(t, h, `{ datastoreMetrics(query: {resource: "pg", name: "DISK", `+window+`}) { unit } }`, message)
+			assertQueryError(t, h, `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}], `+window+`}) { series { unit } } }`, metricsMessage)
+			assertQueryError(t, h, `{ datastoreMetrics(query: {resource: "pg", name: "DISK", `+window+`}) { unit } }`, metricsMessage)
 			// Log windows are inclusive (w8/043): only the inverted range is
 			// refused there; [t, t] is TestEqualLogRangeIsAcceptedAcrossSurfaces.
 			inverted := end != start
 			if inverted {
-				assertQueryError(t, h, `{ logs(resource: "web", startTime: "`+start+`", endTime: "`+end+`") { logs { timestamp } } }`, message)
+				assertQueryError(t, h, `{ logs(resource: "web", startTime: "`+start+`", endTime: "`+end+`") { logs { timestamp } } }`, logsMessage)
 				// w4/056: logLabelValues (+ datastore log siblings) share LogQuery.validate —
 				// an inverted range must never reach Loki as "internal error".
-				assertQueryError(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`", endTime: "`+end+`") }`, message)
-				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, message)
-				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, message)
+				assertQueryError(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`", endTime: "`+end+`") }`, logsMessage)
+				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, logsMessage)
+				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, logsMessage)
 			}
 			paths := []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg"}
 			if inverted {
 				paths = append(paths, "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web")
 			}
 			for _, path := range paths {
+				message := metricsMessage
+				if strings.HasPrefix(path, "/v1/logs") {
+					message = logsMessage
+				}
 				rec := do(t, h, http.MethodGet, path+"&startTime="+start+"&endTime="+end, testToken, "")
 				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), message) {
 					t.Errorf("%s = %d %s, want bad request with range message", path, rec.Code, rec.Body)
@@ -141,6 +146,10 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 				result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 				if err != nil {
 					t.Fatal(err)
+				}
+				message := metricsMessage
+				if tc.logs {
+					message = logsMessage
 				}
 				payload, _ := json.Marshal(result.Content)
 				if !result.IsError || !strings.Contains(string(payload), message) {
