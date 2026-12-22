@@ -159,7 +159,7 @@ type updateServiceArgs struct {
 	DockerContext           *string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory relative to rootDir; empty restores the default (rootDir itself). Docker builds only. Triggers a fresh build"`
 	HealthCheckPath         *string                  `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to gate pod readiness and liveness; must start with /. Empty CLEARS the path, switching the service to a TCP check that only verifies the process is listening — the right choice for a service with no cheap 2xx route. Probed every 10s, so point it at a cheap endpoint. web_service only: any other type refuses a path (a private_service gets the default TCP check), and empty clears one"`
 	PreDeployCommand        *string                  `json:"preDeployCommand,omitempty" jsonschema:"a command run to completion against the new revision's image before it serves traffic (typically a database migration); a non-zero exit fails the deploy and leaves the previous revision serving. Empty clears the step. No effect on cron_job or static_site"`
-	Port                    *int32                   `json:"port,omitempty" jsonschema:"the port the container listens on, which the platform injects as PORT and targets with the Service, Ingress and health probe (1-65535). Changing it rolls the pods. web_service and private_service only — a worker or cron job has no listener, and a static site is served on the platform's own port. A PORT environment variable on the service, as on Render, overrides this setting. 0 clears the port of a service whose image supplies its ports (imagePorts on the service), so it serves the image's declared port again; any other service refuses 0"`
+	Port                    *int32                   `json:"port,omitempty" jsonschema:"do not send: a service has no port setting, as on Render. To change the port, set the service's PORT environment variable with update_env_vars and deploy. Only two values are accepted, for services given a port before this was removed: the port the service already has, which changes nothing, and 0, which clears that port"`
 	MaxShutdownDelaySeconds *int32                   `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"seconds after SIGTERM before Kubernetes sends SIGKILL (1-300; default 30); web, private, and background-worker services. A service with a disk keeps 30, as on Render, and refuses any other value"`
 	AutoDeploy              *bool                    `json:"autoDeploy,omitempty" jsonschema:"true = a signed git push to the tracked branch redeploys (Render's Auto-Deploy); false = only explicit deploys. Setting it does not itself redeploy"`
 	AutoDeployTrigger       *string                  `json:"autoDeployTrigger,omitempty" jsonschema:"Render's Auto-Deploy enum: off, commit (deploy on push), or checksPass (deploy a pushed commit once all its GitHub checks pass; needs the GitHub App's Checks: read). Can't be sent with autoDeploy, as on Render's API"`
@@ -229,8 +229,9 @@ func (a *maintenanceModeArg) toView() *MaintenanceModeView {
 }
 
 // createWebServiceArgs is create_web_service's input — Render's MCP tool name.
-// name/repo/branch/plan/envVars track Render's tool; image/port/replicas are bex
-// extensions (Render's tool is git-only and has no port/replicas). One of
+// name/repo/branch/plan/envVars track Render's tool; image/replicas are bex
+// extensions (Render's tool is git-only and has no replicas), and port is
+// refused (w1/m1203). One of
 // repo/image is required. Runtime/buildCommand/startCommand use Render's native
 // contract and dockerfilePath/dockerContext/dockerCommand its docker one
 // (upstream bc94f8d, w1/118); builder and image are bex extensions. region is
@@ -270,7 +271,7 @@ type createWebServiceArgs struct {
 	MaxShutdownDelaySeconds *int32                  `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"maximum seconds to wait after SIGTERM before SIGKILL (1-300; default 30). Attaching a disk returns it to 30: a service with a disk keeps the default, as on Render"`
 	PreDeployCommand        string                  `json:"preDeployCommand,omitempty" jsonschema:"a command run to completion against the new image before it serves traffic (Render's Pre-Deploy Command, e.g. a DB migration); a non-zero exit fails the deploy"`
 	MaintenanceMode         *maintenanceModeArg     `json:"maintenanceMode,omitempty" jsonschema:"Render's maintenanceMode object at create time; web_service only, omit for disabled"`
-	Port                    int32                   `json:"port,omitempty" jsonschema:"the port the app listens on (default 10000, as on Render; a Git-built Docker private_service created without one publishes every TCP port its image declares, and this field only picks the primary; ignored for a background_worker)"`
+	Port                    int32                   `json:"port,omitempty" jsonschema:"do not send: a port is refused, as Render has no port setting. A service that listens on a port other than the default 10000 names it in a PORT environment variable (envVars)"`
 	Replicas                *int32                  `json:"replicas,omitempty" jsonschema:"desired running instances, 1-100 (default 1)"`
 	DryRun                  bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects (w2/m29)"`
 	IPAllowList             []string                `json:"ipAllowList,omitempty" jsonschema:"CIDR blocks to restrict inbound HTTP to (e.g. '203.0.113.0/24'); omit to leave the service open to all source IPs (Render default); [] blocks every public request. Only applies to web_service and static_site."`
@@ -537,6 +538,9 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := a.checkType(); err != nil {
 		return CreateRequest{}, err
 	}
+	if err := checkCreatePort(a.Port); err != nil {
+		return CreateRequest{}, err
+	}
 	if err := a.checkRuntime(); err != nil {
 		return CreateRequest{}, err
 	}
@@ -622,7 +626,6 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		MaxShutdownDelaySeconds: clonePtr(a.MaxShutdownDelaySeconds),
 		PreDeployCommand:        a.PreDeployCommand,
 		MaintenanceMode:         a.MaintenanceMode.toView(),
-		Port:                    a.Port,
 		DryRun:                  a.DryRun,
 		startIsDockerCommand:    docker.startIsDockerCommand(),
 	}

@@ -180,7 +180,8 @@ var restCreateRules = map[string]wireRule{
 	"rootDir":                                   to("RootDir"),
 	"buildFilter.paths":                         to("BuildFilter"),
 	"buildFilter.ignoredPaths":                  to("BuildFilter"),
-	"port":                                      to("Port"),
+	"port":                                      refused(0, 8080), // PORT sets it (w1/m1203)
+	"serviceDetails.port":                       refused(10000, 8080),
 	"plan":                                      to("Plan"),
 	"domains":                                   to("Hosts"),
 	"publishPath":                               to("PublishPath"),
@@ -276,7 +277,7 @@ var gqlCreateRules = map[string]wireRule{
 	"autoDeploy":               to("AutoDeploy"),
 	"autoDeployTrigger":        to("AutoDeploy").given("commit", "off"),
 	"notifyOnFail":             to("NotifyOnFail"),
-	"port":                     to("Port"),
+	"port":                     refused(0, 8080), // PORT sets it (w1/m1203)
 	"replicas":                 to("Replicas"),
 	"envVars[].key":            to("Env"),
 	"envVars[].value":          to("Env"),
@@ -362,7 +363,7 @@ var mcpCreateRules = map[string]wireRule{
 	"preDeployCommand":                 to("PreDeployCommand"),
 	"maintenanceMode.enabled":          to("MaintenanceMode"),
 	"maintenanceMode.uri":              to("MaintenanceMode"),
-	"port":                             to("Port"),
+	"port":                             refused(0, 8080), // PORT sets it (w1/m1203)
 	"replicas":                         to("Replicas"),
 	"dryRun":                           to("DryRun"),
 	"ipAllowList":                      to("IPAllowList"),

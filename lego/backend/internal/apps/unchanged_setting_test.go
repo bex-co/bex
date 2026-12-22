@@ -57,24 +57,22 @@ func TestSettingAPortOrPublishPathToItsValueChangesNothing(t *testing.T) {
 		same, changed  any
 		changedApplies func(appv1alpha1.AppSpec) bool
 	}{{
-		// The changed value is the default port, which the old guard read as
-		// clearing an unset port and so never saved.
 		name: "a configured port", app: webOn(8080, ""), field: "port", verb: core.AuditVerbSetPort,
-		same: 8080, changed: appv1alpha1.DefaultPort,
+		same: 8080, changed: 0,
 		changedApplies: func(s appv1alpha1.AppSpec) bool { return s.Port == appv1alpha1.DefaultPort },
 	}, {
-		name: "the default port", app: webOn(0, ""), field: "port", verb: core.AuditVerbSetPort,
-		same: appv1alpha1.DefaultPort, changed: 8080,
-		changedApplies: func(s appv1alpha1.AppSpec) bool { return s.Port == 8080 },
+		name: "a private image's selected port", field: "port", verb: core.AuditVerbSetPort,
+		app: func() *appv1alpha1.App {
+			a := webOn(appv1alpha1.DefaultPort, appv1alpha1.PortModeImageConfiguredV1)()
+			a.Spec.Type = appv1alpha1.TypePrivateService
+			return a
+		},
+		same: appv1alpha1.DefaultPort, changed: 0,
+		changedApplies: func(s appv1alpha1.AppSpec) bool { return s.PortMode == appv1alpha1.PortModeImageV1 },
 	}, {
 		name: "a web image's selected port", app: webOn(3001, appv1alpha1.PortModeWebImageConfiguredV1), field: "port", verb: core.AuditVerbSetPort,
 		same: 3001, changed: 0,
 		changedApplies: func(s appv1alpha1.AppSpec) bool { return s.PortMode == appv1alpha1.PortModeWebImageV1 },
-	}, {
-		// Selecting the port the image already serves still pins it.
-		name: "a web image's own port", app: webOn(appv1alpha1.DefaultPort, appv1alpha1.PortModeWebImageV1), field: "port", verb: core.AuditVerbSetPort,
-		same: 0, changed: appv1alpha1.DefaultPort,
-		changedApplies: func(s appv1alpha1.AppSpec) bool { return s.PortMode == appv1alpha1.PortModeWebImageConfiguredV1 },
 	}, {
 		name: "a publish path", app: func() *appv1alpha1.App { return managed(sampleStaticApp("web")) }, field: "publishPath", verb: core.AuditVerbSetPublishPath,
 		same: " dist ", changed: "build",

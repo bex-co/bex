@@ -85,13 +85,10 @@ type patchServiceRequest struct {
 		// custom optional integer preserves omission for PATCH and returns a
 		// field-named 400 for strings, fractions, booleans, or null.
 		MaxShutdownDelaySeconds optionalInt32 `json:"maxShutdownDelaySeconds"`
-		// Port is a bex extra — Render detects the bound port rather than
-		// setting one (ADR018 row 117). Accepted here as well as at the top
-		// level because that is where create's sibling `internalAddress` and
-		// the rest of the per-type detail live, and a caller reading back a
-		// service finds the port under serviceDetails (w4/m121). The nested
-		// spelling wins when both are sent, matching healthCheckPath and
-		// preDeployCommand.
+		// Port is not Render's: PORT sets it. It is still read so that a new
+		// port gets portChange's 400, and one a caller read back here is
+		// accepted (w1/m1203). The nested spelling wins when both are sent,
+		// matching healthCheckPath and preDeployCommand.
 		Port optionalPort `json:"port"`
 	} `json:"serviceDetails"`
 	// BuildSourceID is Render's top-level servicePATCH buildSourceId: a
@@ -101,9 +98,8 @@ type patchServiceRequest struct {
 	// bex extension accepted for dashboard/backward compatibility.
 	Name *string `json:"name"`
 	Repo *string `json:"repo"`
-	// Port mirrors create's top-level `port` so a caller that set it at create
-	// can change it the same way (w4/m121). serviceDetails.port wins when both
-	// are sent.
+	// Port is the top-level spelling of serviceDetails.port, which wins when
+	// both are sent.
 	Port *int32 `json:"port"`
 	// IdleTTLSeconds is read at the top level too, where the REST read used to
 	// return it (w4/455), so an old read-modify-write client gets the same
@@ -337,8 +333,7 @@ type createServiceRequest struct {
 	EnvVars        []envVarInput      `json:"envVars"`
 	SecretFiles    []secretFileInput  `json:"secretFiles"`
 	ServiceDetails *serviceDetailsReq `json:"serviceDetails"`
-	// bex extensions (no Render create-body equivalent): the build strategy, the
-	// listen port (Render auto-detects it; bex's App CR needs it explicitly),
+	// bex extensions (no Render create-body equivalent): the build strategy,
 	// custom domains in one call, and a top-level plan convenience.
 	Builder string `json:"builder"`
 	// RootDir scopes build-from-git to a subdirectory of Repo, mirroring
@@ -347,9 +342,11 @@ type createServiceRequest struct {
 	// BuildFilter is Render's Build Filters object (top-level, verified against
 	// Render's servicePOST schema): glob patterns gating git-push auto-deploys.
 	BuildFilter *BuildFilterView `json:"buildFilter"`
-	Port        int32            `json:"port"`
-	Plan        string           `json:"plan"`
-	Domains     []string         `json:"domains"`
+	// Port is refused, here and under serviceDetails; PORT sets it
+	// (checkCreatePort, w1/m1203).
+	Port    int32    `json:"port"`
+	Plan    string   `json:"plan"`
+	Domains []string `json:"domains"`
 	// PublishPath is a static_site's publish directory; a top-level convenience
 	// mirroring serviceDetails.publishPath (top level wins).
 	PublishPath string `json:"publishPath"`
@@ -397,6 +394,7 @@ type serviceDetailsReq struct {
 	HealthCheckPath         string        `json:"healthCheckPath"`
 	MaxShutdownDelaySeconds optionalInt32 `json:"maxShutdownDelaySeconds"`
 	Runtime                 string        `json:"runtime"`
+	Port                    int32         `json:"port"` // refused, as the top-level port is, unless the default
 	// Env is Render's deprecated spelling for Runtime; Runtime wins.
 	Env                string                 `json:"env"`
 	EnvSpecificDetails *envSpecificDetailsReq `json:"envSpecificDetails"`
@@ -957,7 +955,6 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		MaintenanceMode:         maintenanceMode,
 		DockerfilePath:          dockerfilePath,
 		DockerContext:           dockerContext,
-		Port:                    r.Port,
 		Replicas:                replicas,
 		Plan:                    plan,
 		HealthCheckPath:         health,
@@ -1593,7 +1590,17 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	if field := req.unsupportedField(); field != "" {
 		return CreateRequest{}, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field)
 	}
+	if err := checkCreatePort(req.Port); err != nil {
+		return CreateRequest{}, err
+	}
 	if req.ServiceDetails != nil {
+		// Every read of a service with no port of its own carries the default
+		// under serviceDetails, so a read sent back as a create may name it.
+		if port := req.ServiceDetails.Port; port != appv1alpha1.DefaultPort {
+			if err := checkCreatePort(port); err != nil {
+				return CreateRequest{}, err
+			}
+		}
 		if err := internalRoutingRefusal(req.ServiceDetails.InternalRouting); err != nil {
 			return CreateRequest{}, err
 		}

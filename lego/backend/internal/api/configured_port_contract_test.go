@@ -28,6 +28,9 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// w1/m1203: Render's API has no port field, so REST, GraphQL and MCP refuse one
+// with the same code and message on create, update and dry run. An update still
+// takes the port the service has, and 0, which clears a stored one.
 func TestConfiguredPortContractAcrossSurfaces(t *testing.T) {
 	const repo = "https://github.com/acme/web"
 	const workspace = "tea-cli"
@@ -45,17 +48,12 @@ func TestConfiguredPortContractAcrossSurfaces(t *testing.T) {
 	appID := core.AppPublicID(app)
 	patchPath := "/v1/services/" + appID
 	state := func() appv1alpha1.App {
+		t.Helper()
 		var got appv1alpha1.App
 		if err := cl.Get(t.Context(), client.ObjectKeyFromObject(app), &got); err != nil {
 			t.Fatal(err)
 		}
 		return got
-	}
-	reject := func(got contractOutcome, want string) {
-		t.Helper()
-		if !got.refused || !strings.Contains(got.detail, want) {
-			t.Fatalf("response %+v, want refusal containing %q", got, want)
-		}
 	}
 	export := func() []contractOutcome {
 		return []contractOutcome{
@@ -64,62 +62,101 @@ func TestConfiguredPortContractAcrossSurfaces(t *testing.T) {
 			c.tool("generate_blueprint", map[string]any{"serviceIds": []string{appID}}),
 		}
 	}
-	for _, got := range export() {
-		reject(got, "has configured port 18012")
-		if !strings.Contains(got.detail, "web") || !strings.Contains(got.detail, "change the service port") {
-			t.Fatalf("export refusal does not identify what to fix: %s", got.detail)
+
+	// Creates: REST's two spellings, GraphQL and MCP, dry run or not.
+	restCreate := func(name string, dryRun bool, top, nested any) contractOutcome {
+		details := map[string]any{"runtime": "node", "plan": "free",
+			"envSpecificDetails": map[string]any{"buildCommand": "true", "startCommand": "true"}}
+		body := map[string]any{"type": "web_service", "name": name, "ownerId": workspace, "repo": repo, "branch": "main",
+			"dryRun": dryRun, "serviceDetails": details}
+		if top != nil {
+			body["port"] = top
 		}
+		if nested != nil {
+			details["port"] = nested
+		}
+		return c.rest(http.MethodPost, "/v1/services", body)
 	}
-	before := state()
-	for _, port := range []int32{18012, 18013, 19099, 8080} {
-		name := fmt.Sprintf("new-web-%d", port)
-		createOutcomes := []contractOutcome{
-			c.rest(http.MethodPost, "/v1/services?dryRun=true", map[string]any{
-				"type": "web_service", "name": name, "ownerId": workspace, "repo": repo, "branch": "main", "port": port,
-				"serviceDetails": map[string]any{"runtime": "node", "plan": "free",
-					"envSpecificDetails": map[string]any{"buildCommand": "true", "startCommand": "true"}},
-			}),
-			c.gql(fmt.Sprintf(`mutation { createService(ownerId:%q, name:%q, type:"web_service", repo:%q, branch:"main",
-				runtime:"node", plan:"free", buildCommand:"true", startCommand:"true", port:%d, dryRun:true) { id } }`,
-				workspace, name, repo, port), nil),
-			c.tool("create_web_service", map[string]any{
+	creates := func(name string, dryRun bool, port int32) map[string]contractOutcome {
+		return map[string]contractOutcome{
+			"REST port":                restCreate(name, dryRun, port, nil),
+			"REST serviceDetails.port": restCreate(name, dryRun, nil, port),
+			"GraphQL": c.gql(fmt.Sprintf(`mutation { createService(ownerId:%q, name:%q, type:"web_service", repo:%q, branch:"main",
+				runtime:"node", plan:"free", buildCommand:"true", startCommand:"true", port:%d, dryRun:%t) { id } }`,
+				workspace, name, repo, port, dryRun), nil),
+			"MCP": c.tool("create_web_service", map[string]any{
 				"name": name, "runtime": "node", "plan": "free", "repo": repo, "branch": "main",
-				"buildCommand": "true", "startCommand": "true", "port": port, "dryRun": true,
+				"buildCommand": "true", "startCommand": "true", "port": port, "dryRun": dryRun,
 			}),
 		}
-		patch := map[string]any{"serviceDetails": map[string]any{"port": port}}
-		dryRuns := []contractOutcome{
-			c.rest(http.MethodPatch, patchPath+"?dryRun=true", patch),
-			c.tool("update_service", map[string]any{"serviceId": appID, "port": port, "dryRun": true}),
-		}
-		if port == 8080 {
-			for _, got := range append(createOutcomes, dryRuns...) {
-				c.mustWrite("usable port dry run", got)
-			}
-			continue
-		}
-		updates := []contractOutcome{
-			c.rest(http.MethodPatch, patchPath, patch),
-			c.gql(fmt.Sprintf(`mutation { setPort(id:%q, port:%d) { id } }`, appID, port), nil),
-			c.tool("update_service", map[string]any{"serviceId": appID, "port": port}),
-		}
-		for _, got := range append(append(createOutcomes, dryRuns...), updates...) {
-			reject(got, fmt.Sprintf("port %d is reserved", port))
+	}
+	updates := func(port int32) map[string]contractOutcome {
+		nested := map[string]any{"serviceDetails": map[string]any{"port": port}}
+		return map[string]contractOutcome{
+			"REST PATCH dry run":            c.rest(http.MethodPatch, patchPath+"?dryRun=true", nested),
+			"REST PATCH serviceDetails":     c.rest(http.MethodPatch, patchPath, nested),
+			"REST PATCH top level":          c.rest(http.MethodPatch, patchPath, map[string]any{"port": port}),
+			"GraphQL setPort":               c.gql(fmt.Sprintf(`mutation { setPort(id:%q, port:%d) { id } }`, appID, port), nil),
+			"MCP update_service":            c.tool("update_service", map[string]any{"serviceId": appID, "port": port}),
+			"MCP update_service as dry run": c.tool("update_service", map[string]any{"serviceId": appID, "port": port, "dryRun": true}),
 		}
 	}
-	var services appv1alpha1.AppList
-	if err := cl.List(t.Context(), &services); err != nil {
+	const message = "a service has no port setting, as on Render: set its PORT environment variable to the port it listens on"
+	reject := func(outcomes map[string]contractOutcome) {
+		t.Helper()
+		for name, got := range outcomes {
+			// REST carries no code of bex's own on Render's operations
+			// (core.FilterErrorCodes, w8/411); MCP puts it in the text.
+			coded := strings.HasPrefix(name, "REST") || strings.Contains(got.code+got.detail, "SERVICE_PORT_UNSUPPORTED")
+			if !got.refused || !coded || !strings.Contains(got.detail, message) {
+				t.Errorf("%s = %+v, want the port refusal", name, got)
+			}
+		}
+	}
+	unwritten := func(before appv1alpha1.App) {
+		t.Helper()
+		var services appv1alpha1.AppList
+		if err := cl.List(t.Context(), &services); err != nil {
+			t.Fatal(err)
+		}
+		if after := state(); len(services.Items) != 1 || after.ResourceVersion != before.ResourceVersion {
+			t.Fatal("a refused, echoed or dry-run port request changed persisted services")
+		}
+	}
+
+	before := state()
+	for _, port := range []int32{18013, 8080, 80} {
+		reject(creates(fmt.Sprintf("new-web-%d", port), true, port))
+		reject(creates(fmt.Sprintf("new-web-%d", port), false, port))
+		reject(updates(port))
+	}
+	// The default is refused too, except where a read sent back as a create
+	// carries it.
+	reject(map[string]contractOutcome{"REST create, top-level default": restCreate("new-web", true, appv1alpha1.DefaultPort, nil)})
+	c.mustWrite("a read's serviceDetails.port in a create", restCreate("new-web", true, nil, appv1alpha1.DefaultPort))
+	for name, got := range updates(18012) {
+		c.mustWrite(name+" of the current port", got)
+	}
+	unwritten(before)
+
+	// The stored reserved port blocks an export until PORT names another.
+	for _, got := range export() {
+		if !got.refused || !strings.Contains(got.detail, "web") || !strings.Contains(got.detail, "has configured port 18012") ||
+			!strings.Contains(got.detail, "set its PORT environment variable") {
+			t.Fatalf("export = %+v, want a refusal naming the service and PORT", got)
+		}
+	}
+	withPort := state()
+	withPort.Spec.Env = []appv1alpha1.EnvVar{{Name: "PORT", Value: "8080"}}
+	if err := cl.Update(t.Context(), &withPort); err != nil {
 		t.Fatal(err)
 	}
-	after := state()
-	if len(services.Items) != 1 || after.ResourceVersion != before.ResourceVersion || after.Spec.Port != before.Spec.Port {
-		t.Fatal("a refused or dry-run port request changed persisted services")
-	}
-	c.mustWrite("dashboard port correction", c.gql(fmt.Sprintf(`mutation { setPort(id:%q, port:8080) { id } }`, appID), nil))
-	if got := state().Spec.Port; got != 8080 {
-		t.Fatalf("saved port = %d, want 8080", got)
-	}
 	for _, got := range export() {
-		c.mustWrite("Blueprint export after correction", got)
+		c.mustWrite("Blueprint export once PORT is set", got)
+	}
+
+	c.mustWrite("clear", c.gql(fmt.Sprintf(`mutation { setPort(id:%q, port:0) { id } }`, appID), nil))
+	if got := state().Spec.Port; got != appv1alpha1.DefaultPort {
+		t.Fatalf("cleared port = %d, want the default", got)
 	}
 }

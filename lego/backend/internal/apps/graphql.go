@@ -371,7 +371,7 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// services (empty otherwise) — the dashboard's Service Address / Connect
 		// data source; a bex extension (docs/ADR041-service-addresses.md D4).
 		"internalAddress": gqlutil.StrField(func(a AppView) any { return a.InternalAddress }),
-		// See AppView.Port — readable because it is settable (w4/m121).
+		// See AppView.Port.
 		"port": gqlutil.IntField(func(a AppView) any { return a.Port }),
 		// See AppView.ConfiguredPort.
 		"configuredPort": gqlutil.IntField(func(a AppView) any { return a.ConfiguredPort }),
@@ -976,6 +976,9 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	if err != nil {
 		return CreateRequest{}, err
 	}
+	if err := checkCreatePort(int32(gqlutil.Int(args, "port"))); err != nil {
+		return CreateRequest{}, err
+	}
 	svcType := gqlutil.Str(args, "type")
 	docker := dockerDetails{
 		runtime:       gqlutil.Str(args, "runtime"),
@@ -1027,7 +1030,6 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 		AutoDeploy:              autoDeploy,
 		AutoDeployChecksPass:    checksPass,
 		NotifyOnFail:            gqlutil.Str(args, "notifyOnFail"),
-		Port:                    int32(gqlutil.Int(args, "port")),
 		Replicas:                replicas,
 		Env:                     env,
 		SecretFiles:             gqlSecretFileInputs(args, "secretFiles"),
@@ -2008,8 +2010,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				// notifyOnFail is Render's per-service deploy-failure notification
 				// override (default | notify | ignore); omitted => "default".
 				"notifyOnFail": gqlutil.Arg(graphql.String),
-				"port":         gqlutil.Arg(graphql.Int),
-				"replicas":     gqlutil.Arg(graphql.Int),
+				// port is refused; PORT sets it (w1/m1203).
+				"port": &graphql.ArgumentConfig{
+					Type:        graphql.Int,
+					Description: "Deprecated: " + portDeprecation,
+				},
+				"replicas": gqlutil.Arg(graphql.Int),
 				// envVars sets literal (non-secret) environment variables at create time
 				// (Render parity, w5/m19): REST/MCP parity — those surfaces accepted
 				// envVars at create since w2/m2; GraphQL now reaches the same shape.
@@ -2465,13 +2471,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return s.SetMaxShutdownDelay(p.Context, p.Args["id"].(string), int32(p.Args["seconds"].(int)))
 			},
 		},
-		// setPort changes the port the container listens on (w4/m121), unless
-		// the service sets its own PORT variable, which wins as on Render
-		// (w5/m149). Web and private services only; the verb refuses the types
-		// that have no listener. Port 0 returns a service whose image supplies
-		// its ports to the image's port (w4/m323).
+		// setPort set the port the container listens on. Deprecated: PORT sets
+		// it, and any port but the service's own or 0 gets the 400 REST and MCP
+		// give (portChange, w1/m1203).
 		"setPort": &graphql.Field{
-			Type: serviceGQLType,
+			Type:              serviceGQLType,
+			DeprecationReason: portDeprecation,
 			Args: graphql.FieldConfigArgument{
 				"id":   gqlutil.ReqArg(graphql.String),
 				"port": gqlutil.ReqArg(graphql.Int),

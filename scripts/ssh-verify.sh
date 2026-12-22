@@ -134,14 +134,14 @@ else
   # disposable fixture, or supply BEX_SSH_VERIFY_SERVICE to reuse an existing one.
   : "${BEX_SSH_VERIFY_OWNER_ID:?set BEX_SSH_VERIFY_OWNER_ID to the fixture workspace, or set BEX_SSH_VERIFY_SERVICE to reuse an existing service}"
   create_payload="$(jq -n --arg name "$service_name" --arg owner "$BEX_SSH_VERIFY_OWNER_ID" '{
-    type:"web_service", name:$name, ownerId:$owner, image:{imagePath:"busybox:1.36.1", ownerId:$owner}, port:8080,
+    type:"web_service", name:$name, ownerId:$owner, image:{imagePath:"busybox:1.36.1", ownerId:$owner},
     serviceDetails:{
       plan:"starter",numInstances:2,healthCheckPath:"/",runtime:"image",
       envSpecificDetails:{startCommand:"mkdir -p /tmp/site && printf ok >/tmp/site/index.html && exec httpd -f -p 8080 -h /tmp/site"}
     },
     envVars:[
       {key:"BEX_SSH_SMOKE_VALUE",value:"w2-m39-runtime"},
-      {key:"WHOAMI_PORT_NUMBER",value:"8080"}
+      {key:"PORT",value:"8080"}
     ]
   }')"
   created_service="$(api_json POST /v1/services "$create_payload")"

@@ -455,8 +455,8 @@ func TestServicePatchHoldsEveryReleaseField(t *testing.T) {
 			func(s appv1alpha1.AppSpec) bool { return s.RootDir == "services/api" }},
 		{"dockerfilePath", docker(), ServicePatch{DockerfilePath: str("./build/Dockerfile")},
 			func(s appv1alpha1.AppSpec) bool { return s.DockerfilePath != "" }},
-		{"port", image(), ServicePatch{Port: i32(9000)},
-			func(s appv1alpha1.AppSpec) bool { return s.Port == 9000 }},
+		{"port", storedPort(image(), 9000), ServicePatch{Port: i32(0)},
+			func(s appv1alpha1.AppSpec) bool { return s.Port == appv1alpha1.DefaultPort }},
 		// render.com/docs/compute-plans: "The Update service endpoint does
 		// not trigger a new deploy" (w6/m609).
 		{"plan", image(), ServicePatch{Plan: str("standard")},

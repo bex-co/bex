@@ -40,7 +40,7 @@ Before configuring or troubleshooting private connectivity or additional ports, 
 ## Port Binding
 
 - Listen on **`0.0.0.0`** (all interfaces). Binding only to **`localhost`** or **`127.0.0.1`** prevents bex’s proxy from reaching your app.
-- Use the **`PORT`** environment variable for the HTTP listen port. bex sets it for you; the **default is often `10000`** and you can change the configured value in the service **Settings** in the Dashboard.
+- Use the **`PORT`** environment variable for the HTTP listen port. bex sets it to **`10000`** by default; to serve on another port, set a `PORT` environment variable on the service. A service has no separate port setting: the API and the MCP tools refuse a `port` field, as Render's API has none.
 - **Reserved ports** (do **not** bind your application to these for normal traffic): **`18012`**, **`18013`**, **`19099`**.
 
 ### Multi-port Web Services

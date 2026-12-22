@@ -761,11 +761,8 @@ type AppView struct {
 	// injects as PORT and targets with the Service, the Ingress backend and the
 	// health probe. Addressable types only (web/private); zero otherwise.
 	//
-	// A bex extension, like InternalAddress — Render has no port FIELD, it
-	// detects the bound port. It is readable because it is settable
-	// (w4/m121): before that the number existed only as the suffix of
-	// internalAddress, so a caller who had just set a port at create could not
-	// read it back, and GraphQL answered `Cannot query field "port"`.
+	// A bex extension, like InternalAddress: Render has no port field. It is
+	// read-only (w1/m1203): the service's PORT variable sets it.
 	Port int32 `json:"port,omitempty"`
 	// OpenPorts is Render's serviceDetails.openPorts (`serverPort[]`, required
 	// on web and private services): the TCP ports the stable hostnames serve.
@@ -776,7 +773,7 @@ type AppView struct {
 	// ImagePorts reports a service whose port set comes from its image
 	// (spec.HasImagePorts: an image-port private service, or a web service
 	// created without a port since w4/m243). A bex extension: the dashboard
-	// reads it to describe the Port setting (w4/m243 t010).
+	// reads it to describe the port (w4/m243 t010).
 	ImagePorts bool `json:"imagePorts,omitempty"`
 	// ConfiguredPort is the port the Settings row shows: an image-port
 	// service's configured primary (App.ConfiguredImagePort), else Port. Port
@@ -4832,9 +4829,8 @@ func optionalInstanceCount(field string, n *int32) (int32, error) {
 // a Blueprint create or source switch replace it with the repository's real
 // default branch when its Git host reports one (w8/m76, w8/m80, w8/343).
 func normalizeCreateDefaults(req CreateRequest) (port, replicas int32, branch string, autoDeploy bool, err error) {
-	// 0 is "unset" here (the default applies below); anything else must be a
-	// port the container can actually bind — the same rule SetPort enforces, so
-	// create cannot accept a configuration update would refuse.
+	// 0 is "unset" here (the default applies below). Only bex's own creates
+	// name a port (checkCreatePort); it must be one the container can bind.
 	if req.Port != 0 {
 		if err := validateServicePort(req.Port); err != nil {
 			return 0, 0, "", false, err
@@ -7080,46 +7076,36 @@ func (s *Service) SetMaxShutdownDelay(ctx context.Context, name string, seconds 
 	})
 }
 
-// SetPort changes the port the container listens on (spec.port), which the
-// operator injects as PORT and targets with the Service, the Ingress backend
-// and the health probe.
+// SetPort clears a port stored before w1/m1203 (port 0), and accepts the port
+// the service already has as a no-op; any other port is refused, because PORT
+// sets it, as on Render (portChange). Like SetIdleTTL, it survives only so a
+// client that echoes the value it read keeps working. A stored port stays on
+// spec.port, where the operator injects it as PORT and targets it with the
+// Service, the Ingress backend and the health probe.
 //
-// It exists because the port was CREATE-ONLY on every surface (w4/m121): 23
-// Set… mutators and no SetPort, no `port` on the PATCH body, and nothing in the
-// dashboard that reads or writes one. Meanwhile bex refuses a user-supplied
-// PORT env var with "bex sets it from the service port; change the service port
-// instead" — a sentence that, until this verb, named a setting nobody could
-// change. An off-the-shelf image binding anything other than 3000 was therefore
-// hostable through the API and not through the product.
+// Only an internally-addressable type has a port: web_service (the empty-type
+// default included) and private_service.
 //
-// Only an internally-addressable type has a port to change: web_service
-// (including the empty-type default) and private_service. A worker or cron job
-// has no listener, and a static site is served by the shared static-server on
-// its own port — for those, a port is meaningless rather than merely unused, so
-// this refuses instead of writing a field the operator will ignore.
-//
-// restartedAt is bumped: the port is release identity. Changing it must roll the
-// pods, or the running container keeps the old PORT while the Service, Ingress
-// and probe have already moved to the new one — which is exactly the split-brain
-// this verb exists to make impossible.
+// restartedAt is bumped: the port is release identity. Clearing it must roll
+// the pods, or the running container keeps the old PORT while the Service,
+// Ingress and probe have already moved.
 func (s *Service) SetPort(ctx context.Context, name string, port int32) (AppView, error) {
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	port, mode, err := portChange(a, port)
+	next, mode, changed, err := portChange(a, port)
 	if err != nil {
 		return AppView{}, err
 	}
-	// The port the service already has changes nothing, so it writes and
-	// deploys nothing (w34-routine/130).
-	if portUnchanged(a.Spec, port, mode) {
+	// Nothing to change writes and deploys nothing (w34-routine/130).
+	if !changed {
 		return s.view(a), nil
 	}
 	result, err := s.writeThroughStoreFetched(ctx, a, func(ctx context.Context, id string) error {
-		return s.Store.SetAppPort(ctx, id, port, mode)
+		return s.Store.SetAppPort(ctx, id, next, mode)
 	}, func(a *appv1alpha1.App) {
-		a.Spec.Port, a.Spec.PortMode = port, mode
+		a.Spec.Port, a.Spec.PortMode = next, mode
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
 	})
 	if err != nil {
@@ -7171,10 +7157,9 @@ func settingsPort(app *appv1alpha1.App) int32 {
 	return app.SavedPort()
 }
 
-// validateServicePort is the configured-port check every surface shares, so a
-// create and an update can never disagree about what is acceptable. An update's
-// 0 reaches it only for a service whose image does not supply its ports
-// (portChange), where it is a port that cannot be bound, not an omission.
+// validateServicePort checks a port about to be stored: PgHero's, and one a
+// service carries from a native runtime to an image (imagePortModeFor). No
+// client sends one (portChange).
 //
 // Ports below 1024 are accepted, as on Render: containerd 2.x's CRI default
 // sets net.ipv4.ip_unprivileged_port_start=0 inside every pod, so a process
@@ -7185,7 +7170,7 @@ func validateServicePort(port int32) error {
 		return fmt.Errorf("%w: port must be 1-65535", core.ErrBadRequest)
 	}
 	if appv1alpha1.IsReservedImagePort(port) {
-		return fmt.Errorf("%w: port %d is reserved; choose a different port", core.ErrBadRequest, port)
+		return fmt.Errorf("%w: port %d is reserved; clear it by sending port 0, then set the PORT environment variable to a different port", core.ErrBadRequest, port)
 	}
 	return nil
 }

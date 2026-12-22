@@ -111,7 +111,7 @@ func TestBlueprintPortReferencesFollowAnEditedTargetPort(t *testing.T) {
 				}
 			}
 			st.deployCalls = nil
-			if _, err := service.SetPort(ctx, "api", 8080); err != nil {
+			if err := cl.Update(ctx, storedPort(getApp(t, cl, "api"), 8080)); err != nil {
 				t.Fatal(err)
 			}
 			if got := getApp(t, cl, "api").InternalAddress(); got != slug+":8080" {
@@ -212,14 +212,14 @@ services:
 	if left, right := peers(); left != rightSlug+":10000" || right != leftSlug+":10000" {
 		t.Fatalf("first apply: left.PEER=%q right.PEER=%q", left, right)
 	}
-	if _, err := service.SetPort(ctx, "right", 8080); err != nil {
+	if err := client.Update(ctx, storedPort(getApp(t, client, "right"), 8080)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
 		t.Fatal(err)
 	}
 	if left, right := peers(); left != rightSlug+":8080" || right != leftSlug+":10000" {
-		t.Fatalf("after right's SetPort: left.PEER=%q right.PEER=%q", left, right)
+		t.Fatalf("after right's port changed: left.PEER=%q right.PEER=%q", left, right)
 	}
 }
 

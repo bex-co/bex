@@ -107,9 +107,8 @@ type ServicePatch struct {
 	// DockerContext is Render's dockerDetailsPATCH.dockerContext, relative to
 	// rootDir (w8/m128).
 	DockerContext *string
-	// Port is the listening port (w4/m121). Before it, the port was
-	// create-only on every surface, so bex's own PORT refusal — "change the
-	// service port instead" — named a setting no caller could reach.
+	// Port accepts only the port the service has, or 0 to clear a stored one;
+	// PORT sets it (portChange, w1/m1203).
 	Port         *int32
 	NotifyOnFail *string
 	// NotificationsToSend and PreviewNotificationsEnabled: MCP-only on the
@@ -558,7 +557,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"Port"},
 		present: func(p ServicePatch) bool { return p.Port != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			port, mode, err := portChange(probe, *p.Port)
+			port, mode, _, err := portChange(probe, *p.Port)
 			if err != nil {
 				return err
 			}

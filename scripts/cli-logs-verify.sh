@@ -163,7 +163,8 @@ owner_id="${BEX_LOGS_VERIFY_WORKSPACE_ID:-}"
   fail "no workspace: set BEX_LOGS_VERIFY_WORKSPACE_ID"
 create_payload="$(jq -n --arg name "$service_name" --arg start "$start_command" --arg plan "$fixture_plan" \
   --arg owner "$owner_id" '{
-  type:"web_service", name:$name, ownerId:$owner, image:{imagePath:"busybox:1.36.1",ownerId:""}, port:8080,
+  type:"web_service", name:$name, ownerId:$owner, image:{imagePath:"busybox:1.36.1",ownerId:""},
+  envVars:[{key:"PORT",value:"8080"}],
   serviceDetails:{
     plan:$plan, numInstances:1, healthCheckPath:"/", runtime:"image",
     envSpecificDetails:{startCommand:$start}

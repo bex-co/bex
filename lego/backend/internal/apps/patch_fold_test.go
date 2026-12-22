@@ -90,7 +90,7 @@ func TestServicePatchFoldsMatchTheirVerbs(t *testing.T) {
 		{"commands", repo, ServicePatch{BuildCommand: str(" make "), StartCommand: str(" ./serve ")}},
 		{"dockerfile path", docker, ServicePatch{DockerfilePath: str("docker/Dockerfile")}},
 		{"docker context", docker, ServicePatch{DockerContext: str("ctx")}},
-		{"port", repo, ServicePatch{Port: i32(9090)}},
+		{"port", func() *appv1alpha1.App { return storedPort(repo(), 9090) }, ServicePatch{Port: i32(0)}},
 		{"notify on fail", repo, ServicePatch{NotifyOnFail: str("ignore")}},
 		{"notifications to send", repo, ServicePatch{NotificationsToSend: str("none")}},
 		{"preview notifications", repo, ServicePatch{PreviewNotificationsEnabled: str("false")}},

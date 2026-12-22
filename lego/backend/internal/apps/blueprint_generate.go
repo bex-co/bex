@@ -428,11 +428,6 @@ func generateEnvGroupEntry(eg exportedEnvGroup) map[string]any {
 
 func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
 	svcType := effectiveType(a.Spec.Type)
-	if a.Spec.InternallyAddressable() && appv1alpha1.IsReservedImagePort(a.Spec.Port) {
-		return nil, core.NewBadRequestError("BLUEPRINT_GENERATE_RESERVED_PORT",
-			fmt.Sprintf("service %q has configured port %d, which is reserved; change the service port before exporting it", core.DisplayedAppName(a), a.Spec.Port),
-			map[string]any{"resourceId": core.AppPublicID(a), "port": a.Spec.Port})
-	}
 	entry := map[string]any{
 		// The manifest-facing PUBLIC name, never the tenant-prefixed CR object
 		// name: a store-managed App's a.Name is CRName(tenant, name), which
@@ -579,7 +574,11 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if err != nil {
 		return nil, err
 	}
-	if portEnv := generatedPortEnv(a, envVars); portEnv != nil {
+	portEnv, err := generatedPortEnv(a, envVars, selectedGroups)
+	if err != nil {
+		return nil, err
+	}
+	if portEnv != nil {
 		envVars = append(envVars, portEnv)
 	}
 	if len(envVars) > 0 {
@@ -867,32 +866,44 @@ func (s *Service) exportedDomains(ctx context.Context, a *appv1alpha1.App) ([]st
 	return out, nil
 }
 
-// generatedPortEnv is the PORT a generated manifest names for a service
-// listening on a non-default port (w4/411): a create derives its port from
-// PORT (provisionalEnvPort, a sync: false answer included), so without one the
-// copy falls back to 10000 while its process listens elsewhere. It carries no
-// value, as no generated variable does (w4/m741): a create from the file asks
-// for it. A PORT the service already carries exports as every variable does;
-// image-port services take their ports from the image and emit nothing.
-func generatedPortEnv(a *appv1alpha1.App, envVars []map[string]any) map[string]any {
+// generatedPortEnv is the PORT a generated manifest names for a service that
+// keeps a stored port (w4/411): render.yaml has no port, so without one the
+// copy serves on its image's port or on 10000 instead. It carries no value, as
+// no generated variable does (w4/m741): a create from the file asks for it. A
+// PORT the service or a linked group already sets exports as every variable
+// does, and decides the port, so a stored reserved port is refused only
+// without one.
+func generatedPortEnv(a *appv1alpha1.App, envVars []map[string]any, groups map[string]exportedEnvGroup) (map[string]any, error) {
 	switch effectiveType(a.Spec.Type) {
 	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
 	default:
-		return nil
+		return nil, nil
 	}
-	if a.Spec.UsesImagePorts() {
-		return nil
+	if !hasStoredPort(a.Spec) || namesPORT(envVars, groups) {
+		return nil, nil
 	}
-	port := a.ServingPort()
-	if port <= 0 || port == appv1alpha1.DefaultPort {
-		return nil
+	if a.Spec.InternallyAddressable() && appv1alpha1.IsReservedImagePort(a.Spec.Port) {
+		return nil, core.NewBadRequestError("BLUEPRINT_GENERATE_RESERVED_PORT",
+			fmt.Sprintf("service %q has configured port %d, which is reserved; set its PORT environment variable to the port it listens on before exporting it", core.DisplayedAppName(a), a.Spec.Port),
+			map[string]any{"resourceId": core.AppPublicID(a), "port": a.Spec.Port})
 	}
-	for _, entry := range envVars {
+	return map[string]any{"key": "PORT", "sync": false}, nil
+}
+
+// namesPORT reports whether exported env vars set PORT, by key or through a
+// fromGroup link to one of groups.
+func namesPORT(envVars []map[string]any, groups map[string]exportedEnvGroup) bool {
+	return slices.ContainsFunc(envVars, func(entry map[string]any) bool {
 		if entry["key"] == "PORT" {
-			return nil
+			return true
 		}
-	}
-	return map[string]any{"key": "PORT", "sync": false}
+		for _, group := range groups {
+			if entry["fromGroup"] == group.name && slices.Contains(group.keys, "PORT") {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // blueprintDomainList flattens a spec's two host fields into the one list a

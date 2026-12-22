@@ -307,15 +307,15 @@ func TestPrivateServiceURLIsItsInternalAddressOnEveryOperation(t *testing.T) {
 		Service read `json:"service"`
 	}
 	if err := json.Unmarshal(serve(http.MethodPost, "/v1/services",
-		`{"type":"private_service","name":"pserv","port":8080,"image":{"imagePath":"nginx:1"}}`, http.StatusCreated), &created); err != nil {
+		`{"type":"private_service","name":"pserv","envVars":[{"key":"PORT","value":"8080"}],"image":{"imagePath":"nginx:1"}}`, http.StatusCreated), &created); err != nil {
 		t.Fatal(err)
 	}
-	// Before the operator reads its image, the configured port is already
-	// the primary that read keeps (w9/104).
+	// Before the operator reads its image, PORT already names the primary
+	// that read keeps (w9/104).
 	check("create", created.Service)
 	id := created.Service.ID
 
-	// The operator's image read publishes the configured port.
+	// The operator's image read publishes the port PORT names.
 	app := getApp(t, cl, "pserv")
 	app.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Image: "nginx:1", Revision: "r1", PrimaryPort: 8080, Ports: []int32{8080}}
 	if err := cl.Update(context.Background(), app); err != nil {

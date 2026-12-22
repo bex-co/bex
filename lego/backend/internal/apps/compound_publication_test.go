@@ -184,11 +184,16 @@ func TestSingleFieldClearKeepsTheOtherSetting(t *testing.T) {
 // publish its own partial configuration again.
 func TestWideCompoundPatchIsOneAppWrite(t *testing.T) {
 	st := &recordingStore{}
-	svc, cl := newService(st, preDeployApp())
+	seed := func() *appv1alpha1.App {
+		a := preDeployApp()
+		a.Spec.Port = 9000 // stored before w1/m1203; the patch clears it
+		return a
+	}
+	svc, cl := newService(st, seed())
 	writes := observeAppWrites(svc, cl)
 	display, root, health, pre := "Web", "services/api", "/livez", "printf marker-new"
 	build, start, notify := "go build -o app ./cmd", "./app --serve", "notify"
-	delay, port := int32(45), int32(9000)
+	delay, port := int32(45), int32(0)
 	autoDeploy := false
 	allow := []core.IPAllowListEntry{{CIDRBlock: "203.0.113.0/24", Description: "office"}}
 	view, err := svc.ApplyServicePatch(context.Background(), "web", ServicePatch{
@@ -199,13 +204,13 @@ func TestWideCompoundPatchIsOneAppWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyServicePatch: %v", err)
 	}
-	stored := writes.specChanges(preDeployApp())
+	stored := writes.specChanges(seed())
 	if len(stored) != 1 {
 		t.Fatalf("an eleven-field patch stored %d spec changes, want exactly 1", len(stored))
 	}
 	got := stored[0].Spec
 	if got.DisplayName != display || got.RootDir != root || got.AutoDeploy || got.HealthCheckPath != health ||
-		got.PreDeployCommand != pre || got.BuildCommand != build || got.StartCommand != start || got.Port != port ||
+		got.PreDeployCommand != pre || got.BuildCommand != build || got.StartCommand != start || got.Port != appv1alpha1.DefaultPort ||
 		got.MaxShutdownDelaySeconds == nil || *got.MaxShutdownDelaySeconds != delay || len(got.IPAllowListEntries) != 1 {
 		t.Fatalf("published spec = %+v, want every requested field", got)
 	}
@@ -464,17 +469,22 @@ func (portFailingStore) SetAppPort(context.Context, string, int32, string) error
 // write — and the request answers the failure (w4/123's truthful partial).
 func TestFailurePartwayStillPublishesTheRowsBeforeIt(t *testing.T) {
 	st := &recordingStore{}
-	svc, cl := newService(portFailingStore{st}, preDeployApp())
+	seed := func() *appv1alpha1.App {
+		a := preDeployApp()
+		a.Spec.Port = 9000
+		return a
+	}
+	svc, cl := newService(portFailingStore{st}, seed())
 	writes := observeAppWrites(svc, cl)
-	empty, port := "", int32(9000)
+	empty, port := "", int32(0)
 	_, err := svc.ApplyServicePatch(context.Background(), "web", ServicePatch{
 		HealthCheckPath: &empty, PreDeployCommand: &empty, Port: &port,
 	})
 	if err == nil {
 		t.Fatal("a failed port row answered success")
 	}
-	stored := writes.specChanges(preDeployApp())
-	if len(stored) != 1 || stored[0].Spec.HealthCheckPath != "" || stored[0].Spec.PreDeployCommand != "" || stored[0].Spec.Port == port {
+	stored := writes.specChanges(seed())
+	if len(stored) != 1 || stored[0].Spec.HealthCheckPath != "" || stored[0].Spec.PreDeployCommand != "" || stored[0].Spec.Port != 9000 {
 		t.Fatalf("stored spec changes = %+v, want one carrying both clears and not the failed port", stored)
 	}
 	assertHeldForNextDeploy(t, &stored[0], "5")

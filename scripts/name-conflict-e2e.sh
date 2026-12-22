@@ -235,7 +235,7 @@ gql() { # TOKEN QUERY -> LAST_BODY
 # validates the request against that schema — omitting it is a 400 at
 # /image/ownerId, not a name-conflict signal. Same shape as the pinned-CLI
 # fixtures in lego/backend/internal/apps/cli_compat_test.go.
-svc_body() { printf '{"name":"%s","ownerId":"%s","image":{"imagePath":"traefik/whoami","ownerId":""},"port":80}' "$1" "$2"; }
+svc_body() { printf '{"name":"%s","ownerId":"%s","image":{"imagePath":"traefik/whoami","ownerId":""},"envVars":[{"key":"PORT","value":"80"}]}' "$1" "$2"; }
 
 # --- 1. Workspace A creates beancount-cms -> 201, bare slug ------------------
 echo "==> [1] workspace A creates $SVC_NAME"
@@ -254,7 +254,7 @@ echo "$LAST_BODY" | grep -qi 'already in use' || fail "[2a] REST 409 body not 'a
 pass "[2a] REST duplicate -> 409: $(echo "$LAST_BODY" | jq -rc '.error // .')"
 
 echo "==> [2b] workspace A duplicate over GraphQL -> error"
-gql "$TOKEN_A" "mutation { createService(name: \"$SVC_NAME\", image: \"traefik/whoami\", port: 80) { id } }"
+gql "$TOKEN_A" "mutation { createService(name: \"$SVC_NAME\", image: \"traefik/whoami\") { id } }"
 GQL_ERR="$(echo "$LAST_BODY" | jq -rc '.errors[0].message // empty')"
 [ -n "$GQL_ERR" ] || fail "[2b] GraphQL duplicate: no error returned (body: $LAST_BODY)"
 echo "$GQL_ERR" | grep -qi 'already in use' || fail "[2b] GraphQL error not 'already in use'-shaped: $GQL_ERR"
@@ -311,7 +311,7 @@ func main() {
 		// duplicate-name check this leg is about. "docker" + empty commands is
 		// the image shape; the commands are ignored for that runtime.
 		Arguments: map[string]any{
-			"name": name, "image": "traefik/whoami", "port": 80,
+			"name": name, "image": "traefik/whoami",
 			"runtime": "docker", "buildCommand": "", "startCommand": "",
 		},
 	})

@@ -213,11 +213,11 @@ func TestRefusedConfigWritesLeaveNoTraceInTheFeed(t *testing.T) {
 			return err
 		},
 	}, {
-		name:  "an out-of-range port",
+		name:  "a new port",
 		verb:  core.AuditVerbSetPort,
 		setup: func() *appv1alpha1.App { return sampleApp("web") },
 		call: func(s *Service) error {
-			_, err := s.SetPort(context.Background(), "web", 0)
+			_, err := s.SetPort(context.Background(), "web", 8080)
 			return err
 		},
 	}, {
@@ -284,10 +284,10 @@ func TestAcceptedConfigWritesStillRecordExactlyOne(t *testing.T) {
 		verb string
 		call func(*Service) error
 	}{{
-		name: "set port",
+		name: "clear a stored port",
 		verb: core.AuditVerbSetPort,
 		call: func(s *Service) error {
-			_, err := s.SetPort(context.Background(), "web", 8080)
+			_, err := s.SetPort(context.Background(), "web", 0)
 			return err
 		},
 	}, {
@@ -308,7 +308,7 @@ func TestAcceptedConfigWritesStillRecordExactlyOne(t *testing.T) {
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &captureAuditSink{}
-			cl := fakeClient(sampleApp("web"))
+			cl := fakeClient(storedPort(sampleApp("web"), 3000))
 			svc := &Service{Base: &core.Base{Client: cl, Namespace: "default", Audit: sink}}
 
 			if err := tc.call(svc); err != nil {

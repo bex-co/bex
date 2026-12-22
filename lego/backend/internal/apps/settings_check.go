@@ -599,69 +599,81 @@ func checkPublishPath(a *appv1alpha1.App, name, publishPath string) error {
 	return validatePublishPath(publishPath)
 }
 
-func checkPort(a *appv1alpha1.App, port int32) error {
-	if !a.Spec.InternallyAddressable() {
-		return fmt.Errorf("%w: port only applies to a web_service or private_service; %q has no listening port",
-			core.ErrBadRequest, effectiveType(a.Spec.Type))
-	}
-	return validateServicePort(port)
+// portUnsupportedMessage is the one refusal REST, GraphQL and MCP give a port,
+// on create, update and dry run (w1/m1203). Render's API and render.yaml have
+// no port field: "The default value of PORT is 10000 for all Render web
+// services. You can override this value by setting the environment variable"
+// (render.com/docs/web-services).
+const portUnsupportedMessage = "a service has no port setting, as on Render: set its PORT environment variable to the port it listens on"
+
+// portDeprecation marks GraphQL createService's port argument and setPort,
+// which stay in the schema so an old client reads portUnsupportedMessage
+// instead of a schema error.
+const portDeprecation = "A service has no port setting, as on Render: set its PORT environment variable. createService refuses a port, and setPort accepts only the port the service already has, or 0 to clear one set before."
+
+func errPortUnsupported() error {
+	return core.NewBadRequestError("SERVICE_PORT_UNSUPPORTED", portUnsupportedMessage, map[string]any{"field": "port"})
 }
 
-// portChange resolves a requested port into the stored port and port mode.
-// A port of 0 clears the configured port of a service whose image supplies
-// its ports, so it serves the image's port again, as a create with no port
-// does: the fix the rollout stall reason names (w4/m323). Any other service
-// keeps refusing 0.
-func portChange(a *appv1alpha1.App, port int32) (int32, string, error) {
-	if port == 0 {
-		mode, ok := imagePortMode(a.Spec)
-		if !ok {
-			return 0, "", fmt.Errorf("%w: port must be 1-65535; only a service whose image supplies its ports can clear it to use the image's port", core.ErrBadRequest)
-		}
-		return appv1alpha1.DefaultPort, mode, nil
+// checkCreatePort refuses a port in a client's create. 0 asks for nothing, as
+// an omitted port does. The create transports call it, not Create, which bex's
+// own PgHero reaches with a port (postgres_admin_apps.go).
+func checkCreatePort(port int32) error {
+	if port != 0 {
+		return errPortUnsupported()
 	}
-	if err := checkPort(a, port); err != nil {
-		return 0, "", err
-	}
-	return port, configuredPortMode(a.Spec), nil
+	return nil
 }
 
-// portUnchanged reports a resolved port change (portChange) that leaves spec
-// as it is: the same mode, with the port the service listens on, or with no
-// configured port at all, as when clearing an image-port service's port that
-// is not set.
-func portUnchanged(spec appv1alpha1.AppSpec, port int32, mode string) bool {
-	if mode != spec.PortMode {
-		return false
+// portChange resolves a requested port into the port and port mode to store,
+// and whether they change anything. No surface sets a port any more, but one
+// stored before w1/m1203 keeps serving, so an update still accepts two values:
+// the port the service has, which changes nothing (keepsPort), and 0, which
+// clears a stored port. The service then listens where one created without a
+// port does: on its image's port, or on the default or detected one.
+func portChange(a *appv1alpha1.App, port int32) (next int32, mode string, changed bool, err error) {
+	spec := a.Spec
+	if !spec.InternallyAddressable() {
+		return 0, "", false, fmt.Errorf("%w: port only applies to a web_service or private_service; %q has no listening port",
+			core.ErrBadRequest, effectiveType(spec.Type))
 	}
-	return port == spec.EffectivePort() || (spec.HasImagePorts() && !appv1alpha1.IsConfiguredPortMode(mode))
+	switch {
+	case port != 0 && !keepsPort(a, port):
+		return 0, "", false, errPortUnsupported()
+	case port != 0 || !hasStoredPort(spec):
+		return spec.Port, spec.PortMode, false, nil
+	}
+	return appv1alpha1.DefaultPort, unconfiguredPortMode(spec), true, nil
 }
 
-// imagePortMode is the unconfigured port mode of a service whose image
-// supplies its ports, whether or not a port is configured now.
-func imagePortMode(spec appv1alpha1.AppSpec) (string, bool) {
+// keepsPort reports a port the service already has: the stored one, or one a
+// read gives (AppView.Port and ConfiguredPort), which differs from it while
+// PORT, the image or a detected listener decides. A client that sends back
+// what it read keeps working.
+func keepsPort(a *appv1alpha1.App, port int32) bool {
+	stored := !a.Spec.HasImagePorts() || hasStoredPort(a.Spec)
+	return stored && port == a.Spec.EffectivePort() || port == a.ServicePort() || port == a.SavedPort()
+}
+
+// hasStoredPort reports a port set before w1/m1203, which the service serves on
+// unless its PORT variable names another.
+func hasStoredPort(spec appv1alpha1.AppSpec) bool {
+	if spec.HasImagePorts() {
+		return appv1alpha1.IsConfiguredPortMode(spec.PortMode)
+	}
+	return spec.EffectivePort() != appv1alpha1.DefaultPort
+}
+
+// unconfiguredPortMode is the port mode spec has with no port stored: its
+// image's ports for a service whose image supplies them.
+func unconfiguredPortMode(spec appv1alpha1.AppSpec) string {
 	switch {
 	case spec.UsesImagePorts():
-		return appv1alpha1.PortModeImageV1, true
+		return appv1alpha1.PortModeImageV1
 	case spec.UsesWebImagePorts():
-		return appv1alpha1.PortModeWebImageV1, true
+		return appv1alpha1.PortModeWebImageV1
 	}
-	return "", false
-}
-
-// configuredPortMode is the port mode an explicit port selects, as create
-// chooses it: an image-port service keeps its image ports and honors the
-// configured primary. A web image service left in web-image-v1 ignored the
-// saved port, so SetPort reported success and changed nothing (w4/m182).
-func configuredPortMode(spec appv1alpha1.AppSpec) string {
-	switch {
-	case spec.UsesImagePorts():
-		return appv1alpha1.PortModeImageConfiguredV1
-	case spec.UsesWebImagePorts():
-		return appv1alpha1.PortModeWebImageConfiguredV1
-	default:
-		return spec.PortMode
-	}
+	return spec.PortMode
 }
 
 // specHasCustomDomain reports whether a's spec names at least one custom domain

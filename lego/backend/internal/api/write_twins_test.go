@@ -487,7 +487,8 @@ var writeFields = []writeField{
 			{name: "GraphQL setMaxShutdownDelay", ops: []string{"GQL Mutation.setMaxShutdownDelay"}, send: objectValued("bogus_seconds", intValue, gqlMutation("setMaxShutdownDelay", "seconds", "Int!"))},
 			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: objectValued("bogus_seconds", intValue, mcpUpdateService("maxShutdownDelaySeconds"))},
 		}},
-	{name: "port", valid: "8080", other: "9090", unknown: "bogus_port",
+	{name: "port", valid: "0", unknown: "bogus_port",
+		noReadBack: "no port can be set (w1/m1203): 0 clears a stored one and reads back as the default; TestConfiguredPortContractAcrossSurfaces",
 		read: func(d map[string]any) string {
 			if n, ok := nestedAny(d, "serviceDetails", "port").(float64); ok {
 				return strconv.Itoa(int(n))

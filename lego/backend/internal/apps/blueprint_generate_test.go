@@ -656,6 +656,11 @@ func TestGenerateBlueprintExportsNonDefaultPort(t *testing.T) {
 		{"git service on 3000", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: "https://github.com/acme/web", Runtime: "docker", Port: 3000}, true},
 		{"image service on 3000", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "docker.io/traefik/whoami:v1.10.1", Port: 3000}, true},
 		{"default port", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: "https://github.com/acme/web", Runtime: "docker"}, false},
+		// A private image service's stored port was dropped (w1/m1203), and
+		// so was a stored 10000 on an image that declares another.
+		{"private image on 3000", appv1alpha1.AppSpec{Type: appv1alpha1.TypePrivateService, Image: "docker.io/library/nginx:1", Port: 3000, PortMode: appv1alpha1.PortModeImageConfiguredV1}, true},
+		{"web image on 10000", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "docker.io/library/nginx:1", Port: 10000, PortMode: appv1alpha1.PortModeWebImageConfiguredV1}, true},
+		{"image's own port", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "docker.io/library/nginx:1", Port: 10000, PortMode: appv1alpha1.PortModeWebImageV1}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}, Spec: tc.spec}
@@ -688,6 +693,66 @@ func TestGenerateBlueprintExportsNonDefaultPort(t *testing.T) {
 				if action.Operation != BlueprintPlanNoop {
 					t.Errorf("the export re-plans %s as %s", action.Name, action.Operation)
 				}
+			}
+		})
+	}
+}
+
+// A PORT from a linked env group decides the port, so its export names none of
+// its own, which would override the group's in the copy; and it stands for a
+// stored reserved port (w1/m1203).
+func TestGeneratedPortEnvYieldsToALinkedGroupsPORT(t *testing.T) {
+	groups := map[string]exportedEnvGroup{
+		"evg-a": {name: "with-port", keys: []string{"PORT"}},
+		"evg-b": {name: "without", keys: []string{"MODE"}},
+	}
+	for _, tc := range []struct {
+		name    string
+		port    int32
+		vars    []map[string]any
+		want    map[string]any
+		refused bool
+	}{
+		{"linked PORT", 3000, []map[string]any{{"fromGroup": "with-port"}}, nil, false},
+		{"linked PORT over a reserved port", 18012, []map[string]any{{"fromGroup": "with-port"}}, nil, false},
+		{"own PORT over a reserved port", 18012, []map[string]any{{"key": "PORT", "sync": false}}, nil, false},
+		{"a group without PORT", 3000, []map[string]any{{"fromGroup": "without"}}, map[string]any{"key": "PORT", "sync": false}, false},
+		{"a reserved port and no PORT", 18012, []map[string]any{{"fromGroup": "without"}}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := generatedPortEnv(portApp("web", appv1alpha1.TypeWebService, tc.port), tc.vars, groups)
+			if !reflect.DeepEqual(got, tc.want) || errors.Is(err, core.ErrBadRequest) != tc.refused {
+				t.Fatalf("PORT entry = %v, %v; want %v, refused %v", got, err, tc.want, tc.refused)
+			}
+		})
+	}
+}
+
+// The copy a stored-port service's export creates in an empty workspace serves
+// on the same port once PORT is answered with it, for every kind.
+func TestExportedStoredPortServesOnTheSamePort(t *testing.T) {
+	for _, kind := range portKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			source := portApp("web", kind.typ, 8123)
+			source.Spec.PortMode = kind.mode
+			if kind.mode == "" {
+				source.Spec.Image, source.Spec.Repo, source.Spec.Runtime = "", "https://github.com/acme/web", "node"
+				source.Spec.BuildCommand, source.Spec.StartCommand = "yarn", "node app.js"
+			}
+			svc, _ := newService(nil, source)
+			out, err := svc.GenerateBlueprint(t.Context(), GenerateBlueprintRequest{ServiceIDs: []string{"web"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := parseBlueprintStackForTest(t, out.Manifest).services[0].req
+			req.Env = []appv1alpha1.EnvVar{{Name: "PORT", Value: "8123"}}
+			empty, _ := newService(nil)
+			copied, err := empty.Create(t.Context(), req)
+			if err != nil {
+				t.Fatalf("create from the export: %v\n%s", err, out.Manifest)
+			}
+			if copied.Port != 8123 {
+				t.Fatalf("the copy serves on %d, want 8123\n%s", copied.Port, out.Manifest)
 			}
 		})
 	}
