@@ -256,6 +256,13 @@ export type ResourceSnapshotState = {
   binding: ResourceSnapshotBinding | null;
   snapshot: ResourceActionSnapshot | null;
   inFlight: boolean;
+  /**
+   * An invalidating re-read (evidence change, post-action refresh, or a
+   * generation bump) is in flight: the kept answer stays on screen so its
+   * buttons and any action result do not vanish, but nothing may run on it
+   * until the re-read lands. A plain poll renewal never sets this.
+   */
+  blocked: boolean;
   failed: boolean;
 };
 
@@ -268,13 +275,14 @@ export type ResourceSnapshotEvent =
       snapshot: ResourceActionSnapshot;
     }
   | { type: "fail"; binding: ResourceSnapshotBinding }
-  | { type: "withdraw"; binding: ResourceSnapshotBinding }
+  | { type: "invalidate"; binding: ResourceSnapshotBinding }
   | { type: "tick" };
 
 export const initialResourceSnapshotState: ResourceSnapshotState = {
   binding: null,
   snapshot: null,
   inFlight: false,
+  blocked: false,
   failed: false,
 };
 
@@ -302,15 +310,32 @@ export function resourceSnapshotReducer(
   event: ResourceSnapshotEvent,
 ): ResourceSnapshotState {
   switch (event.type) {
-    case "rebind":
-      return sameBinding(state.binding, event.binding)
-        ? state
-        : {
+    case "rebind": {
+      if (sameBinding(state.binding, event.binding)) return state;
+      const drops =
+        state.binding === null ||
+        event.binding === null ||
+        state.binding.workspaceId !== event.binding.workspaceId ||
+        state.binding.resourceId !== event.binding.resourceId;
+      // A workspace/resource change drops the answer at once (it was another
+      // target's). A generation-only bump keeps it on screen, blocked, until
+      // the re-read it triggers lands under the new generation.
+      return drops
+        ? {
             binding: event.binding,
             snapshot: null,
             inFlight: false,
+            blocked: false,
+            failed: false,
+          }
+        : {
+            ...state,
+            binding: event.binding,
+            blocked: state.snapshot !== null,
+            inFlight: true,
             failed: false,
           };
+    }
     case "begin":
       return boundTo(state, event.binding)
         ? { ...state, inFlight: true }
@@ -323,16 +348,32 @@ export function resourceSnapshotReducer(
             binding: state.binding,
             snapshot: event.snapshot,
             inFlight: false,
+            blocked: false,
             failed: false,
           }
         : state;
     case "fail":
+      if (!boundTo(state, event.binding)) return state;
+      // A failed invalidating re-read drops the kept answer at once: nobody
+      // could check, so nothing is offered. A failed poll renewal keeps the
+      // still-fresh answer executable until its window ends.
+      return state.blocked
+        ? {
+            ...state,
+            snapshot: null,
+            inFlight: false,
+            blocked: false,
+            failed: true,
+          }
+        : { ...state, inFlight: false, failed: true };
+    case "invalidate":
       return boundTo(state, event.binding)
-        ? { ...state, inFlight: false, failed: true }
-        : state;
-    case "withdraw":
-      return boundTo(state, event.binding)
-        ? { ...state, snapshot: null, inFlight: true, failed: false }
+        ? {
+            ...state,
+            blocked: state.snapshot !== null,
+            inFlight: true,
+            failed: false,
+          }
         : state;
     case "tick":
       return state;
@@ -342,7 +383,12 @@ export function resourceSnapshotReducer(
 export type ProjectedResourceSnapshot =
   | { status: "checking" }
   | { status: "unavailable" }
-  | { status: "ready"; snapshot: ResourceActionSnapshot; refreshing: boolean };
+  | {
+      status: "ready";
+      snapshot: ResourceActionSnapshot;
+      refreshing: boolean;
+      blocked: boolean;
+    };
 
 /** What the screen may show at `now`: a fresh kept answer stays ready while
  * its renewal is in flight; past the window it — and a failed first read —
@@ -361,7 +407,12 @@ export function projectResourceSnapshot(
     snapshot.resourceId === binding.resourceId
   ) {
     return resourceSnapshotIsFresh(snapshot, now)
-      ? { status: "ready", snapshot, refreshing: state.inFlight }
+      ? {
+          status: "ready",
+          snapshot,
+          refreshing: state.inFlight || state.blocked,
+          blocked: state.blocked,
+        }
       : { status: "unavailable" };
   }
   return state.failed ? { status: "unavailable" } : { status: "checking" };

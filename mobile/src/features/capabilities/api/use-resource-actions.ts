@@ -11,7 +11,11 @@
 // lands, so cached rows can never be stamped fresh under a new binding. The
 // shared poll renews 5 s before the freshness window ends, so an open screen
 // keeps its last fresh answer while the renewal is in flight; a failed
-// renewal fails closed only once that answer is past the window.
+// renewal fails closed only once that answer is past the window. An
+// invalidating re-read (evidence change, post-action refresh, generation
+// bump) instead keeps the last answer on screen but blocked — visible,
+// never executable — until the re-read lands; a workspace/resource change
+// drops it at once.
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery } from "@apollo/client/react";
@@ -49,6 +53,11 @@ export type ResourceActionsState =
        * screen and executable, so nothing flickers on a renewal.
        */
       refreshing: boolean;
+      /**
+       * An invalidating re-read is in flight: the snapshot stays on screen
+       * (buttons and action results do not vanish) but nothing may run on it.
+       */
+      blocked: boolean;
       /** Access to the workspace itself is being re-read: visible, never executable. */
       accessRechecking: boolean;
       refresh: () => Promise<void>;
@@ -119,7 +128,8 @@ function useProjection(
   const issuedRef = useRef<ResourceSnapshotBinding | null>(null);
   const wasLoadingRef = useRef(false);
 
-  // A binding change drops the previous answer at once. A fetch still in
+  // A workspace/resource binding change drops the previous answer at once; a
+  // generation-only bump keeps it on screen, blocked. A fetch still in
   // flight was issued under the old binding: its landing is stamped only
   // when the variables themselves changed (Apollo's in-flight fetch is then
   // the new variables'), never for a generation-only change, whose re-read
@@ -156,7 +166,13 @@ function useProjection(
       );
     if (changed && !skip && operate.active) {
       const current = bindingRef.current;
-      if (current) dispatch({ type: "withdraw", binding: current });
+      if (current) {
+        dispatch({ type: "invalidate", binding: current });
+        // The re-read's landing stamps under this binding even if another
+        // fetch was already in flight when it was issued.
+        issuedRef.current = current;
+        wasLoadingRef.current = true;
+      }
       void query.refetch().catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,12 +243,14 @@ function useProjection(
   const refresh = async () => {
     const current = bindingRef.current;
     if (skip || !operate.active || !current) return;
-    dispatch({ type: "withdraw", binding: current });
+    dispatch({ type: "invalidate", binding: current });
+    issuedRef.current = current;
+    wasLoadingRef.current = true;
     try {
       await query.refetch();
     } catch {
-      // Fail closed: the landing's error dispatches `fail`, read as
-      // unavailable (the withdrawn answer is gone, so at once).
+      // Fail closed: the landing's error dispatches `fail`, which drops the
+      // blocked answer at once (read as unavailable).
     }
   };
   if (skip) return { status: "checking", refresh };
@@ -242,6 +260,7 @@ function useProjection(
       status: "ready",
       snapshot: projected.snapshot,
       refreshing: projected.refreshing || query.loading,
+      blocked: projected.blocked,
       // Access to the workspace itself may be the thing being re-read.
       accessRechecking: !operate.active,
       refresh,
@@ -260,15 +279,16 @@ function selectRows(data: unknown, field: string): RawRow[] | undefined {
 
 /**
  * The decisions an action may run on: a ready snapshot that is still fresh.
- * A same-binding renewal in flight (`refreshing`) does not withdraw it; an
- * access recheck and a stale answer (however the caller still holds them)
- * always do.
+ * A same-binding poll renewal in flight (`refreshing` without `blocked`)
+ * does not withdraw it; an invalidating re-read (`blocked`), an access
+ * recheck, and a stale answer (however the caller still holds them) always do.
  */
 export function executableSnapshot(
   state: ResourceActionsState,
   now = Date.now(),
 ): ResourceActionSnapshot | null {
   return state.status === "ready" &&
+    !state.blocked &&
     !state.accessRechecking &&
     resourceSnapshotIsFresh(state.snapshot, now)
     ? state.snapshot

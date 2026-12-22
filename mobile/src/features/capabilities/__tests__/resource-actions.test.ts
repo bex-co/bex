@@ -333,19 +333,32 @@ describe("resource snapshot binding, stamping and expiry", () => {
     }
   });
 
-  it("drops to checking at once on rebind and ignores the old binding's rows", () => {
+  it("keeps the answer visible but blocked on a generation bump, and drops it on a workspace change", () => {
     const t0 = 2_000_000;
     const next: ResourceSnapshotBinding = { ...binding, generation: 8 };
     let state = reduce([rebind(binding), answer(t0)]);
     expect(projected(state, t0 + 10_000).status).toBe("ready");
     state = resourceSnapshotReducer(state, rebind(next));
-    expect(projected(state, t0 + 10_000, next).status).toBe("checking");
+    // Generation-only: the kept answer stays on screen, blocked, until the
+    // re-read lands under the new generation.
+    const bumped = projected(state, t0 + 10_000, next);
+    expect(bumped.status).toBe("ready");
+    if (bumped.status === "ready") expect(bumped.blocked).toBe(true);
     // A fetch issued under the old generation landing now must not stamp:
     // its rows are the previous generation's decisions.
     state = resourceSnapshotReducer(state, answer(t0 + 11_000));
-    expect(projected(state, t0 + 11_000, next).status).toBe("checking");
+    const stillBlocked = projected(state, t0 + 11_000, next);
+    expect(stillBlocked.status).toBe("ready");
+    if (stillBlocked.status === "ready")
+      expect(stillBlocked.blocked).toBe(true);
     state = resourceSnapshotReducer(state, answer(t0 + 12_000, next));
-    expect(projected(state, t0 + 12_000, next).status).toBe("ready");
+    const landed = projected(state, t0 + 12_000, next);
+    expect(landed.status).toBe("ready");
+    if (landed.status === "ready") expect(landed.blocked).toBe(false);
+    // A workspace change is another target's answer: dropped at once.
+    const other: ResourceSnapshotBinding = { ...next, workspaceId: "tea-b" };
+    state = resourceSnapshotReducer(state, rebind(other));
+    expect(projected(state, t0 + 12_000, other).status).toBe("checking");
   });
 
   it("reads a failed renewal unavailable only past the window", () => {
@@ -378,16 +391,31 @@ describe("resource snapshot binding, stamping and expiry", () => {
     expect(projected(failed, t0).status).toBe("unavailable");
   });
 
-  it("withdraws the kept answer on an evidence change until the re-read lands", () => {
+  it("keeps the answer visible but blocked on an evidence change until the re-read lands", () => {
     const t0 = 4_000_000;
     let state = reduce([
       rebind(binding),
       answer(t0),
-      { type: "withdraw", binding },
+      { type: "invalidate", binding },
     ]);
-    expect(projected(state, t0 + 1_000).status).toBe("checking");
+    const blocked = projected(state, t0 + 1_000);
+    expect(blocked.status).toBe("ready");
+    if (blocked.status === "ready") {
+      expect(blocked.blocked).toBe(true);
+      expect(blocked.snapshot.receivedAt).toBe(t0);
+    }
     state = resourceSnapshotReducer(state, answer(t0 + 2_000));
-    expect(projected(state, t0 + 2_000).status).toBe("ready");
+    const landed = projected(state, t0 + 2_000);
+    expect(landed.status).toBe("ready");
+    if (landed.status === "ready") expect(landed.blocked).toBe(false);
+    // A failed invalidating re-read drops the kept answer at once.
+    state = reduce([
+      rebind(binding),
+      answer(t0),
+      { type: "invalidate", binding },
+      { type: "fail", binding },
+    ]);
+    expect(projected(state, t0 + 1_000).status).toBe("unavailable");
   });
 
   it("never stamps an answer bound to another resource or workspace", () => {
