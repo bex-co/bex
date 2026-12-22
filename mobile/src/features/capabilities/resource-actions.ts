@@ -8,6 +8,8 @@
 // whose own guards still run at dispatch. A snapshot never substitutes for the
 // verb's live check.
 
+import { CAPABILITY_FRESHNESS_MS } from "./capability-policy";
+
 export const RESOURCE_ACTION_IDS = [
   "restart",
   "suspend",
@@ -129,18 +131,34 @@ export function toResourceSnapshot(
   return { workspaceId, resourceId, receivedAt, decisions };
 }
 
+/** A snapshot counts only inside the grants' freshness window
+ * (CAPABILITY_FRESHNESS_MS, as the dashboard's twin read holds): past it the
+ * answer is stale however it reached the screen, and fails closed. */
+export function resourceSnapshotIsFresh(
+  snapshot: ResourceActionSnapshot,
+  now = Date.now(),
+): boolean {
+  return (
+    now >= snapshot.receivedAt &&
+    now - snapshot.receivedAt < CAPABILITY_FRESHNESS_MS
+  );
+}
+
 // resourceDecision is the ONLY read: a decision for this exact
 // workspace+resource+action, or null. A snapshot from another workspace, for
-// another resource, or without this action answers nothing — fail closed.
+// another resource, stale, or without this action answers nothing — fail
+// closed.
 export function resourceDecision(
   snapshot: ResourceActionSnapshot | null,
   workspaceId: string | null,
   resourceId: string,
   action: ResourceActionId,
+  now = Date.now(),
 ): ResourceActionDecision | null {
   if (!snapshot || workspaceId === null) return null;
   if (snapshot.workspaceId !== workspaceId) return null;
   if (snapshot.resourceId !== resourceId) return null;
+  if (!resourceSnapshotIsFresh(snapshot, now)) return null;
   return snapshot.decisions[action] ?? null;
 }
 
@@ -164,6 +182,7 @@ export function isExecutable(
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): boolean {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return false;
@@ -175,6 +194,7 @@ export function isExecutable(
       workspaceId,
       resourceId,
       action as ResourceActionId,
+      now,
     ),
   );
 }
@@ -188,6 +208,7 @@ export function blockedPrecondition(
   workspaceId: string | null,
   resourceId: string | null,
   action: string,
+  now = Date.now(),
 ): "" | (typeof RESOURCE_PRECONDITIONS)[number] {
   if (snapshot === null || workspaceId === null || resourceId === null) {
     return "";
@@ -198,6 +219,7 @@ export function blockedPrecondition(
     workspaceId,
     resourceId,
     action as ResourceActionId,
+    now,
   );
   return decision !== null && decision.outcome === "allowed"
     ? decision.precondition
@@ -210,6 +232,190 @@ export function decisionDenied(
   decision: ResourceActionDecision | null,
 ): boolean {
   return decision !== null && decision.outcome === "denied";
+}
+
+/**
+ * Binding, stamping and expiry for one projection hook, as a pure reducer:
+ * the hook is a thin shell that issues fetches and dispatches their
+ * landings, and every bind/stamp/expire/renew decision lives here so an
+ * injected clock pins the timing without a hook harness. A snapshot is
+ * stamped only by an `answer` carrying the binding its fetch was issued
+ * under, and only while that binding is still current — rows already cached
+ * for a previous binding can never be stamped fresh under a new one.
+ * Renewal is seamless: while a renewal is in flight the last fresh answer
+ * stays ready, and a failed renewal reads unavailable only once the kept
+ * answer passes the freshness window.
+ */
+export type ResourceSnapshotBinding = {
+  workspaceId: string;
+  resourceId: string;
+  generation: number;
+};
+
+export type ResourceSnapshotState = {
+  binding: ResourceSnapshotBinding | null;
+  snapshot: ResourceActionSnapshot | null;
+  inFlight: boolean;
+  /**
+   * An invalidating re-read (evidence change, post-action refresh, or a
+   * generation bump) is in flight: the kept answer stays on screen so its
+   * buttons and any action result do not vanish, but nothing may run on it
+   * until the re-read lands. A plain poll renewal never sets this.
+   */
+  blocked: boolean;
+  failed: boolean;
+};
+
+export type ResourceSnapshotEvent =
+  | { type: "rebind"; binding: ResourceSnapshotBinding | null }
+  | { type: "begin"; binding: ResourceSnapshotBinding }
+  | {
+      type: "answer";
+      binding: ResourceSnapshotBinding;
+      snapshot: ResourceActionSnapshot;
+    }
+  | { type: "fail"; binding: ResourceSnapshotBinding }
+  | { type: "invalidate"; binding: ResourceSnapshotBinding }
+  | { type: "tick" };
+
+export const initialResourceSnapshotState: ResourceSnapshotState = {
+  binding: null,
+  snapshot: null,
+  inFlight: false,
+  blocked: false,
+  failed: false,
+};
+
+export function sameBinding(
+  a: ResourceSnapshotBinding | null,
+  b: ResourceSnapshotBinding | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.workspaceId === b.workspaceId &&
+    a.resourceId === b.resourceId &&
+    a.generation === b.generation
+  );
+}
+
+function boundTo(
+  state: ResourceSnapshotState,
+  binding: ResourceSnapshotBinding,
+): boolean {
+  return sameBinding(state.binding, binding);
+}
+
+export function resourceSnapshotReducer(
+  state: ResourceSnapshotState,
+  event: ResourceSnapshotEvent,
+): ResourceSnapshotState {
+  switch (event.type) {
+    case "rebind": {
+      if (sameBinding(state.binding, event.binding)) return state;
+      const drops =
+        state.binding === null ||
+        event.binding === null ||
+        state.binding.workspaceId !== event.binding.workspaceId ||
+        state.binding.resourceId !== event.binding.resourceId;
+      // A workspace/resource change drops the answer at once (it was another
+      // target's). A generation-only bump keeps it on screen, blocked, until
+      // the re-read it triggers lands under the new generation.
+      return drops
+        ? {
+            binding: event.binding,
+            snapshot: null,
+            inFlight: false,
+            blocked: false,
+            failed: false,
+          }
+        : {
+            ...state,
+            binding: event.binding,
+            blocked: state.snapshot !== null,
+            inFlight: true,
+            failed: false,
+          };
+    }
+    case "begin":
+      return boundTo(state, event.binding)
+        ? { ...state, inFlight: true }
+        : state;
+    case "answer":
+      return boundTo(state, event.binding) &&
+        event.snapshot.workspaceId === event.binding.workspaceId &&
+        event.snapshot.resourceId === event.binding.resourceId
+        ? {
+            binding: state.binding,
+            snapshot: event.snapshot,
+            inFlight: false,
+            blocked: false,
+            failed: false,
+          }
+        : state;
+    case "fail":
+      if (!boundTo(state, event.binding)) return state;
+      // A failed invalidating re-read drops the kept answer at once: nobody
+      // could check, so nothing is offered. A failed poll renewal keeps the
+      // still-fresh answer executable until its window ends.
+      return state.blocked
+        ? {
+            ...state,
+            snapshot: null,
+            inFlight: false,
+            blocked: false,
+            failed: true,
+          }
+        : { ...state, inFlight: false, failed: true };
+    case "invalidate":
+      return boundTo(state, event.binding)
+        ? {
+            ...state,
+            blocked: state.snapshot !== null,
+            inFlight: true,
+            failed: false,
+          }
+        : state;
+    case "tick":
+      return state;
+  }
+}
+
+export type ProjectedResourceSnapshot =
+  | { status: "checking" }
+  | { status: "unavailable" }
+  | {
+      status: "ready";
+      snapshot: ResourceActionSnapshot;
+      refreshing: boolean;
+      blocked: boolean;
+    };
+
+/** What the screen may show at `now`: a fresh kept answer stays ready while
+ * its renewal is in flight; past the window it — and a failed first read —
+ * read unavailable; anything else is still checking. */
+export function projectResourceSnapshot(
+  state: ResourceSnapshotState,
+  binding: ResourceSnapshotBinding | null,
+  now = Date.now(),
+): ProjectedResourceSnapshot {
+  if (binding === null || !sameBinding(state.binding, binding))
+    return { status: "checking" };
+  const { snapshot } = state;
+  if (
+    snapshot !== null &&
+    snapshot.workspaceId === binding.workspaceId &&
+    snapshot.resourceId === binding.resourceId
+  ) {
+    return resourceSnapshotIsFresh(snapshot, now)
+      ? {
+          status: "ready",
+          snapshot,
+          refreshing: state.inFlight || state.blocked,
+          blocked: state.blocked,
+        }
+      : { status: "unavailable" };
+  }
+  return state.failed ? { status: "unavailable" } : { status: "checking" };
 }
 
 // ActionPresentation is the shared consumer semantics every action surface
