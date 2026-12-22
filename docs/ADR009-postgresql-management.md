@@ -1060,6 +1060,8 @@ CloudNativePG elects a new primary only once no standby has a row in `pg_stat_wa
 | receiver gone | never on its own: still there after 5 min 42 s, `targetPrimary: pending`, the operator repeating "Waiting for all WAL receivers to be down" | 4 s |
 | standby promoted | 19 s after a person ended the receiver | 74 s, with no manual step (the node is found `NotReady` at about 45 s) |
 
+A plain `cut` and `hang`, where the receiver was streaming, are no slower with the patch. In every run the receiver ended 4–5 s after the failure, and the standby was promoted 21–23 s after CloudNativePG started the failover. The totals were 72 s (`cut`) and 107 s (`hang`) on `bex.7`, and 109 s and 101 s with the patch: the spread is how soon CloudNativePG saw the NotReady Pod, 2 s or 30 s, before it looks at any receiver.
+
 ### Named read replicas
 
 - `spec.readReplicas: [{name}]` (Render's `readReplicas` create field) declares named read replicas. Each is its own one-instance CNPG replica cluster (`appv1alpha1.ReadReplicaClusterName`) streaming from the primary, with its own Service `<id>-ro-<name>` on its instance: the internal host, and under `<BEX_DB_DOMAIN>` the external one, which the proxy routes to that Service (w6/m467, [§ Per-replica readers and pools](#per-replica-readers-and-pools-one-replica-cluster-per-name-w6m467-decided-2026-11-18)). No replica URL reaches the primary or the HA standby.

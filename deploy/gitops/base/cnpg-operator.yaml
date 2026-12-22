@@ -18,15 +18,16 @@ spec:
     helm:
       values: |
         # bex's build of CloudNativePG 1.30.1 (deploy/cnpg-operator, w21/m606,
-        # w3/m724, w8/m110, w22/m1199, w22/m1205): the release plus patches
+        # w3/m724, w8/m110, w22/m1199, w22/m1205, w1/m1202): the release plus patches
         # whose instance manager keeps an extension the cluster preloads (0001,
         # so an owner's pgaudit survives a restart), runs ALTER EXTENSION ...
         # UPDATE as superuser after an in-place major upgrade with actionable
         # per-extension failure logs (0002), restores pg_ivm's views after that
         # upgrade, read from the old server before pg_upgrade with every name
-        # schema-qualified (0003), and reads a new instance manager binary
-        # under a 10-minute deadline of its own, not the status server's 20 s
-        # (0005), and whose Cluster reconcile reads its RoleBinding and
+        # schema-qualified (0003), reads a new instance manager binary under a
+        # 10-minute deadline of its own, not the status server's 20 s (0005),
+        # and puts TCP keepalives in every primary_conninfo, so a failover never
+        # waits for a WAL receiver whose primary's node is gone (0006), and whose Cluster reconcile reads its RoleBinding and
         # primary Lease before creating them, so it stops sending creates the
         # API server refuses with 409 (0004).
         # Published by cnpg-operator-image.yml, qualified by
@@ -34,7 +35,7 @@ spec:
         # release carries the fix (docs/ADR092 § The CloudNativePG build).
         image:
           repository: ghcr.io/bex-co/bex-operator
-          tag: cnpg-1.30.1-bex.7-7d67734d27a38200e968a02b72dfeb215c0e010b@sha256:628633368f09da1e7e847defa5ef853c6adf5aaede3465a825dd43bf03cbf253
+          tag: cnpg-1.30.1-bex.8-c0f4d90f8a688210a1825f27fb12257c98315ffa@sha256:599b4d71c430c4a43f31f35e11ef6d123e4ff9b8d93ef3c47b16ac6e3894525f
         # Operator upgrades must preserve running single-instance tenant databases.
         config:
           data:
