@@ -97,11 +97,20 @@ func appSecCtx(spec appv1alpha1.AppSpec) *corev1.SecurityContext {
 // one via execution.HardenPod),
 // so every other template stays byte-identical. On-disk UIDs are unshifted
 // under an idmapped volume, so turning it off needs no data migration (t002).
-func appHostUsers(spec appv1alpha1.AppSpec, enabled bool) *bool {
-	if !enabled || spec.ContainerPolicy != appv1alpha1.ContainerPolicyRenderV1 {
+func appHostUsers(containerPolicy string, enabled bool) *bool {
+	if !enabled || containerPolicy != appv1alpha1.ContainerPolicyRenderV1 {
 		return nil
 	}
 	return new(false)
+}
+
+// syncRestoredTemplate brings a served release's recorded template up to the
+// settings a restore must not carry back from the time it was recorded: the
+// network policy labels, and the user namespace of the container policy the
+// template itself runs, whatever policy the App has saved since.
+func (r *AppReconciler) syncRestoredTemplate(tpl *corev1.PodTemplateSpec, app *appv1alpha1.App) {
+	syncRestoredPolicyLabels(tpl, app)
+	tpl.Spec.HostUsers = appHostUsers(tpl.Labels[execution.LabelContainerPolicy], r.userNamespacesFor(app))
 }
 
 // userNamespacesFor reports whether BEX_RENDER_V1_USER_NAMESPACES covers the

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"reflect"
 	"regexp"
@@ -26,9 +27,13 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -264,6 +269,96 @@ func TestRenderV1UserNamespacesAreWorkspaceScoped(t *testing.T) {
 		got := r.cronPodSpec(app, "image", 8123, nil, launchUnknown, "").Spec.HostUsers
 		if (got != nil && !*got) != want {
 			t.Errorf("BEX_RENDER_V1_USER_NAMESPACES=%q: hostUsers = %v, want userns %t", value, got, want)
+		}
+	}
+}
+
+// A restored release takes the user namespace setting of today, not of the day
+// its template was recorded, on every path that writes a recorded template
+// back: a failed rollout, and a canceled deploy of a service or a cron job.
+// The template's own policy decides, not the one the App has saved since.
+func TestRestoresFollowTheCurrentUserNamespaceSetting(t *testing.T) {
+	const renderV1, imageV1 = appv1alpha1.ContainerPolicyRenderV1, appv1alpha1.ContainerPolicyImageV1
+	const served = "rev-1"
+	restores := map[string]func(*testing.T, *AppReconciler, *appv1alpha1.App, *appsv1.Deployment) *corev1.PodTemplateSpec{
+		"failed rollout": func(t *testing.T, r *AppReconciler, app *appv1alpha1.App, dep *appsv1.Deployment) *corev1.PodTemplateSpec {
+			if restored, _, err := r.restoreServedTemplate(t.Context(), app, dep, 1); err != nil || !restored {
+				t.Fatalf("restored=%v err=%v", restored, err)
+			}
+			return &dep.Spec.Template
+		},
+		"canceled deploy": func(t *testing.T, r *AppReconciler, app *appv1alpha1.App, dep *appsv1.Deployment) *corev1.PodTemplateSpec {
+			restore, err := r.servedPodTemplateForCancel(t.Context(), app)
+			if err != nil || restore == nil {
+				t.Fatalf("restore=%v err=%v", restore, err)
+			}
+			if _, err := r.applyServingDeployment(t.Context(), app, dep, webParams(), restore); err != nil {
+				t.Fatal(err)
+			}
+			return &dep.Spec.Template
+		},
+		"canceled cron deploy": func(t *testing.T, r *AppReconciler, app *appv1alpha1.App, _ *appsv1.Deployment) *corev1.PodTemplateSpec {
+			app.Spec.Type, app.Spec.Schedule = appv1alpha1.TypeCronJob, "*/5 * * * *"
+			if _, err := r.reconcileCronJob(t.Context(), app, app.Spec.Image, 0); err != nil {
+				t.Fatal(err)
+			}
+			cj := &batchv1.CronJob{}
+			if err := r.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.CronJobName(app.Name)}, cj); err != nil {
+				t.Fatal(err)
+			}
+			return &cj.Spec.JobTemplate.Spec.Template
+		},
+	}
+	for path, restore := range restores {
+		for _, tc := range []struct {
+			name, recorded, saved string
+			recordedIn, on, want  bool
+		}{
+			{"recorded before the setting", renderV1, renderV1, false, true, true},
+			{"recorded under the setting", renderV1, renderV1, true, true, true},
+			{"setting turned off since", renderV1, renderV1, true, false, false},
+			{"policy saved since", imageV1, renderV1, false, true, false},
+			{"policy left since", renderV1, imageV1, false, true, true},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				app := projectionApp(func(a *appv1alpha1.App) {
+					a.UID, a.Generation, a.Spec.Image = "restore-uid", 2, "nginx:1"
+					a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2", appv1alpha1.AnnotationCanceledReleaseGeneration: "2"}
+					a.Status = appv1alpha1.AppStatus{ReleaseGeneration: 1, ActiveRevision: served, Image: a.Spec.Image}
+					a.Spec.ContainerPolicy = tc.recorded
+				})
+				params := webParams()
+				params.userNamespaces = tc.recordedIn
+				recorded := project(app, params).Spec.Template
+				recorded.Labels[labelRevision] = served
+				raw, err := json.Marshal(recorded)
+				if err != nil {
+					t.Fatal(err)
+				}
+				app.Spec.ContainerPolicy = tc.saved
+				rec := &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ReleaseRecordName(app.Name, 1), Namespace: app.Namespace},
+					Data:       map[string][]byte{appv1alpha1.ReleaseRecordPodTemplateKey: raw, appv1alpha1.ReleaseRecordSpecKey: []byte(`{"version":1}`)},
+				}
+				dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
+				dep.Spec.Template.Labels = map[string]string{labelRevision: "rev-2"}
+				scheme := wakeScheme()
+				if err := controllerutil.SetControllerReference(app, rec, scheme); err != nil {
+					t.Fatal(err)
+				}
+				r := wakeReconciler(fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, dep, rec).
+					WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build(), scheme)
+				if tc.on {
+					r.RenderV1UserNamespaces = ParseWorkspaceSet("*")
+				}
+				got := restore(t, r, app, dep)
+				if got.Labels[labelRevision] != served {
+					t.Fatalf("restored revision %q, want the served release's", got.Labels[labelRevision])
+				}
+				if users := got.Spec.HostUsers; (users != nil && !*users) != tc.want || (users != nil && *users) {
+					t.Fatalf("hostUsers = %v, want a user namespace: %t", users, tc.want)
+				}
+			})
 		}
 	}
 }

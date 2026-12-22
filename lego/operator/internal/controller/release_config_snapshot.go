@@ -658,9 +658,9 @@ func (r *AppReconciler) restoreServedTemplate(ctx context.Context, app *appv1alp
 	}
 	// The record may predate a label, as every one from before w6/m640
 	// predates the send-only one, so the restored template takes the plan's
-	// current network policy labels — the same convergence the
-	// cancel-over-served restores apply (w6/m640).
-	syncRestoredPolicyLabels(tmpl, app)
+	// current network policy labels and user namespace setting — the same
+	// convergence the cancel-over-served restores apply (w6/m640).
+	r.syncRestoredTemplate(tmpl, app)
 	hold := r.holdDiskThroughRollout(ctx, app, app.Spec.Tier, replicas, func(d *appsv1.Deployment) *corev1.PodTemplateSpec {
 		prior := d.Spec.Template.DeepCopy()
 		d.Spec.Template = *tmpl.DeepCopy()
@@ -841,7 +841,7 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		applyDeploymentSpec(d, runtime, params)
 		if restore != nil {
 			d.Spec.Template = *restore.DeepCopy()
-			syncRestoredPolicyLabels(&d.Spec.Template, app)
+			r.syncRestoredTemplate(&d.Spec.Template, app)
 		}
 		// The environment labels never roll a pod: a template that differs
 		// from the stored one only in them keeps the stored values, and the

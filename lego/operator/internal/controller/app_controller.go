@@ -6318,7 +6318,7 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 	var tmpl corev1.PodTemplateSpec
 	if restore != nil {
 		tmpl = *restore
-		syncRestoredPolicyLabels(&tmpl, app)
+		r.syncRestoredTemplate(&tmpl, app)
 		syncTemplateLabel(&tmpl, labelWorkspace, labels[labelWorkspace])
 		syncTemplateLabel(&tmpl, labelRegion, labels[labelRegion])
 		pinCronPodAgainstScaleDown(&tmpl)
@@ -7349,7 +7349,7 @@ func (r *AppReconciler) cronPodSpec(app *appv1alpha1.App, image string, port int
 	// Authenticate the pull under an auth-enabled registry (w7/m8) — owned here so
 	// every caller of cronPodSpec gets it without a post-hoc patch at each site.
 	spec.ImagePullSecrets = r.imagePullSecrets(app, image)
-	spec.HostUsers = appHostUsers(app.Spec, r.userNamespacesFor(app))
+	spec.HostUsers = appHostUsers(app.Spec.ContainerPolicy, r.userNamespacesFor(app))
 	withElixirNodeHostname(&spec, app)
 	execution.PlaceOnServingPool(&spec, tiers.Compute.ServingPool(app.Spec.Tier))
 	// Last, always — this PodSpec is built from nothing every pass. See
