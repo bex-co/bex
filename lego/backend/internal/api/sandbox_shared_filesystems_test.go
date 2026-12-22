@@ -125,6 +125,7 @@ type servedMounts struct {
 	fs      *memSharedFilesystems
 	mu      sync.Mutex
 	agent   []string          // "<workspace>/<sfs id>" of each agent PUT
+	purged  []string          // "<workspace>/<sfs id>" of each agent DELETE
 	creates []json.RawMessage // each OpenSandbox create's body
 }
 
@@ -145,14 +146,24 @@ func newServedMounts(t *testing.T) *servedMounts {
 	t.Cleanup(recording.Close)
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/workspaces/"), "/filesystems/")
-		if r.Method != http.MethodPut || !ok {
+		switch {
+		case !ok:
 			http.NotFound(w, r)
-			return
+		case r.Method == http.MethodDelete:
+			// A deleted filesystem's purge, after the delete answered
+			// (w8-routine/m986).
+			s.mu.Lock()
+			s.purged = append(s.purged, ws+"/"+id)
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut:
+			s.mu.Lock()
+			s.agent = append(s.agent, ws+"/"+id)
+			s.mu.Unlock()
+			_, _ = fmt.Fprintf(w, `{"workspaceId":%q,"id":%q,"usedBytes":0,"limitBytes":107374182400}`, ws, id)
+		default:
+			http.NotFound(w, r)
 		}
-		s.mu.Lock()
-		s.agent = append(s.agent, ws+"/"+id)
-		s.mu.Unlock()
-		_, _ = fmt.Fprintf(w, `{"workspaceId":%q,"id":%q,"usedBytes":0,"limitBytes":107374182400}`, ws, id)
 	}))
 	t.Cleanup(agent.Close)
 	records := newConformSandboxStore("tea-bex")
@@ -174,7 +185,7 @@ func newServedMounts(t *testing.T) *servedMounts {
 
 // mountedVolumes waits for the OpenSandbox create of the sandbox stamped
 // publicID, which runs after the create answers, and returns the subPath and
-// mountPath of each volume it asked for.
+// mountPath of each volume it asked for, with ":ro" after a read-only one.
 func (s *servedMounts) mountedVolumes(t *testing.T, publicID string) []string {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -188,6 +199,7 @@ func (s *servedMounts) mountedVolumes(t *testing.T, publicID string) []string {
 				Volumes  []struct {
 					MountPath string `json:"mountPath"`
 					SubPath   string `json:"subPath"`
+					ReadOnly  bool   `json:"readOnly"`
 					PVC       struct {
 						ClaimName string `json:"claimName"`
 					} `json:"pvc"`
@@ -198,7 +210,11 @@ func (s *servedMounts) mountedVolumes(t *testing.T, publicID string) []string {
 			}
 			var out []string
 			for _, v := range body.Volumes {
-				out = append(out, v.PVC.ClaimName+":"+v.SubPath+"@"+v.MountPath)
+				volume := v.PVC.ClaimName + ":" + v.SubPath + "@" + v.MountPath
+				if v.ReadOnly {
+					volume += ":ro"
+				}
+				out = append(out, volume)
 			}
 			return out
 		}
@@ -213,6 +229,25 @@ func (s *servedMounts) agentCalls() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.agent)
+}
+
+// purges waits for the store agent's purge of one deleted filesystem, which
+// runs after the delete answers, and returns every purge it was asked for.
+func (s *servedMounts) purges(t *testing.T) []string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		purged := slices.Clone(s.purged)
+		s.mu.Unlock()
+		if len(purged) > 0 {
+			return purged
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the store agent was never asked to purge the deleted filesystem")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // sharedFilesystemKeyServer is bex-api with sandboxes wired (over a runtime

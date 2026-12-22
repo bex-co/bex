@@ -290,7 +290,7 @@ func exposeUntil(t *testing.T, h http.Handler, id string, n int) {
 }
 
 // w22/m939: Render's SDKs' ports calls, as
-// internal/sandbox/testdata/sdk-v1.16.0-contract.json records them (ports),
+// internal/sandbox/testdata/sdk-v1.18.0-contract.json records them (ports),
 // go through the composed server and each answers a status the SDK accepts
 // with the schema it parses: the create's answer and a get carry the exposed
 // ports, a list is a plain array, an expose of an exposed port is the same
@@ -302,7 +302,7 @@ func exposeUntil(t *testing.T, h http.Handler, id string, n int) {
 // sandboxPortLimitError Python's parser needs before it raises
 // PortLimitExceededError.
 func TestSDKPortsCallsAreServed(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.18.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

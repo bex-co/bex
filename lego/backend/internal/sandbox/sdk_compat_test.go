@@ -299,16 +299,16 @@ func TestSandboxNames(t *testing.T) {
 	}
 }
 
-// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0, w22/052 Python v1.14.0 and TypeScript v1.15.0, w2/m1159 Python v1.15.0 and TypeScript v1.16.0) ----
+// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0, w22/052 Python v1.14.0 and TypeScript v1.15.0, w2/m1159 Python v1.15.0 and TypeScript v1.16.0, w6/325 Python v1.17.0 and TypeScript v1.18.0) ----
 
 // sdkContractTags are the releases of Render's TypeScript and Python SDK the
 // contract was read from; the two languages release separately. A newer
 // release is re-read into a fixture named after the newest of them, so no test
 // can pass against a version it was not written for.
-var sdkContractTags = map[string]string{"typescript": "typescript/v1.16.0", "python": "python/v1.15.0"}
+var sdkContractTags = map[string]string{"typescript": "typescript/v1.18.0", "python": "python/v1.17.0"}
 
 // sdkContractFile is the fixture under testdata.
-const sdkContractFile = "sdk-v1.16.0-contract.json"
+const sdkContractFile = "sdk-v1.18.0-contract.json"
 
 // sdkContract is testdata/sdkContractFile: what the SDKs turn into a named
 // error class, how they read a sandbox that never existed and one that has
@@ -476,6 +476,28 @@ var sdkCodeScenarios = map[string]sdkScenario{
 		f.terminate(t, sb.ID)
 		return f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/runs/stream/token?ownerId="+f.ws, "")
 	},
+	// Python v1.17.0 and TypeScript v1.18.0's sharedFilesystems.delete of a
+	// filesystem a sandbox that has not ended mounts. The store reads the
+	// mounts (TestDeleteSharedFilesystemPG); here it says the filesystem has
+	// one.
+	"shared_filesystem_in_use": func(t *testing.T, _ *snapshotFixture) (int, string) {
+		fs := newSharedFilesystemFixture(t)
+		mounted := sdkSharedFilesystem(t, fs)
+		fs.store.inUse = map[string]bool{mounted.ID: true}
+		rec := fs.deleteFS(mounted.ID, "")
+		return rec.Code, rec.Body.String()
+	},
+}
+
+// sdkSharedFilesystem creates a filesystem in the shared filesystem fixture,
+// as sharedFilesystems.create does.
+func sdkSharedFilesystem(t *testing.T, fs *sharedFilesystemFixture) SharedFilesystem {
+	t.Helper()
+	var created SharedFilesystem
+	if rec := fs.create("tea-a", "data"); rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	return created
 }
 
 // sdkStatusScenarios answer the contract's statuses, which the SDKs map to a
@@ -489,6 +511,16 @@ var sdkStatusScenarios = map[string]sdkScenario{
 	},
 	"sandboxPath404": func(t *testing.T, f *snapshotFixture) (int, string) {
 		return f.do(t, http.MethodGet, "/v1/sandboxes/"+ids.Sandbox.Prefix()+"-"+strings.Repeat("a", 20)+"?ownerId="+f.ws, "")
+	},
+	// A filesystem deleted already, as the SDKs' delete sends it.
+	"sharedFilesystemPath404": func(t *testing.T, _ *snapshotFixture) (int, string) {
+		fs := newSharedFilesystemFixture(t)
+		gone := sdkSharedFilesystem(t, fs)
+		if rec := fs.deleteFS(gone.ID, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+		}
+		rec := fs.deleteFS(gone.ID, "")
+		return rec.Code, rec.Body.String()
 	},
 }
 

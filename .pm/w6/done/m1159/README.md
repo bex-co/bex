@@ -67,7 +67,7 @@ Total: **10 tasks, about 6h40m**.
 - **Drift script:** run with a GitHub token, `scripts/render-schema-drift.sh` prints no CLI release line, no client-only operation line and no vocabulary line.
   - Eight new operations have ledger rows: five workflow `/schedules` (non-goal), two Hosted Git source operations and the shared-filesystem delete (omitted).
   - Three window parameters left the vocabulary ledger, because no client knows them any more.
-  - Its two remaining failures are the SDK pin lines, filed as [w6/325](../../325.md).
+  - Its two remaining failures are the SDK pin lines, filed as [w6/325](../325.md).
 - **Production walk** (2026-12-22, pin `96819d121ef8`, `bex-canary`), with the unmodified `render` v2.46.0 and `bex` (t006):
   - Postgres 19 was created, read (`Version: 19`, `MinorVersion: 0`) and deleted by each CLI.
   - `sandboxes create --region` is an unknown flag on both CLIs. A create without it landed in the group's region (`frankfurt`) and was stopped.

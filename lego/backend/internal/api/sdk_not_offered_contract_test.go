@@ -30,7 +30,7 @@ import (
 )
 
 // w22/053: the run operation `sync` of the generated clients'
-// connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.16.0-contract.json
+// connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.18.0-contract.json
 // records it, goes through the composed server and gets the refusal the
 // contract names: a sentence saying the operation is not offered, which both
 // SDKs raise as a ClientError carrying it. The pinned enum admits the
@@ -44,7 +44,7 @@ import (
 // field, a run operation), so it answers 400 on its own route: bex mounts no
 // route only to refuse it.
 func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.18.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +115,15 @@ func TestRenderRunOperationRejectsValueOutsidePinnedEnum(t *testing.T) {
 // statuses the SDK accepts), list a plain array holding it, and the sandbox
 // create 201 with the mount, which the store's agent provisioned and
 // OpenSandbox was asked to mount, and which a read of the sandbox answers.
+//
+// w6/325: what Python v1.17.0 and TypeScript v1.18.0 added (w8-routine/m986).
+// A read-only mount answers readOnly: true and OpenSandbox was asked for a
+// read-only volume. The delete answers the contract's 409
+// shared_filesystem_in_use while a sandbox that has not ended mounts the
+// filesystem, then 204 (the store's agent purges it after the answer), and
+// then the 404 both SDKs raise as SharedFilesystemNotFoundError.
 func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.18.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +134,20 @@ func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
 		Success []int           `json:"success"`
 	}
 	var c struct {
+		Codes []struct {
+			Code   string `json:"code"`
+			Status int    `json:"status"`
+		} `json:"codes"`
+		Statuses []struct {
+			ID     string `json:"id"`
+			Status int    `json:"status"`
+		} `json:"statuses"`
 		Requests struct {
-			Create request `json:"sharedFilesystems.create"`
-			List   request `json:"sharedFilesystems.list"`
-			Mount  request `json:"create(sharedFilesystems)"`
+			Create   request `json:"sharedFilesystems.create"`
+			List     request `json:"sharedFilesystems.list"`
+			Mount    request `json:"create(sharedFilesystems)"`
+			ReadOnly request `json:"create(sharedFilesystems readOnly)"`
+			Delete   request `json:"sharedFilesystems.delete"`
 		} `json:"requests"`
 		NotOffered struct {
 			Requests map[string]json.RawMessage `json:"requests"`
@@ -140,8 +157,25 @@ func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	create, list, mount := c.Requests.Create, c.Requests.List, c.Requests.Mount
-	if create.Method != http.MethodPost || list.Method != http.MethodGet || mount.Method != http.MethodPost {
-		t.Fatalf("the contract has no served sharedFilesystems.create, list and create(sharedFilesystems): %+v %+v %+v", create, list, mount)
+	readOnly, remove := c.Requests.ReadOnly, c.Requests.Delete
+	if create.Method != http.MethodPost || list.Method != http.MethodGet || mount.Method != http.MethodPost ||
+		readOnly.Method != http.MethodPost || remove.Method != http.MethodDelete {
+		t.Fatalf("the contract has no served sharedFilesystems.create, list, delete, create(sharedFilesystems) and its readOnly: %+v %+v %+v %+v %+v",
+			create, list, remove, mount, readOnly)
+	}
+	inUse, gone := 0, 0
+	for _, row := range c.Codes {
+		if row.Code == sandbox.CodeSharedFilesystemInUse {
+			inUse = row.Status
+		}
+	}
+	for _, row := range c.Statuses {
+		if row.ID == "sharedFilesystemPath404" {
+			gone = row.Status
+		}
+	}
+	if inUse == 0 || gone == 0 {
+		t.Fatalf("the contract maps no shared_filesystem_in_use code (%d) or sharedFilesystemPath404 status (%d)", inUse, gone)
 	}
 	for name := range c.NotOffered.Requests {
 		if strings.Contains(strings.ToLower(name), "sharedfilesystem") {
@@ -149,6 +183,7 @@ func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
 		}
 	}
 	bind := strings.NewReplacer("$OWNER", "tea-bex").Replace
+	bindID := func(path, id string) string { return strings.ReplaceAll(path, "$SFS", id) }
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -212,5 +247,61 @@ func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
 	box.SharedFilesystems = nil
 	if err := json.Unmarshal(read.Body.Bytes(), &box); err != nil || read.Code != http.StatusOK || !slices.Equal(box.SharedFilesystems, mounts.SharedFilesystems) {
 		t.Fatalf("get after the create = %d %s, want sharedFilesystems %+v", read.Code, read.Body, mounts.SharedFilesystems)
+	}
+	if strings.Contains(read.Body.String(), "readOnly") {
+		t.Fatalf("a writable mount reads %s, want no readOnly, which Python reads as read_only=False", read.Body)
+	}
+
+	var roMounts struct {
+		SharedFilesystems []sandbox.SandboxSharedFilesystem `json:"sharedFilesystems"`
+	}
+	if err := json.Unmarshal(readOnly.Body, &roMounts); err != nil || len(roMounts.SharedFilesystems) != 1 || !roMounts.SharedFilesystems[0].ReadOnly {
+		t.Fatalf("the contract's create(sharedFilesystems readOnly) body %s mounts no filesystem read-only", readOnly.Body)
+	}
+	roAnswer := send(readOnly)
+	var roBox struct {
+		ID                string                            `json:"id"`
+		SharedFilesystems []sandbox.SandboxSharedFilesystem `json:"sharedFilesystems"`
+	}
+	if err := json.Unmarshal(roAnswer.Body.Bytes(), &roBox); err != nil || !slices.Equal(roBox.SharedFilesystems, roMounts.SharedFilesystems) {
+		t.Fatalf("create(sharedFilesystems readOnly) = %s, want sharedFilesystems %+v", roAnswer.Body, roMounts.SharedFilesystems)
+	}
+	ro := roMounts.SharedFilesystems[0]
+	if got := served.mountedVolumes(t, roBox.ID); !slices.Equal(got, []string{"shared-filesystems:" + created.ID + "@" + ro.MountPath + ":ro"}) {
+		t.Fatalf("OpenSandbox was asked for volumes %v, want %s's directory at %s, read-only", got, created.ID, ro.MountPath)
+	}
+	read = do(t, served.handler, http.MethodGet, "/v1/sandboxes/"+roBox.ID+"?ownerId=tea-bex", testToken, "")
+	roBox.SharedFilesystems = nil
+	if err := json.Unmarshal(read.Body.Bytes(), &roBox); err != nil || read.Code != http.StatusOK || !slices.Equal(roBox.SharedFilesystems, roMounts.SharedFilesystems) {
+		t.Fatalf("get after the read-only create = %d %s, want sharedFilesystems %+v", read.Code, read.Body, roMounts.SharedFilesystems)
+	}
+
+	// The in-memory store reads its mounts from inUse; the store's own read
+	// of the sandboxes that have not ended is TestDeleteSharedFilesystemPG's.
+	path := "/v1" + bindID(remove.Path, created.ID)
+	served.fs.mu.Lock()
+	served.fs.inUse = map[string]bool{created.ID: true}
+	served.fs.mu.Unlock()
+	refused := do(t, served.handler, remove.Method, path, testToken, "")
+	var refusal struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(refused.Body.Bytes(), &refusal); err != nil || refused.Code != inUse || refusal.Code != sandbox.CodeSharedFilesystemInUse {
+		t.Fatalf("delete while mounted = %d %s, want %d %s", refused.Code, refused.Body, inUse, sandbox.CodeSharedFilesystemInUse)
+	}
+	served.fs.mu.Lock()
+	served.fs.inUse = nil
+	served.fs.mu.Unlock()
+	if deleted := do(t, served.handler, remove.Method, path, testToken, ""); !slices.Contains(remove.Success, deleted.Code) || deleted.Body.Len() != 0 {
+		t.Fatalf("delete once nothing mounts it = %d %q, want %v and no body", deleted.Code, deleted.Body, remove.Success)
+	}
+	if got := served.purges(t); !slices.Equal(got, []string{"tea-bex/" + created.ID}) {
+		t.Fatalf("store agent purges = %v, want one for %s", got, created.ID)
+	}
+	if again := do(t, served.handler, remove.Method, path, testToken, ""); again.Code != gone {
+		t.Fatalf("a second delete = %d %s, want the %d both SDKs raise as SharedFilesystemNotFoundError", again.Code, again.Body, gone)
+	}
+	if listed := send(list); strings.TrimSpace(listed.Body.String()) != "[]" {
+		t.Fatalf("list after the delete = %s, want []", listed.Body)
 	}
 }

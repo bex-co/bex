@@ -1,32 +1,35 @@
 {
-  "_comment": "Render's Python SDK v1.15.0 and TypeScript SDK v1.16.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the sandbox ports calls bex serves (ports), the calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests and the ports calls go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go, sdk_ports_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment, and $PORT a port number. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag. Python v1.15.0 and TypeScript v1.16.0 (w2/m1159, read 2026-12-15) add no sandbox request: they read the request id, Retry-After and RateLimit-* headers into their typed errors, and after a create send GET https://<connectHost>/warmup for the sandbox detail's connectHost, ignoring the answer.",
+  "_comment": "Render's Python SDK v1.17.0 and TypeScript SDK v1.18.0 sandbox contract (w6/325; w2/m1159 read Python v1.15.0 and TypeScript v1.16.0, w22/052 Python v1.14.0 and TypeScript v1.15.0, w3/182 v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the sandbox ports calls bex serves (ports), the calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests and the ports calls go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go, sdk_ports_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment, $PORT a port number, and $SFS a shared filesystem (sfs-…). The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag. Python v1.15.0 and TypeScript v1.16.0 (w2/m1159, read 2026-12-15) add no sandbox request: they read the request id, Retry-After and RateLimit-* headers into their typed errors, and after a create send GET https://<connectHost>/warmup for the sandbox detail's connectHost, ignoring the answer. Python v1.17.0 and TypeScript v1.18.0 (w6/325, read 2026-12-22) add sandboxes.spawn() over the run operation session (generated.runOperations), the shared filesystem delete and its two classes (codes shared_filesystem_in_use, statuses sharedFilesystemPath404, requests sharedFilesystems.delete) and read-only mounts (requests create(sharedFilesystems readOnly)), replayed through bex-api's composed server by TestSDKSharedFilesystemCallsAreServed, and four file helpers that run commands through exec (fileHelpers).",
   "sdks": {
     "typescript": {
       "package": "@renderinc/sdk",
-      "tag": "typescript/v1.16.0",
-      "commit": "d85877495b8136ecb341630038f5545b932f2add",
-      "released": "2026-12-14T18:20:32Z",
+      "tag": "typescript/v1.18.0",
+      "commit": "af3a59589fade66391840c7100903289a17ef9bb",
+      "released": "2026-12-22T00:54:37Z",
       "source": [
         "typescript/src/errors.ts",
         "typescript/src/utils/http.ts: getApiError, clientErrorForCode",
         "typescript/src/utils/poll-until.ts: pollUntil (fixedPeriodMs)",
-        "typescript/src/sandboxes/index.ts: explainEndedSandbox, getTypedApiError, sandboxNotFound, snapshotNotFound, credentialNotFound, getPortApiError, SandboxImagesClient, SandboxSnapshotsClient.create, SandboxPortsClient, SandboxesClient.create, get, terminate, suspend, waitUntilRunning, exec, copyTo, copyFrom, toSandboxExecution, iterExecEvents, parseSseStream",
-        "typescript/src/sharedFilesystems/index.ts: SharedFilesystemsClient",
+        "typescript/src/sandboxes/index.ts: explainEndedSandbox, getTypedApiError, sandboxNotFound, snapshotNotFound, credentialNotFound, getPortApiError, SandboxImagesClient, SandboxSnapshotsClient.create, SandboxPortsClient, SandboxesClient.create, get, terminate, suspend, waitUntilRunning, exec, copyTo, copyFrom, spawn, fileCommand, stat, listdir, rename, rm, toSandboxExecution, iterExecEvents, parseSseStream",
+        "typescript/src/sandboxes/process.ts: SandboxProcess (spawn's session frames)",
+        "typescript/src/sharedFilesystems/index.ts: SharedFilesystemsClient (create, list, delete)",
         "typescript/src/utils/http.ts: errorContext (requestId, retryAfter, rateLimit); SandboxesClient.create (the connectHost warm-up)"
       ]
     },
     "python": {
       "package": "render-sdk",
-      "tag": "python/v1.15.0",
-      "commit": "d85877495b8136ecb341630038f5545b932f2add",
-      "released": "2026-12-14T18:20:34Z",
+      "tag": "python/v1.17.0",
+      "commit": "af3a59589fade66391840c7100903289a17ef9bb",
+      "released": "2026-12-22T00:54:21Z",
       "module": "render.sandbox (render.experimental.sandbox still imports, deprecated)",
       "source": [
         "python/render/sandbox/errors.py",
-        "python/render/sandbox/api.py: _CLIENT_ERRORS_BY_CODE, _raise_for_error_code, _handle_snapshot_api_error, _handle_image_api_error, _handle_credential_api_error, _handle_port_api_error, _raise_connect_token_error, _sandbox_ended_error, _raise_sandbox_http_error, SandboxApi.create, suspend, exec_stream, _iter_sse_events",
-        "python/render/sandbox/client.py: SandboxClient.create (the wait's CancelledError branch), suspend, wait_until_running",
+        "python/render/sandbox/api.py: _CLIENT_ERRORS_BY_CODE, _raise_for_error_code, _handle_snapshot_api_error, _handle_image_api_error, _handle_credential_api_error, _handle_port_api_error, _raise_connect_token_error, _sandbox_ended_error, _raise_sandbox_http_error, _raise_session_http_error, _to_sandbox (a mount's read_only), SandboxApi.create, suspend, exec_stream, spawn, _iter_sse_events",
+        "python/render/sandbox/client.py: SandboxClient.create (the wait's CancelledError branch), suspend, wait_until_running, spawn, _file_command, stat, listdir, rename, rm",
+        "python/render/sandbox/process.py: SandboxProcess (spawn's session frames)",
         "python/render/sandbox/_wait.py: _Schedule, apoll_until, poll_until",
-        "python/render/shared_filesystem/api.py: SharedFilesystemApi",
+        "python/render/shared_filesystem/api.py: SharedFilesystemApi (create, list, delete, _raise_for_delete_error)",
+        "python/render/shared_filesystem/errors.py: SharedFilesystemNotFoundError, SharedFilesystemInUseError",
         "python/render/public_api/api/sandboxes/suspend_sandbox.py, python/render/public_api/api/shared_filesystems/create_shared_filesystem.py: _parse_response",
         "python/render/public_api/models/sandbox_detail_response.py: SandboxDetailResponse.from_dict",
         "python/render/client/errors.py: ClientError, RateLimitError, ServerError",
@@ -38,6 +41,7 @@
   "sinceV1_9_0": "No error class or code changed: typescript/src/errors.ts and typescript/src/utils/http.ts are byte-identical at typescript/v1.9.0 (12fb684bb0ad4fc88ba81f39893975f6a4dfdf01), and python/render/sandbox/errors.py equals v1.9.0's python/render/experimental/sandbox/errors.py, with the same _CLIENT_ERRORS_BY_CODE. v1.10.0 moved the Python module and TypeScript sources out of experimental, added the group environment calls and Python's terminate of a canceled create.",
   "sinceV1_10_0": "No code or class v1.10.0 mapped changed: every row of codes reads the same at the v1.13.0 commit, and so do ended, image and the requests v1.10.0 had. v1.11.0 (0823216c23483031380e505374b0669b972c87f0, 2026-11-24) added suspend() to both SDKs and TypeScript's exec().result(). v1.12.0 (1468eaef4aaeabd90ba81c947b35087d44ec75d0, 2026-12-01) added TypeScript's SandboxNotFoundError for a 404 from get, terminate and suspend, made create and get parse Render's sandboxDetailResponse (the sandbox schema's required fields, with optional exposedPorts and sharedFilesystems), and added the private-alpha ports calls with the codes port_not_exposed and port_limit_exceeded. v1.13.0 (0f8ea614e7b83db9b1db929fc2fff72a261f4462, 2026-12-03) added the alpha shared filesystem calls, made a sandbox wait read every 100 ms for its first 2 seconds (the first delay was 250 ms and doubled at once), and made Python read an exec stream to its end before it yields the exit and reuse its connections.",
   "sinceV1_13_0": "Nothing the hand-written sandbox code reads changed: every file named in each SDK's source except the new stop_sandbox_execution.py is byte-identical at both tags to v1.13.0 (0f8ea614e7b83db9b1db929fc2fff72a261f4462), and python/render/client/errors.py only gained Workflows classes (ResponseParseError, PurgedStepError). So codes, statuses, ended, image, notOffered and every earlier request read the same. TypeScript v1.14.0 (3fb7be30febac5f187f4dc74c5de2635423d5502, 2026-12-07) and v1.15.0 (this tag, 2026-12-09) changed Workflows and regenerated src/generated/schema.ts; Python v1.14.0 (this tag, 2026-12-09) changed Workflows and regenerated render.public_api. Workflows are a non-goal on bex (.pm/DO_NOT_DO.md). What the regenerated clients added is in generated; Python's stop_sandbox_execution is replayed as requests.stopSandboxExecution.",
+  "sinceV1_15_0": "From Python v1.15.0 and TypeScript v1.16.0 (d85877495b8136ecb341630038f5545b932f2add) to Python v1.17.0 and TypeScript v1.18.0 (this commit, both 2026-12-22), with Python v1.16.0 and TypeScript v1.17.0 (353f0fcaafa0, 2026-12-16) between, which changed no sandbox call (w6/m1153). Every earlier code, status, ended read, image read, wait schedule and request reads the same: the hand-written changes only add. They add sandboxes.spawn() and its process handle, which mints the run operation session with no body and opens a WebSocket at the token's uri (generated.runOperations; the 501 of a sandbox that cannot hold a session is SandboxSessionUnsupportedError in both); sharedFilesystems.delete, whose 404 is SharedFilesystemNotFoundError whatever the code and whose 409 shared_filesystem_in_use is SharedFilesystemInUseError (TypeScript maps that code on any route, clientErrorForCode); a mount's readOnly (Python sends it only when true, TypeScript as the caller gives it, and Python reads an absent one as false); and stat, listdir, rename and rm (fileHelpers). TypeScript moved SandboxExecStreamError to errors.ts, unchanged. The regenerated clients add the sandbox plans 16c-32g, 32c-64g and 32c-128g (generated.sandboxPlans), the error codes shared_filesystem_in_use, logical_replication_operation_in_progress, logical_replication_unavailable, maintenance_in_progress and replication_slot_limit_reached (Python's ErrorCode), and, outside sandboxes, Python's workflow schedules and create_hosted_repo_upload_url. Workflows changed too, a non-goal on bex (.pm/DO_NOT_DO.md).",
   "codes": [
     {
       "code": "snapshot_creating",
@@ -120,6 +124,14 @@
       "when": "upload or download naming a remote path the sandbox does not have, answered by the file gateway at the token's uri",
       "answeredBy": "file-gateway",
       "differences": "Python only; TypeScript reads the gateway's errors without their code (ClientError)"
+    },
+    {
+      "code": "shared_filesystem_in_use",
+      "status": 409,
+      "typescript": "SharedFilesystemInUseError",
+      "python": "SharedFilesystemInUseError",
+      "when": "sharedFilesystems.delete of a filesystem that a sandbox that has not ended mounts (Python v1.17.0, TypeScript v1.18.0)",
+      "differences": "TypeScript maps the code on any status and route (clientErrorForCode); Python only on the delete's 409, prefixing the message with \"delete shared filesystem failed: \""
     }
   ],
   "statuses": [
@@ -161,6 +173,21 @@
           "method": "POST",
           "path": "/sandboxes/$SANDBOX/suspend?ownerId=$OWNER",
           "calls": "suspend"
+        }
+      ]
+    },
+    {
+      "id": "sharedFilesystemPath404",
+      "status": 404,
+      "on": "sharedFilesystems.delete of a filesystem the caller's workspaces do not have (Python v1.17.0, TypeScript v1.18.0)",
+      "typescript": "SharedFilesystemNotFoundError",
+      "python": "SharedFilesystemNotFoundError",
+      "note": "whatever the code: Render's 404 carries none, bex's carries SHARED_FILESYSTEM_NOT_FOUND. Python names the id in its own message, \"shared filesystem <id> not found\"",
+      "requests": [
+        {
+          "method": "DELETE",
+          "path": "/shared-filesystems/$SFS",
+          "calls": "sharedFilesystems.delete, shared_filesystems.delete"
         }
       ]
     }
@@ -375,6 +402,26 @@
       "reads": "the sandbox (sandboxDetailResponse) with sharedFilesystems: [{name, mountPath}], absent when there are none; get and list read it too. The first sandbox to use a name creates the filesystem",
       "note": "served since w6/m888 t004 (was refused by name); both SDKs send the field only when the caller gives it, and the API takes at most one"
     },
+    "create(sharedFilesystems readOnly)": {
+      "method": "POST",
+      "path": "/sandboxes",
+      "body": {
+        "ownerId": "$OWNER",
+        "sharedFilesystems": [
+          { "name": "data", "mountPath": "/data", "readOnly": true }
+        ]
+      },
+      "success": [201],
+      "reads": "the sandbox with the mount's readOnly: true; get and list read it too. A mount created without readOnly reads without it, which Python reads as read_only=False",
+      "note": "since Python v1.17.0 (SharedFilesystemMount(read_only=True)) and TypeScript v1.18.0 ({readOnly: true}); served since w8-routine/m986 t002: the mount is read-only in that sandbox, and another sandbox may mount the same filesystem read-write"
+    },
+    "sharedFilesystems.delete": {
+      "method": "DELETE",
+      "path": "/shared-filesystems/$SFS",
+      "success": [204],
+      "reads": "nothing. A 404 is statuses sharedFilesystemPath404, and a 409 with code shared_filesystem_in_use is codes shared_filesystem_in_use",
+      "note": "since Python v1.17.0 (shared_filesystems.delete(id)) and TypeScript v1.18.0 (sharedFilesystems.delete({sharedFilesystemId})), with no ownerId: the API finds the filesystem in the caller's workspaces. Served since w8-routine/m986 t001: the name is free at once and the store's agent removes the data after the answer"
+    },
     "stopSandboxExecution": {
       "sdk": "python",
       "method": "POST",
@@ -420,6 +467,21 @@
       ],
       "where": "Python AuditLogEvent, a strict enum: list_owner_audit_logs and list_organization_audit_logs raise ValueError on an event outside it (render.public_api.models.audit_log)",
       "bex": "w22/m903 maps bex's sandbox credential verbs to these four names"
+    },
+    "sandboxPlans": {
+      "added": ["16c-32g", "32c-64g", "32c-128g"],
+      "where": "Python SandboxPlan and TypeScript's sandbox plan types, at Python v1.17.0 and TypeScript v1.18.0; the plan of create, and of every sandbox read, which Python parses strictly",
+      "bex": "refused on create with 400 invalid_sandbox_plan, naming the size no bex sandbox node has, on REST, GraphQL and MCP (w41/001; the unsigned divergence w41/013 owns serving them). No bex sandbox can read one of them",
+      "pinnedBy": "internal/sandbox/cli_flags_test.go (TestRenderPlansWithoutANodeAreRefusedByNameOnEverySurface), internal/api/sandbox_create_flags_gate_test.go"
+    }
+  },
+  "fileHelpers": {
+    "_comment": "Python v1.17.0 and TypeScript v1.18.0 sandboxes.stat, listdir, rename and rm send no new request: each runs one command through exec (requests.exec.result's stream) and reads its stdout, and a non-zero exit is a RenderError carrying its stderr. The SDKs say they need GNU stat, find and mv in the sandbox's image, so on an image without them (busybox's, as on Alpine) they fail on Render too. bex runs exec under bash -c, and its default image (deploy/sandbox-base, Debian 12) has GNU coreutils and findutils; check.sh gates find -printf and mv -T. Walked by scripts/render-sdk-compat's scenarios. $PATH is the path as the caller gives it, single-quoted; stat and listdir put ./ before a relative one, so it cannot read as an option or an expression.",
+    "commands": {
+      "stat": "stat --printf='%f %s %Y' -- $PATH (trailing slashes dropped), read as hex mode, size and mtime seconds; the type is file, directory, symlink or other from the mode, and the final symlink is not followed",
+      "listdir": "if [ -d $PATH ]; then find -H $PATH -mindepth 1 -maxdepth 1 -printf '%f\\0'; else printf '%s\\n' 'Not a directory' >&2; exit 1; fi, read as NUL-separated names, hidden ones included",
+      "rename": "mv -T -- $SOURCE $DESTINATION, an exact destination, never a move into a directory",
+      "rm": "rm [-r] -- $PATH, with -r only when recursive is set, so a directory without it fails"
     }
   },
   "ports": {

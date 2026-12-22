@@ -1,7 +1,7 @@
 // Drive bex sandboxes with the unmodified Render TypeScript SDK (w32/m284).
 // Walks every sandbox method of the client and every typed error a situation
 // on bex can raise (the `codes` of
-// lego/backend/internal/sandbox/testdata/sdk-v1.16.0-contract.json; w22/033,
+// lego/backend/internal/sandbox/testdata/sdk-v1.18.0-contract.json; w22/033,
 // w22/052).
 // Prints `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count.
 // Every sandbox, group, image and project it creates is removed at the end.
@@ -23,6 +23,7 @@ import { connect } from "node:tls";
 import {
   ClientError,
   Render,
+  RenderError,
   SandboxCredentialNotFoundError,
   SandboxEndedError,
   SandboxGroupDefaultNotDeletableError,
@@ -387,6 +388,67 @@ if (state.id) {
   await step("download missing file", () =>
     notFound(() => sandboxes.download(state.id, "/tmp/does-not-exist-sdk")),
   );
+  await step("stat / listdir / rename / rm", async () => {
+    // v1.18.0: stat, listdir, rename and rm run GNU stat, find, mv and rm
+    // through exec (the contract's fileHelpers), which the default image has.
+    const id = state.id;
+    const base = `/tmp/sdk-compat-fs-ts-${run}`;
+    const rel = `sdk-compat-fs-ts-${run}`;
+    const { out, code } = await runCommand(
+      id,
+      `mkdir -p ${base}/dir/sub && printf 12345 > ${base}/dir/f.txt && touch ${base}/dir/.hidden` +
+        ` && ln -s f.txt ${base}/dir/link && ln -s missing ${base}/dir/broken && printf abc > ${rel}`,
+    );
+    assert(code === 0, { out, code });
+    const st = await sandboxes.stat(id, `${base}/dir/f.txt`);
+    assert(
+      st.type === "file" && st.size === 5 && (st.mode & 0o170000) === 0o100000,
+      st,
+    );
+    assert(Math.abs(Date.now() - st.modifiedAt.getTime()) < 900_000, st);
+    assert(
+      (await sandboxes.stat(id, `${base}/dir/`)).type === "directory",
+      "dir",
+    );
+    // The final symlink is not followed, so a broken one still reads.
+    for (const name of ["link", "broken"]) {
+      const link = await sandboxes.stat(id, `${base}/dir/${name}`);
+      assert(link.type === "symlink", { name, link });
+    }
+    assert((await sandboxes.stat(id, rel)).size === 3, "a relative path");
+    const names = (await sandboxes.listdir(id, `${base}/dir`)).sort();
+    assert(
+      JSON.stringify(names) ===
+        JSON.stringify([".hidden", "broken", "f.txt", "link", "sub"]),
+      names,
+    );
+    await sandboxes.rename(id, `${base}/dir/f.txt`, `${base}/dir/sub/g.txt`);
+    const moved = await sandboxes.listdir(id, `${base}/dir/sub`);
+    assert(moved.length === 1 && moved[0] === "g.txt", moved);
+    // A failed command is a plain RenderError carrying what it said.
+    const fails = async (fn, said) => {
+      try {
+        await fn();
+      } catch (err) {
+        if (err.constructor !== RenderError || !err.message.startsWith(said))
+          throw err;
+        return;
+      }
+      throw new Error(`expected RenderError: ${said}`);
+    };
+    const failed = "Sandbox file operation failed (exit code 1)";
+    await fails(() => sandboxes.stat(id, `${base}/dir/f.txt`), failed);
+    await fails(() => sandboxes.listdir(id, `${base}/dir/link`), failed);
+    await fails(
+      () => sandboxes.rm(id, `${base}/dir`),
+      "Failed to remove sandbox path",
+    );
+    await sandboxes.rm(id, `${base}/dir/sub/g.txt`);
+    await sandboxes.rm(id, rel);
+    await sandboxes.rm(id, base, { recursive: true });
+    await fails(() => sandboxes.listdir(id, base), failed);
+    return "stat of a file, directory, symlink, broken symlink and relative path; listdir with a hidden entry; rename; rm and rm({recursive: true})";
+  });
   await step("create with idleTimeoutSeconds 59 refused", async () => {
     // Render's 400 invalid_idle_timeout_seconds, which no class maps: a
     // ClientError carrying the code (REST since the round-11 OpenAPI pin, w22/055).

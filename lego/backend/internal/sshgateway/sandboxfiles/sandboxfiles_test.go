@@ -1295,7 +1295,7 @@ func TestPlatformCopiesAreLimitedPerSession(t *testing.T) {
 // and w22/052), and every such code has its executor exit here.
 func TestAMissingPathIsAFileNotFoundCode(t *testing.T) {
 	exits := map[string]int{"file_not_found": 66}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "sandbox", "testdata", "sdk-v1.16.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "sandbox", "testdata", "sdk-v1.18.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

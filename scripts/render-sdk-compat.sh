@@ -89,8 +89,8 @@ cd "$(dirname "$0")/.."
 export BEX_API_URL="${BEX_API_URL%/}"
 
 # The two languages release separately, so their newest versions differ.
-python_sdk_version=1.16.0
-typescript_sdk_version=1.17.0
+python_sdk_version=1.17.0
+typescript_sdk_version=1.18.0
 only="${SDK_COMPAT_ONLY:-}"
 suites=",${SDK_COMPAT_SUITE:-sandboxes,objects},"
 for suite in ${suites//,/ }; do

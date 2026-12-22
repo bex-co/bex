@@ -3,7 +3,7 @@
 Walks every sandbox method of the sync client, the async client's core path,
 the generated execution, stop, image-list and credential calls, and every
 typed error a situation on bex can raise (the `codes` of
-lego/backend/internal/sandbox/testdata/sdk-v1.16.0-contract.json; w22/033,
+lego/backend/internal/sandbox/testdata/sdk-v1.18.0-contract.json; w22/033,
 w22/052).
 Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
 the number of failed steps. Every sandbox, group, image and project it creates
@@ -49,7 +49,7 @@ import render.client.util as client_util
 import render.sandbox.api as sandbox_api_async
 import render.sandbox.api_sync as sandbox_api_sync
 from render import Render, RenderAsync
-from render.client.errors import ClientError
+from render.client.errors import ClientError, RenderError
 # render.sandbox is the supported path since SDK v1.10.0
 # (render.experimental.sandbox is deprecated there; w22/m445).
 from render.sandbox import (
@@ -454,6 +454,49 @@ def missing_file():
             SandboxFileNotFoundError,
             lambda: sandboxes.copy_from(state["id"], "/tmp/does-not-exist-sdk", os.path.join(tmp, "x")),
         )
+
+
+def file_command_fails(fn, said):
+    """A file helper whose command failed raises a plain RenderError (no API
+    error class) saying said."""
+    try:
+        fn()
+    except RenderError as exc:
+        assert type(exc) is RenderError and str(exc).startswith(said), (type(exc).__name__, str(exc))
+        return
+    raise AssertionError(f"expected RenderError: {said}")
+
+
+def file_helpers():
+    # v1.17.0: stat, listdir, rename and rm run GNU stat, find, mv and rm
+    # through exec (the contract's fileHelpers), which the default image has.
+    sid, base = state["id"], f"/tmp/sdk-compat-fs-py-{run}"
+    out, code = run_command(
+        sid,
+        f"mkdir -p {base}/dir/sub && printf 12345 > {base}/dir/f.txt && touch {base}/dir/.hidden"
+        f" && ln -s f.txt {base}/dir/link && ln -s missing {base}/dir/broken && printf abc > sdk-compat-fs-py-{run}",
+    )
+    assert code == 0, (out, code)
+    st = sandboxes.stat(sid, f"{base}/dir/f.txt")
+    assert (st.type, st.size, st.mode & 0o170000) == ("file", 5, 0o100000), st
+    skew = abs((datetime.datetime.now(datetime.timezone.utc) - st.modified_at).total_seconds())
+    assert skew < 900, st.modified_at
+    assert sandboxes.stat(sid, f"{base}/dir/").type == "directory"
+    # The final symlink is not followed, so a broken one still reads.
+    assert [sandboxes.stat(sid, f"{base}/dir/{n}").type for n in ("link", "broken")] == ["symlink", "symlink"]
+    assert sandboxes.stat(sid, f"sdk-compat-fs-py-{run}").size == 3, "a relative path"
+    names = sorted(sandboxes.listdir(sid, f"{base}/dir"))
+    assert names == [".hidden", "broken", "f.txt", "link", "sub"], names
+    sandboxes.rename(sid, f"{base}/dir/f.txt", f"{base}/dir/sub/g.txt")
+    assert sandboxes.listdir(sid, f"{base}/dir/sub") == ["g.txt"]
+    file_command_fails(lambda: sandboxes.stat(sid, f"{base}/dir/f.txt"), "Sandbox file operation failed (exit code 1)")
+    file_command_fails(lambda: sandboxes.listdir(sid, f"{base}/dir/link"), "Sandbox file operation failed (exit code 1)")
+    file_command_fails(lambda: sandboxes.rm(sid, f"{base}/dir"), "Failed to remove sandbox path")
+    sandboxes.rm(sid, f"{base}/dir/sub/g.txt")
+    sandboxes.rm(sid, f"sdk-compat-fs-py-{run}")
+    sandboxes.rm(sid, base, recursive=True)
+    file_command_fails(lambda: sandboxes.listdir(sid, base), "Sandbox file operation failed (exit code 1)")
+    return "stat of a file, directory, symlink, broken symlink and relative path; listdir with a hidden entry; rename; rm and rm(recursive=True)"
 
 
 def executions():
@@ -1408,6 +1451,7 @@ if "id" in state:
     step("copy_to / copy_from relative path", files_relative)
     step("copy_to / copy_from directory", files_directory)
     step("copy_from missing file", missing_file)
+    step("stat / listdir / rename / rm", file_helpers)
     step("generated list/retrieve executions", executions)
     step("generated stop_sandbox_execution", stop_execution)
     step("create with idle_timeout_seconds=59 refused", idle_timeout_refused)

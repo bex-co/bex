@@ -34,7 +34,7 @@ import (
 // Render's sandbox ports API (w22/m939; docs/ADR104-sandbox-render-parity.md
 // § Ports and public URLs). The wire contract is Render's generated clients
 // (render-oss/sdk at ede1be76, CLI v2.43.0 pkg/client), frozen in
-// testdata/sdk-v1.16.0-contract.json: `GET /sandboxes/{id}/ports` lists the
+// testdata/sdk-v1.18.0-contract.json: `GET /sandboxes/{id}/ports` lists the
 // exposed set, `GET …/ports/{port}` reads one port (404 port_not_exposed when
 // it is not), `PUT …/ports/{port}` exposes one (Render: "Returns the same URL
 // if already exposed"; 409 port_limit_exceeded past 10) and `DELETE
