@@ -90,7 +90,7 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 - A Key Value instance keeps its single page ([w3-routine/115](../../.pm/w3-routine/done/115.md), promoted to w3-routine/m649).
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 - Render's Sharing page (legacy, flagged) has no bex counterpart.
-- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Access control, then one for each read replica under its own id ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). Render opens a replica on its own page, where the section follows Connections; bex has no replica page, so the replica's section sits on its Postgres's Info ([w6/301](../../.pm/w6/301.md)).
+- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Access control, then one for each read replica under its own id ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). Render opens a replica on its own page, where the section follows Connections; bex has no replica page, so the replica's section sits on its Postgres's Info ([w6/m1158](../../.pm/w6/m1158/README.md)).
 
 ## Almost-full warning (w3-routine/m656)
 

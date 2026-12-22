@@ -50,5 +50,5 @@
 - **Code from w2/m1102.** The same brainstorm item was filed to w2 as m1102, which shipped the component, the three placements, the Overrides links and the captures in `1402660f24`. That milestone stays parked on its dev-2 walk. This milestone added the Info pages' route tests for placement, plan and anchors, and the non-Admin reason test (t002, t003, t007). It also added the production walk that neither milestone had (t005).
 - **Walked on production** (pin `8332ebf9be91`, `bex-canary`, Scale, an Admin, at 1440 and 390 px): a disposable Postgres, its read replica and a disposable Key Value each set, edited and reset an override from their sections. GraphQL agreed after each step, and a GraphQL write showed on the page after a reload. The Overrides rows link to each section. A Hobby Key Value has no section. Details are in [t005](done/t005.md).
 - **Not reached live:** a Pro workspace and a non-Admin; both are covered by tests.
-- **Still apart, filed:** [w6/301](../../301.md), a read replica's own dashboard page, where Render draws a replica's Log Stream section.
+- **Still apart, filed:** [w6/301](../301.md), a read replica's own dashboard page, where Render draws a replica's Log Stream section.
 - **Skeleton:** not reserved, because the route-skeleton manifest reserves only always-present regions ([t002](done/t002.md)).
