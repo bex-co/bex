@@ -75,15 +75,63 @@ describe("ServiceDiskTab (w35/m825)", () => {
       serverResult({ plan: "starter", runningPlan: "free", replicas: 1 }),
     );
 
-    render(
-      <ServiceDiskTab serviceId="srv-1" />,
-    );
+    render(<ServiceDiskTab serviceId="srv-1" />);
 
     expect(
       screen.getByText(/still running on the Free plan/i),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
   });
+
+  // w3-routine/268: while a deploy already carries the saved plan, the tab says
+  // so instead of asking for a second one; Add Disk stays locked as it was.
+  it.each([
+    {
+      change: "upgrade",
+      plan: "starter",
+      runningPlan: "free",
+      applying: true,
+      text: "This service is still running on the Free plan. You can add a disk when the current deploy finishes.",
+    },
+    {
+      change: "upgrade",
+      plan: "starter",
+      runningPlan: "free",
+      applying: false,
+      text: "This service is still running on the Free plan. Deploy the saved compute plan before adding a disk.",
+    },
+    {
+      change: "downgrade",
+      plan: "free",
+      runningPlan: "starter",
+      applying: true,
+      text: "A downgrade to the Free plan takes effect when the current deploy finishes. Disks require a paid compute plan.",
+    },
+    {
+      change: "downgrade",
+      plan: "free",
+      runningPlan: "starter",
+      applying: false,
+      text: "A downgrade to the Free plan is saved for the next deploy. Disks require a paid compute plan.",
+    },
+  ])(
+    "$change with undeployedChangesApplying=$applying says when the plan applies",
+    ({ plan, runningPlan, applying, text }) => {
+      mockUseServer.mockReturnValue(
+        serverResult({
+          plan,
+          runningPlan,
+          undeployedChanges: true,
+          undeployedChangesApplying: applying,
+        }),
+      );
+
+      render(<ServiceDiskTab serviceId="srv-1" />);
+
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+    },
+  );
 
   it("threads autoscaling.enabled from useServer without an extra query", () => {
     mockUseServer.mockReturnValue(
@@ -103,9 +151,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
       ),
     );
 
-    render(
-      <ServiceDiskTab serviceId="srv-1" />,
-    );
+    render(<ServiceDiskTab serviceId="srv-1" />);
 
     expect(screen.getByText(/cannot use autoscaling/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
@@ -116,9 +162,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
       serverResult({ plan: "starter", runningPlan: "starter", replicas: 2 }),
     );
 
-    render(
-      <ServiceDiskTab serviceId="srv-1" />,
-    );
+    render(<ServiceDiskTab serviceId="srv-1" />);
 
     expect(screen.getByText(/only run a single instance/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();

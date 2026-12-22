@@ -3008,10 +3008,20 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message: "当前部署完成并启用付费计算套餐后生效。",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message: "在下次部署应用 Free 套餐前，边缘缓存仍会保持启用。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message: "在当前部署完成并应用 Free 套餐前，边缘缓存仍会保持启用。",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "运行时",
@@ -5238,11 +5248,21 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message: "此服务当前仍运行在免费套餐上。当前部署完成后即可添加磁盘。",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "已保存降级到免费套餐（将在下次部署时生效）。磁盘需要付费计算套餐。",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message: "降级到免费套餐将在当前部署完成后生效。磁盘需要付费计算套餐。",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

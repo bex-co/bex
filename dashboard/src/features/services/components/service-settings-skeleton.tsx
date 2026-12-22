@@ -100,6 +100,7 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   runningPlan?: string | null;
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
+  undeployedChangesApplying?: boolean;
   suspended?: boolean;
   billingSuspended?: boolean;
   crashLoopSuspended?: boolean;
@@ -1295,14 +1296,22 @@ function EdgeCachingCardSkeleton({
           {pendingStop ? (
             <p className="relative w-fit text-sm">
               <ReservedText>
-                {t("services.edgeCachingPendingStop")}
+                {t(
+                  service.undeployedChangesApplying
+                    ? "services.edgeCachingApplyingStop"
+                    : "services.edgeCachingPendingStop",
+                )}
               </ReservedText>
             </p>
           ) : null}
           {pendingActivate ? (
             <p className="relative w-fit text-sm">
               <ReservedText>
-                {t("services.edgeCachingPendingActivate")}
+                {t(
+                  service.undeployedChangesApplying
+                    ? "services.edgeCachingApplyingActivate"
+                    : "services.edgeCachingPendingActivate",
+                )}
               </ReservedText>
             </p>
           ) : null}

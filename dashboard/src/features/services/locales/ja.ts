@@ -3090,11 +3090,23 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message:
+      "現在のデプロイが完了し、有料コンピュートプランが適用されると有効になります。",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message:
       "次回のデプロイで Free プランが適用されるまで、エッジキャッシュは有効なままです。",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message:
+      "現在のデプロイが完了して Free プランが適用されるまで、エッジキャッシュは有効なままです。",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "ランタイム",
@@ -5382,11 +5394,23 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message:
+      "このサービスは現在 Free プランで稼働しています。現在のデプロイが完了すると、ディスクを追加できます。",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "次回のデプロイで Free プランへダウングレードされる予定です。ディスクには有料のコンピュートプランが必要です。",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message:
+      "現在のデプロイが完了すると Free プランへダウングレードされます。ディスクには有料のコンピュートプランが必要です。",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

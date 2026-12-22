@@ -86,6 +86,8 @@ export interface DiskAttachEligibilityInput {
   serviceType: string | null;
   plan: string | null;
   runningPlan?: string | null;
+  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  deployApplying?: boolean;
   numInstances?: number | null;
   autoscalingEnabled?: boolean;
 }
@@ -101,6 +103,7 @@ export function diskAttachIneligibleReason({
   serviceType,
   plan,
   runningPlan,
+  deployApplying = false,
   numInstances,
   autoscalingEnabled = false,
 }: DiskAttachEligibilityInput): Reason | null {
@@ -116,10 +119,14 @@ export function diskAttachIneligibleReason({
   const savedPaid = !isFreePlan(plan);
   const runningPaid = !isFreePlan(effectiveRunningPlan);
   if (savedPaid && !runningPaid) {
-    return "services.diskPendingPaidDeploy";
+    return deployApplying
+      ? "services.diskApplyingPaidDeploy"
+      : "services.diskPendingPaidDeploy";
   }
   if (!savedPaid && runningPaid) {
-    return "services.diskPendingFreeDeploy";
+    return deployApplying
+      ? "services.diskApplyingFreeDeploy"
+      : "services.diskPendingFreeDeploy";
   }
   if (!savedPaid) {
     return "services.diskPaidOnly";

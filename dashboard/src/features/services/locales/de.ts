@@ -3132,11 +3132,23 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message:
+      "Wird wirksam, sobald das aktuelle Deployment abgeschlossen ist und den kostenpflichtigen Compute-Tarif aktiviert.",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message:
       "Edge-Caching bleibt aktiv, bis dein nächstes Deployment den Free-Tarif anwendet.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message:
+      "Edge-Caching bleibt aktiv, bis das aktuelle Deployment abgeschlossen ist und den Free-Tarif anwendet.",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "Runtime",
@@ -5453,11 +5465,23 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message:
+      "Dieser Dienst läuft noch im Free-Tarif. Du kannst eine Disk hinzufügen, sobald das aktuelle Deployment abgeschlossen ist.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "Ein Downgrade auf den Free-Tarif ist für das nächste Deployment gespeichert. Disks erfordern einen kostenpflichtigen Compute-Plan.",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message:
+      "Ein Downgrade auf den Free-Tarif wird wirksam, sobald das aktuelle Deployment abgeschlossen ist. Disks erfordern einen kostenpflichtigen Compute-Plan.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

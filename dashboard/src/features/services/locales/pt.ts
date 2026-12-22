@@ -3133,11 +3133,23 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message:
+      "Entra em vigor quando o deploy atual terminar e ativar o plano de computação pago.",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message:
       "O cache de borda continua ativo até que o próximo deploy aplique o plano Free.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message:
+      "O cache de borda continua ativo até que o deploy atual termine e aplique o plano Free.",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "Runtime",
@@ -5453,11 +5465,23 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message:
+      "Este serviço ainda está em execução no plano Free. Você poderá adicionar um disco quando o deploy atual terminar.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "Um downgrade para o plano Free está salvo para o próximo deploy. Discos exigem um plano de computação pago.",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message:
+      "Um downgrade para o plano Free entra em vigor quando o deploy atual terminar. Discos exigem um plano de computação pago.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

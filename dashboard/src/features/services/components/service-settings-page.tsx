@@ -438,6 +438,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             runningPlan={service.runningPlan}
             cacheProfile={service.cacheProfile}
             savedCacheProfile={service.savedCacheProfile}
+            deployApplying={service.undeployedChangesApplying}
           />
         );
       case "maintenance":

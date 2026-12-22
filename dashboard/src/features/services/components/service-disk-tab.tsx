@@ -14,6 +14,7 @@ export function ServiceDiskTab({ serviceId }: { serviceId: string }) {
       serviceId={serviceId}
       plan={service?.plan ?? null}
       runningPlan={service?.runningPlan ?? null}
+      deployApplying={service?.undeployedChangesApplying}
       serviceType={service?.type ?? null}
       numInstances={service?.replicas ?? 1}
       autoscalingEnabled={autoscaling?.enabled ?? false}

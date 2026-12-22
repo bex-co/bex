@@ -134,6 +134,8 @@ export interface EdgeCachingSectionProps {
   cacheProfile: string | null | undefined;
   /** Saved edge-cache profile judged on saved `plan` (what takes effect on the next deploy). */
   savedCacheProfile?: string | null | undefined;
+  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  deployApplying?: boolean;
 }
 
 /**
@@ -152,6 +154,7 @@ export function EdgeCachingSection({
   runningPlan,
   cacheProfile,
   savedCacheProfile,
+  deployApplying = false,
 }: EdgeCachingSectionProps) {
   const { t } = useTranslations();
   const {
@@ -254,12 +257,20 @@ export function EdgeCachingSection({
           />
           {pendingStop ? (
             <p className="text-muted-foreground text-sm">
-              {t("services.edgeCachingPendingStop")}
+              {t(
+                deployApplying
+                  ? "services.edgeCachingApplyingStop"
+                  : "services.edgeCachingPendingStop",
+              )}
             </p>
           ) : null}
           {pendingActivate ? (
             <p className="text-muted-foreground text-sm">
-              {t("services.edgeCachingPendingActivate")}
+              {t(
+                deployApplying
+                  ? "services.edgeCachingApplyingActivate"
+                  : "services.edgeCachingPendingActivate",
+              )}
             </p>
           ) : null}
         </div>

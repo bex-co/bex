@@ -3138,11 +3138,23 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message:
+      "Вступит в силу, когда текущий деплой завершится и применит платный тариф вычислений.",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message:
       "Edge-кеширование остаётся активным, пока следующий деплой не применит тариф Free.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message:
+      "Edge-кеширование остаётся активным, пока текущий деплой не завершится и не применит тариф Free.",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "Среда выполнения",
@@ -5451,11 +5463,23 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на тарифе Free. Добавить диск можно будет, когда завершится текущий деплой.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "Понижение до тарифа Free сохранено для следующего деплоя. Для дисков нужен платный тариф вычислений.",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free вступит в силу, когда завершится текущий деплой. Для дисков нужен платный тариф вычислений.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

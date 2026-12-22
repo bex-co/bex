@@ -3071,11 +3071,22 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
+  "services.edgeCachingApplyingActivate": {
+    message: "현재 배포가 끝나 유료 컴퓨팅 플랜이 적용되면 활성화됩니다.",
+    description:
+      "Notice under a saved edge-caching profile while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.edgeCachingPendingStop": {
     message:
       "다음 배포에서 Free 플랜이 적용되기 전까지 엣지 캐싱이 계속 활성화됩니다.",
     description:
       "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingApplyingStop": {
+    message:
+      "현재 배포가 끝나 Free 플랜이 적용되기 전까지 엣지 캐싱이 계속 활성화됩니다.",
+    description:
+      "Notice on active edge caching while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.runtimeLabel": {
     message: "런타임",
@@ -5352,11 +5363,23 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
+  "services.diskApplyingPaidDeploy": {
+    message:
+      "이 서비스는 아직 Free 요금제로 실행 중입니다. 현재 배포가 끝나면 디스크를 추가할 수 있습니다.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/268)",
+  },
   "services.diskPendingFreeDeploy": {
     message:
       "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. 디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다.",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskApplyingFreeDeploy": {
+    message:
+      "현재 배포가 끝나면 Free 요금제로 다운그레이드됩니다. 디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다.",
+    description:
+      "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
   "services.diskSingleInstanceOnly": {
     message:

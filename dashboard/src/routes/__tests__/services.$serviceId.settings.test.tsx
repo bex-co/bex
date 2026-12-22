@@ -3201,3 +3201,60 @@ describe("An untiered web service's Pre-Deploy Command (w1/m1126)", () => {
     },
   );
 });
+
+// w3-routine/268: while a deploy already carries the saved compute plan, the Edge
+// Caching card and its loading frame say so instead of naming the next deploy.
+describe("ServiceSettingsPage edge caching while a deploy applies the plan (w3-routine/268)", () => {
+  const cases = [
+    {
+      change: "upgrade",
+      over: {
+        plan: "starter",
+        runningPlan: "free",
+        cacheProfile: "no-cache",
+        savedCacheProfile: "origin-controlled",
+      },
+      applying:
+        "Takes effect when the current deploy finishes and activates the paid compute plan.",
+      waiting:
+        "Takes effect after your next deploy activates the paid compute plan.",
+    },
+    {
+      change: "downgrade",
+      over: {
+        plan: "free",
+        runningPlan: "starter",
+        cacheProfile: "origin-controlled",
+        savedCacheProfile: "no-cache",
+      },
+      applying:
+        "Edge caching remains active until the current deploy finishes and applies the Free plan.",
+      waiting:
+        "Edge caching remains active until your next deploy applies the Free plan.",
+    },
+  ].flatMap(({ change, over, applying, waiting }) => [
+    { change, over, flag: true, text: applying },
+    { change, over, flag: false, text: waiting },
+  ]);
+
+  it.each(cases)(
+    "$change with undeployedChangesApplying=$flag",
+    async ({ over, flag, text }) => {
+      const service = svc({
+        type: "web_service",
+        ...over,
+        undeployedChanges: true,
+        undeployedChangesApplying: flag,
+      });
+      const { container, unmount } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      expect(container).toHaveTextContent(text);
+      unmount();
+
+      serverState.service = service;
+      renderSettings();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    },
+  );
+});
