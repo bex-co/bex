@@ -1,6 +1,6 @@
 # w9-routine · m1195 — A model-provider failure ends an agent session with a readable reason and a typed code, as Devin's do
 
-**Worker:** worker9 **Goal:** when the model provider fails (a 5xx, an HTML error page, a 429) and the agent's adapter gives up, the session's `failure_reason` is one readable sentence. It names the provider's status and what to do next. `failure_reason_code` and `failure_cause` say what kind of failure it was. The automation email, the dashboard's failure callout and the transcript show that sentence, never the provider's HTML. **Status:** blocked (pin must carry `6125b12900`; t001–t004 and t006–t008 done; then t005 checks production and t009 closes out)
+**Worker:** worker9 **Goal:** when the model provider fails (a 5xx, an HTML error page, a 429) and the agent's adapter gives up, the session's `failure_reason` is one readable sentence. It names the provider's status and what to do next. `failure_reason_code` and `failure_cause` say what kind of failure it was. The automation email, the dashboard's failure callout and the transcript show that sentence, never the provider's HTML. **Status:** done (2026-12-22)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [bex-api records the provider failure code without trusting the driver alone](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [The automation email, the failure callout and the transcript show the readable reason](done/t003.md) — **DONE** | 45m | t002 |
 | t004 | [dev-9: a 503 HTML page and a 429 from the model route end a session readably](done/t004.md) — **DONE** | 45m | t003 |
-| t005 | [Production: the shipped driver and bex-api classify a provider failure](t005.md) | 30m | t004 |
+| t005 | [Production: the shipped driver and bex-api classify a provider failure](done/t005.md) — **DONE** | 30m | t004 |
 | t006 | [Render parity (Devin reference)](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h30m**.
 
@@ -43,6 +43,16 @@ The dev model stub (`scripts/dev-env/agent/model-stub.py`) answers a prompt `stu
 - **Seen, not changed:** the page also says "Conversation only partially loaded" on a failed session. The gateway relays the current turn's error part as a stream error, which the dashboard reads as a broken stream. This milestone did not touch that code.
 
 After this walk, `/simplify` changed how the driver unwraps `data.failure` and named the proxy's texts as constants; tests cover both, and dev-9 was not run again. The migration was renumbered to 0433.
+
+## Production check (t005, 2026-12-22)
+
+**Unblocked** on verified evidence: the pin `882ad4b76eee` (2026-12-22 04:52Z) contains `6125b12900`. No gate remained; t005 and t009 followed.
+
+- **Versions.** bex-api and the SSH gateway, which holds the model proxy, run `bex-operator@sha256:edeee51416f0…`, and new sessions use `bex-agent-sandbox@sha256:9b2a3ccc988d…`: the digests that pin commit set. The dashboard runs its digest too.
+- **Driver.** The compiled `errors.js` was taken out of that sandbox image and run locally. Muse's error shape with a 503 HTML page and with a 429, and Claude Code's 503, each gave the readable sentence with the code and cause of the dev-9 table, and no HTML. A 400 was left as it is.
+- **bex-api.** Migration 0433 is applied. An unsigned report to `/v1/agent-session-model-credentials/upstream-failure` is refused by the route's own signature check (`401 invalid signature`).
+- **No session was failed on production, because no supported route can cause it.** A session's model endpoint must be its agent's registered provider (`RegisteredModelEndpoint`), so it cannot be pointed at an upstream that refuses, and a bad workspace key gives a 401, which is a different failure. The full path, from the provider's answer to the stored code, is proven on dev-9 only.
+- **No real one yet.** About an hour after the rollout, no turn had a recorded provider status and no session had either code. The next real failure shows in `agent_session_turns.model_failure_statuses` and `agent_sessions.failure_reason_code`; the closeout does not wait for it.
 
 ## Parity with Devin (t006)
 
