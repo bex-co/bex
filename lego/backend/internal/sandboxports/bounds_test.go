@@ -103,6 +103,16 @@ func bytesOf(m *Metrics, namespace, direction string) float64 {
 	return testutil.ToFloat64(m.bytes.WithLabelValues(namespace, direction))
 }
 
+// bytesReach waits for a counter to reach want and returns it. The edge counts
+// bytes after writing them, so a visitor can hold them before the count moves.
+func bytesReach(m *Metrics, namespace, direction string, want float64) float64 {
+	deadline := time.Now().Add(5 * time.Second)
+	for bytesOf(m, namespace, direction) < want && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	return bytesOf(m, namespace, direction)
+}
+
 // A response's body is counted out and a request's body in, under the
 // workspace's sandbox namespace, and a WebSocket's frames are counted both
 // ways; another workspace's series does not move. The egress meter cannot see
@@ -120,25 +130,25 @@ func TestProxyMetersBytesByWorkspace(t *testing.T) {
 	if n, _ := io.Copy(io.Discard, resp.Body); n != size {
 		t.Fatalf("read %d bytes, want %d", n, size)
 	}
-	if out := bytesOf(m, testNamespace, directionOut); out != size {
+	if out := bytesReach(m, testNamespace, directionOut, size); out != size {
 		t.Fatalf("out = %v after a %d-byte response, want exactly the body", out, size)
 	}
 	resp = do(t, srv, http.MethodPost, host(port), "/upload", strings.NewReader(strings.Repeat("x", 1000)))
 	if body, _ := io.ReadAll(resp.Body); string(body) != "1000" {
 		t.Fatalf("upload answered %q", body)
 	}
-	if in := bytesOf(m, testNamespace, directionIn); in != 1000 {
+	if in := bytesReach(m, testNamespace, directionIn, 1000); in != 1000 {
 		t.Fatalf("in = %v after a 1000-byte upload", in)
 	}
 
-	before := bytesOf(m, testNamespace, directionOut)
+	before := bytesReach(m, testNamespace, directionOut, size+4) // the upload's "1000"
 	beforeIn := bytesOf(m, testNamespace, directionIn)
 	c := dialWS(t, srv, host(port))
 	echo(t, c, strings.Repeat("w", 4096))
-	if out := bytesOf(m, testNamespace, directionOut) - before; out < 4096+5 {
+	if out := bytesReach(m, testNamespace, directionOut, before+4096+5) - before; out < 4096+5 {
 		t.Fatalf("a WebSocket echo of 4 KiB counted %v bytes out", out)
 	}
-	if in := bytesOf(m, testNamespace, directionIn) - beforeIn; in < 4096 {
+	if in := bytesReach(m, testNamespace, directionIn, beforeIn+4096) - beforeIn; in < 4096 {
 		t.Fatalf("a WebSocket frame of 4 KiB counted %v bytes in", in)
 	}
 	if bytesOf(m, "tea-b-sandbox", directionOut) != 0 || bytesOf(m, "tea-b-sandbox", directionIn) != 0 {
