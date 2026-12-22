@@ -311,17 +311,11 @@ func TestServicePatchFieldsReachBothSurfaces(t *testing.T) {
 		if err := core.DecodeJSON(r, &req); err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
-		f, err := req.resolveFields(r)
+		patch, err := req.servicePatch(r.Context())
 		if err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
-		var mm *MaintenanceModeView
-		if req.ServiceDetails != nil {
-			if mm, err = decodeMaintenanceMode(r.Context(), req.ServiceDetails.MaintenanceMode); err != nil {
-				t.Fatalf("%s: %v", body, err)
-			}
-		}
-		set := setFields(req.toServicePatch(f, mm))
+		set := setFields(patch)
 		if !slices.Contains(set, field) {
 			t.Errorf("REST body %s does not set ServicePatch.%s (sets %v)", body, field, set)
 		}

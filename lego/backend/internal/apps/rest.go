@@ -586,33 +586,42 @@ func (r patchServiceRequest) unsupportedField() string {
 	return ""
 }
 
-// linkBuildSourcePatch serves a PATCH carrying buildSourceId (w2/m254 t005):
-// Render accepts no other field with it but
-// serviceDetails.envSpecificDetails.startCommand.
+// linkBuildSourcePatch serves a PATCH carrying buildSourceId (w2/m254 t005).
 func (s *Service) linkBuildSourcePatch(w http.ResponseWriter, r *http.Request, raw []byte, buildSourceID string) {
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &body); err != nil {
-		core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
+	id := r.PathValue("id")
+	startCommand, dryRun, err := decodeBuildSourcePatch(raw)
+	if err != nil {
+		core.WriteErr(w, s.refuseLinkBuildSource(r.Context(), id, err))
 		return
 	}
-	var startCommand *string
-	dryRun := r.URL.Query().Get("dryRun") == "true"
+	app, err := s.LinkBuildSource(core.WithSettleDeployRow(r.Context()), id, buildSourceID, startCommand, core.DryRunRequested(r, dryRun))
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
+}
+
+// decodeBuildSourcePatch reads what a PATCH carrying buildSourceId may send
+// with it: Render accepts no other field but
+// serviceDetails.envSpecificDetails.startCommand, and bex adds dryRun.
+func decodeBuildSourcePatch(raw []byte) (startCommand *string, dryRun bool, err error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, false, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
+	}
 	for _, key := range slices.Sorted(maps.Keys(body)) {
 		value := body[key]
 		switch key {
 		case "buildSourceId":
 		case "dryRun":
-			var v bool
-			if json.Unmarshal(value, &v) != nil {
-				core.WriteErr(w, fmt.Errorf("%w: dryRun must be a boolean", core.ErrBadRequest))
-				return
+			if json.Unmarshal(value, &dryRun) != nil {
+				return nil, false, fmt.Errorf("%w: dryRun must be a boolean", core.ErrBadRequest)
 			}
-			dryRun = dryRun || v
 		case "serviceDetails":
 			var details map[string]json.RawMessage
 			if err := json.Unmarshal(value, &details); err != nil {
-				core.WriteErr(w, fmt.Errorf("%w: serviceDetails must be an object", core.ErrBadRequest))
-				return
+				return nil, false, fmt.Errorf("%w: serviceDetails must be an object", core.ErrBadRequest)
 			}
 			for _, detail := range slices.Sorted(maps.Keys(details)) {
 				inner := details[detail]
@@ -626,20 +635,13 @@ func (s *Service) linkBuildSourcePatch(w http.ResponseWriter, r *http.Request, r
 						}
 					}
 				}
-				core.WriteErr(w, fmt.Errorf("%w: serviceDetails.%s cannot be combined with buildSourceId (only envSpecificDetails.startCommand can)", core.ErrBadRequest, detail))
-				return
+				return nil, false, fmt.Errorf("%w: serviceDetails.%s cannot be combined with buildSourceId (only envSpecificDetails.startCommand can)", core.ErrBadRequest, detail)
 			}
 		default:
-			core.WriteErr(w, fmt.Errorf("%w: %s cannot be combined with buildSourceId (only serviceDetails.envSpecificDetails.startCommand can)", core.ErrBadRequest, key))
-			return
+			return nil, false, fmt.Errorf("%w: %s cannot be combined with buildSourceId (only serviceDetails.envSpecificDetails.startCommand can)", core.ErrBadRequest, key)
 		}
 	}
-	app, err := s.LinkBuildSource(core.WithSettleDeployRow(r.Context()), r.PathValue("id"), buildSourceID, startCommand, dryRun)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
+	return startCommand, dryRun, nil
 }
 
 // unsupportedPreviewsField names the Render serviceDetails field bex cannot
@@ -1265,7 +1267,6 @@ func (s *Service) getService(w http.ResponseWriter, r *http.Request) {
 // setting by resolveFields, so the ServicePatch fill (toServicePatch) reads a
 // single source of truth per field.
 type patchFields struct {
-	dryRun                                                                 bool
 	plan                                                                   *string
 	idleTTL                                                                *int32
 	maxShutdownDelay                                                       optionalInt32
@@ -1290,9 +1291,8 @@ type patchFields struct {
 // Fields with both a top-level and a nested serviceDetails spelling
 // coalesce to one apply; the nested spelling wins when a body carries
 // both.
-func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, error) {
+func (req patchServiceRequest) resolveFields(ctx context.Context) (patchFields, error) {
 	f := patchFields{
-		dryRun:                core.DryRunRequested(r, req.DryRun),
 		healthCheckPath:       req.HealthCheckPath,
 		preDeployCommand:      req.PreDeployCommand,
 		schedule:              req.Schedule.ptr(),
@@ -1336,7 +1336,7 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if string(req.ServiceDetails.IPAllowList) == "null" {
 			return patchFields{}, fmt.Errorf("%w: serviceDetails.ipAllowList must be an array", core.ErrBadRequest)
 		}
-		allowList, provided, err := decodeIPAllowList(r.Context(), req.ServiceDetails.IPAllowList)
+		allowList, provided, err := decodeIPAllowList(ctx, req.ServiceDetails.IPAllowList)
 		if err != nil {
 			return patchFields{}, err
 		}
@@ -1352,7 +1352,7 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 				DockerContext        *string         `json:"dockerContext"`
 				RegistryCredentialID json.RawMessage `json:"registryCredentialId"`
 			}
-			if err := core.UnmarshalJSON(r.Context(), req.ServiceDetails.EnvSpecific, &envSpecific); err != nil {
+			if err := core.UnmarshalJSON(ctx, req.ServiceDetails.EnvSpecific, &envSpecific); err != nil {
 				// Name the offending field (unknown key like the GET-emitted
 				// preDeployCommand, or a wrong-typed value) exactly as the
 				// top-level strict decoder does, instead of a bare sentinel
@@ -1432,25 +1432,11 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 		s.linkBuildSourcePatch(w, r, raw, *req.BuildSourceID)
 		return
 	}
-	if field := req.unsupportedField(); field != "" {
-		core.WriteErr(w, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field))
-		return
-	}
-	id := r.PathValue("id")
-	f, err := req.resolveFields(r)
+	id, dryRun := r.PathValue("id"), core.DryRunRequested(r, req.DryRun)
+	patch, err := req.servicePatch(r.Context())
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, s.refuseServicePatch(r.Context(), id, dryRun, err))
 		return
-	}
-
-	var maintenanceMode *MaintenanceModeView
-	if req.ServiceDetails != nil {
-		var maintenanceErr error
-		maintenanceMode, maintenanceErr = decodeMaintenanceMode(r.Context(), req.ServiceDetails.MaintenanceMode)
-		if maintenanceErr != nil {
-			core.WriteErr(w, maintenanceErr)
-			return
-		}
 	}
 	// One ordered op table for both patch surfaces (ApplyServicePatch,
 	// settings.go, w1/m78); this handler only maps the wire body onto the
@@ -1464,15 +1450,34 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 	// write (w5/m116), so it meets the same guards.
 	ctx := core.WithSettleDeployRow(core.WithConfirm(r.Context(), r.URL.Query().Get("confirm")))
 	apply := s.ApplyServicePatch
-	if f.dryRun {
+	if dryRun {
 		apply = s.ApplyServicePatchDryRun
 	}
-	app, err := apply(ctx, id, req.toServicePatch(f, maintenanceMode))
+	app, err := apply(ctx, id, patch)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
+}
+
+// servicePatch is the body's whole wire-to-ServicePatch step: its refusals,
+// then toServicePatch.
+func (req patchServiceRequest) servicePatch(ctx context.Context) (ServicePatch, error) {
+	if field := req.unsupportedField(); field != "" {
+		return ServicePatch{}, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field)
+	}
+	f, err := req.resolveFields(ctx)
+	if err != nil {
+		return ServicePatch{}, err
+	}
+	var maintenanceMode *MaintenanceModeView
+	if req.ServiceDetails != nil {
+		if maintenanceMode, err = decodeMaintenanceMode(ctx, req.ServiceDetails.MaintenanceMode); err != nil {
+			return ServicePatch{}, err
+		}
+	}
+	return req.toServicePatch(f, maintenanceMode), nil
 }
 
 // toServicePatch maps the coalesced REST fields onto the neutral ServicePatch

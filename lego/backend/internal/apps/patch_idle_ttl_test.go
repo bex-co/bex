@@ -18,7 +18,6 @@ package apps
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -45,7 +44,7 @@ func TestPatchIdleTTLSecondsAcceptsTopLevelAndNested(t *testing.T) {
 			if err := dec.Decode(&req); err != nil {
 				t.Fatalf("strict decode: %v", err)
 			}
-			f, err := req.resolveFields(httptest.NewRequest("PATCH", "/v1/services/srv-1", nil))
+			f, err := req.resolveFields(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

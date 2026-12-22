@@ -32,8 +32,8 @@ Total: **11 tasks, ~6h05m**.
 - `api/held_audit_rows_test.go:334` already drives every REST route, GraphQL root field and MCP tool: extend it. `TestAuthzGuardsEveryVerb` covers service verbs, not the adapters where the order slips.
 - The probe misses cases that need one specific bad value, and services its fixture does not build; t002 covers those.
 - Exempt body decoding, GraphQL type checks and MCP schema checks. w37/m971 deliberately answers some MCP argument errors first when no workspace is selected.
-- Fixed since, 2026-12-21: w34-routine/204, closed with its own tests.
-- Still open, by note: w34-routine/206 (`apps/rest.go:1438`, `631`, `635`), 208 (`api/object_storage_admin.go:198`, `apps/graphql.go:2312`), 232 (`agentsessions/wait.go:122`), 233 (`webhooks/service.go:1036`, `apikeys/service.go:829`), 294 (`agentsessions/mcp.go:366`, `rest.go:185`), 308 (`apps/blueprint.go:1390`), 389 (`agentsessions/automations_graphql.go:409`, `421`, `graphql.go:1119`, `1142`, `sandbox/snapshots_surfaces.go:188`).
+- Fixed since, 2026-12-21: w34-routine/204 and 206, closed with their own tests.
+- Still open, by note: w34-routine/208 (`api/object_storage_admin.go:198`, `apps/graphql.go:2312`), 232 (`agentsessions/wait.go:122`), 233 (`webhooks/service.go:1036`, `apikeys/service.go:829`), 294 (`agentsessions/mcp.go:366`, `rest.go:185`), 308 (`apps/blueprint.go:1390`), 389 (`agentsessions/automations_graphql.go:409`, `421`, `graphql.go:1119`, `1142`, `sandbox/snapshots_surfaces.go:188`).
 - Already fixed at `3e176b613e`, to close: w34-routine/203, 262, 320 and 431. For 224, 226 and 278 only the order is fixed; their echoes are w22/m1214's.
 - Credential-class gates were proposed here and dropped: [ADR012 § 7](../../../docs/ADR012-auth.md) decided several of them, so w34-routine/258, 264, 269, 270, 345, 348 and 349 stay where they are.
 
