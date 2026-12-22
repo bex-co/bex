@@ -505,9 +505,10 @@ YAML
 # bex-api's own allow-list policy (sessionegress.RenderSandboxPolicy), created
 # as bex-api so bex-api-sandbox-egress admits exactly its shape. A listener
 # other than the broker's is refused; the admission policy may take a few
-# seconds to load, so that refusal is awaited first.
+# seconds to load, so that refusal is awaited first. GOWORK=off as for the
+# builds above: CI's Go is lego/backend/go.mod's, older than the workspace's.
 render_allow_list() {
-  (cd "$ROOT/lego/backend" && go run ./cmd/sandbox-broker-matrix allow-list-policy "$NS" "$1" "$2" "$CRED_HOST")
+  (cd "$ROOT/lego/backend" && GOWORK=off go run ./cmd/sandbox-broker-matrix allow-list-policy "$NS" "$1" "$2" "$CRED_HOST")
 }
 render_allow_list "$SBX_FOREIGN" "$GROUP" \
   | python3 -I -c 'import json, sys; p = json.load(sys.stdin); p["spec"]["egress"][1]["toPorts"][0]["listener"]["name"] = "other"; print(json.dumps(p))' \
