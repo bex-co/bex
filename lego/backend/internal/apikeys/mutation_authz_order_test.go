@@ -17,10 +17,13 @@ limitations under the License.
 package apikeys
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // mutation_authz_order_test.go pins the REST half of the
@@ -57,5 +60,24 @@ func TestPermissionsPatchAuthorizesBeforeJudgingPermissions(t *testing.T) {
 	// Control: the key's creator (authorized) still reads the required 400.
 	if rec := patch("dev", `{}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "permissions: required") {
 		t.Errorf("authorized patch with no permissions = %d %s, want 400 permissions: required", rec.Code, rec.Body.String())
+	}
+}
+
+// A key the workspace does not hold is 404 whatever its grant says: the key
+// is found before the grant is judged, so a bad grant cannot tell a missing
+// key from a present one (w34-routine/233). The key's creator still reads
+// the grant's 400 on a key that is there.
+func TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant(t *testing.T) {
+	svc, _, _ := scopedService(roleChecker{"adm": "admin"})
+	key, err := svc.CreateAPIKey(asPerson("adm"), "", "ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := core.KeyGrant{All: true, Grants: []core.KeyGrantEntry{{Permission: "services"}}}
+	if _, err := svc.UpdateAPIKeyPermissions(asPerson("adm"), "", "rnd_d0000000000000000000", bad); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("a missing key with a bad grant = %v, want not found", err)
+	}
+	if _, err := svc.UpdateAPIKeyPermissions(asPerson("adm"), "", key.ID, bad); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("the creator's bad grant = %v, want the grant's 400", err)
 	}
 }

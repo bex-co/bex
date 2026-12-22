@@ -363,7 +363,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{Name: "set_agent_session_tags", Title: "Set agent session tags", Description: "Replace all tags on a cloud coding-agent session (tags filter list_agent_sessions). Pass the complete new set; [] clears them. Refused on an archived session.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in setTagsArgs) (*mcp.CallToolResult, View, error) {
 			if in.Tags == nil {
-				return nil, View{}, errTagsRequired() // null is not [] here, as on REST
+				return nil, View{}, s.refuseMissingTags(ctx, in.ID) // null is not [] here, as on REST
 			}
 			out, err := s.ReplaceTags(ctx, in.ID, in.Tags)
 			return nil, out, err

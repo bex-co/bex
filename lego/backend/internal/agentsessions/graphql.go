@@ -1116,11 +1116,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"parentSessionId": &graphql.ArgumentConfig{Type: graphql.String, Description: "Start the session as a child of this active session (ags-…): at most 3 levels deep and 5 live children per parent; its spend counts against the parent's ceiling; it inherits the parent's secrets (secretNames may only narrow them)."},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				schema, required, err := outputArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
-				return s.Create(p.Context, CreateRequest{MaxSpendUSD: floatArg(p.Args, "maxSpendUSD"), OutputSchema: schema, OutputRequired: required, OwnerID: gqlutil.Str(p.Args, "ownerId"), Repo: gqlutil.Str(p.Args, "repo"), Branch: gqlutil.Str(p.Args, "branch"), AgentConfig: configArg(p.Args), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), Title: gqlutil.Str(p.Args, "title"), Tags: gqlutil.StringList(p.Args["tags"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), ParentSessionID: gqlutil.Str(p.Args, "parentSessionId")})
+				schema, required, invalid := outputArgs(p.Args)
+				return s.Create(p.Context, CreateRequest{invalid: invalid, MaxSpendUSD: floatArg(p.Args, "maxSpendUSD"), OutputSchema: schema, OutputRequired: required, OwnerID: gqlutil.Str(p.Args, "ownerId"), Repo: gqlutil.Str(p.Args, "repo"), Branch: gqlutil.Str(p.Args, "branch"), AgentConfig: configArg(p.Args), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), Title: gqlutil.Str(p.Args, "title"), Tags: gqlutil.StringList(p.Args["tags"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), ParentSessionID: gqlutil.Str(p.Args, "parentSessionId")})
 			},
 		},
 		"steerAgentSession": &graphql.Field{
@@ -1139,11 +1136,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"model":           &graphql.ArgumentConfig{Type: graphql.String, Description: "Switch the session's model from the turn this message starts (a queued message switches it when it runs). On the platform model route it must be one of the agent's capabilities models; omitted keeps the session's model."},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				schema, required, err := outputArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
-				return s.Steer(p.Context, SteerRequest{OutputSchema: schema, OutputRequired: required, SessionID: gqlutil.Str(p.Args, "id"), Prompt: gqlutil.Str(p.Args, "prompt"), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), Model: gqlutil.Str(p.Args, "model")})
+				schema, required, invalid := outputArgs(p.Args)
+				return s.Steer(p.Context, SteerRequest{invalid: invalid, OutputSchema: schema, OutputRequired: required, SessionID: gqlutil.Str(p.Args, "id"), Prompt: gqlutil.Str(p.Args, "prompt"), IdempotencyKey: gqlutil.Str(p.Args, "idempotencyKey"), EgressAllowlist: gqlutil.StringList(p.Args["egressAllowlist"]), AttachmentIDs: gqlutil.StringList(p.Args["attachmentIds"]), SessionSecretsInput: secretsArg(p.Args), Skills: skillsArg(p.Args), Model: gqlutil.Str(p.Args, "model")})
 			},
 		},
 		"setAgentRepoEnvironment": &graphql.Field{

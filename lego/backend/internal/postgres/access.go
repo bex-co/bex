@@ -73,6 +73,17 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	return s.updatePostgres(ctx, name, PostgresPatch{IPAllowList: &entries}, false)
 }
 
+// refuseIPAllowList answers refusal, a setDatabaseIpAllowList that names
+// neither entries nor cidrs, once the caller is authorized to set the list
+// and the database is found, as SetIPAllowList authorizes it: a caller with
+// no access reads that refusal and its denied audit row (w22/m1212).
+func (s *Service) refuseIPAllowList(ctx context.Context, name string, refusal error) error {
+	if _, _, err := s.fetchToChange(core.WithAuditVerb(ctx, "postgres.SetIPAllowList"), name, false); err != nil {
+		return err
+	}
+	return refusal
+}
+
 // --- Postgres users ---
 
 // PostgresUserView is one additional managed login role. The password is never

@@ -201,14 +201,18 @@ func TestMCPWaitRejectsZeroAndNullTimeoutSeconds(t *testing.T) {
 	svc, _, ids := waitFixture(t, PhaseRunning, PhaseCompleted)
 	client := newMCPClient(t, caller("alice"), svc)
 
-	// Explicit timeoutSeconds=0 fails fast in normalizeWait both for a
-	// synthetic/foreign id (before waitSnapshot's FORBIDDEN) and for a live
-	// working session (never silently blocking for 25 s).
+	// Explicit timeoutSeconds=0 fails fast in normalizeWait for a live
+	// working session (never silently blocking for 25 s). A synthetic id is
+	// refused first, as get_agent_session refuses it, and as fast
+	// (w34-routine/232).
+	start := time.Now()
+	if res := callTool(t, client, "alice", "wait_agent_sessions", map[string]any{"ids": []string{"ags-00000000000000000000"}, "timeoutSeconds": 0}); !res.IsError || toolText(res, 0) != "FORBIDDEN: forbidden" || time.Since(start) > time.Second {
+		t.Errorf("zero on synthetic id: isError=%v text=%q after %s, want an immediate FORBIDDEN", res.IsError, toolText(res, 0), time.Since(start))
+	}
 	for name, args := range map[string]map[string]any{
-		"zero on synthetic id": {"ids": []string{"ags-00000000000000000000"}, "timeoutSeconds": 0},
-		"zero on working":      {"ids": []string{ids[0]}, "timeoutSeconds": 0},
-		"negative":             {"ids": []string{ids[0]}, "timeoutSeconds": -5},
-		"above max":            {"ids": []string{ids[0]}, "timeoutSeconds": 999},
+		"zero on working": {"ids": []string{ids[0]}, "timeoutSeconds": 0},
+		"negative":        {"ids": []string{ids[0]}, "timeoutSeconds": -5},
+		"above max":       {"ids": []string{ids[0]}, "timeoutSeconds": 999},
 	} {
 		start := time.Now()
 		res := callTool(t, client, "alice", "wait_agent_sessions", args)

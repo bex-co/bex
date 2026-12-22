@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -217,20 +218,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
-		clearCache, err := clearCacheArg(in.ClearCache)
-		if err != nil {
-			return nil, renderDeploy{}, err
-		}
-		deployMode, err := deployModeArg(in.DeployMode)
-		if err != nil {
-			return nil, renderDeploy{}, err
-		}
+		clearCache, clearErr := clearCacheArg(in.ClearCache)
+		deployMode, modeErr := deployModeArg(in.DeployMode)
 		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, TriggerParams{
 			ImageURL:   in.ImageURL,
 			CommitID:   in.CommitID,
 			DeployMode: deployMode,
 			ClearCache: clearCache,
 			BuildID:    in.BuildID,
+			invalid:    cmp.Or(clearErr, modeErr),
 		})
 		if err != nil {
 			return nil, renderDeploy{}, err

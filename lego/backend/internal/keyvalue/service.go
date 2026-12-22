@@ -1317,6 +1317,17 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	return s.updateKeyValue(ctx, name, KeyValuePatch{IPAllowList: &entries}, false)
 }
 
+// refuseIPAllowList answers refusal, a setKeyValueIpAllowList that names
+// neither entries nor cidrs, once the caller is authorized to set the list
+// and the store is found, as SetIPAllowList authorizes it: a caller with no
+// access reads that refusal and its denied audit row (w22/m1212).
+func (s *Service) refuseIPAllowList(ctx context.Context, name string, refusal error) error {
+	if _, _, err := s.fetchToChange(core.WithAuditVerb(ctx, "keyvalue.SetIPAllowList"), name, false); err != nil {
+		return err
+	}
+	return refusal
+}
+
 // SetPlan changes the managed key-value store's instance type (spec.plan).
 // Unknown plans are rejected before any write (the caller maps core.ErrBadRequest
 // to 400/a GraphQL error, listing the valid plans). A plan change resizes the

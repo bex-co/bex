@@ -691,6 +691,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return View{}, err
 	}
+	if req.invalid != nil {
+		return View{}, req.invalid
+	}
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
@@ -2242,6 +2245,9 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	record, loaded, err := s.authorizeSession(ctx, core.RelCanCreate, req.SessionID)
 	if err != nil {
 		return View{}, err
+	}
+	if req.invalid != nil {
+		return View{}, req.invalid
 	}
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable

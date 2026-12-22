@@ -45,21 +45,21 @@ func (s *Service) registerPortREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandboxes/{id}/ports/{port}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		port, err := portParam(r)
 		if err != nil {
-			return nil, err
+			return nil, s.refusePort(ownerContext(r), "sandbox.GetPort", core.RelCanView, r.PathValue("id"), err)
 		}
 		return s.GetPort(ownerContext(r), r.PathValue("id"), port)
 	}))
 	s.handle(mux, "PUT /v1/sandboxes/{id}/ports/{port}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		port, err := portParam(r)
 		if err != nil {
-			return nil, err
+			return nil, s.refusePort(ownerContext(r), "sandbox.ExposePort", core.RelCanOperate, r.PathValue("id"), err)
 		}
 		return s.ExposePort(ownerContext(r), r.PathValue("id"), port)
 	}))
 	s.handle(mux, "DELETE /v1/sandboxes/{id}/ports/{port}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		port, err := portParam(r)
 		if err != nil {
-			return err
+			return s.refusePort(ownerContext(r), "sandbox.HidePort", core.RelCanOperate, r.PathValue("id"), err)
 		}
 		return s.HidePort(ownerContext(r), r.PathValue("id"), port)
 	}))
@@ -69,8 +69,8 @@ func ownerContext(r *http.Request) context.Context {
 	return core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId"))
 }
 
-// portParam is the route's port. One that is not an integer is refused before
-// any read, as one out of range is.
+// portParam is the route's port. One that is not an integer is refused as
+// one out of range is (refusePort).
 func portParam(r *http.Request) (int, error) {
 	port, err := strconv.Atoi(r.PathValue("port"))
 	if err != nil {

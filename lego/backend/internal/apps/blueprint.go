@@ -1389,6 +1389,14 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView); err != nil {
 		return BlueprintPreview{}, err
 	}
+	// The Blueprint a preview is for is found before any argument is judged:
+	// a missing one is 404 whatever else is wrong (w34-routine/308).
+	tenantID := s.resolveTenantID(ctx)
+	if forBlueprintID != "" && s.Blueprints != nil {
+		if _, err := s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
+			return BlueprintPreview{}, store.MapError(err)
+		}
+	}
 	if s.GitFetcher == nil {
 		return BlueprintPreview{}, ErrBlueprintFetchUnavailable
 	}
@@ -1402,12 +1410,6 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	repo = strings.TrimSpace(repo)
 	if repo != "" && !store.ValidRepo(repo) {
 		return BlueprintPreview{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
-	}
-	tenantID := s.resolveTenantID(ctx)
-	if forBlueprintID != "" && s.Blueprints != nil {
-		if _, err := s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
-			return BlueprintPreview{}, store.MapError(err)
-		}
 	}
 	var contents, commitSHA, discoveredPath string
 	if pinned := strings.TrimSpace(opts.CommitID); pinned != "" {

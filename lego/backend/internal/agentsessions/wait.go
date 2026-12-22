@@ -112,10 +112,17 @@ func (s *Service) waitPoll() time.Duration {
 // notification and on a slow timer that also covers a missed notification.
 // progress, when non-nil, is called with a summary line on each change.
 func (s *Service) Wait(ctx context.Context, req WaitRequest, progress func(line string)) (WaitResult, error) {
+	// Authorize before judging the request, so an unauthorized caller is
+	// refused, not told how to shape it: each named session as every by-id
+	// verb authorizes it, before its id is validated (w34-routine/232), or the
+	// workspace when none is named. Past maxWaitIDs the count is refused.
 	if len(req.IDs) == 0 {
-		// Nothing to authorize per session: gate on the workspace so an
-		// unauthorized caller is refused, not told how to shape the request.
 		if err := s.Authorize(ctx, core.RelCanOperate); err != nil {
+			return WaitResult{}, err
+		}
+	}
+	for _, id := range req.IDs[:min(len(req.IDs), maxWaitIDs)] {
+		if _, _, err := s.authorizeSession(ctx, core.RelCanOperate, id); err != nil {
 			return WaitResult{}, err
 		}
 	}

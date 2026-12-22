@@ -282,7 +282,9 @@ var agentAutomationGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 })
 
 // automationInputArg reads the input object through the REST JSON shape, so
-// the template's strict decoding and its named refusals apply here too.
+// the template's strict decoding and its named refusals apply here too. The
+// resolvers refuse an input it cannot read once the caller is authorized
+// (refuseAutomationInput).
 func automationInputArg(raw any) (AgentAutomationInput, error) {
 	var in AgentAutomationInput
 	m, _ := raw.(map[string]any)
@@ -406,11 +408,12 @@ func (s *Service) automationMutations() graphql.Fields {
 			Description: "Add an automation owned by the caller.",
 			Args:        graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String), "input": gqlutil.ReqArg(agentAutomationGQLInput)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				owner := gqlutil.Str(p.Args, "ownerId")
 				in, err := automationInputArg(p.Args["input"])
 				if err != nil {
-					return nil, err
+					return nil, s.refuseAutomationInput(p.Context, owner, "", err)
 				}
-				return s.CreateAgentAutomation(p.Context, gqlutil.Str(p.Args, "ownerId"), in)
+				return s.CreateAgentAutomation(p.Context, owner, in)
 			},
 		},
 		"updateAgentAutomation": &graphql.Field{
@@ -418,11 +421,11 @@ func (s *Service) automationMutations() graphql.Fields {
 			Description: "Change an automation (its creator only).",
 			Args:        updateArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				owner, id := ref(p)
 				in, err := automationInputArg(p.Args["input"])
 				if err != nil {
-					return nil, err
+					return nil, s.refuseAutomationInput(p.Context, owner, id, err)
 				}
-				owner, id := ref(p)
 				return s.UpdateAgentAutomation(p.Context, owner, id, in)
 			},
 		},

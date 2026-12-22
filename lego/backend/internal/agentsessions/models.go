@@ -252,6 +252,11 @@ type CreateRequest struct {
 	// takeover or an automation run), which may use the namespaces a client
 	// key may not.
 	platformKey bool
+	// invalid is an argument the GraphQL adapter could not read (an
+	// outputSchema that is no JSON object), refused once the caller is
+	// authorized, so a caller with no access reads that refusal
+	// (w34-routine/389).
+	invalid error
 }
 
 // SteerRequest is a follow-up prompt turn on an existing session (ADR047 D8
@@ -272,6 +277,9 @@ type SteerRequest struct {
 	// delivered in the transaction that starts it.
 	mode            steerMode
 	queuedMessageID string
+	// invalid is CreateRequest's: an argument the GraphQL adapter could not
+	// read, refused once the caller is authorized.
+	invalid         error
 	EgressAllowlist []string `json:"egressAllowlist,omitempty"`
 	// AttachmentIDs are uploads to attach to this turn (ADR095 D3).
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`

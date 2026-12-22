@@ -1,6 +1,7 @@
 package agentsessions
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"unicode"
@@ -76,6 +77,17 @@ func normalizeTags(in []string) ([]string, error) {
 // missing key is a 400 rather than a silent clear.
 type replaceTagsRequest struct {
 	Tags *[]string `json:"tags"`
+}
+
+// refuseMissingTags answers a set-tags call that sent no tags list once the
+// caller is authorized to set the session's tags, as ReplaceTags authorizes
+// them: a caller with no access reads that refusal and its denied audit row,
+// never how to shape the call (w34-routine/294).
+func (s *Service) refuseMissingTags(ctx context.Context, sessionID string) error {
+	if _, _, err := s.authorizeSessionAs(ctx, "agentsessions.ReplaceTags", core.RelCanOperate, sessionID); err != nil {
+		return err
+	}
+	return errTagsRequired()
 }
 
 func errTagsRequired() error {

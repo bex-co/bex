@@ -169,6 +169,10 @@ type CreateSnapshotRequest struct {
 	// until it is deleted); ExpiresAt is its deprecated form.
 	TTLSeconds *int64     `json:"ttlSeconds,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	// invalid is an argument the GraphQL adapter could not read (an
+	// expiresAt that is no time), refused once the caller is authorized, so
+	// a caller with no access reads that refusal (w34-routine/389).
+	invalid error
 }
 
 // SnapshotStore is where snapshots and their storage meter live;
@@ -397,6 +401,9 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	}
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Snapshot{}, err
+	}
+	if req.invalid != nil {
+		return Snapshot{}, req.invalid
 	}
 	if !s.enabled() {
 		return Snapshot{}, core.ErrSandboxesUnavailable

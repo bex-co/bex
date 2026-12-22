@@ -323,7 +323,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				entries, err := core.RequiredAllowListOrCIDRs(gqlutil.AllowList(p.Args["entries"]), gqlutil.StringList(p.Args["cidrs"]))
 				if err != nil {
-					return nil, err
+					return nil, s.refuseIPAllowList(p.Context, p.Args["id"].(string), err)
 				}
 				return s.SetIPAllowList(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["id"].(string), entries)
 			},

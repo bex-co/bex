@@ -29,7 +29,10 @@ import (
 // fields (enabled, ownerId, eventFilter presence and shape), the way the log
 // stream writes do. An unauthorized caller with a bad body reads the authz
 // refusal, never the field's 400 — while an authorized caller still reads
-// each field's 400, so the reorder changes nothing past authorization.
+// each field's 400, so the reorder changes nothing past authorization. A
+// missing enabled, ownerId or eventFilter is api's
+// TestEveryWriteRefusesACallerWithNoAccessFirst (w22/m1212), whose empty
+// body reaches each; a malformed filter is a value it does not send.
 
 // deniedWriteService refuses every relation: the unauthorized caller for
 // these cells. Authz is attached after seeding so the seed itself succeeds.
@@ -55,13 +58,6 @@ func TestWriteVerbsAuthorizeBeforeJudgingRequiredFields(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, target, body string
 	}{
-		{"create empty body", http.MethodPost, "/v1/webhooks", `{}`},
-		{"create missing enabled", http.MethodPost, "/v1/webhooks",
-			`{"ownerId":"default","name":"x","url":"https://events.example/x","eventFilter":[]}`},
-		{"create missing owner", http.MethodPost, "/v1/webhooks",
-			`{"name":"x","url":"https://events.example/x","enabled":true,"eventFilter":[]}`},
-		{"create missing filter", http.MethodPost, "/v1/webhooks",
-			`{"ownerId":"default","name":"x","url":"https://events.example/x","enabled":true}`},
 		{"create malformed filter", http.MethodPost, "/v1/webhooks",
 			`{"ownerId":"default","name":"x","url":"https://events.example/x","enabled":true,"eventFilter":"deploy_ended"}`},
 		{"patch malformed filter", http.MethodPatch, "/v1/webhooks/" + id, `{"eventFilter":"deploy_ended"}`},

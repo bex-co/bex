@@ -732,6 +732,11 @@ type TriggerParams struct {
 	// deploy, which waits for this very build (BuildSucceeded), so the
 	// fan-out never waits behind it.
 	firstBuild bool
+	// invalid is an argument a GraphQL or MCP adapter could not read (an
+	// unknown clearCache or deployMode): the trigger refuses it once the
+	// caller is authorized, so a caller with no access reads that refusal
+	// and its denied audit row, never how to shape the call (w22/m1212).
+	invalid error
 	// resume marks the deploy a Resume opens (Service.ResumeDeploy, w5/m773): it
 	// is the resume's own App change, run in the release write, which also
 	// marks the release as the resume's and leaves the App suspended until
@@ -793,6 +798,9 @@ func (s *Service) trigger(ctx context.Context, service string, p TriggerParams, 
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err
+	}
+	if p.invalid != nil {
+		return DeployView{}, p.invalid
 	}
 	// Only now, with the caller authorized, does the call spend the
 	// service's deploy row, keyed by its srv- id so every spelling and

@@ -236,6 +236,24 @@ func (s *Service) portSandbox(ctx context.Context, relation, id string, ports ..
 	return ws, box, err
 }
 
+// refusePort answers refusal, a path port that is not a number, where the
+// verb refuses one out of range: once the caller is authorized for it, so a
+// caller with no access reads that refusal and its denied audit row, never
+// the port's (w22/m1212). verb is the verb's audit name.
+func (s *Service) refusePort(ctx context.Context, verb, relation, id string, refusal error) error {
+	ctx, err := s.scopeSandbox(core.WithAuditVerb(ctx, verb), "", id)
+	if err == nil {
+		err = s.Authorize(ctx, relation)
+	}
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return ingressNotFound(id)
+	case err != nil:
+		return err
+	}
+	return refusal
+}
+
 func (s *Service) readPortSandbox(ctx context.Context, relation, id string, ports ...int) (string, Sandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {

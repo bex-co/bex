@@ -1033,12 +1033,19 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 	if s.Store == nil {
 		return DeliveryView{}, core.ErrWebhooksUnavailable
 	}
+	tenantID := s.WorkspaceOrDefault(ctx)
+	// The endpoint is found before the key is judged: a missing one is the
+	// 404 the queued resend answers, whatever else is wrong (w34-routine/233).
+	if _, err := s.Store.GetWebhookEndpoint(ctx, tenantID, endpointID); errors.Is(err, store.ErrNotFound) {
+		return DeliveryView{}, endpointNotFound(endpointID)
+	} else if err != nil {
+		return DeliveryView{}, err
+	}
 	if !resendIdempotencyKeyPattern.MatchString(idempotencyKey) {
 		return DeliveryView{}, core.NewBadRequestError(WebhookResendIdempotencyKeyInvalidCode,
 			"Idempotency-Key must be 8 to 128 letters, digits, dots, underscores, colons, or hyphens",
 			map[string]any{"field": "idempotencyKey"})
 	}
-	tenantID := s.WorkspaceOrDefault(ctx)
 	requestedBy, err := s.actorSubject(ctx)
 	if err != nil {
 		return DeliveryView{}, err
@@ -1054,8 +1061,7 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrWebhookEndpointNotFound):
-			return DeliveryView{}, core.NewNotFoundError(WebhookEndpointNotFoundCode,
-				"webhook endpoint not found", map[string]any{"id": endpointID})
+			return DeliveryView{}, endpointNotFound(endpointID)
 		case errors.Is(err, store.ErrWebhookEndpointDisabled):
 			return DeliveryView{}, core.NewConflictError(WebhookEndpointDisabledCode,
 				"enable the webhook endpoint before resending a delivery", map[string]any{"id": endpointID})
@@ -1309,6 +1315,12 @@ func normalizeEventTypes(types []string) ([]string, error) {
 
 // mapStoreErr maps the store's ErrNotFound onto core.ErrNotFound so the
 // adapters' shared error mapping applies (the registrycreds pattern).
+// endpointNotFound is a resend's 404 for an endpoint the workspace does not
+// have.
+func endpointNotFound(id string) error {
+	return core.NewNotFoundError(WebhookEndpointNotFoundCode, "webhook endpoint not found", map[string]any{"id": id})
+}
+
 func mapStoreErr(err error) error {
 	if err == nil {
 		return nil

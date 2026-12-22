@@ -30,7 +30,9 @@ import (
 // refuse read the 400 naming the bad argument instead of the authz
 // refusal. An authorized caller still reads the same 400s. (GraphQL
 // passes both fields to the verb and MCP authorizes before judging the
-// name, so neither adapter needs a head.)
+// name, so neither adapter needs a head.) The denied create is api's
+// TestEveryWriteRefusesACallerWithNoAccessFirst (w22/m1212), whose empty
+// body reaches it; a blank name is a value it does not send.
 func TestProjectWritesAuthorizeBeforeJudgingArguments(t *testing.T) {
 	serve := func(svc *Service, method, path, body string) *httptest.ResponseRecorder {
 		mux := http.NewServeMux()
@@ -43,18 +45,11 @@ func TestProjectWritesAuthorizeBeforeJudgingArguments(t *testing.T) {
 	}
 
 	denied := deniedProjectsService()
-	// Denied + missing name/ownerId: the authz refusal, never the 400.
-	if rec := serve(denied, http.MethodPost, "/v1/projects", `{}`); rec.Code == http.StatusBadRequest || strings.Contains(rec.Body.String(), "name and ownerId are required") {
-		t.Errorf("denied create with no name/ownerId = %d %s, want the authz refusal, not the fields' 400", rec.Code, rec.Body.String())
-	}
 	// Denied + blank rename: the authz refusal, never the 400.
 	if rec := serve(denied, http.MethodPatch, "/v1/projects/prj-1", `{"name":"  "}`); rec.Code == http.StatusBadRequest || strings.Contains(rec.Body.String(), "must not be blank") {
 		t.Errorf("denied rename with blank name = %d %s, want the authz refusal, not the blank-name 400", rec.Code, rec.Body.String())
 	}
-	// Controls: the same denied caller with valid arguments is still refused.
-	if rec := serve(denied, http.MethodPost, "/v1/projects", `{"name":"x","ownerId":"tea-a","environments":[{"name":"prod"}]}`); rec.Code < 400 {
-		t.Errorf("denied create with valid arguments = %d, want a refusal", rec.Code)
-	}
+	// Control: the same denied caller with a valid name is still refused.
 	if rec := serve(denied, http.MethodPatch, "/v1/projects/prj-1", `{"name":"bravo"}`); rec.Code < 400 {
 		t.Errorf("denied rename with a valid name = %d, want a refusal", rec.Code)
 	}

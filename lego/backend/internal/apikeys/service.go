@@ -826,20 +826,22 @@ func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id strin
 	if s.APIKeys == nil {
 		return APIKey{}, core.ErrAPIKeysUnavailable
 	}
-	grant, err := core.ValidateKeyGrant(permissions)
-	if err != nil {
-		return APIKey{}, err
-	}
 	tenantID, scoped := s.boundTenant(ctx)
 	grants, scopable := s.Binding.(KeyGrantBinder)
 	if !scoped || !scopable {
 		return APIKey{}, errCannotScope
 	}
+	// The key is found before the grant is judged: a missing one is 404
+	// whatever else is wrong (w34-routine/233).
 	if err := s.requireKeyIn(ctx, tenantID, id); err != nil {
 		return APIKey{}, err
 	}
 	if key.ID == "" {
 		return APIKey{}, core.ErrNotFound // bound, but gone from the registry
+	}
+	grant, err := core.ValidateKeyGrant(permissions)
+	if err != nil {
+		return APIKey{}, err
 	}
 	if key.CreatedBy == "" && !grant.All {
 		return APIKey{}, fmt.Errorf("%w: permissions: this key records no creator, so its permissions cannot be chosen; create a new key", core.ErrBadRequest)

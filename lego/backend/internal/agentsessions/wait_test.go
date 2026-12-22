@@ -146,7 +146,6 @@ func TestWaitRefusesBadInputAndForeignSessions(t *testing.T) {
 	for name, req := range map[string]WaitRequest{
 		"no ids":        {},
 		"too many ids":  {IDs: make([]string, 21)},
-		"malformed id":  {IDs: []string{"srv-nope"}},
 		"bad until":     {IDs: []string{own}, Until: "some"},
 		"timeout zero":  {IDs: []string{own}, TimeoutSeconds: intPtr(0)},
 		"timeout zero+": {IDs: []string{own}, TimeoutSeconds: intPtr(26)},
@@ -161,8 +160,20 @@ func TestWaitRefusesBadInputAndForeignSessions(t *testing.T) {
 			t.Errorf("%s: err = %v, want a coded 400", name, err)
 		}
 	}
-	if _, err := svc.Wait(caller("alice"), WaitRequest{IDs: []string{foreign}}, nil); err == nil || !isForbidden(err) {
-		t.Errorf("foreign session = %v, want forbidden", err)
+	// A session the caller cannot operate is refused before the request is
+	// judged, as get_agent_session refuses it: a malformed id, or a foreign
+	// one beside a bad until or timeout, is forbidden, never the 400
+	// (w34-routine/232).
+	for name, req := range map[string]WaitRequest{
+		"foreign":                {IDs: []string{foreign}},
+		"malformed id":           {IDs: []string{"srv-nope"}},
+		"foreign, bad until":     {IDs: []string{foreign}, Until: "some"},
+		"foreign, bad timeout":   {IDs: []string{foreign}, TimeoutSeconds: intPtr(999)},
+		"foreign among too many": {IDs: append([]string{foreign}, make([]string, 20)...)},
+	} {
+		if _, err := svc.Wait(caller("alice"), req, nil); !isForbidden(err) {
+			t.Errorf("%s: err = %v, want forbidden", name, err)
+		}
 	}
 }
 

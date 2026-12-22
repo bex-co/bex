@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"maps"
 
 	"github.com/graphql-go/graphql"
@@ -405,14 +406,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"disableAutoDeploy": &graphql.ArgumentConfig{Type: graphql.Boolean, DefaultValue: false},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				clearCache, err := clearCacheArg(p.Args["clearCache"])
-				if err != nil {
-					return nil, err
-				}
-				deployMode, err := deployModeArg(gqlutil.StrPtr(p.Args, "deployMode"))
-				if err != nil {
-					return nil, err
-				}
+				clearCache, clearErr := clearCacheArg(p.Args["clearCache"])
+				deployMode, modeErr := deployModeArg(gqlutil.StrPtr(p.Args, "deployMode"))
 				disable, _ := p.Args["disableAutoDeploy"].(bool)
 				d, err := s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), TriggerParams{
 					CommitID:          gqlutil.Str(p.Args, "commitId"),
@@ -421,6 +416,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					ClearCache:        clearCache,
 					BuildID:           gqlutil.Str(p.Args, "buildId"),
 					DisableAutoDeploy: disable,
+					invalid:           cmp.Or(clearErr, modeErr),
 				})
 				return s.gqlDeploy(p, d, err)
 			},

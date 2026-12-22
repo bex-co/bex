@@ -182,7 +182,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 		if req.Tags == nil {
-			core.WriteErr(w, errTagsRequired())
+			core.WriteErr(w, s.refuseMissingTags(r.Context(), r.PathValue("id")))
 			return
 		}
 		view, err := s.ReplaceTags(r.Context(), r.PathValue("id"), *req.Tags)

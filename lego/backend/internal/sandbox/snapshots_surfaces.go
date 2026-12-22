@@ -185,12 +185,12 @@ func (s *Service) snapshotMutationFields() graphql.Fields {
 					req.TTLSeconds = &seconds
 				}
 				if raw, ok := p.Args["expiresAt"].(string); ok {
-					at, err := time.Parse(time.RFC3339, raw)
-					if err != nil {
-						return nil, core.NewBadRequestError(CodeSandboxSnapshotInvalid, "expiresAt must be an RFC 3339 time",
+					if at, err := time.Parse(time.RFC3339, raw); err == nil {
+						req.ExpiresAt = &at
+					} else {
+						req.invalid = core.NewBadRequestError(CodeSandboxSnapshotInvalid, "expiresAt must be an RFC 3339 time",
 							map[string]any{"field": "expiresAt"})
 					}
-					req.ExpiresAt = &at
 				}
 				return s.CreateSnapshot(gqlutil.OwnerScoped(p), p.Args["sandboxId"].(string), req)
 			},

@@ -260,6 +260,9 @@ type BuildRequest struct {
 	// OpenAPI, w41/m2) and buildArtifactSourceV2's input.commitId on GraphQL.
 	// It needs deploy.serviceScope none or custom.
 	CommitID string
+	// invalid is a clearCache a GraphQL or MCP adapter could not read,
+	// refused once the caller is authorized, as TriggerParams' is.
+	invalid error
 }
 
 // TriggerBuild is Render's trigger-build-source-build: a new build of the
@@ -284,6 +287,9 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanOperate, id)
 	if err != nil {
 		return TriggerBuildResult{}, err
+	}
+	if req.invalid != nil {
+		return TriggerBuildResult{}, req.invalid
 	}
 	if carrier.Spec.Repo == "" {
 		return TriggerBuildResult{}, fmt.Errorf("%w: only a git build source can be built; build source %s is image-backed", core.ErrBadRequest, id)
@@ -1254,14 +1260,12 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				clearCache, err := clearCacheArg(p.Args["clearCache"])
-				if err != nil {
-					return nil, err
-				}
+				clearCache, invalid := clearCacheArg(p.Args["clearCache"])
 				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), BuildRequest{
 					ClearCache: clearCache,
 					Deploy:     gqlBuildDeployScope(p.Args),
 					CommitID:   gqlutil.Str(p.Args, "commitId"),
+					invalid:    invalid,
 				})
 				if err != nil {
 					return nil, err
@@ -1347,11 +1351,8 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerBuildArgs) (*mcp.CallToolResult, TriggerBuildResult, error) {
-		clearCache, err := clearCacheArg(in.ClearCache)
-		if err != nil {
-			return nil, TriggerBuildResult{}, err
-		}
-		b, err := s.TriggerBuild(ctx, in.BuildSourceID, BuildRequest{ClearCache: clearCache, Deploy: in.Deploy, CommitID: in.CommitID})
+		clearCache, invalid := clearCacheArg(in.ClearCache)
+		b, err := s.TriggerBuild(ctx, in.BuildSourceID, BuildRequest{ClearCache: clearCache, Deploy: in.Deploy, CommitID: in.CommitID, invalid: invalid})
 		return nil, b, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

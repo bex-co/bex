@@ -750,6 +750,24 @@ func (s *Service) namedAutomation(ctx context.Context, row store.AgentAutomation
 	return view, s.namePeople(ctx, &view.CreatedBy)
 }
 
+// refuseAutomationInput answers an input the GraphQL adapter could not read
+// once the caller is authorized for the verb it was sent to, as that verb
+// authorizes: a caller with no access reads that refusal and its denied audit
+// row, never how to shape the input (w34-routine/389). An empty ref is a
+// create.
+func (s *Service) refuseAutomationInput(ctx context.Context, ownerID, ref string, refusal error) error {
+	var err error
+	if ref == "" {
+		_, err = s.AuthorizeWorkspaceTarget(core.WithAuditVerb(ctx, "agentsessions.CreateAgentAutomation"), core.RelCanCreate, ownerID, AgentAutomationAuditTarget)
+	} else {
+		_, _, err = s.scopeAutomation(core.WithAuditVerb(ctx, "agentsessions.UpdateAgentAutomation"), ownerID, ref, core.RelCanCreate, AgentAutomationAuditTarget)
+	}
+	if err != nil {
+		return err
+	}
+	return refusal
+}
+
 // scopeAutomation authorizes relation on the workspace owning ref and loads
 // the automation, as scopeSkill does: an aut- id finds its workspace from the
 // row, a name is looked up in ownerID (or the caller's workspace), and an
