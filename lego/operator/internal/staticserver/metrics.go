@@ -42,10 +42,15 @@ type Metrics struct {
 	cacheBytes          prometheus.Gauge
 	cacheEntries        *prometheus.GaugeVec
 	cacheEvictions      *prometheus.CounterVec
+	cacheDiskBytes      prometheus.Gauge
+	cacheDiskEntries    prometheus.Gauge
+	cacheDiskErrors     *prometheus.CounterVec
 	encodeDuration      *prometheus.HistogramVec
 	encodeFallbacks     *prometheus.CounterVec
 	admissionWait       prometheus.Histogram
 	sheds               *prometheus.CounterVec
+	peers               prometheus.Gauge
+	peerForwards        *prometheus.CounterVec
 }
 
 // requestOutcome is what a request ended in: the closed label of
@@ -166,7 +171,7 @@ func NewMetrics() *Metrics {
 		}, []string{"path"}),
 		cacheBytes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_bytes",
-			Help: "Bytes the in-memory object cache charges against its budget (BEX_STATIC_CACHE_BYTES).",
+			Help: "Bytes the object cache charges against its in-memory budget: its entries, with the bodies it holds in memory (BEX_STATIC_CACHE_BYTES), or, with a cache directory, its index (BEX_STATIC_CACHE_INDEX_BYTES).",
 		}),
 		cacheEntries: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_entries",
@@ -176,6 +181,18 @@ func NewMetrics() *Metrics {
 			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_evictions_total",
 			Help: "Entries evicted from the object cache to make room, by kind.",
 		}, []string{"kind"}),
+		cacheDiskBytes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_disk_bytes",
+			Help: "Bytes the object cache's files charge against its disk budget (BEX_STATIC_CACHE_DISK_BYTES), each rounded up to its 4 KiB blocks.",
+		}),
+		cacheDiskEntries: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_disk_entries",
+			Help: "Positive cache entries whose body is a file in the cache directory.",
+		}),
+		cacheDiskErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "cache_disk_errors_total",
+			Help: "Cache files that could not be written (the object is served uncached) or opened (it is fetched again), by operation.",
+		}, []string{"op"}),
 		encodeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "encode_duration_seconds",
 			Help:    "Time one on-the-fly compression of an object took, by coding.",
@@ -194,9 +211,18 @@ func NewMetrics() *Metrics {
 			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "sheds_total",
 			Help: "Fetches, streams and responses refused for capacity, by the cap that refused them; a waiter that timed out names the cap its last try met.",
 		}, []string{"reason"}),
+		peers: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "peers",
+			Help: "Replicas this one routes requests among, itself included, as its last lookup of the peers Service found them.",
+		}),
+		peerForwards: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metricsNamespace, Subsystem: metricsSubsystem, Name: "peer_forwards_total",
+			Help: "Requests forwarded to the replica that owns their path, by result: forwarded (the owner answered; it counts the request in requests_total), fallback (the owner could not be reached, so this replica served it) or canceled (the visitor left first).",
+		}, []string{"result"}),
 	}
 	m.registry.MustRegister(m.requests, m.originFetches, m.originFetchDuration, m.originBytes, m.cacheBytes,
-		m.cacheEntries, m.cacheEvictions, m.encodeDuration, m.encodeFallbacks, m.admissionWait, m.sheds)
+		m.cacheEntries, m.cacheEvictions, m.cacheDiskBytes, m.cacheDiskEntries, m.cacheDiskErrors,
+		m.encodeDuration, m.encodeFallbacks, m.admissionWait, m.sheds, m.peers, m.peerForwards)
 	for _, o := range allOutcomes {
 		m.requests.WithLabelValues(string(o))
 	}
@@ -211,6 +237,9 @@ func NewMetrics() *Metrics {
 		m.cacheEntries.WithLabelValues(kind)
 		m.cacheEvictions.WithLabelValues(kind)
 	}
+	for _, op := range allDiskOps {
+		m.cacheDiskErrors.WithLabelValues(string(op))
+	}
 	for _, coding := range []string{codingBrotli, codingGzip} {
 		m.encodeDuration.WithLabelValues(coding)
 	}
@@ -220,6 +249,10 @@ func NewMetrics() *Metrics {
 	for _, s := range allShedReasons {
 		m.sheds.WithLabelValues(string(s))
 	}
+	for _, r := range allPeerResults {
+		m.peerForwards.WithLabelValues(string(r))
+	}
+	m.peers.Set(1) // a replica routing to none
 	return m
 }
 
@@ -237,12 +270,13 @@ func (m *Metrics) Degraded(h http.Handler) http.Handler {
 	})
 }
 
-// Instrument reports h's requests, origin fetches, cache, compression and
-// shedding to m, and returns h.
+// Instrument reports h's requests, origin fetches, cache, compression,
+// shedding and peer routing to m, and returns h.
 func (h *Handler) Instrument(m *Metrics) *Handler {
 	h.metrics = m
 	h.cache.metrics = m
 	h.admission.metrics = m
+	h.peers.instrument(m)
 	return h
 }
 
@@ -301,13 +335,39 @@ const (
 	cacheNegative = "negative"
 )
 
-func (m *Metrics) cacheState(bytes int64, positive, negative int) {
+// cacheCounts is what the cache holds: the bytes it charges in memory and on
+// disk, and its entries by kind, those with a file among the positive ones.
+type cacheCounts struct {
+	bytes, diskBytes          int64
+	positive, negative, files int
+}
+
+func (m *Metrics) cacheState(c cacheCounts) {
 	if m == nil {
 		return
 	}
-	m.cacheBytes.Set(float64(bytes))
-	m.cacheEntries.WithLabelValues(cachePositive).Set(float64(positive))
-	m.cacheEntries.WithLabelValues(cacheNegative).Set(float64(negative))
+	m.cacheBytes.Set(float64(c.bytes))
+	m.cacheEntries.WithLabelValues(cachePositive).Set(float64(c.positive))
+	m.cacheEntries.WithLabelValues(cacheNegative).Set(float64(c.negative))
+	m.cacheDiskBytes.Set(float64(c.diskBytes))
+	m.cacheDiskEntries.Set(float64(c.files))
+}
+
+// diskOp is the cache file operation a disk error failed.
+type diskOp string
+
+const (
+	diskWrite diskOp = "write"
+	diskOpen  diskOp = "open"
+)
+
+var allDiskOps = []diskOp{diskWrite, diskOpen}
+
+func (m *Metrics) cacheDiskError(op diskOp) {
+	if m == nil {
+		return
+	}
+	m.cacheDiskErrors.WithLabelValues(string(op)).Inc()
 }
 
 func (m *Metrics) cacheEvicted(negative bool) {
@@ -347,6 +407,31 @@ func (m *Metrics) shed(reason shedReason) {
 		return
 	}
 	m.sheds.WithLabelValues(string(reason)).Inc()
+}
+
+// peerResult is how a forward to a path's owner ended (peers.go).
+type peerResult string
+
+const (
+	peerForwarded peerResult = "forwarded"
+	peerFallback  peerResult = "fallback"
+	peerCanceled  peerResult = "canceled"
+)
+
+var allPeerResults = []peerResult{peerForwarded, peerFallback, peerCanceled}
+
+func (m *Metrics) peerForward(r peerResult) {
+	if m == nil {
+		return
+	}
+	m.peerForwards.WithLabelValues(string(r)).Inc()
+}
+
+func (m *Metrics) peerCount(n int) {
+	if m == nil {
+		return
+	}
+	m.peers.Set(float64(n))
 }
 
 // outcomeKey holds a request's *requestOutcome in its context while the

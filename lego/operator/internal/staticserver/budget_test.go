@@ -16,11 +16,20 @@ limitations under the License.
 
 package staticserver
 
-import "testing"
+import (
+	"os"
+	"strconv"
+	"testing"
 
-// cgroupLimitBytes mirrors the static-server pod's memory limit in
-// config/staticserver/deployment.yaml (2 GiB). Keep in sync; the deployment
-// comment references this arithmetic.
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"sigs.k8s.io/yaml"
+)
+
+// cgroupLimitBytes is the static-server pod's memory limit in
+// config/staticserver/deployment.yaml (2 GiB), which
+// TestTheDeploymentHoldsTheBudgets reads; the deployment comment references
+// this arithmetic.
 const cgroupLimitBytes int64 = 2 << 30 // 2 GiB
 
 // TestAggregateBudgetInvariant pins the codex-security round-18 budget: the
@@ -37,11 +46,14 @@ func TestAggregateBudgetInvariant(t *testing.T) {
 	if defaultMaxInflightBytes < maxOriginObjectBytes {
 		t.Fatalf("fetch-gate byte budget %d MiB cannot hold one %d MiB object", defaultMaxInflightBytes>>20, maxOriginObjectBytes>>20)
 	}
-	aggregate := int64(DefaultCacheBytes) + defaultMaxLiveBodyBytes + defaultMaxInflightBytes
+	// The cache holds its bodies in memory, or with a cache directory only
+	// its index (w37/m1135): whichever the pod runs, it fits.
+	cache := max(int64(DefaultCacheBytes), DefaultCacheIndexBytes)
+	aggregate := cache + defaultMaxLiveBodyBytes + defaultMaxInflightBytes
 	maxAggregate := cgroupLimitBytes / 2
 	if aggregate > maxAggregate {
 		t.Fatalf("aggregate memory budget %d MiB (cache %d + live-body %d + fetch %d) exceeds %d MiB = 50%% of the %d MiB pod limit",
-			aggregate>>20, DefaultCacheBytes>>20, defaultMaxLiveBodyBytes>>20, defaultMaxInflightBytes>>20,
+			aggregate>>20, cache>>20, defaultMaxLiveBodyBytes>>20, defaultMaxInflightBytes>>20,
 			maxAggregate>>20, cgroupLimitBytes>>20)
 	}
 	// R25-05: one client cannot hold a site's fetches, nor one site the
@@ -70,4 +82,68 @@ func TestAggregateBudgetInvariant(t *testing.T) {
 	}
 	t.Logf("aggregate budget %d MiB of %d MiB allowed (pod limit %d MiB); %d encodes lease %d MiB of %d MiB",
 		aggregate>>20, maxAggregate>>20, cgroupLimitBytes>>20, defaultMaxConcurrentEncodes, encodeWorkingSet>>20, defaultMaxLiveBodyBytes>>20)
+}
+
+// diskHeadroom is what the cache directory's size limit must leave above the
+// disk budget: the shard directories and the files evicted while a response
+// still reads them (whose blocks the filesystem frees on its close), a
+// response at most writeTimeout long.
+const diskHeadroom = 1 << 30
+
+// TestTheDeploymentHoldsTheBudgets reads config/staticserver/deployment.yaml:
+// the memory limit is the one the aggregate budget above is held to, and the
+// cache directory is a mounted emptyDir whose size limit holds the disk
+// budget with room to spare, inside the pod's ephemeral-storage limit, under
+// a root filesystem that stays read-only.
+func TestTheDeploymentHoldsTheBudgets(t *testing.T) {
+	raw, err := os.ReadFile("../../config/staticserver/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dep appsv1.Deployment
+	if err := yaml.Unmarshal(raw, &dep); err != nil {
+		t.Fatal(err)
+	}
+	pod := dep.Spec.Template.Spec
+	c := pod.Containers[0]
+	if got := c.Resources.Limits.Memory().Value(); got != cgroupLimitBytes {
+		t.Fatalf("memory limit %d, want the %d the budget is held to", got, cgroupLimitBytes)
+	}
+	if c.SecurityContext == nil || c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem {
+		t.Fatal("the root filesystem is writable")
+	}
+	env := map[string]string{}
+	for _, e := range c.Env {
+		env[e.Name] = e.Value
+	}
+	var diskBytes int64 = DefaultCacheDiskBytes
+	if v, ok := env["BEX_STATIC_CACHE_DISK_BYTES"]; ok {
+		if diskBytes, err = strconv.ParseInt(v, 10, 64); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mounted string
+	for _, m := range c.VolumeMounts {
+		if m.MountPath == env["BEX_STATIC_CACHE_DIR"] {
+			mounted = m.Name
+		}
+	}
+	var sizeLimit *resource.Quantity
+	for _, v := range pod.Volumes {
+		if v.Name == mounted && v.EmptyDir != nil {
+			sizeLimit = v.EmptyDir.SizeLimit
+		}
+	}
+	if env["BEX_STATIC_CACHE_DIR"] == "" || sizeLimit == nil {
+		t.Fatalf("BEX_STATIC_CACHE_DIR %q is not an emptyDir with a size limit", env["BEX_STATIC_CACHE_DIR"])
+	}
+	if sizeLimit.Value() < diskBytes+diskHeadroom {
+		t.Fatalf("the cache emptyDir's %s limit leaves less than %d MiB above the %d MiB disk budget", sizeLimit, diskHeadroom>>20, diskBytes>>20)
+	}
+	if limit := c.Resources.Limits.StorageEphemeral(); limit.Cmp(*sizeLimit) <= 0 {
+		t.Fatalf("ephemeral-storage limit %s does not exceed the cache emptyDir's %s, which counts against it with the logs", limit, sizeLimit)
+	}
+	if req := c.Resources.Requests.StorageEphemeral(); req.IsZero() || req.Cmp(*sizeLimit) >= 0 {
+		t.Fatalf("ephemeral-storage request %s, want a small one, so disk pressure evicts this pod before the platform's databases", req)
+	}
 }

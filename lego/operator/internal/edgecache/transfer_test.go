@@ -110,7 +110,7 @@ func TestAJoiningReplicaTakesOverItsKeysFromAPeersCopy(t *testing.T) {
 	var paths []string
 	for i := 0; len(paths) < 5; i++ {
 		path := fmt.Sprintf("/j%d.css", i)
-		if rendezvous(resourceKey(request("GET", path)), both) == a.addr {
+		if Rendezvous(resourceKey(request("GET", path)), both) == a.addr {
 			paths = append(paths, path)
 		}
 	}
@@ -173,7 +173,7 @@ func TestAnOwnerAsksItsPeersOnlyWhileItsKeysAreMoving(t *testing.T) {
 	before := b.served.Load()
 	for i := range 20 {
 		path := fmt.Sprintf("/joined-%d.css", i)
-		if rendezvous(resourceKey(request("GET", path)), []string{a.addr, b.addr, "127.0.0.1:1"}) == a.addr {
+		if Rendezvous(resourceKey(request("GET", path)), []string{a.addr, b.addr, "127.0.0.1:1"}) == a.addr {
 			a.do(t, path, nil)
 			break
 		}
@@ -218,7 +218,7 @@ func TestATransferFilledBeforeTheReceiversPurgeIsRefused(t *testing.T) {
 		both := []string{a.addr, b.addr}
 		var path string
 		for i := 0; path == ""; i++ {
-			if p := fmt.Sprintf("/r%d.css", i); rendezvous(resourceKey(request("GET", p)), both) == a.addr {
+			if p := fmt.Sprintf("/r%d.css", i); Rendezvous(resourceKey(request("GET", p)), both) == a.addr {
 				path = p
 			}
 		}

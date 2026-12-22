@@ -508,9 +508,7 @@ func TestBrotliVariantCachedOncePerKey(t *testing.T) {
 	if !ok || !bytes.Equal(v.Body, first.Body.Bytes()) {
 		t.Fatal("encoded variant was not cached")
 	}
-	h.cache.mu.Lock()
-	charged, used := h.cache.siteUsed[appID], entryCharge(cachedKey("app.js"), Object{Body: body, ContentType: "text/javascript", etag: contentETag(body, "text/javascript")})+entryCharge(vkey, v)
-	h.cache.mu.Unlock()
+	charged, used := h.cache.siteUse(appID).used, entryCharge(cachedKey("app.js"), Object{Body: body, ContentType: "text/javascript", etag: contentETag(body, "text/javascript")})+entryCharge(vkey, v)
 	if charged != used {
 		t.Fatalf("site cache charge = %d, want identity + variant = %d", charged, used)
 	}

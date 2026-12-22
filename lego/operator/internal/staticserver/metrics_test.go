@@ -155,6 +155,12 @@ func TestEveryFamilyIsServedAtZeroWithClosedLabels(t *testing.T) {
 	if n := testutil.CollectAndCount(m.sheds); n != len(allShedReasons) {
 		t.Errorf("sheds_total has %d series, want one per reason (%d)", n, len(allShedReasons))
 	}
+	if n := testutil.CollectAndCount(m.cacheDiskErrors); n != len(allDiskOps) {
+		t.Errorf("cache_disk_errors_total has %d series, want one per operation (%d)", n, len(allDiskOps))
+	}
+	if n := testutil.CollectAndCount(m.peerForwards); n != len(allPeerResults) {
+		t.Errorf("peer_forwards_total has %d series, want one per result (%d)", n, len(allPeerResults))
+	}
 }
 
 func TestEveryAnswerCountsItsOutcomeOnce(t *testing.T) {
@@ -380,7 +386,7 @@ func TestTheCacheReportsItsBudgetEntriesAndEvictions(t *testing.T) {
 	c := newCache(4 << 10) // its negative share is 512 bytes
 	c.metrics = m
 	for i := range 4 {
-		c.put("site", fmt.Sprintf("k%d", i), Object{Body: make([]byte, 1000)})
+		c.put("site", fmt.Sprintf("k%d", i), Object{Body: make([]byte, 800)})
 	}
 	c.put("site", "miss-1", Object{negative: true})
 	c.put("site", "miss-2", Object{negative: true})
@@ -437,7 +443,7 @@ func TestCompressionReportsItsTimeAndEveryFallback(t *testing.T) {
 	wantCounts(t, "encode_fallbacks_total", fallbacks(m), map[encodeFallback]float64{fallbackSlotBusy: 1})
 
 	h, _, m = instrumentedHandler(t, Site{}, objs)
-	if _, ok := h.encodedVariant(context.Background(), "compress", appID, "app.css", body); ok {
+	if _, ok := h.encodedVariant(context.Background(), "compress", appID, "app.css", Object{Body: body}); ok {
 		t.Fatal("an unknown coding encoded")
 	}
 	wantCounts(t, "encode_fallbacks_total", fallbacks(m), map[encodeFallback]float64{fallbackEncodeError: 1})
@@ -571,7 +577,7 @@ func TestNoLabelNamesATenantHostOrPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"outcome": true, "path": true, "result": true, "kind": true, "coding": true, "reason": true}
+	allowed := map[string]bool{"outcome": true, "path": true, "result": true, "kind": true, "coding": true, "reason": true, "op": true}
 	for _, f := range families {
 		for _, metric := range f.GetMetric() {
 			for _, l := range metric.GetLabel() {

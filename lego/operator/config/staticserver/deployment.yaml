@@ -7,6 +7,13 @@ spec:
   # Two replicas behind a PodDisruptionBudget so a node drain, a roll or one
   # crash never takes this platform-wide path down (w3/m175).
   replicas: 2
+  # A roll brings the new pod up before an old one drains, so the pool never
+  # serves from one replica's cache alone (w37/m1135).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.bex.co/component: static-server
@@ -31,8 +38,8 @@ spec:
       # privileged-PSS (egress-meter needs BPF caps), so there is no namespace
       # PodSecurity backstop — this per-pod context is the only control on the
       # internet-facing static-server. Matches bex-api / ssh-gateway / manager /
-      # activator. The static-server writes no temp files, so readOnlyRootFilesystem
-      # needs no writable emptyDir.
+      # activator. The root filesystem stays read-only: the static-server
+      # writes only its object cache, to the cache emptyDir below.
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -45,32 +52,53 @@ spec:
           operator: Equal
           value: "true"
           effect: NoSchedule
+      # A stopping pod serves on for its 10 s drain window while its endpoint
+      # is withdrawn, then gives in-flight responses 25 s (cmd/staticserver).
+      terminationGracePeriodSeconds: 40
+      # The object cache's files (w37/m1135), on the node's disk. The cache
+      # keeps 4 GiB (BEX_STATIC_CACHE_DISK_BYTES, its files charged by their
+      # 4 KiB blocks); the rest of the limit covers the files' directories and
+      # what an evicted file still holds while a response reads it. Measured
+      # against the platform nodes' free disk in w37/m1135's Evidence.
+      volumes:
+        - name: cache
+          emptyDir:
+            sizeLimit: 5376Mi
       containers:
         - name: static-server
           image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
           command: ["/staticserver"]
-          # Memory budgets the server self-enforces (staticserver.go): 256 MiB
-          # default object cache + 384 MiB live-body lease budget + 384 MiB
-          # fetch-gate byte budget for the bodies being read (fetchgate.go)
-          # = 1 GiB = 50% of the limit, leaving ~1 GiB for the Go runtime,
-          # allocator transients, and the S3 SDK (codex-security round 18,
+          # Memory budgets the server self-enforces (staticserver.go): the
+          # 128 MiB index of the disk cache (256 MiB for a cache in memory) +
+          # 384 MiB live-body lease budget + 384 MiB fetch-gate byte budget
+          # for the bodies being read (fetchgate.go) = at most 1 GiB = 50% of
+          # the limit, leaving ~1 GiB for the Go runtime, allocator
+          # transients, and the S3 SDK (codex-security round 18,
           # budget_test.go). GOMEMLIMIT below ramps the GC before the cgroup
           # OOM killer fires. CPU (w37/m1134): two cores take the four
           # concurrent Brotli encodes (encoding.go) of a cold page without
           # throttling every other site on the replica, as the 500m limit
           # did; the request stays small, the limit lends idle platform CPU.
+          # Ephemeral storage is the cache emptyDir and the logs: the request
+          # stays small, so a node short of disk evicts this pod before the
+          # platform's databases.
           resources:
             requests:
               cpu: 100m
               memory: 512Mi
+              ephemeral-storage: 256Mi
             limits:
               cpu: "2"
               memory: 2Gi
+              ephemeral-storage: 5632Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/bex-static
           # http serves every tenant site; metrics is the internal Prometheus
           # listener (w37/m1133), scraped per pod and kept off the Service, so
           # no tenant host reaches it.
@@ -84,6 +112,21 @@ spec:
               value: ":8080"
             - name: BEX_STATIC_METRICS_ADDR
               value: ":9090"
+            # The object cache keeps its bodies on disk (w37/m1135), within
+            # the cache emptyDir's size limit (budget_test.go).
+            - name: BEX_STATIC_CACHE_DIR
+              value: /var/cache/bex-static
+            - name: BEX_STATIC_CACHE_DISK_BYTES
+              value: "4294967296"
+            # Each path is served by the replica that owns it among those the
+            # headless peers Service lists, so the pool fetches and caches it
+            # once (w37/m1135); BEX_STATIC_SELF tells this pod which one it is.
+            - name: BEX_STATIC_PEERS
+              value: bex-static-server-peers.bex-system.svc.cluster.local:8080
+            - name: BEX_STATIC_SELF
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             # Soft memory cap below the 2 GiB cgroup limit: the Go GC ramps up
             # as heap approaches 1500 MiB instead of the kernel OOM-killing the
             # single replica at the hard limit (codex-security round 18).

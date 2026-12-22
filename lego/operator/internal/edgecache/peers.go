@@ -121,15 +121,16 @@ func (h *Handler) owner(key string) string {
 	if set == nil {
 		return ""
 	}
-	if best := rendezvous(key, set.addrs); best != set.self {
+	if best := Rendezvous(key, set.addrs); best != set.self {
 		return best
 	}
 	return ""
 }
 
-// rendezvous is the address among addrs that owns key, "" with none: the one
-// whose fnv-1a hash of key, a NUL and its address is highest.
-func rendezvous(key string, addrs []string) string {
+// Rendezvous is the address among addrs that owns key, "" with none: the one
+// whose fnv-1a hash of key, a NUL and its address is highest. The static
+// server's replicas route by it too (staticserver/peers.go).
+func Rendezvous(key string, addrs []string) string {
 	best, bestScore := "", uint64(0)
 	for _, addr := range addrs {
 		hash := fnv.New64a()

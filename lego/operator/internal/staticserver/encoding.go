@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -328,8 +329,8 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 	}
 	var enc Object
 	var ok bool
-	if obj.Open == nil && len(obj.Body) <= maxBrotliBytes {
-		enc.Body, ok = h.encodedVariant(r.Context(), coding, site.AppID, site.cacheKey(servedPath), obj.Body)
+	if obj.Open == nil && obj.size() <= maxBrotliBytes {
+		enc, ok = h.encodedVariant(r.Context(), coding, site.AppID, site.cacheKey(servedPath), obj)
 	} else {
 		enc, ok = h.storedVariant(r.Context(), site, servedPath, coding)
 	}
@@ -342,8 +343,8 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 		return enc, coding, release
 	}
 	// The encoded body leases its own bytes on top of the identity lease (the
-	// identity body stays referenced); HEAD writes none. Without room, serve
-	// identity rather than shed.
+	// identity body stays referenced); HEAD writes none, and a filed one is
+	// copied from its file. Without room, serve identity rather than shed.
 	lease := int64(len(enc.Body))
 	if r.Method == http.MethodHead {
 		lease = 0
@@ -368,48 +369,59 @@ func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, codi
 	return variant, err == nil
 }
 
-// encodedVariant returns the coding encoding of the identity body stored
+// encodedVariant returns the coding encoding of identity, the body stored
 // under key, computing it at most once per key and coding: concurrent requests
 // collapse onto one encode (singleflight) and the result — including a failed
 // encode, so it is not re-tried every request — is cached against the site's
-// budget. ok=false means serve identity.
-func (h *Handler) encodedVariant(ctx context.Context, coding, appID, key string, body []byte) (encoded []byte, ok bool) {
+// budget. A filed identity body is encoded as it is read from its file, and a
+// filed variant comes back open, for this request. ok=false means serve
+// identity.
+func (h *Handler) encodedVariant(ctx context.Context, coding, appID, key string, identity Object) (variant Object, ok bool) {
 	vkey := variantKey(coding, key)
-	if v, hit := h.cache.get(vkey); hit {
-		return v.Body, !v.negative
-	}
-	v, err, _ := h.group.Do(vkey, func() (any, error) {
-		if v, hit := h.cache.get(vkey); hit {
-			return v, nil
-		}
-		release, admitted := h.admitEncode(ctx, appID)
-		if !admitted {
-			h.metrics.encodeFellBack(fallbackSlotBusy)
-			return nil, errEncodeBusy
-		}
-		defer release()
-		lease := encodeLease(len(body))
-		if !h.liveBodies.TryAcquire(lease) {
-			h.metrics.encodeFellBack(fallbackEncodeLeaseBusy)
-			return nil, errEncodeBusy
-		}
-		defer h.liveBodies.Release(lease)
-		start := time.Now()
-		enc, encoded := encode(coding, body)
-		if encoded {
-			h.metrics.encoded(coding, time.Since(start))
-		} else {
-			h.metrics.encodeFellBack(fallbackEncodeError)
-		}
-		variant := Object{Body: enc, negative: !encoded}
-		h.cache.put(appID, vkey, variant)
-		return variant, nil
+	variant, _, err := h.cachedOrShared(ctx, vkey, func(recheck bool) (Object, error) {
+		v, err, _ := h.group.Do(vkey, func() (any, error) {
+			if recheck && h.cache.has(vkey) {
+				return Object{}, errCachedMeanwhile
+			}
+			return h.encodeVariant(ctx, coding, appID, vkey, identity)
+		})
+		return v.(Object), err
 	})
-	if err != nil {
-		return nil, false
+	return variant, err == nil && !variant.negative
+}
+
+// encodeVariant is encodedVariant's encode of identity into the variant it
+// caches under vkey.
+func (h *Handler) encodeVariant(ctx context.Context, coding, appID, vkey string, identity Object) (Object, error) {
+	release, admitted := h.admitEncode(ctx, appID)
+	if !admitted {
+		h.metrics.encodeFellBack(fallbackSlotBusy)
+		return Object{}, errEncodeBusy
 	}
-	variant := v.(Object)
-	return variant.Body, !variant.negative
+	defer release()
+	lease := encodeLease(int(identity.size()))
+	if !h.liveBodies.TryAcquire(lease) {
+		h.metrics.encodeFellBack(fallbackEncodeLeaseBusy)
+		return Object{}, errEncodeBusy
+	}
+	defer h.liveBodies.Release(lease)
+	start := time.Now()
+	src := identity.reader()
+	enc, encoded := encodeFrom(coding, src, identity.size())
+	if readFailed(src) {
+		// The file failed, not the encoder: nothing is cached, and this
+		// request is served identity, from its own read of the file.
+		h.metrics.encodeFellBack(fallbackEncodeError)
+		return Object{}, errCacheRead
+	}
+	if encoded {
+		h.metrics.encoded(coding, time.Since(start))
+	} else {
+		h.metrics.encodeFellBack(fallbackEncodeError)
+	}
+	variant := Object{Body: enc, negative: !encoded}
+	h.cache.put(appID, vkey, variant)
+	return variant, nil
 }
 
 // admitEncode takes one of appID's encode slots, and when every slot it may
@@ -439,8 +451,13 @@ func (h *Handler) admitEncode(ctx context.Context, appID string) (release func()
 // bytes) and gzips a 67-byte robots.txt into 78 bytes (w8/359). ok=false (and
 // no bytes) means the encode failed or outgrew encodedBound.
 func encode(coding string, src []byte) (encoded []byte, ok bool) {
-	out := &cappedBuffer{buf: make([]byte, 0, encodedBound(len(src)))}
-	if err := EncodeVariant(out, bytes.NewReader(src), coding); err != nil {
+	return encodeFrom(coding, bytes.NewReader(src), int64(len(src)))
+}
+
+// encodeFrom is encode of the n bytes src reads.
+func encodeFrom(coding string, src io.Reader, n int64) (encoded []byte, ok bool) {
+	out := &cappedBuffer{buf: make([]byte, 0, encodedBound(int(n)))}
+	if err := EncodeVariant(out, src, coding); err != nil {
 		return nil, false
 	}
 	// Copy to an exact-size slice: the cache charges capacity, and the

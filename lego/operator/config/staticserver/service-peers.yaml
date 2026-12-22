@@ -1,0 +1,20 @@
+# The static-server replicas, one DNS record each (w37/m1135): every replica
+# looks this headless Service up to route each path to the replica that caches
+# it (internal/staticserver/peers.go). Only Ready pods are listed, and a
+# terminating one is withdrawn, so a draining replica stops receiving
+# forwards. Traffic from the edge keeps the static-server Service, whose name
+# the operator's ExternalName aliases target.
+apiVersion: v1
+kind: Service
+metadata:
+  name: static-server-peers
+  namespace: bex-system
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    app.bex.co/component: static-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

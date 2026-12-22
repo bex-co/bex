@@ -667,7 +667,7 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 			return nil, err
 		}
 	case cfg.Dir != "":
-		if err := emptyDir(cfg.Dir); err != nil {
+		if err := EmptyDir(cfg.Dir); err != nil {
 			return nil, err
 		}
 	}
@@ -721,9 +721,9 @@ func (p *bufferPool) Get() []byte {
 
 func (p *bufferPool) Put(b []byte) { p.Pool.Put(&b) }
 
-// emptyDir creates dir and removes everything in it: a cache that does not
-// persist (Config.Persist) starts empty.
-func emptyDir(dir string) error {
+// EmptyDir creates dir and removes everything in it: a cache that does not
+// persist (Config.Persist) starts empty, as the static server's does.
+func EmptyDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

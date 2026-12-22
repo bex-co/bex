@@ -22,14 +22,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/andybalholm/brotli"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -352,7 +357,7 @@ func TestServeShutsEveryListenerDownWhenStopped(t *testing.T) {
 	site := newServer("127.0.0.1:0", http.NotFoundHandler())
 	internal := newMetricsServer("127.0.0.1:0", http.NotFoundHandler())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, site, internal) }()
+	go func() { done <- serve(ctx, 0, site, internal) }()
 	cancel()
 	select {
 	case err := <-done:
@@ -391,10 +396,108 @@ func TestServeStopsWhenAListenerFails(t *testing.T) {
 	}
 	defer func() { _ = taken.Close() }()
 	site := newServer("127.0.0.1:0", http.NotFoundHandler())
-	if err := serve(t.Context(), site, newMetricsServer(taken.Addr().String(), http.NotFoundHandler())); err == nil {
+	if err := serve(t.Context(), 0, site, newMetricsServer(taken.Addr().String(), http.NotFoundHandler())); err == nil {
 		t.Fatal("serve with a taken metrics address = nil, want its listen error")
 	}
 	if !shutDown(site) {
 		t.Error("serve left the site listener listening")
+	}
+}
+
+// A stopped server keeps serving through its drain window, while its
+// endpoint is withdrawn, and only then shuts down.
+func TestServeDrainsBeforeItStops(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	_ = free.Close()
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	site := newServer(addr, ok)
+	ctx, cancel := context.WithCancel(t.Context())
+	const window = 400 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, window, site) }()
+	get := func() error {
+		res, err := http.Get("http://" + addr + "/")
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		return err
+	}
+	for start := time.Now(); get() != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("the server never served")
+		}
+	}
+	cancel()
+	stopped := time.Now()
+	time.Sleep(window / 2)
+	if err := get(); err != nil {
+		t.Fatalf("a request inside the drain window: %v, want it served", err)
+	}
+	if err := <-done; err != nil || time.Since(stopped) < window {
+		t.Fatalf("serve returned %v after %v, want nil after the %v window", err, time.Since(stopped), window)
+	}
+	if !shutDown(site) {
+		t.Error("serve left the site listener listening after the drain")
+	}
+}
+
+func readDeployment(t *testing.T) appsv1.Deployment {
+	t.Helper()
+	raw, err := os.ReadFile("../../config/staticserver/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dep appsv1.Deployment
+	if err := yaml.Unmarshal(raw, &dep); err != nil {
+		t.Fatal(err)
+	}
+	return dep
+}
+
+// The shipped Deployment lets a stopping pod finish its drain window and its
+// grace before the kubelet kills it, brings the replacement up first, and
+// tells each pod its peers Service and its own address.
+func TestTheDeploymentGivesTheDrainItsBound(t *testing.T) {
+	dep := readDeployment(t)
+	need := int64(math.Ceil((drainWindow + shutdownGrace).Seconds()))
+	if grace := dep.Spec.Template.Spec.TerminationGracePeriodSeconds; grace == nil || *grace <= need {
+		t.Fatalf("terminationGracePeriodSeconds = %v, want more than the %ds drain window plus grace", grace, need)
+	}
+	rolling := dep.Spec.Strategy.RollingUpdate
+	if dep.Spec.Strategy.Type != appsv1.RollingUpdateDeploymentStrategyType || rolling == nil ||
+		rolling.MaxUnavailable == nil || rolling.MaxUnavailable.IntValue() != 0 ||
+		rolling.MaxSurge == nil || rolling.MaxSurge.IntValue() < 1 {
+		t.Fatalf("strategy = %+v, want a RollingUpdate that surges before an old pod drains", dep.Spec.Strategy)
+	}
+	raw, err := os.ReadFile("../../config/staticserver/service-peers.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var peers corev1.Service
+	if err := yaml.Unmarshal(raw, &peers); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]corev1.EnvVar{}
+	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e
+	}
+	// config/default prefixes every name with bex-.
+	want := "bex-" + peers.Name + "." + peers.Namespace + ".svc.cluster.local:" + peers.Spec.Ports[0].TargetPort.String()
+	if got := env["BEX_STATIC_PEERS"].Value; got != want || peers.Spec.ClusterIP != corev1.ClusterIPNone {
+		t.Errorf("BEX_STATIC_PEERS = %q over a Service with clusterIP %q, want %q on a headless one",
+			got, peers.Spec.ClusterIP, want)
+	}
+	ref := env["BEX_STATIC_SELF"].ValueFrom
+	if ref == nil || ref.FieldRef == nil || ref.FieldRef.FieldPath != "status.podIP" {
+		t.Errorf("BEX_STATIC_SELF = %+v, want the pod's IP", env["BEX_STATIC_SELF"])
+	}
+	for k, v := range peers.Spec.Selector {
+		if dep.Spec.Template.Labels[k] != v {
+			t.Errorf("the peers Service selects %s=%s, which the pods do not carry", k, v)
+		}
 	}
 }

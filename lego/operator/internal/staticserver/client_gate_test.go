@@ -255,10 +255,10 @@ func TestNegativeEntriesCannotEvictRealObjects(t *testing.T) {
 			t.Fatalf("real object %d was evicted by unique 404s", i)
 		}
 	}
-	if c.siteNegUsed["site-a"] > c.negativeBudget {
-		t.Fatalf("site A negative use = %d, exceeds budget %d", c.siteNegUsed["site-a"], c.negativeBudget)
+	if c.siteUse("site-a").negUsed > c.negativeBudget {
+		t.Fatalf("site A negative use = %d, exceeds budget %d", c.siteUse("site-a").negUsed, c.negativeBudget)
 	}
-	if c.siteNegUsed["site-a"] == 0 {
+	if c.siteUse("site-a").negUsed == 0 {
 		t.Fatal("negative entries are not cached at all; the point is to keep them cheap, not drop them")
 	}
 }

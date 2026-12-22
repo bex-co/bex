@@ -21,8 +21,10 @@ limitations under the License.
 // bucket stays private), and applies the App's edge rules — redirects/rewrites
 // (Spec.Routes, Render's /routes) and custom response headers (Spec.Headers,
 // Render's /headers) — plus index.html defaulting and SPA fallback. Objects are
-// cached in memory: a revision prefix is immutable, so a hit is never stale, and
-// caching keeps egress inside the object store's fair-use budget.
+// cached in memory or on the pod's disk (cache.go): a revision prefix is
+// immutable, so a hit is never stale, and caching keeps egress inside the
+// object store's fair-use budget. Replicas route each path to the one that
+// caches it (peers.go), so the pool fetches it once.
 //
 // The handler is decoupled from Kubernetes and S3 via two seams — Resolver
 // (host → Site) and Origin (key → bytes) — so the edge-rule behavior is unit
@@ -82,6 +84,16 @@ const maxObjectKeyBytes = 1024
 // override it via BEX_STATIC_CACHE_BYTES).
 const DefaultCacheBytes = 256 << 20 // 256 MiB
 
+// With a cache directory (BEX_STATIC_CACHE_DIR, UseDiskCache) the bodies are
+// files within DefaultCacheDiskBytes (BEX_STATIC_CACHE_DISK_BYTES), and only
+// the cache's index stays in memory, within DefaultCacheIndexBytes
+// (BEX_STATIC_CACHE_INDEX_BYTES): a few hundred bytes an entry, so about
+// 200,000 entries (w37/m1135).
+const (
+	DefaultCacheDiskBytes  = 4 << 30   // 4 GiB
+	DefaultCacheIndexBytes = 128 << 20 // 128 MiB
+)
+
 // defaultMaxLiveBodyBytes bounds the summed size of response bodies held live
 // while being written to clients. The fetch gate releases its reservation when
 // the origin read completes, but the fetched body stays allocated until the
@@ -95,7 +107,8 @@ const DefaultCacheBytes = 256 << 20 // 256 MiB
 // independent ceilings must sum well below the 2 GiB pod limit in
 // config/staticserver/deployment.yaml:
 //
-//	cache            256 MiB  (DefaultCacheBytes)
+//	cache            256 MiB  (DefaultCacheBytes; a disk cache's index
+//	                           takes DefaultCacheIndexBytes, 128 MiB)
 //	live bodies      384 MiB  (defaultMaxLiveBodyBytes)
 //	fetch bytes      384 MiB  (defaultMaxInflightBytes, fetchgate.go)
 //	─────────────────────────
@@ -117,7 +130,7 @@ type Object struct {
 	// returns without its Body: Open reads its bytes start through end
 	// (inclusive) from the store, for one response (stream.go, w6/m737).
 	Open func(ctx context.Context, start, end int64) (io.ReadCloser, error)
-	// Size is a streamed object's length in bytes.
+	// Size is a streamed or a filed object's length in bytes.
 	Size int64
 	// StoreETag is the store's entity tag of a streamed object, from which
 	// its served ETag is derived (streamETag); empty when the store sent none.
@@ -141,14 +154,26 @@ type Object struct {
 	// every request, and from letting those misses exhaust the per-site fetch
 	// slots real objects need.
 	negative bool
+	// file holds the body of an object the cache keeps on disk (cache.go),
+	// opened for the one request that read it, which closes it once it is
+	// answered (requestFiles). Body is then empty.
+	file *cachedFile
 }
 
-// size is the length of obj's bytes, buffered or streamed.
+// size is the length of obj's bytes, buffered, filed or streamed.
 func (obj Object) size() int64 {
-	if obj.Open != nil {
+	if obj.Open != nil || obj.file != nil {
 		return obj.Size
 	}
 	return int64(len(obj.Body))
+}
+
+// reader reads a buffered body, or a filed one from its file.
+func (obj Object) reader() io.ReadSeeker {
+	if obj.file != nil {
+		return &fileBody{SectionReader: io.NewSectionReader(obj.file, 0, obj.Size)}
+	}
+	return bytes.NewReader(obj.Body)
 }
 
 // Origin fetches objects from the static-site object store by key.
@@ -301,6 +326,9 @@ type Handler struct {
 	clientStreams *keyedLimiter
 	// metrics, when set (Instrument), is what the handler reports to.
 	metrics *Metrics
+	// peers, when set (UsePeers), are the replicas a request is routed among
+	// (peers.go).
+	peers *Peers
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
@@ -323,7 +351,43 @@ func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 	}
 }
 
+// UsePeers routes each request for a site's path to the replica of peers
+// that owns it (peers.go), and returns h.
+func (h *Handler) UsePeers(p *Peers) *Handler {
+	h.peers = p
+	p.instrument(h.metrics)
+	return h
+}
+
+// UseDiskCache keeps the bodies h caches, objects and their variants, as
+// files under dir within diskBytes, and the cache's index in memory within
+// indexBytes (cache.go, w37/m1135). It empties dir, and replaces whatever h
+// had cached.
+func (h *Handler) UseDiskCache(dir string, diskBytes, indexBytes int64) error {
+	c, err := newDiskCache(dir, diskBytes, indexBytes)
+	if err != nil {
+		return err
+	}
+	c.metrics = h.metrics
+	h.cache = c
+	return nil
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The hop marker is honored from a peer only, and goes no further.
+	hop := r.Header.Get(peerHopHeader) != "" && h.peers.fromPeer(r)
+	r.Header.Del(peerHopHeader)
+	site, ok := h.resolver.Resolve(hostOnly(r.Host))
+	// A request a peer forwarded is the owner's to serve; any other goes to
+	// the owner of its path, which counts it.
+	if ok && !hop && h.forward(w, r, site) {
+		return
+	}
+	h.serve(w, r, site, ok)
+}
+
+// serve answers r on this replica, for site when ok, the host's site.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bool) {
 	if h.metrics != nil {
 		// Each answer below notes its outcome (noteOutcome); it is counted
 		// however the request ends, an aborted response included.
@@ -333,13 +397,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A published file replaces it in serveObject (cachestatus.go).
 	w.Header().Set(edgecache.StatusHeader, defaultCacheStatus(r.Method))
-	site, ok := h.resolver.Resolve(hostOnly(r.Host))
 	if !ok {
 		noteOutcome(r, outcomeUnknownHost)
 		http.Error(w, "no static site for host", http.StatusNotFound)
 		return
 	}
-	r = r.WithContext(withClient(r.Context(), clientKey(r)))
+	files := &requestFiles{}
+	defer files.close()
+	r = r.WithContext(withRequestFiles(withClient(r.Context(), clientKey(r)), files))
 
 	// requestPath is the visitor's normalized path and stays immutable: custom
 	// headers match against it on every response (Render's request-path
@@ -572,10 +637,21 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	}
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(body.Body)
+		rd := body.reader()
+		_, _ = io.Copy(w, rd)
+		abortOnReadError(rd)
 	}
 	if !framed {
 		flushUnframed(w)
+	}
+}
+
+// abortOnReadError aborts a response whose filed body rd failed part way,
+// which would otherwise end short as if whole. http.ErrAbortHandler closes
+// the connection unlogged.
+func abortOnReadError(rd io.Reader) {
+	if readFailed(rd) {
+		panic(http.ErrAbortHandler)
 	}
 }
 
@@ -727,7 +803,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 		stream.ranges, _ = byterange.Parse(edge.Header.Get("Range"), body.size())
 		w, content = stream, stream.body
 	} else {
-		content = bytes.NewReader(body.Body)
+		content = body.reader()
 	}
 	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty}
 
@@ -740,7 +816,10 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// needs the flush, and a failed stream's error answer keeps its framing.
 	if stream != nil {
 		stream.finish()
-	} else if fw.unframed {
+		return
+	}
+	abortOnReadError(content)
+	if fw.unframed {
 		flushUnframed(fw)
 	}
 }
@@ -760,12 +839,13 @@ func fileOutcome(obj, body Object) requestOutcome {
 // leaseBody holds a live-body lease on a buffered obj for the whole write:
 // the body stays allocated until the response reaches the client, so slow
 // clients must count against the in-flight memory budget even after the
-// fetch gate released its reservation. A streamed object holds no body, and
-// HEAD responses carry none, nor does a 304, which serveObject answers
-// before it leases. On exhaustion it sheds with 503 rather than buffering
-// past the budget, and reports false. The shed drops the file headers
-// already set, as a failed stream does (stream.go), so it carries no
-// generated ETag or default Cache-Control.
+// fetch gate released its reservation. A streamed object holds no body, nor
+// does a filed one, which is copied from its file, and HEAD responses carry
+// none, nor does a 304, which serveObject answers before it leases. On
+// exhaustion it sheds with 503 rather than buffering past the budget, and
+// reports false. The shed drops the file headers already set, as a failed
+// stream does (stream.go), so it carries no generated ETag or default
+// Cache-Control.
 func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) (unlease func(), ok bool) {
 	if obj.Open != nil || r.Method == http.MethodHead {
 		return func() {}, true
@@ -985,28 +1065,42 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 // set, gives a fetched object its entity tag before it is cached; a stored
 // variant (storedVariant) has none of its own.
 func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*Object)) (Object, error) {
-	client := clientFrom(ctx)
-	if obj, ok := h.cache.get(ck); ok {
-		obj.cached = true
-		return obj, negativeErr(obj)
+	obj, hit, err := h.cachedOrShared(ctx, ck, func(recheck bool) (Object, error) {
+		return h.fetchKey(ctx, appID, key, ck, tag, recheck)
+	})
+	if errors.Is(err, errCachedMeanwhile) {
+		return Object{}, ErrOverloaded // evicted as soon as it was cached, twice over
 	}
-	// A request that waits on another's fetch reads it as fetched.
-	obj, err := h.fetches.do(ctx, ck, func(fetchCtx context.Context) (Object, error) {
-		// A prior leader for this key may have just populated the cache.
-		if obj, ok := h.cache.get(ck); ok {
-			obj.cached = true
-			return obj, nil
+	if err != nil {
+		return Object{}, err
+	}
+	obj.cached = hit
+	return obj, negativeErr(obj)
+}
+
+// fetchKey is getKey's miss: one origin fetch for ck, shared by every request
+// that misses it meanwhile, which reads it as fetched. recheck first looks
+// whether a prior fetch for the key has just cached it.
+func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, tag func(*Object), recheck bool) (Object, error) {
+	client := clientFrom(ctx)
+	return h.fetches.do(ctx, ck, func(fetchCtx context.Context) (Object, error) {
+		if recheck && h.cache.has(ck) {
+			return Object{}, errCachedMeanwhile
 		}
 		release, ok := h.admit(fetchCtx, appID, client)
 		if !ok {
 			return Object{}, ErrOverloaded
 		}
+		release = sync.OnceFunc(release)
 		defer release()
 		// The body's bytes stay reserved until it is cached below.
 		lease := h.gate.lease()
 		defer lease.release()
 		start := time.Now()
 		obj, gerr := h.origin.Get(withFetchLease(fetchCtx, lease), key)
+		// The store has answered: caching what it sent, a file write
+		// included, holds no fetch slot.
+		release()
 		if errors.Is(gerr, ErrOverloaded) {
 			// The store answered, but the fetch byte budget had no room for
 			// the body it announced: a shed, not a store error.
@@ -1035,10 +1129,6 @@ func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*O
 		h.cache.put(appID, ck, obj)
 		return obj, nil
 	})
-	if err != nil {
-		return Object{}, err
-	}
-	return obj, negativeErr(obj)
 }
 
 // admit reserves what one origin fetch needs: a slot of its client's cap (when

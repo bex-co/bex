@@ -5,6 +5,9 @@
 #   - the Kubernetes API server, on 443 and the 6443 backend Cilium sees after
 #     the kubernetes Service's DNAT: the server watches static_site Apps for
 #     their hosts and edge rules;
+#   - the other static-server replicas, on their serving port 8080 only: a
+#     replica forwards each request to the replica that caches its path
+#     (w37/m1135, lego/operator/internal/staticserver/peers.go);
 #   - the public internet, as a CIDR rule that leaves out every private,
 #     loopback, link-local and carrier-grade range: the object store it serves
 #     every site from, and each site's external rewrite destinations, on any
@@ -40,6 +43,14 @@ spec:
         - ports:
             - port: "53"
               protocol: ANY
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            app.bex.co/component: static-server
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     - toEntities:
         - kube-apiserver
       toPorts:

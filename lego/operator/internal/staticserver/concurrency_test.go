@@ -201,8 +201,8 @@ func TestCacheEnforcesPerSiteBudget(t *testing.T) {
 	if _, ok := c.get("b/one"); !ok {
 		t.Fatal("site A's cache pressure evicted site B within the global budget")
 	}
-	if c.siteUsed["site-a"] > 32<<20 {
-		t.Fatalf("site A cache use = %d, exceeds 32 MiB share", c.siteUsed["site-a"])
+	if c.siteUse("site-a").used > 32<<20 {
+		t.Fatalf("site A cache use = %d, exceeds 32 MiB share", c.siteUse("site-a").used)
 	}
 }
 
@@ -223,8 +223,8 @@ func TestCacheChargesEntryMetadata(t *testing.T) {
 	if n := len(c.entries); int64(n)*entryOverhead > c.perSiteBudget+entryOverhead {
 		t.Fatalf("cache held %d zero-byte entries past its per-site byte budget", n)
 	}
-	if c.siteUsed["site-a"] > c.perSiteBudget {
-		t.Fatalf("site A cache use = %d exceeds per-site budget %d", c.siteUsed["site-a"], c.perSiteBudget)
+	if c.siteUse("site-a").used > c.perSiteBudget {
+		t.Fatalf("site A cache use = %d exceeds per-site budget %d", c.siteUse("site-a").used, c.perSiteBudget)
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sync/semaphore"
@@ -34,8 +35,9 @@ import (
 
 // fakeOrigin is an in-memory object store keyed by full object key; it counts
 // gets so tests can assert caching, and can serve injected per-key errors so
-// tests can assert failure classes.
+// tests can assert failure classes. Gets may run concurrently.
 type fakeOrigin struct {
+	mu   sync.Mutex
 	objs map[string]Object
 	gets map[string]int
 	errs map[string]error
@@ -46,6 +48,8 @@ func newFakeOrigin(objs map[string]Object) *fakeOrigin {
 }
 
 func (f *fakeOrigin) Get(ctx context.Context, key string) (Object, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.gets[key]++
 	if err, ok := f.errs[key]; ok {
 		return Object{}, err

@@ -70,9 +70,16 @@ const (
 	writeTimeout      = 120 * time.Second
 	idleTimeout       = 120 * time.Second
 
-	// shutdownGrace is how long in-flight responses get to finish after a
-	// stop, inside the pod's termination grace period.
-	shutdownGrace = 5 * time.Second
+	// drainWindow is how long a stopping server keeps serving as before.
+	// Kubernetes withdraws a terminating pod's endpoint by itself, from the
+	// Service and from the peers Service (readiness is a TCP probe, so there
+	// is nothing to flip), and Traefik and the other replicas' next lookup of
+	// the peers (staticserver.Peers) take a moment to see it (w37/m1135).
+	drainWindow = 10 * time.Second
+	// shutdownGrace is how long in-flight responses then get to finish. The
+	// window and the grace fit the pod's termination grace period
+	// (main_test.go).
+	shutdownGrace = 25 * time.Second
 )
 
 // newServer builds the static-server HTTP server with the bounding timeouts set
@@ -110,11 +117,12 @@ func newMetricsServer(addr string, metrics http.Handler) *http.Server {
 	}
 }
 
-// serve runs servers until ctx ends or one of them stops, then shuts every one
-// down in order, each waiting up to shutdownGrace for its in-flight responses,
-// so the site's listener drains while the metrics one still answers a scrape.
-// It returns the error a server stopped with, nil after a clean stop.
-func serve(ctx context.Context, servers ...*http.Server) error {
+// serve runs servers until ctx ends or one of them stops. After ctx ends they
+// keep serving for drain. Then it shuts every one down in order, each waiting
+// up to shutdownGrace for its in-flight responses, so the site's listener
+// drains while the metrics one still answers a scrape. It returns the error a
+// server stopped with, nil after a clean stop.
+func serve(ctx context.Context, drain time.Duration, servers ...*http.Server) error {
 	stopped := make(chan error, len(servers))
 	for _, srv := range servers {
 		go func() { stopped <- srv.ListenAndServe() }()
@@ -122,6 +130,10 @@ func serve(ctx context.Context, servers ...*http.Server) error {
 	var err error
 	select {
 	case <-ctx.Done():
+		select {
+		case <-time.After(drain):
+		case err = <-stopped:
+		}
 	case err = <-stopped:
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
@@ -175,12 +187,17 @@ func main() {
 			resync = d
 		}
 	}
-	var cacheBytes int64 = staticserver.DefaultCacheBytes
-	if v := os.Getenv("BEX_STATIC_CACHE_BYTES"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			cacheBytes = n
-		}
-	}
+	cacheBytes := envBytes("BEX_STATIC_CACHE_BYTES", staticserver.DefaultCacheBytes)
+	// With a directory (the pod's emptyDir), bodies are cached as files there
+	// and only the index stays in memory (w37/m1135).
+	cacheDir := os.Getenv("BEX_STATIC_CACHE_DIR")
+	diskBytes := envBytes("BEX_STATIC_CACHE_DISK_BYTES", staticserver.DefaultCacheDiskBytes)
+	indexBytes := envBytes("BEX_STATIC_CACHE_INDEX_BYTES", staticserver.DefaultCacheIndexBytes)
+	// The replicas' headless Service and this pod's IP route each path to the
+	// replica that caches it (w37/m1135). Unset, every request is served
+	// where it arrives.
+	peersService := os.Getenv("BEX_STATIC_PEERS")
+	self := os.Getenv("BEX_STATIC_SELF")
 
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -234,15 +251,43 @@ func main() {
 			setupLog.Error(err, "build the first static-site snapshot")
 			os.Exit(1)
 		}
-		site = staticserver.New(resolver, origin, cacheBytes).Instrument(metrics)
+		h := staticserver.New(resolver, origin, cacheBytes)
+		if cacheDir != "" {
+			if err := h.UseDiskCache(cacheDir, diskBytes, indexBytes); err != nil {
+				setupLog.Error(err, "cache directory unusable; caching in memory", "dir", cacheDir)
+			}
+		}
+		var peers *staticserver.Peers
+		if peersService != "" {
+			if peers, err = staticserver.NewPeers(peersService, self); err != nil {
+				setupLog.Error(err, "peer routing off; serving every request here", "peers", peersService)
+			} else {
+				h.UsePeers(peers)
+			}
+		}
+		site = h.Instrument(metrics)
+		if peers != nil {
+			peers.Start(ctx)
+		}
 	}
 
 	setupLog.Info("static-server listening",
-		"addr", addr, "metricsAddr", metricsAddr, "bucket", bucket, "namespace", namespace)
-	if err := serve(ctx, newServer(addr, site), newMetricsServer(metricsAddr, metrics.Handler())); err != nil {
+		"addr", addr, "metricsAddr", metricsAddr, "bucket", bucket, "namespace", namespace,
+		"cacheDir", cacheDir, "peers", peersService)
+	internal := newMetricsServer(metricsAddr, metrics.Handler())
+	if err := serve(ctx, drainWindow, newServer(addr, site), internal); err != nil {
 		setupLog.Error(err, "serve")
 		os.Exit(1)
 	}
+}
+
+// envBytes is the byte count in the environment variable name, or def when it
+// is unset or not a number.
+func envBytes(name string, def int64) int64 {
+	if n, err := strconv.ParseInt(os.Getenv(name), 10, 64); err == nil {
+		return n
+	}
+	return def
 }
 
 // originNotConfigured is the degraded-mode site: every path is 503 until the

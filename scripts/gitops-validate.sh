@@ -4389,6 +4389,21 @@ if [ "$static_envfrom" != "bex-static-config:true" ]; then
   echo "FAIL: static-server envFrom ConfigMap is '$static_envfrom', want bex-static-config:true (optional so local renders without it)" >&2
   fail=1
 fi
+# Peer routing (w37/m1135): each replica looks up the headless peers Service
+# it is told about, beside the edge's ClusterIP Service, which the operator's
+# ExternalName aliases name and which stays as it was.
+static_peers_svc="$(yq -N 'select(.kind == "Service" and .metadata.name == "bex-static-server-peers") | .spec.clusterIP + " " + (.spec.publishNotReadyAddresses | tostring) + " " + .spec.selector["app.bex.co/component"] + " " + (.spec.ports[0].port | tostring)' "$tmp/bex-operator-prod.yaml")"
+static_peers_env="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "bex-static-server") | .spec.template.spec.containers[0].env[] | select(.name == "BEX_STATIC_PEERS") | .value' "$tmp/bex-operator-prod.yaml")"
+static_edge_ip="$(yq -N 'select(.kind == "Service" and .metadata.name == "bex-static-server") | .spec.clusterIP' "$tmp/bex-operator-prod.yaml")"
+scalar static_peers_svc "$static_peers_svc" || fail=1
+scalar static_peers_env "$static_peers_env" || fail=1
+scalar static_edge_ip "$static_edge_ip" || fail=1
+if [ "$static_peers_svc" != "None false static-server 8080" ] ||
+  [ "$static_peers_env" != "bex-static-server-peers.bex-system.svc.cluster.local:8080" ] ||
+  [ "$static_edge_ip" != "null" ]; then
+  echo "FAIL: static-server peers: headless Service $static_peers_svc, BEX_STATIC_PEERS '$static_peers_env', edge Service clusterIP '$static_edge_ip'; want a headless bex-static-server-peers on 8080 the Deployment names, and the edge Service untouched" >&2
+  fail=1
+fi
 # Env completeness + serve-origin==publish-origin: the ConfigMap the server reads
 # must carry exactly the three origin keys AND match the manager env that
 # dispatches the publish Job. BEX_BASE_DOMAIN is intentionally absent until a
@@ -5220,9 +5235,12 @@ done
 # The static server watches Apps through the API server, which Cilium also
 # labels host/remote-node on the control-plane nodes, so its policy is
 # allow-only: an egressDeny there, or an ingress rule that default-denies
-# Traefik, would stop every static site. The checker is run against the shapes
-# it must refuse as well, so a weakened check fails here too.
-echo "==> static server reaches only DNS, the API server and the public internet (ADR103)"
+# Traefik, would stop every static site. Its only pod destinations are
+# kube-dns and the other static-server replicas' serving port, where it
+# forwards a path to the replica that caches it (w37/m1135). The checker is
+# run against the shapes it must refuse as well, so a weakened check fails
+# here too.
+echo "==> static server reaches only DNS, the API server, its peers' :8080 and the public internet (ADR103)"
 if ! python3 - \
   "$tmp/prod-apps.yaml" \
   "$tmp/bex-operator-prod.yaml" \
@@ -5238,6 +5256,7 @@ prod_gitops, prod, default, local_gitops = (load_all(p) for p in sys.argv[1:5])
 NAME, NS = "static-server-egress", "bex-system"
 SELECTOR = {"matchLabels": {"app.bex.co/component": "static-server"}}
 KUBE_DNS = [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns"}}]
+PEERS = [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": NS, "app.bex.co/component": "static-server"}}]
 PRIVATE = {
     "0.0.0.0/0": ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "100.64.0.0/10", "0.0.0.0/8"),
     "::/0": ("fc00::/7", "fe80::/10", "::1/128"),
@@ -5265,9 +5284,11 @@ def problems(docs):
     for r in rules:
         want(set(r) <= {"toEndpoints", "toEntities", "toCIDRSet", "toPorts"}, f"rule reaches past DNS, the API server and the public internet: {r}")
         want(set(r.get("toEntities") or []) <= {"kube-apiserver"}, f"its only entity is kube-apiserver, never world, host, remote-node or cluster: {r}")
-        want(r.get("toEndpoints") in (None, KUBE_DNS), f"its only endpoints are kube-dns: {r}")
-    dns = [r for r in rules if "toEndpoints" in r]
+        want(r.get("toEndpoints") in (None, KUBE_DNS, PEERS), f"its only endpoints are kube-dns and the static-server replicas: {r}")
+    dns = [r for r in rules if r.get("toEndpoints") == KUBE_DNS]
     want(len(dns) == 1 and ports(dns[0]) == [("53", None, "ANY")], "must resolve through kube-dns on port 53")
+    peers = [r for r in rules if r.get("toEndpoints") == PEERS]
+    want(len(peers) == 1 and ports(peers[0]) == [("8080", None, "TCP")], "must reach the other replicas on their serving port 8080 alone")
     api = [r for r in rules if "toEntities" in r]
     want(len(api) == 1 and ports(api[0]) == [("443", None, "TCP"), ("6443", None, "TCP")], "must reach the API server on 443 and its 6443 backend")
     public = [r for r in rules if "toCIDRSet" in r]
@@ -5311,7 +5332,11 @@ bad = {
     "a toNodes rule": mutated(lambda s: s["egress"].append({"toNodes": [{}]})),
     "a private toCIDR": mutated(lambda s: s["egress"].append({"toCIDR": ["10.0.0.0/8"]})),
     "a second 0.0.0.0/0 with no exceptions": mutated(lambda s: next(r for r in s["egress"] if "toCIDRSet" in r)["toCIDRSet"].insert(0, {"cidr": "0.0.0.0/0"})),
-    "a wider DNS rule": mutated(lambda s: next(r for r in s["egress"] if "toEndpoints" in r)["toEndpoints"].append({"matchLabels": {"k8s:io.kubernetes.pod.namespace": NS}})),
+    "a wider DNS rule": mutated(lambda s: next(r for r in s["egress"] if r.get("toEndpoints") == KUBE_DNS)["toEndpoints"].append({"matchLabels": {"k8s:io.kubernetes.pod.namespace": NS}})),
+    "peers on every port": mutated(lambda s: next(r for r in s["egress"] if r.get("toEndpoints") == PEERS).pop("toPorts")),
+    "peers on the metrics port": mutated(lambda s: next(r for r in s["egress"] if r.get("toEndpoints") == PEERS)["toPorts"][0]["ports"].append({"port": "9090", "protocol": "TCP"})),
+    "every bex-system pod as a peer": mutated(lambda s: next(r for r in s["egress"] if r.get("toEndpoints") == PEERS).update(toEndpoints=[{"matchLabels": {"k8s:io.kubernetes.pod.namespace": NS}}])),
+    "another component as a peer": mutated(lambda s: next(r for r in s["egress"] if r.get("toEndpoints") == PEERS).update(toEndpoints=[{"matchLabels": {"k8s:io.kubernetes.pod.namespace": NS, "app.bex.co/component": "bex-api"}}])),
 }
 for entity in ("host", "remote-node", "world", "cluster", "all"):
     bad[f"the {entity} entity"] = mutated(lambda s, e=entity: next(r for r in s["egress"] if "toEntities" in r)["toEntities"].append(e))
