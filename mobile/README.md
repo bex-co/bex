@@ -2,9 +2,19 @@
 
 The supervision-first native companion described by
 [`docs/ADR048-mobile.md`](../docs/ADR048-mobile.md). This package is an Expo
-Router application for iOS and Android. It is intentionally a small shell at
-the end of `w11/m1`: Status, Activity, and Sessions are placeholders until the
-secure auth/API foundation and feature milestones land.
+Router application for iOS and Android: workspace status and deploys, activity,
+logs and metrics, cloud agent sessions, push notifications, and invites.
+
+## Keeping up with the backend
+
+- `yarn codegen:backend` regenerates the GraphQL types from `lego/backend`. Run
+  it after changing a `.graphql` file here or the schema there; CI fails on a
+  stale result.
+- `src/__tests__/backend-vocabulary.test.ts` reads the server's event types,
+  statuses, preconditions, session phases, and push events from the Go source.
+  It fails when the app does not know one; add the value and its copy.
+- `src/__tests__/mobile-scope-policy.test.ts` lists every operation and field the
+  app may use. Widen it only within ADR048.
 
 ## What was retained
 
@@ -37,8 +47,8 @@ Releases are cut with `yarn bump` and a `bex-mobile/vX.Y.Z` tag; see
 
 `yarn test` runs formatting, TypeScript, ESLint, unit tests, Expo dependency
 validation, and public-config validation. Never add credentials to `.env` or
-AsyncStorage. Native authentication is owned by `w11/m2` and must follow the
-reviewed ADR012/ADR048 contract.
+AsyncStorage. Native authentication must follow the reviewed ADR012/ADR048
+contract.
 
 ## Release
 

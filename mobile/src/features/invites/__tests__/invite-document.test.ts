@@ -1,37 +1,34 @@
 import fs from "fs";
 import path from "path";
-import { Kind, parse, print } from "graphql";
+import { Kind, parse } from "graphql";
 import {
   VERIFIED_INVITE_ORIGIN,
   VERIFIED_INVITE_PATH,
 } from "../invite-link-bootstrap";
 
 describe("mobile invite operation", () => {
-  it("contains only the direct acceptance mutation", () => {
-    const source = fs.readFileSync(
-      path.resolve(process.cwd(), "src/features/invites/api/invites.graphql"),
-      "utf8",
-    );
-    const parsed = parse(source);
-    const operations = parsed.definitions.filter(
-      (definition) => definition.kind === Kind.OPERATION_DEFINITION,
-    );
-    expect(operations.length).toBe(1);
-    expect(
-      String(
-        operations[0]?.kind === Kind.OPERATION_DEFINITION
-          ? operations[0].operation
-          : undefined,
+  it("reads received invites and redeems one, and administers nothing", () => {
+    const parsed = parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "src/features/invites/api/invites.graphql"),
+        "utf8",
       ),
-    ).toBe("mutation");
-    const document = print(parsed);
-    expect(document.includes("acceptWorkspaceInvite")).toBe(true);
-    expect(document.includes("workspaceId")).toBe(true);
-    expect(
-      /inviteWorkspaceMember|workspaceInvites|workspaceMembers|billing|plan|delete|remove/i.test(
-        document,
-      ),
-    ).toBe(false);
+    );
+    const roots = parsed.definitions.flatMap((definition) =>
+      definition.kind === Kind.OPERATION_DEFINITION
+        ? definition.selectionSet.selections.map((selection) =>
+            selection.kind === Kind.FIELD
+              ? `${definition.operation}:${selection.name.value}`
+              : selection.kind,
+          )
+        : [definition.kind],
+    );
+    expect(roots).toEqual([
+      "query:viewerWorkspaceInvites",
+      "query:viewerOrganizationInvites",
+      "mutation:acceptWorkspaceInvite",
+      "mutation:acceptOrganizationInvite",
+    ]);
   });
 
   it("keeps the bearer out of user-visible and non-secure utility paths", () => {
@@ -98,7 +95,9 @@ describe("mobile invite operation", () => {
       "utf8",
     );
     expect(screen.includes("useLinkingURL()")).toBe(true);
-    expect(screen.includes("verifiedInviteToken(linkingURL, value)")).toBe(
+    // Replacing the route remounts the screen, which captured the link forever.
+    expect(screen.includes('replace("/invite")')).toBe(false);
+    expect(screen.includes("verifiedInvite(linkingURL, parameters)")).toBe(
       true,
     );
   });

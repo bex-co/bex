@@ -24,13 +24,27 @@ describe("invite bearer validation", () => {
 
   it("rejects malformed, extended, and unbound stored envelopes", () => {
     expect(parseStoredInvite({ version: 1, token, subject: null })).toEqual({
-      version: 1,
+      version: 2,
+      kind: "workspace",
       token,
       subject: null,
     });
     expect(
       parseStoredInvite({ version: 1, token, subject: "identity-a" }),
-    ).toEqual({ version: 1, token, subject: "identity-a" });
+    ).toEqual({
+      version: 2,
+      kind: "workspace",
+      token,
+      subject: "identity-a",
+    });
+    const organization = {
+      version: 2,
+      kind: "organization",
+      token,
+      subject: null,
+    };
+    expect(parseStoredInvite(organization)).toEqual(organization);
+    expect(parseStoredInvite({ ...organization, kind: "team" })).toBe(null);
     expect(
       parseStoredInvite({ version: 1, token, subject: null, extra: true }),
     ).toBe(null);

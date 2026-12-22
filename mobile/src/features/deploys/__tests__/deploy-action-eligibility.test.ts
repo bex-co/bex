@@ -1,7 +1,7 @@
 import {
   deployActionEligibility,
   isCancelableDeployStatus,
-  isRollbackableDeployStatus,
+  isRollbackTarget,
 } from "../deploy-action-eligibility";
 import type { DeployServerGate } from "../deploy-action-types";
 
@@ -28,9 +28,16 @@ describe("deploy action eligibility", () => {
     ]) {
       expect(isCancelableDeployStatus(status)).toBe(false);
     }
-    expect(isRollbackableDeployStatus("live")).toBe(true);
-    expect(isRollbackableDeployStatus("deactivated")).toBe(true);
-    expect(isRollbackableDeployStatus("update_failed")).toBe(false);
+    // The server refuses the live deploy ("already live") and a purged build.
+    for (const [status, buildAvailable, expected] of [
+      ["deactivated", true, true],
+      ["deactivated", null, true],
+      ["deactivated", false, false],
+      ["live", true, false],
+      ["update_failed", true, false],
+    ] as const) {
+      expect(isRollbackTarget({ status, buildAvailable })).toBe(expected);
+    }
   });
 
   it("follows the server decision instead of client status sets", () => {

@@ -21,7 +21,7 @@ import {
 import {
   DeployActionController,
   isCancelableDeployStatus,
-  isRollbackableDeployStatus,
+  isRollbackTarget,
   type DeployAction,
   type DeployActionError,
   type DeployServerGate,
@@ -56,6 +56,7 @@ export type MobileDeployActionTarget = {
   id: string;
   status: string;
   rollbackOf?: string | null;
+  buildAvailable?: boolean | null;
 };
 
 export function ServiceActionsCard({
@@ -153,10 +154,9 @@ export function ServiceActionsCard({
           await mutationsRef.current.resume({ variables: { id } });
         },
         restart: async (id) => {
-          const result = await mutationsRef.current.restart({
+          await mutationsRef.current.restart({
             variables: { serviceId: id },
           });
-          return { operationId: result.data?.restartServer?.id };
         },
       },
       refresh: (id) =>
@@ -291,7 +291,7 @@ export function ServiceActionsCard({
   }
   const rollbackDecision = decideDeploy("rollback");
   const rollbackTarget = deploys.find(
-    (deploy) => deploy.id && isRollbackableDeployStatus(deploy.status),
+    (deploy) => deploy.id && isRollbackTarget(deploy),
   );
   if (presentAction(rollbackDecision).kind !== "hidden") {
     if (rollbackTarget) {

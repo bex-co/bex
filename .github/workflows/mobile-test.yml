@@ -8,6 +8,14 @@ on:
       - "lego/backend/internal/**/graphql.go"
       - "lego/backend/internal/api/schema_dump_test.go"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
+      # src/__tests__/backend-vocabulary.test.ts reads these.
+      - "lego/backend/internal/agentsessions/models.go"
+      - "lego/backend/internal/core/datastore_status.go"
+      - "lego/backend/internal/core/decision.go"
+      - "lego/backend/internal/events/service.go"
+      - "lego/backend/internal/eventvocab/datastore.go"
+      - "lego/backend/internal/store/*.go"
+      - "lego/types/v1alpha1/app_types.go"
       - ".github/workflows/mobile-test.yml"
   pull_request:
     paths:
@@ -15,6 +23,14 @@ on:
       - "lego/backend/internal/**/graphql.go"
       - "lego/backend/internal/api/schema_dump_test.go"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
+      # src/__tests__/backend-vocabulary.test.ts reads these.
+      - "lego/backend/internal/agentsessions/models.go"
+      - "lego/backend/internal/core/datastore_status.go"
+      - "lego/backend/internal/core/decision.go"
+      - "lego/backend/internal/events/service.go"
+      - "lego/backend/internal/eventvocab/datastore.go"
+      - "lego/backend/internal/store/*.go"
+      - "lego/types/v1alpha1/app_types.go"
       - ".github/workflows/mobile-test.yml"
 
 permissions:

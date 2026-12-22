@@ -16,7 +16,6 @@ const cancelableStatuses = new Set([
   "update_in_progress",
 ]);
 
-const rollbackableStatuses = new Set(["live", "deactivated"]);
 const deployIDPattern = /^dep-[a-z0-9-]+$/;
 const requestIDPattern = /^[A-Za-z0-9._~-]{1,128}$/;
 
@@ -24,8 +23,16 @@ export function isCancelableDeployStatus(status: string): boolean {
   return cancelableStatuses.has(status);
 }
 
-export function isRollbackableDeployStatus(status: string): boolean {
-  return rollbackableStatuses.has(status);
+/**
+ * A rollback target is a PREVIOUS deploy whose build the registry still holds.
+ * The server refuses the live one ("already live — nothing to roll back to")
+ * and one whose build is gone, so neither may be picked (dashboard parity).
+ */
+export function isRollbackTarget(deploy: {
+  status: string;
+  buildAvailable?: boolean | null;
+}): boolean {
+  return deploy.status === "deactivated" && deploy.buildAvailable !== false;
 }
 
 export type DeployActionEligibility =

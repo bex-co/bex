@@ -7,11 +7,31 @@ export function parseInviteToken(value: unknown): string | null {
     : null;
 }
 
-export type StoredInvite = {
-  version: 1;
-  token: string;
+/** A workspace invite's link carries `invite=<token>`, an organization's
+ * `org-invite=<token>`. One is never redeemed as the other. */
+export type InviteKind = "workspace" | "organization";
+
+export type PendingInvite = { kind: InviteKind; token: string };
+
+export type StoredInvite = PendingInvite & {
+  version: 2;
   subject: string | null;
 };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function parsePendingInvite(value: unknown): PendingInvite | null {
+  const record = asRecord(value);
+  const token = parseInviteToken(record?.token);
+  const kind = record?.kind;
+  return token && (kind === "workspace" || kind === "organization")
+    ? { kind, token }
+    : null;
+}
 
 /** Accept an unbound invite or one exact, bounded identity subject. */
 export function isValidInviteSubject(value: unknown): value is string | null {
@@ -24,16 +44,19 @@ export function isValidInviteSubject(value: unknown): value is string | null {
   );
 }
 
+/** Version 1 envelopes predate organization invites, so they name a workspace. */
 export function parseStoredInvite(value: unknown): StoredInvite | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(",") !== "subject,token,version") {
-    return null;
-  }
-  const token = parseInviteToken(record.token);
+  const record = asRecord(value);
+  if (!record) return null;
+  const keys = Object.keys(record).sort().join(",");
+  const envelope =
+    record.version === 1 && keys === "subject,token,version"
+      ? { ...record, kind: "workspace" }
+      : record.version === 2 && keys === "kind,subject,token,version"
+        ? record
+        : null;
+  const invite = parsePendingInvite(envelope);
   const subject = record.subject;
-  if (record.version !== 1 || !token || !isValidInviteSubject(subject)) {
-    return null;
-  }
-  return { version: 1, token, subject };
+  if (!invite || !isValidInviteSubject(subject)) return null;
+  return { version: 2, ...invite, subject };
 }

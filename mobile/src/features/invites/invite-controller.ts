@@ -1,15 +1,17 @@
 import { errorCodeOf } from "../../common/apollo/error-code";
 import {
   isValidInviteSubject,
-  parseInviteToken,
+  parsePendingInvite,
+  type InviteKind,
+  type PendingInvite,
   type StoredInvite,
 } from "./invite-token";
 import type { InviteStore } from "./invite-storage";
 
-export type AcceptedWorkspace = {
+export type AcceptedMembership = {
+  kind: InviteKind;
   id: string;
   name: string | null;
-  role: string | null;
 };
 
 export type InviteTerminalFailure =
@@ -18,6 +20,9 @@ export type InviteTerminalFailure =
   | "already-accepted"
   | "plan-limit"
   | "authorization"
+  | "email-mismatch"
+  | "email-unverified"
+  | "guest-limit"
   | "subject-changed"
   | "failed"
   | "storage";
@@ -27,18 +32,21 @@ export type InviteRetryableFailure = "transport" | "unavailable";
 export type InviteFlowState =
   | { status: "loading" }
   | { status: "empty" }
-  | { status: "ready" }
-  | { status: "accepting" }
-  | { status: "retryable"; failure: InviteRetryableFailure }
+  | { status: "ready"; kind: InviteKind }
+  | { status: "accepting"; kind: InviteKind }
+  | { status: "retryable"; kind: InviteKind; failure: InviteRetryableFailure }
   | {
       status: "accepted";
-      workspace: AcceptedWorkspace;
+      membership: AcceptedMembership;
       refreshFailed: boolean;
     }
   | { status: "terminal"; failure: InviteTerminalFailure };
 
 export type InviteAcceptanceClient = {
-  accept(token: string, signal: AbortSignal): Promise<AcceptedWorkspace>;
+  accept(
+    invite: PendingInvite,
+    signal: AbortSignal,
+  ): Promise<AcceptedMembership>;
 };
 
 export class InviteFlowController {
@@ -67,17 +75,22 @@ export class InviteFlowController {
 
   async capture(value: unknown, subject: string | null): Promise<boolean> {
     await this.ensureLoaded();
-    const token = parseInviteToken(value);
-    if (!token || !isValidInviteSubject(subject)) {
+    const parsed = parsePendingInvite(value);
+    if (!parsed || !isValidInviteSubject(subject)) {
       await this.discard({ status: "terminal", failure: "invalid" });
       return false;
     }
-    const invite: StoredInvite = { version: 1, token, subject };
+    const invite: StoredInvite = { version: 2, ...parsed, subject };
+    // Held before the save, so a session that ends meanwhile can judge it.
+    this.pending = invite;
     try {
       await this.store.save(invite);
-      this.pending = invite;
+      if (!this.pending) {
+        await this.store.clear();
+        return false;
+      }
       this.generation += 1;
-      this.setState({ status: "ready" });
+      this.setState({ status: "ready", kind: invite.kind });
       return true;
     } catch {
       this.pending = null;
@@ -93,6 +106,16 @@ export class InviteFlowController {
     });
     this.acceptance = promise;
     return promise;
+  }
+
+  /**
+   * An ended session takes the invite bound to it. An unbound invite arrived
+   * while no one was signed in: a stale session that fails to restore, or gives
+   * way to the next sign-in, must not lose it.
+   */
+  async endSession(): Promise<void> {
+    if (this.pending?.subject === null) return;
+    await this.clear();
   }
 
   async clear(): Promise<void> {
@@ -112,7 +135,11 @@ export class InviteFlowController {
   private async load(): Promise<void> {
     try {
       this.pending = await this.store.load();
-      this.setState(this.pending ? { status: "ready" } : { status: "empty" });
+      this.setState(
+        this.pending
+          ? { status: "ready", kind: this.pending.kind }
+          : { status: "empty" },
+      );
     } catch {
       this.pending = null;
       this.setState({ status: "terminal", failure: "storage" });
@@ -143,7 +170,7 @@ export class InviteFlowController {
       this.state.status !== "accepting" &&
       this.state.status !== "retryable"
     ) {
-      this.setState({ status: "ready" });
+      this.setState({ status: "ready", kind: this.pending.kind });
     }
   }
 
@@ -157,10 +184,13 @@ export class InviteFlowController {
     const abort = new AbortController();
     this.abort = abort;
     const timer = setTimeout(() => abort.abort(), Math.max(1, this.timeoutMs));
-    this.setState({ status: "accepting" });
+    this.setState({ status: "accepting", kind: pending.kind });
     try {
-      const workspace = await abortable(
-        this.client.accept(pending.token, abort.signal),
+      const membership = await abortable(
+        this.client.accept(
+          { kind: pending.kind, token: pending.token },
+          abort.signal,
+        ),
         abort.signal,
       );
       if (!this.isCurrent(generation, abort)) return;
@@ -173,12 +203,12 @@ export class InviteFlowController {
       } catch {
         refreshFailed = true;
       }
-      this.setState({ status: "accepted", workspace, refreshFailed });
+      this.setState({ status: "accepted", membership, refreshFailed });
     } catch (error) {
       if (!this.isCurrent(generation, abort)) return;
       const failure = classifyInviteAcceptanceError(error);
       if (failure === "transport" || failure === "unavailable") {
-        this.setState({ status: "retryable", failure });
+        this.setState({ status: "retryable", kind: pending.kind, failure });
       } else {
         await this.discard({ status: "terminal", failure });
       }
@@ -215,6 +245,31 @@ export class InviteFlowController {
   }
 }
 
+const retryableFailures: readonly string[] = ["transport", "unavailable"];
+
+/** The copy that explains one classified failure. */
+export function inviteFailureKey(
+  failure: InviteTerminalFailure | InviteRetryableFailure,
+): string {
+  return retryableFailures.includes(failure)
+    ? `invite.retryable.${failure}`
+    : `invite.failures.${failure}`;
+}
+
+/** Run one acceptance to an answer or a timeout, never to a silent replay. */
+export async function acceptWithDeadline<T>(
+  accept: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    return await abortable(accept(abort.signal), abort.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function classifyInviteAcceptanceError(
   error: unknown,
 ): InviteTerminalFailure | InviteRetryableFailure {
@@ -225,6 +280,13 @@ export function classifyInviteAcceptanceError(
   if (facts.codes.has("INVITE_EXPIRED")) return "expired";
   if (facts.codes.has("INVITE_ALREADY_ACCEPTED")) return "already-accepted";
   if (facts.codes.has("INVITE_PLAN_LIMIT")) return "plan-limit";
+  // Only the invited, verified email may join; each names what to do next, so
+  // both are read before the plain 403.
+  if (facts.codes.has("INVITE_EMAIL_MISMATCH")) return "email-mismatch";
+  if (facts.codes.has("EMAIL_VERIFICATION_REQUIRED")) return "email-unverified";
+  if (facts.codes.has("ORGANIZATION_GUEST_SINGLE_WORKSPACE")) {
+    return "guest-limit";
+  }
   if (
     facts.statuses.has(401) ||
     facts.statuses.has(403) ||

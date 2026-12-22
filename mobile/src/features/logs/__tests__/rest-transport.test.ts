@@ -203,6 +203,29 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
       FakeXHR as unknown;
   });
 
+  it("sends the request with React Native's AbortSignal, which has no throwIfAborted", async () => {
+    const signal = {
+      aborted: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    } as unknown as AbortSignal;
+    let requests = 0;
+    const transport = new RestLogTransport(
+      "https://api.bex.co",
+      "tea-a",
+      {
+        getAccessToken: async () => "synthetic",
+        forceRefresh: async () => undefined,
+      },
+      async () => {
+        requests += 1;
+        return new Response(JSON.stringify({ logs: [], hasMore: false }));
+      },
+    );
+    await transport.history({ resource: "srv-1" }, signal);
+    expect(requests).toBe(1);
+  });
+
   it("does not open a stream after its credential wait is canceled", async () => {
     let resolveToken!: (token: string) => void;
     const controller = new AbortController();

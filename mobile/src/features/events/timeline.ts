@@ -1,3 +1,5 @@
+import { en } from "../../translations/en";
+
 export type TimelineDeploy = {
   id: string | null;
   status: string | null;
@@ -78,23 +80,8 @@ export function appendUnique<T>(
   ];
 }
 
-const KNOWN_EVENT_TYPES = new Set([
-  "deploy_started",
-  "deploy_ended",
-  "build_started",
-  "build_ended",
-  "pre_deploy_started",
-  "pre_deploy_ended",
-  "server_available",
-  "server_unavailable",
-  "plan_changed",
-  "branch_changed",
-  "instance_count_changed",
-  "autoscaling_config_changed",
-  "job_run_started",
-  "job_run_ended",
-]);
-
-export function knownEventType(type: string | null): boolean {
-  return Boolean(type && KNOWN_EVENT_TYPES.has(type.toLowerCase()));
+/** Whether the type has copy; `backend-vocabulary.test.ts` holds the catalog to
+ * the server's vocabulary, and a newer server's type reads generically. */
+export function knownEventType(type: string | null): type is string {
+  return type !== null && Object.hasOwn(en.events.types, type);
 }

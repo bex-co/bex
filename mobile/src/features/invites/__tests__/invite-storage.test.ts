@@ -53,13 +53,24 @@ describe("invite device-only storage", () => {
   it("uses one distinct keychain service and device-only accessibility", async () => {
     const secret = new SecretStorage();
     const store = new SecureInviteStore(secret, options);
-    await store.save({ version: 1, token, subject: null });
-    expect(JSON.parse(secret.value ?? "null")).toEqual({
-      version: 1,
+    await store.save({
+      version: 2,
+      kind: "workspace",
       token,
       subject: null,
     });
-    expect(await store.load()).toEqual({ version: 1, token, subject: null });
+    expect(JSON.parse(secret.value ?? "null")).toEqual({
+      version: 2,
+      kind: "workspace",
+      token,
+      subject: null,
+    });
+    expect(await store.load()).toEqual({
+      version: 2,
+      kind: "workspace",
+      token,
+      subject: null,
+    });
     await store.clear();
     expect(secret.calls.map((call) => call.method)).toEqual([
       "set",
@@ -85,7 +96,12 @@ describe("invite device-only storage", () => {
     const store = new SecureInviteStore(secret, options);
     let failed = false;
     try {
-      await store.save({ version: 1, token, subject: null });
+      await store.save({
+        version: 2,
+        kind: "workspace",
+        token,
+        subject: null,
+      });
     } catch {
       failed = true;
     }
@@ -101,7 +117,8 @@ describe("invite device-only storage", () => {
     let failed = false;
     try {
       await store.save({
-        version: 1,
+        version: 2,
+        kind: "workspace",
         token: "abcdef0123456789abcdef0123456789",
         subject: "identity-b",
       });

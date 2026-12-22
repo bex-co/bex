@@ -2,7 +2,7 @@ export { DeployActionController } from "./deploy-action-controller";
 export {
   deployActionEligibility,
   isCancelableDeployStatus,
-  isRollbackableDeployStatus,
+  isRollbackTarget,
 } from "./deploy-action-eligibility";
 export {
   DeployMutationFailure,

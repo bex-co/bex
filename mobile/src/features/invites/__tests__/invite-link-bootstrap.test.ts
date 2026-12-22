@@ -1,7 +1,7 @@
 import {
   bootstrapInviteLink,
   hasInviteLinkingParameter,
-  verifiedInviteToken,
+  verifiedInvite,
 } from "../invite-link-bootstrap";
 import { parseInviteToken } from "../invite-token";
 
@@ -10,18 +10,14 @@ const token = "0123456789abcdef0123456789abcdef";
 describe("invite link bootstrap", () => {
   it("accepts only the exact verified URL matching the router parameter", () => {
     expect(
-      verifiedInviteToken(
-        `https://dashboard.bex.co/invite?invite=${token}`,
-        token,
-      ),
-    ).toBe(token);
+      verifiedInvite(`https://dashboard.bex.co/invite?invite=${token}`, {
+        invite: token,
+      }),
+    ).toEqual({ kind: "workspace", token });
 
     expect(
-      verifiedInviteToken(
-        `https://dashboard.bex.co/invite#invite=${token}`,
-        undefined,
-      ),
-    ).toBe(token);
+      verifiedInvite(`https://dashboard.bex.co/invite#invite=${token}`, {}),
+    ).toEqual({ kind: "workspace", token });
 
     for (const [url, parameter] of [
       [`http://dashboard.bex.co/invite?invite=${token}`, token],
@@ -48,7 +44,38 @@ describe("invite link bootstrap", () => {
       [`https://dashboard.bex.co/invite?invite=${token}`, [token]],
       [null, token],
     ] as const) {
-      expect(verifiedInviteToken(url, parameter)).toBe(null);
+      expect(verifiedInvite(url, { invite: parameter as string })).toBe(null);
+    }
+  });
+
+  it("reads an organization link as an organization invite", () => {
+    const organization = { kind: "organization", token };
+    expect(
+      verifiedInvite(`https://dashboard.bex.co/invite#org-invite=${token}`, {}),
+    ).toEqual(organization);
+    expect(
+      verifiedInvite(`https://dashboard.bex.co/invite?org-invite=${token}`, {
+        "org-invite": token,
+      }),
+    ).toEqual(organization);
+    expect(
+      hasInviteLinkingParameter(
+        `https://dashboard.bex.co/invite#org-invite=${token}`,
+      ),
+    ).toBe(true);
+    // One link names one invite, and the router must agree on which.
+    for (const [url, parameters] of [
+      [
+        `https://dashboard.bex.co/invite#invite=${token}&org-invite=${token}`,
+        {},
+      ],
+      [
+        `https://dashboard.bex.co/invite#org-invite=${token}`,
+        { invite: token },
+      ],
+      [`https://dashboard.bex.co/invite#team-invite=${token}`, {}],
+    ] as const) {
+      expect(verifiedInvite(url, parameters)).toBe(null);
     }
   });
 

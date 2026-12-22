@@ -8,7 +8,6 @@ export type ResourceStatusItem = {
   kind: ResourceKind;
   type: string;
   status: string;
-  latestDeployId: string | null;
   projectId: string | null;
   updatedAt: string | null;
 };
@@ -102,39 +101,69 @@ export function statusToneColor(
   }[statusTone(status)];
 }
 
-export function statusTone(
-  status: string,
-): "success" | "warning" | "error" | "muted" {
-  const normalized = status.toLowerCase();
-  if (["running", "available", "live", "succeeded"].includes(normalized)) {
-    return "success";
-  }
-  // A recovery's statuses take the dashboard's tones for creating and
-  // unavailable (w6/m731).
-  if (
-    ["failed", "unavailable", "error", "canceled", "recovery_failed"].includes(
-      normalized,
-    )
-  ) {
-    return "error";
-  }
-  if (
-    [
-      "creating",
-      "recovery_in_progress",
-      "building",
-      "deploying",
-      "pending",
-      "suspended",
-    ].includes(normalized)
-  ) {
-    return "warning";
-  }
-  return "muted";
+type StatusTone = "success" | "warning" | "error" | "muted";
+
+// Every status bex-api projects: App phases, datastore statuses, deploy and
+// run statuses. `backend-vocabulary.test.ts` reads the Go source and fails when
+// a server status is missing here. Tones follow the dashboard's badges: a
+// canceled release is the caller's own act, not a failure.
+const STATUS_TONES: Record<string, StatusTone> = {
+  running: "success",
+  available: "success",
+  live: "success",
+  succeeded: "success",
+  successful: "success",
+
+  failed: "error",
+  unavailable: "error",
+  error: "error",
+  recovery_failed: "error",
+  build_failed: "error",
+  pre_deploy_failed: "error",
+  update_failed: "error",
+  unsuccessful: "error",
+
+  creating: "warning",
+  pending: "warning",
+  building: "warning",
+  deploying: "warning",
+  deleting: "warning",
+  recovery_in_progress: "warning",
+  config_restart: "warning",
+  upgrading: "warning",
+  suspended: "warning",
+  created: "warning",
+  queued: "warning",
+  build_in_progress: "warning",
+  pre_deploy_in_progress: "warning",
+  update_in_progress: "warning",
+
+  canceled: "muted",
+  deactivated: "muted",
+  hibernated: "muted",
+};
+
+export function knownStatus(status: string): boolean {
+  return Object.hasOwn(STATUS_TONES, status.toLowerCase());
+}
+
+export function statusTone(status: string): StatusTone {
+  return knownStatus(status) ? STATUS_TONES[status.toLowerCase()] : "muted";
+}
+
+/** A service's status: suspension outranks its phase, and an empty phase is a
+ * new service the operator has not reconciled yet, as on the dashboard. */
+export function serviceStatus(
+  service: { suspended?: string | null; phase?: string | null },
+  unknown: string,
+): string {
+  if (service.suspended === "suspended") return "suspended";
+  return service.phase === "" ? "pending" : (service.phase ?? unknown);
 }
 
 /** Count each resource once even when project projections overlap. Unknown
- * phases stay unknown; an empty workspace never implies healthy resources. */
+ * phases stay unknown; an empty workspace never implies healthy resources. A
+ * hibernated Free service is healthy: its next request wakes it. */
 export function summarizeResources(
   grouped: ReturnType<typeof buildResourceGroups>,
 ) {
@@ -146,9 +175,11 @@ export function summarizeResources(
   );
   const summary = { healthy: 0, review: 0, unknown: 0 };
   for (const resource of resources.values()) {
-    const tone = statusTone(resource.status);
+    const healthy =
+      statusTone(resource.status) === "success" ||
+      resource.status.toLowerCase() === "hibernated";
     summary[
-      tone === "success" ? "healthy" : tone === "muted" ? "unknown" : "review"
+      healthy ? "healthy" : knownStatus(resource.status) ? "review" : "unknown"
     ]++;
   }
   return summary;

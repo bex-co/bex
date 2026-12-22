@@ -81,6 +81,8 @@ const KNOWN_REASONS = new Set([
   "missing_oauth_scope",
   "insufficient_permission",
   "authz_unavailable",
+  // A verb a protected environment keeps to workspace Admins.
+  "protected_environment_admin_required",
   // The verb applies to the primary Postgres only and the row addressed a
   // read replica's derived id (its verb refuses POSTGRES_REPLICA_PRIMARY_ONLY).
   "primary_only",

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLinkingURL } from "expo-linking";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
   ActivityIndicator,
   StyleSheet,
@@ -20,19 +20,27 @@ import {
 } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useInvite } from "./invite-provider";
-import type { InviteFlowState } from "./invite-controller";
+import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
 import {
   bootstrapInviteLink,
   hasInviteLinkingParameter,
-  verifiedInviteToken,
+  hasInviteRouteParameter,
+  verifiedInvite,
+  type InviteRouteParameters,
 } from "./invite-link-bootstrap";
+
+type InviteNavigation = {
+  setParams: (parameters: InviteRouteParameters & { "#"?: string }) => void;
+};
 
 export function InviteScreen() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const { width } = useWindowDimensions();
   const router = useRouter();
-  const params = useLocalSearchParams<{ invite?: string | string[] }>();
+  const navigation = useNavigation<InviteNavigation>();
+  const params = useLocalSearchParams<InviteRouteParameters>();
+  const { invite: workspaceParam, "org-invite": organizationParam } = params;
   const linkingURL = useLinkingURL();
   const { state: auth, signIn } = useAuth();
   const invite = useInvite();
@@ -41,21 +49,43 @@ export function InviteScreen() {
   const [signInFailed, setSignInFailed] = useState(false);
 
   useEffect(() => {
-    if (params.invite === undefined && !hasInviteLinkingParameter(linkingURL)) {
+    const parameters: InviteRouteParameters = {
+      invite: workspaceParam,
+      "org-invite": organizationParam,
+    };
+    if (
+      !hasInviteRouteParameter(parameters) &&
+      !hasInviteLinkingParameter(linkingURL)
+    ) {
       captured.current = undefined;
       return;
     }
-    const captureKey = `${JSON.stringify(params.invite)}|${linkingURL ?? ""}`;
+    // The OS URL outlives the scrub below, so one delivered link is captured
+    // once, whatever the route parameters become.
+    const captureKey = linkingURL ?? JSON.stringify(parameters);
     if (captured.current === captureKey) return;
     captured.current = captureKey;
-    const value = params.invite;
-    const verified = verifiedInviteToken(linkingURL, value);
+    const verified = verifiedInvite(linkingURL, parameters);
     void bootstrapInviteLink(
       verified,
-      () => router.replace("/invite"),
+      // In place: a replace mounts a new screen, which would capture the same
+      // link again without end. The screen's own navigation, because a link
+      // that starts the app arrives before the root router accepts calls.
+      () =>
+        navigation.setParams({
+          invite: undefined,
+          "org-invite": undefined,
+          "#": undefined,
+        }),
       invite.capture,
     ).catch(() => undefined);
-  }, [invite.capture, linkingURL, params.invite, router]);
+  }, [
+    invite.capture,
+    linkingURL,
+    navigation,
+    organizationParam,
+    workspaceParam,
+  ]);
 
   const content = inviteContent(invite.state, auth.status, signInFailed, t);
   const busy =
@@ -137,11 +167,16 @@ function inviteContent(
       body: t("invite.loading"),
     };
   }
+  const title = t(
+    "kind" in state && state.kind === "organization"
+      ? "invite.organizationTitle"
+      : "invite.title",
+  );
   if (state.status === "accepted") {
     return {
       title: t("invite.acceptedTitle"),
       body: t("invite.acceptedBody", {
-        workspace: state.workspace.name || state.workspace.id,
+        name: state.membership.name || state.membership.id,
       }),
       action: t("invite.openWorkspace"),
     };
@@ -149,7 +184,7 @@ function inviteContent(
   if (state.status === "terminal") {
     return {
       title: t("invite.failedTitle"),
-      body: t(`invite.failures.${state.failure}`),
+      body: t(inviteFailureKey(state.failure)),
       action: authStatus === "signedIn" ? t("common.backToStatus") : undefined,
     };
   }
@@ -162,23 +197,23 @@ function inviteContent(
   }
   if (authStatus !== "signedIn") {
     return {
-      title: t("invite.title"),
+      title,
       body: t(signInFailed ? "invite.signInError" : "invite.signInBody"),
       action: t("invite.signIn"),
     };
   }
   if (state.status === "accepting") {
-    return { title: t("invite.title"), body: t("invite.accepting") };
+    return { title, body: t("invite.accepting") };
   }
   if (state.status === "retryable") {
     return {
       title: t("invite.retryTitle"),
-      body: t(`invite.retryable.${state.failure}`),
+      body: t(inviteFailureKey(state.failure)),
       action: t("invite.retry"),
     };
   }
   return {
-    title: t("invite.title"),
+    title,
     body: t("invite.readyBody"),
     action: t("invite.accept"),
   };

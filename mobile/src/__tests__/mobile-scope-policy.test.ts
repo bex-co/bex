@@ -63,6 +63,7 @@ const allowedMutationNames = new Set([
   "MobileUnregisterNotificationDeviceSubscription",
   "MobileMarkPushNotificationRead",
   "MobileAcceptWorkspaceInvite",
+  "MobileAcceptOrganizationInvite",
   "MobileCreateAgentSession",
   "MobileCancelAgentSession",
 ]);
@@ -74,8 +75,12 @@ const allowedMutationDocuments = new Set(
 // Any new read, write, argument surface, or selected field needs an explicit
 // supervision-scope review instead of entering mobile through codegen silently.
 const allowedGraphqlOperations: Record<string, string> = {
+  MobileAcceptOrganizationInvite:
+    "mutation|inviteId,token|acceptOrganizationInvite,organizationId,organizationName,role",
+  MobileReceivedInvites:
+    "query||id,inviterEmail,inviterName,organizationId,organizationName,viewerOrganizationInvites,viewerWorkspaceInvites,workspaceId,workspaceName",
   MobileAcceptWorkspaceInvite:
-    "mutation|token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
+    "mutation|inviteId,token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
   MobileAgentRepos: "query|ownerId|defaultBranch,fullName,private,repos",
   MobileAgentSession:
     "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,phase,prNumber,prUrl,repo,status,turns,updatedAt",
@@ -98,7 +103,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileDeployActions:
     "query|serviceId|action,deployActions,outcome,precondition,reason",
   MobileDeployHistory:
-    "query|cursor,limit,serviceId|commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,finishedAt,id,image,preDeployStatus,rollbackOf,serviceId,startedAt,status,trigger,updatedAt",
+    "query|cursor,limit,serviceId|buildAvailable,commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,finishedAt,id,image,preDeployStatus,rollbackOf,serviceId,startedAt,status,trigger,updatedAt",
   MobileKeyValueActions:
     "query|id|action,keyValueActions,outcome,precondition,reason",
   MobileKeyValueInsights:
@@ -124,7 +129,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileRegisterNotificationDeviceSubscription:
     "mutation|deviceId,ownerId,platform,provider,sessionId,token|createdAt,deviceId,lastRegisteredAt,platform,preferenceRef,provider,registerNotificationDeviceSubscription,updatedAt",
   MobileResourceStatus:
-    "query|ownerId|databaseIds,databases,displayName,id,keyValueIds,keyValues,latestDeployId,name,phase,projectId,projects,runtime,serviceIds,services,status,suspended,type,updatedAt,version",
+    "query|ownerId|databaseIds,databases,displayName,id,keyValueIds,keyValues,name,phase,projectId,projects,runtime,serviceIds,services,status,suspended,type,updatedAt,version",
   MobileRestartPostgres:
     "mutation|id|id,restartDatabase,status,suspended,updatedAt",
   MobileRestartService:
@@ -142,7 +147,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileServiceEvents:
     "query|cursor,limit,serviceId|actor,branchFrom,branchTo,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,finishedAt,fromCount,id,image,instanceId,preDeployStatus,reasonCode,serviceEvents,startedAt,status,timestamp,toCount,triggeredByUser,type",
   MobileServiceSupervision:
-    "query|id|displayName,id,latestDeployId,name,phase,region,replicas,revision,runtime,service,suspended,type,updatedAt",
+    "query|id|displayName,id,name,phase,region,replicas,revision,runtime,service,suspended,type,updatedAt",
   MobileSuspendKeyValue:
     "mutation|confirm,id|id,status,suspendKeyValue,suspended,updatedAt",
   MobileSuspendPostgres:

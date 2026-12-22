@@ -16,7 +16,6 @@ const service = (
   suspended: "not_suspended",
   updatedAt: "2026-01-01T00:00:00Z",
   revision: "one",
-  latestDeployId: "dep-old",
   ...patch,
 });
 
@@ -34,7 +33,7 @@ describe("service lifecycle domain", () => {
       mutate: {
         suspend: async () => undefined,
         resume: async () => undefined,
-        restart: async () => ({ operationId: "dep-new" }),
+        restart: async () => undefined,
       },
       refresh: async () => service({ suspended: "suspended" }),
       wait: async () => undefined,
@@ -117,7 +116,7 @@ describe("service lifecycle domain", () => {
       mutate: {
         suspend: async () => mutation,
         resume: async () => undefined,
-        restart: async () => ({ operationId: "dep-new" }),
+        restart: async () => undefined,
       },
       refresh: async () => current,
       wait: async () => undefined,

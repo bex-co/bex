@@ -18,6 +18,27 @@ describe("deploy action error mapping", () => {
     expect(forbidden.retry).toBe("none");
   });
 
+  it("reads a coded GraphQL refusal as rejected, never as possibly committed", () => {
+    for (const extensions of [
+      { code: "BAD_REQUEST" },
+      { code: 409, errorCode: "DEPLOY_NOT_ROLLBACKABLE" },
+    ]) {
+      const mapped = mapDeployActionError(
+        new DeployMutationFailure("refused", "possibly_sent", {
+          errors: [{ message: "nothing to roll back to", extensions }],
+        }),
+      );
+      expect(mapped.code).toBe("conflict");
+      expect(mapped.delivery).toBe("rejected_by_server");
+    }
+    const unavailable = mapDeployActionError(
+      new DeployMutationFailure("refused", "possibly_sent", {
+        errors: [{ message: "x", extensions: { code: "INTERNAL" } }],
+      }),
+    );
+    expect(unavailable.delivery).toBe("possibly_committed");
+  });
+
   it("treats a timeout after send as possibly committed and never safe to retry", () => {
     const mapped = mapDeployActionError(
       new DeployMutationFailure(

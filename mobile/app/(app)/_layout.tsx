@@ -11,6 +11,7 @@ import {
   CapabilitiesProvider,
   useCapabilities,
 } from "@/features/capabilities/capabilities-provider";
+import { ReceivedInvites } from "@/features/invites/received-invites";
 import { NotificationsProvider } from "@/features/notifications/notifications-provider";
 import { WorkspaceList } from "@/components/app-drawer/workspace-list";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -57,9 +58,13 @@ function WorkspaceStack() {
       <AuthStateScreen
         titleKey="workspace.emptyTitle"
         bodyKey="workspace.emptyBody"
+        actionKey="auth.retry"
+        onAction={() => void retry().catch(() => undefined)}
         secondaryActionKey="auth.signOut"
         onSecondaryAction={signOutAction}
-      />
+      >
+        <ReceivedInvites />
+      </AuthStateScreen>
     );
   }
   if (status === "choose") {

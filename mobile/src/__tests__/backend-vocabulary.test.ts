@@ -1,0 +1,144 @@
+import fs from "fs";
+import path from "path";
+import { RESOURCE_PRECONDITIONS } from "../features/capabilities/resource-actions";
+import { sessionPhaseView } from "../features/agent-sessions/lifecycle";
+import { knownEventType } from "../features/events/timeline";
+import { notificationEvents } from "../features/notifications/deep-link";
+import { knownStatus } from "../features/resources/resource-groups";
+
+// The server's vocabularies, read from the Go source. The app shows an unknown
+// value under a generic label instead of failing, so nothing else notices when
+// the server gains one. A restated list here would only move the drift.
+const LEGO = path.resolve(process.cwd(), "../lego");
+const read = (file: string) => fs.readFileSync(path.join(LEGO, file), "utf8");
+
+/** Every `<prefix>Name [Type] = "value"` constant in one Go file. */
+function constants(source: string, prefix: string): Map<string, string> {
+  const pattern = new RegExp(
+    `^\\s*(${prefix}[A-Za-z0-9_]*)(?:\\s+[A-Za-z]+)?\\s*=\\s*"([^"]*)"`,
+    "gm",
+  );
+  return new Map(
+    [...source.matchAll(pattern)].map(([, name, value]) => [name, value]),
+  );
+}
+
+/** The body of a Go composite literal that starts at `anchor`. */
+function block(source: string, anchor: string): string {
+  const start = source.indexOf(anchor);
+  if (start === -1) throw new Error(`Go source no longer has "${anchor}"`);
+  return source.slice(start, source.indexOf("\n}", start));
+}
+
+/** Values the app does not know. Too few parsed values means the Go source
+ * moved: fix the parser, not the count. */
+function missing(
+  values: Iterable<string>,
+  atLeast: number,
+  known: (value: string) => boolean,
+): string[] {
+  const all = [...values];
+  if (all.length < atLeast)
+    throw new Error(`parsed only ${all.length} values from the Go source`);
+  return all.filter((value) => !known(value));
+}
+
+const store = read("backend/internal/store/store.go");
+
+describe("backend vocabulary", () => {
+  it("names every event a service feed can return", () => {
+    const events = read("backend/internal/events/service.go");
+    const vocab = constants(
+      read("backend/internal/eventvocab/datastore.go"),
+      "Type",
+    );
+    const types = constants(events, "Type");
+    // Aliases of the datastore vocabulary reach a service feed only through
+    // eventTypes; the rest are about a database or a Key Value.
+    const serviceVerbs = block(events, "eventTypes = map[string]string");
+    for (const [, name, target] of events.matchAll(
+      /^\s*(Type\w*)\s*=\s*eventvocab\.(Type\w*)/gm,
+    )) {
+      const value = vocab.get(target);
+      if (value && new RegExp(`\\b${name}\\b`).test(serviceVerbs))
+        types.set(name, value);
+    }
+    expect(missing(types.values(), 40, knownEventType)).toEqual([]);
+  });
+
+  it("gives every resource and deploy status a tone", () => {
+    const phases = constants(read("types/v1alpha1/app_types.go"), "Phase");
+    const datastores = constants(
+      read("backend/internal/core/datastore_status.go"),
+      "Datastore",
+    );
+    const deploys = constants(store, "Deploy");
+    expect(missing(phases.values(), 7, knownStatus)).toEqual([]);
+    expect(missing(datastores.values(), 5, knownStatus)).toEqual([]);
+    expect(missing(deploys.values(), 11, knownStatus)).toEqual([]);
+  });
+
+  it("explains every action precondition", () => {
+    const preconditions = constants(
+      read("backend/internal/core/decision.go"),
+      "Precond",
+    );
+    const known = new Set<string>(RESOURCE_PRECONDITIONS);
+    expect(
+      missing(preconditions.values(), 14, (value) => known.has(value)),
+    ).toEqual([]);
+  });
+
+  it("names every agent session phase", () => {
+    const phases = constants(
+      read("backend/internal/agentsessions/models.go"),
+      "Phase",
+    );
+    const unknown = sessionPhaseView("future_phase").labelKey;
+    expect(
+      missing(
+        phases.values(),
+        8,
+        (value) => sessionPhaseView(value).labelKey !== unknown,
+      ),
+    ).toEqual([]);
+  });
+
+  it("opens every push notification the server sends", () => {
+    const rules = block(
+      read("backend/internal/store/push_deliveries.go"),
+      "pushEventRules = ",
+    );
+    const vocab = constants(
+      read("backend/internal/eventvocab/datastore.go"),
+      "Type",
+    );
+    const facts = new Map(
+      fs
+        .readdirSync(path.join(LEGO, "backend/internal/store"))
+        .filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))
+        .flatMap((file) => {
+          const source = read(`backend/internal/store/${file}`);
+          return [
+            ...constants(source, "EventFact"),
+            ...[
+              ...source.matchAll(
+                /^\s*(DatastoreFact\w*)\s+\w+\s*=\s*eventvocab\.(Type\w*)/gm,
+              ),
+            ].map(([, name, target]): [string, string] => [
+              name,
+              vocab.get(target) ?? target,
+            ]),
+          ];
+        }),
+    );
+    const events = [
+      ...[...rules.matchAll(/^\s*"([a-z_]+)":/gm)].map(([, value]) => value),
+      ...[...rules.matchAll(/^\s*string\((\w+)\):/gm)].map(
+        ([, name]) => facts.get(name) ?? name,
+      ),
+    ];
+    const known = new Set<string>(notificationEvents);
+    expect(missing(events, 19, (value) => known.has(value))).toEqual([]);
+  });
+});

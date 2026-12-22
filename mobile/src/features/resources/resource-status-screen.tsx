@@ -33,6 +33,7 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+import { ReceivedInvites } from "@/features/invites/received-invites";
 import {
   MobileResourceStatusDocument,
   MobileUsageGlanceDocument,
@@ -45,6 +46,7 @@ import {
   buildResourceGroups,
   summarizeResources,
   filterResourceGroups,
+  serviceStatus,
   type ResourceKind,
   type ResourceStatusItem,
 } from "./resource-groups";
@@ -120,11 +122,7 @@ export function ResourceStatusScreen({
                 name: service.displayName || service.name || service.id,
                 kind: "service" as const,
                 type: service.type || service.runtime || t("resources.service"),
-                status:
-                  service.suspended === "suspended"
-                    ? "suspended"
-                    : service.phase || t("resources.unknownStatus"),
-                latestDeployId: service.latestDeployId ?? null,
+                status: serviceStatus(service, t("resources.unknownStatus")),
                 projectId: service.projectId ?? null,
                 updatedAt: service.updatedAt ?? null,
               },
@@ -146,7 +144,6 @@ export function ResourceStatusScreen({
                   database.suspended === "suspended"
                     ? "suspended"
                     : (database.status ?? t("resources.unknownStatus")),
-                latestDeployId: null,
                 projectId: database.projectId ?? null,
                 updatedAt: database.updatedAt ?? null,
               },
@@ -168,7 +165,6 @@ export function ResourceStatusScreen({
                   keyValue.suspended === "suspended"
                     ? "suspended"
                     : (keyValue.status ?? t("resources.unknownStatus")),
-                latestDeployId: null,
                 projectId: keyValue.projectId ?? null,
                 updatedAt: keyValue.updatedAt ?? null,
               },
@@ -332,6 +328,7 @@ export function ResourceStatusScreen({
             </View>
           </DashboardCard>
         ) : null}
+        {activityOnly ? null : <ReceivedInvites />}
         <View
           style={[
             styles.search,
@@ -570,14 +567,6 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
         >
           {humanizeToken(resource.type)}
         </Text>
-        {resource.latestDeployId ? (
-          <Text
-            numberOfLines={1}
-            style={[styles.meta, { color: theme.mutedForeground }]}
-          >
-            {t("resources.latestDeploy", { id: resource.latestDeployId })}
-          </Text>
-        ) : null}
       </View>
       <View style={styles.statusColumn}>
         <StatusBadge status={resource.status} compact />

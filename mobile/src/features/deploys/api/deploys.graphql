@@ -15,5 +15,6 @@ query MobileDeployHistory($serviceId: String!, $cursor: String, $limit: Int) {
     finishedAt
     preDeployStatus
     failureReason
+    buildAvailable
   }
 }

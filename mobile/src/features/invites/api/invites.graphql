@@ -1,9 +1,35 @@
-# The native invite surface can only redeem a bearer capability for the
-# current identity. Member administration and invite inspection stay desktop.
-mutation MobileAcceptWorkspaceInvite($token: String!) {
-  acceptWorkspaceInvite(token: $token) {
+# The native invite surface redeems one invite for the current identity: the
+# emailed bearer, or the id of an invite addressed to the caller's own email.
+# Member administration stays desktop.
+query MobileReceivedInvites {
+  viewerWorkspaceInvites {
+    id
     workspaceId
     workspaceName
+    inviterEmail
+    inviterName
+  }
+  viewerOrganizationInvites {
+    id
+    organizationId
+    organizationName
+    inviterEmail
+    inviterName
+  }
+}
+
+mutation MobileAcceptWorkspaceInvite($token: String, $inviteId: String) {
+  acceptWorkspaceInvite(token: $token, inviteId: $inviteId) {
+    workspaceId
+    workspaceName
+    role
+  }
+}
+
+mutation MobileAcceptOrganizationInvite($token: String, $inviteId: String) {
+  acceptOrganizationInvite(token: $token, inviteId: $inviteId) {
+    organizationId
+    organizationName
     role
   }
 }

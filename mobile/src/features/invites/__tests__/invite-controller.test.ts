@@ -1,19 +1,20 @@
 import {
   InviteFlowController,
   classifyInviteAcceptanceError,
-  type AcceptedWorkspace,
+  type AcceptedMembership,
   type InviteAcceptanceClient,
   type InviteFlowState,
 } from "../invite-controller";
 import type { InviteStore } from "../invite-storage";
-import type { StoredInvite } from "../invite-token";
-import { verifiedInviteToken } from "../invite-link-bootstrap";
+import type { PendingInvite, StoredInvite } from "../invite-token";
+import { verifiedInvite } from "../invite-link-bootstrap";
 
 const token = "0123456789abcdef0123456789abcdef";
-const accepted: AcceptedWorkspace = {
+const link: PendingInvite = { kind: "workspace", token };
+const accepted: AcceptedMembership = {
+  kind: "workspace",
   id: "tea-workspace1",
   name: "Acme",
-  role: "DEVELOPER",
 };
 
 class MemoryStore implements InviteStore {
@@ -39,11 +40,11 @@ class MemoryStore implements InviteStore {
 
 class Client implements InviteAcceptanceClient {
   calls = 0;
-  tokens: string[] = [];
-  result: Promise<AcceptedWorkspace> = Promise.resolve(accepted);
-  accept(received: string) {
+  received: PendingInvite[] = [];
+  result: Promise<AcceptedMembership> = Promise.resolve(accepted);
+  accept(invite: PendingInvite) {
     this.calls += 1;
-    this.tokens.push(received);
+    this.received.push(invite);
     return this.result;
   }
 }
@@ -80,7 +81,7 @@ describe("native invite flow", () => {
   it("stashes before OAuth and binds exactly the first signed-in subject", async () => {
     const { controller, store, client } = setup();
     await controller.bootstrap(null);
-    expect(await controller.capture(token, null)).toBe(true);
+    expect(await controller.capture(link, null)).toBe(true);
     expect(store.value?.subject).toBe(null);
     expect(client.calls).toBe(0);
 
@@ -92,7 +93,11 @@ describe("native invite flow", () => {
 
   it("clears a bearer instead of carrying it across subjects", async () => {
     const { controller, store } = setup();
-    store.value = { version: 1, token, subject: "identity-a" };
+    store.value = {
+      version: 2,
+      ...link,
+      subject: "identity-a",
+    };
     await controller.bootstrap("identity-b");
     expect(store.value === null).toBe(true);
     expect(controller.getState()).toEqual({
@@ -104,10 +109,12 @@ describe("native invite flow", () => {
   it("rejects malformed capture and invalid subjects before persistence", async () => {
     for (const [value, subject] of [
       [`https://evil.example/invite?invite=${token}`, null],
-      [[token], null],
-      [token, ""],
-      [token, "identity\nother"],
-      [token, "a".repeat(257)],
+      [token, null],
+      [{ kind: "team", token }, null],
+      [{ kind: "workspace", token: [token] }, null],
+      [link, ""],
+      [link, "identity\nother"],
+      [link, "a".repeat(257)],
     ] as const) {
       const { controller, store, client } = setup();
       await controller.bootstrap(null);
@@ -125,7 +132,7 @@ describe("native invite flow", () => {
   it("cannot redeem a subject-bound bearer as another subject", async () => {
     const { controller, store, client } = setup();
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
+    await controller.capture(link, "identity-a");
 
     await controller.accept("identity-b");
 
@@ -139,12 +146,15 @@ describe("native invite flow", () => {
 
   it("invalid source verification clears an existing pending bearer", async () => {
     const { controller, store, client } = setup();
-    store.value = { version: 1, token, subject: "identity-a" };
+    store.value = {
+      version: 2,
+      ...link,
+      subject: "identity-a",
+    };
     await controller.bootstrap("identity-a");
-    const unverified = verifiedInviteToken(
-      `bex://invite?invite=${token}`,
-      token,
-    );
+    const unverified = verifiedInvite(`bex://invite?invite=${token}`, {
+      invite: token,
+    });
 
     expect(await controller.capture(unverified, "identity-a")).toBe(false);
     expect(store.value === null).toBe(true);
@@ -158,9 +168,9 @@ describe("native invite flow", () => {
   it("requires an explicit accept, single-flights it, clears, and refreshes", async () => {
     const { controller, store, client, refreshes } = setup();
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
-    let resolve = (_value: AcceptedWorkspace) => {};
-    client.result = new Promise<AcceptedWorkspace>((done) => {
+    await controller.capture(link, "identity-a");
+    let resolve = (_value: AcceptedMembership) => {};
+    client.result = new Promise<AcceptedMembership>((done) => {
       resolve = done;
     });
 
@@ -174,14 +184,28 @@ describe("native invite flow", () => {
     await Promise.all([first, second]);
 
     expect(client.calls).toBe(1);
-    expect(client.tokens).toEqual([token]);
+    expect(client.received).toEqual([link]);
     expect(store.value).toBe(null);
     expect(refreshes()).toBe(1);
     expect(controller.getState()).toEqual({
       status: "accepted",
-      workspace: accepted,
+      membership: accepted,
       refreshFailed: false,
     });
+  });
+
+  it("redeems an organization invite as an organization", async () => {
+    const { controller, store, client } = setup();
+    const organization: PendingInvite = { kind: "organization", token };
+    await controller.bootstrap("identity-a");
+    await controller.capture(organization, "identity-a");
+    expect(store.value?.kind).toBe("organization");
+    expect(controller.getState()).toEqual({
+      status: "ready",
+      kind: "organization",
+    });
+    await controller.accept("identity-a");
+    expect(client.received).toEqual([organization]);
   });
 
   it("clears every stable terminal server outcome", async () => {
@@ -190,13 +214,16 @@ describe("native invite flow", () => {
       ["INVITE_EXPIRED", "expired"],
       ["INVITE_ALREADY_ACCEPTED", "already-accepted"],
       ["INVITE_PLAN_LIMIT", "plan-limit"],
+      ["INVITE_EMAIL_MISMATCH", "email-mismatch"],
+      ["EMAIL_VERIFICATION_REQUIRED", "email-unverified"],
+      ["ORGANIZATION_GUEST_SINGLE_WORKSPACE", "guest-limit"],
       ["FORBIDDEN", "authorization"],
       ["SOMETHING_ELSE", "failed"],
     ] as const;
     for (const [code, failure] of cases) {
       const { controller, store, client } = setup();
       await controller.bootstrap("identity-a");
-      await controller.capture(token, "identity-a");
+      await controller.capture(link, "identity-a");
       client.result = Promise.reject({
         errors: [{ extensions: { code } }],
       });
@@ -214,7 +241,7 @@ describe("native invite flow", () => {
     ]) {
       const { controller, store, client } = setup();
       await controller.bootstrap("identity-a");
-      await controller.capture(token, "identity-a");
+      await controller.capture(link, "identity-a");
       client.result = Promise.reject(error);
       await controller.accept("identity-a");
       expect(store.value?.token).toBe(token);
@@ -226,7 +253,7 @@ describe("native invite flow", () => {
   it("never publishes the bearer in any flow state", async () => {
     const { controller, client, states } = setup();
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
+    await controller.capture(link, "identity-a");
     client.result = Promise.reject({ networkError: { statusCode: 503 } });
     await controller.accept("identity-a");
 
@@ -239,13 +266,14 @@ describe("native invite flow", () => {
   it("bounds a hung request without automatic replay", async () => {
     const { controller, store, client } = setup(5);
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
+    await controller.capture(link, "identity-a");
     client.result = new Promise(() => {});
     await controller.accept("identity-a");
     expect(client.calls).toBe(1);
     expect(store.value?.token).toBe(token);
     expect(controller.getState()).toEqual({
       status: "retryable",
+      kind: "workspace",
       failure: "transport",
     });
   });
@@ -254,22 +282,41 @@ describe("native invite flow", () => {
     const { controller, store, failRefresh } = setup();
     failRefresh();
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
+    await controller.capture(link, "identity-a");
     await controller.accept("identity-a");
     expect(store.value).toBe(null);
     expect(controller.getState()).toEqual({
       status: "accepted",
-      workspace: accepted,
+      membership: accepted,
       refreshFailed: true,
     });
+  });
+
+  it("keeps an unbound invite when a stale session ends, and drops a bound one", async () => {
+    const { controller, store, client } = setup();
+    // A cold start from the link: the old session fails to restore meanwhile.
+    const capturing = controller.capture(link, null);
+    await Promise.resolve();
+    await controller.endSession();
+    expect(await capturing).toBe(true);
+    await controller.endSession();
+    expect(controller.getState().status).toBe("ready");
+    await controller.bootstrap("identity-a");
+    await controller.accept("identity-a");
+    expect(client.received).toEqual([link]);
+
+    await controller.capture(link, "identity-a");
+    await controller.endSession();
+    expect(store.value).toBe(null);
+    expect(controller.getState().status).toBe("empty");
   });
 
   it("clears synchronously in memory on logout and aborts late publication", async () => {
     const { controller, store, client } = setup();
     await controller.bootstrap("identity-a");
-    await controller.capture(token, "identity-a");
-    let resolve = (_value: AcceptedWorkspace) => {};
-    client.result = new Promise<AcceptedWorkspace>((done) => {
+    await controller.capture(link, "identity-a");
+    let resolve = (_value: AcceptedMembership) => {};
+    client.result = new Promise<AcceptedMembership>((done) => {
       resolve = done;
     });
     const accepting = controller.accept("identity-a");
@@ -309,6 +356,9 @@ describe("invite error classifier", () => {
       ["INVITE_EXPIRED", 400, "expired"],
       ["INVITE_ALREADY_ACCEPTED", 400, "already-accepted"],
       ["INVITE_PLAN_LIMIT", 400, "plan-limit"],
+      ["INVITE_EMAIL_MISMATCH", 403, "email-mismatch"],
+      ["EMAIL_VERIFICATION_REQUIRED", 403, "email-unverified"],
+      ["ORGANIZATION_GUEST_SINGLE_WORKSPACE", 409, "guest-limit"],
       ["FORBIDDEN", 403, "authorization"],
       ["NOT_FOUND", 404, "failed"],
       ["INTERNAL", 500, "failed"],

@@ -32,7 +32,10 @@ import {
   type TimelineEvent,
   type TimelineItem,
 } from "@/features/events/timeline";
-import { statusToneColor } from "@/features/resources/resource-groups";
+import {
+  serviceStatus,
+  statusToneColor,
+} from "@/features/resources/resource-groups";
 import { StatusBadge } from "@/features/resources/status-badge";
 import { ServiceActionsCard } from "./service-actions-card";
 import type { ServiceLifecycleResource } from "./lifecycle";
@@ -122,7 +125,12 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
           </DashboardCard>
         ) : service ? (
           <>
-            <ServiceIdentityCard service={service} />
+            <ServiceIdentityCard
+              service={service}
+              latestDeployId={
+                showActivity ? activity.latestDeployId : undefined
+              }
+            />
             {service.id ? (
               <ServiceActionsCard
                 service={serviceLifecycleResource(service)}
@@ -224,20 +232,19 @@ function serviceLifecycleResource(
     suspended: service.suspended,
     updatedAt: service.updatedAt,
     revision: service.revision,
-    latestDeployId: service.latestDeployId,
   };
 }
 
 function ServiceIdentityCard({
   service,
+  latestDeployId,
 }: {
   service: NonNullable<MobileServiceSupervisionQuery["service"]>;
+  /** Undefined hides the row: the viewer cannot read deploy history. */
+  latestDeployId: string | null | undefined;
 }) {
   const { t } = useTranslations();
-  const status =
-    service.suspended === "suspended"
-      ? "suspended"
-      : service.phase || t("resources.unknownStatus");
+  const status = serviceStatus(service, t("resources.unknownStatus"));
   return (
     <DashboardCard title={t("service.overview")}>
       <View style={styles.identityStatus}>
@@ -249,11 +256,9 @@ function ServiceIdentityCard({
         value={service.replicas == null ? null : String(service.replicas)}
       />
       <Detail label={t("service.revision")} value={service.revision} mono />
-      <Detail
-        label={t("service.latestDeploy")}
-        value={service.latestDeployId}
-        mono
-      />
+      {latestDeployId !== undefined ? (
+        <Detail label={t("service.latestDeploy")} value={latestDeployId} mono />
+      ) : null}
     </DashboardCard>
   );
 }
@@ -380,7 +385,9 @@ function eventTransition(
     });
   }
   if (details.reasonCode) {
-    return t("events.reason", { reason: details.reasonCode });
+    return t("events.reason", {
+      reason: humanizeToken(details.reasonCode),
+    });
   }
   return null;
 }

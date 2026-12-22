@@ -10,7 +10,6 @@ query MobileServiceSupervision($id: String!) {
     replicas
     revision
     region
-    latestDeployId
     updatedAt
   }
 }

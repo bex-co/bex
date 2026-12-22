@@ -1,6 +1,7 @@
 import {
   buildResourceGroups,
   filterResourceGroups,
+  serviceStatus,
   statusTone,
   summarizeResources,
   type ResourceStatusItem,
@@ -13,7 +14,6 @@ const resources: ResourceStatusItem[] = [
     kind: "service",
     type: "Web service",
     status: "running",
-    latestDeployId: "dep-one",
     projectId: "prj-one",
     updatedAt: null,
   },
@@ -23,7 +23,6 @@ const resources: ResourceStatusItem[] = [
     kind: "database",
     type: "PostgreSQL 17",
     status: "available",
-    latestDeployId: null,
     projectId: "prj-one",
     updatedAt: null,
   },
@@ -33,7 +32,6 @@ const resources: ResourceStatusItem[] = [
     kind: "keyValue",
     type: "Valkey 8",
     status: "creating",
-    latestDeployId: null,
     projectId: null,
     updatedAt: null,
   },
@@ -93,6 +91,29 @@ describe("resource grouping", () => {
       ),
     );
     expect(summary).toEqual({ healthy: 0, review: 2, unknown: 0 });
+  });
+});
+
+describe("service status", () => {
+  it("puts suspension before the phase and reads an empty phase as pending", () => {
+    expect(
+      serviceStatus({ suspended: "suspended", phase: "Running" }, "?"),
+    ).toBe("suspended");
+    expect(serviceStatus({ suspended: "not_suspended", phase: "" }, "?")).toBe(
+      "pending",
+    );
+    expect(serviceStatus({ phase: null }, "?")).toBe("?");
+  });
+
+  it("counts a hibernated service healthy and a failed deploy status as an error", () => {
+    const hibernated = { ...resources[0], status: "Hibernated" };
+    expect(summarizeResources(buildResourceGroups([], [hibernated]))).toEqual({
+      healthy: 1,
+      review: 0,
+      unknown: 0,
+    });
+    expect(statusTone("update_failed")).toBe("error");
+    expect(statusTone("canceled")).toBe("muted");
   });
 });
 

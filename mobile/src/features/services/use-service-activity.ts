@@ -145,6 +145,8 @@ export function useServiceActivity({
   return {
     timeline,
     deployTargets,
+    // Newest first. A service read answers no deploy id; only history does.
+    latestDeployId: deploys[0]?.id ?? null,
     loading: enabled && (deployQuery.loading || eventQuery.loading),
     error: enabled ? deployQuery.error || eventQuery.error : undefined,
     refreshing:
@@ -179,6 +181,7 @@ function actionTargets(
             id: deploy.id,
             status: deploy.status ?? "unknown",
             rollbackOf: deploy.rollbackOf,
+            buildAvailable: deploy.buildAvailable,
           },
         ]
       : [],

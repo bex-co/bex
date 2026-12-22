@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -18,6 +19,7 @@ export function AuthStateScreen({
   onAction,
   secondaryActionKey,
   onSecondaryAction,
+  children,
 }: {
   titleKey: string;
   bodyKey: string;
@@ -26,6 +28,7 @@ export function AuthStateScreen({
   onAction?: () => void;
   secondaryActionKey?: string;
   onSecondaryAction?: () => void;
+  children?: ReactNode;
 }) {
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
@@ -39,6 +42,7 @@ export function AuthStateScreen({
         <Text style={[styles.body, { color: theme.mutedForeground }]}>
           {t(bodyKey)}
         </Text>
+        {children}
         {actionKey && onAction ? (
           <Button
             style={styles.action}

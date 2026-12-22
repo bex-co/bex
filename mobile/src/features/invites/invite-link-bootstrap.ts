@@ -1,12 +1,37 @@
-import { parseInviteToken } from "./invite-token";
+import {
+  parsePendingInvite,
+  type InviteKind,
+  type PendingInvite,
+} from "./invite-token";
 
 export const VERIFIED_INVITE_ORIGIN = "https://dashboard.bex.co";
 export const VERIFIED_INVITE_PATH = "/invite";
 
+const parameterKinds = new Map<string, InviteKind>([
+  ["invite", "workspace"],
+  ["org-invite", "organization"],
+]);
+
+/** The invite parameters Expo Router parsed out of a query link. */
+export type InviteRouteParameters = {
+  invite?: string | string[];
+  "org-invite"?: string | string[];
+};
+
+export function hasInviteRouteParameter(
+  parameters: InviteRouteParameters,
+): boolean {
+  return (
+    parameters.invite !== undefined || parameters["org-invite"] !== undefined
+  );
+}
+
 function hasInviteParameter(url: URL): boolean {
-  if (url.searchParams.has("invite")) return true;
-  if (!url.hash) return false;
-  return new URLSearchParams(url.hash.slice(1)).has("invite");
+  const names = [
+    ...url.searchParams.keys(),
+    ...new URLSearchParams(url.hash.slice(1)).keys(),
+  ];
+  return names.some((name) => parameterKinds.has(name));
 }
 
 /** Whether a verified-link candidate should be scrubbed even before parsing. */
@@ -25,47 +50,45 @@ export function hasInviteLinkingParameter(linkingURL: unknown): boolean {
  * directly from the OS URL because the router intentionally does not expose
  * fragments as route params.
  */
-export function verifiedInviteToken(
+export function verifiedInvite(
   linkingURL: unknown,
-  routeParameter: unknown,
-): string | null {
-  const routeToken =
-    routeParameter === undefined ? null : parseInviteToken(routeParameter);
-  if (routeParameter !== undefined && !routeToken) return null;
+  parameters: InviteRouteParameters,
+): PendingInvite | null {
   if (typeof linkingURL !== "string") return null;
-
   let url: URL;
   try {
     url = new URL(linkingURL);
   } catch {
     return null;
   }
-  const entries = [...url.searchParams.entries()];
-  const fragmentEntries = url.hash
-    ? [...new URLSearchParams(url.hash.slice(1)).entries()]
-    : [];
-  const hasHash = linkingURL.includes("#");
-  let linkToken: string | null = null;
-  if (!hasHash && entries.length === 1 && entries[0]?.[0] === "invite") {
-    linkToken = parseInviteToken(entries[0][1]);
-  } else if (
-    hasHash &&
-    fragmentEntries.length === 1 &&
-    fragmentEntries[0]?.[0] === "invite"
-  ) {
-    linkToken = parseInviteToken(fragmentEntries[0][1]);
-  }
   if (
     url.protocol !== "https:" ||
     url.origin !== VERIFIED_INVITE_ORIGIN ||
     url.pathname !== VERIFIED_INVITE_PATH ||
     url.username !== "" ||
-    url.password !== "" ||
-    !linkToken
+    url.password !== ""
   ) {
     return null;
   }
-  return routeToken && linkToken !== routeToken ? null : linkToken;
+  const hasHash = linkingURL.includes("#");
+  const entries = [
+    ...(hasHash
+      ? new URLSearchParams(url.hash.slice(1))
+      : url.searchParams
+    ).entries(),
+  ];
+  if (entries.length !== 1) return null;
+  const [name, token] = entries[0];
+  const invite = parsePendingInvite({ kind: parameterKinds.get(name), token });
+  if (!invite) return null;
+  // Whatever the router parsed must be this same invite, and nothing else.
+  for (const parameter of ["invite", "org-invite"] as const) {
+    const routed = parameters[parameter];
+    if (routed !== undefined && (parameter !== name || routed !== token)) {
+      return null;
+    }
+  }
+  return invite;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { errorCodeOf } from "../../common/apollo/error-code";
 import type {
   DeployActionError,
   DeployActionErrorCode,
@@ -65,6 +66,8 @@ export function mapDeployActionError(error: unknown): DeployActionError {
     (status !== undefined && status >= 500)
   ) {
     code = "unavailable";
+  } else if (isCodedRefusal(source)) {
+    code = "conflict";
   } else {
     code = "network";
   }
@@ -100,6 +103,21 @@ export function mapDeployActionError(error: unknown): DeployActionError {
     refreshRequired: false,
     retry: "safe",
   };
+}
+
+// A GraphQL error carrying a code is the server's answer, so the verb committed
+// nothing (a billing gate, a payment requirement, a rate limit). Only the codes
+// that say the server could not finish leave the outcome open.
+const openOutcome = /INTERNAL|TIMEOUT|TIMED_OUT|UNAVAILABLE/;
+
+function isCodedRefusal(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { errors } = error as { errors?: unknown };
+  if (!Array.isArray(errors) || errors.length === 0) return false;
+  return errors.every((entry: { extensions?: Record<string, unknown> }) => {
+    const code = errorCodeOf(entry?.extensions ?? {});
+    return code !== null && !openOutcome.test(code.toUpperCase());
+  });
 }
 
 function errorMessage(error: unknown): string {

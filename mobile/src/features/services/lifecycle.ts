@@ -24,7 +24,6 @@ export type ServiceLifecycleResource = {
   suspended: boolean | string | null;
   updatedAt?: string | null;
   revision?: string | null;
-  latestDeployId?: string | null;
 };
 
 export type LifecycleCapability<Action extends string> = {
@@ -48,7 +47,7 @@ export type LifecycleRunResult<Resource, Action extends string> =
 export type ServiceLifecycleMutationPort = {
   suspend: (id: string, confirmation?: string) => Promise<void>;
   resume: (id: string) => Promise<void>;
-  restart: (id: string) => Promise<{ operationId?: string | null } | void>;
+  restart: (id: string) => Promise<void>;
 };
 
 export type ServiceLifecycleControllerOptions = {
@@ -131,7 +130,6 @@ export class ServiceLifecycleController {
 
     this.pending.set(resource.id, action);
     try {
-      let operationId: string | null = null;
       try {
         if (action === "suspend") {
           await this.options.mutate.suspend(
@@ -141,8 +139,7 @@ export class ServiceLifecycleController {
         } else if (action === "resume") {
           await this.options.mutate.resume(resource.id);
         } else {
-          const accepted = await this.options.mutate.restart(resource.id);
-          operationId = accepted?.operationId ?? null;
+          await this.options.mutate.restart(resource.id);
         }
       } catch (error) {
         const confirmation = protectedConfirmationFromError(error);
@@ -159,7 +156,7 @@ export class ServiceLifecycleController {
       let latest: ServiceLifecycleResource | null = null;
       for (let poll = 0; poll < this.maxPolls; poll += 1) {
         latest = await this.options.refresh(resource.id);
-        if (latest && serviceConverged(action, resource, latest, operationId)) {
+        if (latest && serviceConverged(action, resource, latest)) {
           return { status: "success", resource: latest };
         }
         if (poll < this.maxPolls - 1) await this.wait();
@@ -177,11 +174,9 @@ function serviceConverged(
   action: ServiceLifecycleAction,
   before: ServiceLifecycleResource,
   after: ServiceLifecycleResource,
-  operationId: string | null,
 ): boolean {
   if (action === "suspend") return isLifecycleSuspended(after.suspended);
   if (action === "resume") return !isLifecycleSuspended(after.suspended);
-  if (operationId && after.latestDeployId === operationId) return true;
   return (
     after.phase.toLowerCase() === "running" &&
     ((after.revision != null && after.revision !== before.revision) ||

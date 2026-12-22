@@ -51,7 +51,7 @@ export function InviteProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       authManager.registerSessionClearHook(() =>
-        controller.clear().catch(() => undefined),
+        controller.endSession().catch(() => undefined),
       ),
     [controller],
   );

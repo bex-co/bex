@@ -22,7 +22,9 @@ export function installAccessCheck(check: typeof checkAccess): () => void {
 const independentOperations = new Set([
   "MobileWorkspaces",
   "MobileViewerCapabilities",
+  "MobileReceivedInvites",
   "MobileAcceptWorkspaceInvite",
+  "MobileAcceptOrganizationInvite",
   "MobileNotificationDeviceSubscriptions",
   "MobileRegisterNotificationDeviceSubscription",
   "MobileUnregisterNotificationDeviceSubscription",
@@ -38,9 +40,8 @@ export function createAccessLink() {
       operation.operationType === "mutation" || name.startsWith("MobileAgent")
         ? "can_operate"
         : "can_view";
-    const creates =
-      operation.operationName === "MobileCreateAgentSession" ||
-      operation.operationName === "MobileRollbackService";
+    // A rollback needs only can_operate, as bex-api authorizes it (w9/m622).
+    const creates = name === "MobileCreateAgentSession";
     if (
       operation.getContext().boundaryGeneration !==
         dataBoundary.getGeneration() ||

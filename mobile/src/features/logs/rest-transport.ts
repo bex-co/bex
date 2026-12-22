@@ -10,6 +10,16 @@ import type {
 } from "./types";
 import { LogApiError } from "./types";
 
+/** React Native's AbortSignal has no `throwIfAborted`; calling it failed every
+ * log read before a request was sent. */
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw Object.assign(new Error("log request canceled"), {
+      name: "AbortError",
+    });
+  }
+}
+
 export type LogCredentials = {
   getAccessToken: () => Promise<string>;
   forceRefresh: () => Promise<unknown>;
@@ -90,7 +100,7 @@ export class RestLogTransport implements LogTransport {
     signal: AbortSignal,
   ): Promise<Response> {
     const accessToken = await this.credentials.getAccessToken();
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     assertCurrentAccess("can_view_logs");
     return this.fetchImpl(
       `${this.apiOrigin}/v1/logs?${buildLogQuery(filters, this.ownerId)}`,
@@ -108,7 +118,7 @@ export class RestLogTransport implements LogTransport {
     signal: AbortSignal,
   ): Promise<LogTailConnection> {
     const accessToken = await this.credentials.getAccessToken();
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     assertCurrentAccess("can_view_logs");
     let refreshing = false;
     return openXHRStream(
