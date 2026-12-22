@@ -519,6 +519,16 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
+  "logs.allMatchingLoadedSingle": {
+    message: "一致するログをすべて読み込みました",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it, for a single line (Render leaves the count out)",
+  },
+  "logs.allMatchingLoaded_other": {
+    message: "一致するログ {count} 件をすべて読み込みました",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
+  },
   "logs.openInMetrics": {
     message: "メトリクスで開く",
     description:

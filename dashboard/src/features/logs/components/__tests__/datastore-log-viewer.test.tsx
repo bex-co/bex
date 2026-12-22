@@ -1209,6 +1209,66 @@ describe("DatastoreLogViewer end-of-retention line (w6/m1100)", () => {
   });
 });
 
+// w6/302: a searched Postgres's or Key Value's tab with no older page ends
+// with Render's "All N matching logs loaded", as a service's does.
+describe("DatastoreLogViewer all matching logs loaded (w6/302)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const loaded = (...ages: number[]) => {
+    state.lines = ages.map((age, i) => ({
+      ...line(i),
+      timestamp: new Date(Date.now() - age).toISOString(),
+    }));
+  };
+  const tab = (kind: "databases" | "keyvalue", resource: string, text = "") =>
+    render(
+      <DatastoreLogViewer
+        createEventSource={(url) => new FakeEventSource(url)}
+        kind={kind}
+        resource={resource}
+        range={LAST_7_DAYS}
+        filters={{ text, instance: "", level: "" }}
+      />,
+    );
+  const endRow = () => screen.queryByText(/matching logs loaded$/);
+  const kinds = [
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const;
+
+  it.each(kinds)(
+    "says all 2 matching logs are loaded on a searched %s tab",
+    (kind, resource) => {
+      loaded(2 * HOUR_MS, HOUR_MS);
+      tab(kind, resource, "line");
+      expect(endRow()).toHaveTextContent(/^All 2 matching logs loaded$/);
+    },
+  );
+
+  it("leaves the count out for a single line", () => {
+    loaded(HOUR_MS);
+    tab("databases", "dpg-example", "line");
+    expect(endRow()).toHaveTextContent(/^All matching logs loaded$/);
+  });
+
+  it.each(kinds)(
+    "shows none on a %s tab while older pages remain, or with no search",
+    (kind, resource) => {
+      loaded(2 * HOUR_MS, HOUR_MS);
+      state.hasMore = true;
+      tab(kind, resource, "line");
+      expect(screen.getByRole("button", { name: "Load older" })).toBeVisible();
+      expect(endRow()).toBeNull();
+      cleanup();
+
+      state.hasMore = false;
+      tab(kind, resource);
+      expect(screen.getByText("line 1")).toBeInTheDocument();
+      expect(endRow()).toBeNull();
+    },
+  );
+});
+
 // w4/824: a Postgres's, a Key Value's and a sandbox's Logs search with
 // Render's box, whose Add a filter offers `level:` alone: Render's datastore
 // and sandbox explorers pass `shouldDisplayInstanceId: false` and one `app`

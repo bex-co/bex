@@ -7,7 +7,11 @@ import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { LogClearedState, LogExplorerActions } from "./log-explorer";
 import { useClearedLines, useLogExplorer } from "../hooks/use-log-explorer";
-import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
+import {
+  LogEmptyState,
+  LogMatchesLoaded,
+  LogRetentionEnd,
+} from "./log-empty-state";
 import { LogLineList } from "./log-line-list";
 import {
   DATASTORE_LOG_ACTIONS_CLASS,
@@ -375,14 +379,18 @@ function DatastoreLogs({
           explorer.maximized && LOG_MAXIMIZED_BODY_CLASS,
         )}
       >
+        {/* With no older page, Render's end row (w6/302): "All N matching
+            logs loaded" while a search narrows the tab, else the
+            end-of-retention line. */}
         {history.hasMore ? (
           <LogTruncationNotice
             partial={history.lines.length < LOG_PAGE_SIZE}
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
-        ) : !narrowed &&
-          reachesRetentionFloor(
+        ) : narrowed ? (
+          <LogMatchesLoaded count={cleared.lines.length} />
+        ) : reachesRetentionFloor(
             win,
             rangeBound,
             history.lines[0]?.timestamp,

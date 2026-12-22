@@ -49,7 +49,11 @@ import {
 import type { LogRowMenuItems } from "./log-row-menu";
 import { LogClearedState, LogExplorerActions } from "./log-explorer";
 import { useClearedLines, useLogExplorer } from "../hooks/use-log-explorer";
-import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
+import {
+  LogEmptyState,
+  LogMatchesLoaded,
+  LogRetentionEnd,
+} from "./log-empty-state";
 import { LogLineList } from "./log-line-list";
 import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { LogPanelState } from "./log-panel-state";
@@ -340,14 +344,19 @@ export function ProjectLogViewer({
           explorer.maximized && LOG_MAXIMIZED_BODY_CLASS,
         )}
       >
+        {/* With no older page, Render's end row (w6/302): "All N matching
+            logs loaded" while a search narrows the view, else the
+            end-of-retention line. A view's own log type is no search:
+            Render's project views keep the explorer's type at All logs. */}
         {history.hasMore ? (
           <LogTruncationNotice
             partial={history.lines.length < LOG_PAGE_SIZE}
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
-        ) : !narrowed &&
-          reachesRetentionFloor(
+        ) : narrowed ? (
+          <LogMatchesLoaded count={cleared.lines.length} />
+        ) : reachesRetentionFloor(
             historyWindow,
             rangeBound,
             history.lines[0]?.timestamp,

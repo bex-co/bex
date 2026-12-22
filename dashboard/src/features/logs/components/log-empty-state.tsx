@@ -447,6 +447,29 @@ function ExpiredSuggestion({
   );
 }
 
+/** The dashed row that ends a log list with no older page left. */
+const LOG_END_ROW_CLASS =
+  "rounded-md border border-dashed px-3 py-2 text-center text-sm text-muted-foreground";
+
+/**
+ * Render's end row once a narrowed read has no older page left (its
+ * dashboard bundle's `Logs-*.js` end row, read 2026-12-21; w6/302): "All N
+ * matching logs loaded", the count left out for a single line. Render shows
+ * it in place of the end-of-retention line whenever a search, a label or a
+ * log type other than All logs narrows the explorer.
+ */
+export function LogMatchesLoaded({ count }: { count: number }) {
+  const { t } = useTranslations();
+  if (count === 0) return null;
+  return (
+    <p role="status" className={LOG_END_ROW_CLASS}>
+      {count === 1
+        ? t("logs.allMatchingLoadedSingle")
+        : t("logs.allMatchingLoaded", { count })}
+    </p>
+  );
+}
+
 /**
  * Render's line where paging back stops at the plan's retention floor, in
  * place of Load older (its dashboard bundle's `Logs-*.js` `wi`, read
@@ -462,10 +485,7 @@ export function LogRetentionEnd({
 }) {
   const { t } = useTranslations();
   return (
-    <p
-      role="status"
-      className="rounded-md border border-dashed px-3 py-2 text-center text-sm text-muted-foreground"
-    >
+    <p role="status" className={LOG_END_ROW_CLASS}>
       {withNodes(
         {
           link: (

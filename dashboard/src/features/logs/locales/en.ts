@@ -543,6 +543,21 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
+  "logs.allMatchingLoadedSingle": {
+    message: "All matching logs loaded",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it, for a single line (Render leaves the count out)",
+  },
+  "logs.allMatchingLoaded_one": {
+    message: "All {count} matching log loaded",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
+  },
+  "logs.allMatchingLoaded_other": {
+    message: "All {count} matching logs loaded",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
+  },
   "logs.openInMetrics": {
     message: "Open in metrics",
     description:

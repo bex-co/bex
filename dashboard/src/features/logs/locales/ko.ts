@@ -520,6 +520,16 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
+  "logs.allMatchingLoadedSingle": {
+    message: "일치하는 로그를 모두 불러왔습니다",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it, for a single line (Render leaves the count out)",
+  },
+  "logs.allMatchingLoaded_other": {
+    message: "일치하는 로그 {count}개를 모두 불러왔습니다",
+    description:
+      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
+  },
   "logs.openInMetrics": {
     message: "메트릭에서 열기",
     description:

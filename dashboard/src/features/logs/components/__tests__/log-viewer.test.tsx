@@ -2206,11 +2206,14 @@ describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
 
 // w6/m1100: paging back to the plan's retention floor ends the list with
 // Render's line (`Logs-*.js` `wi`, read 2026-12-14) in place of Load older,
-// with a log stream suggested while the workspace has none.
+// with a log stream suggested while the workspace has none. A worker's tab
+// opens on All logs; a web service's opening Application logs ends with
+// "All N matching logs loaded" instead (w6/302).
 describe("LogViewer end-of-retention line (w6/m1100)", () => {
   const HOUR_MS = 60 * 60 * 1000;
   const DAY_MS = 24 * HOUR_MS;
   const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const WORKER = { resource: "worker", servesRequests: false } as const;
   const hobby: RangeBound & { upgradePlan?: string } = {
     maxSpanSeconds: (7 * DAY_MS) / 1000,
     upgradePlan: "pro",
@@ -2247,7 +2250,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     retention.bound = hobby;
     logStream.hasEndpoint = false;
     loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
-    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
     expect(endLine()).toHaveTextContent(
       `${END} Consider setting up a log stream.`,
     );
@@ -2266,7 +2269,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
     for (const hasEndpoint of [true, undefined]) {
       logStream.hasEndpoint = hasEndpoint;
-      render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+      render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
       expect(endLine()).toHaveTextContent(new RegExp(`^${END}$`));
       expect(screen.queryByRole("link", { name: "log stream." })).toBeNull();
       cleanup();
@@ -2277,7 +2280,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     retention.bound = hobby;
     logStream.hasEndpoint = false;
     loaded(Date.now() - 2 * DAY_MS);
-    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
     expect(screen.getByText("line oldest")).toBeInTheDocument();
     expect(endLine()).toBeNull();
   });
@@ -2289,7 +2292,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     loaded(Date.now() - DAY_MS + 10 * 60 * 1000);
     render(
       <Viewer
-        resource="web"
+        {...WORKER}
         initial={rangeFromSearch({ range: "24h" }, DEFAULT_RANGE_PRESET)}
       />,
     );
@@ -2299,7 +2302,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
 
     retention.bound = undefined;
     loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
-    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
     expect(endLine()).toBeNull();
   });
 
@@ -2308,7 +2311,7 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     logStream.hasEndpoint = false;
     loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
     historyState.hasMore = true;
-    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
     expect(screen.getByRole("button", { name: "Load older" })).toBeVisible();
     expect(endLine()).toBeNull();
     cleanup();
@@ -2316,13 +2319,88 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     historyState.hasMore = false;
     render(
       <Viewer
-        resource="web"
+        {...WORKER}
         initial={LAST_7_DAYS}
         urlFilters={{ ...EMPTY_LOG_FILTERS, text: "line" }}
       />,
     );
     expect(screen.getByText("line oldest")).toBeInTheDocument();
     expect(endLine()).toBeNull();
+  });
+});
+
+// w6/302: with no older page left, Render's end row reads "All N matching
+// logs loaded" while its search filters are active (`Logs-*.js`, read
+// 2026-12-21): a search, a label, or a log type other than All logs.
+describe("LogViewer all matching logs loaded (w6/302)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const WORKER = { resource: "worker", servesRequests: false } as const;
+  const SEARCH = { ...EMPTY_LOG_FILTERS, text: "line" };
+  const lineAt = (ms: number, key: string): LogLine => ({
+    key,
+    timestamp: new Date(ms).toISOString(),
+    instance: "",
+    message: `line ${key}`,
+    spans: null,
+    resource: "",
+    type: "app",
+    level: "",
+    method: "",
+    statusCode: "",
+    host: "",
+    path: "",
+  });
+  const loaded = (...ages: number[]) => {
+    historyState.lines = ages.map((age, i) => lineAt(Date.now() - age, `${i}`));
+  };
+  const endRow = () => screen.queryByText(/matching logs loaded$/);
+  afterEach(() => {
+    retention.bound = undefined;
+  });
+
+  it("says all 2 matching logs are loaded once a search has no older page", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} urlFilters={SEARCH} />);
+    expect(endRow()).toHaveTextContent(/^All 2 matching logs loaded$/);
+    expect(endRow()).toHaveAttribute("role", "status");
+  });
+
+  it("leaves the count out for a single line", () => {
+    loaded(HOUR_MS);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} urlFilters={SEARCH} />);
+    expect(endRow()).toHaveTextContent(/^All matching logs loaded$/);
+  });
+
+  it("takes the end-of-retention line's place for a search paged back to the floor", () => {
+    retention.bound = { maxSpanSeconds: (7 * DAY_MS) / 1000 };
+    logStream.hasEndpoint = false;
+    loaded(7 * DAY_MS - 10 * 60 * 1000, HOUR_MS);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} urlFilters={SEARCH} />);
+    expect(endRow()).toHaveTextContent(/^All 2 matching logs loaded$/);
+    expect(screen.queryByText(/^No more logs to show\./)).toBeNull();
+  });
+
+  it("shows none while older pages remain", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    historyState.hasMore = true;
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} urlFilters={SEARCH} />);
+    expect(screen.getByRole("button", { name: "Load older" })).toBeVisible();
+    expect(endRow()).toBeNull();
+  });
+
+  it("shows none with no search on All logs", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    render(<Viewer {...WORKER} initial={LAST_7_DAYS} />);
+    expect(screen.getByText("line 0")).toBeInTheDocument();
+    expect(endRow()).toBeNull();
+  });
+
+  it("counts a web service's opening Application logs as narrowed, as Render's explorer does", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    expect(endRow()).toHaveTextContent(/^All 2 matching logs loaded$/);
   });
 });
 

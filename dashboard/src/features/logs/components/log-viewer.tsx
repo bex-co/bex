@@ -15,7 +15,11 @@ import { planFeatureRequired } from "@/common/lib/graphql-error";
 import { useUrlEcho } from "@/common/hooks/use-url-echo";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { EmptyState } from "@/common/components/empty-state";
-import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
+import {
+  LogEmptyState,
+  LogMatchesLoaded,
+  LogRetentionEnd,
+} from "./log-empty-state";
 import { useOpenDocked } from "../hooks/use-open-docked";
 import { Button } from "@/common/components/ui/button";
 import { useLogHistory } from "../hooks/use-log-history";
@@ -480,14 +484,19 @@ export function LogViewer({
           explorer.maximized && LOG_MAXIMIZED_BODY_CLASS,
         )}
       >
+        {/* With no older page, Render's end row (w6/302): "All N matching
+            logs loaded" while its search filters are active, a log type
+            other than All logs included (a web service's opening
+            Application logs too), else the end-of-retention line. */}
         {history.hasMore ? (
           <LogTruncationNotice
             partial={history.lines.length < LOG_PAGE_SIZE}
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
-        ) : !searched &&
-          reachesRetentionFloor(
+        ) : filtered ? (
+          <LogMatchesLoaded count={cleared.lines.length} />
+        ) : reachesRetentionFloor(
             historyWindow,
             rangeBound,
             history.lines[0]?.timestamp,

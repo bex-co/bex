@@ -930,6 +930,69 @@ describe("ProjectLogViewer end-of-retention line (w6/m1100)", () => {
   });
 });
 
+// w6/302: a searched project view with no older page ends with Render's
+// "All N matching logs loaded". The view's own log type is no search:
+// Render's project views keep their explorer's type at All logs.
+describe("ProjectLogViewer all matching logs loaded (w6/302)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const loaded = (...ages: number[]) => {
+    historyState.resources = resources;
+    historyState.lines = ages.map((age, i) =>
+      line({
+        key: `${i}`,
+        timestamp: new Date(Date.now() - age).toISOString(),
+        resource: "srv-web",
+        message: `line ${i}`,
+      }),
+    );
+  };
+  const view = (
+    logType: typeof LOG_TYPE_APP | typeof LOG_TYPE_REQUEST,
+    text: string,
+  ) =>
+    render(
+      <ProjectLogViewer
+        scope={SCOPE}
+        logType={logType}
+        range={LAST_7_DAYS}
+        onRangeChange={() => undefined}
+        urlFilters={{ ...EMPTY_LOG_FILTERS, text }}
+      />,
+    );
+  const endRow = () => screen.queryByText(/matching logs loaded$/);
+
+  it("says all 2 matching logs are loaded once a search has no older page", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    view(LOG_TYPE_APP, "line");
+    expect(endRow()).toHaveTextContent(/^All 2 matching logs loaded$/);
+  });
+
+  it("leaves the count out for a single line", () => {
+    loaded(HOUR_MS);
+    view(LOG_TYPE_REQUEST, "line");
+    expect(endRow()).toHaveTextContent(/^All matching logs loaded$/);
+  });
+
+  it("shows none while older pages remain", () => {
+    loaded(2 * HOUR_MS, HOUR_MS);
+    historyState.hasMore = true;
+    view(LOG_TYPE_APP, "line");
+    expect(screen.getByRole("button", { name: "Load older" })).toBeVisible();
+    expect(endRow()).toBeNull();
+  });
+
+  it.each([LOG_TYPE_APP, LOG_TYPE_REQUEST] as const)(
+    "shows none with no search on a %s view",
+    (logType) => {
+      loaded(2 * HOUR_MS, HOUR_MS);
+      view(logType, "");
+      expect(screen.getByText("line 0")).toBeInTheDocument();
+      expect(endRow()).toBeNull();
+    },
+  );
+});
+
 // w4/821: every failed read reads Render's explorer's title and its kind's
 // sentence, in English and in the dashboard's language.
 describe("ProjectLogViewer failed read in Render's words", () => {
