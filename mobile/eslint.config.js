@@ -28,6 +28,19 @@ module.exports = defineConfig([
       "react-hooks/refs": "off",
       "react-hooks/immutability": "off",
       "react-hooks/set-state-in-effect": "off",
+      // The package root pulls in every icon set, and each one ships its font.
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@expo/vector-icons",
+              message:
+                'Import the one icon set you use, as in `import Ionicons from "@expo/vector-icons/Ionicons"`: the package root ships every icon font in the app.',
+            },
+          ],
+        },
+      ],
     },
   },
 ]);

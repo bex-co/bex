@@ -96,3 +96,19 @@ jobs:
       - name: bundle iOS and Android
         working-directory: mobile
         run: yarn bundle:ios && yarn bundle:android
+      # One icon font per app. Android's second font is Material
+      # Symbols, which expo-router's native tabs load.
+      - name: check each bundle ships only the fonts it uses
+        working-directory: mobile
+        run: |
+          status=0
+          for want in ios:1 android:2; do
+            platform=${want%:*}
+            fonts=$(jq --arg p "$platform" '[.fileMetadata[$p].assets[] | select(.ext == "ttf")] | length' "dist/$platform/metadata.json")
+            echo "$platform: $fonts ttf fonts, want ${want#*:}"
+            if [ "$fonts" != "${want#*:}" ]; then
+              echo "::error::the $platform bundle ships $fonts ttf fonts, want ${want#*:}; import an icon set from its own path, such as @expo/vector-icons/Ionicons"
+              status=1
+            fi
+          done
+          exit "$status"

@@ -77,7 +77,7 @@ const adapters = {
     AccessibilityInfo: { announceForAccessibility: () => undefined },
   },
   "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-  "@expo/vector-icons": { Ionicons: "Ionicons" },
+  "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
   "expo-router": {
     router: { replace: () => undefined },
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),

@@ -18,7 +18,7 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 User selection 2026-12-21: "use agent teams to verify if they are really valid for optimization and not breaking user experience, if yes, /pmx to w5". Five agents checked the five items of `/pm-brainstorm performance improvement for mobile`; each was valid with changes, and the items below carry them. The usage item is split into its server half (w5/m1155) and its app half (w5/m1154/t005), and a startup bug found on the way is 234.
 
 - [x] **234** — **Done 2026-12-21** — [Mobile: a late "online" signal can put the app in a render loop at startup](done/234.md) (~45m). w42-routine/m2 removed the trigger; this added the publish guard and the tests.
-- [ ] [235](235.md) — Mobile: ship one icon font instead of 19 (~1h)
+- [x] **235** — **Done 2026-12-22** — [Mobile: ship one icon font instead of 19](done/235.md) (~1h). Each download loses 3.7 MB of unused icon fonts; lint and CI keep them out. People get it with the next mobile release.
 - [x] **m1152** — **Done 2026-12-22** — [Opening the app waits for four server answers in a row, not six](done/m1152/README.md) (8 tasks). A return to the app takes two, not three.
 - [x] **m1153** — **Done 2026-12-22** — [Log search and live logs stay smooth on busy services](done/m1153/README.md) (7 tasks). One new line draws one row, a search sends one request once typing stops, and a paused log holds still.
 - [x] **m1154** — **Done 2026-12-22** — [Screens nobody can see stop asking the server for data](done/m1154/README.md) (9 tasks). With logs open, covered screens ask for nothing; a return catches up once. The next mobile release waits until production carries `d09f6e4cca` (`mobile/README.md`, Release).

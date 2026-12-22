@@ -112,7 +112,7 @@ const adapters = {
     Circle: "Circle",
     Path: "Path",
   },
-  "@expo/vector-icons": { Ionicons: "Ionicons" },
+  "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
   "expo-secure-store": {
     getItemAsync: async () => null,
     setItemAsync: async () => undefined,

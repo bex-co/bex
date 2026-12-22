@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import type { Ionicons } from "@expo/vector-icons";
+import type Ionicons from "@expo/vector-icons/Ionicons";
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
 export type TabRouteName = "index" | "activity" | "sessions" | "notifications";

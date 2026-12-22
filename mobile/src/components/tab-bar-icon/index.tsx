@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Animated, Platform, type ColorValue } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useReducedMotion } from "@/common/hooks/use-reduced-motion";
 import { tabIcons, type TabRouteName } from "./tab-icons";
 

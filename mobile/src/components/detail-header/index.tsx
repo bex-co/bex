@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { ScreenToolbar } from "@/components/screen-toolbar";
 import { router } from "expo-router";
 import { useTranslations } from "@/common/hooks/use-translations";
