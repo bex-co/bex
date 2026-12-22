@@ -13,8 +13,8 @@ import {
 } from "@/components/safe-action";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  useRecovery,
-  useRecoveryEnvironment,
+  useForegroundPollInterval,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -49,7 +49,6 @@ function SessionDetail({ sessionId }: { sessionId: string }) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const capabilities = useCapabilities();
-  const recoveryEnvironment = useRecoveryEnvironment();
   const generation = capabilities.generation;
   const observedSessionId = useRef(sessionId);
   observedSessionId.current = sessionId;
@@ -63,27 +62,25 @@ function SessionDetail({ sessionId }: { sessionId: string }) {
     setKnownPhase(undefined);
   }, [sessionId]);
 
-  const { data, loading, error, refetch } = useQuery(
-    MobileAgentSessionDocument,
-    {
-      variables: { id: sessionId },
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      notifyOnNetworkStatusChange: true,
-      // Bound cadence for active sessions only; terminal + background/offline
-      // stop. Direct deep links cannot rely on the list's poll to advance phase.
-      pollInterval: sessionDetailPollIntervalMs(
-        knownPhase,
-        recoveryEnvironment,
-      ),
-    },
-  );
+  // Bound cadence for active sessions only. Direct deep links cannot rely on
+  // the list's poll to advance phase.
+  const everyMs = sessionDetailPollIntervalMs(knownPhase);
+  const query = useQuery(MobileAgentSessionDocument, {
+    variables: { id: sessionId },
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(everyMs),
+  });
+  const { data, loading, error, refetch } = query;
 
   useEffect(() => {
     setKnownPhase(data?.agentSession?.phase);
   }, [data?.agentSession?.phase]);
 
-  const recovery = useRecovery({
+  const recovery = useScreenRecovery({
+    query,
+    everyMs,
     attempt: async ({ signal }) => {
       if (signal.aborted || observedSessionId.current !== sessionId) return;
       const lease = dataBoundary.begin();

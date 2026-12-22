@@ -10,19 +10,16 @@ export type UsageCoverageWire = {
   degradedSources?: readonly (string | null)[] | null;
 };
 
-export type UsageRowWire = {
+/** One meter's total over every resource, summed by the server. */
+export type UsageTotalWire = {
   kind?: string | null;
   total?: number | null;
-};
-
-export type ServiceUsageWire = {
-  rows?: readonly (UsageRowWire | null)[] | null;
 };
 
 export type UsageSummaryWire = {
   period?: string | null;
   coverage?: UsageCoverageWire | null;
-  services?: readonly (ServiceUsageWire | null)[] | null;
+  totals?: readonly (UsageTotalWire | null)[] | null;
 };
 
 /** What the server meters from. `backend-vocabulary.test.ts` reads the Go
@@ -136,11 +133,11 @@ export function buildUsageGlance(input: {
   summary: UsageSummaryWire | null | undefined;
   unavailable?: boolean;
 }): UsageGlance {
-  const totals = aggregateTotals(input.summary?.services);
+  const totals = readTotals(input.summary?.totals);
   const coverage = input.summary?.coverage;
   const reported = normalizeCoverageState(coverage?.state);
   const state: UsageCoverageState = input.summary
-    ? reported === "complete" && hasHealthyEmptyEvidence(input.summary.services)
+    ? reported === "complete" && hasHealthyEmptyEvidence(input.summary.totals)
       ? "healthy-empty"
       : reported
     : input.unavailable
@@ -158,52 +155,31 @@ export function buildUsageGlance(input: {
 }
 
 function hasHealthyEmptyEvidence(
-  services: readonly (ServiceUsageWire | null)[] | null | undefined,
+  totals: readonly (UsageTotalWire | null)[] | null | undefined,
 ): boolean {
-  if (!services) return false;
-  for (const service of services) {
-    if (!service?.rows) return false;
-    for (const row of service.rows) {
-      const kind = row?.kind?.trim();
-      const total = row?.total;
-      if (
-        !kind ||
-        typeof total !== "number" ||
-        !Number.isFinite(total) ||
-        total !== 0
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
+  if (!totals) return false;
+  return totals.every((row) => Boolean(row?.kind?.trim()) && row?.total === 0);
 }
 
-export function aggregateTotals(
-  services: readonly (ServiceUsageWire | null)[] | null | undefined,
+export function readTotals(
+  totals: readonly (UsageTotalWire | null)[] | null | undefined,
 ): UsageTotal[] {
-  const byKind = new Map<string, number>();
-  for (const service of services ?? []) {
-    for (const row of service?.rows ?? []) {
+  return (totals ?? [])
+    .flatMap((row) => {
       const kind = row?.kind?.trim();
       const total = row?.total;
-      if (
-        !kind ||
-        typeof total !== "number" ||
-        !Number.isFinite(total) ||
-        total < 0
-      ) {
-        continue;
-      }
-      byKind.set(kind, (byKind.get(kind) ?? 0) + total);
-    }
-  }
-  return [...byKind.entries()]
+      return kind &&
+        typeof total === "number" &&
+        Number.isFinite(total) &&
+        total >= 0
+        ? [{ kind, total }]
+        : [];
+    })
     .sort(
-      ([left], [right]) =>
-        meterOrder(left) - meterOrder(right) || left.localeCompare(right),
-    )
-    .map(([kind, total]) => ({ kind, total }));
+      (left, right) =>
+        meterOrder(left.kind) - meterOrder(right.kind) ||
+        left.kind.localeCompare(right.kind),
+    );
 }
 
 export function formatUsageTotal(

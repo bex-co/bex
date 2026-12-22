@@ -68,6 +68,9 @@ type NotificationsContextValue = {
   open: (item: NotificationInboxItem) => Promise<void>;
 };
 
+// App-wide: the badge counts messages whichever screen is in view.
+const INBOX_REFRESH_MS = 30_000;
+
 const NotificationsContext = createContext<NotificationsContextValue | null>(
   null,
 );
@@ -342,33 +345,39 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    let active = true;
-    const current = () => active && scope.ready();
-    const report = (state: "checking" | "ready" | "error") => {
-      if (current()) setInboxResult({ scope, state });
-    };
-    report("checking");
-    void scope.store
-      .reconcile((item) => !scope.denied(item))
-      .then(async (cached) => {
-        if (!current()) return;
-        setLocal({ scope, items: cached });
-        try {
-          const remote = await scope.subscriptions.inbox();
+    let latestRead = 0;
+    const read = () => {
+      const turn = ++latestRead;
+      const current = () => turn === latestRead && scope.ready();
+      const report = (state: "ready" | "error") => {
+        if (current()) setInboxResult({ scope, state });
+      };
+      void scope.store
+        .reconcile((item) => !scope.denied(item))
+        .then(async (cached) => {
           if (!current()) return;
-          const next = await scope.store.mergeRemote(
-            remote.filter(scope.allowed),
-          );
-          if (current()) setLocal({ scope, items: next });
-          report("ready");
-        } catch {
-          report("error");
-          // A failed read is not an authoritative empty inbox.
-        }
-      })
-      .catch(() => report("error"));
+          setLocal({ scope, items: cached });
+          try {
+            const remote = await scope.subscriptions.inbox();
+            if (!current()) return;
+            const next = await scope.store.mergeRemote(
+              remote.filter(scope.allowed),
+            );
+            if (current()) setLocal({ scope, items: next });
+            report("ready");
+          } catch {
+            report("error");
+            // A failed read is not an authoritative empty inbox.
+          }
+        })
+        .catch(() => report("error"));
+    };
+    setInboxResult({ scope, state: "checking" });
+    read();
+    const interval = setInterval(read, INBOX_REFRESH_MS);
     return () => {
-      active = false;
+      latestRead = 0;
+      clearInterval(interval);
     };
   }, [scope, ready, access.state]);
 

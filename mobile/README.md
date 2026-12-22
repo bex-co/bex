@@ -63,6 +63,18 @@ uses the remote version source, so EAS owns `ios.buildNumber` and
 `android.versionCode` and increments them on every production build. The values
 left in `app.json` are ignored.
 
+**Before the next release: production must carry `d09f6e4cca`.** The Status tab
+selects `usage.totals` (w5/m1154), and an older bex-api rejects the whole usage
+query over the unknown field, so the usage card would show no totals. The newest
+`chore(deploy): pin platform images to <sha>` commit on `origin/main` names what
+production runs; check it before tagging:
+
+```bash
+git fetch origin main
+pin=$(git log origin/main -1 -E --grep='^chore\(deploy\): pin platform images to ' --format=%s | grep -oE 'to [0-9a-f]{7,40}' | cut -c4-)
+git merge-base --is-ancestor d09f6e4cca "$pin" && echo "ok to release" || echo "wait for the deploy"
+```
+
 A release is the tag `bex-mobile/vX.Y.Z` on a main commit whose `app.json`
 already carries that version ([ADR058](../docs/ADR058-release-engineering.md)
 mechanics; mobile versions independently of the platform).

@@ -48,6 +48,7 @@ const reactNative = {
 };
 loadAppWith({
   "react-native": reactNative,
+  "expo-router": { useIsFocused: () => true },
   "@/common/hooks/use-translations": {
     useTranslations: () => ({ t: (key) => key }),
   },

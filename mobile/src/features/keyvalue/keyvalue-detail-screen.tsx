@@ -10,7 +10,7 @@ import {
 import { usePullRefresh } from "@/common/hooks/use-pull-refresh";
 import {
   useForegroundPollInterval,
-  useRecovery,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -32,6 +32,7 @@ import {
   blockedReasonKey,
   presentAction,
   resourceDecision,
+  shownDecision,
 } from "@/features/capabilities/resource-actions";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import {
@@ -164,7 +165,7 @@ function KeyValueDetail({
     resource && actionsSnapshot && !query.error
       ? (Object.keys(keyValueDefinitions) as KeyValueLifecycleAction[]).flatMap(
           (action) => {
-            const decision = resourceDecision(
+            const decision = shownDecision(
               actionsSnapshot,
               workspaceId,
               resource.id,
@@ -207,14 +208,17 @@ function KeyValueDetail({
         )
       : [];
 
-  const refreshPage = () =>
+  const refreshPage = (returning = false) =>
     Promise.all([
       query.refetch(),
-      insightsRef.current?.refresh() ?? Promise.resolve(),
+      insightsRef.current?.refresh(returning) ?? Promise.resolve(),
       actionsState.refresh(),
     ]);
-  const pull = usePullRefresh(refreshPage);
-  useRecovery({ attempt: async () => void (await refreshPage()) });
+  const pull = usePullRefresh(() => refreshPage());
+  useScreenRecovery({
+    query,
+    attempt: async ({ reason }) => void (await refreshPage(reason === "focus")),
+  });
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"

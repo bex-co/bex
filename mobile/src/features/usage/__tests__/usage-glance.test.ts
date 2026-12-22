@@ -1,5 +1,5 @@
 import {
-  aggregateTotals,
+  readTotals,
   buildUsageGlance,
   degradedSourcesNote,
   formatUsageTotal,
@@ -25,14 +25,9 @@ describe("mobile usage glance", () => {
           through: "2026-08-02T10:00:00Z",
           degradedSources: ["http", "other", " direct ", "http", null],
         },
-        services: [
-          {
-            rows: [
-              { kind: "egress_bytes", total: 2_048 },
-              { kind: "instance_seconds", total: 3_600 },
-            ],
-          },
-          { rows: [{ kind: "egress_bytes", total: 1_024 }] },
+        totals: [
+          { kind: "egress_bytes", total: 3_072 },
+          { kind: "instance_seconds", total: 3_600 },
         ],
       },
     });
@@ -55,7 +50,7 @@ describe("mobile usage glance", () => {
       summary: {
         period: "2026-08",
         coverage: null,
-        services: [{ rows: [{ kind: "egress_bytes", total: 512 }] }],
+        totals: [{ kind: "egress_bytes", total: 512 }],
       },
     });
     expect(glance.state).toBe("unknown");
@@ -68,7 +63,7 @@ describe("mobile usage glance", () => {
       buildUsageGlance({
         summary: {
           coverage: { state: "complete" },
-          services: [],
+          totals: [],
         },
       }).state,
     ).toBe("healthy-empty");
@@ -83,24 +78,23 @@ describe("mobile usage glance", () => {
       buildUsageGlance({
         summary: {
           coverage: { state: "complete" },
-          services: [{ rows: [] }],
+          totals: [],
         },
       }).state,
     ).toBe("healthy-empty");
-    for (const services of [
+    for (const totals of [
       undefined,
-      [{ rows: [{ kind: "egress_bytes", total: null }] }],
+      null,
+      [null],
+      [{ kind: "egress_bytes", total: null }],
+      [{ kind: "egress_bytes", total: 1 }],
       [
-        {
-          rows: [
-            { kind: "egress_bytes", total: 0 },
-            { kind: "build_seconds", total: null },
-          ],
-        },
+        { kind: "egress_bytes", total: 0 },
+        { kind: "build_seconds", total: null },
       ],
     ]) {
       const glance = buildUsageGlance({
-        summary: { coverage: { state: "complete" }, services },
+        summary: { coverage: { state: "complete" }, totals },
       });
       expect(glance.state).toBe("complete");
     }
@@ -111,7 +105,7 @@ describe("mobile usage glance", () => {
       const glance = buildUsageGlance({
         summary: {
           coverage: { state: coverage },
-          services: [{ rows: [{ kind: "instance_seconds", total: 0 }] }],
+          totals: [{ kind: "instance_seconds", total: 0 }],
         },
       });
       expect(glance.state).toBe(coverage === "partial" ? "partial" : "unknown");
@@ -120,23 +114,19 @@ describe("mobile usage glance", () => {
   });
 
   it("retains explicit zero but never invents it from missing totals", () => {
-    const totals = aggregateTotals([
-      {
-        rows: [
-          { kind: "instance_seconds", total: 0 },
-          { kind: "egress_bytes", total: null },
-          { kind: "build_seconds" },
-          { kind: "storage_gb_seconds", total: Number.NaN },
-          { kind: "negative", total: -1 },
-        ],
-      },
+    const totals = readTotals([
+      { kind: "instance_seconds", total: 0 },
+      { kind: "egress_bytes", total: null },
+      { kind: "build_seconds" },
+      { kind: "storage_gb_seconds", total: Number.NaN },
+      { kind: "negative", total: -1 },
     ]);
     expect(totals).toEqual([{ kind: "instance_seconds", total: 0 }]);
     expect(
       buildUsageGlance({
         summary: {
           coverage: { state: "complete" },
-          services: [{ rows: [{ kind: "instance_seconds", total: 0 }] }],
+          totals: [{ kind: "instance_seconds", total: 0 }],
         },
       }).state,
     ).toBe("healthy-empty");
@@ -146,7 +136,7 @@ describe("mobile usage glance", () => {
     const glance = buildUsageGlance({
       summary: {
         coverage: { state: "complete" },
-        services: [{ rows: [{ kind: "egress_bytes", total: 256 }] }],
+        totals: [{ kind: "egress_bytes", total: 256 }],
       },
       unavailable: true,
     });
@@ -159,7 +149,7 @@ describe("mobile usage glance", () => {
     const glance = buildUsageGlance({
       summary: {
         coverage: { state: "mystery" },
-        services: [{ rows: [{ kind: "future_meter", total: 12.5 }] }],
+        totals: [{ kind: "future_meter", total: 12.5 }],
       },
     });
     expect(glance.state).toBe("unknown");
@@ -250,13 +240,9 @@ describe("mobile usage glance", () => {
     // both read in GB-h, adjacent in meter order.
     expect(amount("storage_capacity_gb_seconds", 36_000)).toBe("10 GB-h");
     expect(
-      aggregateTotals([
-        {
-          rows: [
-            { kind: "storage_capacity_gb_seconds", total: 36_000 },
-            { kind: "storage_gb_seconds", total: 7_200 },
-          ],
-        },
+      readTotals([
+        { kind: "storage_capacity_gb_seconds", total: 36_000 },
+        { kind: "storage_gb_seconds", total: 7_200 },
       ]).map((row) => row.kind),
     ).toEqual(["storage_gb_seconds", "storage_capacity_gb_seconds"]);
   });

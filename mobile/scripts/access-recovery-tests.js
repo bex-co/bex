@@ -86,6 +86,11 @@ const adapters = {
     },
   },
   "expo-router": {
+    // The app's own hook. Most tests mount a screen without a navigator.
+    useIsFocused: () =>
+      React.useContext(navigation.NavigationContext)
+        ? navigation.useIsFocused()
+        : true,
     router: { replace: (route) => routes.push(route) },
     useRouter: () => notificationRouter,
     useNavigation: () => ({ setParams: () => undefined }),
@@ -176,6 +181,11 @@ const adapters = {
   },
 };
 loadAppWith(adapters);
+const navigation = require("expo-router/build/react-navigation/core");
+const {
+  StackRouter,
+  TabRouter,
+} = require("expo-router/build/react-navigation/routers");
 const {
   WorkspaceProvider,
   useWorkspace,
@@ -3125,5 +3135,710 @@ test("an unreachable server is still a connection error, also for a suspended da
     } finally {
       await f.close();
     }
+  }
+});
+
+// --- Screens nobody can see ask for nothing (w5/m1154) ---
+const {
+  ResourceStatusScreen,
+} = require("../src/features/resources/resource-status-screen");
+const {
+  SessionDetailScreen,
+} = require("../src/features/agent-sessions/detail/session-detail-screen");
+const { LazyTabScreen } = require("../src/components/lazy-tab-screen");
+const h = React.createElement;
+
+/** A navigator that keeps every visited screen mounted, as the native ones do. */
+function navigator(router) {
+  return navigation.createNavigatorFactory((props) => {
+    const { state, descriptors, NavigationContent } =
+      navigation.useNavigationBuilder(router, props);
+    return h(
+      NavigationContent,
+      null,
+      state.routes.map((route) =>
+        h(
+          navigation.NavigationProvider,
+          {
+            key: route.key,
+            route,
+            navigation: descriptors[route.key].navigation,
+          },
+          descriptors[route.key].render(),
+        ),
+      ),
+    );
+  })();
+}
+const everyGrant = () => ({
+  viewerCapabilities: {
+    fresh: true,
+    grants: [
+      "can_view",
+      "can_view_logs",
+      "can_operate",
+      "can_create",
+      "can_view_billing",
+      "can_view_activity",
+    ].map((action) => ({ action, outcome: "allowed", reason: null })),
+  },
+});
+const usageAnswer = (kind = "instance_seconds", period = "2026-12") => ({
+  usage: {
+    __typename: "UsageSummary",
+    period,
+    coverage: {
+      __typename: "UsageCoverage",
+      state: "complete",
+      through: "2026-12-21T10:00:00Z",
+      degradedSources: [],
+    },
+    totals: [{ __typename: "UsageTotal", kind, total: 3_600 }],
+  },
+});
+const statusAnswer = (name = "web") => ({
+  services: [
+    {
+      __typename: "Service",
+      id: "srv-a",
+      name,
+      displayName: name,
+      type: "web_service",
+      runtime: "image",
+      phase: "running",
+      suspended: "not_suspended",
+      projectId: null,
+      updatedAt: "2026-12-21T00:00:00Z",
+    },
+  ],
+  databases: [],
+  keyValues: [],
+  projects: [],
+});
+const cronRun = (number, status = "successful") => ({
+  __typename: "CronJobRun",
+  id: `crr-${number}`,
+  status,
+  startedAt: "2026-12-21T00:01:00Z",
+  finishedAt: status === "running" ? null : "2026-12-21T00:02:00Z",
+});
+/** The background work of the app itself, whichever screen is in view. */
+const APP_READS = ["MobileViewerCapabilities", "MobileNotificationInbox"];
+
+/**
+ * The app's real screens in real navigators, over a server that answers at
+ * once and a mocked clock: tabs (Status, Activity, Sessions), then a service,
+ * a session or the logs on top. `answers` changes what the server says.
+ */
+async function openApp(t, { extra } = {}) {
+  mockPollClock(t);
+  const answers = {
+    MobileWorkspaces: () => workspaceData(),
+    MobileViewerCapabilities: everyGrant,
+    MobileWorkspaceAccess: () => ({ ...workspaceData(), ...everyGrant() }),
+    MobileResourceStatus: () => statusAnswer(),
+    MobileUsageGlance: () => usageAnswer(),
+    MobileReceivedInvites: () => ({
+      viewerWorkspaceInvites: [],
+      viewerOrganizationInvites: [],
+    }),
+    MobileAgentSessions: () => ({ agentSessions: [] }),
+    MobileAgentSession: () => ({ agentSession: null }),
+    MobileServiceSupervision: () => serviceRow({ type: "cron_job" }),
+    MobileDeployHistory: () => ({ deploys: [] }),
+    MobileServiceEvents: () => ({ serviceEvents: [] }),
+    MobileMetricSnapshot: () => ({
+      metrics: { __typename: "Metrics", series: [], degradedSources: [] },
+    }),
+    MobileServerActions: () => ({
+      serverActions: [
+        ...lifecycleRows(false),
+        ...actionRows({ cron_run_now: "", cron_cancel_run: "no_active_run" }),
+      ],
+    }),
+    MobileDeployActions: () => ({ deployActions: deployRows() }),
+    MobileCronRuns: () => ({ cronJobRuns: [] }),
+    MobileNotificationInbox: () => inboxData(),
+  };
+  const session = new LogSession({
+    history: async () => ({ logs: [], hasMore: false }),
+    subscribe: async () => ({ close: () => undefined }),
+  });
+  const Stack = navigator(StackRouter);
+  const Tab = navigator(TabRouter);
+  const tab = (element) => () => h(LazyTabScreen, null, element);
+  const screens = {
+    index: tab(h(AccessBoundary, null, h(ResourceStatusScreen))),
+    activity: tab(
+      h(AccessBoundary, null, h(ResourceStatusScreen, { activityOnly: true })),
+    ),
+    sessions: tab(h(SessionsListScreen)),
+    tabs: () =>
+      h(
+        Tab.Navigator,
+        null,
+        ["index", "activity", "sessions"].map((name) =>
+          h(Tab.Screen, { key: name, name }, screens[name]),
+        ),
+      ),
+    service: () =>
+      h(AccessBoundary, null, h(ServiceDetailScreen, { serviceId: "srv-a" })),
+    session: () => h(SessionDetailScreen, { sessionId: "ags-a" }),
+    database: () =>
+      h(AccessBoundary, null, h(PostgresDetailScreen, { databaseId: "dpg-a" })),
+    keyValue: () =>
+      h(AccessBoundary, null, h(KeyValueDetailScreen, { keyValueId: "red-a" })),
+    logs: () =>
+      h(
+        AccessBoundary,
+        { action: "can_view_logs" },
+        h(LogViewer, { resource: "srv-a", session }),
+        extra ? h(extra) : null,
+      ),
+  };
+  const ref = navigation.createNavigationContainerRef();
+  const Root = React.memo(() =>
+    h(
+      navigation.BaseNavigationContainer,
+      { ref },
+      h(
+        Stack.Navigator,
+        null,
+        ["tabs", "service", "session", "database", "keyValue", "logs"].map(
+          (name) => h(Stack.Screen, { key: name, name }, screens[name]),
+        ),
+      ),
+    ),
+  );
+  const f = await fixture(() => h(Root), true);
+  let sent = [];
+  /** Answers what was asked until nothing is. */
+  const answer = async () => {
+    while (f.requests.length) {
+      const request = f.requests.shift();
+      const name = request.operation.operationName;
+      sent.push(name);
+      assert.ok(answers[name], `no answer for ${name}`);
+      await React.act(async () => {
+        const data = answers[name](request.operation.variables);
+        if (data instanceof Error) return request.observer.error(data);
+        request.observer.next({ data });
+        request.observer.complete();
+      });
+    }
+  };
+  const run = async (seconds) => {
+    for (let i = 0; i < seconds * 2; i += 1) {
+      await answer();
+      await React.act(async () => t.mock.timers.tick(500));
+    }
+    await answer();
+  };
+  const go = (type, name) =>
+    React.act(async () =>
+      ref.dispatch({ type, ...(name ? { payload: { name } } : {}) }),
+    );
+  await run(1);
+  return {
+    f,
+    answers,
+    answer,
+    run,
+    push: (name) => go("PUSH", name),
+    tab: (name) => go("NAVIGATE", name),
+    back: () => go("GO_BACK"),
+    /** The operations sent since the last call, without the app's own. */
+    asked: () => {
+      const names = sent.filter((name) => !APP_READS.includes(name));
+      sent = [];
+      return names.sort();
+    },
+    pulling: () =>
+      f.root.container
+        .queryAll((node) => node.type === "ScrollView")
+        .some((node) => node.props.refreshControl?.props.refreshing),
+    spinners: () =>
+      f.root.container.queryAll((node) => node.type === "ActivityIndicator")
+        .length,
+    close: async () => {
+      await f.close();
+      t.mock.timers.reset();
+    },
+  };
+}
+const SERVICE_READS = [
+  "MobileCronRuns",
+  "MobileDeployActions",
+  "MobileDeployHistory",
+  "MobileMetricSnapshot",
+  "MobileMetricSnapshot",
+  "MobileMetricSnapshot",
+  "MobileServerActions",
+  "MobileServerActions",
+  "MobileServiceEvents",
+  "MobileServiceSupervision",
+];
+
+test("with logs open, covered screens and other tabs ask for nothing, also when the app is reopened", async (t) => {
+  const app = await openApp(t);
+  try {
+    for (const name of ["activity", "sessions", "index"]) {
+      await app.tab(name);
+      await app.run(1);
+    }
+    await app.push("service");
+    await app.run(1);
+    assert.deepEqual(
+      [...new Set(app.asked())].filter((name) => SERVICE_READS.includes(name)),
+      [...new Set(SERVICE_READS)],
+      "every screen did load",
+    );
+    await app.push("logs");
+    await app.run(120);
+    assert.deepEqual(app.asked(), []);
+
+    await appState("background");
+    await app.run(3);
+    await appState("active");
+    await app.run(10);
+    assert.deepEqual(app.asked(), ["MobileWorkspaceAccess"]);
+    await connection("offline");
+    await connection("online");
+    await app.run(10);
+    assert.deepEqual(app.asked(), ["MobileWorkspaceAccess"]);
+
+    // The return the covered screens missed is caught up on, once each.
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), SERVICE_READS);
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), [
+      "MobileReceivedInvites",
+      "MobileResourceStatus",
+      "MobileUsageGlance",
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a screen in view again keeps its content, reads once when it is older than one interval, and runs nothing before the answer", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  const runNow = translate("cron.runNow");
+  try {
+    await app.push("service");
+    await app.run(1);
+    await app.push("logs");
+    app.asked();
+    await app.run(20);
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), [], "read less than one interval ago");
+    // The decisions kept from before run out before a full poll interval.
+    for (let second = 0; second < 40; second += 1) {
+      assert.equal(disabled(f, label("restartService")), false, `${second} s`);
+      await app.run(1);
+    }
+    app.asked();
+
+    await app.push("logs");
+    await app.run(40);
+    app.answers.MobileServiceSupervision = () =>
+      serviceRow({ type: "cron_job", displayName: "Renamed" });
+    const spinners = app.spinners();
+    await app.back();
+    assert.ok(treeText(f.root).includes("Web"));
+    assert.equal(app.pulling(), false);
+    assert.equal(app.spinners(), spinners);
+    for (const name of [label("restartService"), runNow]) {
+      assert.equal(disabled(f, name), true, name);
+      await press(f, name);
+    }
+    assert.equal(modals(f), 0);
+    await app.answer();
+    assert.deepEqual(app.asked(), SERVICE_READS);
+    assert.ok(treeText(f.root).includes("Renamed"));
+    assert.equal(disabled(f, label("restartService")), false);
+
+    // In view it polls as before.
+    await app.run(31);
+    assert.deepEqual([...new Set(app.asked())], [...new Set(SERVICE_READS)]);
+
+    // Status: its age is real, an invite sent meanwhile appears.
+    const age = () => treeText(f.root).includes(translate("freshness.stale"));
+    app.answers.MobileReceivedInvites = () => ({
+      viewerWorkspaceInvites: [
+        {
+          __typename: "ViewerWorkspaceInvite",
+          id: "inv-a",
+          workspaceId: "tea-b",
+          workspaceName: "Second",
+          inviterName: "Ann",
+          inviterEmail: "ann@example.com",
+        },
+      ],
+      viewerOrganizationInvites: [],
+    });
+    const before = app.spinners();
+    await app.back();
+    assert.equal(age(), true);
+    assert.equal(app.pulling(), false);
+    assert.equal(app.spinners(), before);
+    await app.answer();
+    assert.equal(age(), false);
+    assert.ok(treeText(f.root).includes(translate("invite.received.title")));
+  } finally {
+    await app.close();
+  }
+});
+
+test("a database and a Key Value store stop under another screen and catch up on return", async (t) => {
+  const app = await openApp(t);
+  const store = (typename, id) => ({
+    __typename: typename,
+    id,
+    name: "orders",
+    status: "available",
+    suspended: "not_suspended",
+    version: "17",
+    plan: "starter",
+    region: "fsn1",
+    updatedAt: "2026-12-21T00:00:00Z",
+  });
+  Object.assign(app.answers, {
+    MobilePostgresLifecycle: () => ({ database: store("Database", "dpg-a") }),
+    MobileDatabaseActions: () => ({ databaseActions: lifecycleRows(false) }),
+    MobilePostgresCapacity: () => ({
+      disk: [],
+      capacity: [],
+      connections: [],
+    }),
+    MobilePostgresSizes: () => ({ databaseSizes: null }),
+    MobilePostgresTableScans: () => ({ databaseTableScans: [] }),
+    MobileKeyValueLifecycle: () => ({ keyValue: store("KeyValue", "red-a") }),
+    MobileKeyValueActions: () => ({ keyValueActions: lifecycleRows(false) }),
+    MobileKeyValueInsights: () => ({
+      disk: [],
+      diskCapacity: [],
+      memory: [],
+      connections: [],
+    }),
+  });
+  try {
+    for (const name of ["database", "keyValue"]) {
+      await app.push(name);
+      await app.run(1);
+    }
+    const spinners = app.spinners();
+    await app.push("logs");
+    app.asked();
+    await app.run(120);
+    assert.deepEqual(app.asked(), []);
+    await app.back();
+    assert.equal(app.pulling(), false);
+    assert.equal(app.spinners(), spinners);
+    assert.equal(disabled(app.f, label("suspendKeyValue")), true);
+    await app.answer();
+    assert.deepEqual(app.asked(), [
+      "MobileKeyValueActions",
+      "MobileKeyValueInsights",
+      "MobileKeyValueLifecycle",
+    ]);
+    assert.equal(disabled(app.f, label("suspendKeyValue")), false);
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), [
+      "MobileDatabaseActions",
+      "MobilePostgresCapacity",
+      "MobilePostgresLifecycle",
+      "MobilePostgresSizes",
+      "MobilePostgresTableScans",
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a finished session is not read again on return, a running one is", async (t) => {
+  const app = await openApp(t);
+  const session = (phase) => () => ({
+    agentSession: {
+      __typename: "AgentSession",
+      id: "ags-a",
+      phase,
+      status: phase,
+      repo: "acme/web",
+      branch: "main",
+      turns: 1,
+      createdAt: "2026-12-21T00:00:00Z",
+      updatedAt: "2026-12-21T00:00:00Z",
+      canceledAt: null,
+      failureReason: null,
+      deliveryMode: null,
+      deliveryNote: null,
+      headSha: null,
+      prNumber: null,
+      prUrl: null,
+    },
+  });
+  try {
+    app.answers.MobileAgentSession = session("running");
+    await app.push("session");
+    await app.run(1);
+    await app.push("logs");
+    app.asked();
+    await app.run(60);
+    app.answers.MobileAgentSession = session("completed");
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), ["MobileAgentSession"]);
+    await app.push("logs");
+    await app.run(60);
+    await appState("background");
+    await appState("active");
+    await app.run(1);
+    app.asked();
+    await app.back();
+    await app.run(40);
+    assert.deepEqual(app.asked(), []);
+  } finally {
+    await app.close();
+  }
+});
+
+test("polls go on under the session composer, which is not a screen", async (t) => {
+  const app = await openApp(t);
+  try {
+    app.answers.MobileAgentSessionCapabilities = () => ({
+      agentSessionCapabilities: null,
+    });
+    app.answers.MobileAgentRepos = () => ({ repos: [] });
+    await app.tab("sessions");
+    await app.run(1);
+    await press(app.f, translate("agentSessions.composer.new"));
+    assert.equal(modals(app.f), 1);
+    app.asked();
+    await app.run(31);
+    assert.ok(app.asked().includes("MobileAgentSessions"));
+  } finally {
+    await app.close();
+  }
+});
+
+test("a cron run started before leaving still settles and shows its result", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  try {
+    await app.push("service");
+    await app.run(1);
+    // Not in the history yet, so the result is waited for.
+    app.answers.MobileRunCronJob = () => ({
+      runCronJob: cronRun(1, "running"),
+    });
+    await press(f, translate("cron.runNow"));
+    await press(f, translate("safeActions.confirm"));
+    await app.answer();
+    await app.push("logs");
+    app.answers.MobileCronRuns = () => ({
+      cronJobRuns: [cronRun(1, "running")],
+    });
+    await app.run(10);
+    await app.back();
+    await app.answer();
+    assert.ok(
+      treeText(f.root).includes(translate("safeActions.feedback.success")),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("earlier cron runs and activity stay on return, and no gap opens in either list", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  let runs = countdown(35, 1);
+  let events = countdown(45, 1);
+  const page = (rows, key, { cursor, limit }) => {
+    const start = cursor ? rows.findIndex((row) => row[key] === cursor) + 1 : 0;
+    return rows.slice(start, start + limit);
+  };
+  app.answers.MobileCronRuns = (variables) => ({
+    cronJobRuns: page(
+      runs.map((n) => cronRun(n)),
+      "id",
+      variables,
+    ),
+  });
+  app.answers.MobileServiceEvents = (variables) => ({
+    serviceEvents: page(
+      events.map((n) => eventRow(n)),
+      "cursor",
+      variables,
+    ),
+  });
+  const shownRuns = () =>
+    [...new Set(treeText(f.root).match(/crr-\d+/g))].map((id) =>
+      Number(id.slice(4)),
+    );
+  const suspensions = () =>
+    treeText(f.root).split(translate("events.types.service_suspended")).length -
+    1;
+  const leaveFor = async (seconds) => {
+    await app.push("logs");
+    await app.run(seconds);
+    await app.back();
+    await app.answer();
+  };
+  try {
+    await app.push("service");
+    await app.run(1);
+    for (const name of ["cron.loadMore", "activity.loadMore"]) {
+      await press(f, translate(name));
+      await app.answer();
+    }
+    const loadedRuns = shownRuns();
+    const loadedEvents = suspensions();
+    assert.ok(loadedRuns.length > 0);
+
+    runs = countdown(38, 1);
+    // More than a page of new events (w42-routine/m2/t002).
+    events = countdown(70, 1);
+    await leaveFor(60);
+    assert.deepEqual(shownRuns(), [38, 37, 36, ...loadedRuns]);
+    assert.equal(suspensions(), loadedEvents + 25);
+
+    // So many new runs that the lists no longer meet: it starts over.
+    runs = countdown(100, 1);
+    await leaveFor(60);
+    const latest = shownRuns();
+    assert.deepEqual(latest, countdown(100, 101 - latest.length));
+  } finally {
+    await app.close();
+  }
+});
+
+test("an unchanged access check renders no consumer; the badge updates and access still expires", async (t) => {
+  let renders = 0;
+  const Consumer = React.memo(() => {
+    useCapabilities();
+    renders += 1;
+    return null;
+  });
+  const app = await openApp(t, { extra: Consumer });
+  const { f } = app;
+  try {
+    await app.push("logs");
+    await app.run(1);
+    assert.equal(f.observed.notifications.unread, 0);
+    const before = renders;
+    app.answers.MobileNotificationInbox = () =>
+      inboxData([
+        {
+          __typename: "PushNotification",
+          id: "ntf-unread",
+          event: "deploy_failed",
+          title: "Deploy failed",
+          body: "web",
+          deepLink: "/services/srv-a",
+          occurredAt: "2026-12-21T00:00:00Z",
+          readAt: null,
+        },
+      ]);
+    await app.run(60);
+    assert.equal(renders, before);
+    assert.equal(f.observed.notifications.unread, 1);
+    assert.equal(notificationBadges.at(-1), 1);
+    assert.equal(f.observed.notifications.inboxState, "ready");
+
+    // The checks stop being answered: 30 s after the last answer, it is over.
+    const checks = () => pendingReads(f, "MobileViewerCapabilities").length;
+    while (!checks()) await React.act(async () => t.mock.timers.tick(500));
+    await replyNotification(f, "MobileViewerCapabilities", everyGrant());
+    await React.act(async () => t.mock.timers.tick(29_500));
+    assert.equal(renders, before);
+    assert.equal(f.observed.access.allows("can_view_logs"), true);
+    await React.act(async () => t.mock.timers.tick(500));
+    assert.equal(renders, before + 1);
+    assert.equal(f.observed.access.allows("can_view_logs"), false);
+    assert.equal(f.observed.access.state.status, "checking");
+    await app.answer();
+    assert.equal(f.observed.access.allows("can_view_logs"), true);
+
+    // A confirmed loss closes the screen.
+    app.answers.MobileViewerCapabilities = () => capabilityData("denied");
+    await app.run(26);
+    assert.equal(f.observed.access.denied("can_view_logs"), true);
+    assert.equal(inputs(f).length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the usage card reads every five minutes, retries a failure each minute, and keeps its totals", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  const usageReads = () =>
+    app.asked().filter((name) => name === "MobileUsageGlance").length;
+  const text = () => treeText(f.root);
+  const compute = translate("usageGlance.meters.instance_seconds");
+  const egress = translate("usageGlance.meters.egress_bytes");
+  try {
+    assert.equal(usageReads(), 1);
+    assert.ok(text().includes(compute), text());
+    await app.run(290);
+    assert.equal(usageReads(), 0);
+    app.answers.MobileUsageGlance = () => new Error("offline");
+    await app.run(15);
+    assert.equal(usageReads(), 1);
+    assert.ok(text().includes(compute), "the old totals stay");
+    assert.ok(text().includes(translate("usageGlance.refreshUnavailable")));
+    await app.run(60);
+    assert.equal(usageReads(), 1);
+    assert.ok(text().includes(compute), "also after a second failure");
+
+    // The month changed: period and totals come from one answer.
+    app.answers.MobileUsageGlance = () =>
+      usageAnswer("egress_bytes", "2027-01");
+    await app.run(60);
+    assert.equal(usageReads(), 1);
+    assert.ok(text().includes("2027-01") && text().includes(egress), text());
+    assert.ok(!text().includes("2026-12") && !text().includes(compute));
+    assert.ok(!text().includes(translate("usageGlance.refreshUnavailable")));
+    await app.run(240);
+    assert.equal(usageReads(), 0);
+
+    // A pull, a return to the app and a network that is back read at once.
+    const [scroll] = f.root.container.queryAll(
+      (node) => node.props.refreshControl,
+    );
+    await React.act(async () => {
+      scroll.props.refreshControl.props.onRefresh();
+    });
+    assert.equal(app.pulling(), true);
+    await app.answer();
+    assert.equal(app.pulling(), false);
+    assert.equal(usageReads(), 1);
+    await appState("background");
+    await appState("active");
+    await app.answer();
+    assert.equal(usageReads(), 1);
+    await connection("offline");
+    await connection("online");
+    await app.answer();
+    assert.equal(usageReads(), 1);
+
+    // Back from a screen after a minute, the resources are due and usage is not.
+    await app.push("logs");
+    await app.run(60);
+    await app.back();
+    await app.answer();
+    assert.deepEqual(app.asked(), [
+      "MobileReceivedInvites",
+      "MobileResourceStatus",
+    ]);
+  } finally {
+    await app.close();
   }
 });

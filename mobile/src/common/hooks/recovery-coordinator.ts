@@ -11,11 +11,13 @@ import {
 } from "./backoff";
 
 export type RecoveryReason =
-  "poll" | "stream" | "manual" | "connectivity" | "foreground";
+  "poll" | "stream" | "manual" | "connectivity" | "foreground" | "focus";
 
 export interface RecoveryEnvironment {
   connectivity: MobileNetworkState;
   appState: AppStateStatus;
+  /** False while another screen covers the one this work is for. */
+  focused?: boolean;
 }
 
 export type RecoveryPhase =
@@ -61,14 +63,23 @@ export interface RecoveryCoordinatorOptions {
   now?: () => number;
   recoverOnForeground?: boolean;
   recoverOnReconnect?: boolean;
+  /**
+   * Asked when a covered screen is in view again: does it need a refresh?
+   * `owed`: the last one failed, or the app returned, while nobody saw it.
+   */
+  due?: (owed: boolean) => boolean;
 }
 
 type Listener = (snapshot: RecoverySnapshot) => void;
 
-export function recoveryAvailable(environment: RecoveryEnvironment): boolean {
+function appAvailable(environment: RecoveryEnvironment): boolean {
   return (
     environment.connectivity === "online" && environment.appState === "active"
   );
+}
+
+export function recoveryAvailable(environment: RecoveryEnvironment): boolean {
+  return appAvailable(environment) && environment.focused !== false;
 }
 
 /** Returns only edge-triggered reasons, so duplicate native events cannot storm. */
@@ -76,7 +87,7 @@ export function recoveryReasonForTransition(
   previous: RecoveryEnvironment,
   next: RecoveryEnvironment,
 ): RecoveryReason | null {
-  if (!recoveryAvailable(next)) return null;
+  if (!appAvailable(next)) return null;
   if (previous.appState !== "active" && next.appState === "active") {
     return "foreground";
   }
@@ -133,6 +144,7 @@ export class RecoveryCoordinator {
   private activeAbort: AbortController | null = null;
   private activeReason: RecoveryReason | null = null;
   private pendingReason: RecoveryReason | null = null;
+  private owed = false;
   private cancelVersion = 0;
   private disposed = false;
 
@@ -163,7 +175,21 @@ export class RecoveryCoordinator {
     if (this.disposed) return;
     const previous = this.environment;
     this.environment = next;
-    const transition = recoveryReasonForTransition(previous, next);
+    const edge = recoveryReasonForTransition(previous, next);
+    const enabled =
+      edge === "foreground"
+        ? this.options.recoverOnForeground
+        : this.options.recoverOnReconnect;
+    const transition = enabled ? edge : null;
+
+    if (next.focused === false) {
+      // A read already sent still lands; nothing new is asked until the return.
+      const { phase } = this.snapshot;
+      if (transition || (phase !== "idle" && phase !== "running"))
+        this.owed = true;
+      this.cancel();
+      return;
+    }
 
     if (!recoveryAvailable(next)) {
       if (this.active) {
@@ -180,13 +206,9 @@ export class RecoveryCoordinator {
       return;
     }
 
-    const enabledTransition =
-      transition === "foreground"
-        ? this.options.recoverOnForeground
-        : transition === "connectivity"
-          ? this.options.recoverOnReconnect
-          : false;
-    if (transition && enabledTransition) this.pendingReason = transition;
+    if (transition) this.pendingReason = transition;
+    else if (previous.focused === false && this.options.due?.(this.owed))
+      this.pendingReason = "focus";
     if (this.pendingReason) void this.request(this.pendingReason);
   }
 
@@ -211,6 +233,7 @@ export class RecoveryCoordinator {
     if (this.active) return this.active;
 
     this.pendingReason = null;
+    this.owed = false;
     this.activeReason = reason;
     const version = this.cancelVersion;
     const abort = new AbortController();
@@ -359,7 +382,8 @@ export class RecoveryCoordinator {
   }
 
   private canceledOrDeferred(attempts: number): RecoveryResult {
-    if (this.pendingReason != null || !recoveryAvailable(this.environment)) {
+    // Leaving the app or the network keeps the reason; only cancel drops it.
+    if (this.pendingReason != null) {
       this.publish({
         ...this.snapshot,
         phase: "waiting",

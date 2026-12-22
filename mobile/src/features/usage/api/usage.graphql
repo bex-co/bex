@@ -8,11 +8,9 @@ query MobileUsageGlance($ownerId: String!) {
       through
       degradedSources
     }
-    services {
-      rows {
-        kind
-        total
-      }
+    totals {
+      kind
+      total
     }
   }
 }

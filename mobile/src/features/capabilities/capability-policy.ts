@@ -51,6 +51,17 @@ export function snapshotIsFresh(
   );
 }
 
+/** The same answer, whenever it was received. */
+export function sameGrants(
+  a: CapabilitySnapshot,
+  b: CapabilitySnapshot,
+): boolean {
+  return (
+    a.workspaceId === b.workspaceId &&
+    CAPABILITY_ACTIONS.every((action) => a.grants[action] === b.grants[action])
+  );
+}
+
 export type CapabilityState =
   | { status: "checking" }
   | { status: "unavailable" }

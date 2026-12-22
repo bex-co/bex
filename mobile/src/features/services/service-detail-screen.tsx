@@ -13,7 +13,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   useForegroundPollInterval,
-  useRecovery,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { formatTimestamp } from "@/common/format-util";
 import { tokenLabel, type Translate } from "@/common/vocabulary";
@@ -96,13 +96,14 @@ function ServiceDetail({
     enabled: showActivity,
     pollInterval: activityAccess.active ? pollInterval : 0,
   });
-  const recovery = useRecovery({
-    attempt: async () => {
+  const recovery = useScreenRecovery({
+    query: serviceQuery,
+    attempt: async ({ reason }) => {
       await Promise.all([
         serviceQuery.refetch(),
         activity.refetch(),
         actionsRef.current?.refresh() ?? Promise.resolve(),
-        cronRunsRef.current?.refresh() ?? Promise.resolve(),
+        cronRunsRef.current?.refresh(reason === "focus") ?? Promise.resolve(),
       ]);
     },
   });

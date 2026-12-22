@@ -3,8 +3,10 @@ import { useApolloClient, useQuery } from "@apollo/client/react";
 import { StyleSheet, Text, View } from "react-native";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
-import { useRecoveryEnvironment } from "@/common/hooks/use-recovery";
+import {
+  useForegroundPollInterval,
+  useScreenRecovery,
+} from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
@@ -21,6 +23,8 @@ import {
   type AcceptedMembership,
 } from "./invite-controller";
 
+const INVITES_POLL_MS = 60_000;
+
 /**
  * Invites waiting for the signed-in person's own email. Signing in joins
  * nothing by itself, so each one is accepted here, or from its emailed link.
@@ -35,10 +39,15 @@ export function ReceivedInvites() {
   );
   const { workspaces, selected, switchWorkspace, refreshMembership } =
     useWorkspace();
-  const environment = useRecoveryEnvironment();
-  const { data, refetch } = useQuery(MobileReceivedInvitesDocument, {
+  const query = useQuery(MobileReceivedInvitesDocument, {
     fetchPolicy: "no-cache",
-    pollInterval: recoveryAvailable(environment) ? 60_000 : 0,
+    pollInterval: useForegroundPollInterval(INVITES_POLL_MS),
+  });
+  const { data, refetch } = query;
+  useScreenRecovery({
+    query,
+    everyMs: INVITES_POLL_MS,
+    attempt: async () => void (await refetch()),
   });
   const joiningRef = useRef(false);
   const [joining, setJoining] = useState<string | null>(null);

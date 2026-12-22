@@ -21,7 +21,7 @@ User selection 2026-12-21: "use agent teams to verify if they are really valid f
 - [ ] [235](235.md) — Mobile: ship one icon font instead of 19 (~1h)
 - [x] **m1152** — **Done 2026-12-22** — [Opening the app waits for four server answers in a row, not six](done/m1152/README.md) (8 tasks). A return to the app takes two, not three.
 - [x] **m1153** — **Done 2026-12-22** — [Log search and live logs stay smooth on busy services](done/m1153/README.md) (7 tasks). One new line draws one row, a search sends one request once typing stops, and a paused log holds still.
-- [ ] **m1154** — [Screens nobody can see stop asking the server for data](m1154/README.md) (9 tasks; waits for w42-routine/m2)
+- [x] **m1154** — **Done 2026-12-22** — [Screens nobody can see stop asking the server for data](done/m1154/README.md) (9 tasks). With logs open, covered screens ask for nothing; a return catches up once. The next mobile release waits until production carries `d09f6e4cca` (`mobile/README.md`, Release).
 - [x] **m1155** — **Closed 2026-12-21** — [A usage read does only the work its fields need, and offers totals per meter](done/m1155/README.md) (6 tasks; server only). The phone's usage read makes no Stripe call and lists no apps or datastores, on installed versions too; w5/m1154/t005 can use `usage.totals` once production carries it.
 
 ## Approved queue — 2026-12-14 (recap fix-by-the-way)

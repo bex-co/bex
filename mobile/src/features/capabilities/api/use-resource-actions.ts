@@ -77,6 +77,8 @@ type RawRow = {
 // that left before the change and would answer from the old state.
 const REREAD_CONTEXT = { queryDeduplication: false };
 
+const RENEW_MS = CAPABILITY_FRESHNESS_MS - 5_000;
+
 function useProjection(
   document: DocumentNode,
   field: string,
@@ -87,7 +89,10 @@ function useProjection(
   const { selected } = useWorkspace();
   const { generation } = useCapabilities();
   const operate = useHeldAccess("can_operate");
-  const pollInterval = useForegroundPollInterval();
+  // Renew 5 s before the freshness window ends (the grants provider's shared
+  // poll does the same), so a landing renews the stamp instead of racing expiry
+  // on an open screen.
+  const pollInterval = useForegroundPollInterval(RENEW_MS);
   const workspaceId = selected?.id ?? null;
   // Asked only once access to this workspace is confirmed: an earlier request
   // is refused on the device, and would read as "unavailable" until the next
@@ -101,13 +106,7 @@ function useProjection(
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    // Renew 5 s before the freshness window ends (the grants provider's
-    // shared poll does the same), so a landing renews the stamp instead of
-    // racing expiry on an open screen.
-    pollInterval:
-      operate.active && pollInterval !== 0
-        ? CAPABILITY_FRESHNESS_MS - 5_000
-        : 0,
+    pollInterval: operate.active ? pollInterval : 0,
     context: REREAD_CONTEXT,
   });
 
@@ -227,12 +226,19 @@ function useProjection(
 
   // Re-render at the kept answer's expiry if no renewal has landed by then,
   // so the screen fails closed on time instead of at the next poll.
+  // Nobody renews a covered screen's answer: it stays in place, blocked, for
+  // the re-read of the return.
   const kept = snapshotState.snapshot;
+  const polling = operate.active && pollInterval !== 0;
+  const latest = useRef({ kept, polling });
+  latest.current = { kept, polling };
   useEffect(() => {
     if (kept === null) return;
     const timer = setTimeout(
       () => {
-        dispatch({ type: "tick" });
+        if (latest.current.polling) dispatch({ type: "tick" });
+        else if (bindingRef.current)
+          dispatch({ type: "invalidate", binding: bindingRef.current });
         setNow(Date.now());
       },
       Math.max(0, kept.receivedAt + CAPABILITY_FRESHNESS_MS - Date.now()),
@@ -253,6 +259,26 @@ function useProjection(
       // blocked answer at once (read as unavailable).
     }
   };
+  // The poll counts a full interval from the return, which can outlast the
+  // answer kept from before: renew that one on its own time.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (!polling) return;
+    const age = () =>
+      Date.now() - (latest.current.kept?.receivedAt ?? Date.now());
+    const timer = setTimeout(
+      () => {
+        // The page's own refresh may have been first.
+        if (age() < RENEW_MS || wasLoadingRef.current) return;
+        if (age() >= CAPABILITY_FRESHNESS_MS) void refreshRef.current();
+        else void query.refetch().catch(() => undefined);
+      },
+      Math.max(0, RENEW_MS - age()),
+    );
+    return () => clearTimeout(timer);
+  }, [polling, query.refetch]);
+
   if (skip) return { status: "checking", refresh };
   const projected = projectResourceSnapshot(snapshotState, binding, now);
   if (projected.status === "ready") {

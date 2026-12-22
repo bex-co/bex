@@ -162,6 +162,26 @@ export function resourceDecision(
   return snapshot.decisions[action] ?? null;
 }
 
+/**
+ * The decision a button is drawn from. The projection hook says until when an
+ * answer is shown, and a blocked one is shown past its window, so its age does
+ * not count here. Never a gate: actions run on resourceDecision.
+ */
+export function shownDecision(
+  snapshot: ResourceActionSnapshot | null,
+  workspaceId: string | null,
+  resourceId: string,
+  action: ResourceActionId,
+): ResourceActionDecision | null {
+  return resourceDecision(
+    snapshot,
+    workspaceId,
+    resourceId,
+    action,
+    snapshot?.receivedAt,
+  );
+}
+
 // decisionReady is the single affirmative: permitted AND nothing blocking.
 export function decisionReady(
   decision: ResourceActionDecision | null,
@@ -392,7 +412,8 @@ export type ProjectedResourceSnapshot =
 
 /** What the screen may show at `now`: a fresh kept answer stays ready while
  * its renewal is in flight; past the window it — and a failed first read —
- * read unavailable; anything else is still checking. */
+ * read unavailable; anything else is still checking. A blocked answer stays
+ * whatever its age, as nothing can run on it. */
 export function projectResourceSnapshot(
   state: ResourceSnapshotState,
   binding: ResourceSnapshotBinding | null,
@@ -406,7 +427,7 @@ export function projectResourceSnapshot(
     snapshot.workspaceId === binding.workspaceId &&
     snapshot.resourceId === binding.resourceId
   ) {
-    return resourceSnapshotIsFresh(snapshot, now)
+    return state.blocked || resourceSnapshotIsFresh(snapshot, now)
       ? {
           status: "ready",
           snapshot,

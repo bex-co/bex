@@ -38,6 +38,7 @@ import {
   blockedReasonKey,
   presentAction,
   resourceDecision,
+  shownDecision,
 } from "@/features/capabilities/resource-actions";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import {
@@ -58,7 +59,10 @@ const PAGE_SIZE = 10;
 const runCronNow = defineSafeAction("run-cron-job", "service");
 const cancelCronRun = defineSafeAction("cancel-cron-run", "cron-run");
 
-export type CronRunsCardHandle = { refresh: () => Promise<void> };
+export type CronRunsCardHandle = {
+  /** `keepPages`: earlier runs loaded by hand stay, unless a gap would show. */
+  refresh: (keepPages?: boolean) => Promise<void>;
+};
 
 export const CronRunsCard = forwardRef<
   CronRunsCardHandle,
@@ -123,15 +127,10 @@ export const CronRunsCard = forwardRef<
     serverState.status === "ready" ? serverState.snapshot : null;
   const executable = executableSnapshot(serverState);
   const runDecision = serverSnapshot
-    ? resourceDecision(serverSnapshot, workspaceId, serviceId, "cron_run_now")
+    ? shownDecision(serverSnapshot, workspaceId, serviceId, "cron_run_now")
     : null;
   const cancelDecision = serverSnapshot
-    ? resourceDecision(
-        serverSnapshot,
-        workspaceId,
-        serviceId,
-        "cron_cancel_run",
-      )
+    ? shownDecision(serverSnapshot, workspaceId, serviceId, "cron_cancel_run")
     : null;
   const cronBlockedCopy = (
     decision: typeof runDecision,
@@ -222,6 +221,7 @@ export const CronRunsCard = forwardRef<
   async function refreshHistory(
     expectedBoundary = boundaryRef.current,
     expectedService = serviceId,
+    keepPages = false,
   ): Promise<CronRunSummary[]> {
     const result = await query.refetch({
       serviceId: expectedService,
@@ -234,17 +234,26 @@ export const CronRunsCard = forwardRef<
       throw new Error("cron data boundary changed");
     }
     const refreshed = cronRuns(result.data?.cronJobRuns);
+    const known = new Set(runs.map((run) => run.id));
+    if (
+      keepPages &&
+      extraRuns.length > 0 &&
+      refreshed.some((run) => known.has(run.id))
+    ) {
+      setExtraRuns(runs);
+      return refreshed;
+    }
     setExtraRuns([]);
     setHasMore(refreshed.length === PAGE_SIZE);
     return refreshed;
   }
 
-  async function authoritativeRefresh() {
+  async function authoritativeRefresh(keepPages = false) {
     const boundary = boundaryRef.current;
     const requestedService = serviceId;
     setRefreshing(true);
     try {
-      await refreshHistory(boundary, requestedService);
+      await refreshHistory(boundary, requestedService, keepPages);
       if (
         boundaryRef.current !== boundary ||
         serviceIdRef.current !== requestedService
@@ -410,7 +419,7 @@ export const CronRunsCard = forwardRef<
     }
   }
 
-  const initialLoading = query.loading && runs.length === 0;
+  const initialLoading = query.loading && !query.data;
   return (
     <DashboardCard title={t("cron.title")}>
       <Text style={[styles.description, { color: theme.mutedForeground }]}>

@@ -226,10 +226,94 @@ describe("RecoveryCoordinator", () => {
     expect(coordinator.getSnapshot().phase).toBe("idle");
   });
 
+  it("asks for nothing while covered, and once on return when it is due", async () => {
+    const covered = (environment: RecoveryEnvironment) => ({
+      ...environment,
+      focused: false,
+    });
+    const reasons: string[] = [];
+    const owed: boolean[] = [];
+    let due = false;
+    const coordinator = new RecoveryCoordinator({
+      initialEnvironment: activeOnline,
+      attempt: async ({ reason }) => {
+        reasons.push(reason);
+      },
+      due: (missed) => {
+        owed.push(missed);
+        return due || missed;
+      },
+    });
+    coordinator.setEnvironment(covered(activeOnline));
+    coordinator.setEnvironment(activeOnline);
+    await microtasks();
+    expect(reasons).toEqual([]);
+
+    due = true;
+    coordinator.setEnvironment(covered(activeOnline));
+    coordinator.setEnvironment(activeOnline);
+    await microtasks();
+    await microtasks();
+    expect(reasons).toEqual(["focus"]);
+
+    // The app was left and reopened, and the network lost, under a cover.
+    due = false;
+    for (const missed of [backgroundOnline, activeOffline]) {
+      coordinator.setEnvironment(covered(activeOnline));
+      coordinator.setEnvironment(covered(missed));
+      coordinator.setEnvironment(covered(activeOnline));
+      await microtasks();
+      expect(coordinator.getSnapshot().phase).toBe("idle");
+      coordinator.setEnvironment(activeOnline);
+      await microtasks();
+      await microtasks();
+    }
+    expect(reasons).toEqual(["focus", "focus", "focus"]);
+    expect(owed).toEqual([false, false, true, true]);
+  });
+
+  it("stops retrying once covered, and owes the read that failed", async () => {
+    let attempts = 0;
+    let sleepStarted!: () => void;
+    const sleeping = new Promise<void>((resolve) => {
+      sleepStarted = resolve;
+    });
+    const coordinator = new RecoveryCoordinator({
+      initialEnvironment: activeOnline,
+      attempt: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("transport down");
+      },
+      sleep: async (_delay, signal) => {
+        sleepStarted();
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => reject(new RecoveryCanceledError()),
+            { once: true },
+          );
+        });
+      },
+      due: (owed) => owed,
+    });
+    const first = coordinator.request("foreground");
+    await sleeping;
+    coordinator.setEnvironment({ ...activeOnline, focused: false });
+    expect((await first).status).toBe("canceled");
+    await microtasks();
+    expect(attempts).toBe(1);
+    expect(coordinator.getSnapshot().phase).toBe("idle");
+    coordinator.setEnvironment(activeOnline);
+    await microtasks();
+    await microtasks();
+    expect(attempts).toBe(2);
+  });
+
   it("exposes pure availability and transition helpers", () => {
     expect(recoveryAvailable(activeOnline)).toBe(true);
     expect(recoveryAvailable(activeOffline)).toBe(false);
     expect(recoveryAvailable(backgroundOnline)).toBe(false);
+    expect(recoveryAvailable({ ...activeOnline, focused: false })).toBe(false);
     expect(recoveryReasonForTransition(activeOffline, activeOnline)).toBe(
       "connectivity",
     );

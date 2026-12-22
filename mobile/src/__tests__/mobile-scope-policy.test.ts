@@ -159,7 +159,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileUnregisterNotificationDeviceSubscription:
     "mutation|deviceId,ownerId|unregisterNotificationDeviceSubscription",
   MobileUsageGlance:
-    "query|ownerId|coverage,degradedSources,kind,period,rows,services,state,through,total,usage",
+    "query|ownerId|coverage,degradedSources,kind,period,state,through,total,totals,usage",
   MobileViewerCapabilities:
     "query|fresh,ownerId|action,fresh,grants,outcome,reason,viewerCapabilities",
   MobileWorkspaceAccess:

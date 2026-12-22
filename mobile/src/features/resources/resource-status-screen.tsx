@@ -21,11 +21,10 @@ import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
 import {
-  useRecovery,
-  useRecoveryEnvironment,
+  useForegroundPollInterval,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
 import { formatTimestamp } from "@/common/format-util";
 import { tokenLabel } from "@/common/vocabulary";
 import {
@@ -59,6 +58,10 @@ import {
 } from "./resource-groups";
 import { StatusBadge } from "./status-badge";
 
+// Totals move by the hour, except sandbox and agent model usage.
+const USAGE_POLL_MS = 5 * 60_000;
+const USAGE_RETRY_MS = 60_000;
+
 const filters: (ResourceKind | "all")[] = [
   "all",
   "service",
@@ -74,52 +77,61 @@ export function ResourceStatusScreen({
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const { selected } = useWorkspace();
-  const recoveryEnvironment = useRecoveryEnvironment();
   const [filter, setFilter] = useState<ResourceKind | "all">(
     activityOnly ? "service" : "all",
   );
   const [search, setSearch] = useState("");
   const [freshAt, setFreshAt] = useState<Date | null>(null);
-  const { data, loading, error, refetch, networkStatus } = useQuery(
-    MobileResourceStatusDocument,
-    {
-      variables: { ownerId: selected?.id ?? "" },
-      skip: !selected,
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      notifyOnNetworkStatusChange: true,
-      pollInterval: recoveryAvailable(recoveryEnvironment) ? 30_000 : 0,
-    },
-  );
+  const resourceQuery = useQuery(MobileResourceStatusDocument, {
+    variables: { ownerId: selected?.id ?? "" },
+    skip: !selected,
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(),
+  });
+  const { data, loading, error, refetch, networkStatus } = resourceQuery;
   // The usage glance is billing details (w9/m620): shown, and requested,
   // only once the capability read allows can_view_billing (ADR087 Hide).
   const billing = useHeldAccess("can_view_billing");
   const showUsage = !activityOnly && billing.open;
+  const [usageFailed, setUsageFailed] = useState(false);
+  const usageEveryMs = usageFailed ? USAGE_RETRY_MS : USAGE_POLL_MS;
+  const usagePollInterval = useForegroundPollInterval(usageEveryMs);
   const usageQuery = useQuery(MobileUsageGlanceDocument, {
     variables: { ownerId: selected?.id ?? "" },
     skip: !selected || !showUsage,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    pollInterval:
-      billing.active && recoveryAvailable(recoveryEnvironment) ? 60_000 : 0,
+    pollInterval: billing.active ? usagePollInterval : 0,
   });
-  const recovery = useRecovery({
-    attempt: async () => {
-      await Promise.all([
-        refetch(),
-        refetchUnlessSkipped(!showUsage || !billing.active || !selected, () =>
-          usageQuery.refetch(),
-        ),
-      ]);
-    },
+  useEffect(() => {
+    if (!usageQuery.loading) setUsageFailed(Boolean(usageQuery.error));
+  }, [usageQuery.error, usageQuery.loading]);
+  const recovery = useScreenRecovery({
+    query: resourceQuery,
+    attempt: async () => void (await refetch()),
+  });
+  // Its own recovery: a return after a minute re-reads the resources alone.
+  const usageRecovery = useScreenRecovery({
+    query: usageQuery,
+    everyMs: usageEveryMs,
+    attempt: async () =>
+      void (await refetchUnlessSkipped(
+        !showUsage || !billing.active || !selected,
+        () => usageQuery.refetch(),
+      )),
   });
   const freshness = useFreshness(freshAt, { staleAfterMs: 65_000 });
 
+  // The time of an answer. Another screen's read of one service also changes
+  // `data`, and must not make the whole list look new.
+  const answered =
+    Boolean(data) && !error && networkStatus === NetworkStatus.ready;
   useEffect(() => {
-    if (data && !error && networkStatus === NetworkStatus.ready)
-      setFreshAt(new Date());
-  }, [data, error, networkStatus]);
+    if (answered) setFreshAt(new Date());
+  }, [answered]);
 
   const allGroups = useMemo(() => {
     const services: ResourceStatusItem[] = (data?.services ?? []).flatMap(
@@ -247,14 +259,17 @@ export function ResourceStatusScreen({
         header={
           <TopBar
             right={
-              loading && data ? (
+              loading && data && recovery.reason !== "focus" ? (
                 <ActivityIndicator color={theme.primary} />
               ) : null
             }
           />
         }
-        refreshing={recovery.pulling}
-        onRefresh={() => void recovery.manualRetry()}
+        refreshing={recovery.pulling || usageRecovery.pulling}
+        onRefresh={() => {
+          void recovery.manualRetry();
+          void usageRecovery.manualRetry();
+        }}
         contentContainerStyle={styles.content}
       >
         <View style={styles.intro}>

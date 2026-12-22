@@ -36,6 +36,7 @@ import {
   blockedReasonKey,
   presentAction,
   resourceDecision,
+  shownDecision,
   type ResourceActionId,
 } from "@/features/capabilities/resource-actions";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
@@ -98,11 +99,11 @@ export const ServiceActionsCard = forwardRef<
   const ready = serverSnapshot !== null && deploySnapshot !== null;
   const decide = (action: ResourceActionId) =>
     ready
-      ? resourceDecision(serverSnapshot, workspaceId, service.id, action)
+      ? shownDecision(serverSnapshot, workspaceId, service.id, action)
       : null;
   const decideDeploy = (action: ResourceActionId) =>
     ready
-      ? resourceDecision(deploySnapshot, workspaceId, service.id, action)
+      ? shownDecision(deploySnapshot, workspaceId, service.id, action)
       : null;
   const blockedCopy = (action: ResourceActionId) => {
     const decision =

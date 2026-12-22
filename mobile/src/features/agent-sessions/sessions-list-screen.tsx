@@ -22,10 +22,9 @@ import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  useRecovery,
-  useRecoveryEnvironment,
+  useForegroundPollInterval,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileAgentSessionsDocument } from "@/generated-graphql";
@@ -65,24 +64,24 @@ function SessionsList() {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const { selected } = useWorkspace();
-  const recoveryEnvironment = useRecoveryEnvironment();
   const [composing, setComposing] = useState(false);
   // The composer and its CTAs additionally require can_create: "view session"
   // must not imply "can delegate". It opens on a current grant, and an open one
   // keeps its text while access is checked again.
   const create = useHeldAccess("can_create");
-  const { data, loading, error, refetch } = useQuery(
-    MobileAgentSessionsDocument,
-    {
-      variables: { ownerId: selected?.id ?? "" },
-      skip: !selected,
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      notifyOnNetworkStatusChange: true,
-      pollInterval: recoveryAvailable(recoveryEnvironment) ? 30_000 : 0,
-    },
-  );
-  const recovery = useRecovery({ attempt: async () => void (await refetch()) });
+  const query = useQuery(MobileAgentSessionsDocument, {
+    variables: { ownerId: selected?.id ?? "" },
+    skip: !selected,
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(),
+  });
+  const { data, loading, error, refetch } = query;
+  const recovery = useScreenRecovery({
+    query,
+    attempt: async () => void (await refetch()),
+  });
 
   const sessions = useMemo(
     () => orderSessions((data?.agentSessions ?? []).filter((s) => s?.id)),
@@ -114,7 +113,7 @@ function SessionsList() {
           <TopBar
             right={
               <View style={styles.headerRight}>
-                {loading && data ? (
+                {loading && data && recovery.reason !== "focus" ? (
                   <ActivityIndicator color={theme.primary} />
                 ) : null}
                 {create.open ? (

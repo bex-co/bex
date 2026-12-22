@@ -29,6 +29,7 @@ describe("mobile usage glance document", () => {
       "tax",
       "plan",
       "estimatedCost",
+      "services",
       "mutation",
     ]) {
       expect(new RegExp(`\\b${forbidden}\\b`, "i").test(document)).toBe(false);
@@ -39,8 +40,7 @@ describe("mobile usage glance document", () => {
       "state",
       "through",
       "degradedSources",
-      "services",
-      "rows",
+      "totals",
       "kind",
       "total",
     ]) {

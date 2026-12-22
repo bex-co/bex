@@ -33,6 +33,7 @@ import {
   checkingCapabilities,
   confirmedDenied,
   downgradeDetected,
+  sameGrants,
   snapshotIsFresh,
   toSnapshot,
   unavailableCapabilities,
@@ -41,6 +42,7 @@ import {
 } from "./capability-policy";
 
 type CapabilitiesContextValue = {
+  /** Kept while checks answer the same, so its `receivedAt` can be old. */
   state: CapabilityState;
   /** Protected work requires a fresh affirmative grant. */
   allows: (action: CapabilityAction) => boolean;
@@ -97,6 +99,9 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     dataBoundary.getGeneration,
   );
   const [state, setState] = useState<CapabilityState>(checkingCapabilities);
+  // When the latest answer arrived. Apart from the state: an answer that
+  // changes nothing renders this provider alone.
+  const [receivedAt, setReceivedAt] = useState(0);
   const [clock, setClock] = useState(Date.now);
   const lastResolved = useRef(nothingResolved);
   // Access asked for before the app was left is not a check of the return.
@@ -196,18 +201,25 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           if (outcome === "allowed" || outcome === "denied")
             navigationGrants[action] = outcome;
         }
+        const resolvedSnapshot = { ...next.snapshot, grants: navigationGrants };
         lastResolved.current = {
-          state: {
-            status: "ready",
-            snapshot: { ...next.snapshot, grants: navigationGrants },
-          },
+          state:
+            previous.status === "ready" &&
+            sameGrants(previous.snapshot, resolvedSnapshot)
+              ? previous
+              : { status: "ready", snapshot: resolvedSnapshot },
           generation: dataBoundary.getGeneration(),
         };
         eligibility.current = {
           state: next,
           generation: dataBoundary.getGeneration(),
         };
-        setState(next);
+        setReceivedAt(next.snapshot.receivedAt);
+        setState((shown) =>
+          shown.status === "ready" && sameGrants(shown.snapshot, next.snapshot)
+            ? shown
+            : next,
+        );
       } catch (error) {
         if (current()) {
           eligibility.current = {
@@ -255,19 +267,16 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     if (state.status !== "ready") return;
     const timeout = setTimeout(
       () => setClock(Date.now()),
-      Math.max(
-        0,
-        state.snapshot.receivedAt + CAPABILITY_FRESHNESS_MS - Date.now(),
-      ),
+      Math.max(0, receivedAt + CAPABILITY_FRESHNESS_MS - Date.now()),
     );
     return () => clearTimeout(timeout);
-  }, [state]);
+  }, [state, receivedAt]);
 
   const resolved = !available
     ? unavailableCapabilities
     : state.status === "ready" &&
         (state.snapshot.workspaceId !== workspaceId ||
-          clock - state.snapshot.receivedAt >= CAPABILITY_FRESHNESS_MS)
+          clock - receivedAt >= CAPABILITY_FRESHNESS_MS)
       ? checkingCapabilities
       : state;
   const { state: navigation, generation: navigationGeneration } =

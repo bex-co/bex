@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useMemo } from "react";
+import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
@@ -24,7 +24,10 @@ import {
 
 const STALE_AFTER_MS = 65_000;
 
-export type KeyValueInsightsCardHandle = { refresh: () => Promise<void> };
+export type KeyValueInsightsCardHandle = {
+  /** `returning`: the screen is in view again, which shows no spinner. */
+  refresh: (returning?: boolean) => Promise<void>;
+};
 
 export const KeyValueInsightsCard = forwardRef<
   KeyValueInsightsCardHandle,
@@ -51,10 +54,12 @@ export const KeyValueInsightsCard = forwardRef<
     notifyOnNetworkStatusChange: true,
     pollInterval: metrics.active ? pollInterval : 0,
   });
+  const quiet = useRef(false);
   useImperativeHandle(
     ref,
     () => ({
-      refresh: async () => {
+      refresh: async (returning = false) => {
+        quiet.current = returning;
         await refetchUnlessSkipped(!metrics.active, () =>
           query.refetch({ id: resourceId }),
         );
@@ -80,7 +85,8 @@ export const KeyValueInsightsCard = forwardRef<
         : health === "creating"
           ? theme.warning
           : theme.mutedForeground;
-  const refreshing = query.networkStatus === NetworkStatus.refetch;
+  const refreshing =
+    query.networkStatus === NetworkStatus.refetch && !quiet.current;
   const data = query.data;
   const diskFailure = keyValueMetricFailure(query.error, "disk");
   const capacityFailure = keyValueMetricFailure(query.error, "diskCapacity");

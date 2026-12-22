@@ -11,6 +11,7 @@ import {
   resourceDecision,
   resourceSnapshotIsFresh,
   resourceSnapshotReducer,
+  shownDecision,
   toResourceSnapshot,
   type ResourceActionId,
   type ResourceActionSnapshot,
@@ -408,6 +409,25 @@ describe("resource snapshot binding, stamping and expiry", () => {
     const landed = projected(state, t0 + 2_000);
     expect(landed.status).toBe("ready");
     if (landed.status === "ready") expect(landed.blocked).toBe(false);
+    // Waiting past the window it stays in place, and still nothing runs on it.
+    const stale = t0 + CAPABILITY_FRESHNESS_MS;
+    const waiting = projected(
+      reduce([rebind(binding), answer(t0), { type: "invalidate", binding }]),
+      stale,
+    );
+    expect(waiting.status).toBe("ready");
+    if (waiting.status === "ready") {
+      expect(waiting.blocked).toBe(true);
+      expect(
+        shownDecision(waiting.snapshot, "tea-a", "srv-one", "restart")?.outcome,
+      ).toBe("allowed");
+      expect(
+        isExecutable(waiting.snapshot, "tea-a", "srv-one", "restart", stale),
+      ).toBe(false);
+      expect(
+        shownDecision(waiting.snapshot, "tea-b", "srv-one", "restart"),
+      ).toBe(null);
+    }
     // A failed invalidating re-read drops the kept answer at once.
     state = reduce([
       rebind(binding),

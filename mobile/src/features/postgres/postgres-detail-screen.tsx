@@ -10,7 +10,7 @@ import {
 import { usePullRefresh } from "@/common/hooks/use-pull-refresh";
 import {
   useForegroundPollInterval,
-  useRecovery,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -33,6 +33,7 @@ import {
   blockedReasonKey,
   presentAction,
   resourceDecision,
+  shownDecision,
 } from "@/features/capabilities/resource-actions";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import {
@@ -173,7 +174,7 @@ function PostgresDetail({
     resource && actionsSnapshot && !query.error
       ? (Object.keys(postgresDefinitions) as PostgresLifecycleAction[]).flatMap(
           (action) => {
-            const decision = resourceDecision(
+            const decision = shownDecision(
               actionsSnapshot,
               workspaceId,
               resource.id,
@@ -223,7 +224,10 @@ function PostgresDetail({
       actionsState.refresh(),
     ]);
   const pull = usePullRefresh(refreshPage);
-  useRecovery({ attempt: async () => void (await refreshPage()) });
+  useScreenRecovery({
+    query,
+    attempt: async () => void (await refreshPage()),
+  });
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"

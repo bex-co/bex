@@ -6,7 +6,7 @@ import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useForegroundPollInterval,
-  useRecovery,
+  useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileMetricSnapshotDocument } from "@/generated-graphql";
@@ -56,19 +56,20 @@ function MetricSnapshotRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const { data, loading, error, refetch } = useQuery(
-    MobileMetricSnapshotDocument,
-    {
-      variables: {
-        resourceId,
-        name: metric,
-      },
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      pollInterval: useForegroundPollInterval(),
+  const query = useQuery(MobileMetricSnapshotDocument, {
+    variables: {
+      resourceId,
+      name: metric,
     },
-  );
-  useRecovery({ attempt: async () => void (await refetch()) });
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    pollInterval: useForegroundPollInterval(),
+  });
+  const { data, loading, error, refetch } = query;
+  useScreenRecovery({
+    query,
+    attempt: async () => void (await refetch()),
+  });
   const snapshot = useMemo(
     () => adaptMetricSeries(data?.metrics?.series),
     [data],
