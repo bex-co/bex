@@ -4,7 +4,7 @@ import { RESOURCE_PRECONDITIONS } from "../features/capabilities/resource-action
 import { sessionPhaseView } from "../features/agent-sessions/lifecycle";
 import { knownEventType } from "../features/events/timeline";
 import { notificationEvents } from "../features/notifications/deep-link";
-import { knownMeter } from "../features/usage/usage-glance";
+import { knownMeter, knownUsageSource } from "../features/usage/usage-glance";
 import { humanizeToken } from "../common/format-util";
 import { translatedToken } from "../common/vocabulary";
 import { en } from "../translations/en";
@@ -126,6 +126,22 @@ describe("backend vocabulary", () => {
         ).values(),
       ]);
     expect(missing(kinds, 21, knownMeter)).toEqual([]);
+  });
+
+  it("names every usage source", () => {
+    // The rest of the prefix is a source's health, which no client is sent.
+    const sources = constants(
+      read("backend/internal/store/usage.go"),
+      "UsageSource(?!Healthy|Degraded|Unavailable)",
+    );
+    // The bandwidth meter records the egress query's own source names.
+    const egress = [
+      ...read("backend/internal/egressquery/query.go").matchAll(
+        /^\s*\w+\s+Source\s*=\s*"([^"]*)"/gm,
+      ),
+    ].map(([, value]) => value);
+    expect(missing(sources.values(), 10, knownUsageSource)).toEqual([]);
+    expect(missing(egress, 5, knownUsageSource)).toEqual([]);
   });
 
   it("explains every action precondition", () => {

@@ -4,6 +4,7 @@ import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   buildUsageGlance,
   type UsageCoverageState,
+  type UsageGlance,
   type UsageSummaryWire,
 } from "./usage-glance";
 
@@ -15,7 +16,7 @@ export type UsageGlanceCopy = {
   empty: string;
   noEvidence: string;
   through: (timestamp: string) => string;
-  degraded: (sources: string) => string;
+  degraded: (sources: UsageGlance["degradedSources"]) => string;
   refreshUnavailable: string;
 };
 
@@ -85,7 +86,7 @@ export function UsageGlanceCard({
       ) : null}
       {glance.degradedSources.length ? (
         <Text style={[styles.note, { color: theme.warning }]}>
-          {copy.degraded(glance.degradedSources.join(", "))}
+          {copy.degraded(glance.degradedSources)}
         </Text>
       ) : null}
       {glance.refreshUnavailable ? (

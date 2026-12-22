@@ -1,6 +1,7 @@
 import {
   aggregateTotals,
   buildUsageGlance,
+  degradedSourcesNote,
   formatUsageTotal,
   usageMeterLabel,
 } from "../usage-glance";
@@ -41,7 +42,7 @@ describe("mobile usage glance", () => {
       state: "partial",
       refreshUnavailable: false,
       through: "2026-08-02T10:00:00.000Z",
-      degradedSources: ["direct", "http", "other"],
+      degradedSources: ["http", "direct", "other"],
       totals: [
         { kind: "instance_seconds", total: 3_600 },
         { kind: "egress_bytes", total: 3_072 },
@@ -154,28 +155,47 @@ describe("mobile usage glance", () => {
     expect(glance.totals).toEqual([{ kind: "egress_bytes", total: 256 }]);
   });
 
-  it("preserves future meter totals and bounds untrusted source annotations", () => {
-    const sources = [
-      ...Array.from({ length: 20 }, (_, index) => `source-${index}`),
-      "provider returned selector={tenant=secret}",
-      "line\nbreak",
-      "x".repeat(49),
-    ];
+  it("preserves future meter totals", () => {
     const glance = buildUsageGlance({
       summary: {
-        coverage: { state: "mystery", degradedSources: sources },
+        coverage: { state: "mystery" },
         services: [{ rows: [{ kind: "future_meter", total: 12.5 }] }],
       },
     });
     expect(glance.state).toBe("unknown");
     expect(glance.totals).toEqual([{ kind: "future_meter", total: 12.5 }]);
-    expect(glance.degradedSources.length).toBe(8);
-    for (const unsafe of [
-      "provider returned selector={tenant=secret}",
-      "line\nbreak",
-      "x".repeat(49),
-    ]) {
-      expect(glance.degradedSources.includes(unsafe)).toBe(false);
+  });
+
+  const delayed = (
+    language: keyof typeof CATALOGS,
+    degradedSources: (string | null)[],
+  ) =>
+    degradedSourcesNote(
+      translator(language),
+      buildUsageGlance({ summary: { coverage: { degradedSources } } })
+        .degradedSources,
+    );
+
+  it("names the delayed sources in the chosen language", () => {
+    expect(delayed("en", ["direct", "key_value", " instance ", "direct"])).toBe(
+      "Some usage sources are delayed: Compute, Service-Initiated, Key Value bandwidth",
+    );
+    expect(delayed("zh", ["key_value", "sandbox"])).toBe(
+      "部分用量数据源存在延迟：沙箱, Key Value 带宽",
+    );
+  });
+
+  it("shows sources newer than the app as one generic name", () => {
+    for (const language of Object.keys(CATALOGS) as (keyof typeof CATALOGS)[]) {
+      const { disk, other } = CATALOGS[language].usageGlance.sources;
+      const want = translator(language)("usageGlance.degraded", {
+        sources: `${disk}, ${other}`,
+      });
+      expect(delayed(language, ["future_source", "disk", "", null])).toBe(want);
+      // The server's own "other" stands for the rest of a long list.
+      expect(
+        delayed(language, ["selector={tenant=secret}", "other", "disk"]),
+      ).toBe(want);
     }
   });
 
@@ -217,9 +237,11 @@ describe("mobile usage glance", () => {
     expect(amount("future_microusd", 2_000_000)).toBe("$2.00");
   });
 
-  it("gives no two meters the same name", () => {
-    const names = Object.values(en.usageGlance.meters);
-    expect(new Set(names).size).toBe(names.length);
+  it("gives no two meters, and no two sources, the same name", () => {
+    for (const catalog of [en.usageGlance.meters, en.usageGlance.sources]) {
+      const names = Object.values(catalog);
+      expect(new Set(names).size).toBe(names.length);
+    }
   });
 
   it("reads the billed storage capacity beside the used reading (w4/m713)", () => {

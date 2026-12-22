@@ -11,6 +11,7 @@
 
 - [x] [001](done/001.md) — Mobile: three small sign-in, log and missing-service fixes
 - [x] [002](done/002.md) — Mobile: a suspended Postgres database shows "Connection error" insights
-- [ ] [003](003.md) — Mobile: the "sources are delayed" usage line lists raw source names
+- [x] [003](done/003.md) — Mobile: the "sources are delayed" usage line lists raw source names
 - [ ] [004](004.md) — Mobile: a missing Postgres or Key Value database reads as a load error
 - [ ] [005](005.md) — Dashboard: a suspended Postgres database's Insights say in red that it "may still be provisioning"
+- [ ] [006](006.md) — Dashboard and mobile: "may be undercounted" and "degraded sources" lines list raw source ids

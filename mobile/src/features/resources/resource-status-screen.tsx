@@ -45,6 +45,7 @@ import {
   type UsageGlanceCopy,
 } from "@/features/usage/usage-glance-card";
 import {
+  degradedSourcesNote,
   formatUsageTotal,
   usageMeterLabel,
 } from "@/features/usage/usage-glance";
@@ -231,7 +232,7 @@ export function ResourceStatusScreen({
         t("usageGlance.through", {
           time: formatTimestamp(timestamp, language),
         }),
-      degraded: (sources) => t("usageGlance.degraded", { sources }),
+      degraded: (sources) => degradedSourcesNote(t, sources),
       refreshUnavailable: t("usageGlance.refreshUnavailable"),
     }),
     [language, t],

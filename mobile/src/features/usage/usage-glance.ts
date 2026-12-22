@@ -25,6 +25,11 @@ export type UsageSummaryWire = {
   services?: readonly (ServiceUsageWire | null)[] | null;
 };
 
+/** What the server meters from. `backend-vocabulary.test.ts` reads the Go
+ * constants and fails when one has no name in the catalog. */
+type UsageSource = keyof typeof en.usageGlance.sources;
+const USAGE_SOURCES = Object.keys(en.usageGlance.sources) as UsageSource[];
+
 export type UsageTotal = {
   /** Backend meter id; usageMeterLabel names it. */
   kind: string;
@@ -37,13 +42,10 @@ export type UsageGlance = {
   /** A refresh failed after this payload was cached; evidence stays visible. */
   refreshUnavailable: boolean;
   through: string | null;
-  degradedSources: string[];
+  degradedSources: UsageSource[];
   totals: UsageTotal[];
 };
 
-const MAX_DEGRADED_SOURCES = 8;
-const MAX_DEGRADED_SOURCE_LENGTH = 48;
-const SAFE_DEGRADED_SOURCE = /^[a-z0-9][a-z0-9._:-]*$/i;
 type Meter = keyof typeof en.usageGlance.meters;
 type MeterUnit =
   | "hours"
@@ -96,6 +98,22 @@ export function usageMeterLabel(t: Translate, kind: string): string {
   return t(
     knownMeter(kind) ? `usageGlance.meters.${kind}` : "usageGlance.otherMeter",
   );
+}
+
+export function knownUsageSource(source: string): source is UsageSource {
+  return Object.hasOwn(en.usageGlance.sources, source);
+}
+
+/** The line that names the delayed sources. */
+export function degradedSourcesNote(
+  t: Translate,
+  sources: UsageGlance["degradedSources"],
+): string {
+  return t("usageGlance.degraded", {
+    sources: sources
+      .map((source) => t(`usageGlance.sources.${source}`))
+      .join(", "),
+  });
 }
 
 // What a meter id ends in says what it counts.
@@ -238,24 +256,17 @@ function normalizePeriod(value: string | null | undefined): string | null {
   return value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : null;
 }
 
+/** Each delayed source once, in the catalog's order. "other" is the server's
+ * word for the rest of a long list, and every source newer than the app. */
 function normalizeDegradedSources(
   values: readonly (string | null)[] | null | undefined,
-): string[] {
-  const normalized = new Set<string>();
+): UsageSource[] {
+  const reported = new Set<UsageSource>();
   for (const value of values ?? []) {
     const source = value?.trim();
-    if (
-      !source ||
-      source.length > MAX_DEGRADED_SOURCE_LENGTH ||
-      !SAFE_DEGRADED_SOURCE.test(source)
-    ) {
-      continue;
-    }
-    normalized.add(source);
+    if (source) reported.add(knownUsageSource(source) ? source : "other");
   }
-  return [...normalized]
-    .sort((left, right) => left.localeCompare(right))
-    .slice(0, MAX_DEGRADED_SOURCES);
+  return USAGE_SOURCES.filter((source) => reported.has(source));
 }
 
 function meterOrder(kind: string): number {
