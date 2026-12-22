@@ -25,8 +25,15 @@ Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a de
 
 Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
 
-1. **Device.** `xcrun simctl list devices available`: record the device's UDID, runtime and appearance, and what is already booted. The driver acts on the only booted iOS simulator and refuses when there are several. If another session booted one, report the conflict instead of tapping or shutting down its device.
-2. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:
+1. **Screen lock.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means the Mac is locked: `drag`, `type` and `key` cannot work, while `tap`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake; ask the user if they are there. On a locked Mac cover what needs no typing or scrolling:
+
+   - signed out: the sign-in screen, canceling its alert, the sheet opening, invites and links, large text and dark mode;
+   - signed in: only when the app already holds a session, the parts of each journey that taps and links reach.
+
+   Report every other journey as skipped because the Mac was locked.
+
+2. **Device.** `xcrun simctl list devices available`: record the device's UDID, runtime and appearance, and what is already booted. The driver acts on the only booted iOS simulator and refuses when there are several. If another session booted one, report the conflict instead of tapping or shutting down its device.
+3. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:
 
    ```sh
    cd mobile && yarn install --frozen-lockfile && npx expo run:ios --configuration Release --device <udid>
@@ -34,19 +41,20 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
 
    Reuse an installed build only when no commit has touched `mobile/` since it was built. Expo Go is not valid: it does not own the OAuth redirect. A stale binary's missing module or old behavior is not a bug. Customers run the last released version, so record it too (`git tag -l 'bex-mobile/v*'`): a bug fixed on `main` since is release lag.
 
-3. **Driver.** `npm ci --prefix tools/expo-mcp --ignore-scripts` once, then, from the repo root:
+4. **Driver.** `npm ci --prefix tools/expo-mcp --ignore-scripts` once, then, from the repo root:
 
    ```sh
    python3 scripts/qa-mobile.py screenshot /abs/shot.png
    python3 scripts/qa-mobile.py tap 201 505
    python3 scripts/qa-mobile.py tap --id resource-search
+   python3 scripts/qa-mobile.py tap 121 486 --alert
    python3 scripts/qa-mobile.py drag 201 700 201 300
    python3 scripts/qa-mobile.py type --clear 'text'
    python3 scripts/qa-mobile.py key return
    python3 scripts/qa-mobile.py call automation_find_view '{"testID":"app-drawer-button"}'
    ```
 
-   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches system alerts and the sign-in sheet too. `drag`, `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
+   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches the sign-in sheet too. While a system alert is up, a plain `tap` first accepts it, wherever the point is; `tap X Y --alert` presses the button at that point and then returns to the app. `drag`, `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
 
    App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a development build with Metro (`yarn start`).
 
@@ -56,7 +64,7 @@ Keep screenshots, named `qa-<yyyymmdd>-<nonce>-<journey>-<n>.png`, under the git
 
 The app's own OAuth flow is the first journey. Never copy a keychain, inject a session or stub the API to get past it: a fake session is not evidence.
 
-1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused.
+1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused. To cancel the alert instead, `tap X Y --alert` on **Cancel**, read off a screenshot: the app returns to its sign-in screen.
 2. `bash scripts/qa-login.sh --type-field email`, tap the Password field, and check in a screenshot that Password has the focus and Email holds the email.
 3. Note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) for § 5. Then `bash scripts/qa-login.sh --type-field password` and `python3 scripts/qa-mobile.py key return`, with no screenshot between them. Each command replaces the focused field's content, so a password typed into Email would be on screen: if step 2's focus was wrong, run `--type-field email` there again before any screenshot.
 4. Control returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.

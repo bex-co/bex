@@ -17,5 +17,5 @@
 - [x] [006](done/006.md) — Dashboard and mobile: "may be undercounted" and "degraded sources" lines list raw source ids
 - [x] [007](done/007.md) — Mobile: full-screen messages lose their button at large text, and a bad invitation link has no way out
 - [x] [008](done/008.md) — Mobile: a Key Value store that is restarting shows its connection health as "Unknown"
-- [ ] [009](009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits
+- [x] [009](done/009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits
 - [ ] [010](010.md) — Mobile QA tooling: `drag` while the Mac is locked

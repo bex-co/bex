@@ -11,6 +11,9 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 position read off the image is a `tap` position
                                 (--full: device pixels, for a finding's evidence)
   tap X Y | tap --id TESTID     a touch at a point, or on a React Native testID
+  tap X Y --alert               a touch on a system alert's own button; without
+                                --alert, XCTest first accepts any alert that is
+                                up, wherever the point is
   drag X1 Y1 X2 Y2              a finger drag between two points: scroll, pull
                                 to refresh, close a sheet
   type TEXT [--clear]           text into the focused field (US keyboard)
@@ -18,6 +21,8 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 printed: `scripts/qa-login.sh --type-field`
                                 calls this with the QA credentials
   key return|tab|delete|escape
+  unlocked                      exit 1 when the Mac's screen is locked, which
+                                stops drag, type and key; needs no simulator
   tools                         expo-mcp's own tools and arguments
   call TOOL [JSON] [--out FILE] one of them; projectRoot and platform are filled
                                 in, and an image answer is written to FILE
@@ -27,7 +32,8 @@ tap, tools and call run the expo-mcp locked in tools/expo-mcp
 events through macOS, which needs the terminal's Accessibility permission. They
 bring Simulator.app to the front and stop as soon as another app takes it. Keys
 go to the Simulator process alone, so a password can never land in another
-window. Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
+window. On a locked Mac they exit 1: unlocking it is the user's to do.
+Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
 """
 
 import argparse
@@ -36,6 +42,7 @@ import json
 import os
 import pathlib
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,6 +50,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOBILE = ROOT / "mobile"
 EXPO_MCP = ROOT / "tools/expo-mcp/node_modules/expo-mcp/bin/expo-mcp.mjs"
+XCTESTRUN = EXPO_MCP.parent.parent / "assets/ios-automation-driver/main.xctestrun"
 KEYS = {"return": 36, "tab": 48, "delete": 51, "escape": 53}
 
 # macOS virtual key codes of the US layout, which the simulated hardware
@@ -189,15 +197,23 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
-def screenshot(device, out, full):
-    """Write the screen to out; returns its size in points."""
-    simctl("io", device["udid"], "screenshot", str(out))
-    scale = screen_scale(device)
-    width, height = (round(side / scale) for side in png_size(out))
-    if not full:
-        result = run("sips", "-z", str(height), str(width), str(out))
-        if result.returncode:
-            raise Failure("sips could not resize the screenshot")
+def screenshot(device, full, out=None):
+    """Write the screen to out, if given; returns its size in points."""
+    # simctl's own service writes the file, and macOS refuses it an external volume.
+    with tempfile.TemporaryDirectory() as scratch:
+        shot = pathlib.Path(scratch) / "screen.png"
+        simctl("io", device["udid"], "screenshot", str(shot))
+        scale = screen_scale(device)
+        width, height = (round(side / scale) for side in png_size(shot))
+        if not full:
+            result = run("sips", "-z", str(height), str(width), str(shot))
+            if result.returncode:
+                raise Failure("sips could not resize the screenshot")
+        if out:
+            try:
+                shutil.copyfile(shot, out)
+            except OSError as error:
+                raise Failure(f"could not write {out}: {error.strerror}") from error
     return width, height
 
 
@@ -213,21 +229,59 @@ def key_events(text, clear=False):
     return events
 
 
+def require_unlocked():
+    """A locked Mac shows its lock screen in front of every app, so no event can reach the simulator."""
+    result = run("ioreg", "-a", "-n", "Root", "-d", "1")
+    if result.returncode:
+        raise Failure("ioreg could not say whether the Mac's screen is locked")
+    if plistlib.loads(result.stdout).get("IOConsoleLocked"):
+        raise Failure("the Mac's screen is locked and must be unlocked by the user before drag, type or key can work")
+
+
 def post_events(job):
     # -e carries the script and stdin the events, so argv holds no typed text.
     result = run("osascript", "-l", "JavaScript", "-e", JXA, input=json.dumps(job).encode())
     if result.returncode:
+        require_unlocked()  # it may have locked since main() checked
         # Only the script's own reasons are shown; an osascript error could quote its input.
         reason = result.stderr.decode(errors="replace").partition("QA: ")[2].splitlines()
         raise Failure(reason[0] if reason else "osascript could not post the events")
+
+
+def require_expo_mcp():
+    if not EXPO_MCP.exists():
+        raise Failure("expo-mcp is not installed; run: npm ci --prefix tools/expo-mcp --ignore-scripts")
+
+
+def tap_alert(device, x, y):
+    """Tap a system alert as part of SpringBoard, which owns it.
+
+    expo-mcp can only target the app. XCTest then sees the alert as an
+    interruption and dismisses it by its default button before the tap, so
+    Cancel would accept. This runs expo-mcp's own driver on SpringBoard instead.
+    """
+    require_expo_mcp()
+    app = json.loads((MOBILE / "app.json").read_text())["expo"]["ios"]["bundleIdentifier"]
+    with tempfile.TemporaryDirectory() as scratch:
+        result = run(
+            "xcodebuild", "test-without-building", "-xctestrun", str(XCTESTRUN),
+            "-destination", f"platform=iOS Simulator,id={device['udid']}", "-derivedDataPath", scratch,
+            "-only-testing:AutomationUITests/AutomationUITests/testAutomationActions", "-parallel-testing-enabled", "NO",
+            timeout=180,
+            env={**os.environ, "TEST_RUNNER_TARGET_BUNDLE_ID": "com.apple.springboard",
+                 "TEST_RUNNER_ACTION": "tapByCoordinates", "TEST_RUNNER_X": str(x), "TEST_RUNNER_Y": str(y)})
+    # Targeting SpringBoard goes to the home screen; the app is still running behind it.
+    simctl("launch", device["udid"], app)
+    # The driver reports a tap it could not make in its answer, not its exit code.
+    if result.returncode or b'"success":true' not in b"".join(result.stdout.split()):
+        raise Failure("the tap on the alert failed")
 
 
 class ExpoMcp:
     """One expo-mcp stdio server, for one command."""
 
     def __enter__(self):
-        if not EXPO_MCP.exists():
-            raise Failure("expo-mcp is not installed; run: npm ci --prefix tools/expo-mcp --ignore-scripts")
+        require_expo_mcp()
         self.process = subprocess.Popen(
             ["node", str(EXPO_MCP), "--dev-server-url", os.environ.get("QA_METRO_URL", "http://localhost:8081"),
              "--root", str(MOBILE)],
@@ -289,6 +343,7 @@ def parse(argv):
     tap = commands.add_parser("tap")
     tap.add_argument("point", nargs="*", type=float)
     tap.add_argument("--id")
+    tap.add_argument("--alert", action="store_true")
     drag = commands.add_parser("drag")
     for name in ("x1", "y1", "x2", "y2"):
         drag.add_argument(name, type=float)
@@ -297,6 +352,7 @@ def parse(argv):
     typing.add_argument("--env")
     typing.add_argument("--clear", action="store_true")
     commands.add_parser("key").add_argument("name", choices=sorted(KEYS))
+    commands.add_parser("unlocked")
     commands.add_parser("tools")
     call = commands.add_parser("call")
     call.add_argument("tool")
@@ -305,6 +361,8 @@ def parse(argv):
     args = parser.parse_args(argv)
     if args.command == "tap" and (len(args.point), bool(args.id)) not in ((2, False), (0, True)):
         parser.error("tap takes X Y or --id TESTID")
+    if args.command == "tap" and args.alert and args.id:
+        parser.error("tap --alert takes X Y")
     if args.command == "type" and (args.text is None) == (args.env is None):
         parser.error("type takes TEXT or --env NAME")
     return args
@@ -317,17 +375,24 @@ def main(argv):
             for tool in mcp.request("tools/list", {})["tools"]:
                 print(tool["name"], json.dumps(tool["inputSchema"].get("properties", {})))
         return
+    if args.command in ("unlocked", "drag", "type", "key"):
+        require_unlocked()
+    if args.command == "unlocked":
+        print("unlocked")
+        return
     device = booted_device()
     print(f"{device['name']} {device['udid']}")
     if args.command == "screenshot":
-        width, height = screenshot(device, args.out, args.full)
+        width, height = screenshot(device, args.full, args.out)
         print(f"{args.out} ({width}x{height} points)")
+    elif args.command == "tap" and args.alert:
+        tap_alert(device, *args.point)
+        print("tapped")
     elif args.command == "tap":
         with ExpoMcp() as mcp:
             mcp.call("automation_tap", {"testID": args.id} if args.id else {"x": args.point[0], "y": args.point[1]})
     elif args.command == "drag":
-        with tempfile.TemporaryDirectory() as scratch:
-            width, height = screenshot(device, pathlib.Path(scratch) / "size.png", True)
+        width, height = screenshot(device, True)
         post_events({"drag": {"x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2,
                               "width": width, "height": height}})
         print("dragged")

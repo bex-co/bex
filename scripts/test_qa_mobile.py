@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the simulator helper with stand-ins for xcrun, osascript, sips and expo-mcp."""
+"""Exercise the simulator helper with stand-ins for the macOS tools and expo-mcp."""
 
 import json
 import os
@@ -24,7 +24,12 @@ if args[:2] == ["list", "devices"]:
     print((here / "devices.json").read_text())
 elif args[:2] == ["list", "devicetypes"]:
     print(json.dumps({"devicetypes": [{"identifier": "type-1", "bundlePath": str(here / "type")}]}))
+elif args[0] == "launch":
+    (here / "launch.json").write_text(json.dumps(args[1:]))
 elif args[0] == "io":
+    # The test's directory stands for the external volume simctl cannot write to.
+    if pathlib.Path(args[3]).resolve().is_relative_to(here.resolve()):
+        sys.exit("NSCocoaErrorDomain, code=513")
     # A PNG header is all the helper reads: 1206x2622 pixels.
     pathlib.Path(args[3]).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + (1206).to_bytes(4, "big") + (2622).to_bytes(4, "big"))
 '''
@@ -36,7 +41,20 @@ stdin = sys.stdin.read() if name == "osascript" else ""
 (here / (name + ".json")).write_text(json.dumps({"argv": sys.argv[1:], "stdin": stdin}))
 error = os.environ.get("FAKE_ERROR")
 if error and name == "osascript":
+    if os.environ.get("FAKE_LOCKS"):
+        (here / "locked").touch()
     sys.exit(error)
+'''
+IOREG = r'''#!/usr/bin/env python3
+import os, pathlib, plistlib, sys
+locked = (pathlib.Path(os.environ["FAKE"]) / "locked").exists()
+sys.stdout.buffer.write(plistlib.dumps({"IOConsoleLocked": locked}))
+'''
+XCODEBUILD = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+sent = {name[12:]: value for name, value in os.environ.items() if name.startswith("TEST_RUNNER_")}
+(pathlib.Path(os.environ["FAKE"]) / "xcodebuild.json").write_text(json.dumps({"argv": sys.argv[1:], "sent": sent}))
+print(json.dumps({"success": not os.environ.get("FAKE_TAP_FAILS")}, indent=2))
 '''
 NODE = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -58,14 +76,17 @@ class QAMobileTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
-        for directory in ("scripts", "bin", "type/Contents/Resources", "tools/expo-mcp/node_modules/expo-mcp/bin"):
+        for directory in ("scripts", "bin", "type/Contents/Resources", "tools/expo-mcp/node_modules/expo-mcp/bin",
+                          "mobile"):
             (self.root / directory).mkdir(parents=True)
         for script in ("qa-mobile.py", "qa-login.sh"):
             shutil.copy(SCRIPTS / script, self.root / "scripts")
         (self.root / "tools/expo-mcp/node_modules/expo-mcp/bin/expo-mcp.mjs").touch()
+        (self.root / "mobile/app.json").write_text('{"expo": {"ios": {"bundleIdentifier": "co.example.app"}}}')
         (self.root / "type/Contents/Resources/profile.plist").write_text(
             '<?xml version="1.0"?><plist version="1.0"><dict><key>mainScreenScale</key><real>3</real></dict></plist>')
-        for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE}.items():
+        for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE,
+                           "ioreg": IOREG, "xcodebuild": XCODEBUILD}.items():
             stub = self.root / "bin" / name
             stub.write_text(body)
             stub.chmod(0o755)
@@ -125,11 +146,43 @@ class QAMobileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("402x874 points", result.stdout)
         self.assertEqual(self.recorded("sips")["argv"][:3], ["-z", "874", "402"])
+        self.assertTrue((self.root / "shot.png").read_bytes().startswith(b"\x89PNG"))
+        unwritable = self.helper("screenshot", str(self.root / "missing/shot.png"))
+        self.assertEqual(unwritable.returncode, 1)
+        self.assertIn("error: could not write", unwritable.stderr)
 
     def test_a_drag_carries_the_screen_size_in_points(self):
         self.assertEqual(self.helper("drag", "201", "700", "201", "300").returncode, 0)
         self.assertEqual(json.loads(self.recorded("osascript")["stdin"])["drag"],
                          {"x1": 201, "y1": 700, "x2": 201, "y2": 300, "width": 402, "height": 874})
+
+    def test_a_locked_mac_is_named_and_gets_no_events(self):
+        self.assertEqual(self.helper("unlocked").returncode, 0)
+        (self.root / "locked").touch()
+        for command in (("unlocked",), ("drag", "1", "2", "3", "4"), ("type", "x"), ("key", "return")):
+            result = self.helper(*command)
+            self.assertEqual(result.returncode, 1, command)
+            self.assertIn("screen is locked and must be unlocked", result.stderr)
+        self.assertFalse((self.root / "osascript.json").exists())
+        for command in (("screenshot", str(self.root / "shot.png")), ("tap", "1", "2")):
+            self.assertEqual(self.helper(*command).returncode, 0, command)
+
+    def test_a_mac_that_locks_while_typing_is_not_blamed_on_another_app(self):
+        result = self.helper("type", "x", FAKE_ERROR="Error: QA: another app took the front", FAKE_LOCKS="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("screen is locked", result.stderr)
+        self.assertNotIn("another app", result.stderr)
+
+    def test_an_alert_is_tapped_as_springboards_and_the_app_comes_back(self):
+        result = self.helper("tap", "121", "486", "--alert")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = self.recorded("xcodebuild")
+        self.assertEqual(run["sent"], {"TARGET_BUNDLE_ID": "com.apple.springboard", "ACTION": "tapByCoordinates",
+                                       "X": "121.0", "Y": "486.0"})
+        self.assertIn("platform=iOS Simulator,id=UDID-1", run["argv"])
+        self.assertEqual(self.recorded("launch"), ["UDID-1", "co.example.app"])
+        self.assertEqual(self.helper("tap", "1", "2", "--alert", FAKE_TAP_FAILS="1").returncode, 1)
+        self.assertEqual(self.helper("tap", "--id", "x", "--alert").returncode, 2)
 
     def test_tap_reports_a_test_id_that_is_not_on_screen(self):
         hit = self.helper("tap", "--id", "resource-search")
