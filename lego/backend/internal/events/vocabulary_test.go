@@ -148,6 +148,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"members.RevokeInvite":           "invite: target on the workspace audit trail; members have no per-service events feed",
 		"members.ResendInvite":           "invite: target on the workspace audit trail; members have no per-service events feed",
 		"webhooks.Resend":                "webhook_attempt: target on the workspace audit trail; delivery recovery is not a service lifecycle event",
+		"sandbox.DeleteSharedFilesystem": "a shared filesystem is not a service and has no service feed; the delete is in the workspace audit log with its sfs- id (w8-routine/m986)",
 	}
 	// w6/m17 moved every resource-scoped write verb off a separate Authorize
 	// call onto the single AuthorizeApp/AuthorizeDatabase/AuthorizeKeyValue seam
