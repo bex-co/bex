@@ -568,6 +568,9 @@ func TestBufferExecReadsPinnedAndTransitionalShapes(t *testing.T) {
 		{"legacy unavailable keeps message", "event: error\ndata: {\"error\":\"access was revoked during this exec\"}\n\n", 0, core.ErrUnavailable, "access was revoked during this exec"},
 		{"target not ready", "event: error\ndata: {\"status\":503,\"message\":\"sandbox is not reachable right now: its pod is not ready\",\"code\":\"target_unavailable\"}\n\n", 0, core.ErrUnavailable, "its pod is not ready"},
 		{"pinned revoked is forbidden", "event: error\ndata: {\"status\":403,\"message\":\"access was revoked during this exec\"}\n\n", 0, core.ErrForbidden, "access was revoked during this exec"},
+		// A command the session cap stopped ran: it reads as timed out,
+		// never as a start failure to retry.
+		{"exec timed out", "event: error\ndata: {\"status\":504,\"message\":\"exec timed out: it reached the gateway's session time limit and was stopped\",\"code\":\"exec_timed_out\"}\n\n", 0, core.ErrUnavailable, "time limit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -588,6 +591,25 @@ func TestBufferExecReadsPinnedAndTransitionalShapes(t *testing.T) {
 				t.Fatalf("err=%q lost the gateway message %q", err, tc.wantMsg)
 			}
 		})
+	}
+}
+
+// A timed-out exec is neither unreachable-for-now nor a start failure: its
+// error carries CodeSandboxExecTimedOut and no retry invitation.
+func TestExecEventErrorTimedOutDoesNotInviteRetry(t *testing.T) {
+	err := execEventError(sandboxexec.ErrorEvent{
+		Status:  http.StatusGatewayTimeout,
+		Message: "exec timed out: it reached the gateway's session time limit and was stopped",
+		Code:    sandboxexec.ErrorCodeExecTimedOut,
+	})
+	if !errors.Is(err, core.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if !hasCode(err, CodeSandboxExecTimedOut) {
+		t.Fatalf("err = %v, want code %s", err, CodeSandboxExecTimedOut)
+	}
+	if strings.Contains(err.Error(), "retry") || strings.Contains(err.Error(), "failed to start") {
+		t.Fatalf("err = %q, want no retry or start-failure wording", err.Error())
 	}
 }
 

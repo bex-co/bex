@@ -895,10 +895,10 @@ func streamExecWithLimit(resp *http.Response, maxOutputBytes int, output func(st
 
 // execEventError maps the gateway's `error` event onto bex-api's error
 // classes: a terminated target is gone (NotFound, with how its container
-// ended when the gateway saw it), revoked access is forbidden, and anything
-// else — a target that is not ready, an exec that could not start — is out of
-// reach for now, never "sandbox runtime not configured". nil for an
-// event without a message.
+// ended when the gateway saw it), revoked access is forbidden, a command
+// the session cap stopped timed out, and anything else — a target that is
+// not ready, an exec that could not start — is out of reach for now, never
+// "sandbox runtime not configured". nil for an event without a message.
 func execEventError(ev sandboxexec.ErrorEvent) error {
 	msg := ev.Message
 	if msg == "" {
@@ -911,6 +911,8 @@ func execEventError(ev sandboxexec.ErrorEvent) error {
 		return &TerminatedError{Termination: Termination{Reason: ev.TerminatedReason, ExitCode: ev.TerminatedExitCode}}
 	case ev.Code == sandboxexec.ErrorCodeTargetUnavailable:
 		return unreachable("its pod is not ready; its node may be NotReady or unreachable")
+	case ev.Code == sandboxexec.ErrorCodeExecTimedOut:
+		return execTimedOut(msg)
 	case ev.Status == http.StatusForbidden:
 		return fmt.Errorf("%w: %s", core.ErrForbidden, msg)
 	}

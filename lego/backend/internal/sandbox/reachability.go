@@ -37,6 +37,19 @@ const CodeSandboxUnreachable = "SANDBOX_UNREACHABLE"
 // to exec into either, so it is retried like an unreachable one.
 const CodeSandboxStateUnknown = "SANDBOX_STATE_UNKNOWN"
 
+// CodeSandboxExecTimedOut is the 503 a buffered exec read answers when the
+// gateway's session cap stopped the command: the command started and ran,
+// so unlike CodeSandboxUnreachable it carries no retry invitation — the
+// output so far is all there is, and re-running is the caller's choice.
+const CodeSandboxExecTimedOut = "SANDBOX_EXEC_TIMED_OUT"
+
+// execTimedOut is a CodeSandboxExecTimedOut answer naming the gateway's
+// time-limit wording. detail is the gateway's own fixed sentence.
+func execTimedOut(detail string) error {
+	return core.NewUnavailableError(CodeSandboxExecTimedOut,
+		"the sandbox command reached its time limit and was stopped before it finished ("+detail+")", nil)
+}
+
 const unreachableRetryAfterSeconds = 15
 
 // unreachable is a CodeSandboxUnreachable answer naming what was out of reach.

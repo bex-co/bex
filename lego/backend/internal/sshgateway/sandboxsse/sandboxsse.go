@@ -268,6 +268,13 @@ func (s *Server) outcome(claims sandboxexec.Claims, out execOutcome, execCtx, ti
 		log.Printf("sandbox exec target not ready (sandbox=%s): %v", claims.SandboxID, err)
 		event := newErrorEvent(http.StatusServiceUnavailable, "sandbox is not reachable right now: its pod is not ready", sandboxexec.ErrorCodeTargetUnavailable)
 		return "failed", &event
+	case err != nil && timedCtx.Err() != nil:
+		// The session cap stopped the command: it started and ran, so the
+		// client is told it timed out, as a detached exec's end is recorded
+		// (timed_out in detachOrEnd), never that it failed to start.
+		log.Printf("sandbox exec timed out (sandbox=%s): %v", claims.SandboxID, err)
+		event := newErrorEvent(http.StatusGatewayTimeout, "exec timed out: it reached the gateway's session time limit and was stopped", sandboxexec.ErrorCodeExecTimedOut)
+		return "timed_out", &event
 	case err != nil && execCtx.Err() != nil && timedCtx.Err() == nil:
 		// The watchdog ended the stream (revocation), not the client or the cap.
 		// Reported through the session vocabulary (result="revoked"), like the
@@ -354,8 +361,9 @@ func newExitEvent(code int) exitEvent {
 }
 
 // newErrorEvent carries one message under both keys and an HTTP-ish status
-// the CLI prints: 404 for a terminated target, 403 for revoked access, 503
-// when the target is not ready or the exec could not start.
+// the CLI prints: 404 for a terminated target, 403 for revoked access, 504
+// when the session cap stopped the exec, 503 when the target is not ready
+// or the exec could not start.
 func newErrorEvent(status int, msg, code string) errorEvent {
 	return sandboxexec.NewErrorEvent(status, msg, code)
 }
