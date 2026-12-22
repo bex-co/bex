@@ -1,0 +1,62 @@
+# w22 · m1208 — Render's sandbox run `session`: Render's SDK `spawn()` writes a command's stdin, signals it and reads its output and exit over a WebSocket on bex
+
+**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The mint answers `session` with `GET` and a `wss` uri, and its token opens only the session route | 45m | — |
+| [t002](t002.md) | The gateway runs a session's command with stdin attached and speaks Render's frames to bex-api | 2h | — |
+| [t003](t003.md) | bex-api's session redeem route upgrades with `render.sandbox-exec.v1`, starts the command from the `start` frame and relays the frames | 2h | t001, t002 |
+| [t004](t004.md) | A `signal` frame reaches the command's process group, and a signal death reads `exit_code: -1` with the signal's name | 1h30m | t003 |
+| [t005](t005.md) | ADR104, ADR018 and the SDK contract say `session` ships and `sync` stays refused | 40m | t004 |
+| [t006](t006.md) | On production: Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `spawn()` run against a bex sandbox | 1h | t005, t009 |
+| [t007](t007.md) | Render parity | 40m | t005 |
+| [t008](t008.md) | Simplify | 20m | t007 |
+| [t009](t009.md) | Test coverage | 1h | t007, t008 |
+| [t010](t010.md) | Closeout | 10m | t006, t009 |
+
+Total: **10 tasks, about 10h05m**. t001 to t004 ship together: a mint whose uri nothing serves, or a session whose `kill()` does nothing, must not reach production.
+
+## Definition of done
+
+1. **Mint.** `POST /v1/sandboxes/{id}/runs/session/token` answers 201 with `method: GET`, a `uri` of the form `wss://<public API host>/v1/sandboxes/{id}/runs/{executionId}/session`, the `executionId` and a single-use token that lives at most 60 s. `sync` keeps its named 400 and any other operation its bad request. A stream token presented at the session route, and a session token at the stream route, are refused with 403 before their nonce is spent.
+2. **Frames.** On a WebSocket opened at that uri with the subprotocol `render.sandbox-exec.v1` and the token as its Bearer, a `{"type":"start","command":…}` frame starts the command as `stream` starts one (the same wrapper, starting directory, log copy and command registry). The server answers `{"type":"started","execution_id":"exe-…"}`. Binary frames `0x00` + bytes reach the command's stdin byte for byte, and `{"type":"close_stdin"}` closes it. Its stdout and stderr arrive as binary frames `0x01` + bytes and `0x02` + bytes, byte for byte. Its end arrives as `{"type":"exit","exit_code":N}`, and a command that cannot run reads `{"type":"error","message":…}`.
+3. **Signals.** A `{"type":"signal","signal":…}` frame naming `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGKILL`, `SIGTERM`, `SIGUSR1` or `SIGUSR2` reaches the command's process group. A command a signal ended reads `{"type":"exit","exit_code":-1,"signal":"SIGTERM"}` (with that signal's name), and a command that runs `exit 143` reads `exit_code: 143` with no signal.
+4. **A dropped connection.** When the client goes before the command ends, the command keeps running, its later output is dropped, and its stdin closes one minute later (choice 1). `stop-sandbox-execution` ends it, and its execution record closes with its exit as a detached stream's does.
+5. **Refusals.** Before the upgrade, the session route answers with an HTTP status the SDKs read from the failed upgrade: the stream redeem's 401, 403, 409 and 410 for the token; 501 for a sandbox that cannot hold a session (choice 3), which the TypeScript SDK raises as `SandboxSessionUnsupportedError`; 400 for an upgrade that does not offer `render.sandbox-exec.v1`.
+6. **The record.** `GET /v1/sandboxes/{id}/execs/{execId}` reads `operation: session`, the `start` frame's command and, once it ended, its `exitCode`. GraphQL and MCP execution reads show the same.
+7. **Ledgers.** `session` is out of `notOfferedRunOperations` and out of the SDK contract's `notOffered` section. ADR104 gap 17 and the ADR018 row "Render sandbox run operations `sync` and `session`" say `session` ships and `sync` stays refused.
+8. **Tested.** `go test ./...` in `lego/backend` passes, and each of lines 1 to 5 has a test that fails without its change (each mutation recorded in t009).
+9. **Seen on production** (t006): unmodified TypeScript SDK 1.18.0 and Python SDK 1.17.0 `spawn()`, as the QA user in `bex-canary`.
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w22/057](../done/057.md) (found by [w22/053](../done/053.md) on 2026-12-10, parked until Render published the frame format, unblocked by `628e4c21f0` on 2026-12-22).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render's `connect-sandbox-run` documents `session`, and both hand-written Render SDKs now open one from `sandboxes.spawn()`. That is ADR104 gap 17's trigger ("a first-party Render client sends one").
+- **Expected outcome:** code written against Render's SDK `spawn()` runs unchanged on bex: it writes stdin, closes it, signals the command and reads its output and exit. A dropped connection leaves the command running, and `stop-sandbox-execution` ends it.
+- **Why now:** both SDKs released `spawn()` on 2026-12-22, so a bex user upgrading the SDK meets a 400 at the first `spawn()`. The Render parity task is included: the change adds a REST mint answer and a redeem route, the execution reads on GraphQL and MCP show the new operation, and the dashboard's execution card reads `operation`.
+
+## What triage found (2026-12-22, `/loopx w22`, at `12871a445a`)
+
+The note's premise holds:
+
+- `checkRunOperation` (`lego/backend/internal/sandbox/notoffered.go:52`) refuses `session` with 400 by name. `ConnectRun` (`connect.go:142`) answers `POST` (`:185`) and a `/stream` uri (`connectStreamURI`, `:191`) for every operation it admits. `verifyConnectToken` admits only `stream` tokens (`:232`).
+- The gateway's exec transport runs every command with no stdin: `Executor.Execute(execCtx, target, claims.Command, false, nil, nil, stdout, stderr)` (`lego/backend/internal/sshgateway/sandboxsse/sandboxsse.go:194`).
+- Two details of the note are stale. The pinned OpenAPI carries `session` already, since w2/m910 re-pinned, and `renderPathParameterEnumCompatibility` no longer exists, so no gate entry needs removing. The `enum ExecutionOperation session` row of `docs/render-artifacts/render-client-vocabulary.md` is gone too, removed by the same re-pin.
+
+**Render, re-read 2026-12-22:**
+
+- The frame format is the one [w22/057](../done/057.md) records. It comes from `typescript/src/sandboxes/process.ts` at `render-oss/sdk` tag `typescript/v1.18.0` and `python/render/sandbox/process.py` at `python/v1.17.0` (both tags at `af3a59589fad`, released 2026-12-22 00:54 UTC). `spawn()` mints with no body, so the token is unbound and the command arrives in the `start` frame. Both clients send the token as `Authorization: Bearer`, and the TypeScript client turns the `uri`'s `http` prefix into `ws`, which leaves a `wss` uri as it is.
+- Render's live OpenAPI (sha256 `a5782bb1d3b0…`, 279 operations) describes `session` with the text it had on 2026-12-09, including "its stdin closes immediately".
+- Render CLI v2.46.0 (2026-12-22) opens no session.
+
+## Choices this milestone makes, for the workers to confirm and report
+
+1. **After a dropped connection, stdin closes one minute later.** Render's two sources disagree. The live OpenAPI says "its stdin closes immediately", in text unchanged since 2026-12-09. Both SDKs' hand-written docstrings of 2026-12-22 say "stdin closes after one minute". w22/057 settled on the newest Render source. The timer lives in the gateway (t002). Report it in `decisions:`.
+2. **The uri is on bex's API host**, `wss://<BEX_API_PUBLIC_URL's host>/v1/sandboxes/{id}/runs/{executionId}/session`, as `stream`'s is. Render's example names a per-sandbox host. Clients follow the uri as given.
+3. **Which sandboxes answer 501.** Render answers 501 for a sandbox that started before sessions existed. On bex, every ordinary sandbox can hold a session, old or new. pods/exec carries stdin through the shell wrapper, and the exec helper hands `os.Stdin` to the command (`lego/backend/cmd/bex-exec/main.go:114`). The command registry lets a signal reach the command's process group. A sandbox whose commands keep no registry entry, such as an agent session's or one `idleTracked` leaves out, answers 501 instead (`StopExecution` refuses these at `executions.go:398`), because no signal could reach its command. Report it.
+4. **A frame bex does not know is ignored, and so is a signal outside the seven.** The SDKs ignore unknown server frames, and both refuse other signals before sending them. Render's server-side handling is unpublished. Report it.
+5. **A stdin frame over 1 MiB closes the connection with status 1009.** The SDKs keep each frame at most 256 KiB, "below the sandbox's 1 MiB limit". Report it.
+6. **What the execution record's `exitCode` holds after a signal death.** The `exit` frame reads -1 and the signal's name. Render's record for that case is unpublished. The record either keeps what a stream records today (the wrapper's 128+N) or follows the frame. t004 picks one, and the choice is reported.
