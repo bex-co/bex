@@ -24,6 +24,7 @@ import {
 } from "@/common/hooks/use-translations";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { autoDeployHintKey } from "@/features/services/lib/auto-deploy";
 import {
   buildFilterPatternError,
   relativePathError,
@@ -129,32 +130,6 @@ export interface BuildSectionProps {
   live?: boolean;
 }
 
-/**
- * The translation key for the Auto-Deploy row's source line, chosen by the
- * server's per-repo push-deliverability answer — the same predicate a deploy
- * trigger applies (lego/backend/internal/apps/pushdelivery.go). It replaces a
- * `connection.connected && /github\.com/` heuristic that promised "via the
- * GitHub app" for any github.com URL whenever the workspace had a connection at
- * all, including repos the installation does not grant, where GitHub never
- * sends a push event and no deploy ever fires (w6/m99).
- *
- * Everything else — `unknown` (GitHub unreachable), `none`, and the not-yet-
- * loaded first render — states the uncertainty rather than asserting a
- * mechanism in whichever direction happens to be wrong.
- */
-function autoDeployHintKey(pushDeliveryMethod: string | null) {
-  switch (pushDeliveryMethod) {
-    case "github_app":
-      return "services.autoDeployViaGitHub" as const;
-    case "manual_webhook":
-      return "services.autoDeployViaWebhook" as const;
-    case "unavailable":
-      return "services.autoDeployUnavailable" as const;
-    default:
-      return "services.autoDeployDeliveryUnknown" as const;
-  }
-}
-
 export interface AutoDeployFieldRowProps {
   serviceId: string;
   /** spec.autoDeploy — whether pushes or Build Source builds auto-deploy. */
@@ -168,6 +143,8 @@ export interface AutoDeployFieldRowProps {
    * that source (On / Off, with no GitHub checksPass option; ADR097).
    */
   buildSourceBacked?: boolean;
+  /** True for cron_job, whose hint names Manual Build, not the Deploy Hook. */
+  cron?: boolean;
 }
 
 /**
@@ -181,6 +158,7 @@ export function AutoDeployFieldRow({
   autoDeployTrigger,
   pushDeliveryMethod = null,
   buildSourceBacked = false,
+  cron = false,
 }: AutoDeployFieldRowProps) {
   const { t } = useTranslations();
   const { denied: createDisabled, reason: createReason } =
@@ -203,7 +181,7 @@ export function AutoDeployFieldRow({
   );
   const hint = buildSourceBacked
     ? t("services.createBuildSourceAutoDeployHint")
-    : t(autoDeployHintKey(pushDeliveryMethod));
+    : t(autoDeployHintKey(pushDeliveryMethod, cron));
   const value = buildSourceBacked
     ? autoDeploy
       ? "commit"

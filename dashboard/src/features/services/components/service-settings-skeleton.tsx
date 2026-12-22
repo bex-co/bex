@@ -45,6 +45,7 @@ import { ComputePlanSectionSkeleton } from "@/features/services/components/compu
 import { FreeUsageNoticeSkeleton } from "@/features/services/components/free-service-notices";
 import { PaidOnlyFooterSkeleton } from "@/features/services/components/paid-only-section";
 import { EdgeCachingFileTypesHelp } from "@/features/services/components/edge-caching-copy";
+import { autoDeployHintKey } from "@/features/services/lib/auto-deploy";
 import {
   commandPromptPrefix,
   rootDirPrefix,
@@ -137,19 +138,6 @@ const DEPLOY_COMMAND_COPY = {
     hint: "services.deployCommandHint",
   },
 } as const;
-
-function autoDeployHintKey(pushDeliveryMethod: string | null | undefined) {
-  switch (pushDeliveryMethod) {
-    case "github_app":
-      return "services.autoDeployViaGitHub" as const;
-    case "manual_webhook":
-      return "services.autoDeployViaWebhook" as const;
-    case "unavailable":
-      return "services.autoDeployUnavailable" as const;
-    default:
-      return "services.autoDeployDeliveryUnknown" as const;
-  }
-}
 
 function autoDeployOptionKey(service: SettingsSkeletonService) {
   const value =
@@ -574,7 +562,10 @@ function AutoDeployRowSkeleton({
       hint={t(
         buildSource
           ? "services.createBuildSourceAutoDeployHint"
-          : autoDeployHintKey(service.pushDeliveryMethod),
+          : autoDeployHintKey(
+              service.pushDeliveryMethod,
+              isCronType(service.type),
+            ),
       )}
       selectLabel={t(
         buildSource

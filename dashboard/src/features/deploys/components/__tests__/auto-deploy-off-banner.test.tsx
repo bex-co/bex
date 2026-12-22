@@ -239,6 +239,29 @@ describe("deploys manual-only banner (w10/m375, w35/m1083)", () => {
       }
     },
   );
+
+  // w3-routine/264: a cron job has no Deploy Hook, so its banner names the
+  // Manual Build button beside its deploy search.
+  it.each([
+    ["cron_job", false, "Manual Build", "Deploy Hook"],
+    ["cron_job", true, "Manual Build", "Deploy Hook"],
+    ["web_service", false, "Deploy Hook", "Manual Build"],
+    ["web_service", true, "Deploy Hook", "Manual Build"],
+  ])(
+    "names the control a %s has (pending: %s)",
+    async (type, pending, named, absent) => {
+      Object.assign(serverState, {
+        type,
+        repo: "https://github.com/someone-else/side-project",
+        autoDeploy: false,
+        pushDeliveryMethod: "unavailable",
+      });
+      renderAt("/services/web/deploys", pending);
+      const banner = await screen.findByTestId("auto-deploy-off-banner");
+      expect(banner).toHaveTextContent(named);
+      expect(banner).not.toHaveTextContent(absent);
+    },
+  );
 });
 
 // w9/m621: Render's role table gives the Billing role no "View service

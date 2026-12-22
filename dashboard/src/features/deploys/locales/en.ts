@@ -432,6 +432,12 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploys page banner body for a repo whose pushes can't reach bex: no Auto-Deploy setting can turn deploys on push on (Render: a public Git URL must be deployed manually)",
   },
+  "deploys.deploysManualBodyCron": {
+    message:
+      "bex doesn't receive this repo's pushes, so they don't deploy this cron job. Deploy it with Manual Build, or connect the repo through the GitHub app.",
+    description:
+      "deploys.deploysManualBody for a cron job, which has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on the same page (w3-routine/264)",
+  },
   "deploys.columnDeploy": {
     message: "Deploy",
     description:

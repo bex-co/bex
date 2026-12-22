@@ -3964,6 +3964,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: source indicator when no push can reach bex for this repo — the GitHub App does not cover it and this install rejects the shared manual webhook key (pushDeliveryMethod unavailable, w4/483)",
   },
+  "services.autoDeployUnavailableCron": {
+    message:
+      "Автодеплой не может работать для этого репозитория: GitHub не отправляет bex свои push-события. Подключите репозиторий через приложение GitHub или выполните деплой кнопкой «Ручная сборка» на странице «Деплои».",
+    description:
+      "services.autoDeployUnavailable for a cron job, whose Settings has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on its Deploys page (w3-routine/264)",
+  },
   "services.autoDeployDeliveryUnknown": {
     message:
       "Проверяем, как push в отслеживаемую ветку доходит до bex… Если это не заканчивается, GitHub недоступен, и способ доставки не удаётся подтвердить.",

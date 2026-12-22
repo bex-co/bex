@@ -34,7 +34,9 @@ export function DeployHistorySkeleton() {
       manualBuild={cron && Boolean(service?.repo)}
       manualDeploy={cron && Boolean(service?.buildSourceId)}
       banner={
-        showsManualOnlyBanner(service) ? <AutoDeployOffBanner /> : undefined
+        showsManualOnlyBanner(service) ? (
+          <AutoDeployOffBanner cron={cron} />
+        ) : undefined
       }
     />
   );

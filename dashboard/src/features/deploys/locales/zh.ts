@@ -425,6 +425,12 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploys page banner body for a repo whose pushes can't reach bex: no Auto-Deploy setting can turn deploys on push on (Render: a public Git URL must be deployed manually)",
   },
+  "deploys.deploysManualBodyCron": {
+    message:
+      "bex 收不到此仓库的推送，推送不会部署此定时任务。请使用“手动构建”进行部署，也可以通过 GitHub 应用连接此仓库。",
+    description:
+      "deploys.deploysManualBody for a cron job, which has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on the same page (w3-routine/264)",
+  },
   "deploys.columnDeploy": {
     message: "部署",
     description:

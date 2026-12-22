@@ -12,16 +12,23 @@ import { useTranslations } from "@/common/hooks/use-translations";
  * whose pushes can't reach bex (`pushDeliveryMethod: "unavailable"`), deploys
  * are manual, as Render's are for a public Git URL, and no Auto-Deploy setting
  * can change that, so none is linked. Services whose owner turned Auto-Deploy
- * Off show no Deploys banner, matching Render's Deploys page (`HW`).
+ * Off show no Deploys banner, matching Render's Deploys page (`HW`). A cron job
+ * has no Deploy Hook, so its text names Manual Build (w3-routine/264).
  */
-export function AutoDeployOffBanner() {
+export function AutoDeployOffBanner({ cron }: { cron: boolean }) {
   const { t } = useTranslations();
   return (
     <Alert data-testid="auto-deploy-off-banner">
       <CirclePause aria-hidden="true" />
       <AlertTitle>{t("deploys.deploysManualTitle")}</AlertTitle>
       <AlertDescription>
-        <p>{t("deploys.deploysManualBody")}</p>
+        <p>
+          {t(
+            cron
+              ? "deploys.deploysManualBodyCron"
+              : "deploys.deploysManualBody",
+          )}
+        </p>
       </AlertDescription>
     </Alert>
   );

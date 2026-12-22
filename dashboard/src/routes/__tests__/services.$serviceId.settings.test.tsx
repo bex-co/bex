@@ -2240,6 +2240,43 @@ describe("ServiceSettingsPage", () => {
     expect(buildRegion).not.toHaveTextContent("Dockerfile Path");
   });
 
+  // w3-routine/264: a cron job's Settings has no Deploy Hook, so its help for a
+  // repo whose pushes can't reach bex names the Deploys page's Manual Build.
+  it.each([
+    [
+      "cron_job",
+      "or deploy with Manual Build on the Deploys page.",
+      "Deploy Hook",
+    ],
+    ["web_service", "or trigger deploys with the Deploy Hook.", "Manual Build"],
+  ])(
+    "tells a %s on an unreachable repo to use a control it has, in the page and its loading frame",
+    async (type, remedy, absent) => {
+      const service = svc({
+        type,
+        repo: "https://github.com/acme/reports",
+        branch: "main",
+        runtime: "node",
+        builder: "native",
+        schedule: type === "cron_job" ? "*/15 * * * *" : null,
+        autoDeploy: true,
+        autoDeployTrigger: "commit",
+        pushDeliveryMethod: "unavailable",
+      });
+      serverState.service = service;
+      const page = renderSettings();
+      const hint = await screen.findByText(/^Auto-deploy can't run/);
+      expect(hint).toHaveTextContent(remedy);
+      expect(hint).not.toHaveTextContent(absent);
+      page.unmount();
+
+      render(<ServiceSettingsSkeleton service={service} />);
+      const reserved = screen.getByText(/^Auto-deploy can't run/);
+      expect(reserved).toHaveTextContent(remedy);
+      expect(reserved).not.toHaveTextContent(absent);
+    },
+  );
+
   it("exposes editable On/Off Auto-Deploy in Deploy for a Build-Source-linked cron job without repo Build fields (w22/m849)", async () => {
     const user = userEvent.setup();
     linkedSourceState.source = {

@@ -3923,6 +3923,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: source indicator when no push can reach bex for this repo — the GitHub App does not cover it and this install rejects the shared manual webhook key (pushDeliveryMethod unavailable, w4/483)",
   },
+  "services.autoDeployUnavailableCron": {
+    message:
+      "このリポジトリでは自動デプロイを実行できません。GitHub が push を bex に送信していません。GitHub アプリでリポジトリを連携するか、「デプロイ」ページの「手動ビルド」でデプロイしてください。",
+    description:
+      "services.autoDeployUnavailable for a cron job, whose Settings has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on its Deploys page (w3-routine/264)",
+  },
   "services.autoDeployDeliveryUnknown": {
     message:
       "追跡中のブランチへの push が bex にどう届くかを確認しています…。この状態が続く場合は、GitHub に接続できず、配信方法を確認できません。",

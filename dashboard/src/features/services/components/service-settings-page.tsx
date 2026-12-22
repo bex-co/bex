@@ -252,6 +252,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             autoDeploy={service.autoDeploy ?? false}
             autoDeployTrigger={service.autoDeployTrigger}
             pushDeliveryMethod={service.pushDeliveryMethod}
+            cron={cron}
           />
         ) : service.buildSourceId ? (
           <AutoDeployFieldRow

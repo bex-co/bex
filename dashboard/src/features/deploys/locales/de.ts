@@ -434,6 +434,12 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploys page banner body for a repo whose pushes can't reach bex: no Auto-Deploy setting can turn deploys on push on (Render: a public Git URL must be deployed manually)",
   },
+  "deploys.deploysManualBodyCron": {
+    message:
+      "bex empfängt die Pushes dieses Repositorys nicht, daher deployen sie diesen Cron Job nicht. Deploye ihn mit „Manueller Build“ oder verbinde das Repository über die GitHub-App.",
+    description:
+      "deploys.deploysManualBody for a cron job, which has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on the same page (w3-routine/264)",
+  },
   "deploys.columnDeploy": {
     message: "Deployment",
     description:

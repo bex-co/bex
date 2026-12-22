@@ -3898,6 +3898,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: source indicator when no push can reach bex for this repo — the GitHub App does not cover it and this install rejects the shared manual webhook key (pushDeliveryMethod unavailable, w4/483)",
   },
+  "services.autoDeployUnavailableCron": {
+    message:
+      "이 저장소에서는 자동 배포를 실행할 수 없습니다. GitHub가 bex로 push 이벤트를 보내지 않습니다. GitHub 앱을 통해 저장소를 연결하거나 배포 페이지의 '수동 빌드'로 배포하세요.",
+    description:
+      "services.autoDeployUnavailable for a cron job, whose Settings has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on its Deploys page (w3-routine/264)",
+  },
   "services.autoDeployDeliveryUnknown": {
     message:
       "추적 중인 브랜치에 대한 push가 bex에 전달되는 방식을 확인하는 중… 이 상태가 계속되면 GitHub에 연결할 수 없어 전달 방식을 확인할 수 없는 것입니다.",

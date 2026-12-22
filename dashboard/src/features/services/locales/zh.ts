@@ -3816,6 +3816,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: source indicator when no push can reach bex for this repo — the GitHub App does not cover it and this install rejects the shared manual webhook key (pushDeliveryMethod unavailable, w4/483)",
   },
+  "services.autoDeployUnavailableCron": {
+    message:
+      "此仓库无法自动部署：GitHub 不会把推送发给 bex。请通过 GitHub 应用连接该仓库，或在“部署”页面使用“手动构建”进行部署。",
+    description:
+      "services.autoDeployUnavailable for a cron job, whose Settings has no Deploy Hook: names the Manual Build button (deploys.manualBuild) on its Deploys page (w3-routine/264)",
+  },
   "services.autoDeployDeliveryUnknown": {
     message:
       "正在检查推送如何送达 bex… 若持续如此，则表示无法连接 GitHub，暂时无法确认送达方式。",
