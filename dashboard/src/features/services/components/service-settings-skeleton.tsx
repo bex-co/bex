@@ -68,13 +68,11 @@ import {
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
 import { PublishDirectoryHint } from "@/features/services/components/publish-directory-hint";
-import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
 import { platformLocked } from "@/features/services/lib/status";
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
   maintenanceModeEligible,
-  noPermissionCardTitleKey,
   type ServiceSettingsSectionId,
   type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
@@ -1461,16 +1459,6 @@ export function SettingsSectionSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { type } = service;
-  const { t } = useTranslations();
-  // Render's no-permission card for a member whose role is known to lack
-  // can_create, where the page draws it (w1/m1200, w1/293).
-  const settingsDenied = useSettingsDenied();
-  const noPermissionTitleKey = settingsDenied.denied
-    ? noPermissionCardTitleKey(section, service)
-    : null;
-  if (noPermissionTitleKey) {
-    return <SettingsNoPermissionCard title={t(noPermissionTitleKey)} />;
-  }
   switch (section) {
     case "general":
       return <GeneralCardSkeleton service={service} />;

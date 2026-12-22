@@ -29,9 +29,12 @@ const DOCUMENTS: Record<ProjectionField, DocumentNode> = {
 };
 
 /**
- * An uncached read of `field`'s decisions for `resourceId` in the selected
- * workspace, or undefined when the response carries no decision list. Every
- * failure rejects: callers read both as "couldn't check".
+ * A read of `field`'s decisions for `resourceId` in the selected workspace,
+ * always from the server, or undefined when the response carries no decision
+ * list. Every failure rejects: callers read both as "couldn't check". A
+ * service's answer is also left in the Apollo cache, where its Settings page
+ * and loading frame learn which sections to draw as Render's no-permission
+ * card before their own read answers (w1/302); nothing is enabled from there.
  */
 export async function queryProjection(
   client: Pick<ApolloClient, "query">,
@@ -46,7 +49,7 @@ export async function queryProjection(
       field === "deployActions"
         ? { serviceId: resourceId, ownerId: workspaceId }
         : { id: resourceId, ownerId: workspaceId },
-    fetchPolicy: "no-cache",
+    fetchPolicy: field === "serverActions" ? "network-only" : "no-cache",
     errorPolicy: "none",
     context: { fetchOptions: { signal }, queryDeduplication: false },
   });

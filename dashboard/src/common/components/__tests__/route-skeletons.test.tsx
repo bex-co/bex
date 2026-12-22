@@ -68,6 +68,12 @@ import { Route as KeyValueCreateRoute } from "@/routes/new.redis";
 
 // The Settings frame's Team row reads the root route's session (w7/095), and
 // several frames here render without a router.
+// The Settings frame reads the service's cached action decisions through
+// Apollo, which these tests do not render; services.$serviceId.settings.test.tsx
+// covers the no-permission cards.
+vi.mock("@/features/services/hooks/use-no-permission-card", () => ({
+  useNoPermissionCard: () => () => null,
+}));
 vi.mock("@/common/hooks/use-root-context", () => ({
   useRootContext: () => ({ session: null }),
 }));

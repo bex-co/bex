@@ -34,7 +34,8 @@ import { DeleteOrSuspendSection } from "@/features/services/components/delete-or
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { PublishDirectoryRow } from "@/features/services/components/static-site-section";
 import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
-import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
+import { useNoPermissionCard } from "@/features/services/hooks/use-no-permission-card";
+import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
 import { useOwnerNotificationSettings } from "@/features/notifications/hooks/use-owner-notification-settings";
 import { ServiceNotificationsRow } from "@/features/services/components/service-notifications-row";
@@ -56,7 +57,6 @@ import {
 import {
   hasRegistryCredentialRow,
   logStreamPlan,
-  noPermissionCardTitleKey,
   serviceSettingsSections,
   SETTINGS_ROW_ANCHORS,
   type ServiceSettingsSectionId,
@@ -113,10 +113,13 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   const imageSource = service
     ? isImageSettingsSource(service, service.type)
     : false;
-  // A member whose role may not change settings sees Render's card in place
-  // of some sections (w1/m1200, w1/293); while the role is checked, their rows
-  // are drawn held, as before.
-  const settingsDenied = useSettingsDenied();
+  // Render's card stands in for some sections: for a member whose role may not
+  // change settings (w1/m1200, w1/293), and for a Developer in a protected
+  // environment (w1/302). Until a refusal is known, the rows are drawn held.
+  const noPermissionCard = useNoPermissionCard(service, {
+    ownerId,
+    actions: useServerActions(service?.id ?? null),
+  });
   // Log Stream's place is known once the shell knows the plan or the
   // eligibility read answers; a hash scrolled to before that would be pushed
   // down when the section appears (a direct load, w1/m1200).
@@ -148,18 +151,8 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   // A section's content. The list holds the sections that read the loaded
   // service only once it has loaded; the guards narrow its type.
   function renderSection(id: ServiceSettingsSectionId): ReactNode {
-    const noPermissionTitleKey =
-      service && settingsDenied.denied
-        ? noPermissionCardTitleKey(id, service)
-        : null;
-    if (noPermissionTitleKey) {
-      return (
-        <SettingsNoPermissionCard
-          title={t(noPermissionTitleKey)}
-          reason={settingsDenied.reason}
-        />
-      );
-    }
+    const noPermission = noPermissionCard(id);
+    if (noPermission) return <SettingsNoPermissionCard {...noPermission} />;
     switch (id) {
       case "general":
         return (

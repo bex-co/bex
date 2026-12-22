@@ -19,6 +19,7 @@ import {
 import { GraphQLError } from "graphql";
 import { Observable } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ServerActionsDocument } from "@/graphql/definitions";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
   useAdminOnlyProjection,
@@ -228,6 +229,23 @@ describe("resource action projection freshness", () => {
         variables: { serviceId: "srv-first", ownerId: "tea-first" },
       },
     ]);
+  });
+  // The Settings frame draws its no-permission cards from it (w1/302).
+  it("asks the server each time and leaves a service's answer in the cache", async () => {
+    const read = () =>
+      client.cache.readQuery({
+        query: ServerActionsDocument,
+        variables: { id: "srv-first", ownerId: "tea-first" },
+      });
+    for (const asked of [1, 2]) {
+      const hook = renderHook(() => useServerActions("srv-first"), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+      expect(requests).toHaveLength(asked);
+      expect(read()).toEqual(response("serverActions").data);
+      hook.unmount();
+    }
   });
   it("preserves receipt time on rerender and refreshes after a shared capability receipt", async () => {
     const { result, rerender } = renderHook(

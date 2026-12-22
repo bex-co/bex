@@ -6,6 +6,7 @@ import {
   publiclyRoutable,
 } from "@/features/services/lib/service-type";
 import { isImageSettingsSource } from "@/features/services/lib/settings-source";
+import type { ResourceActionId } from "@/features/capabilities/lib/resource-actions";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 
 /** A section of a service's Settings page, named by its anchor id. */
@@ -177,6 +178,18 @@ export function noPermissionCardTitleKey(
       return null;
   }
 }
+
+/**
+ * The action that decides a section's no-permission card for this one service,
+ * beside the member's role: Render reads each from the service's own
+ * permission, and a protected environment keeps both to Admins (w1/302).
+ */
+export const NO_PERMISSION_CARD_ACTIONS: Readonly<
+  Partial<Record<ServiceSettingsSectionId, ResourceActionId>>
+> = {
+  networking: "update_ip_allow_list",
+  maintenance: "toggle_maintenance_mode",
+};
 
 /**
  * Whether a saved plan allows maintenance mode: bex-api refuses it for tier ""

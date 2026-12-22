@@ -312,6 +312,8 @@ import {
   SettingsSectionSkeleton,
   type SettingsSkeletonService,
 } from "@/features/services/components/service-settings-skeleton";
+import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { useNoPermissionCard } from "@/features/services/hooks/use-no-permission-card";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { useServer } from "@/features/services/hooks/use-server";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
@@ -3830,6 +3832,8 @@ export function ServiceSettingsSkeleton({
   const sections = serviceSettingsSections(shape, {
     logStream: logStreamPlan(plan),
   });
+  // Render's no-permission card, where the page draws it (w1/m1200, w1/302).
+  const noPermissionCard = useNoPermissionCard(shape);
 
   return (
     <PendingFrame
@@ -3840,11 +3844,18 @@ export function ServiceSettingsSkeleton({
     >
       <ResponsiveSectionNavigationSkeleton count={sections.length} />
       <div className={SECTIONED_BODY_CLASS}>
-        {sections.map((section) => (
-          <Region key={section} name={section}>
-            <SettingsSectionSkeleton section={section} service={shape} />
-          </Region>
-        ))}
+        {sections.map((section) => {
+          const noPermission = noPermissionCard(section);
+          return (
+            <Region key={section} name={section}>
+              {noPermission ? (
+                <SettingsNoPermissionCard title={noPermission.title} />
+              ) : (
+                <SettingsSectionSkeleton section={section} service={shape} />
+              )}
+            </Region>
+          );
+        })}
       </div>
     </PendingFrame>
   );

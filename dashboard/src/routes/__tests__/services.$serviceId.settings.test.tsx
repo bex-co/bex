@@ -10,6 +10,7 @@ import {
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
+import { InMemoryCache } from "@apollo/client";
 import { print, type DocumentNode } from "graphql";
 import { ServiceSettingsPage } from "@/features/services/components/service-settings-page";
 import { ServiceSettingsSkeleton } from "@/common/components/route-skeletons";
@@ -19,6 +20,8 @@ import type { UseServerResult } from "@/features/services/hooks/use-server";
 import * as definitions from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
+import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 
 // The Settings page is a client of useServer plus each section's own data
 // hooks (CustomDomainsSection/InstanceTypeRow/...); mock all of them
@@ -46,11 +49,26 @@ vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => serverState,
 }));
 
+// The service's live action decisions: allowed unless a test sets its own.
+const actionsState = vi.hoisted(() => ({
+  current: null as ResourceActionsState | null,
+}));
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
   const { mockAllowedResourceActions } =
     await import("@/test/mocks/resource-actions");
-  return mockAllowedResourceActions("app");
+  const allowed = mockAllowedResourceActions("app");
+  const useServerActions = () =>
+    actionsState.current ?? allowed.useServerActions();
+  return {
+    ...allowed,
+    useServerActions,
+    useAdminOnlyProjection: useServerActions,
+  };
 });
+// The Apollo cache the frame and a page still checking read decisions from.
+const apolloCache = vi.hoisted(() => ({
+  current: null as InMemoryCache | null,
+}));
 
 // The workspace's plan: Hobby unless a test moves it (w1/m1125).
 const workspacePlan = vi.hoisted(() => ({ plan: "hobby" as string }));
@@ -79,6 +97,7 @@ vi.mock("@apollo/client/react", async (importOriginal) => {
   return {
     ...actual,
     useApolloClient: () => ({
+      cache: apolloCache.current,
       query: vi.fn().mockResolvedValue({
         data: {
           serverActions: [
@@ -563,6 +582,8 @@ async function loadAtHash(hash: string, service: ServiceView) {
 }
 
 beforeEach(() => {
+  actionsState.current = null;
+  apolloCache.current = new InMemoryCache();
   workspacePlan.plan = "hobby";
   linkedSourceState.source = null;
   serverState.service = null;
@@ -929,6 +950,111 @@ describe("a member without permission to change settings", () => {
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
     const admin = render(<ServiceSettingsSkeleton service={service} />);
     expect(reasons(admin.container, "data-skeleton-region")).toEqual([]);
+  });
+});
+
+// Render reads Networking's and Maintenance Mode's card from the service's own
+// permission, which a protected environment keeps to Admins (w1/302).
+describe("a Developer in a protected environment", () => {
+  const ADMIN_ONLY = "This action is limited to admins.";
+  const rows = (outcome: string) =>
+    ["update_ip_allow_list", "toggle_maintenance_mode"].map((action) => ({
+      __typename: "ActionDecision" as const,
+      action,
+      outcome,
+      reason:
+        outcome === "denied"
+          ? "protected_environment_admin_required"
+          : outcome === "unavailable"
+            ? "authz_unavailable"
+            : null,
+      precondition: null,
+    }));
+  const refresh = async () => undefined;
+  const answered = (outcome: string): ResourceActionsState => ({
+    status: "ready",
+    snapshot: toResourceSnapshot("tea-test", "app", rows(outcome)),
+    refresh,
+  });
+  // What the route's loader, or the service header's check, left behind.
+  const remember = (outcome: string) =>
+    apolloCache.current!.writeQuery({
+      query: definitions.ServerActionsDocument,
+      variables: { id: "app", ownerId: "tea-test" },
+      data: { serverActions: rows(outcome) },
+    });
+  const cardIds = (root: ParentNode, attribute: string) =>
+    [...root.querySelectorAll('[data-slot="settings-no-permission"]')].map(
+      (card) => card.closest(`[${attribute}]`)!.getAttribute(attribute),
+    );
+  async function pageCards() {
+    await sectionHrefs();
+    return cardIds(document, "id");
+  }
+
+  beforeEach(() => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
+    serverState.service = svc({ plan: "starter" });
+  });
+
+  it("sees the card, with the admin-only reason, for Networking and Maintenance Mode alone", async () => {
+    actionsState.current = answered("denied");
+    renderSettings();
+    expect(await pageCards()).toEqual(["networking", "maintenance"]);
+    for (const [id, title] of [
+      ["networking", "Networking"],
+      ["maintenance", "Maintenance Mode"],
+    ]) {
+      const section = within(document.getElementById(id)!);
+      expect(section.getByRole("heading")).toHaveTextContent(title);
+      expect(section.getByRole("img", { name: ADMIN_ONLY })).toBeVisible();
+      expect(section.queryByRole("switch")).toBeNull();
+    }
+  });
+
+  it("keeps a Free service's Maintenance Mode paid-only", async () => {
+    serverState.service = svc({ plan: "free" });
+    actionsState.current = answered("denied");
+    renderSettings();
+    expect(await pageCards()).toEqual(["networking"]);
+  });
+
+  it("draws the card in the frame and the first paint from the answer already read", async () => {
+    remember("denied");
+    const frame = render(
+      <ServiceSettingsSkeleton service={serverState.service!} />,
+    );
+    expect(cardIds(frame.container, "data-skeleton-region")).toEqual([
+      "networking",
+      "maintenance",
+    ]);
+    frame.unmount();
+
+    actionsState.current = { status: "checking", refresh };
+    renderSettings();
+    expect(await pageCards()).toEqual(["networking", "maintenance"]);
+  });
+
+  it.each<[string, ResourceActionsState, string | null]>([
+    ["the action is allowed", answered("allowed"), null],
+    [
+      "the live answer allows what an older one refused",
+      answered("allowed"),
+      "denied",
+    ],
+    ["the decision could not be made", answered("unavailable"), null],
+    ["nothing has answered yet", { status: "checking", refresh }, null],
+    ["the check failed", { status: "unavailable", refresh }, "denied"],
+  ])("draws the rows while %s", async (_, state, cached) => {
+    if (cached) remember(cached);
+    actionsState.current = state;
+    renderSettings();
+    expect(await pageCards()).toEqual([]);
+    expect(
+      screen.getByRole("switch", { name: "Toggle maintenance mode" }),
+    ).toBeInTheDocument();
   });
 });
 
