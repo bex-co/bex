@@ -35,7 +35,10 @@ func TestAgentAutomationAppCleanupAndMigrationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.DeleteTenant(ctx, tenant.ID) })
-	app := AutomationApp{Subject: "app-member", ClientID: "app-cleanup", AuthorizedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	// Authorized a second before the marker is bumped: the marker is Postgres's
+	// clock_timestamp(), and a Docker VM's clock can trail the host's by
+	// milliseconds, which made a host time.Now() read as after the revocation.
+	app := AutomationApp{Subject: "app-member", ClientID: "app-cleanup", AuthorizedAt: time.Now().Add(-time.Second).UTC().Truncate(time.Microsecond)}
 	a, err := s.CreateAgentAutomation(ctx, AgentAutomation{ID: ids.New(ids.AgentAutomation), WorkspaceID: tenant.ID,
 		Name: "nightly", Enabled: true, CreatedBy: "someone-else", App: &app})
 	if err != nil || a.App == nil || a.App.Subject != app.Subject || a.App.ClientID != app.ClientID || !a.App.AuthorizedAt.Equal(app.AuthorizedAt) {
