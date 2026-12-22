@@ -2832,33 +2832,55 @@ describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", (
     ).toHaveAttribute("href", "/services/app/deploys/dep-newer01");
   });
 
-  // A build carries its deploy's cancel reason beside its own code.
-  it.each([
-    ["canceled", "Canceled when dep-newer01 started"],
-    ["succeeded", "Superseded by dep-newer01"],
-  ])("words a %s build's superseded deploy once", async (status, sentence) => {
+  // Every step carries its deploy's cancel reason, and only a step that was
+  // canceled itself says so (w3-routine/269).
+  const SUPERSEDED_STEP = {
+    deployId: "dep-sup",
+    cancelReason: "Superseded by dep-newer01",
+    cancelReasonTemplate: {
+      code: "superseded_by",
+      params: [{ name: "deploy", value: "dep-newer01" }],
+      remainder: "",
+      parts: [],
+    },
+  };
+
+  it("words a canceled build's superseded deploy once", async () => {
     feed(
       row("build", "build_ended", 10, {
-        deployId: "dep-sup",
-        status,
-        cancelReason: "Superseded by dep-newer01",
-        cancelReasonTemplate: {
-          code: "superseded_by",
-          params: [{ name: "deploy", value: "dep-newer01" }],
-          remainder: "",
-          parts: [],
-        },
-        reasonCode: status === "canceled" ? "superseded" : "",
+        ...SUPERSEDED_STEP,
+        status: "canceled",
+        reasonCode: "superseded",
       }),
     );
 
     expect(
       await screen.findByText(
-        (_text, el) => el?.tagName === "P" && el.textContent === sentence,
+        (_text, el) =>
+          el?.tagName === "P" &&
+          el.textContent === "Canceled when dep-newer01 started",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(SUPERSEDED_COPY)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["build_started", "", "Build started"],
+    ["build_ended", "succeeded", "Build ended"],
+    ["pre_deploy_started", "", "Pre-deploy started"],
+  ])(
+    "says nothing of the cancel on a %s row that was not canceled (%s)",
+    async (type, status, title) => {
+      const { container } = feed(
+        row("step", type, 10, { ...SUPERSEDED_STEP, status, reasonCode: "" }),
+      );
+
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      expect(container).not.toHaveTextContent(
+        /superseded|canceled|dep-newer01/i,
+      );
+    },
+  );
 
   it("keeps the superseded sentence on a build with no cancel reason", async () => {
     feed(

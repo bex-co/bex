@@ -752,8 +752,9 @@ function EventRow({
           template={toDeployReasonTemplate(details?.failureReasonTemplate)}
         />
         {/* Who or what canceled it, in the Deploys rows' words
-            (w3-routine/266). A step that was not canceled itself ("Build
-            started") carries its deploy's reason too, and keeps it plain. */}
+            (w3-routine/266). A row that was not canceled itself ("Build
+            started") carries its deploy's reason too, and says nothing of it
+            (w3-routine/269). */}
         {canceled ? (
           <DeployCancelText
             serviceId={serviceId}
@@ -763,13 +764,7 @@ function EventRow({
             reason={details?.cancelReason ?? ""}
             template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
           />
-        ) : (
-          <DeployFailureReason
-            reason={details?.cancelReason}
-            template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
-            tone="neutral"
-          />
-        )}
+        ) : null}
         {/* w4/m112: the same stall_reason column the deploy detail page
             reads, so the feed and that page cannot disagree about why an
             open rollout is stuck. deploy_started rows only — the server
