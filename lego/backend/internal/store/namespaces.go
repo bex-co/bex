@@ -1238,7 +1238,7 @@ func postgresReplicationNetworkPolicy(namespace string) *networkingv1.NetworkPol
 
 // isolatedEnvironmentLabel marks an environment boundary policy with its
 // environment id; applyIsolationOrdered prunes those last.
-const isolatedEnvironmentLabel = "app.bex.co/isolated-environment"
+const isolatedEnvironmentLabel = appv1alpha1.LabelIsolatedEnvironment
 
 // isBoundary reports whether np is an environment boundary, which only
 // applyIsolationOrdered prunes.

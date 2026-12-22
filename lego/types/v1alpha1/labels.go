@@ -64,6 +64,11 @@ const (
 	// LabelEnvironment above (unconditional membership), this label's mere
 	// PRESENCE is itself the signal, not just its value.
 	LabelNetworkIsolation = "app.bex.co/network-isolation"
+	// LabelIsolatedEnvironment marks the NetworkPolicy bex-api keeps around an
+	// isolated environment (isolate-<env>) with that environment's id. The
+	// policy exists exactly while the environment is isolated, so it tells the
+	// operator which environments are, whatever its resources carry.
+	LabelIsolatedEnvironment = "app.bex.co/isolated-environment"
 	// AnnotationRegion records, on an App, Database or KeyValue CR, the
 	// Render region it reads back (bex-api's resourcemeta.StampRegion: the
 	// region its create named, else frankfurt since w10/m1020; a resource

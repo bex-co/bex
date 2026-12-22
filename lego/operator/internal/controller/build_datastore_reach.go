@@ -315,14 +315,14 @@ func buildServicePorts() []networkingv1.NetworkPolicyPort {
 // static sites and free web services receive none, as on Render. A static
 // site's own build gets none either: Render's static sites are not on the
 // private network. Nor is a service in an isolated environment app is not in.
-func buildReachServices(app *appv1alpha1.App, siblings []appv1alpha1.App) []string {
+func buildReachServices(app *appv1alpha1.App, siblings []appv1alpha1.App, isolated []string) []string {
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
 		return nil
 	}
 	var names []string
 	for i := range siblings {
 		a := &siblings[i]
-		if a.DeletionTimestamp.IsZero() && a.Spec.ReceivesPrivateTraffic() && foreignIsolation(app, a) == "" {
+		if a.DeletionTimestamp.IsZero() && a.Spec.ReceivesPrivateTraffic() && foreignIsolation(app, a, isolated) == "" {
 			names = append(names, a.Name)
 		}
 	}
@@ -331,24 +331,46 @@ func buildReachServices(app *appv1alpha1.App, siblings []appv1alpha1.App) []stri
 }
 
 // foreignIsolation is the isolated environment obj belongs to when app is not
-// a member of it, or "" when isolation does not separate them. Membership
-// counts by either label, so while an isolation toggle is still reaching an
-// environment's resources one by one, a build keeps its own environment.
-func foreignIsolation(app *appv1alpha1.App, obj client.Object) string {
+// a member of it, or "" when isolation does not separate them. obj is isolated
+// when it says so itself or when its environment is one of isolated
+// (isolatedEnvironments). Membership counts by either label, so while an
+// isolation toggle is still reaching an environment's resources one by one, a
+// build keeps its own environment.
+func foreignIsolation(app *appv1alpha1.App, obj client.Object, isolated []string) string {
 	env := obj.GetLabels()[labelNetworkIsolation]
+	if member := obj.GetLabels()[labelEnvironment]; env == "" && slices.Contains(isolated, member) {
+		env = member
+	}
 	if env == app.Labels[labelNetworkIsolation] || env == app.Labels[labelEnvironment] {
 		return ""
 	}
 	return env
 }
 
+// isolatedEnvironments lists the workspace's isolated environments by the
+// boundary policy bex-api keeps around each, which exists exactly while the
+// environment is isolated.
+func (r *AppReconciler) isolatedEnvironments(ctx context.Context, namespace string) ([]string, error) {
+	var boundaries networkingv1.NetworkPolicyList
+	if err := r.List(ctx, &boundaries, client.InNamespace(namespace), client.HasLabels{appv1alpha1.LabelIsolatedEnvironment}); err != nil {
+		return nil, fmt.Errorf("listing the workspace's isolated environments: %w", err)
+	}
+	var out []string
+	for i := range boundaries.Items {
+		if env := boundaries.Items[i].Labels[appv1alpha1.LabelIsolatedEnvironment]; env != "" {
+			out = append(out, env)
+		}
+	}
+	return out, nil
+}
+
 // buildReachExclusions keeps app's build off every pod of an isolated
-// environment app is not in, as the workspace's App, Database and KeyValue CRs
-// name them, so the boundary never depends on when a pod is labelled in place.
+// environment app is not in, as the environments' boundaries (isolated) and the
+// workspace's App, Database and KeyValue CRs name them, so the boundary never depends on when a pod is labelled in place.
 // The environment id covers every pod that carries it; App, Key Value and
 // PgBouncer pods are excluded by resource name besides, whatever environment
 // labels their template holds (holdIsolationLabel).
-func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alpha1.App, siblings []appv1alpha1.App) ([]metav1.LabelSelectorRequirement, error) {
+func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alpha1.App, siblings []appv1alpha1.App, isolated []string) ([]metav1.LabelSelectorRequirement, error) {
 	var databases appv1alpha1.DatabaseList
 	if err := r.List(ctx, &databases, client.InNamespace(app.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing the workspace's databases: %w", err)
@@ -358,14 +380,19 @@ func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alph
 		return nil, fmt.Errorf("listing the workspace's key values: %w", err)
 	}
 	var envs, apps, poolers, stores []string
+	for _, env := range isolated {
+		if env != app.Labels[labelEnvironment] && env != app.Labels[labelNetworkIsolation] {
+			envs = append(envs, env)
+		}
+	}
 	for i := range siblings {
-		if env := foreignIsolation(app, &siblings[i]); env != "" {
+		if env := foreignIsolation(app, &siblings[i], isolated); env != "" {
 			envs, apps = append(envs, env), append(apps, siblings[i].Name)
 		}
 	}
 	for i := range databases.Items {
 		db := &databases.Items[i]
-		if env := foreignIsolation(app, db); env != "" {
+		if env := foreignIsolation(app, db, isolated); env != "" {
 			envs, poolers = append(envs, env), append(poolers, poolerName(db.Name))
 			for _, replica := range db.Spec.ReadReplicas {
 				poolers = append(poolers, appv1alpha1.ReadReplicaPoolerName(db.Name, replica.IDKey()))
@@ -373,7 +400,7 @@ func (r *AppReconciler) buildReachExclusions(ctx context.Context, app *appv1alph
 		}
 	}
 	for i := range keyValues.Items {
-		if env := foreignIsolation(app, &keyValues.Items[i]); env != "" {
+		if env := foreignIsolation(app, &keyValues.Items[i], isolated); env != "" {
 			envs, stores = append(envs, env), append(stores, keyValues.Items[i].Name)
 		}
 	}
@@ -498,8 +525,12 @@ func (r *AppReconciler) reconcileBuildReach(ctx context.Context, app *appv1alpha
 	if err := r.List(ctx, &siblings, client.InNamespace(app.Namespace)); err != nil {
 		return fmt.Errorf("listing the workspace's services: %w", err)
 	}
-	services := buildReachServices(app, siblings.Items)
-	exclusions, err := r.buildReachExclusions(ctx, app, siblings.Items)
+	isolated, err := r.isolatedEnvironments(ctx, app.Namespace)
+	if err != nil {
+		return err
+	}
+	services := buildReachServices(app, siblings.Items, isolated)
+	exclusions, err := r.buildReachExclusions(ctx, app, siblings.Items, isolated)
 	if err != nil {
 		return err
 	}

@@ -538,6 +538,70 @@ func TestBuildReachHoldsIsolationFromAPodsStart(t *testing.T) {
 	}
 }
 
+// An environment is isolated when bex-api keeps a boundary around it, whether or
+// not its resources say so themselves.
+func TestBuildReachFollowsTheEnvironmentsBoundary(t *testing.T) {
+	ctx := context.Background()
+	const prod, open = "evm-prod", "evm-open"
+	meta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Namespace: wsA, Labels: map[string]string{labelWorkspace: wsA}}
+	}
+	boundary := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "isolate-" + prod, Namespace: wsA, Labels: map[string]string{appv1alpha1.LabelIsolatedEnvironment: prod}},
+		Spec:       networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{labelEnvironment: prod}}},
+	}
+	// Another workspace's boundary says nothing about this one.
+	foreign := boundary.DeepCopy()
+	foreign.Name, foreign.Namespace, foreign.Labels[appv1alpha1.LabelIsolatedEnvironment] = "isolate-"+open, wsB, open
+
+	ordinary, openApp := reachApp("ordinary", wsA), inEnvironment(reachApp("open-app", wsA), open)
+	prodApp := isolatedIn(reachApp("prod-app", wsA), prod)
+	prodSvc := inEnvironment(reachService("prod-svc", wsA, appv1alpha1.TypePrivateService, "starter"), prod)
+	// prodApp stays out of the listing: its label would name the environment.
+	r, cl := reachReconciler(t, boundary, foreign, ordinary, openApp, prodSvc,
+		inEnvironment(&appv1alpha1.KeyValue{ObjectMeta: meta("red-prod")}, prod),
+		inEnvironment(&appv1alpha1.KeyValue{ObjectMeta: meta("red-open")}, open),
+		inEnvironment(&appv1alpha1.Database{ObjectMeta: meta("dpg-prod")}, prod),
+		inEnvironment(&appv1alpha1.Database{ObjectMeta: meta("dpg-open")}, open))
+	for _, app := range []*appv1alpha1.App{ordinary, openApp, prodApp} {
+		if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policies := listPolicies(t, cl)
+	pod := func(key, name, env string) endpoint {
+		return endpoint{ns: wsA, labels: map[string]string{key: name, labelWorkspace: wsA, labelEnvironment: env}}
+	}
+	pooler := func(db string) endpoint {
+		return endpoint{ns: wsA, labels: map[string]string{cnpgPoolerNameLabel: poolerName(db), labelWorkspace: wsA}}
+	}
+	for _, tc := range []struct {
+		name      string
+		app       *appv1alpha1.App
+		dst       endpoint
+		port      int
+		wantAllow bool
+	}{
+		{"ordinary build → isolated Key Value", ordinary, pod(labelKeyValue, "red-prod", prod), kvPort, false},
+		{"ordinary build → isolated Key Value's proxy", ordinary, pod(labelKeyValueInternalProxy, "red-prod", prod), kvPort, false},
+		{"ordinary build → isolated Postgres", ordinary, pod(cnpgClusterLabel, "dpg-prod", prod), pgPort, false},
+		{"ordinary build → isolated Postgres's PgBouncer", ordinary, pooler("dpg-prod"), pgPort, false},
+		{"ordinary build → isolated service", ordinary, newbornPod(prodSvc), 8080, false},
+		{"open environment's build → isolated Postgres", openApp, pod(cnpgClusterLabel, "dpg-prod", prod), pgPort, false},
+
+		{"open environment's build → its Postgres", openApp, pod(cnpgClusterLabel, "dpg-open", open), pgPort, true},
+		{"open environment's build → its Postgres's PgBouncer", openApp, pooler("dpg-open"), pgPort, true},
+		{"open environment's build → its Key Value", openApp, pod(labelKeyValue, "red-open", open), kvPort, true},
+		{"isolated build → its Key Value", prodApp, pod(labelKeyValue, "red-prod", prod), kvPort, true},
+		{"isolated build → its Postgres", prodApp, pod(cnpgClusterLabel, "dpg-prod", prod), pgPort, true},
+		{"isolated build → its service", prodApp, newbornPod(prodSvc), 8080, true},
+	} {
+		if got := policyAllows(t, policies, buildPod(tc.app), tc.dst, tc.port); got != tc.wantAllow {
+			t.Errorf("%s: allowed=%v, want %v", tc.name, got, tc.wantAllow)
+		}
+	}
+}
+
 // NotIn with no values is invalid, so a workspace with nothing isolated gets no
 // such clause, and an environment isolated through any one kind of resource is
 // excluded.

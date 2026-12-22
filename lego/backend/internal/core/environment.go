@@ -166,7 +166,8 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 	return assignment, nil
 }
 
-// ApplyGrouping stamps (or clears) the project/environment labels on a resource
+// ApplyGrouping stamps (or clears) the project/environment labels on a
+// datastore, with the isolation label an isolated environment's members carry,
 // and returns the environment's projected inbound-IP layer (w4/m28) for the
 // caller's Spec.EnvironmentIPAllowList — a grouped resource inherits the layer,
 // an ungrouped one sheds both labels and layer.
@@ -175,6 +176,7 @@ func ApplyGrouping(obj client.Object, assignment EnvironmentAssignment) []string
 	if assignment.ID == "" {
 		delete(labels, LabelProject)
 		delete(labels, LabelEnvironment)
+		delete(labels, LabelNetworkIsolation)
 		return nil
 	}
 	if labels == nil {
@@ -182,6 +184,11 @@ func ApplyGrouping(obj client.Object, assignment EnvironmentAssignment) []string
 	}
 	labels[LabelProject] = assignment.ProjectID
 	labels[LabelEnvironment] = assignment.ID
+	if assignment.NetworkIsolationEnabled {
+		labels[LabelNetworkIsolation] = assignment.ID
+	} else {
+		delete(labels, LabelNetworkIsolation)
+	}
 	obj.SetLabels(labels)
 	return EnvironmentLayerCIDRs(assignment.IPAllowList)
 }
