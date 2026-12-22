@@ -34,3 +34,6 @@
 - [x] **m1141** — [Eliminate the session detail page's GraphQL polling storm, redundant `s.Get` 1 MiB tail scans, and `agentSessionTranscript` cache collision](done/m1141/README.md) (9 tasks) ← from `/pm-brainstorm for w35` (Cloud Agent UI performance) 2026-12-14
 - [x] **m1142** — [Cut cold-load and navigation waterfalls on `/agents` and `/agents/$agentSessionId`](done/m1142/README.md) (7 tasks) ← from `/pm-brainstorm for w35` (Cloud Agent UI performance) 2026-12-14
 - [x] **m1143** — [Slim sidebar and list session payloads, fix empty-workspace 5 s poll loop, deduplicate `/agents` list fetches, and isolate the 1 Hz session-header clock](done/m1143/README.md) (7 tasks) ← from `/pm-brainstorm for w35` (Cloud Agent UI performance) 2026-12-14
+- [ ] **m1144** — [A failed IP allowlist read never shows as an empty list or saves over the hidden rules](m1144/README.md) (7 tasks, ~2h35m) ← from `/pm-brainstorm for dashboard quality improvement` 2026-12-21, item 4
+- [ ] **017** — [Every confirmation dialog stays inside the screen and scrolls, through one height cap on `AlertDialogContent`](017.md) (~45m; minor) ← same brainstorm, item 5; extends w3-routine/257 to every confirmation dialog
+- [ ] **018** — [An alert fires when dashboard.bex.co answers 404 for its own JavaScript or CSS files](018.md) (~45m) ← same brainstorm, item 3
