@@ -17,7 +17,11 @@ limitations under the License.
 package notifications
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -90,7 +94,31 @@ func TestNotificationGraphQLSelectedWorkspace(t *testing.T) {
 	if run(ctx, `mutation { unregisterNotificationDeviceSubscription(deviceId:"phone-b") }`)["unregisterNotificationDeviceSubscription"] != true {
 		t.Fatal("unregister without ownerId did not reach the tea-b registration")
 	}
+	run(ctx, fmt.Sprintf(`mutation { updatePushNotificationSettings(ownerId:"tea-b", %s) { timeZone } }`, gqlPushSettingsArg))
+	data = run(ctx, `{ selected: pushNotificationSettings(ownerId:"tea-b") { timeZone } defaultSettings: pushNotificationSettings { timeZone } }`)
+	if data["selected"].(map[string]any)["timeZone"] != "Asia/Tokyo" || data["defaultSettings"].(map[string]any)["timeZone"] != "UTC" {
+		t.Fatalf("push settings workspace mismatch: %v", data)
+	}
+	browser := testBrowser(t)
+	registerBrowser := fmt.Sprintf(`mutation { registerNotificationWebPushSubscription(ownerId:%%q, browserId:%q, endpoint:%q, p256dh:%q, auth:%q) { browserId } }`,
+		browser.BrowserID, browser.Endpoint, browser.P256dh, browser.Auth)
+	run(ctx, fmt.Sprintf(registerBrowser, "tea-b"))
+	data = run(ctx, `{ selected: notificationWebPushSubscriptions(ownerId:"tea-b") { browserId } defaultBrowsers: notificationWebPushSubscriptions { browserId } }`)
+	if len(data["selected"].([]any)) != 1 || len(data["defaultBrowsers"].([]any)) != 0 {
+		t.Fatalf("browser workspace mismatch: %v", data)
+	}
+	if run(ctx, `mutation { unregisterNotificationWebPushSubscription(ownerId:"tea-a", browserId:"browser-b") }`)["unregisterNotificationWebPushSubscription"] != false {
+		t.Fatal("an explicit other workspace changed the tea-b browser")
+	}
+	if run(ctx, `mutation { unregisterNotificationWebPushSubscription(browserId:"browser-b") }`)["unregisterNotificationWebPushSubscription"] != true {
+		t.Fatal("unregister without ownerId did not reach the tea-b browser")
+	}
 	for _, query := range []string{
+		`{ pushNotificationSettings(ownerId:%q) { timeZone } }`,
+		`{ notificationWebPushSubscriptions(ownerId:%q) { browserId } }`,
+		`mutation { updatePushNotificationSettings(ownerId:%q, ` + gqlPushSettingsArg + `) { timeZone } }`,
+		registerBrowser,
+		`mutation { unregisterNotificationWebPushSubscription(ownerId:%q, browserId:"browser-b") }`,
 		`{ pushNotificationsAvailable(ownerId:%q) }`,
 		`{ webPushAvailable(ownerId:%q) }`,
 		`{ webPushVapidPublicKey(ownerId:%q) }`,
@@ -158,7 +186,32 @@ func TestNotificationRESTSelectedWorkspace(t *testing.T) {
 	assertRows("/v1/notification-device-subscriptions?ownerId=tea-b", "", 1)
 	request("DELETE", "/v1/notification-device-subscriptions/phone-b", "", 200) // its own workspace (w5/m115)
 	assertRows("/v1/notification-device-subscriptions?ownerId=tea-b", "", 0)
+	policy := `{"enabled":true,"events":["deploy_failed"],"minimumUrgency":"important","timeZone":"Asia/Tokyo","workingHours":[],"quietHours":[],"maxDeferralSeconds":3600,"serviceOverrides":[]}`
+	request("PATCH", "/v1/notification-settings/push?ownerId=tea-b", policy, 200)
+	for path, zone := range map[string]string{"/v1/notification-settings/push?ownerId=tea-b": "Asia/Tokyo", "/v1/notification-settings/push": "UTC"} {
+		var view PushSettingsView
+		if err := json.Unmarshal(request("GET", path, "", 200), &view); err != nil || view.TimeZone != zone {
+			t.Fatalf("%s: time zone %q, %v, want %q", path, view.TimeZone, err, zone)
+		}
+	}
+	encoded, err := json.Marshal(testBrowser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := string(encoded)
+	request("POST", "/v1/notification-webpush-subscriptions?ownerId=tea-b", browser, 201)
+	assertRows("/v1/notification-webpush-subscriptions?ownerId=tea-b", "", 1)
+	assertRows("/v1/notification-webpush-subscriptions", "", 0)
+	request("DELETE", "/v1/notification-webpush-subscriptions/browser-b?ownerId=tea-a", "", 200)
+	assertRows("/v1/notification-webpush-subscriptions?ownerId=tea-b", "", 1)
+	request("DELETE", "/v1/notification-webpush-subscriptions/browser-b", "", 200) // its own workspace
+	assertRows("/v1/notification-webpush-subscriptions?ownerId=tea-b", "", 0)
 	for _, route := range []struct{ method, path, body string }{
+		{"GET", "/v1/notification-settings/push", ""},
+		{"PATCH", "/v1/notification-settings/push", policy},
+		{"GET", "/v1/notification-webpush-subscriptions", ""},
+		{"POST", "/v1/notification-webpush-subscriptions", browser},
+		{"DELETE", "/v1/notification-webpush-subscriptions/browser-b", ""},
 		{"GET", "/v1/notifications", ""},
 		{"POST", "/v1/notifications/" + selectedID + "/read", ""},
 		{"GET", "/v1/notification-device-subscriptions", ""},
@@ -168,5 +221,80 @@ func TestNotificationRESTSelectedWorkspace(t *testing.T) {
 		{"GET", "/v1/notification-settings/push/availability", ""},
 	} {
 		request(route.method, route.path+"?ownerId=tea-foreign", route.body, 403)
+	}
+}
+
+const gqlPushSettingsArg = `settings:{enabled:true,events:[DEPLOY_FAILED],minimumUrgency:IMPORTANT,timeZone:"Asia/Tokyo",workingHours:[],quietHours:[],maxDeferralSeconds:3600,serviceOverrides:[]}`
+
+func testBrowser(t *testing.T) RegisterWebPushInput {
+	t.Helper()
+	ua, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return RegisterWebPushInput{
+		BrowserID: "browser-b", Endpoint: "https://push.example.com/send/b",
+		P256dh: base64.RawURLEncoding.EncodeToString(ua.PublicKey().Bytes()),
+		Auth:   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 16)),
+	}
+}
+
+// Outside the caller's default workspace, push settings and browser
+// subscriptions answer only a browser session (w34-routine/239). A token keeps
+// its default workspace, named or not, and an unregister without ownerId stays
+// there.
+func TestPushSettingsOutsideTheDefaultWorkspaceNeedABrowserSession(t *testing.T) {
+	members := coretest.Members{"alice": {"tea-a", "tea-b"}}
+	app := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: "claude", CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	})
+	for who, token := range map[string]context.Context{"connected app": app, "platform client": identity("alice")} {
+		t.Run(who, func(t *testing.T) {
+			st := newFakeStore()
+			svc := subscriptionService(st, members, nil)
+			browser := testBrowser(t)
+			policy := defaultPushSettings
+			policy.TimeZone = "Asia/Tokyo"
+			session := core.WithWorkspace(humanSessionCtx("alice"), "tea-b")
+			if _, err := svc.RegisterWebPushSubscription(session, browser); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.UpdatePushSettings(session, policy); err != nil {
+				t.Fatal(err)
+			}
+
+			calls := map[string]func(context.Context) error{
+				"GetPushSettings": func(ctx context.Context) error { _, err := svc.GetPushSettings(ctx); return err },
+				"UpdatePushSettings": func(ctx context.Context) error {
+					_, err := svc.UpdatePushSettings(ctx, defaultPushSettings)
+					return err
+				},
+				"ListWebPushSubscriptions": func(ctx context.Context) error { _, err := svc.ListWebPushSubscriptions(ctx); return err },
+				"UnregisterWebPushSubscription": func(ctx context.Context) error {
+					_, err := svc.UnregisterWebPushSubscription(ctx, browser.BrowserID)
+					return err
+				},
+			}
+			if who == "platform client" { // a connected app registers nothing anywhere
+				calls["RegisterWebPushSubscription"] = func(ctx context.Context) error { _, err := svc.RegisterWebPushSubscription(ctx, browser); return err }
+			}
+			for name, call := range calls {
+				assertForbiddenCode(t, name+" in tea-b", call(core.WithWorkspace(token, "tea-b")), "PUSH_WORKSPACE_SESSION_REQUIRED")
+			}
+			if changed, err := svc.UnregisterWebPushSubscription(token, browser.BrowserID); err != nil || changed {
+				t.Errorf("unregister without ownerId = %v, %v, want the tea-b browser untouched", changed, err)
+			}
+			if got, err := svc.GetPushSettings(session); err != nil || got.TimeZone != "Asia/Tokyo" {
+				t.Errorf("tea-b's settings after the refusals = %q, %v", got.TimeZone, err)
+			}
+			if got, err := svc.ListWebPushSubscriptions(session); err != nil || len(got) != 1 {
+				t.Errorf("tea-b's browsers after the refusals = %+v, %v", got, err)
+			}
+			for name, call := range calls {
+				if err := call(core.WithWorkspace(token, "tea-a")); err != nil {
+					t.Errorf("%s naming the default workspace = %v", name, err)
+				}
+			}
+		})
 	}
 }

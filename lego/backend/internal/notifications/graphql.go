@@ -296,8 +296,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			},
 		},
 		"pushNotificationSettings": &graphql.Field{
-			Type:    pushSettingsGQLType,
-			Resolve: func(p graphql.ResolveParams) (any, error) { return s.GetPushSettings(p.Context) },
+			Type: pushSettingsGQLType,
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.GetPushSettings(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")))
+			},
 		},
 		// The urgency each selectable event is delivered at (w4/m231), so the
 		// panel can mark a selection the minimum urgency drops.
@@ -339,8 +342,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"notificationWebPushSubscriptions": &graphql.Field{
 			Type: graphql.NewList(webPushSubscriptionGQLType),
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListWebPushSubscriptions(p.Context)
+				return s.ListWebPushSubscriptions(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")))
 			},
 		},
 		"notificationInbox": &graphql.Field{
@@ -414,10 +418,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"updatePushNotificationSettings": &graphql.Field{
 			Type: pushSettingsGQLType,
 			Args: graphql.FieldConfigArgument{
+				"ownerId":  gqlutil.Arg(graphql.String),
 				"settings": gqlutil.ReqArg(pushSettingsGQLInput),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.UpdatePushSettings(p.Context, gqlPushSettings(p.Args["settings"].(map[string]any)))
+				return s.UpdatePushSettings(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), gqlPushSettings(p.Args["settings"].(map[string]any)))
 			},
 		},
 		"registerNotificationDeviceSubscription": &graphql.Field{
@@ -458,13 +463,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"registerNotificationWebPushSubscription": &graphql.Field{
 			Type: webPushSubscriptionGQLType,
 			Args: graphql.FieldConfigArgument{
+				"ownerId":   gqlutil.Arg(graphql.String),
 				"browserId": gqlutil.ReqArg(graphql.String),
 				"endpoint":  gqlutil.ReqArg(graphql.String),
 				"p256dh":    gqlutil.ReqArg(graphql.String),
 				"auth":      gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.RegisterWebPushSubscription(p.Context, RegisterWebPushInput{
+				return s.RegisterWebPushSubscription(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), RegisterWebPushInput{
 					BrowserID: p.Args["browserId"].(string), Endpoint: p.Args["endpoint"].(string),
 					P256dh: p.Args["p256dh"].(string), Auth: p.Args["auth"].(string),
 				})
@@ -473,10 +479,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"unregisterNotificationWebPushSubscription": &graphql.Field{
 			Type: graphql.Boolean,
 			Args: graphql.FieldConfigArgument{
+				"ownerId":   gqlutil.Arg(graphql.String),
 				"browserId": gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.UnregisterWebPushSubscription(p.Context, p.Args["browserId"].(string))
+				return s.UnregisterWebPushSubscription(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), p.Args["browserId"].(string))
 			},
 		},
 		"markPushNotificationRead": &graphql.Field{

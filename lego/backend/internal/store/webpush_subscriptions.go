@@ -158,6 +158,24 @@ func (s *PGStore) RevokeWebPushSubscription(ctx context.Context, tenantID, subje
 	return result.RowsAffected() == 1, nil
 }
 
+// WebPushSubscriptionWorkspaces is the by-id routing read for unregister: the
+// workspaces where subject's own browserID is registered and active. Keyed by
+// the caller's subject, so it never reads another member's browsers.
+func (s *PGStore) WebPushSubscriptionWorkspaces(ctx context.Context, subject, browserID string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT tenant_id FROM webpush_subscriptions
+		WHERE subject = $1 AND browser_id = $2 AND revoked_at IS NULL
+		ORDER BY tenant_id`, subject, browserID)
+	if err != nil {
+		return nil, classifyWebPushSubscriptionError(err)
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, classifyWebPushSubscriptionError(err)
+	}
+	return tenants, nil
+}
+
 func (s *PGStore) RevokeAllWebPushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {
 	result, err := s.Pool.Exec(ctx, `
 		UPDATE webpush_subscriptions

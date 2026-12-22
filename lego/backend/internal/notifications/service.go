@@ -61,6 +61,7 @@ type NotificationsStore interface {
 	ListOwnDevicePushSubscriptions(ctx context.Context, tenantID, subject string) ([]store.DevicePushSubscription, error)
 	RevokeDevicePushSubscription(ctx context.Context, tenantID, subject, deviceID string) (bool, error)
 	DevicePushSubscriptionWorkspaces(ctx context.Context, subject, deviceID string) ([]string, error)
+	WebPushSubscriptionWorkspaces(ctx context.Context, subject, browserID string) ([]string, error)
 	RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error)
 	UpsertWebPushSubscription(ctx context.Context, sub store.WebPushSubscription) (store.WebPushSubscription, error)
 	ListOwnWebPushSubscriptions(ctx context.Context, tenantID, subject string) ([]store.WebPushSubscription, error)
@@ -501,6 +502,29 @@ func (s *Service) pushSubject(ctx context.Context) (subject string, ok bool, err
 	return id.Subject, true, nil
 }
 
+// requirePushWorkspace holds push settings and browser subscriptions in a
+// workspace other than the caller's default to a person's own browser session.
+// Before these operations read ownerId no caller reached one there, and
+// whether an OAuth token may is the user's open decision (w34-routine/239).
+// Call it after Authorize, which refuses a workspace the caller is not in.
+func (s *Service) requirePushWorkspace(ctx context.Context) error {
+	named, ok := core.WorkspaceFrom(ctx)
+	if !ok || s.Base.Workspace == nil {
+		return nil
+	}
+	_, err := core.RequireBrowserSession(ctx, "PUSH_WORKSPACE_SESSION_REQUIRED",
+		"push settings and browser subscriptions outside your default workspace need a signed-in browser session")
+	if err == nil {
+		return nil
+	}
+	if id, ok := core.IdentityFrom(ctx); ok {
+		if def, ok := s.Base.Workspace.Tenant(ctx, id); ok && def == named {
+			return nil
+		}
+	}
+	return err
+}
+
 // GetSettings returns the CALLER's own deploy-notification preferences in one
 // workspace — viewer-and-up, like usage's month-to-date (a personal
 // preference, not a workspace-admin concern). Defaults are returned, not an
@@ -713,6 +737,9 @@ func (s *Service) GetPushSettings(ctx context.Context) (PushSettingsView, error)
 	if err != nil {
 		return PushSettingsView{}, err
 	}
+	if err := s.requirePushWorkspace(ctx); err != nil {
+		return PushSettingsView{}, err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return clonePushSettings(defaultPushSettings), nil
@@ -749,6 +776,9 @@ func (s *Service) UpdatePushSettings(ctx context.Context, requested PushSettings
 	}
 	subject, hasSubject, err := s.pushSubject(ctx)
 	if err != nil {
+		return PushSettingsView{}, err
+	}
+	if err := s.requirePushWorkspace(ctx); err != nil {
 		return PushSettingsView{}, err
 	}
 	tenantID, ok := s.Base.Tenant(ctx)

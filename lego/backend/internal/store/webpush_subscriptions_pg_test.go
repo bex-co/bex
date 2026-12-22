@@ -98,8 +98,17 @@ func TestPGStoreWebPushSubscriptions(t *testing.T) {
 	if !saw {
 		t.Fatal("active destinations missing the webpush row")
 	}
+	if got, err := st.WebPushSubscriptionWorkspaces(ctx, bob, "wp-bob"); err != nil || len(got) != 1 || got[0] != tenant.ID {
+		t.Fatalf("bob's browser workspaces = %v, %v, want his own", got, err)
+	}
+	if got, err := st.WebPushSubscriptionWorkspaces(ctx, alice, "wp-bob"); err != nil || len(got) != 0 {
+		t.Fatalf("alice read the workspaces of bob's browser: %v, %v", got, err)
+	}
 	changed, err := st.RevokeWebPushSubscription(ctx, tenant.ID, bob, "wp-bob")
 	if err != nil || !changed {
 		t.Fatalf("revoke = (%v, %v)", changed, err)
+	}
+	if got, err := st.WebPushSubscriptionWorkspaces(ctx, bob, "wp-bob"); err != nil || len(got) != 0 {
+		t.Fatalf("a revoked browser still routes: %v, %v", got, err)
 	}
 }

@@ -284,6 +284,9 @@ func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWe
 	if err != nil {
 		return WebPushSubscriptionView{}, err
 	}
+	if err := s.requirePushWorkspace(ctx); err != nil {
+		return WebPushSubscriptionView{}, err
+	}
 	if !s.webPushTransportAvailable() {
 		return WebPushSubscriptionView{}, core.ErrWebPushUnavailable
 	}
@@ -324,6 +327,9 @@ func (s *Service) ListWebPushSubscriptions(ctx context.Context) ([]WebPushSubscr
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requirePushWorkspace(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.Store.ListOwnWebPushSubscriptions(ctx, tenantID, subject)
 	if err != nil {
 		return nil, err
@@ -335,7 +341,17 @@ func (s *Service) ListWebPushSubscriptions(ctx context.Context) ([]WebPushSubscr
 	return out, nil
 }
 
+// UnregisterWebPushSubscription idempotently revokes one caller-owned browser.
+// With no ownerId it acts in the workspace the caller registered the browser
+// in, as UnregisterDeviceSubscription does.
 func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID string) (bool, error) {
+	browserID = strings.TrimSpace(browserID)
+	if s.Store != nil && deviceIDPattern.MatchString(browserID) {
+		var err error
+		if ctx, err = s.scopeWebPush(ctx, browserID); err != nil {
+			return false, err
+		}
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return false, err
 	}
@@ -346,7 +362,9 @@ func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID s
 	if err != nil {
 		return false, err
 	}
-	browserID = strings.TrimSpace(browserID)
+	if err := s.requirePushWorkspace(ctx); err != nil {
+		return false, err
+	}
 	if !deviceIDPattern.MatchString(browserID) {
 		return false, fmt.Errorf("%w: browserId must be a safe opaque identifier", core.ErrBadRequest)
 	}
@@ -356,6 +374,19 @@ func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID s
 	}
 	s.recordDeviceAudit(ctx, tenantID, auditUnregisterWebPush, browserID)
 	return changed, nil
+}
+
+// scopeWebPush is scopeDevice for a browser. Only a browser session is routed:
+// any other caller stays in its default workspace, the one
+// requirePushWorkspace leaves it.
+func (s *Service) scopeWebPush(ctx context.Context, browserID string) (context.Context, error) {
+	id, err := core.RequireBrowserSession(ctx, "", "")
+	if err != nil {
+		return ctx, nil
+	}
+	return s.ScopeByID(ctx, "", func(ctx context.Context) ([]string, error) {
+		return s.Store.WebPushSubscriptionWorkspaces(ctx, id.Subject, browserID)
+	})
 }
 
 func normalizeWebPushInput(in RegisterWebPushInput) (RegisterWebPushInput, error) {

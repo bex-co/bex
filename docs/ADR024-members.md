@@ -393,7 +393,7 @@ So: `ownerId` is an optional argument on REST (`?ownerId=`), GraphQL (`notificat
 
 **Render's `/notification-settings/owners/{ownerId}` is deliberately not the path for this.** The id in it is the same workspace id, but Render's operation there returns the owner-level object — `{ownerId, slackEnabled, emailEnabled, previewNotificationsEnabled, notificationsToSend}` — a workspace-wide policy rather than one member's own preferences, and its Slack half is a recorded non-goal. Serving a `{deployStarted, deploySucceeded, deployFailed}` body from Render's path would misrepresent two Render operations. Since w3-routine/m271 that path serves the real owner-level object, the workspace policy a service on "default" follows ([ADR052 D2](ADR052-notifications.md)); the member-scoped query parameter still addresses the caller's own preferences.
 
-**Known gap, recorded rather than fixed here:** the native-push half (`pushNotificationSettings` / `UpsertNotificationPushPolicy`) writes the same `(tenant_id, subject)` row and still keys on the default workspace only. It has its own shape and its own milestone; this one is about which workspace a deploy-email preference belongs to.
+**Push settings and browser subscriptions follow the same rule since w34-routine/239 (2026-12-22).** `pushNotificationSettings`, `updatePushNotificationSettings`, the web-push subscription fields and their REST routes take the optional `ownerId`; until then they always acted on the default workspace, whatever `ownerId` said. Outside the default workspace they answer only a browser session; [ADR052 D4](ADR052-notifications.md) has the rule. The dashboard's push panels name no workspace, so they still show the default one.
 
 ## Account-deletion offboarding (ADR086)
 

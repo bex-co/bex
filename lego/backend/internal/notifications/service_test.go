@@ -251,6 +251,19 @@ func (f *fakeStore) RevokeWebPushSubscription(_ context.Context, tenantID, subje
 	return true, nil
 }
 
+func (f *fakeStore) WebPushSubscriptionWorkspaces(_ context.Context, subject, browserID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var tenants []string
+	for key := range f.browsers {
+		if key[1] == subject && key[2] == browserID {
+			tenants = append(tenants, key[0])
+		}
+	}
+	slices.Sort(tenants)
+	return tenants, nil
+}
+
 func (f *fakeStore) RevokeAllWebPushSubscriptions(_ context.Context, tenantID, subject string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

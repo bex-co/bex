@@ -88,7 +88,7 @@ var byIDResolutions = map[string]byIDResolution{
 	"shared-filesystems":                 {"sandbox", "ScopeByVisibleID", "shared_filesystems workspace routing read, visible-only so a foreign filesystem's delete reads not-found as an unknown id does (w8-routine/m986)", []string{"scopeSharedFilesystem"}},
 	"build-sources":                      {"apps", "AuthorizeApp", "a build source is a carrier App, resolved under core.WithBuildSources (ADR097)", nil},
 	"notification-device-subscriptions":  {"notifications", "ScopeByID", "the caller's own device, in the workspace it was registered in (w5/m115)", []string{"scopeDevice"}},
-	"notification-webpush-subscriptions": {"", "", "the caller's own browser registration", nil},
+	"notification-webpush-subscriptions": {"notifications", "ScopeByID", "the caller's own browser, in the workspace it was registered in; browser sessions only (w34-routine/239)", []string{"scopeWebPush"}},
 
 	// ADR111: a build is routed by its own row.
 	"agent-repo-environment-builds": {"agentsessions", "ScopeByID", "agent_repo_environment_builds workspace routing read for an arb- id (ADR111)", []string{"RepoEnvironmentBuild"}},

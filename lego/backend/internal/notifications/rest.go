@@ -86,7 +86,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		return s.patchSettings(r.Context(), ownerID, req.DeployStarted.Ptr(), req.DeploySucceeded.Ptr(), req.DeployFailed.Ptr())
 	}))
 	mux.HandleFunc("GET /v1/notification-settings/push", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-		return s.GetPushSettings(r.Context())
+		return s.GetPushSettings(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")))
 	}))
 	// The urgency each selectable push event is delivered at (w4/m231), the
 	// same table GraphQL pushEventUrgencies serves. A bex extension.
@@ -117,7 +117,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return s.UpdatePushSettings(r.Context(), req)
+		return s.UpdatePushSettings(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), req)
 	}))
 	mux.HandleFunc("GET /v1/notification-device-subscriptions", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.ListDeviceSubscriptions(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")))
@@ -138,17 +138,17 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		return map[string]bool{"revoked": changed}, err
 	}))
 	mux.HandleFunc("GET /v1/notification-webpush-subscriptions", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-		return s.ListWebPushSubscriptions(r.Context())
+		return s.ListWebPushSubscriptions(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")))
 	}))
 	mux.HandleFunc("POST /v1/notification-webpush-subscriptions", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[RegisterWebPushInput](r)
 		if err != nil {
 			return nil, err
 		}
-		return s.RegisterWebPushSubscription(r.Context(), req)
+		return s.RegisterWebPushSubscription(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), req)
 	}))
 	mux.HandleFunc("DELETE /v1/notification-webpush-subscriptions/{browserId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-		changed, err := s.UnregisterWebPushSubscription(r.Context(), r.PathValue("browserId"))
+		changed, err := s.UnregisterWebPushSubscription(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), r.PathValue("browserId"))
 		return map[string]bool{"revoked": changed}, err
 	}))
 }

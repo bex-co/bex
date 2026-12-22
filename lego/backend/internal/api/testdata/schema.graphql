@@ -2555,7 +2555,7 @@ type Mutation {
   recoverDatabase(datadogAPIKey: String, datadogApiKey: String, datadogSite: String, environmentId: String, id: String!, name: String!, plan: String, targetTime: String, version: String): Database
   regenerateDeployHook(serviceId: String!): DeployHook
   registerNotificationDeviceSubscription(deviceId: String!, ownerId: String, platform: String!, provider: String!, sessionId: String!, token: String!): NotificationDeviceSubscription
-  registerNotificationWebPushSubscription(auth: String!, browserId: String!, endpoint: String!, p256dh: String!): NotificationWebPushSubscription
+  registerNotificationWebPushSubscription(auth: String!, browserId: String!, endpoint: String!, ownerId: String, p256dh: String!): NotificationWebPushSubscription
   removeOrganizationMember(organizationId: String!, userId: String): Boolean
   removeSlackAuth(ownerId: String): Boolean!
   removeWorkspaceMember(userId: String, workspaceId: String!): String
@@ -2672,7 +2672,7 @@ type Mutation {
   unarchiveAgentSession(id: String!): AgentSession
   unlinkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult
   unregisterNotificationDeviceSubscription(deviceId: String!, ownerId: String): Boolean
-  unregisterNotificationWebPushSubscription(browserId: String!): Boolean
+  unregisterNotificationWebPushSubscription(browserId: String!, ownerId: String): Boolean
   updateAgentAutomation(id: String!, input: AgentAutomationInput!, ownerId: String): AgentAutomation!
   updateAgentEnvironment(input: AgentEnvironmentInput!, ownerId: String): AgentEnvironment!
   updateAgentSession(agentConfig: AgentSessionConfigUpdateInput, id: String!, resetGithubCli: Boolean): AgentSession
@@ -2698,7 +2698,7 @@ type Mutation {
   updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
   updateOtelIntegration(ownerId: String, provider: String, token: String, url: String): OtelIntegration
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
-  updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings
+  updatePushNotificationSettings(ownerId: String, settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
   updateRegistryCredentialOnServices(existingRegistryCredentialId: String!, newRegistryCredentialId: String!): Boolean
   updateRouterKey(allowCredentials: Boolean!, allowHeaders: String!, allowMethods: String!, allowOrigin: String!, id: String!, name: String!, ownerId: String!): Boolean
@@ -3208,7 +3208,7 @@ type Query {
   notificationDeviceSubscriptions(ownerId: String): [NotificationDeviceSubscription]
   notificationInbox(limit: Int = 50, ownerId: String): [PushNotification!]!
   notificationSettings(ownerId: String): NotificationSettings
-  notificationWebPushSubscriptions: [NotificationWebPushSubscription]
+  notificationWebPushSubscriptions(ownerId: String): [NotificationWebPushSubscription]
   objectAccessKeys(ownerId: String): [ObjectAccessKey]
   objectBucket(name: String!, ownerId: String): ObjectBucket
   orgUserAuthStatus(orgID: String!, userID: String!): OrgUserAuthStatus!
@@ -3229,7 +3229,7 @@ type Query {
   projectMetrics(query: ProjectMetricsQueryInput!): ProjectMetrics
   projects(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String!, updatedAfter: String, updatedBefore: String): [Project]
   pushEventUrgencies: [PushEventUrgency!]!
-  pushNotificationSettings: PushNotificationSettings
+  pushNotificationSettings(ownerId: String): PushNotificationSettings
   pushNotificationsAvailable(ownerId: String): Boolean!
   registryCredential(id: String!, ownerId: String): RegistryCredential
   registryCredentials(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String, type: [String!], updatedAfter: String, updatedBefore: String, username: [String!]): [RegistryCredential]

@@ -3919,6 +3919,7 @@ export type MutationRegisterNotificationWebPushSubscriptionArgs = {
   auth: Scalars['String']['input'];
   browserId: Scalars['String']['input'];
   endpoint: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
   p256dh: Scalars['String']['input'];
 };
 
@@ -4722,6 +4723,7 @@ export type MutationUnregisterNotificationDeviceSubscriptionArgs = {
 
 export type MutationUnregisterNotificationWebPushSubscriptionArgs = {
   browserId: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -4917,6 +4919,7 @@ export type MutationUpdateOwnerNotificationSettingsArgs = {
 
 
 export type MutationUpdatePushNotificationSettingsArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
   settings: PushNotificationSettingsInput;
 };
 
@@ -6394,6 +6397,11 @@ export type QueryNotificationSettingsArgs = {
 };
 
 
+export type QueryNotificationWebPushSubscriptionsArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryObjectAccessKeysArgs = {
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
@@ -6497,6 +6505,11 @@ export type QueryProjectsArgs = {
   ownerId: Scalars['String']['input'];
   updatedAfter?: InputMaybe<Scalars['String']['input']>;
   updatedBefore?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryPushNotificationSettingsArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
