@@ -280,7 +280,7 @@ func TestReplicaPooledURLIsItsDirectHostOnPort6432(t *testing.T) {
 	plan, _ := resolvePlan(db.Spec)
 	reconcile := func() {
 		t.Helper()
-		state, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10)
+		state, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10)
 		if err != nil {
 			t.Fatal(err)
 		}

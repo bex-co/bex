@@ -102,6 +102,10 @@ type readReplicaSource struct {
 	major string
 	// spec is the primary Cluster's live spec.
 	spec map[string]any
+	// workersBefore is the max_worker_processes the primary's spec ran before
+	// this pass (clusterWorkerProcesses), which no replica goes below
+	// (replicaWorkerProcesses).
+	workersBefore int
 }
 
 func readReplicaSourceOf(db *appv1alpha1.Database, primary *unstructured.Unstructured) readReplicaSource {
@@ -264,12 +268,14 @@ func withdrawReplicaPublicTLS(db *appv1alpha1.Database, spec, primary map[string
 }
 
 // reconcileReadReplicas creates, updates and deletes the Database's replica
-// clusters and their Poolers. primary is the live primary Cluster.
-func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv1alpha1.Database, primary *unstructured.Unstructured, plan tiers.PostgresTier, storageGB int32) (readReplicaState, error) {
+// clusters and their Poolers. primary is the live primary Cluster, and
+// primaryWorkers the max_worker_processes its spec ran before this pass.
+func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv1alpha1.Database, primary *unstructured.Unstructured, primaryWorkers int, plan tiers.PostgresTier, storageGB int32) (readReplicaState, error) {
 	state := readReplicaState{provisioned: readReplicasProvisioned(plan, storageGB, len(db.Spec.ReadReplicas)), ready: true}
 	clusters, poolers := map[string]bool{}, map[string]bool{}
 	if state.provisioned {
 		src := readReplicaSourceOf(db, primary)
+		src.workersBefore = primaryWorkers
 		previousByName := make(map[string]*appv1alpha1.DatabaseReadReplicaStatus, len(db.Status.ReadReplicaStatuses))
 		for i := range db.Status.ReadReplicaStatuses {
 			previousByName[db.Status.ReadReplicaStatuses[i].Name] = &db.Status.ReadReplicaStatuses[i]
@@ -381,7 +387,9 @@ func effectiveReplicaRestartedAt(primaryAt, replicaAt string) string {
 // replica.RestartedAt. The primary's connection preload reaches a replica
 // only once the replica's own instance runs a bex operand: preloadHeld
 // reports that it waits (holdConnectionPreload). The plan's max_connections
-// reaches a replica with a restart it takes anyway (replicaServerConnections).
+// reaches a replica with a restart it takes anyway (replicaServerConnections),
+// and a lower max_worker_processes only once its primary runs it
+// (replicaWorkerProcesses).
 func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica appv1alpha1.DatabaseReadReplica, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
 	cluster = &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -408,7 +416,9 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 	restartedAt := effectiveReplicaRestartedAt(db.Spec.RestartedAt, replica.RestartedAt)
 	if src.settled {
 		spec := readReplicaClusterSpec(db, replica.Name, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))
-		replicaServerConnections(cluster, spec, server, clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt))
+		restarts := clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt)
+		replicaServerConnections(cluster, spec, server, restarts)
+		replicaWorkerProcesses(cluster, spec, src.workersBefore, restarts)
 		if preloadHeld, err = r.holdConnectionPreload(ctx, cluster, spec); err != nil {
 			return cluster, false, false, err
 		}
@@ -420,7 +430,9 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 		if clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt) {
 			// Hibernating, resuming or restarting with an unsettled primary:
 			// the replica's instance starts from this spec while its primary
-			// resumes on the plan's figure, so it takes that figure now.
+			// resumes on the plan's figure, so it takes that figure now. Its
+			// max_worker_processes stays its own, which is never below the
+			// plan's figure its primary resumes on.
 			replicaServerConnections(cluster, spec, server, true)
 		}
 		withdrawReplicaPublicTLS(db, spec, src.spec, readReplicaPublicNames(db, r.DBDomain, replica.Name))

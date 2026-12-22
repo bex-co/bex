@@ -32,14 +32,39 @@ import (
 )
 
 // w6/m1152: each Postgres runs Render's configured max_connections, the
-// plan's 100 plus PostgreSQL's three superuser-reserved slots. A new Cluster
-// starts on it; a running one keeps its figure until a restart it takes
+// plan's 100 plus PostgreSQL's three superuser-reserved slots. w6/311: and
+// Render's max_worker_processes 8, where CloudNativePG ran 32. A new Cluster
+// starts on each; a running one keeps its figure until a restart it takes
 // anyway, so an operator rollout restarts no database by itself; and no read
-// replica ever runs below its primary, or it pauses replay.
-var _ = Describe("Database server max_connections", func() {
+// replica ever runs below its primary, or it stops replaying.
+var _ = Describe("Database server max_connections and max_worker_processes", func() {
 	serverFigure := func(u *unstructured.Unstructured) string {
 		figure, _, _ := unstructured.NestedString(u.Object, "spec", "postgresql", "parameters", paramMaxConnections)
 		return figure
+	}
+	// workers is a Cluster's max_worker_processes, "" where its spec names
+	// none and it runs CloudNativePG's 32.
+	workers := func(u *unstructured.Unstructured) string {
+		figure, _, _ := unstructured.NestedString(u.Object, "spec", "postgresql", "parameters", paramMaxWorkerProcesses)
+		return figure
+	}
+	// workersBefore makes a live Cluster look like one the operator created
+	// before w6/311: its spec and its last projection name no worker count,
+	// so it runs CloudNativePG's 32 and PostgreSQL's two parallel workers.
+	workersBefore := func(ctx SpecContext, u *unstructured.Unstructured) {
+		GinkgoHelper()
+		annotations := u.GetAnnotations()
+		var projected map[string]any
+		Expect(json.Unmarshal([]byte(annotations[annotationProjectedSpec]), &projected)).To(Succeed())
+		for name := range workerParameters() {
+			unstructured.RemoveNestedField(u.Object, "spec", "postgresql", "parameters", name)
+			unstructured.RemoveNestedField(projected, "postgresql", "parameters", name)
+		}
+		encoded, err := json.Marshal(projected)
+		Expect(err).NotTo(HaveOccurred())
+		annotations[annotationProjectedSpec] = string(encoded)
+		u.SetAnnotations(annotations)
+		Expect(k8sClient.Update(ctx, u)).To(Succeed())
 	}
 	// runningBefore makes a live Cluster look like one the operator created
 	// before w6/m1152: its spec and its last projection both run the plan's
@@ -96,6 +121,9 @@ var _ = Describe("Database server max_connections", func() {
 		replica = func(name string) (*unstructured.Unstructured, bool) { return replicaIn(ctx, name) }
 		run = func() {
 			GinkgoHelper()
+			// The worker count the primary runs until the restart this pass
+			// may start.
+			before := clusterWorkerProcesses(primary)
 			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(k8sClient.Get(ctx, key, db)).To(Succeed())
@@ -103,8 +131,10 @@ var _ = Describe("Database server max_connections", func() {
 			// No reconcile ever leaves a read replica below its primary.
 			for _, name := range replicas {
 				if live, ok := replica(name); ok {
-					Expect(serverConnections(serverFigure(live))).To(BeNumerically(">=", serverConnections(serverFigure(primary))),
+					Expect(settingFigure(serverFigure(live))).To(BeNumerically(">=", settingFigure(serverFigure(primary))),
 						"replica %s runs below its primary", name)
+					Expect(clusterWorkerProcesses(live)).To(BeNumerically(">=", max(before, clusterWorkerProcesses(primary))),
+						"replica %s runs fewer worker processes than its primary", name)
 				}
 			}
 		}
@@ -242,5 +272,56 @@ var _ = Describe("Database server max_connections", func() {
 		a, _ = replica("a")
 		Expect(a.GetAnnotations()).To(HaveKeyWithValue(hibernationAnnotation, "on"))
 		Expect(serverFigure(a)).To(Equal("103"), "a hibernating replica would resume below its primary")
+	})
+
+	It("holds max_worker_processes until a restart, and moves a read replica one restart after its primary", func(ctx SpecContext) {
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-workers-hold", Namespace: "default", Finalizers: []string{dbFinalizer}},
+			Spec: appv1alpha1.DatabaseSpec{Name: "app", Plan: "basic-1gb", StorageGB: 10, Version: "17",
+				ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+		run, primary, replica := harness(ctx, db, "a")
+		run()
+		Expect(workers(primary)).To(Equal("8"), "a new Cluster starts on Render's 8")
+		serving(ctx, primary, 1)
+		run()
+		a, ok := replica("a")
+		Expect(ok).To(BeTrue())
+		Expect(workers(a)).To(Equal("8"), "a new replica of a primary on 8")
+
+		// Both created before w6/311: neither restarts by itself, and both
+		// take the parallel settings, which reload.
+		workersBefore(ctx, primary)
+		a, _ = replica("a")
+		workersBefore(ctx, a)
+		run()
+		a, _ = replica("a")
+		untouched, _, _ := unstructured.NestedMap(a.Object, "spec")
+		run()
+		a, _ = replica("a")
+		Expect(workers(primary)).To(BeEmpty(), "a running primary moved off its 32 with no restart")
+		Expect(a.Object["spec"]).To(Equal(untouched), "an untouched replica's spec changed")
+		for _, u := range []*unstructured.Unstructured{primary, a} {
+			parameters, _, _ := unstructured.NestedStringMap(u.Object, "spec", "postgresql", "parameters")
+			Expect(parameters).To(HaveKeyWithValue("max_parallel_workers", "1"))
+			Expect(parameters).To(HaveKeyWithValue("max_parallel_workers_per_gather", "1"))
+			Expect(parameters).To(HaveKeyWithValue("max_parallel_maintenance_workers", "1"))
+		}
+
+		// The restart verb restarts the primary and its replica in one pass.
+		// The primary takes 8 with it; the replica keeps 32, which its
+		// primary still runs until that restart.
+		update(ctx, db, func(db *appv1alpha1.Database) { db.Spec.RestartedAt = "2026-12-22T00:00:00Z" })
+		run()
+		a, _ = replica("a")
+		Expect(workers(primary)).To(Equal("8"), "the restart did not carry Render's 8")
+		Expect(workers(a)).To(Equal("32"), "the replica dropped in the pass that drops its primary")
+		run()
+		a, _ = replica("a")
+		Expect(workers(a)).To(Equal("32"), "the replica dropped with no restart of its own")
+
+		// Its next restart takes 8.
+		update(ctx, db, func(db *appv1alpha1.Database) { db.Spec.RestartedAt = "2026-12-23T00:00:00Z" })
+		run()
+		a, _ = replica("a")
+		Expect(workers(a)).To(Equal("8"), "the replica's next restart did not carry its primary's 8")
 	})
 })

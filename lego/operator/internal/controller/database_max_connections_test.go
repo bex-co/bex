@@ -132,7 +132,7 @@ func TestHoldServerConnections(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			desired := map[string]any{"postgresql": map[string]any{"parameters": map[string]any{paramMaxConnections: "103", "work_mem": "4MB"}}}
-			holdServerConnections(cluster(tc.live), desired, tc.floor)
+			holdRestartParameter(cluster(tc.live), desired, paramMaxConnections, 0, tc.floor)
 			got, found, _ := unstructured.NestedString(desired, "postgresql", "parameters", paramMaxConnections)
 			if tc.want == "" && found || got != tc.want {
 				t.Errorf("max_connections = %q (set %v), want %q", got, found, tc.want)

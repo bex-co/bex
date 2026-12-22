@@ -26,33 +26,38 @@ import (
 // sets from the plan (cnpgClusterSpec).
 const paramMaxConnections = "max_connections"
 
-// holdServerConnections keeps a running Cluster's max_connections in desired
-// (w6/m1152). PostgreSQL applies a new value only at a restart, and
-// CloudNativePG restarts an instance by itself once pending_restart turns
-// true, so writing the plan's server figure into every running Cluster would
-// restart them all at once. The caller holds it only for an update that takes
-// no restart of its own (clusterPodsRoll); a new operand image, a plan change,
-// an added instance, the restart verb and hibernation each carry the figure
-// with the restart they take anyway. A Cluster whose spec names no figure runs
-// PostgreSQL's default, and keeps it.
+// holdRestartParameter keeps a running Cluster's value of name, a setting
+// PostgreSQL applies only at a restart, in desired: max_connections (w6/m1152)
+// and max_worker_processes (w6/311). CloudNativePG restarts an instance by
+// itself once pending_restart turns true, so writing the plan's figure into
+// every running Cluster would restart them all at once. The caller holds it
+// only for an update that takes no restart of its own (clusterPodsRoll); a new
+// operand image, a plan change, an added instance, the restart verb and
+// hibernation each carry the figure with the restart they take anyway. unset
+// is the figure a Cluster whose spec names none runs, which it keeps; with 0,
+// a floor is always written into such a spec.
 //
-// floor, when positive, is the lowest figure desired may keep: a read
-// replica's primary's, because a hot standby whose max_connections is below
-// its primary's pauses replay until it restarts.
-func holdServerConnections(live *unstructured.Unstructured, desired map[string]any, floor int) {
+// floor, when positive, is the lowest figure desired may keep: for a read
+// replica, its primary's, because a hot standby running a lower
+// max_connections or max_worker_processes than its primary stops replaying.
+func holdRestartParameter(live *unstructured.Unstructured, desired map[string]any, name string, unset, floor int) {
 	parameters, _, _ := unstructured.NestedFieldNoCopy(desired, "postgresql", "parameters")
 	params, ok := parameters.(map[string]any)
 	if !ok {
 		return
 	}
-	running, found, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "postgresql", "parameters", paramMaxConnections)
+	running, found, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "postgresql", "parameters", name)
+	figure := unset
+	if found {
+		figure = settingFigure(running)
+	}
 	switch {
-	case floor > 0 && (!found || serverConnections(running) < floor):
-		params[paramMaxConnections] = strconv.Itoa(floor)
+	case floor > 0 && figure < floor:
+		params[name] = strconv.Itoa(floor)
 	case found:
-		params[paramMaxConnections] = running
+		params[name] = running
 	default:
-		delete(params, paramMaxConnections)
+		delete(params, name)
 	}
 }
 
@@ -61,14 +66,14 @@ func holdServerConnections(live *unstructured.Unstructured, desired map[string]a
 // takes a restart anyway, a new one included, takes the plan's server figure
 // where its primary still runs less, so it never has to restart again when
 // its primary moves up. A running one keeps its own figure, never below its
-// primary's (holdServerConnections). CloudNativePG orders the standbys of one
+// primary's (holdRestartParameter). CloudNativePG orders the standbys of one
 // Cluster by itself; a replica is a Cluster of its own, so this is what keeps
 // it from ever running below its primary.
 func replicaServerConnections(live *unstructured.Unstructured, desired map[string]any, server int32, restarts bool) {
 	primary, _, _ := unstructured.NestedFieldNoCopy(desired, "postgresql", "parameters", paramMaxConnections)
-	floor := serverConnections(primary)
+	floor := settingFigure(primary)
 	if !restarts {
-		holdServerConnections(live, desired, floor)
+		holdRestartParameter(live, desired, paramMaxConnections, 0, floor)
 		return
 	}
 	if int(server) > floor {
@@ -76,9 +81,9 @@ func replicaServerConnections(live *unstructured.Unstructured, desired map[strin
 	}
 }
 
-// serverConnections reads a projected max_connections value, 0 when it is
-// absent or not a number.
-func serverConnections(value any) int {
+// settingFigure reads a projected max_connections or max_worker_processes
+// value, 0 when it is absent or not a number.
+func settingFigure(value any) int {
 	figure, _ := value.(string)
 	n, _ := strconv.Atoi(figure)
 	return n

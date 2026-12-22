@@ -802,8 +802,12 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// without a restart, and both sit under the tenant's parameters so a
 	// legacy declared value of any spelling wins. So do the planner and memory
 	// settings Render's configuration file runs (plannerParameters, w6/310),
-	// on every image: they are PostgreSQL's own, and every major takes them.
+	// and its worker counts (workerParameters, w6/311), on every image: they
+	// are PostgreSQL's own, and every major takes them. max_worker_processes
+	// alone needs a restart, so a running Cluster keeps its figure until a
+	// restart it takes anyway (holdRestartParameter).
 	defaults := plannerParameters(p.plan)
+	maps.Copy(defaults, workerParameters())
 	defaults["log_lock_waits"] = "on"
 	defaults["log_min_duration_statement"] = "2000"
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
@@ -829,7 +833,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// admission stay on the plan's limit. Changing it needs a PostgreSQL
 	// restart, which CNPG takes by itself once it is written, so a running
 	// Cluster keeps its figure until a restart it takes anyway
-	// (holdServerConnections).
+	// (holdRestartParameter).
 	pgParams[paramMaxConnections] = strconv.Itoa(int(p.plan.ServerMaxConnections()))
 	// The WAL the database keeps follows its storage (walSizeParameters,
 	// w6/m735), so a 1 GB database is not half WAL. A legacy declared value
@@ -1320,6 +1324,10 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		logf.FromContext(ctx).Error(err, "reconciling the Datadog agent's Secret", "name", db.Name)
 		monitoringRequeue = soonerRequeue(monitoringRequeue, settleRequeue)
 	}
+	// The primary's max_worker_processes before this pass: its read replicas
+	// never go below it, since a lower figure written now reaches the primary
+	// only with the restart it starts (replicaWorkerProcesses).
+	primaryWorkers := clusterWorkerProcesses(cluster)
 	preloadHeld, err := r.reconcileCluster(ctx, &db, cluster, clusterParams{
 		name: db.Name, plan: plan, storageGB: storageGB, storageClass: postgresStorageClass(r.PostgresStorageClass, r.StorageClass),
 		version: db.Spec.Version, runningVersion: db.Status.CurrentVersion, dbname: dbname, owner: owner, store: backups.store, namespace: db.Namespace,
@@ -1386,7 +1394,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// --- read replicas: a replica cluster and PgBouncer each ---
-	replicas, err := r.reconcileReadReplicas(ctx, &db, cluster, plan, storageGB)
+	replicas, err := r.reconcileReadReplicas(ctx, &db, cluster, primaryWorkers, plan, storageGB)
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
@@ -1579,7 +1587,8 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 				delete(spec, "priorityClassName")
 			}
 			holdReadinessTiming(cluster, spec)
-			holdServerConnections(cluster, spec, 0)
+			holdRestartParameter(cluster, spec, paramMaxConnections, 0, 0)
+			holdRestartParameter(cluster, spec, paramMaxWorkerProcesses, cnpgWorkerProcesses, 0)
 		} else if memoryHeld {
 			spec["resources"] = projected
 		}

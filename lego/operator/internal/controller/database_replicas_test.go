@@ -277,7 +277,7 @@ func TestEachReadReplicaHasItsOwnClusterAndPooler(t *testing.T) {
 	plan, _ := resolvePlan(db.Spec)
 	reconcile := func(plan tiers.PostgresTier) readReplicaState {
 		t.Helper()
-		state, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10)
+		state, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,7 +439,7 @@ func TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus(t *testing.T) {
 	// The pass that clones both replicas never records them (its status
 	// write lost to the user's next edit), so the saved statuses stay as
 	// the pass before b was added left them.
-	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"a", "b"} {
@@ -457,7 +457,7 @@ func TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus(t *testing.T) {
 	db.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{{Name: "a",
 		InternalHost: appv1alpha1.ReadReplicaServiceName(db.Name, "a") + ".tea-a.svc",
 		PoolerHost:   appv1alpha1.ReadReplicaPoolerName(db.Name, "a") + ".tea-a.svc"}}
-	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	if !gone("b") {
@@ -468,7 +468,7 @@ func TestOrphanedReadReplicaObjectsArePrunedDespiteStaleStatus(t *testing.T) {
 	// The last one goes with no replicas left in spec or status at all.
 	db.Spec.ReadReplicas = nil
 	db.Status.ReadReplicaStatuses = nil
-	if _, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	if !gone("a") {
@@ -489,7 +489,7 @@ func TestReadReplicasWaitForASettledPrimary(t *testing.T) {
 	plan, _ := resolvePlan(db.Spec)
 	name := appv1alpha1.ReadReplicaClusterName(db.Name, "a")
 
-	state, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 0, 0), plan, 10)
+	state, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 0, 0), 0, plan, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +500,7 @@ func TestReadReplicasWaitForASettledPrimary(t *testing.T) {
 		t.Fatal("a replica was cloned from a primary that is not serving")
 	}
 
-	if _, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 1, 18), plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 1, 18), 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	before, ok := liveObject(t, cl, cnpgClusterGVK, db.Namespace, name)
@@ -514,7 +514,7 @@ func TestReadReplicasWaitForASettledPrimary(t *testing.T) {
 	if err := unstructured.SetNestedField(hibernated.Object, "postgres:19-is-not-here", "spec", "imageName"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.reconcileReadReplicas(ctx, db, hibernated, plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, hibernated, 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, name)
@@ -538,17 +538,17 @@ func TestReadReplicaIsClonedAgainAfterAMajorUpgrade(t *testing.T) {
 	r, cl := replicaFixture(t, db)
 	plan, _ := resolvePlan(db.Spec)
 	name := appv1alpha1.ReadReplicaClusterName(db.Name, "a")
-	if _, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 1, 17), plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, replicaPrimary(t, db, 1, 17), 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	upgraded := replicaPrimary(t, db, 1, 18)
-	if state, err := r.reconcileReadReplicas(ctx, db, upgraded, plan, 10); err != nil || state.ready {
+	if state, err := r.reconcileReadReplicas(ctx, db, upgraded, 0, plan, 10); err != nil || state.ready {
 		t.Fatalf("state = %+v, err = %v; want the stale replica not ready", state, err)
 	}
 	if _, ok := liveObject(t, cl, cnpgClusterGVK, db.Namespace, name); ok {
 		t.Fatal("a replica cloned at 17 survived the primary's upgrade to 18")
 	}
-	if _, err := r.reconcileReadReplicas(ctx, db, upgraded, plan, 10); err != nil {
+	if _, err := r.reconcileReadReplicas(ctx, db, upgraded, 0, plan, 10); err != nil {
 		t.Fatal(err)
 	}
 	cluster, ok := liveObject(t, cl, cnpgClusterGVK, db.Namespace, name)
@@ -758,7 +758,7 @@ func TestPerReplicaRestartTargetsOnlyThatReplicaCluster(t *testing.T) {
 	plan, _ := resolvePlan(db.Spec)
 	reconcile := func() {
 		t.Helper()
-		state, err := r.reconcileReadReplicas(ctx, db, primary, plan, 10)
+		state, err := r.reconcileReadReplicas(ctx, db, primary, 0, plan, 10)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -41,14 +41,14 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `log_truncate_on_rotation` | on | configuration file | — | off | mechanism |
 | `maintenance_work_mem` | 16 MB | configuration file | — | 64 MB; 16 MB, a sixteenth of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
 | `max_connections` | 103 | configuration file | 103 | 103 | — ([w6/m1152](../../.pm/w6/done/m1152/README.md)) |
-| `max_parallel_maintenance_workers` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
-| `max_parallel_workers` | 1 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
-| `max_parallel_workers_per_gather` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
+| `max_parallel_maintenance_workers` | 1 | configuration file | — | 2; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
+| `max_parallel_workers` | 1 | configuration file | — | 32; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
+| `max_parallel_workers_per_gather` | 1 | configuration file | — | 2; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
 | `max_standby_archive_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
 | `max_standby_streaming_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
 | `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `max_wal_size` | 128 MB | configuration file | 128 MB | 128 MB at 1 GB | — |
-| `max_worker_processes` | 8 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
+| `max_worker_processes` | 8 | configuration file | — | 32; 8 since [w6/311](../../.pm/w6/done/311.md), from a running database's next restart | — |
 | `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `port` | 5432 | configuration file | — | 5432 | — |
 | `random_page_cost` | 1.1 | configuration file | — | 4; 1.1 since [w6/310](../../.pm/w6/done/310.md) | — |
@@ -83,7 +83,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 - **Render changed one setting between the captures.** `wal_compression` read `off` from PostgreSQL's default on 2026-12-01 and `lz4` from the configuration file on 2026-12-21, after a minor update from 17.9 to 17.12. This is the change Render's `postgresql-upgrading` page announced on 2026-12-14 and no longer stated on 2026-12-21. Every other setting the first capture read is unchanged. bex sets `lz4` on 15 and later since w6/293 ([ADR009 § WAL compression is lz4 from PostgreSQL 15](../ADR009-postgresql-management.md#wal-compression-is-lz4-from-postgresql-15-w6293)).
 - **A tenant can hold the plan's 100 connections.** `superuser_reserved_connections` is PostgreSQL's 3 and `reserved_connections` 0, so `max_connections` 103 is the 100 Render sells plus the 3 a superuser keeps (w6/m1152).
 - **The memory settings are fractions of the plan's 256 MB.** `shared_buffers` is a quarter, `effective_cache_size` three quarters and `maintenance_work_mem` a sixteenth. `work_mem`'s 1654 kB follows no ratio read here. Whether they follow the plan or are fixed cannot be read from one plan. bex takes the same shares of every plan's RAM, and 1654 kB of `work_mem` per 256 MB, since w6/310 ([ADR009 § Planner and memory settings follow the plan](../ADR009-postgresql-management.md#planner-and-memory-settings-follow-the-plan-w6310)).
-- **Parallel query is off.** `max_parallel_workers_per_gather`, `max_parallel_workers` and `max_parallel_maintenance_workers` are 1, and `max_worker_processes` is PostgreSQL's 8.
+- **Parallel query runs one worker.** `max_parallel_workers_per_gather`, `max_parallel_workers` and `max_parallel_maintenance_workers` are 1, so a query or an index build starts at most one worker beside its leader, and `max_worker_processes` is PostgreSQL's 8. bex runs the same four on every plan since w6/311 ([ADR009 § Worker counts are Render's](../ADR009-postgresql-management.md#worker-counts-are-renders-8-worker-processes-1-parallel-worker-w6311)).
 - **Render logs every connection, disconnection and autovacuum run.** `log_connections`, `log_disconnections` and `log_checkpoints` are on, and `log_autovacuum_min_duration` is 0. Each line carries `[session-line] user=…,db=…,app=…,client=…,`, written to stderr and rotated daily or at 10 MB.
 - **A read replica never cancels a query for a replay conflict.** Both `max_standby_*_delay` are -1, so replay waits for the query.
 - **Idle connections are probed after 5 minutes,** every 60 s, 5 times (`tcp_keepalives_*`).
