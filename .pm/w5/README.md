@@ -13,6 +13,17 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-21 (mobile performance)
+
+User selection 2026-12-21: "use agent teams to verify if they are really valid for optimization and not breaking user experience, if yes, /pmx to w5". Five agents checked the five items of `/pm-brainstorm performance improvement for mobile`; each was valid with changes, and the items below carry them. The usage item is split into its server half (w5/m1155) and its app half (w5/m1154/t005), and a startup bug found on the way is 234.
+
+- [ ] [234](234.md) — Mobile: a late "online" signal can put the app in a render loop at startup (~45m)
+- [ ] [235](235.md) — Mobile: ship one icon font instead of 19 (~1h)
+- [ ] **m1152** — [Opening the app waits for four server answers in a row, not six](m1152/README.md) (8 tasks; waits for w42-routine/m2/t003)
+- [ ] **m1153** — [Log search and live logs stay smooth on busy services](m1153/README.md) (7 tasks; waits for w42-routine/m2/t001, w42-routine/m2/t003 and w42-routine/001)
+- [ ] **m1154** — [Screens nobody can see stop asking the server for data](m1154/README.md) (9 tasks; waits for w42-routine/m2)
+- [ ] **m1155** — [A usage read does only the work its fields need, and offers totals per meter](m1155/README.md) (6 tasks; server only, ready now)
+
 ## Approved queue — 2026-12-14 (recap fix-by-the-way)
 
 User selection 2026-12-14: `/pmx those fixes to w5`, filing all six verified items from `/recap-fix-by-the-way` of the 2026-12-12–14 `/loopx w5` run (verified at `origin/main@a84b68dd0a`, re-checked at `c2deb93d0b`, zero conflicts with `.pm/DO_NOT_DO.md`). Render parity is omitted for `m1151` (pure Hetzner CAPI substrate / verification infra).
