@@ -2791,6 +2791,11 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, selectors []strin
 	index, _ := s.buildIndexOf(ctx, resource, q.App, isBuildSource)
 	build := index.buildOf(pod.Name)
 	prog.follow()
+	// What the row earned before this build's output, which a tail that
+	// found the pod first has not read yet.
+	if err := prog.emitStarted(ctx, emit); err != nil {
+		return err
+	}
 	// A phase that ended before the tail's lower bound ran before it; any
 	// other is followed once seen, ended or not, from that bound. A fast phase
 	// (the clone) can start and end between two polls after the tail opened,

@@ -106,6 +106,32 @@ func TestCloneWithALostGrantSaysSoAndClonesAnyway(t *testing.T) {
 	}
 }
 
+// w3-routine/259: a build whose deploy log already opened with the clone (the
+// direct static publish that handed it the release) writes neither the
+// lost-access notice nor Cloning from again, and its Job says so.
+func TestCloneNarratedElsewhereOpensWithTheCheckout(t *testing.T) {
+	repo, head := cloneFixture(t)
+	o := Options{Builder: BuilderNative, Repo: "file://" + repo, Ref: "main", Branch: "main", CloneNarrated: true}
+	out, code := runClone(t, o, t.TempDir(), "GIT_AUTH_TOKEN=", repoAccessEnv+"="+appv1alpha1.CloneAccessLost)
+	if code != 0 {
+		t.Fatalf("clone exited %d:\n%s", code, out)
+	}
+	if lineAt(out, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(head, "main"))) != 0 {
+		t.Errorf("the clone must open with Checking out commit:\n%q", out)
+	}
+	if strings.Contains(out, "Cloning from") || strings.Contains(out, renderlog.LostRepoAccess) {
+		t.Errorf("the clone repeated a line the deploy log already holds:\n%q", out)
+	}
+	for _, narrated := range []bool{true, false} {
+		o := Options{Builder: BuilderNative, Repo: "https://github.com/octo/app", Name: "web", AppUID: "uid-1", Registry: "zot.test:5000",
+			Revision: "gen-1", Namespace: "default", StaticSite: true, CloneNarrated: narrated}
+		job := BuildJob(o, o.ImageRef())
+		if got := cloneHasEnv(job, cloneNarratedEnv); got != narrated || !cloneWritesLines(job) {
+			t.Errorf("a Job built with CloneNarrated=%v reads narrated=%v, writes lines=%v", narrated, got, cloneWritesLines(job))
+		}
+	}
+}
+
 // The clone step names the repository it was given in its display form only,
 // with no credential, takes the branch from Options.Branch (the default branch
 // when none is given), and reads the lost-access verdict from the clone

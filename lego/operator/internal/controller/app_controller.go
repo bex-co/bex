@@ -1476,7 +1476,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		}
 	}
 	obs, err := build.EnsureBuild(ctx, build.Options{
-		Repo: app.Spec.Repo, Ref: ref, Branch: deployBranch(app.Spec), ExpectedCommit: expectedGitObjectID(app.Spec.BuildCommit), RootDir: app.Spec.RootDir,
+		Repo: app.Spec.Repo, Ref: ref, Branch: deployBranch(app.Spec), CloneNarrated: cloneNarrated(app), ExpectedCommit: expectedGitObjectID(app.Spec.BuildCommit), RootDir: app.Spec.RootDir,
 		DockerfilePath: app.Spec.DockerfilePath, DockerContext: app.Spec.DockerContext,
 		Name: app.Name, AppUID: string(app.UID),
 		Registry: r.Registry, KpackRegistry: r.KpackRegistry,
@@ -2627,8 +2627,30 @@ func deployBranch(spec appv1alpha1.AppSpec) string {
 // reports whether either changed.
 func recordBuildDispatch(app *appv1alpha1.App, obs build.Observation, now time.Time) bool {
 	holdEnded := endBuildHold(app, now)
-	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild, false, time.Time{}, time.Time{})
+	cloneStamped := obs.CloneLines && stampBuildCloneLines(app, obs.CloneNarrated)
 	return holdEnded || cloneStamped
+}
+
+// cloneNarrated reports that the deploy log of the release in flight already
+// opened with its clone (w3-routine/259): the direct publish that handed it
+// over recorded its clone's start, from which the log writes `==> Cloning
+// from`. The release's build then writes the lines after it only, so a live
+// tail reads that line once.
+func cloneNarrated(app *appv1alpha1.App) bool {
+	rec := app.Status.CloneLines
+	return installHandedOver(app) && rec != nil && rec.Generation == releaseGeneration(app) && rec.StartedAt != nil
+}
+
+// stampBuildCloneLines records that the release's build writes its clone
+// lines. For a build whose clone leaves the opening ones to the deploy log
+// (narrated, read off its Job), the direct publish's lost-access verdict and
+// clone start stay on the record, which the log writes them from.
+func stampBuildCloneLines(app *appv1alpha1.App, narrated bool) bool {
+	if narrated && cloneNarrated(app) {
+		rec := app.Status.CloneLines
+		return stampCloneLines(app, appv1alpha1.CloneLinesBuild, rec.AccessLost, rec.StartedAt.Time, time.Time{})
+	}
+	return stampCloneLines(app, appv1alpha1.CloneLinesBuild, false, time.Time{}, time.Time{})
 }
 
 // stampCloneLines records how the current release's source is cloned
@@ -2646,15 +2668,13 @@ func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool, start
 		next.StartedAt = rec.StartedAt.DeepCopy()
 		next.CheckedOutAt = rec.CheckedOutAt.DeepCopy()
 	}
-	if writer == appv1alpha1.CloneLinesNarration {
-		if next.StartedAt == nil && !startedAt.IsZero() {
-			t := metav1.NewTime(startedAt)
-			next.StartedAt = &t
-		}
-		if next.CheckedOutAt == nil && !checkedOutAt.IsZero() {
-			t := metav1.NewTime(checkedOutAt)
-			next.CheckedOutAt = &t
-		}
+	if next.StartedAt == nil && !startedAt.IsZero() {
+		t := metav1.NewTime(startedAt)
+		next.StartedAt = &t
+	}
+	if next.CheckedOutAt == nil && !checkedOutAt.IsZero() {
+		t := metav1.NewTime(checkedOutAt)
+		next.CheckedOutAt = &t
 	}
 	if sameCloneLinesStatus(app.Status.CloneLines, &next) {
 		return false
@@ -5788,8 +5808,8 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	case publish.PhaseHandedOver:
 		// The site's root directory holds a dependency manifest, and nothing
 		// was uploaded (w6/m786). The next pass builds the release natively,
-		// still the same build to the deploy, whose clone lines its build
-		// then writes (recordBuildDispatch).
+		// still the same build to the deploy, whose clone lines after
+		// `==> Cloning from` its build then writes (recordBuildDispatch).
 		handOverInstall(app, obs.StartedAt)
 		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuilding, "Building the site from "+app.Spec.Repo, true)
 		return ctrl.Result{RequeueAfter: installHandoverRequeue}, nil
@@ -5810,7 +5830,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	}
 	// In flight: hand the worker back; the requeue re-observes the Job
 	// (Ensure is create/get, never a wait).
-	return ctrl.Result{RequeueAfter: publish.ObserveInterval}, nil
+	return ctrl.Result{RequeueAfter: obs.NextLook(direct)}, nil
 }
 
 // installHandoverRequeue is how soon the pass after a hand-over

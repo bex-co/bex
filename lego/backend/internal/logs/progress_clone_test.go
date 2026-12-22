@@ -69,6 +69,10 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		d.CloneAccessLost = true
 		return d
 	}
+	cloneStarted := func(d DeployProgress) DeployProgress {
+		d.CloneStartedAt = d.StartedAt
+		return d
+	}
 	at := func(lines []LogEntry, msg string) int {
 		return slices.IndexFunc(lines, func(e LogEntry) bool { return e.Message == msg })
 	}
@@ -93,8 +97,11 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, "deactivated", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "nope" from this service's repository`, commit), []string{cloning}},
-		// w6/229: a direct publish still cloning may hand its release over to a
-		// native build (w6/m786), so narration waits until the clone has settled.
+		// w3-routine/259: a clone narrates its start once the row records it.
+		// Without that moment a build it hands over to (w6/m786) writes the
+		// lines, so narration waits until the clone has settled (w6/229).
+		"a direct publish whose clone started": {appv1alpha1.TypeStaticSite,
+			cloneStarted(lost(row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit))), []string{notice, cloning}},
 		"a direct publish still cloning": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit), nil},
 		"a direct publish uploading after checkout": {appv1alpha1.TypeStaticSite,
@@ -126,6 +133,12 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			lost(row(appv1alpha1.CloneLinesBuild, "live", "", commit)), nil},
 		"a handed-over release missing its publish directory": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesBuild, "build_failed", handedOverMissingDir, commit), nil},
+		// w3-routine/259: this log opened with the direct publish's clone, and
+		// the build's clone leaves those lines to it.
+		"a handed-over release whose clone start is recorded": {appv1alpha1.TypeStaticSite,
+			cloneStarted(row(appv1alpha1.CloneLinesBuild, "live", "", commit)), []string{cloning}},
+		"a handed-over release with lost access whose clone start is recorded": {appv1alpha1.TypeStaticSite,
+			cloneStarted(lost(row(appv1alpha1.CloneLinesBuild, deployStatusBuildInProgress, "", commit))), []string{notice, cloning}},
 		"a handed-over release still building": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesBuild, deployStatusBuildInProgress, "", commit), nil},
 	} {
@@ -499,7 +512,7 @@ func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.
 			}
 		}
 
-		// Tick 1: clone still running -> holds clone narration until the hand-over check settles (w6/229).
+		// Tick 1: clone running with no recorded start -> holds clone narration (w6/229).
 		tick()
 		if slices.ContainsFunc(emitted, func(e LogEntry) bool { return e.Message == notice || e.Message == cloning }) {
 			t.Fatalf("clone still running emitted clone lines: %+v", emitted)
@@ -623,13 +636,75 @@ func TestUpdateFailedWithoutACheckoutNarratesNoCheckout(t *testing.T) {
 	})
 }
 
+// w3-routine/259: a follower reads a direct publish's `==> Cloning from` while
+// its clone runs, once the row records its start, and `==> Checking out commit`
+// and the empty build command line once it records the checkout, whatever the
+// row's status. A release then handed to a native build repeats nothing.
+func TestDirectPublishNarratesItsCloneAsItRuns(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	base := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
+	cloning := renderlog.BuildShell.Line(renderlog.CloningFrom(repo))
+	checkout := renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main"))
+	empty := renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)
+	// tail is a follower and the row it reads; each step returns what one
+	// more read sends.
+	tail := func(t *testing.T) (*progressFollower, *DeployProgress, func(func(context.Context, func(LogEntry) error) error) []string) {
+		row := &DeployProgress{ID: "dep-site", Status: deployStatusBuildInProgress, Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: base, StartedAt: base.Add(time.Second), CloneLines: appv1alpha1.CloneLinesNarration}
+		svc := newService(nil, sampleApp("site"))
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{*row}, nil }
+		follower := svc.newProgressFollower(LogQuery{App: "site", Types: []string{LogTypeBuild}}, "site", progressContext{serviceType: appv1alpha1.TypeStaticSite})
+		return follower, row, func(read func(context.Context, func(LogEntry) error) error) []string {
+			t.Helper()
+			var got []string
+			if err := read(t.Context(), func(e LogEntry) error { got = append(got, e.Message); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+	}
+	want := func(t *testing.T, when string, got []string, lines ...string) {
+		t.Helper()
+		if !slices.Equal(got, lines) {
+			t.Fatalf("%s the tail read %q, want %q", when, got, lines)
+		}
+	}
+
+	t.Run("a publish that uploads its clone", func(t *testing.T) {
+		follower, row, step := tail(t)
+		want(t, "before the clone started", step(follower.emitReached))
+		row.CloneStartedAt = base.Add(2 * time.Second)
+		want(t, "as the clone runs", step(follower.emitReached), cloning)
+		row.CloneCheckedOutAt = base.Add(20 * time.Second)
+		want(t, "once the commit is checked out", step(follower.emitReached), checkout, empty)
+		row.Status = "update_in_progress"
+		want(t, "during the upload", step(follower.emitReached))
+	})
+	t.Run("a release handed to a native build", func(t *testing.T) {
+		follower, row, step := tail(t)
+		row.CloneStartedAt = base.Add(2 * time.Second)
+		want(t, "as the clone runs", step(follower.emitReached), cloning)
+		row.CloneLines = appv1alpha1.CloneLinesBuild
+		want(t, "once the build took over", step(follower.emitReached))
+	})
+	t.Run("a tail that reached the build before the clone's start", func(t *testing.T) {
+		follower, row, step := tail(t)
+		want(t, "before the clone started", step(follower.emitReached))
+		follower.follow()
+		row.CloneLines, row.CloneStartedAt = appv1alpha1.CloneLinesBuild, base.Add(2*time.Second)
+		want(t, "while the build streams", step(follower.emitStarted), cloning)
+	})
+}
+
 // w6/229: a live tail (WebSocket followBuilds or SSE followBuildLogs) connected
 // before the clone of a handed-over static site release reads `==> Cloning
-// from` (and any lost-access notice) once — from the native build's clone step,
-// never narrated ahead of it during the direct publish's clone. A direct
-// publish that does not hand over still streams its narrated clone and
-// empty-build lines once the clone has settled (publishing, live, failed or
-// canceled).
+// from` (and any lost-access notice) once: narrated as the direct publish
+// clones, and left out by the native build's clone step (w3-routine/259). A
+// direct publish that does not hand over streams its narrated clone and
+// empty-build lines.
 func TestLiveTailOfHandedOverAndDirectStaticPublishCloneLines(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/site"
@@ -706,8 +781,6 @@ func TestLiveTailOfHandedOverAndDirectStaticPublishCloneLines(t *testing.T) {
 			t.Run(transport, func(t *testing.T) {
 				podName := appv1alpha1.BuildJobName("site", appv1alpha1.BuildRevision(1)) + "-aaaaa"
 				buildLines := []string{
-					base.Add(6*time.Second).Format(time.RFC3339Nano) + " " + notice,
-					base.Add(6*time.Second+time.Millisecond).Format(time.RFC3339Nano) + " " + cloning,
 					base.Add(7*time.Second).Format(time.RFC3339Nano) + " " + checkout,
 					base.Add(8*time.Second).Format(time.RFC3339Nano) + " " + installing,
 					base.Add(9*time.Second).Format(time.RFC3339Nano) + " " + empty,
@@ -741,10 +814,9 @@ func TestLiveTailOfHandedOverAndDirectStaticPublishCloneLines(t *testing.T) {
 						row.CloneAccessLost = true
 						row.CloneStartedAt = base.Add(3 * time.Second)
 					case polls <= 5:
-						// Hand-over: native build dispatched and pod starts; row restamped build.
+						// Hand-over: native build dispatched and pod starts; row
+						// restamped build, with the clone's start kept.
 						row.CloneLines = appv1alpha1.CloneLinesBuild
-						row.CloneAccessLost = false
-						row.CloneStartedAt = time.Time{}
 						if !podCreated {
 							podCreated = true
 							if err := svc.Client.Create(ctx, buildPodFor("site", podName, "builds", "clone", base.Add(5*time.Second))); err != nil {

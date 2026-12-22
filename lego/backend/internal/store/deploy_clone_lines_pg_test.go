@@ -115,6 +115,15 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost || d.CloneStartedAt != nil || d.CloneCheckedOutAt != nil {
 		t.Fatalf("clone lines = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", d.CloneLines, d.CloneAccessLost, d.CloneStartedAt, d.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
+	// w3-routine/259: a build that leaves `==> Cloning from` to the deploy log
+	// keeps the clone's start and the lost-access verdict.
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET clone_lines = $2, clone_access_lost = true, clone_started_at = $3 WHERE id = $1`, app.FirstDeployID, appv1alpha1.CloneLinesNarration, cloneStart); err != nil {
+		t.Fatal(err)
+	}
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesBuild, AccessLost: true, StartedAt: &cloneStart})
+	if got := read(); got.CloneLines != appv1alpha1.CloneLinesBuild || !got.CloneAccessLost || got.CloneStartedAt == nil || !got.CloneStartedAt.Equal(cloneStart) || got.CloneCheckedOutAt != nil {
+		t.Fatalf("handed over = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, true, %v, nil)", got.CloneLines, got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild, cloneStart)
+	}
 	if !d.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Errorf("the record moved updated_at from %v to %v", before.UpdatedAt, d.UpdatedAt)
 	}

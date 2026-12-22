@@ -1415,7 +1415,7 @@ spec:
                       CloneAccessLost (w6/223): the workspace's GitHub installation no longer
                       grants a repository the service was connected through. A direct static
                       publish's deploy log then writes Render's lost-access notice before
-                      `==> Cloning from`.
+                      `==> Cloning from`, also once a build takes the release over (StartedAt).
                     type: boolean
                   checkedOutAt:
                     description: |-
@@ -1437,8 +1437,10 @@ spec:
                       StartedAt is when a direct static publish's clone step started, in whole
                       seconds as the kubelet reports it (w6/225). Unset until the publish
                       Job's clone container has started, and unset for builds whose own clone
-                      step writes the lines. The deploy log stamps `==> Cloning from` (and any
-                      lost-access notice before it) at this moment.
+                      step writes every line. The deploy log writes `==> Cloning from` (and any
+                      lost-access notice before it) at this moment. A build that took the
+                      release over from a direct publish (status.installHandover) keeps it, and
+                      its own clone writes only the lines after those (w3-routine/259).
                     format: date-time
                     type: string
                   writer:

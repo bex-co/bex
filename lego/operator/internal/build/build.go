@@ -846,6 +846,7 @@ type Options struct {
 	Repo           string // git URL fetched by the credential-isolated clone phase
 	Ref            string // branch or commit; defaults to the repo's default branch
 	Branch         string // the branch the service deploys, named in the clone's `==> Checking out commit … in branch …` line (w6/m771)
+	CloneNarrated  bool   // the deploy log already shows the clone's opening lines, so this build's clone does not write them again (w3-routine/259)
 	ExpectedCommit string // optional full object id that the fetched checkout must match
 	RootDir        string // subdirectory of Repo the build runs in (App.spec.rootDir); empty = repo root. A Dockerfile build reads only it, a native build the whole repo (w4/m650)
 	DockerfilePath string // Dockerfile path relative to RootDir; empty = Dockerfile
@@ -1078,6 +1079,9 @@ type Observation struct {
 	// `==> Cloning from` and `==> Checking out commit` lines (w6/m771). False
 	// for a Job an older operator made and on the kpack path.
 	CloneLines bool
+	// CloneNarrated reports that the build Job was dispatched with
+	// Options.CloneNarrated: its clone writes no `==> Cloning from`.
+	CloneNarrated bool
 }
 
 // Fault is who a failed build is attributable to. The split is what makes an
@@ -1202,7 +1206,7 @@ func EnsureBuild(ctx context.Context, o Options) (Observation, error) {
 		return Observation{}, err
 	}
 	obs := observeBuildJob(ctx, o, cur, image)
-	obs.Created, obs.CloneLines = created, cloneWritesLines(cur)
+	obs.Created, obs.CloneLines, obs.CloneNarrated = created, cloneWritesLines(cur), cloneHasEnv(cur, cloneNarratedEnv)
 	return obs, nil
 }
 
@@ -1211,12 +1215,17 @@ func EnsureBuild(ctx context.Context, o Options) (Observation, error) {
 // an operator whose clone writes them passes. A Job an older operator made
 // keeps its clone silent until it ends.
 func cloneWritesLines(job *batchv1.Job) bool {
+	return cloneHasEnv(job, cloneURLEnv)
+}
+
+// cloneHasEnv reports whether job's clone step was given the variable name.
+func cloneHasEnv(job *batchv1.Job, name string) bool {
 	for _, c := range job.Spec.Template.Spec.InitContainers {
 		if c.Name != clonePhase {
 			continue
 		}
 		for _, e := range c.Env {
-			if e.Name == cloneURLEnv {
+			if e.Name == name {
 				return true
 			}
 		}
@@ -2527,6 +2536,9 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 		// the branch the service deploys (w6/m771); see cloneLines.
 		{Name: cloneURLEnv, Value: execution.KubernetesLiteral(renderlog.CloneURL(o.Repo))},
 		{Name: cloneBranchEnv, Value: execution.KubernetesLiteral(cmp.Or(o.Branch, appv1alpha1.DefaultBranch))},
+	}
+	if o.CloneNarrated {
+		env = append(env, corev1.EnvVar{Name: cloneNarratedEnv, Value: "1"})
 	}
 	if o.ExpectedCommit != "" {
 		env = append(env, corev1.EnvVar{Name: "EXPECTED_COMMIT", Value: execution.KubernetesLiteral(o.ExpectedCommit)})

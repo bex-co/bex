@@ -1010,6 +1010,39 @@ func TestExtractStepFailsAUserErrorForAMissingPublishDirectory(t *testing.T) {
 	}
 }
 
+// w3-routine/259: the reconciler looks again after a second until it has seen
+// a direct publish's clone start, so the deploy log can show it as it starts,
+// and keeps ObserveInterval for the upload, a wait for a node and every other
+// publish.
+func TestDirectPublishIsObservedSoonerUntilItsCloneStarts(t *testing.T) {
+	started := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		obs    Observation
+		direct bool
+		want   time.Duration
+	}{
+		"just dispatched":        {Observation{Phase: PhaseWaiting, Created: true}, true, CloneStartInterval},
+		"placed, clone not seen": {Observation{Phase: PhaseCloning}, true, CloneStartInterval},
+		"cloning":                {Observation{Phase: PhaseCloning, StartedAt: started}, true, ObserveInterval},
+		"waiting for a node":     {Observation{Phase: PhaseWaiting}, true, ObserveInterval},
+		"uploading":              {Observation{Phase: PhasePublishing, StartedAt: started}, true, ObserveInterval},
+		"an extract, dispatched": {Observation{Phase: PhasePublishing, Created: true}, false, ObserveInterval},
+	} {
+		if got := tc.obs.NextLook(tc.direct); got != tc.want {
+			t.Errorf("%s: next look in %s, want %s", name, got, tc.want)
+		}
+	}
+
+	o := testOptions()
+	o.Image, o.Repo, o.Client = "", "https://github.com/bex-co/site", fake.NewClientBuilder().Build()
+	for _, created := range []bool{true, false} {
+		obs, err := Ensure(context.Background(), o)
+		if err != nil || obs.Created != created {
+			t.Fatalf("Ensure = %+v, %v; want Created=%v", obs, err, created)
+		}
+	}
+}
+
 // w6/225: Ensure reports a direct publish's clone start and checkout moments
 // across cloning, publishing, completion, and post-checkout vs fetch failures.
 func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {

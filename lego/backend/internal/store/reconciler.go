@@ -1653,8 +1653,9 @@ func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, 
 // cloneLinesFor is how the operator cloned one deploy row's release
 // (status.cloneLines, w6/m771, w6/223, w6/225): appv1alpha1.CloneLinesBuild or
 // CloneLinesNarration, whether the clone Secret carried CloneAccessLost, and
-// for a direct static publish when the clone started and checked out, or the
-// zero value when the record is another release's or there is none.
+// for a direct static publish when the clone started (kept by the build it
+// handed its release to, w3-routine/259) and checked out, or the zero value
+// when the record is another release's or there is none.
 func cloneLinesFor(app *appv1alpha1.App, generation int64) DeployCloneLines {
 	rec := app.Status.CloneLines
 	if rec == nil || generation <= 0 || rec.Generation != generation {

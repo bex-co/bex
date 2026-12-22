@@ -1109,13 +1109,8 @@ func (m *memStore) SetDeployCloneLines(_ context.Context, id string, rec DeployC
 	if d.CloneLines == "" || d.CloneLines == cloneLinesReplaced(rec.Writer) {
 		d.CloneLines = rec.Writer
 		d.CloneAccessLost = rec.AccessLost
-		if rec.Writer == appv1alpha1.CloneLinesNarration {
-			d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
-			d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
-		} else {
-			d.CloneStartedAt = nil
-			d.CloneCheckedOutAt = nil
-		}
+		d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
+		d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
 	} else {
 		if d.CloneStartedAt == nil && rec.StartedAt != nil {
 			d.CloneStartedAt = cloneTimePtr(rec.StartedAt)

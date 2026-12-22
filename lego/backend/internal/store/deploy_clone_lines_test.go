@@ -98,6 +98,16 @@ func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 		t.Fatalf("the handed-over row = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", got3.CloneLines, got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
 
+	// w3-routine/259: a build that leaves `==> Cloning from` to the deploy log
+	// keeps the clone's start and the lost-access verdict on its record.
+	m.deploys["dep-3"] = Deploy{ID: "dep-3", Generation: 3, Status: DeployBuildInProgress, CreatedAt: time.Now(),
+		CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true, CloneStartedAt: &cloneStart.Time}
+	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesBuild, AccessLost: true, StartedAt: &cloneStart}
+	got3 = pass("dep-3")
+	if got3.CloneLines != appv1alpha1.CloneLinesBuild || !got3.CloneAccessLost || got3.CloneStartedAt == nil || !got3.CloneStartedAt.Equal(cloneStart.Time) {
+		t.Fatalf("the handed-over row = (%q, accessLost=%v, started=%v), want (%q, true, %v)", got3.CloneLines, got3.CloneAccessLost, got3.CloneStartedAt, appv1alpha1.CloneLinesBuild, cloneStart.Time)
+	}
+
 	closed := time.Now()
 	m.deploys["dep-4"] = Deploy{ID: "dep-4", Generation: 4, Status: DeployLive, CreatedAt: closed, FinishedAt: &closed}
 	if err := m.SetDeployCloneLines(ctx, "dep-4", DeployCloneLines{Writer: appv1alpha1.CloneLinesBuild, AccessLost: true, StartedAt: &cloneStart.Time, CheckedOutAt: &cloneCheckout.Time}); err != nil {

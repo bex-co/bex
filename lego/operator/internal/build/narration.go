@@ -40,14 +40,21 @@ const (
 	cloneURLEnv    = "BEX_CLONE_URL"
 	cloneBranchEnv = "BEX_CLONE_BRANCH"
 	repoAccessEnv  = "BEX_REPO_ACCESS"
+	// cloneNarratedEnv is set when the deploy log already opened with
+	// cloneLines, from the direct static publish that handed its release to
+	// this build (Options.CloneNarrated), so the clone does not repeat them.
+	cloneNarratedEnv = "BEX_CLONE_NARRATED"
 )
 
 // cloneLines is what the clone step writes before it fetches (w6/m771):
 // Render's lost-access notice when bex-api found that the workspace's GitHub
 // installation no longer grants the repository, then `==> Cloning from <url>`.
-var cloneLines = `if [ "${` + repoAccessEnv + `:-}" = '` + appv1alpha1.CloneAccessLost + `' ]; then ` +
+// A clone given cloneNarratedEnv writes neither (w3-routine/259).
+var cloneLines = `if [ -z "${` + cloneNarratedEnv + `:-}" ]; then
+if [ "${` + repoAccessEnv + `:-}" = '` + appv1alpha1.CloneAccessLost + `' ]; then ` +
 	shellLine(renderlog.Plain, renderlog.LostRepoAccess) + ` >&2; fi
 ` + shellLine(renderlog.BuildShell, renderlog.CloningFrom("$"+cloneURLEnv)) + ` >&2
+fi
 `
 
 // checkedOutLine is what the clone step writes once it has checked out

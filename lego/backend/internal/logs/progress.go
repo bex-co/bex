@@ -158,8 +158,9 @@ type DeployProgress struct {
 	RollbackRuntimeNote string
 	// CloneStartedAt and CloneCheckedOutAt are when a direct static publish's
 	// clone step started and checked out its commit (status.cloneLines,
-	// w6/225). Zero for builds and for rows an older operator wrote, which
-	// keep d.StartedAt.
+	// w6/225). A build that took the release over from one keeps
+	// CloneStartedAt (w3-routine/259). Zero for other builds and for rows an
+	// older operator wrote, which keep d.StartedAt.
 	CloneStartedAt    time.Time
 	CloneCheckedOutAt time.Time
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
@@ -612,11 +613,13 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 // sourceEntries are the lines a deploy that built from repo writes when it
 // starts, by how its release was cloned (DeployProgress.CloneLines, w6/m771).
 // A build whose clone step writes Render's `==> Cloning from` and
-// `==> Checking out commit` gets none here. A static site's direct publish
-// gets the same two lines from its row, since its clone's output reaches no
-// build log (narratedCloneEntries), stamped at the clone's own start and
-// checkout moments when recorded (w6/225; rows an older operator wrote keep
-// d.StartedAt), then Render's `==> Empty build command; skipping build` once
+// `==> Checking out commit` gets none here, unless a direct publish handed it
+// the release after this log had opened with that publish's clone
+// (CloneStartedAt, w3-routine/259): the build writes the lines after
+// `==> Cloning from` only. A static site's direct publish gets the same two
+// lines from its row, since its clone's output reaches no build log (narratedCloneEntries),
+// stamped at the clone's own start and checkout moments when recorded (w6/225;
+// rows an older operator wrote keep d.StartedAt), then Render's `==> Empty build command; skipping build` once
 // the clone checked out: a direct publish is a site with no build command, and
 // runs none (w6/m782). A root directory the checkout did not hold stops
 // Render's build before that line (w6/219). A row an older operator built keeps
@@ -624,7 +627,10 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
-		return nil
+		if d.CloneStartedAt.IsZero() {
+			return nil
+		}
+		return cloningEntries(buildID, d, repo, cloneStartMoment(d))
 	case appv1alpha1.CloneLinesNarration:
 		return narratedCloneEntries(buildID, d, repo, branch)
 	}
@@ -639,35 +645,25 @@ func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogE
 // unless the checkout had no root directory. Cloning from and Checking out
 // commit carry Render's BuildShell form, as the build's clone writes them.
 //
-// Nothing is narrated until the clone has settled (directCloneSettled, w6/229):
-// while the deploy is still in build_in_progress, a root directory holding a
-// dependency manifest may hand the release over to a native build (w6/m786),
-// whose own clone step writes the lost-access notice and Cloning from. Holding
-// narration until the clone exits keeps a live tail connected before the clone
-// from reading those lines twice.
+// They are narrated as the clone runs, once the row records its start, as
+// Render's arrive (w3-routine/259). A root directory holding a dependency
+// manifest may still hand the release over to a native build (w6/m786); that
+// build's clone leaves out the lines narrated here and the row keeps writing
+// them (sourceEntries), so a live tail and a later read alike hold them once
+// (w6/229). A row that records no start narrates nothing until its clone has
+// settled (directCloneSettled), since a build it hands over to writes them all.
 //
 // When the operator recorded CloneStartedAt / CloneCheckedOutAt (w6/225),
 // Cloning from (and any lost-access notice) is stamped at CloneStartedAt and
 // Checking out commit (and Empty build command) at CloneCheckedOutAt, clamped
 // to [d.CreatedAt+1ms, d.FinishedAt] so whole-second kubelet timestamps never
 // sort ahead of the deploy's start window (or a pre-cutoff `==> Build queued`)
-// or after the close. Cloning from (and the lost-access notice) keeps
-// d.StartedAt as its idStamp when moved, so a live tail that emitted it before
-// CloneStartedAt arrived or was clamped does not emit it again.
+// or after the close.
 func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
-	if !directCloneSettled(d) {
+	if d.CloneStartedAt.IsZero() && !directCloneSettled(d) {
 		return nil
 	}
-	cloningAt := d.StartedAt
-	if !d.CloneStartedAt.IsZero() {
-		cloningAt = d.CloneStartedAt
-		if !d.CreatedAt.IsZero() && !cloningAt.After(d.CreatedAt) {
-			cloningAt = d.CreatedAt.Add(rolloutLineStep)
-		}
-		if !d.FinishedAt.IsZero() && cloningAt.After(d.FinishedAt) {
-			cloningAt = d.FinishedAt
-		}
-	}
+	cloningAt := cloneStartMoment(d)
 	checkedOutAt := cloningAt
 	if !d.CloneCheckedOutAt.IsZero() {
 		checkedOutAt = d.CloneCheckedOutAt
@@ -678,18 +674,7 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 			checkedOutAt = d.FinishedAt
 		}
 	}
-	cloningEntry := func(msg string) LogEntry {
-		e := buildWrittenEntry(buildID, cloningAt, msg)
-		if !cloningAt.Equal(d.StartedAt) {
-			e.idStamp = d.StartedAt.UTC().Format(time.RFC3339Nano)
-		}
-		return e
-	}
-	var out []LogEntry
-	if d.CloneAccessLost {
-		out = append(out, cloningEntry(renderlog.Plain.Line(renderlog.LostRepoAccess)))
-	}
-	out = append(out, cloningEntry(renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))))
+	out := cloningEntries(buildID, d, repo, cloningAt)
 	if cloneCheckedOut(d) {
 		if core.ValidCommitSHA(d.Commit) {
 			out = append(out, buildWrittenEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
@@ -699,6 +684,42 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 		}
 	}
 	return out
+}
+
+// cloneStartMoment is when d's log stamps `==> Cloning from`: its recorded
+// clone start inside the deploy's own window, else d.StartedAt.
+func cloneStartMoment(d DeployProgress) time.Time {
+	if d.CloneStartedAt.IsZero() {
+		return d.StartedAt
+	}
+	at := d.CloneStartedAt
+	if !d.CreatedAt.IsZero() && !at.After(d.CreatedAt) {
+		at = d.CreatedAt.Add(rolloutLineStep)
+	}
+	if !d.FinishedAt.IsZero() && at.After(d.FinishedAt) {
+		at = d.FinishedAt
+	}
+	return at
+}
+
+// cloningEntries are the lines a direct publish's log opens its clone with, at
+// the moment at: the lost-access notice when the row records one, then
+// `==> Cloning from`. They keep d.StartedAt as their idStamp when at differs,
+// so a live tail that emitted them before CloneStartedAt arrived or was
+// clamped does not emit them again.
+func cloningEntries(buildID string, d DeployProgress, repo string, at time.Time) []LogEntry {
+	entry := func(msg string) LogEntry {
+		e := buildWrittenEntry(buildID, at, msg)
+		if !at.Equal(d.StartedAt) {
+			e.idStamp = d.StartedAt.UTC().Format(time.RFC3339Nano)
+		}
+		return e
+	}
+	var out []LogEntry
+	if d.CloneAccessLost {
+		out = append(out, entry(renderlog.Plain.Line(renderlog.LostRepoAccess)))
+	}
+	return append(out, entry(renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))))
 }
 
 // directCloneSettled reports whether a direct publish's clone has exited and
@@ -714,22 +735,24 @@ func directCloneSettled(d DeployProgress) bool {
 }
 
 // cloneCheckedOut reports whether a direct publish's row shows its clone
-// checked the commit out: the deploy went on to publish, or failed on a root
-// or publish directory the checkout did not hold (appv1alpha1.PublishOutput).
+// checked the commit out: the row records when, or the deploy went on to
+// publish, or failed on a root or publish directory the checkout did not hold
+// (appv1alpha1.PublishOutput).
 // A clone still running, one that failed on the tenant's source (a branch or
 // commit it could not fetch among them) and a cancel say nothing about it.
 // An update failure before the clone checked out (infrastructure that killed
 // the publish first) recorded no checkout moment, and the log must not
 // narrate a checkout that never ran; a failure after it recorded when it did.
 func cloneCheckedOut(d DeployProgress) bool {
+	if !d.CloneCheckedOutAt.IsZero() {
+		return true
+	}
 	switch d.Status {
-	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress, deployStatusCanceled:
+	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress, deployStatusCanceled, "update_failed":
 		return false
 	case "build_failed":
 		_, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
 		return ok
-	case "update_failed":
-		return !d.CloneCheckedOutAt.IsZero()
 	}
 	return true
 }
@@ -2204,9 +2227,11 @@ func (f *progressFollower) follow() {
 // build's start, not after the build (w8/m159 t009). It holds the row's
 // closing lines, which must not print before the build's last line, and stops
 // reading once the row has recorded its start: nothing else is due before the
-// row closes, which awaitClose reads.
+// row closes, which awaitClose reads. A row that still says a direct publish
+// clones its release is read on until it names the build it was handed to,
+// whose `==> Cloning from` this log writes (w3-routine/259).
 func (f *progressFollower) emitStarted(ctx context.Context, emit func(LogEntry) error) error {
-	if f == nil || f.followed == "" || !f.row.StartedAt.IsZero() {
+	if f == nil || f.followed == "" || (!f.row.StartedAt.IsZero() && f.row.CloneLines != appv1alpha1.CloneLinesNarration) {
 		return nil
 	}
 	if !f.readFollowed(ctx) {

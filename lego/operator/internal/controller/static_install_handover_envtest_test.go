@@ -174,8 +174,19 @@ var _ = Describe("A static site with no build command and a dependency manifest 
 		Expect(err).NotTo(HaveOccurred(), "the handed-over release builds")
 		Expect(nativeDockerfile(built)).To(ContainSubstring("/opt/bex/install-deps"),
 			"a native static build with no build command, whose install step installs the dependencies")
-		Expect(app.Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{Generation: 1, Writer: appv1alpha1.CloneLinesBuild}),
-			"the build's clone writes the clone lines, so the deploy log stops narrating them")
+		cloneLines := app.Status.CloneLines
+		Expect(cloneLines).NotTo(BeNil())
+		Expect(cloneLines.Generation).To(Equal(int64(1)))
+		Expect(cloneLines.Writer).To(Equal(appv1alpha1.CloneLinesBuild))
+		Expect(cloneLines.StartedAt.Equal(&started)).To(BeTrue(), "the deploy log keeps `==> Cloning from` at the clone's start: %v", cloneLines.StartedAt)
+		Expect(cloneLines.CheckedOutAt).To(BeNil())
+		var cloneEnv []corev1.EnvVar
+		for _, c := range built.Spec.Template.Spec.InitContainers {
+			if c.Name == "clone" {
+				cloneEnv = c.Env
+			}
+		}
+		Expect(envValue(cloneEnv, "BEX_CLONE_NARRATED")).To(Equal("1"), "the build's clone leaves that line to the deploy log")
 
 		By("publishing the build's output under the same revision")
 		completeBuildJob(nn.Name, "gen-1")

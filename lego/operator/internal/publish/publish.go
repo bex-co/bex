@@ -68,6 +68,11 @@ const publishTimeout = 10 * time.Minute
 // plane's ADR060 §D1 shape.
 const ObserveInterval = 3 * time.Second
 
+// CloneStartInterval is ObserveInterval until a direct publish's clone is seen
+// started: the deploy log shows `==> Cloning from` once the clone's start is
+// recorded, and Render's arrives as the clone starts (w3-routine/259).
+const CloneStartInterval = time.Second
+
 // Component is the execution component label every publish Job carries. A
 // publish Job that exists for an App is evidence it may have uploaded content
 // (the operator's deletion purge decision reads it).
@@ -306,6 +311,19 @@ type Observation struct {
 	// missingDirectoryExit (reached a post-checkout directory check). Zero
 	// while still cloning or when the fetch/checkout itself failed.
 	CheckedOutAt time.Time
+	// Created reports that this call created the publish Job.
+	Created bool
+}
+
+// NextLook is how long the reconciler waits before it observes an in-flight
+// publish again: CloneStartInterval for a direct publish just dispatched, or
+// placed on a node with its clone not yet seen started, else ObserveInterval.
+// A wait for a node keeps ObserveInterval, since it can last minutes.
+func (o Observation) NextLook(direct bool) time.Duration {
+	if direct && o.StartedAt.IsZero() && (o.Created || o.Phase == PhaseCloning) {
+		return CloneStartInterval
+	}
+	return ObserveInterval
 }
 
 // Ensure dispatches the publish Job if absent and returns its CURRENT state
@@ -325,7 +343,7 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 
 	owned := execution.ArtifactIdentity{Name: o.AppID, UID: o.AppUID, Workspace: o.Workspace, Namespace: o.AppNamespace}
 	want := PublishJob(o)
-	cur, _, err := execution.EnsureOwnedJob(ctx, o.Client, want, owned, "publish")
+	cur, created, err := execution.EnsureOwnedJob(ctx, o.Client, want, owned, "publish")
 	if err != nil {
 		return Observation{}, err
 	}
@@ -373,9 +391,11 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		return obs, nil
 	}
 	if o.Repo != "" {
-		return cloneProgress(ctx, o.Client, cur), nil
+		obs := cloneProgress(ctx, o.Client, cur)
+		obs.Created = created
+		return obs, nil
 	}
-	return Observation{Phase: PhasePublishing}, nil
+	return Observation{Phase: PhasePublishing, Created: created}, nil
 }
 
 // cloneProgress places an in-flight direct publish: waiting for a node, cloning,

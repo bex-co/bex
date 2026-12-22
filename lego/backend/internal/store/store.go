@@ -4155,17 +4155,14 @@ type DeployCloneLines struct {
 // SetDeployCloneLines stamps an open row with how the operator cloned its
 // release (appv1alpha1.CloneLinesStatus, w6/m771, w6/223, w6/225): the first
 // record stands, like the rollout's start, except that a direct publish's
-// narration gives way to the build it handed its release to (w6/m786), and a
-// direct publish's clone start and checkout moments fill in once each as they
+// narration gives way to the build it handed its release to (w6/m786), whose
+// record keeps the clone's start when the deploy log still writes `==> Cloning
+// from` (w3-routine/259), and a direct publish's clone start and checkout moments fill in once each as they
 // arrive without rewriting clone_access_lost. Like SetDeployRollout it leaves
 // updated_at alone and skips a terminal row.
 func (s *PGStore) SetDeployCloneLines(ctx context.Context, id string, rec DeployCloneLines) error {
 	if rec.Writer == "" {
 		return nil
-	}
-	startedAt, checkedOutAt := rec.StartedAt, rec.CheckedOutAt
-	if rec.Writer != appv1alpha1.CloneLinesNarration {
-		startedAt, checkedOutAt = nil, nil
 	}
 	replaced := cloneLinesReplaced(rec.Writer)
 	_, err := s.Pool.Exec(ctx,
@@ -4184,7 +4181,7 @@ func (s *PGStore) SetDeployCloneLines(ctx context.Context, id string, rec Deploy
 		       OR (clone_checked_out_at IS NULL AND $5::timestamptz IS NOT NULL)
 		     ))
 		   )`,
-		id, rec.Writer, rec.AccessLost, startedAt, checkedOutAt, replaced, appv1alpha1.CloneLinesNarration)
+		id, rec.Writer, rec.AccessLost, rec.StartedAt, rec.CheckedOutAt, replaced, appv1alpha1.CloneLinesNarration)
 	return classify("deploy clone lines", err)
 }
 
